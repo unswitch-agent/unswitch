@@ -1,3 +1,4 @@
+import type { AccountChange } from "@shared/account-changes";
 import { sensitiveEffectLabel, supportedChanges, type SensitiveChange } from "@shared/sensitive-changes";
 import { formatAccountLabel } from "@shared/format";
 import type { AccessLevel, ActionKind, ConnectedAccount, Connection, ConnectionState, OtherApp } from "@shared/types";
@@ -138,6 +139,12 @@ export function effectTitle(conn: Connection, effect: SensitiveChange, locale: s
 export function ordinaryChangeLabel(conn: Connection, kind: ActionKind): string {
   if (kind === "write" && isDirectMail(conn)) return t("connections.review.mailFlags");
   return t(`connections.review.${kind}.title`);
+}
+
+/** One saved or offered change, with its exact destination when it has one. */
+export function accountChangeLabel(conn: Connection, change: AccountChange, locale: string): string {
+  if (!change.sensitive) return ordinaryChangeLabel(conn, change.kind);
+  return [effectTitle(conn, change.sensitive.effect, locale), change.sensitive.target].filter(Boolean).join(" · ");
 }
 
 export function changeLabel(level: AccessLevel) {

@@ -20,7 +20,15 @@ import { getBrokerClient } from "../broker/client.ts";
 import { type CompleteOptions, registerModelProvider, type SignInPrompter } from "../core/providers.ts";
 import { explainVerifyFailure, friendlyRunError, sanitizeDiagnosticDetail } from "./errors.ts";
 import { APP_IDENTITY, createPiModels } from "../models/pi-models.ts";
-import { OPENROUTER_HELIUM_ID } from "../models/openrouter-models.ts";
+import {
+  fallbackOpenRouterFreePiModel,
+  formatOpenRouterFreeNote,
+  isOpenRouterFreeModelId,
+  isValidOpenRouterFreeModelId,
+  OPENROUTER_HELIUM_ID,
+  type OpenRouterLiveFreeModel,
+  toOpenRouterFreePiModel,
+} from "../models/openrouter-models.ts";
 import { runPiTurn } from "./pi-runner.ts";
 import { classifyFailure, ensureSignedIn, registerSignIn, SignInError, signInAttention, signInRefused, signInSettled } from "./renewal.ts";
 import {
@@ -96,14 +104,58 @@ function modelThinkingLevels(model: Model<Api>): ThinkingEffort[] | undefined {
 
 function toInfo(model: Model<Api>, note?: string, recommended?: boolean): ModelInfo {
   const thinkingLevels = modelThinkingLevels(model);
+  const free = model.provider === "openrouter" && isOpenRouterFreeModelId(model.id);
   return {
     provider: model.provider,
     id: model.id,
     name: model.name,
-    note: note ?? priceNote(model),
+    note:
+      note ??
+      (free
+        ? formatOpenRouterFreeNote({ contextWindow: model.contextWindow, supportsImage: model.input?.includes("image") })
+        : priceNote(model)),
     recommended,
+    ...(free ? { free: true } : {}),
     ...(thinkingLevels ? { thinkingLevels } : {}),
   };
+}
+
+let liveOpenRouterFreeModels: OpenRouterLiveFreeModel[] = [];
+
+function resolvePiModel(providerId: string, modelId: string, allowFreeFallback = false): Model<Api> | undefined {
+  const bundled = models.getModel(providerId, modelId);
+  if (providerId === "openrouter") {
+    const live = liveOpenRouterFreeModels.find((m) => m.id === modelId);
+    if (live && bundled) {
+      return { ...bundled, name: live.name, contextWindow: live.contextWindow, maxTokens: live.maxTokens };
+    }
+    if (bundled) return bundled;
+    if (live) return toOpenRouterFreePiModel(live);
+    if (allowFreeFallback && isValidOpenRouterFreeModelId(modelId)) {
+      return fallbackOpenRouterFreePiModel(modelId);
+    }
+    return undefined;
+  }
+  return bundled;
+}
+
+/** Fetches the top 3 live OpenRouter `:free` models through the broker and updates the runtime cache. */
+export async function fetchOpenRouterFreeModels(timeoutMs = 6_000): Promise<ModelInfo[]> {
+  try {
+    const res = await getBrokerClient().call<{ models: OpenRouterLiveFreeModel[] | null }>(
+      "llm.openrouterFreeModels",
+      {},
+      { signal: AbortSignal.timeout(timeoutMs) },
+    );
+    if (Array.isArray(res?.models)) {
+      liveOpenRouterFreeModels = res.models;
+    }
+  } catch {
+    // Fall back to cached live list (or empty) when offline or timed out.
+  }
+  return liveOpenRouterFreeModels.map((entry) =>
+    toInfo(resolvePiModel("openrouter", entry.id) ?? toOpenRouterFreePiModel(entry), formatOpenRouterFreeNote(entry)),
+  );
 }
 
 function curatedModels(providerId: string): ModelInfo[] {
@@ -127,6 +179,13 @@ function allPiModels(providerId: string): ModelInfo[] {
     .getModels(providerId)
     .filter((m) => !seen.has(m.id) && !m.id.endsWith(':batch') && !/-\d{8}$/.test(m.id) && !/\d{4}-\d{2}-\d{2}$/.test(m.id))
     .map((m) => toInfo(m));
+  if (providerId === "openrouter" && liveOpenRouterFreeModels.length > 0) {
+    for (const m of rest) seen.add(m.id);
+    const liveExtras = liveOpenRouterFreeModels
+      .filter((entry) => !seen.has(entry.id))
+      .map((entry) => toInfo(resolvePiModel("openrouter", entry.id) ?? toOpenRouterFreePiModel(entry), formatOpenRouterFreeNote(entry)));
+    return [...curated, ...rest, ...liveExtras];
+  }
   return [...curated, ...rest];
 }
 
@@ -294,9 +353,14 @@ async function piProviderInfo(copy: ProviderCopy): Promise<ProviderInfo> {
 
 async function verifyPiProvider(providerId: string, modelId: string | undefined, key: string | undefined): Promise<VerifyResult> {
   const provider = models.getProvider(providerId);
+  if (providerId === "openrouter" && modelId && isOpenRouterFreeModelId(modelId) && !resolvePiModel(providerId, modelId)) {
+    await fetchOpenRouterFreeModels().catch(() => []);
+  }
   const curated = key?.trim() ? curatedModels(providerId) : usableModels(providerId);
   const first = curated[0];
-  const model = (modelId && models.getModel(providerId, modelId)) || (first ? models.getModel(first.provider, first.id) : undefined);
+  const model =
+    (modelId && resolvePiModel(providerId, modelId, true)) ||
+    (first ? resolvePiModel(first.provider, first.id) : undefined);
   if (!provider || !model) {
     return { ok: false, problem: "That model could not be found.", hint: "Pick a different model and try again." };
   }
@@ -304,6 +368,7 @@ async function verifyPiProvider(providerId: string, modelId: string | undefined,
   const signedIn =
     !trimmed &&
     (await getBrokerClient().call<{ auth?: string }>("llm.checkAuth", { providerId }).catch(() => ({ auth: undefined }))).auth === "sign-in";
+  const deadline = AbortSignal.timeout(30_000);
   try {
     if (!trimmed) await ensureSignedIn(providerId);
     const reply = await getBrokerClient().call<AssistantMessage>(
@@ -315,11 +380,12 @@ async function verifyPiProvider(providerId: string, modelId: string | undefined,
         options: { maxTokens: 512, maxRetries: 0, cacheRetention: "none" },
         apiKeyOverride: trimmed,
         saveIfOk: Boolean(trimmed),
+        verifyOnly: !trimmed && modelId === model.id,
       },
-      { signal: AbortSignal.timeout(30_000) },
+      { signal: deadline },
     );
     if (reply.stopReason === "error" || reply.stopReason === "aborted") {
-      const rawDetail = reply.errorMessage ?? "The request did not complete.";
+      const rawDetail = reply.errorMessage || (reply.stopReason === "aborted" ? "Request was cancelled." : "The request did not complete.");
       const replyDiag = (reply as { streamDiagnostics?: SafeStreamDiagnostics }).streamDiagnostics;
       const safeDiag = toSafeStreamDiagnostics(replyDiag, rawDetail, model.id);
       const safeDetail = sanitizeDiagnosticDetail(rawDetail, safeDiag);
@@ -335,6 +401,10 @@ async function verifyPiProvider(providerId: string, modelId: string | undefined,
     if (!trimmed) signInSettled(providerId);
     return { ok: true, model: toInfo(model) };
   } catch (err) {
+    if (deadline.aborted) return {
+      ok: false, problem: "The connection test timed out.",
+      hint: "Unswitch stopped the test after 30 seconds. Check the connection and try again.",
+    };
     const rawDetail = err instanceof SignInError ? err.raw : err instanceof Error ? err.message : String(err);
     const safeDiag = toSafeStreamDiagnostics(undefined, rawDetail, model.id);
     const safeDetail = sanitizeDiagnosticDetail(rawDetail, safeDiag);
@@ -376,7 +446,7 @@ async function completeViaPi(
   options?: CompleteOptions,
 ): Promise<string> {
   await ensureSignedIn(providerId);
-  const model = models.getModel(providerId, modelId);
+  const model = resolvePiModel(providerId, modelId, true);
   if (!model) throw new Error(`Unknown model: ${providerId}/${modelId}`);
   const providerName = models.getProvider(providerId)?.name ?? PROVIDER_COPY.find((p) => p.id === providerId)?.name ?? providerId;
   const userContent = options?.images?.length
@@ -503,7 +573,7 @@ async function startPiOAuth(
 export function registerPiProviders(): void {
   const runnerDeps = {
     identity: APP_IDENTITY,
-    resolveModel: (providerId: string, modelId: string) => models.getModel(providerId, modelId),
+    resolveModel: (providerId: string, modelId: string) => resolvePiModel(providerId, modelId, true),
     streamFn: (model: Model<Api>, context: Parameters<Models["streamSimple"]>[1], options?: Parameters<Models["streamSimple"]>[2]) =>
       brokerStreamSimple(model, context, options),
     checkAuth: async (providerId: string) =>
@@ -531,12 +601,12 @@ export function registerPiProviders(): void {
       id: copy.id,
       displayName: copy.name,
       order: copy.order,
-      supportsVision: (modelId) => Boolean(models.getModel(copy.id, modelId)?.input?.includes("image")),
+      supportsVision: (modelId) => Boolean(resolvePiModel(copy.id, modelId)?.input?.includes("image")),
       listInfo: () => piProviderInfo(copy),
       allModels: () => allPiModels(copy.id),
       modelInfo: (modelId) => {
-        const m = models.getModel(copy.id, modelId);
-        return m ? toInfo(m) : { provider: copy.id, id: modelId, name: modelId };
+        const m = resolvePiModel(copy.id, modelId);
+        return m ? toInfo(m) : { provider: copy.id, id: modelId, name: modelId, ...(copy.id === "openrouter" && isOpenRouterFreeModelId(modelId) ? { free: true } : {}) };
       },
       verify: (modelId, key) => verifyPiProvider(copy.id, modelId, key),
       removeKey: async () => {

@@ -1,4 +1,5 @@
 import { isBrowserOpenPermission } from "../../../shared/browser-navigation.ts";
+import { isOnlineOcr } from "../../../shared/consent-registry.ts";
 import { sensitiveEffectLabel } from "../../../shared/sensitive-changes.ts";
 import type { ApprovalPart, ChatMessage } from "../../../shared/types.ts";
 import type { MessageKey } from "../../locales/en.ts";
@@ -99,7 +100,7 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
       if (isBrowserModelSwitch(part)) {
         return { questionKey: "voice.approval.browserModelSwitch", voiceActionKey: "voice.approval.switchWord", chatYesKey: "browser.modelSwitch.switch" };
       }
-      if (part.app === "model-provider" && part.oneTimeReason === "online-ocr") {
+      if (isOnlineOcr(part)) {
         return { questionKey: "voice.approval.onlineOcr", voiceActionKey: "parts.approval.sendYes", chatYesKey: "parts.approval.sendYes" };
       }
       return { questionKey: part.app === "model-provider" ? "voice.approval.modelContext" : "voice.approval.send",

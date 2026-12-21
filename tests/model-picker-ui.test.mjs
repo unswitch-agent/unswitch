@@ -839,3 +839,263 @@ test("ScheduleTaskModal uses SearchableModelMenu for #sch-model so non-curated c
   });
   assert.match(document.getElementById("sch-model")?.textContent ?? "", /DeepSeek: R1/);
 });
+
+const SAMPLE_FREE_MODELS = [
+  { provider: "openrouter", id: "acme/alpha-70b:free", name: "Acme: Alpha 70B (free)", note: "Free · 1M context · Vision", free: true, thinkingLevels: ["low", "medium", "high"] },
+  { provider: "openrouter", id: "example/beta-30b:free", name: "Example: Beta 30B (free)", note: "Free · 262K context", free: true },
+  { provider: "openrouter", id: "example/gamma-26b:free", name: "Example: Gamma 26B (free)", note: "Free · 200K context · Vision", free: true, thinkingLevels: ["low", "medium", "high"] },
+];
+
+test("splitProviderModelsForDisplay caps OpenRouter free models at 3, deduplicates, matches 'free' query, and retains selected rotated :free model", async () => {
+  const { splitProviderModelsForDisplay } = await import("../src/features/models/modelCatalog.ts");
+  const provider = {
+    id: "openrouter",
+    name: "OpenRouter",
+    status: "ready",
+    models: [
+      { provider: "openrouter", id: "google/gemini-4-neon", name: "Google: Gemini 4 Neon", recommended: true },
+      { provider: "openrouter", id: "google/gemini-4-carbon", name: "Google: Gemini 4 Carbon" },
+    ],
+  };
+  const extraFree = [
+    ...SAMPLE_FREE_MODELS,
+    { provider: "openrouter", id: "example/delta-8b:free", name: "Example: Delta 8B (free)", free: true },
+  ];
+  const base = splitProviderModelsForDisplay({
+    provider,
+    catalog: [...provider.models, SAMPLE_FREE_MODELS[0]],
+    freeModels: extraFree,
+    query: "",
+    showAll: false,
+    selectedRef: null,
+  });
+  assert.deepEqual(base.regular.map((m) => m.id), ["google/gemini-4-neon", "google/gemini-4-carbon"]);
+  assert.deepEqual(base.free.map((m) => m.id), [
+    "acme/alpha-70b:free",
+    "example/beta-30b:free",
+    "example/gamma-26b:free",
+  ]);
+
+  const byFree = splitProviderModelsForDisplay({
+    provider,
+    catalog: provider.models,
+    freeModels: extraFree,
+    query: "free",
+    showAll: false,
+    selectedRef: null,
+  });
+  assert.equal(byFree.regular.length, 0);
+  assert.equal(byFree.free.length, 3);
+
+  const rotated = splitProviderModelsForDisplay({
+    provider,
+    catalog: provider.models,
+    freeModels: extraFree,
+    query: "",
+    showAll: false,
+    selectedRef: { provider: "openrouter", id: "example/retired-model:free" },
+  });
+  assert.equal(rotated.regular.length, 2);
+  assert.equal(rotated.free.some((m) => m.id === "example/retired-model:free" && m.free), true);
+
+  const nonOr = splitProviderModelsForDisplay({
+    provider: { id: "openai", name: "OpenAI", status: "ready", models: [{ provider: "openai", id: "gpt-6.1-sol", name: "GPT-6.1 Sol" }] },
+    freeModels: extraFree,
+    query: "",
+    showAll: false,
+    selectedRef: null,
+  });
+  assert.equal(nonOr.free.length, 0);
+});
+
+test("ProviderSetup fetches and displays top 3 live OpenRouter free models with non-production disclaimer while keeping Gemini 4 Neon default", async (t) => {
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { Tooltip } = await import("radix-ui");
+  const { ProviderSetup } = await import("../src/features/models/ProviderSetup.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.getState().clearSensitiveState();
+    window.close();
+  });
+
+  let freeCalls = 0;
+  let verifiedWith = null;
+  t.mock.method(api, "openrouterFreeModels", async () => {
+    freeCalls++;
+    return SAMPLE_FREE_MODELS;
+  });
+  t.mock.method(api, "verify", async (providerId, body) => {
+    verifiedWith = { providerId, body };
+    return {
+      result: { ok: true, model: SAMPLE_FREE_MODELS[0] },
+      providers: useApp.getState().providers,
+    };
+  });
+
+  useApp.getState().clearSensitiveState();
+  useApp.setState((s) => ({
+    status: "ready",
+    providers: [
+      {
+        id: "openrouter",
+        name: "OpenRouter",
+        product: "Many models",
+        tagline: "Recommended",
+        recommended: true,
+        status: "ready",
+        auth: "key",
+        routes: [{ kind: "api-key", label: "API key", detail: "Key", available: true }],
+        models: [
+          { provider: "openrouter", id: "google/gemini-4-neon", name: "Google: Gemini 4 Neon", recommended: true },
+          { provider: "openrouter", id: "google/gemini-4-carbon", name: "Google: Gemini 4 Carbon" },
+        ],
+      },
+    ],
+    settings: { ...s.settings, locale: "en" },
+  }));
+
+  for (const vp of [
+    { width: 1280, height: 800 },
+    { width: 360, height: 720 },
+  ]) {
+    window.innerWidth = vp.width;
+    window.innerHeight = vp.height;
+    await act(async () => {
+      root.render(el(Tooltip.Provider, {}, el(ProviderSetup, { providerId: "openrouter", onDone: () => {} })));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const text = document.body.textContent ?? "";
+    assert.match(text, /Free models \(testing only\)/);
+    assert.match(text, /Not for production or private data/);
+    assert.match(text, /no ZDR/);
+    const radios = [...document.querySelectorAll('[role="radio"]')];
+    assert.equal(radios.length, 5);
+    assert.equal(radios[0].getAttribute("aria-checked"), "true", "Gemini 4 Neon must stay the default selection");
+    assert.match(radios[0].textContent ?? "", /Google: Gemini 4 Neon/);
+    assert.match(radios[2].textContent ?? "", /Acme: Alpha 70B \(free\)/);
+  }
+  assert.equal(freeCalls, 1, "free roster should be cached across re-renders");
+
+  const freeRadio = [...document.querySelectorAll('[role="radio"]')].find((r) =>
+    (r.textContent ?? "").includes("Acme: Alpha 70B (free)"),
+  );
+  assert.ok(freeRadio);
+  await act(async () => {
+    freeRadio.click();
+  });
+  const verifyBtn = [...document.querySelectorAll("button")].find((b) =>
+    /Verify and use Acme: Alpha 70B \(free\)/.test(b.textContent ?? ""),
+  );
+  assert.ok(verifyBtn);
+  await act(async () => {
+    verifyBtn.click();
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.deepEqual(verifiedWith, {
+    providerId: "openrouter",
+    body: { key: undefined, modelId: "acme/alpha-70b:free" },
+  });
+});
+
+test("ModelPicker and ModelSection display OpenRouter top 3 free models with disclaimer across desktop & mobile", async (t) => {
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { Tooltip } = await import("radix-ui");
+  const { ModelPicker } = await import("../src/features/chat/ModelPicker.tsx");
+  const { ModelSection } = await import("../src/features/settings/sections/ModelSection.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.getState().clearSensitiveState();
+    window.close();
+  });
+
+  const paidModels = [
+    { provider: "openrouter", id: "google/gemini-4-neon", name: "Google: Gemini 4 Neon", recommended: true, thinkingLevels: ["low", "medium", "high"] },
+    { provider: "openrouter", id: "google/gemini-4-carbon", name: "Google: Gemini 4 Carbon", thinkingLevels: ["low", "medium", "high"] },
+  ];
+  t.mock.method(api, "providerModels", async () => [...paidModels, ...SAMPLE_FREE_MODELS]);
+  const patchedSettings = [];
+  t.mock.method(api, "patchSettings", async (patch) => {
+    patchedSettings.push(patch);
+    return { ...useApp.getState().settings, ...patch };
+  });
+
+  useApp.getState().clearSensitiveState();
+  useApp.setState((s) => ({
+    status: "ready",
+    providers: [
+      {
+        id: "openrouter",
+        name: "OpenRouter",
+        product: "Many models",
+        tagline: "Recommended",
+        recommended: true,
+        status: "ready",
+        routes: [{ kind: "api-key", label: "API key", detail: "Key", available: true }],
+        models: paidModels,
+      },
+    ],
+    settings: { ...s.settings, locale: "en", defaultModel: { provider: "openrouter", id: "google/gemini-4-neon" } },
+  }));
+
+  for (const vp of [
+    { width: 1280, height: 800 },
+    { width: 360, height: 720 },
+  ]) {
+    window.innerWidth = vp.width;
+    window.innerHeight = vp.height;
+
+    await act(async () => {
+      root.render(el(Tooltip.Provider, {}, el(ModelPicker, { pending: null, onPending: () => {} })));
+    });
+    await openDropdown(window, document.querySelector("button"));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const pickerMenu = document.querySelector('[role="menu"]');
+    assert.ok(pickerMenu);
+    assert.match(pickerMenu.textContent ?? "", /Free models \(testing only\)/);
+    assert.match(pickerMenu.textContent ?? "", /Not for production or private data/);
+    assert.match(pickerMenu.textContent ?? "", /Acme: Alpha 70B \(free\)/);
+    const pickerGroup = pickerMenu.querySelector('[role="group"]');
+    assert.match(pickerGroup?.className ?? "", /overflow-y-auto/);
+    await closeDropdown(window);
+
+    await act(async () => {
+      root.render(el(Tooltip.Provider, {}, el(ModelSection)));
+    });
+    const sectionBtn = [...document.querySelectorAll("button")].find((b) => /Google: Gemini 4 Neon/.test(b.textContent ?? ""));
+    assert.ok(sectionBtn);
+    await openDropdown(window, sectionBtn);
+    const sectionMenu = document.querySelector('[role="menu"]');
+    assert.ok(sectionMenu);
+    assert.match(sectionMenu.textContent ?? "", /Free models \(testing only\)/);
+    assert.match(sectionMenu.textContent ?? "", /Not for production or private data/);
+    assert.match(sectionMenu.textContent ?? "", /Example: Beta 30B \(free\)/);
+    await closeDropdown(window);
+  }
+
+  const sectionBtn = [...document.querySelectorAll("button")].find((b) => /Google: Gemini 4 Neon/.test(b.textContent ?? ""));
+  await openDropdown(window, sectionBtn);
+  const betaItem = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((node) =>
+    (node.textContent ?? "").includes("Example: Beta 30B (free)"),
+  );
+  assert.ok(betaItem);
+  await act(async () => {
+    betaItem.click();
+  });
+  assert.deepEqual(patchedSettings, [{ defaultModel: { provider: "openrouter", id: "example/beta-30b:free" } }]);
+});

@@ -535,7 +535,7 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
             { label: "Changes", value: `${edits.length} ${edits.length === 1 ? "edit" : "edits"}` },
           ],
           ...formatCardPreview(stat.editReview ?? diff),
-          ...folderWriteOffer(resolved.grant, resolved.path),
+          ...(resolved.accountId ? {} : folderWriteOffer(resolved.grant, resolved.path)), // A synced account saves its own permission.
           ...(forceAsk || stat.editReview !== undefined ? { noAlways: true, oneTimeReason: "sensitive-file-write" as const } : {}),
         }));
       },
@@ -615,7 +615,7 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
             { label: "Size", value: formatBytes(Buffer.byteLength(content, "utf8")) },
           ],
           ...formatCardPreview(content),
-          ...folderWriteOffer(resolved.grant, resolved.path),
+          ...(resolved.accountId ? {} : folderWriteOffer(resolved.grant, resolved.path)), // A synced account saves its own permission.
           ...(forceAsk ? { noAlways: true, oneTimeReason: "sensitive-file-write" as const } : {}),
         }));
       },

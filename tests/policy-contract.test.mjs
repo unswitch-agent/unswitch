@@ -336,6 +336,7 @@ test("committed formal/decision-tables.json covers every core with consistent di
   const expectedTotals = {
     builtin_connector: 1_013_760, card_consent: 806_400, other_app: 405_504, host_write: 2_097_152,
     browser_open: 12_288, browser_click: 114_688, browser_type: 1_179_648, browser_press: 2_048, browser_pointer: 4_352,
+    browser_upload: 1_024,
     desktop_fixed: 3, desktop_ref_activation: 24, desktop_coordinate_click: 576, desktop_drag_to_ref: 3,
     desktop_return_or_newline: 2_304, desktop_press_space: 48,
   };
@@ -390,6 +391,6 @@ test("parseKaniOutput accepts complete passing runs and rejects failures, trunca
 
   const summary = verifyPolicyEvidence();
   assert.equal(summary.exportCount, 15);
-  assert.equal(summary.harnessCount, 41);
+  assert.equal(summary.harnessCount, 42);
   assert.equal(summary.mutationCount, 36);
 });

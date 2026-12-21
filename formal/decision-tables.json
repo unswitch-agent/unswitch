@@ -58,12 +58,12 @@
       }
     },
     "card_consent": {
-      "sha256": "6aa0675834d3cd51e76909687dfd49eea258f5ed68f0e9ddedcf86ec4b23d88b",
+      "sha256": "01939f3135ee808a766f0022c1c127b6c96ee1870c8d1b1a389e873837c6196d",
       "totalInputs": 806400,
       "counts": {
-        "allow-remember": 39632,
-        "allow-one-time": 8928,
-        "reject": 757840
+        "allow-remember": 39728,
+        "allow-one-time": 8916,
+        "reject": 757756
       }
     },
     "browser_open": {
@@ -159,6 +159,15 @@
         "allow-site-actions": 2,
         "ask-site-actions(session=actions)": 2,
         "ask-one-time-committing": 120
+      }
+    },
+    "browser_upload": {
+      "sha256": "b3e20e4cea477dbfbbbeac694e5819e54430593b80835b0194767b5350da67b2",
+      "totalInputs": 1024,
+      "counts": {
+        "allow-site-uploads": 2,
+        "ask-site-uploads": 2,
+        "ask-one-time-upload": 1020
       }
     },
     "desktop_fixed": {

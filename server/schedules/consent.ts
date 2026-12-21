@@ -6,18 +6,15 @@ import { formatAccountLabel } from "../../shared/format.ts";
 import type { Chat, ScheduleApproval, ScheduledTask } from "../../shared/types.ts";
 import { composioDisclosureBinding } from "../connectors/composio/policy.ts";
 import { canWidenConnectionPolicy, connectionIsOff, connectionPolicyBinding } from "../connectors/connection-permissions.ts";
-import { setHealthReadPolicies } from "../connectors/health-consent.ts";
-import { setPluginReadPolicy } from "../connectors/plugin-consent.ts";
 import { showInvisible } from "../connectors/review-card.ts";
-import { saveAccountConsent, type ReadReview } from "../connectors/read-policy.ts";
+import type { ReadReview } from "../connectors/read-policy.ts";
 import { extensionEnrollment, hasActiveExtension } from "../core/plugins.ts";
 import type { ApprovalRequest, Review, ToolSpec } from "../core/tools.ts";
 import { effectiveChatModel, modelSelectionKey } from "../disclosure/model-transfer.ts";
-import { applyDisclosureTrust, saveStandingGrants } from "../engine/remember.ts";
-import { rememberFolderWrite } from "../files/grants.ts";
+import { commitConsent } from "../engine/remember.ts";
 import { permissionRevision } from "../security/permission-revision.ts";
 import { emit, isResetting, newId, user } from "../store/db.ts";
-import { modelDisclosureBinding, setModelDisclosureCategories, setModelDisclosureSensitive } from "../store/model-context.ts";
+import { modelDisclosureBinding } from "../store/model-context.ts";
 import { canScheduleConnector, scheduledAccessSignal } from "./connectors.ts";
 import { publishSchedules } from "./store.ts";
 
@@ -174,41 +171,12 @@ export function refreshScheduleDisclosureOffers(uid: string) {
 }
 
 function commitOffer(uid: string, offer: RememberOffer, entry: PendingPermission, current: () => boolean) {
-  const state = user(uid);
-  switch (offer.kind) {
-    case "disclosure-trust": return applyDisclosureTrust(uid, offer.target, entry.target, current);
-    case "account-read-auto":
-    case "attachment-storage": {
-      const conn = state.connections.find(c => c.app === offer.app);
-      if (!conn || !entry.account) return false;
-      saveAccountConsent(conn, entry.account);
-      emit(uid, { type: "connections", connections: state.connections });
-      return true;
-    }
-    case "sensitive":
-    case "standing": return saveStandingGrants(uid, entry.grants ?? []);
-    case "folder-write":
-      if (!entry.folder) return false;
-      rememberFolderWrite(uid, entry.folder, true);
-      return true;
-    case "health-read-auto":
-      setHealthReadPolicies(uid, offer.target.provider, { scheduledReadPolicy: "allow" });
-      return true;
-    case "plugin-read-auto":
-      setPluginReadPolicy(uid, offer.target.pluginId, "allow", offer.target.policyKey);
-      return true;
-    case "model-disclosure": {
-      const provider = effectiveChatModel(state, entry.chat)?.provider;
-      if (!provider) return false;
-      if (offer.scope === "sensitive") setModelDisclosureSensitive(uid, "trust", provider);
-      else setModelDisclosureCategories(uid, offer.scope, "allow", provider);
-      return true;
-    }
-    case "web-scope":
-    case "other-app-chat":
-    case "browser-site": return false;
-    default: return offer satisfies never;
-  }
+  // Only a freshly displayed, attended request can save these.
+  if (scheduledPermissionMode(offer) === "manual" || scheduledPermissionMode(offer) === "unavailable") return false;
+  return commitConsent(uid, offer.kind, offer, {
+    scheduled: true, current, grants: entry.grants, account: entry.account, folder: entry.folder, target: entry.target,
+    modelProvider: effectiveChatModel(user(uid), entry.chat)?.provider,
+  });
 }
 
 export async function saveSchedulePermission(uid: string, taskId: string, chatId: string, permissionId: string) {

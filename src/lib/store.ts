@@ -69,6 +69,9 @@ interface State {
   providers: ProviderInfo[];
   providerCatalogs: Record<string, ModelInfo[]>;
   providerCatalogLoading: Record<string, boolean>;
+  openrouterFreeModels: ModelInfo[];
+  openrouterFreeModelsLoading: boolean;
+  openrouterFreeModelsLoaded: boolean;
   chats: Chat[];
   projects: Project[];
   connections: Connection[];
@@ -153,6 +156,7 @@ interface State {
   setProviders: (providers: ProviderInfo[]) => void;
   loadProviderCatalog: (providerId: string, opts?: { force?: boolean }) => Promise<ModelInfo[]>;
   loadReadyProviderCatalogs: () => Promise<void>;
+  loadOpenRouterFreeModels: (opts?: { force?: boolean }) => Promise<ModelInfo[]>;
   upsertProject: (p: Project) => void;
   removeProject: (id: string) => void;
   replaceProjects: (projects: Project[]) => void;
@@ -169,6 +173,7 @@ let initInFlight: Promise<void> | null = null;
 let settingsSeq = 0;
 let personalitySeq = 0;
 const catalogInFlight = new Map<string, Promise<ModelInfo[]>>();
+let openrouterFreeInFlight: Promise<ModelInfo[]> | null = null;
 const logoutCleanups = new Set<() => void>();
 
 /** Registers a plugin or feature callback invoked whenever sensitive client state is cleared on lock/logout. */
@@ -196,6 +201,7 @@ export const useApp = create<State>((set, get) => {
   function invalidate() {
     sessionEpoch++;
     catalogInFlight.clear();
+    openrouterFreeInFlight = null;
     cache.reset();
     clearAttachmentCache();
     for (const cleanup of logoutCleanups) {
@@ -618,8 +624,10 @@ export const useApp = create<State>((set, get) => {
           if (epoch !== sessionEpoch || get().status === "locked") return provider.models;
           const latest = get().providers.find((p) => p.id === providerId);
           const merged = mergeProviderModels(latest?.models ?? provider.models, loaded);
+          const free = providerId === "openrouter" ? loaded.filter((m) => m.free).slice(0, 3) : [];
           set((s) => ({
             providerCatalogs: { ...s.providerCatalogs, [providerId]: merged },
+            ...(free.length > 0 ? { openrouterFreeModels: free, openrouterFreeModelsLoaded: true } : {}),
           }));
           return merged;
         } catch {
@@ -642,6 +650,31 @@ export const useApp = create<State>((set, get) => {
       const targets = get().providers.filter((p) => p.status === "ready" && providerHasFullCatalog(p));
       if (targets.length === 0) return;
       await Promise.all(targets.map((p) => get().loadProviderCatalog(p.id)));
+    },
+
+    loadOpenRouterFreeModels: async (opts) => {
+      if (!opts?.force && get().openrouterFreeModelsLoaded) return get().openrouterFreeModels;
+      if (!opts?.force && openrouterFreeInFlight) return openrouterFreeInFlight;
+      const epoch = sessionEpoch;
+      set({ openrouterFreeModelsLoading: true });
+      const promise = (async () => {
+        try {
+          const loaded = await api.openrouterFreeModels();
+          if (epoch !== sessionEpoch || get().status === "locked") return get().openrouterFreeModels;
+          const free = Array.isArray(loaded) ? loaded.slice(0, 3) : [];
+          set({ openrouterFreeModels: free, openrouterFreeModelsLoaded: true });
+          return free;
+        } catch {
+          return get().openrouterFreeModels;
+        } finally {
+          if (epoch === sessionEpoch) {
+            openrouterFreeInFlight = null;
+            set({ openrouterFreeModelsLoading: false });
+          }
+        }
+      })();
+      openrouterFreeInFlight = promise;
+      return promise;
     },
     upsertProject: (p) => set((s) => ({ projects: s.projects.some((x) => x.id === p.id) ? s.projects.map((x) => (x.id === p.id ? p : x)) : [p, ...s.projects] })),
     removeProject: (id) => set((s) => ({ ...cache.remove(s, [`new:${id}`]), projects: s.projects.filter((p) => p.id !== id) })),
@@ -749,6 +782,7 @@ export function findModel(
   providers: ProviderInfo[],
   ref: ModelRef | null | undefined,
   catalogs?: Record<string, ModelInfo[]>,
+  extraModels?: readonly ModelInfo[],
 ): ModelInfo | null {
   if (!ref) return null;
   const provider = providers.find((p) => p.id === ref.provider);
@@ -756,6 +790,8 @@ export function findModel(
   if (known) return known;
   const fromCatalog = catalogs?.[ref.provider]?.find((m) => m.id === ref.id);
   if (fromCatalog) return fromCatalog;
+  const fromExtra = extraModels?.find((m) => m.provider === ref.provider && m.id === ref.id);
+  if (fromExtra) return fromExtra;
   return { provider: ref.provider, id: ref.id, name: ref.id };
 }
 

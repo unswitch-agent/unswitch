@@ -2,6 +2,8 @@
 // Authoritative VM lifecycle, network policy, and mode state live in the outside Vault Broker (`BrowserAuthority`).
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/broker/browser-authority.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
+import type { ToolSpec } from "../../server/core/tools.ts";
+import { BROWSER_TAB_CRASHED } from "../../shared/browser-navigation.ts";
 import { emit, LOCAL_USER } from "../../server/store/db.ts";
 
 interface TakeoverWaiter {
@@ -176,3 +178,15 @@ class BrowserSessionBridge {
 }
 
 export const browserBridge = new BrowserSessionBridge();
+
+/** Forget a session the broker closed after a tab crash, so the next browser_open starts a new one. */
+export function forgetsCrashedSession(spec: ToolSpec): ToolSpec {
+  return { ...spec, run: async (args, ctx, signal) => {
+    try {
+      return await spec.run(args, ctx, signal);
+    } catch (error) {
+      if (error instanceof Error && error.message === BROWSER_TAB_CRASHED) await browserBridge.stopForChat(ctx.chatId);
+      throw error;
+    }
+  } };
+}

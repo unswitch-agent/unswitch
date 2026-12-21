@@ -112,6 +112,7 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
   const navigate = useNavigate();
   const providers = useApp(s => s.providers);
   const catalogs = useApp(s => s.providerCatalogs);
+  const openrouterFreeModels = useApp(s => s.openrouterFreeModels);
   const [editing, setEditing] = useState<{ draft: TodaySettings; initial: TodaySettings }>();
   const [permissionError, setPermissionError] = useState(false);
   const [localAlerts, setLocalAlerts] = useState(() => readFlag(STORAGE_KEYS.todayAlerts) && alertsAvailable() && Notification.permission === "granted");
@@ -130,7 +131,7 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
   const conflict = !!editing && JSON.stringify(editing.initial) !== JSON.stringify(settings);
   const enabled = onboarding || draft.enabled;
   const needsSource = enabled && !hasTodaySource(draft);
-  const model = findModel(providers, draft.model, catalogs);
+  const model = findModel(providers, draft.model, catalogs, openrouterFreeModels);
   const intervalOK = Number.isInteger(draft.intervalMinutes) && draft.intervalMinutes >= 15 && draft.intervalMinutes <= 720;
   const remindersOK = Number.isInteger(draft.reminderMinutes) && draft.reminderMinutes >= 0 && draft.reminderMinutes <= 120;
   const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));

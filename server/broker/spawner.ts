@@ -480,17 +480,17 @@ export class BrokerSpawner {
     });
     const limits = {
       "native-observer": 3,
-      "run-guest": 4,
-      "file-worker": 8,
-      "document-worker": 4,
+      "run-guest": 6,
+      "file-worker": 10,
+      "document-worker": 6,
       "ml-worker": 8,
-      "stdio-mcp": 4,
-      "claude-code": 4,
+      "stdio-mcp": 6,
+      "claude-code": 7,
       "computer-use": 8,
     };
     const count = this.spawnSlots.get(profile.kind) ?? 0;
     const total = Array.from(this.spawnSlots.values()).reduce((a, b) => a + b, 0);
-    if (count >= limits[profile.kind] || total >= 32) throw new Error("All process slots for this operation are in use.");
+    if (count >= limits[profile.kind] || total >= 40) throw new Error("All process slots for this operation are in use.");
     this.spawnSlots.set(profile.kind, count + 1);
     const releaseSlot = () => this.spawnSlots.set(profile.kind, (this.spawnSlots.get(profile.kind) ?? 1) - 1);
     try {

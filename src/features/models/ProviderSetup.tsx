@@ -1,5 +1,5 @@
 import type { ModelInfo, VerifyResult } from "@shared/types";
-import { ArrowLeft, CircleAlert, CircleCheck, ExternalLink, KeyRound, LogIn, Search, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, CircleAlert, CircleCheck, ExternalLink, KeyRound, LogIn, Search, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { useEffect, useId, useState } from "react";
 import { ProviderMark } from "@/design/icons";
@@ -30,6 +30,8 @@ function defaultMethod(group: ProviderGroup | undefined, requestedId: string): A
 export function ProviderSetup({ providerId, onBack, onDone }: { providerId: string; onBack?: () => void; onDone: (model: ModelInfo) => void }) {
   const t = useT();
   const providers = useApp((s) => s.providers);
+  const openrouterFreeModels = useApp((s) => s.openrouterFreeModels);
+  const openrouterFreeModelsLoading = useApp((s) => s.openrouterFreeModelsLoading);
   const group = findProviderGroup(providers, providerId);
   const [method, setMethod] = useState<AuthMethod>(() => defaultMethod(group, providerId));
   const [key, setKey] = useState("");
@@ -51,7 +53,11 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
     setPhase({ name: "idle" });
     setShowDetail(false);
     setModelId("");
-    setMethod(defaultMethod(findProviderGroup(useApp.getState().providers, providerId), providerId));
+    const currentGroup = findProviderGroup(useApp.getState().providers, providerId);
+    setMethod(defaultMethod(currentGroup, providerId));
+    if (currentGroup?.id === "openrouter" || providerId === "openrouter") {
+      void useApp.getState().loadOpenRouterFreeModels();
+    }
   }, [providerId]);
 
   if (!group) return null;
@@ -80,11 +86,56 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
   const useSignIn = !connected && canSignIn && !useKey;
   const showMethodSwitch = isSplitProvider || (!connected && canSignIn && canUseKey);
   const isSubscriptionProvider = group.id === "claude" || group.id === "openai";
-  const choices = allModels ?? provider.models;
-  const filteredChoices = allModels ? filterCatalogModels(allModels, modelQuery, provider.name) : choices;
+  const isOpenRouter = provider.id === "openrouter";
+  const regularModels = isOpenRouter ? provider.models.filter((m) => !m.free) : provider.models;
+  const liveFreeModels = isOpenRouter
+    ? mergeProviderModels(openrouterFreeModels, (allModels ?? []).filter((m) => m.free)).slice(0, 3)
+    : [];
+  const choices = allModels
+    ? mergeProviderModels(allModels.filter((m) => !m.free), liveFreeModels)
+    : mergeProviderModels(regularModels, liveFreeModels);
+  const filteredRegularChoices = allModels
+    ? filterCatalogModels(allModels.filter((m) => !m.free), modelQuery, provider.name)
+    : regularModels;
+  const filteredFreeChoices = allModels
+    ? filterCatalogModels(liveFreeModels, modelQuery, provider.name)
+    : liveFreeModels;
   const selectedId = modelId || provider.models.find((m) => m.recommended)?.id || provider.models[0]?.id || "";
   const chosen = choices.find((m) => m.id === selectedId) ?? provider.models[0];
   const canVerify = Boolean(chosen) && (connected || (useKey && key.trim().length > 8)) && phase.name !== "verifying";
+
+  const renderFreeModelsSection = (items: ModelInfo[], showLoading: boolean, showSlug: boolean) => {
+    if (!isOpenRouter || (items.length === 0 && !showLoading)) return null;
+    return (
+      <div className="mt-2 space-y-2 border-t border-line pt-3">
+        <p className="text-xs font-semibold text-ink-2">{t("models.freeSectionTitle")}</p>
+        <div className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn-soft/50 px-3 py-2 text-xs leading-relaxed text-ink-2">
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" aria-hidden />
+          <p className="min-w-0 flex-1">{t("models.freeDisclaimer")}</p>
+        </div>
+        {showLoading && items.length === 0 ? (
+          <p className="flex items-center gap-2 px-1 py-1 text-xs text-ink-3" role="status">
+            <Spinner className="size-3.5 text-ink-3" />
+            {t("models.freeLoading")}
+          </p>
+        ) : (
+          items.map((m) => (
+            <RadioCard
+              key={m.id}
+              value={m.id}
+              title={m.name}
+              badge={
+                <span className="rounded-full bg-sunken px-2 py-0.5 text-xs font-semibold text-ink-2 group-data-[state=checked]:bg-surface">
+                  {t("models.freeBadge")}
+                </span>
+              }
+              description={showSlug && m.id !== m.name ? `${m.id}${m.note ? ` · ${m.note}` : ""}` : m.note}
+            />
+          ))
+        )}
+      </div>
+    );
+  };
 
   const verify = async () => {
     if (!chosen) return;
@@ -339,14 +390,14 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                       </button>
                     )}
                   </div>
-                  {filteredChoices.length > 0 ? (
+                  {filteredRegularChoices.length > 0 || filteredFreeChoices.length > 0 ? (
                     <RadioGroup.Root
                       value={selectedId}
                       onValueChange={setModelId}
                       aria-label={t("models.modelLabel")}
-                      className="grid max-h-64 gap-2 overflow-y-auto overscroll-contain pr-1"
+                      className="grid max-h-72 gap-2 overflow-y-auto overscroll-contain pr-1"
                     >
-                      {filteredChoices.map((m) => (
+                      {filteredRegularChoices.map((m) => (
                         <RadioCard
                           key={m.id}
                           value={m.id}
@@ -361,6 +412,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                           description={m.id !== m.name ? `${m.id}${m.note ? ` · ${m.note}` : ""}` : m.note}
                         />
                       ))}
+                      {renderFreeModelsSection(filteredFreeChoices, false, true)}
                     </RadioGroup.Root>
                   ) : (
                     <p className="rounded-2xl border border-line bg-sunken/50 px-4 py-3 text-sm text-ink-3">
@@ -370,7 +422,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                 </div>
               ) : (
                 <RadioGroup.Root value={selectedId} onValueChange={setModelId} aria-label={t("models.modelLabel")} className="grid gap-2">
-                  {provider.models.map((m) => (
+                  {regularModels.map((m) => (
                     <RadioCard
                       key={m.id}
                       value={m.id}
@@ -385,6 +437,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                       description={m.note}
                     />
                   ))}
+                  {renderFreeModelsSection(liveFreeModels, openrouterFreeModelsLoading, false)}
                 </RadioGroup.Root>
               )}
             </div>

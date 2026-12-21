@@ -1135,6 +1135,12 @@ fn any_browser_input() -> BrowserReviewInput {
             key_submits: kani::any(),
             session,
         },
+        4 => BrowserReviewInput::Upload {
+            images_only: kani::any(),
+            cross_origin_form: kani::any(),
+            site_uploads_granted: kani::any(),
+            session,
+        },
         _ => BrowserReviewInput::Pointer {
             action_valid: kani::any(),
             url_valid: kani::any(),
@@ -1251,6 +1257,7 @@ fn proof_browser_review_scheduled_never_uses_session_or_link_grants() {
         | BrowserReviewInput::Click { session, .. }
         | BrowserReviewInput::Type { session, .. }
         | BrowserReviewInput::Press { session, .. }
+        | BrowserReviewInput::Upload { session, .. }
         | BrowserReviewInput::Pointer { session, .. } => {
             session.scheduled = true;
         }
@@ -1263,6 +1270,7 @@ fn proof_browser_review_scheduled_never_uses_session_or_link_grants() {
                 | BrowserAllowGrant::Links
                 | BrowserAllowGrant::SiteActions
                 | BrowserAllowGrant::Typing
+                | BrowserAllowGrant::SiteUploads
         }
     ));
     if let BrowserReviewDecision::Ask { session_offer, .. } = out {
@@ -1287,6 +1295,39 @@ fn proof_browser_review_press_never_uses_site_actions_grant() {
             grant: BrowserAllowGrant::SiteActions | BrowserAllowGrant::Typing | BrowserAllowGrant::Links
         }
     ));
+}
+
+/// Files go without a card only as images, to the page's own form, under that site's upload choice,
+/// and that choice covers nothing else.
+#[kani::proof]
+fn proof_browser_review_uploads_need_their_own_image_choice() {
+    let input = any_browser_input();
+    let out = evaluate_browser_review_core(&input);
+    let own_choice = matches!(
+        out,
+        BrowserReviewDecision::Allow {
+            grant: BrowserAllowGrant::SiteUploads
+        }
+    );
+    match input {
+        BrowserReviewInput::Upload {
+            images_only,
+            cross_origin_form,
+            site_uploads_granted,
+            session,
+        } => {
+            assert!(!matches!(out, BrowserReviewDecision::Allow { .. }) || own_choice);
+            assert!(
+                !own_choice
+                    || (images_only
+                        && !cross_origin_form
+                        && site_uploads_granted
+                        && !session.scheduled
+                        && session.origin_in_approved_origins)
+            );
+        }
+        _ => assert!(!own_choice),
+    }
 }
 
 fn any_phrase_kind() -> PhraseKind {

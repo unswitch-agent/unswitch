@@ -24,6 +24,10 @@ export async function pairedReadFixture(t: TestContext, interactive = false) {
   app.use("/api/*", sessionOnly);
   app.route("/api", sessionRoutes);
   app.route("/api", connectionRoutes);
+  app.post("/api/chats/:id/messages", async c => {
+    await commitSignedBrokerAction(c, true);
+    return c.json({ ok: true });
+  });
   app.post("/api/chats/:id/decisions", async c => {
     await commitSignedBrokerAction(c, true);
     return c.json({ ok: true });

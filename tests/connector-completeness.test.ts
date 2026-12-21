@@ -419,8 +419,10 @@ it("reviews an iCloud occurrence and applies its edit only while its listed ETag
       try {
         const result = await unattended.callTool(effect + outdated, tool, await request(effect + outdated));
         assert.equal(result.isError, true);
-        if (!outdated) assert.match(result.text, /requires a person/);
-        assert.ok(!unattended.stoppedFor);
+        if (!outdated) {
+          assert.match(result.text, /needs your approval/);
+          assert.ok(unattended.stoppedFor);
+        }
       } finally { unattended.stop(); }
     }
     stale = false;
@@ -688,7 +690,7 @@ it("attaches generated podcasts and documents to Gmail with recipient-scoped sta
     };
     const autoSend = await unattended.callTool("auto-pod", tool.name, delivery);
     assert.equal(autoSend.isError, true);
-    assert.match(autoSend.text, /requires a person/);
+    assert.match(autoSend.text, /needs your approval/);
     assert.equal(delivered.length, 1);
     const attended = new RunSession(LOCAL_USER, scheduledChat, { provider: "test", id: "test", name: "Test" }, [tool]);
     try {

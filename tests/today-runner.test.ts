@@ -239,6 +239,64 @@ test("goals wait for new information, retain progress and finish without competi
   assert.equal(activeRunCount(uid), 0);
 });
 
+test("cloud Today model runs beyond the 2-slot local cap up to 5 concurrent slots", { timeout: 10_000 }, async () => {
+  const cloud = { provider: "today-cloud-fixture", id: "cloud", name: "Cloud Fixture" };
+  let runs = 0;
+  registerModelProvider({
+    id: cloud.provider,
+    displayName: cloud.name,
+    localOnly: false,
+    order: -98,
+    runTurn: async ({ session }) => {
+      assert.ok(session instanceof RunSession);
+      runs++;
+      const report = await session.callTool("report", "today_report", {
+        items: [], outcome: "completed", progress: "Done", completedSteps: 1,
+      });
+      assert.equal(report.isError, false, report.text);
+      return { failure: null };
+    },
+    allModels: () => [cloud],
+    modelInfo: () => cloud,
+    completeOnce: async () => "",
+    removeKey: async () => {},
+    verify: async () => ({ ok: true }),
+    listInfo: async () => ({
+      id: cloud.provider,
+      name: cloud.name,
+      product: "",
+      tagline: "",
+      routes: [],
+      status: "ready",
+      models: [cloud],
+    }),
+  });
+  const state = user(uid);
+  state.settings.defaultModel = cloud;
+  setTodaySettings(uid, settings({ model: cloud }), 0);
+  state.today!.nextCheckAt = Infinity;
+
+  const held = ["c-slot-1", "c-slot-2", "c-slot-3", "c-slot-4"];
+  for (const id of held) reserveScheduledSlot(uid, id, undefined, cloud);
+  try {
+    // 4 cloud slots occupied -> 5th slot is still available for cloud Today
+    const done = completion();
+    const goal = createGoal(uid, { objective: "Draft summary", steps: ["Draft"], projectId: null });
+    await done;
+    assert.equal(runs, 1);
+    assert.equal(goal.status, "completed");
+
+    // 5 cloud slots occupied -> blocks a 6th
+    reserveScheduledSlot(uid, "c-slot-5", undefined, cloud);
+    createGoal(uid, { objective: "Queued draft", steps: ["Draft"], projectId: null });
+    await setImmediate();
+    assert.equal(runs, 1);
+  } finally {
+    for (const id of [...held, "c-slot-5"]) clearRunTimer(id);
+  }
+  assert.equal(activeRunCount(uid), 0);
+});
+
 test("recovery never retries uncertain writes, and expired assignments stop", async () => {
   setTodaySettings(uid, settings({ notes: true }), 0);
   const state = user(uid);

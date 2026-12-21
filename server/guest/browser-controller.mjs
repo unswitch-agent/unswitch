@@ -4,6 +4,7 @@
 // - fd 4: opaque binary multiplexed proxy tunnel to OS-sandboxed `browser-proxy-worker.mjs`
 // - stdin / stdout: newline-delimited JSON control frames with Vault Broker (`BrowserAuthority`)
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { Socket } from "node:net";
 import { createHash } from "node:crypto";
@@ -129,7 +130,8 @@ try {
       },
       sandbox: { vmm: "qemu", qemuPath },
       cpus: 2,
-      memory: "2G",
+      // Chromium sizes each tab from the VM. With 2G, a heavy site crashes its tab near 1 GB.
+      memory: os.totalmem() >= 15 * 1024 ** 3 ? "4G" : "2G",
       rootfs: { mode: "readonly" },
       tmpfs: {
         "/tmp": { size: "128m" },

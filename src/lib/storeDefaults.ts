@@ -47,6 +47,9 @@ export interface FreshSensitiveState {
   providers: ProviderInfo[];
   providerCatalogs: Record<string, ModelInfo[]>;
   providerCatalogLoading: Record<string, boolean>;
+  openrouterFreeModels: ModelInfo[];
+  openrouterFreeModelsLoading: boolean;
+  openrouterFreeModelsLoaded: boolean;
   chats: Chat[];
   projects: Project[];
   connections: Connection[];
@@ -114,6 +117,9 @@ export function createFreshSensitiveState(): FreshSensitiveState {
     providers: [],
     providerCatalogs: {},
     providerCatalogLoading: {},
+    openrouterFreeModels: [],
+    openrouterFreeModelsLoading: false,
+    openrouterFreeModelsLoaded: false,
     chats: [],
     projects: [],
     connections: [],

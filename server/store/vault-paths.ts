@@ -14,6 +14,8 @@ export const VAULT_DIR_NAME = "broker-private";
 export const TELEGRAM_VAULT_KEY = "telegram:bot";
 export const SLACK_CHANNEL_VAULT_KEY = "slack-channel:bot";
 export const OPENBUDGET_VAULT_KEY = "openbudget:oauth";
+/** Signed "Always allow" choices for account changes. */
+export const CHANGE_GRANTS_KEY = "policy:changes:v1";
 export const VAULT_FILES = ["vault.enc", "vault.key", "vault.key.dpapi", "pending-removals.json"] as const;
 export const VAULT_TEMP_FILES = ["vault.key.tmp", "vault.enc.tmp", "vault.enc.rollback", "vault.enc.rollback.retired"] as const;
 export const VAULT_PRIVATE_FILES = [...VAULT_FILES] as const;
@@ -45,6 +47,7 @@ export const KEEP_KEYS_RESET_BLOBS = [
   "policy:web-disclosure:v2",
   "policy:dispatch:v1",
   "policy:dispatch:v2",
+  CHANGE_GRANTS_KEY,
   "policy:web-connector-exceptions:v1",
   "policy:web-installed-apps:v1",
   "policy:host-meta:v1",

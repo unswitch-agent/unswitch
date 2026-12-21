@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setImmediate as tick } from "node:timers/promises";
+import { waitsForApproval } from "./helpers/wait-for-approval.ts";
 import { Hono } from "hono";
+import { graph, initial, transition, type Event, type Owner } from "../formal/trust-machine.ts";
+import { commitConnectionPolicy } from "../server/connectors/connection-permissions.ts";
 import { SERVER_PLUGINS } from "../plugins/index.ts";
 import { effectiveAccountScope } from "../server/connectors/composio/operations.ts";
 import { reviewHealthRead, setHealthReadPolicies } from "../server/connectors/health-consent.ts";
@@ -10,7 +12,7 @@ import { commitPluginSettings, lookupDisclosureGranted, mountPluginRoutes, regis
 import type { ToolSpec } from "../server/core/tools.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
-import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { LOCAL_USER, resetUser, user, _reloadFromDiskForTest } from "../server/store/db.ts";
 import {
   deriveRememberOffer, DISCLOSURE_TRUST_OWNERS, LOOKUP_DISCLOSURE_PLUGINS, PLUGIN_READ_POLICIES,
   type DisclosureTrustTarget, type LookupDisclosurePlugin, type PluginReadPolicyKey,
@@ -24,6 +26,8 @@ mountPluginRoutes(routes);
 routes.route("/api", connectionRoutes);
 
 interface Lookup {
+  owner: Owner;
+  revokeRead: () => void;
   spec: Pick<ToolSpec, "app" | "pluginId" | "targetIdentity" | "review" | "accountReads">;
   target: Extract<DisclosureTrustTarget, { kind: "plugin" | "connection" }>;
   replace: () => void;
@@ -42,6 +46,11 @@ function pluginLookup(id: LookupDisclosurePlugin, scope: PluginReadPolicyKey): L
   if (id === "garmin" || id === "oura") setHealthReadPolicies(uid, id, { readPolicy: "allow" });
   else setPluginReadPolicy(uid, id, "allow", scope);
   return {
+    owner: id === "garmin" || id === "oura" ? "health" : "plugin",
+    revokeRead: () => {
+      if (id === "garmin" || id === "oura") setHealthReadPolicies(uid, id, { readPolicy: "chat" });
+      else setPluginReadPolicy(uid, id, "each", scope);
+    },
     spec: {
       app: id, pluginId: id, targetIdentity,
       review: (_args, ctx) => id === "garmin" || id === "oura" ? reviewHealthRead(id, label, ctx)
@@ -49,7 +58,7 @@ function pluginLookup(id: LookupDisclosurePlugin, scope: PluginReadPolicyKey): L
     },
     target: { kind: "plugin", pluginId: id, label },
     replace: () => { generation++; },
-    trusted: () => lookupDisclosureGranted(state, id, targetIdentity()),
+    trusted: () => lookupDisclosureGranted(user(uid), id, targetIdentity()),
     revoke: () => routes.request("/api" + path, { method }),
   };
 }
@@ -61,6 +70,9 @@ function connectorLookup(app: AppId): Lookup {
   Object.assign(conn, { state: "ready", live: true, access: "read", readPolicy: "allow", disclosurePolicy: "ask",
     userDisabled: false, uninstalled: false, disconnected: false, accounts: [account] });
   return {
+    owner: "account",
+    revokeRead: () => commitConnectionPolicy(user(uid).connections.find(c => c.app === app)!,
+      { readPolicy: "each", accountReadGrants: [] }),
     spec: {
       app, targetIdentity: () => String(account.connectedAt),
       accountReads: args => [{ app, accountId: account.composioId ?? account.id, label: account.label,
@@ -69,7 +81,7 @@ function connectorLookup(app: AppId): Lookup {
     },
     target: { kind: "connection", app, label: conn.name },
     replace: () => { account.connectedAt++; },
-    trusted: () => conn.disclosurePolicy === "trust",
+    trusted: () => user(uid).connections.find(c => c.app === app)?.disclosurePolicy === "trust",
     revoke: () => routes.request("/api/connections/" + app, { method: "PATCH",
       headers: { "content-type": "application/json" }, body: JSON.stringify({ disclosurePolicy: "ask" }) }),
   };
@@ -79,7 +91,7 @@ function connectorLookup(app: AppId): Lookup {
 // HTTP revocations. The transport and verified target are disposable provider fixtures.
 async function exercise(lookup: Lookup) {
   const state = user(uid);
-  const chat: Chat = { id: "fixture-chat", title: "Fixture", createdAt: 1, updatedAt: 1, projectId: null,
+  let chat: Chat = { id: "fixture-chat", title: "Fixture", createdAt: 1, updatedAt: 1, projectId: null,
     model: null, running: false, waiting: null, pinned: false, memoryPaused: true, preview: "", privateSources: ["notes"] };
   state.chats.push(chat);
   const token = "fixture_12001";
@@ -98,7 +110,7 @@ async function exercise(lookup: Lookup) {
   const prompt = async (id: string, args: { query: string }) => {
     const before = calls;
     const pending = call(id, args);
-    await tick();
+    assert.ok(await waitsForApproval(run, pending), id);
     assert.equal(calls, before, id);
     const card = run.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
     assert.ok(card, id);
@@ -142,6 +154,20 @@ async function exercise(lookup: Lookup) {
     assert.equal(lookup.trusted(), true);
     assert.equal((await call("reuse", filter)).isError, false);
     assert.equal(calls, 6);
+    run.stop();
+    _reloadFromDiskForTest();
+    assert.equal(lookup.trusted(), true, label + " lost trust on reload");
+    chat = { ...chat, id: "after-restart", readGrants: [], privateSources: ["notes"] };
+    user(uid).chats.push(chat);
+    (user(uid).disclosureEvidence ??= {})[chat.id] = { tokens: [[token, "notes"]], results: [], overflow: true, incomplete: true };
+    run = start();
+    run.recordPromptSource("notes", false, token);
+    for (const [index, args] of [filter, { query: token + " changed" }, filter].entries()) {
+      const delivery = await call("after-restart-" + index, args);
+      assert.equal(delivery.isError, false, delivery.text);
+    }
+    assert.equal(run.current.parts?.filter(p => p.type === "approval").length ?? 0, 0, label);
+    assert.equal(calls, 9, label);
     assert.equal(await run.gate("queued", tool.name, overflowFilter, AbortSignal.timeout(4000)), null);
     assert.equal((await lookup.revoke()).status, 200);
     assert.equal(lookup.trusted(), false);
@@ -150,7 +176,7 @@ async function exercise(lookup: Lookup) {
     assert.ok(run.decide({ partId: after.card.id, decision: "deny", via: "click" }));
     assert.equal((await after.pending).isError, true);
     assert.equal(lookup.trusted(), false);
-    assert.equal(calls, 6);
+    assert.equal(calls, 9);
     if (lookup.target.kind === "plugin") {
       const regrant = await prompt("explicit new grant", overflowFilter);
       assert.ok(run.decide({ partId: regrant.card.id, decision: "approve", via: "click", always: true }));
@@ -161,7 +187,7 @@ async function exercise(lookup: Lookup) {
       const replacement = await prompt("replacement does not inherit trust", overflowFilter);
       assert.ok(run.decide({ partId: replacement.card.id, decision: "deny", via: "click" }));
       assert.equal((await replacement.pending).isError, true);
-      assert.equal(calls, 7);
+      assert.equal(calls, 10);
     }
   } finally { run.stop(); }
 }
@@ -204,3 +230,78 @@ test("a replacement account or collection cannot inherit or resurrect a previous
     assert.equal(lookupDisclosureGranted(state, id, "fixture-target"), false, id);
   }
 });
+
+// Replay each edge from a clean store, including its shortest path, through
+// RunSession. Observe the cards *and* dispatch counts, then probe the successor
+// from a different chat. Never use a policy resolver to predict a prompt.
+async function replay(factory: () => Lookup, path: Event[], trace: string) {
+  resetUser(uid);
+  const lookup = factory();
+  lookup.revokeRead();
+  let state = initial;
+  let serial = 0;
+  let calls = 0;
+  const tool: ToolSpec = {
+    ...lookup.spec, name: "fixture_lookup", label: "Lookup", live: true, readsPrivateData: true,
+    description: "Lookup", parameters: {}, running: () => "Lookup",
+    run: () => { calls++; return { text: "Fixture result", summary: "Lookup" }; },
+  };
+  const step = async (event: Event) => {
+    const before = calls;
+    const { next, prompts, deliveries } = transition(lookup.owner, state, event);
+    if (event === "restart") _reloadFromDiskForTest();
+    else if (event === "revoke-read") lookup.revokeRead();
+    else if (event === "revoke-trust") assert.equal((await lookup.revoke()).status, 200, trace);
+    else {
+      const chat: Chat = { id: "fixture-" + ++serial, title: "Fixture", createdAt: 1, updatedAt: 1, projectId: null,
+        model: null, running: false, waiting: null, pinned: false, memoryPaused: true, preview: "", privateSources: ["notes"] };
+      user(uid).chats.push(chat);
+      const run = new RunSession(uid, chat, { provider: "fixture", id: "fixture", name: "Fixture" }, [tool]);
+      const token = "fixture_" + (12000 + serial);
+      run.recordPromptSource("notes", false, token);
+      const work = run.callTool(chat.id, tool.name, event.sensitive ? { query: token } : {}, AbortSignal.timeout(4000));
+      const cards = () => run.current.parts?.filter((p): p is ApprovalPart => p.type === "approval") ?? [];
+      try {
+        for (const { kind, answer } of prompts) {
+          assert.ok(await waitsForApproval(run, work), trace);
+          assert.equal(calls, before, trace);
+          const card = cards().find(p => p.status === "pending");
+          assert.equal(card?.remember?.kind, kind, trace);
+          assert.ok(card?.canAlways, trace);
+          assert.ok(run.decide({ partId: card.id, decision: answer === "deny" ? "deny" : "approve",
+            via: answer === "voice" ? "voice" : "click", always: answer === "always" }), trace);
+        }
+        assert.equal(await waitsForApproval(run, work), false, trace);
+        assert.deepEqual(cards().map(card => card.remember?.kind), prompts.map(p => p.kind), trace);
+        const result = await work;
+        assert.equal(result.isError, !deliveries, trace + " " + result.text);
+        assert.deepEqual(cards().map(card => !!card.savedConsent), prompts.map(p => p.answer === "always"), trace);
+      } finally { run.stop(); await work; }
+    }
+    assert.equal(calls - before, deliveries, trace);
+    assert.equal(lookup.trusted(), next.trust, trace);
+    state = next;
+  };
+  for (const event of path) await step(event);
+  // A denial is a non-mutating observation of a missing grant. If both
+  // grants are present this must deliver, silently, with changed arguments.
+  for (const sensitive of [false, true]) await step({ sensitive, read: "deny", disclosure: "deny" });
+}
+
+function checkGraph(name: string, factory: () => Lookup) {
+  test("exhaustive trust graph for " + name, async t => {
+    resetUser(uid);
+    const owner = factory().owner;
+    const { states, edges } = graph(owner);
+    // A shrinking graph must fail even when all remaining paths pass.
+    assert.deepEqual([states, edges.length], { account: [4, 44], health: [3, 24], plugin: [4, 35] }[owner], name);
+    for (const path of edges) await replay(factory, path, JSON.stringify({ name, path }));
+    t.diagnostic(name + " " + states + " states, " + edges.length + " edges, " + edges.length * 2 + " successor probes");
+  });
+}
+
+for (const app of APP_IDS) checkGraph(app, () => connectorLookup(app));
+for (const id of LOOKUP_DISCLOSURE_PLUGINS) {
+  const keys = id === "garmin" || id === "oura" ? ["readPolicy"] as const : PLUGIN_READ_POLICIES[id];
+  for (const key of keys) checkGraph(id + "." + key, () => pluginLookup(id, key));
+}

@@ -6,7 +6,9 @@ import { getBrokerClient } from "../../server/broker/client.ts";
 import { showInvisible } from "../../server/connectors/review-card.ts";
 import type { ToolContext, ToolSpec } from "../../server/core/tools.ts";
 import { resolveAttachableArtifact } from "../../server/store/chat-files.ts";
+import { isWebImage } from "../../server/security/browser-use.ts";
 import { user } from "../../server/store/db.ts";
+import { reviewBrowserUpload } from "./review.ts";
 import { browserBridge } from "./session-bridge.ts";
 
 function uploadPlan(args: Record<string, unknown>, ctx: ToolContext) {
@@ -33,7 +35,7 @@ export const browserUpload: ToolSpec = {
   name: "browser_upload", pluginId: "browser", scheduledConnector: "browser", app: "browser",
   label: "Attach files to a website", live: true, readsPrivateData: true, readsUntrustedExternal: true,
   recheckBeforeRun: true,
-  description: "Attach up to 10 user-uploaded or generated files from this chat (12 MiB total) to a file input. Requires one-time approval. Omit ref only if a site file picker is open.",
+  description: "Attach up to 10 user-uploaded or generated files from this chat (12 MiB total) to a file input. The user approves each upload, or can always allow images on a site. Omit ref only if a site file picker is open.",
   parameters: obj({ ref: opt(str({ description: "File input @eN from browser_snapshot." })),
     file_ids: arr(str(), { description: "Exact file_id values from this chat, never paths or URLs." }) }),
   running: () => "Attaching files in hosted browser",
@@ -42,8 +44,8 @@ export const browserUpload: ToolSpec = {
     try {
       const { files, target, field } = uploadPlan(args, ctx);
       const t = translator(user(ctx.userId).settings.locale);
-      return { outcome: "ask", sendsContent: true, opaqueContent: true, request: {
-        kind: "send", app: "browser", noAlways: true, oneTimeReason: "browser-upload",
+      const images = files.every(file => isWebImage(file.readBytes()));
+      return reviewBrowserUpload(images, field?.formActionOrigin, target.origin, ctx, browserBridge.getSnapshotForChat(ctx.chatId), {
         title: t("plugin.browser.upload"),
         fields: [
           { label: t("plugin.browser.website"), value: target.origin, source: "server" },
@@ -52,7 +54,7 @@ export const browserUpload: ToolSpec = {
           ...files.map(file => ({ label: file.sourceLabel, value: showInvisible(file.name) + " (" + file.bytes + " bytes)", source: "server" as const })),
           { label: t("plugin.browser.fileAccess"), value: t("plugin.browser.immediateAccess"), source: "server" },
         ],
-      } };
+      });
     } catch (error) {
       return { outcome: "refuse", reason: error instanceof Error ? error.message : "Invalid browser upload." };
     }

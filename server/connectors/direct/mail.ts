@@ -1,3 +1,4 @@
+import { isPermissionRefusal } from "../../broker/protocol.ts";
 import { translator } from "../../../shared/messages.ts";
 import { directAttachmentReader } from "./read-attachments.ts";
 import type { submitMail } from "../../broker/direct-accounts.ts";
@@ -56,6 +57,7 @@ import {
 const MAX_OUTBOUND_MAIL_BYTES = MAX_STANDARD_BODY_BYTES;
 
 function explainMailError(app: DirectMailAppId, err: unknown, verifying = false): Error {
+  if (isPermissionRefusal(err)) return err;
   if (app === "imap-mail") return normalizeImapError(err, verifying);
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();

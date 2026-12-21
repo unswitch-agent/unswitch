@@ -13,7 +13,7 @@ import type { LearnedProcedureUsageReceipt } from "./learning.ts";
 import type { MemoryKind, MemoryScope } from "./memory.ts";
 import type { ModelInfo, ModelRef, ThinkingEffort } from "./models.ts";
 import type { ScheduleApproval } from "./schedules.ts";
-import type { ModelDisclosureCategory, ModelDisclosureRules, WebPermission } from "./settings.ts";
+import type { ModelDisclosureCategory, ModelDisclosureRules, ModelDisclosureScope, WebPermission } from "./settings.ts";
 import type { VisualSpec } from "./visual.ts";
 
 export type { ChatGrantTarget, DisclosureTrustTarget, HealthReadTarget, OneTimeOnlyReason, RememberOffer };
@@ -265,6 +265,8 @@ export type ReadAccess = {
 
 export interface ApprovalPart {
   readAccess?: ReadAccess;
+  /** The account changes that Always allow on this card saves. */
+  changeAccess?: import("../account-changes.ts").AccountChanges;
   /** Optional controls for the current Hosted Browser VM, independent of saved site permissions. */
   browserSession?: import("../browser-navigation.ts").BrowserSessionOffer;
   /** Requested by click. The broker applies this only on dispatch to the reviewed scope. */
@@ -476,9 +478,13 @@ export interface SendMessageBody {
 }
 
 export interface DecisionBody {
+  modelConsent?: { provider: string; scope: ModelDisclosureScope };
   readAccess?: ReadAccess;
   openBudgetRead?: { operation: string; arguments: Record<string, unknown>; policyKey: string };
   browserSession?: import("../browser-navigation.ts").BrowserSessionChoice;
+  browserConsent?: import("../browser-navigation.ts").BrowserConsent;
+  /** Sent with Always allow, so the broker saves exactly the changes this card listed. */
+  changeAccess?: import("../account-changes.ts").AccountChanges;
   browserChatTyping?: true;
   /** Click-only opt-in to auto-approve subsequent Computer Use prompts for the reviewed app in this session. */
   desktopSession?: true;

@@ -11,7 +11,7 @@ import { asRecord } from "../../../shared/record.ts";
 import { listArgsFor } from "./tool-response.ts";
 import { toolkitPermissionScopes, validToolkit } from "./toolkits.ts";
 import { sensitiveLabel } from "../../../shared/sensitive-changes.ts";
-import { sameStandingGrant, standingGrant } from "../../../shared/standing-grants.ts";
+import { changeAllowedWithoutReview, sameStandingGrant, standingGrant } from "../../../shared/standing-grants.ts";
 // Composio Connect connector: exposes a curated subset of Composio's hosted MCP tools wrapped
 // with per-app access checks and approval review cards, and registers with the central
 // ToolProvider and SignInFlow registries.
@@ -290,13 +290,28 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
   const worst = SEVERITY.find((k) => judged.some((c) => c.kind === k));
   const pairs = new Set(asking.map((c) => `${c.app ?? `other:${c.other}`}|${c.kind}`));
   const only = asking[0];
-  const grants = asking.map(c => {
-    if (!c.app || !c.kind || c.sensitive || c.lasting || c.outbound || c.unverified || hasAlternateAccount(c.app, c.args)) return;
+  const onlyOtherEntry = only.other ? user(userId).otherApps.find((a) => a.id === only.other) : undefined;
+  const onlyOtherUntrusted = Boolean(only.other && onlyOtherEntry?.disclosurePolicy !== "trust");
+  const onlyAppConn = only.app ? user(userId).connections.find((c) => c.app === only.app) : undefined;
+  const onlyAppUntrusted = Boolean(only.app && onlyAppConn?.disclosurePolicy !== "trust");
+  const trustCall = (c: Judged) => ({ ...c, alternateAccount: Boolean(c.app && hasAlternateAccount(c.app, c.args)) });
+  const trustOpts = { appUntrusted: onlyAppUntrusted, otherUntrusted: onlyOtherUntrusted };
+
+  const outboundTrust = asking.some(c => c.outbound) ? resolveOutboundDisclosureTrust(asking.map(trustCall), trustOpts) : undefined;
+  // Trusting the destination would leave the change itself asking on the next call, so offer both together.
+  const withTrust = outboundTrust?.kind === "connection";
+  const unsaved = asking.filter(c => {
+    const conn = c.outbound && c.app && c.kind ? user(userId).connections.find(item => item.app === c.app) : undefined;
+    return !conn || !c.kind || !(c.sensitive ? c.sensitive.allowed
+      : changeAllowedWithoutReview(conn, c.kind, resolveSourceAccountId(userId, c.app, c.account)));
+  });
+  const grants = unsaved.map(c => {
+    if (!c.app || !c.kind || c.sensitive || c.lasting || (c.outbound && !withTrust) || c.unverified || hasAlternateAccount(c.app, c.args)) return;
     const conn = user(userId).connections.find(item => item.app === c.app);
     return standingGrant(conn, c.kind, resolveSourceAccountId(userId, c.app, c.account));
   });
-  const offered = collectBatchSensitiveGrants(only.app, asking.map(c => ({
-    app: c.app, unverified: c.unverified, outbound: c.outbound, alternateAccount: Boolean(c.app && hasAlternateAccount(c.app, c.args)), missing: c.sensitive?.missing,
+  const offered = collectBatchSensitiveGrants(only.app, unsaved.map(c => ({
+    app: c.app, unverified: c.unverified, outbound: c.outbound && !withTrust, alternateAccount: Boolean(c.app && hasAlternateAccount(c.app, c.args)), missing: c.sensitive?.missing,
   })));
   const locale = user(userId).settings.locale;
   const t = translator(locale);
@@ -317,10 +332,6 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
 
   const firstAskingAccount = only.account?.trim() || undefined;
   const firstAskingAcctKey = firstAskingAccount?.toLowerCase() ?? null;
-  const onlyOtherEntry = only.other ? user(userId).otherApps.find((a) => a.id === only.other) : undefined;
-  const onlyOtherUntrusted = Boolean(only.other && onlyOtherEntry?.disclosurePolicy !== "trust");
-  const onlyAppConn = only.app ? user(userId).connections.find((c) => c.app === only.app) : undefined;
-  const onlyAppUntrusted = Boolean(only.app && onlyAppConn?.disclosurePolicy !== "trust");
   const singleOtherTarget =
     opts.chatId &&
     asking.length > 0 &&
@@ -351,13 +362,6 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
           ...(firstAskingAccount ? { account: firstAskingAccount } : {}),
         }
       : undefined;
-
-  const trustCall = (c: Judged) => ({
-    app: c.app, other: c.other, appName: c.appName, kind: c.kind, unverified: c.unverified,
-    outbound: c.outbound, lasting: c.lasting, alternateAccount: Boolean(c.app && hasAlternateAccount(c.app, c.args)),
-    sensitive: c.sensitive,
-  });
-  const trustOpts = { appUntrusted: onlyAppUntrusted, otherUntrusted: onlyOtherUntrusted };
 
   if (judged.length === 1) {
     const fields = {
@@ -413,9 +417,10 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
       };
     }
     if (only.outbound) {
-      const disclosureTrustTarget = resolveOutboundDisclosureTrust([trustCall(only)], trustOpts);
+      const disclosureTrustTarget = outboundTrust;
       return {
         outcome: "ask",
+        ...(withTrust ? { grant, sensitiveGrants: offered } : {}),
         request: {
           ...card,
           fields: [...card.fields, outboundNote(only.appName)],
@@ -444,11 +449,8 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
   const note = asking.some((c) => c.lasting)
     ? [{ label: t("connector.review.note"), value: t("connector.review.lasting") }]
     : [];
-  const batchDisclosureTrustTarget = !grant && !offered && asking.some((c) => c.outbound === true)
-    ? resolveOutboundDisclosureTrust(asking.map(trustCall), trustOpts)
-    : undefined;
-  const batchChatGrant = !grant && !offered && !batchDisclosureTrustTarget && chatGrantTarget && optionalChatGrant ? optionalChatGrant : undefined;
-  const batchNoAlways = !grant && !offered && !batchDisclosureTrustTarget && !batchChatGrant;
+  const batchChatGrant = !grant && !offered && !outboundTrust && chatGrantTarget && optionalChatGrant ? optionalChatGrant : undefined;
+  const batchNoAlways = !grant && !offered && !outboundTrust && !batchChatGrant;
   return {
     outcome: "ask",
     grant,
@@ -459,7 +461,7 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
         : { kind: "read", reason: "read-disclosure" } as const),
       noAlways: batchNoAlways,
       ...(batchNoAlways ? { oneTimeReason: asking.some(c => c.unverified) ? ("unverified-tool" as const) : ("ungrantable-action" as const) } : {}),
-      ...(batchDisclosureTrustTarget ? { disclosureTrustTarget: batchDisclosureTrustTarget } : {}),
+      ...(outboundTrust ? { disclosureTrustTarget: outboundTrust } : {}),
       ...(batchChatGrant && chatGrantTarget ? { chatGrantTarget } : {}),
       actionCount: judged.length,
       actionScopes: asking.flatMap(call => call.sensitive?.scopes ?? []),

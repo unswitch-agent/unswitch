@@ -1,5 +1,13 @@
 # Release Notes
 
+## v0.1.17
+
+- **Live OpenRouter free models (testing only).** Setup and model pickers now fetch OpenRouter's live weekly ranking to show the top 3 tool-capable `:free` models with a clear non-production / non-ZDR notice, while paid OpenRouter models and `openrouter/auto` keep strict Zero Data Retention routing.
+- **Higher scheduled task concurrency.** Cloud models can run up to 5 scheduled tasks and Today jobs at the same time (up from 2), while local models stay capped at 2 concurrent runs.
+- **Saved account-change permissions and combined approvals.** Choosing **Always allow** for verified account changes stores a broker-verified grant for attended chats and can combine action and sensitive-data trust on a single card; scheduled runs continue to stop at changes needing broker confirmation.
+- **Hosted Browser image uploads and online text-reading permissions.** Save per-site **Upload images** permission for same-site forms in Hosted Browser (other files and cross-site forms keep per-action review), and save per-provider **Images for reading text** (`online_ocr`) and screenshot trust under **Connections → Chat model permissions**.
+- **Today and OpenBudget refinements.** Open Today items and briefs surface **Mark done** directly with **Restore** in **Completed**, and OpenBudget adds **Sign in again** without removing the plugin.
+
 ## v0.1.16
 
 - **Remembered read permissions.** Choose **Always allow** in Connections or in the conversation. Searches and follow-up reads for the same account can reuse that choice across chats until you revoke it. Writes, scheduled tasks and other accounts keep their own permissions.

@@ -2,6 +2,7 @@ import { browserAddress } from "../../shared/browser-navigation.ts";
 import {
   approvalConsent,
   type ApprovalConsent,
+  offerTrust,
   type OneTimeOnlyReason,
   type RememberOffer,
 } from "../../shared/consent-registry.ts";
@@ -38,7 +39,10 @@ function toWasmDisclosureTrust(target: Extract<RememberOffer, { kind: "disclosur
 function toWasmProposal(
   offer: RememberOffer | undefined,
   reason: OneTimeOnlyReason | undefined,
+  tool: string,
 ): WasmCardConsentProposal | undefined {
+  // The image choice belongs to the card that shows the image, and that card can save nothing else.
+  if (offer?.kind === "model-disclosure" && (offer.scope === "images") !== (tool === "online_ocr")) return undefined;
   if (reason && !offer) return { proposal: "one-time", one_time_reason: reason };
   if (!offer || reason) return undefined;
   switch (offer.kind) {
@@ -117,7 +121,10 @@ export function resolveCardConsent(
 ): ApprovalConsent | undefined {
   const consent = approvalConsent(offer, reason);
   if (!consent) return undefined;
-  const proposal = toWasmProposal(offer, reason);
+  // A combined offer must be allowed for each permission on its own.
+  const trust = offerTrust(offer);
+  if (trust && !resolveCardConsent({ kind: "disclosure-trust", target: trust }, reason, card)) return undefined;
+  const proposal = toWasmProposal(offer, reason, card.tool);
   if (!proposal) return undefined;
   const decision = wasmResolveCardConsent({
     proposal,

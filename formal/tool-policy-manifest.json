@@ -338,7 +338,9 @@
       "hasTargetIdentity": true,
       "hasOnApprove": false,
       "hasOnAlways": false,
-      "reviewKernelDecisions": []
+      "reviewKernelDecisions": [
+        "wasmEvaluateBrowserReview"
+      ]
     },
     {
       "name": "caldav_calendar_create_event",

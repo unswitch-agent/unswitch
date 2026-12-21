@@ -1,5 +1,4 @@
 import type {
-  Artifact,
   PresentationMeta,
   Slide,
   SlideChartType,
@@ -131,8 +130,4 @@ export interface PresentationSourceInput {
 
 export function compilePresentation(source: PresentationSourceInput): CompiledPresentation;
 
-export function presentationToMarkdown(
-  artifact: Pick<Artifact, "title" | "slides" | "presentation">,
-): string;
-
-export function isNumericCell(value: string): boolean;
+export { isNumericCell, presentationToMarkdown } from "./presentation/markdown.mjs";

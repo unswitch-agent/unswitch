@@ -7,6 +7,7 @@ import { ModelPermissionShortcut } from "@/features/connections/ModelContextPerm
 import { isBrowserModelSwitch } from "@/features/voice/voiceApproval";
 import { cn } from "@/design/ui";
 import { useT } from "@/lib/i18n";
+import { isOnlineOcr } from "@shared/consent-registry";
 import type { ApprovalPart } from "@shared/types";
 import { ChevronRight, X } from "lucide-react";
 import { useId, useState } from "react";
@@ -92,7 +93,7 @@ export function ApprovalCardBody({
   const lockedOpen = alwaysExpandDetails || part.verifyDisplayedRequest === true;
   const padX = compact ? "" : "px-4";
   const marginX = compact ? "" : "mx-4";
-  const onlineOcr = part.app === "model-provider" && part.oneTimeReason === "online-ocr";
+  const onlineOcr = isOnlineOcr(part);
   const excludedSet = new Set(excludedPreviewIds ?? []);
   const validPreviews = (part.previews ?? []).filter(
     (p) =>

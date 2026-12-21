@@ -8,15 +8,10 @@ import { normalizeRecipientEmail } from "@shared/mail-address";
 import { hasStandingGrant, sameStandingGrant, standingGrant } from "@shared/standing-grants";
 import { sensitiveChanges, supportedChanges, supportsWholeAccount, type SensitiveChange } from "@shared/sensitive-changes";
 import { consentControlId } from "./consentControls";
-import { allAccountsOf, displayAccount, effectTitle, isDirectMail, ordinaryChangeLabel } from "./shared";
+import { accountChangeLabel, allAccountsOf, displayAccount, effectTitle, isDirectMail, ordinaryChangeLabel } from "./shared";
 
 type Props = { conn: Connection; busy: boolean; save: (request: () => Promise<Connection>) => Promise<boolean> };
 type AccountProps = Props & { account: ConnectedAccount; saved: StandingGrant[] };
-
-function grantTitle(conn: Connection, grant: StandingGrant, locale: string) {
-  if (!grant.sensitive) return ordinaryChangeLabel(conn, grant.kind);
-  return [effectTitle(conn, grant.sensitive.effect, locale), grant.sensitive.target].filter(Boolean).join(" · ");
-}
 
 function Revoke({ conn, busy, save, grant, label }: Props & { grant: StandingGrant; label: string }) {
   const t = useT();
@@ -135,7 +130,7 @@ function AccountChanges({ ordinary, effects, ...props }: AccountProps & { ordina
           <span className="block text-sm font-semibold">{displayAccount(account)}</span>
           <span className="mt-0.5 block text-[0.8125rem] text-ink-3">
             {saved.length === 1
-              ? t("connections.singleException", { action: grantTitle(conn, saved[0], locale) })
+              ? t("connections.singleException", { action: accountChangeLabel(conn, saved[0], locale) })
               : saved.length ? t("connections.exceptionCount", { count: saved.length }) : t("connections.noExceptions")}
           </span>
         </span>
@@ -183,7 +178,9 @@ export function SensitiveChanges(props: Props) {
     if (account.status !== "active" || conn.userDisabled || conn.live === false) return [];
     const ordinary = conn.reviewActions.flatMap(kind => standingGrant(conn, kind, account.id) ?? []);
     // Only offer changes for an enrollment the registry can bind to a verified account.
-    const verified = effects.some(effect => standingGrant(conn, sensitiveChanges[effect].kind, account.id, { effect, target: null }));
+    // Some apps only have changes that always name a destination, so probe those with a placeholder one.
+    const verified = effects.some(effect => standingGrant(conn, sensitiveChanges[effect].kind, account.id,
+      { effect, target: supportsWholeAccount(effect) ? null : "destination" }));
     if (!ordinary.length && !verified) return [];
     const id = conn.connector === "direct" ? account.id : account.composioId;
     const saved = conn.standing.filter(g => {
@@ -206,7 +203,7 @@ export function SensitiveChanges(props: Props) {
         <Card className="divide-y divide-line">
           {unmatched.map(grant => {
             const account = accounts.find(a => (conn.connector === "direct" ? a.id : a.composioId) === grant.accountId && a.connectedAt === grant.connectedAt);
-            const title = grantTitle(conn, grant, locale);
+            const title = accountChangeLabel(conn, grant, locale);
             const label = `${account ? displayAccount(account) : grant.accountId} · ${title}`;
             return (
               <div key={JSON.stringify(grant)} data-consent-control={consentControlId(grant.sensitive ? "sensitive" : "standing")}

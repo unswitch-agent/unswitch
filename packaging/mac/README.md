@@ -88,8 +88,8 @@ Then have Apple check the installer, and attach the result to it:
 # Once: save your Apple ID, team and an app-specific password under a name.
 xcrun notarytool store-credentials unswitch-notary --apple-id you@example.com --team-id TEAMID
 
-xcrun notarytool submit packaging/mac/build/Unswitch-0.1.16.pkg --keychain-profile unswitch-notary --wait
-xcrun stapler staple packaging/mac/build/Unswitch-0.1.16.pkg
+xcrun notarytool submit packaging/mac/build/Unswitch-0.1.17.pkg --keychain-profile unswitch-notary --wait
+xcrun stapler staple packaging/mac/build/Unswitch-0.1.17.pkg
 ```
 
 With `SIGN_IDENTITY` set, every program and native library inside the app is signed with the

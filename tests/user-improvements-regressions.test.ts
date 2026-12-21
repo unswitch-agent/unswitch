@@ -22,10 +22,14 @@ import { models, registerPiProviders } from "../server/engine/models.ts";
 import { modelToolResult } from "../server/engine/model-tool-result.ts";
 import {
   enforceOpenRouterZdrPayload,
+  extractOpenRouterFreeModels,
   extractOpenRouterZdrIds,
   filterOpenRouterZdrModels,
+  isOpenRouterFreeModelId,
+  OPENROUTER_FREE_MODELS_URL,
   withOpenRouterZdrModel,
 } from "../server/models/openrouter-models.ts";
+import { resolveBackgroundModel } from "../server/engine/background-model.ts";
 import { decide, onRunCompleted, sendMessage, type RunCompletedInfo } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { parseMacDisplaysJson, parseNvidiaSmiCsv, parseWinGpuJson } from "../server/local-llm/hardware.ts";
@@ -772,6 +776,215 @@ esac
         `missing X-OpenRouter-Categories for ${call.url}`,
       );
       assert.match(call.headers.get("user-agent") ?? "", /^unswitch\//, `missing User-Agent for ${call.url}`);
+    }
+  });
+
+  it("#7b: OpenRouter live top-3 free models filter properly, exempt :free from ZDR, keep paid ZDR strict, and guard background model", async (t) => {
+    const sampleCatalog = {
+      data: [
+        // Meta-router and alias must be skipped
+        { id: "openrouter/free", name: "Free Router", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["tools"], context_length: 200_000 },
+        { id: "~vendor/alias-latest:free", name: "Alias (free)", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["tools"], context_length: 200_000 },
+        // Non-chat specialized models must be skipped
+        { id: "scaledown/toolcall:free", name: "Toolcall (free)", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["tools"], context_length: 1_000_000 },
+        { id: "perplexity/pplx-decider-v1.3:free", name: "Decider (free)", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["tools"], context_length: 262_144 },
+        // Paid model must be skipped
+        { id: "vendor/paid-model:free", name: "Not Actually Free", pricing: { prompt: "0.000001", completion: "0" }, supported_parameters: ["tools"], context_length: 128_000 },
+        // Missing tools parameter must be skipped
+        { id: "vendor/no-tools:free", name: "No Tools (free)", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["temperature"], context_length: 128_000 },
+        // Non-text output must be skipped
+        { id: "vendor/image-only:free", name: "Image Out (free)", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["tools"], architecture: { input_modalities: ["text"], output_modalities: ["image"] }, context_length: 128_000 },
+        // Tiny context must be skipped
+        { id: "vendor/tiny:free", name: "Tiny (free)", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["tools"], context_length: 4_096 },
+        // Valid #1
+        {
+          id: "acme/alpha-70b:free",
+          canonical_slug: "acme/alpha-70b",
+          name: "Acme:  Alpha 70B (free)",
+          pricing: { prompt: "0", completion: "0" },
+          supported_parameters: ["tools", "reasoning"],
+          architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+          context_length: 1_048_576,
+          top_provider: { context_length: 1_048_576, max_completion_tokens: 32_768 },
+        },
+        // Duplicate canonical_slug must be skipped
+        {
+          id: "acme/alpha-70b-mirror:free",
+          canonical_slug: "acme/alpha-70b",
+          name: "Acme: Alpha 70B Mirror (free)",
+          pricing: { prompt: "0", completion: "0" },
+          supported_parameters: ["tools"],
+          context_length: 1_048_576,
+        },
+        // Valid #2
+        {
+          id: "example/beta-30b:free",
+          name: "Example: Beta 30B (free)",
+          pricing: { prompt: "0", completion: "0" },
+          supported_parameters: ["tools"],
+          architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+          context_length: 262_144,
+        },
+        // Valid #3
+        {
+          id: "example/gamma-26b:free",
+          name: "Example: Gamma 26B (free)",
+          pricing: { prompt: "0", completion: "0" },
+          supported_parameters: ["tools", "include_reasoning"],
+          architecture: { modality: "text+image->text" },
+          context_length: 200_000,
+        },
+        // Valid #4 (must be capped at top 3)
+        {
+          id: "example/delta-8b:free",
+          name: "Example: Delta 8B (free)",
+          pricing: { prompt: "0", completion: "0" },
+          supported_parameters: ["tools"],
+          context_length: 131_072,
+        },
+      ],
+    };
+
+    const extracted = extractOpenRouterFreeModels(sampleCatalog);
+    assert.deepEqual(extracted.map((m) => m.id), [
+      "acme/alpha-70b:free",
+      "example/beta-30b:free",
+      "example/gamma-26b:free",
+    ]);
+    assert.equal(extracted[0]?.name, "Acme: Alpha 70B (free)");
+    assert.equal(extracted[0]?.supportsImage, true);
+    assert.equal(extracted[0]?.reasoning, true);
+    assert.equal(extracted[1]?.supportsImage, false);
+    assert.equal(extracted[1]?.reasoning, false);
+    assert.equal(extracted[2]?.supportsImage, true);
+    assert.equal(extracted[2]?.reasoning, true);
+
+    assert.equal(isOpenRouterFreeModelId("acme/alpha-70b:free"), true);
+    assert.equal(isOpenRouterFreeModelId("openrouter/free"), true);
+    assert.equal(isOpenRouterFreeModelId("openrouter/auto"), false);
+
+    // withOpenRouterZdrModel exempts :free while preserving ZDR on paid models and openrouter/auto
+    const freeEntry = { id: "acme/alpha-70b:free", api: "openai-completions" as const };
+    assert.equal(withOpenRouterZdrModel(freeEntry), freeEntry);
+    const autoEntry = withOpenRouterZdrModel({ id: "openrouter/auto", api: "openai-completions" as const });
+    assert.deepEqual((autoEntry as { compat?: { openRouterRouting?: unknown } }).compat?.openRouterRouting, {
+      zdr: true,
+      data_collection: "deny",
+    });
+
+    // Broker RPC fetches live free roster with Unswitch attribution headers, caches it, and exempts :free from ZDR on the wire
+    const dir = mkdtempSync(join(tmpdir(), "unswitch-or-free-"));
+    let freeFetches = 0;
+    let freeHeaders: Headers | undefined;
+    const broker = startTestBroker({
+      dataDir: dir,
+      providerFetch: async (url, init) => {
+        if (url === OPENROUTER_FREE_MODELS_URL) {
+          freeFetches++;
+          freeHeaders = new Headers(init?.headers);
+          return new Response(JSON.stringify(sampleCatalog), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    t.after(() => {
+      broker.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    const firstRes = await broker.client.call<{ models: { id: string }[] | null }>("llm.openrouterFreeModels", {});
+    assert.deepEqual(firstRes.models?.map((m) => m.id), [
+      "acme/alpha-70b:free",
+      "example/beta-30b:free",
+      "example/gamma-26b:free",
+    ]);
+    assert.ok(freeHeaders);
+    assert.equal(freeHeaders.get("http-referer"), "https://unswitch.com");
+    assert.equal(freeHeaders.get("x-openrouter-title"), "Unswitch");
+    const secondRes = await broker.client.call<{ models: { id: string }[] | null }>("llm.openrouterFreeModels", {});
+    assert.equal(freeFetches, 1, "expected openrouterFreeModels response to be cached");
+    assert.equal(secondRes.models?.length, 3);
+
+    // Verify dynamic :free model resolves and sends WITHOUT provider.zdr/data_collection, while paid keeps ZDR
+    const { BrokerLlmHandlers } = await import("../server/broker/rpc/llm.ts");
+    const { EncryptedVaultStore } = await import("../server/store/credentials.ts");
+    const { createPiModels } = await import("../server/models/pi-models.ts");
+    const sentPayloads: Record<string, unknown>[] = [];
+    const vault = new EncryptedVaultStore(dir);
+    await vault.writeSecret("openrouter", "sk-or-fixture-test");
+    const piModels = createPiModels(vault);
+    const origCompleteSimple = piModels.completeSimple.bind(piModels);
+    piModels.completeSimple = async (model, _ctx, opts) => {
+      const base = { model: model.id, messages: [], ...(model.api === "openai-completions" ? { store: true } : {}) };
+      const transformed = opts?.onPayload ? await opts.onPayload(base, model) : base;
+      sentPayloads.push(transformed as Record<string, unknown>);
+      return {
+        role: "assistant",
+        content: [{ type: "text", text: "ready" }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: "stop",
+        timestamp: Date.now(),
+      };
+    };
+    const handlers = new BrokerLlmHandlers({
+      transactions: {
+        grants: { consumeVerification: () => false, revoke: () => {} },
+        model: async () => {},
+      } as unknown as ConstructorParameters<typeof BrokerLlmHandlers>[0]["transactions"],
+      vault,
+      piModels,
+      localLlm: {} as ConstructorParameters<typeof BrokerLlmHandlers>[0]["localLlm"],
+      pendingAnswers: new Map(),
+      getDeviceId: () => "dev_fixture",
+      openrouterZdrFetch: async () =>
+        new Response(JSON.stringify(sampleCatalog), { status: 200, headers: { "content-type": "application/json" } }),
+    });
+    const freeCall = await handlers.dispatch(
+      1,
+      "llm.completeSimple",
+      {
+        providerId: "openrouter",
+        modelId: "acme/alpha-70b:free",
+        context: { messages: [{ role: "user", content: "hi", timestamp: 1 }] },
+      },
+      () => {},
+      AbortSignal.timeout(5_000),
+    );
+    assert.equal(freeCall.handled, true);
+    assert.equal(sentPayloads[0]?.model, "acme/alpha-70b:free");
+    assert.equal("provider" in (sentPayloads[0] ?? {}), false);
+
+    const paidCall = await handlers.dispatch(
+      2,
+      "llm.completeSimple",
+      {
+        providerId: "openrouter",
+        modelId: "google/gemini-4-neon",
+        context: { messages: [{ role: "user", content: "hi", timestamp: 1 }] },
+      },
+      () => {},
+      AbortSignal.timeout(5_000),
+    );
+    assert.equal(paidCall.handled, true);
+    assert.deepEqual(sentPayloads[1]?.provider, { zdr: true, data_collection: "deny" });
+    assert.equal(sentPayloads[1]?.store, false);
+    piModels.completeSimple = origCompleteSimple;
+
+    // resolveBackgroundModel never switches a :free OpenRouter chat to a paid model
+    const state = user(LOCAL_USER);
+    const prevTier = state.settings.backgroundModelTier;
+    state.settings.backgroundModelTier = "fast";
+    try {
+      const activeFree = { provider: "openrouter", id: "acme/alpha-70b:free" };
+      assert.deepEqual(resolveBackgroundModel(state, activeFree), activeFree);
+    } finally {
+      state.settings.backgroundModelTier = prevTier;
     }
   });
 

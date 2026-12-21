@@ -81,6 +81,9 @@ function refResolveCardConsent(
 ) {
   const consent = approvalConsent(offer, reason);
   if (!consent) return undefined;
+  // Images for the chat model are their own card, with their own choice.
+  const imageCard = card.app === "model-provider" && card.tool === "online_ocr";
+  if (offer?.kind === "model-disclosure" && (offer.scope === "images") !== imageCard) return undefined;
   const lookup = card.reason === "read-disclosure";
   if (lookup && card.kind !== "read") return undefined;
   if (card.app === "web" && isBuiltInConnector(card.tool)) {
@@ -101,6 +104,7 @@ function refResolveCardConsent(
       if (card.app !== "browser" || card.kind !== "send" || browserAddress(origin)?.origin !== origin) return undefined;
       if (isBrowserOpenPermission(permission) && policy === "open" && !card.multipleDestinations) return consent;
       if (permission === "typing" && policy === "typing") return consent;
+      if (permission === "uploads" && card.tool === "browser_upload") return consent;
       if (permission === "actions" && (policy === "action" || policy === "typing")) return consent;
       return undefined;
     }
@@ -140,7 +144,6 @@ function refResolveCardConsent(
     case "today-goal": return card.app === "today" ? consent : undefined;
     case "custom-http-request": return card.app === "web" && card.tool === "web_request" ? consent : undefined;
     case "unknown-model-source": return card.app === "model-provider" ? consent : undefined;
-    case "online-ocr": return card.app === "model-provider" && card.kind === "send" && card.tool === "online_ocr" && !card.multipleDestinations ? consent : undefined;
     case "browser-model-switch": return card.app === "model-provider" && card.kind === "send" && card.tool === "browser_model_switch" && !card.multipleDestinations ? consent : undefined;
     case "browser-origin-navigation": return card.app === "browser" && card.tool === "browser_open" ? consent : undefined;
     case "browser-upload": return card.app === "browser" && card.tool === "browser_upload" ? consent : undefined;
@@ -250,6 +253,9 @@ function refBrowserReview(input: WasmBrowserReviewInput): WasmBrowserReviewDecis
       const so = refApprovedPage(input.session) ? refSessionOffer(input.session, false) : undefined;
       return so ? { outcome: "ask", offer: "one-time-key", session_offer: so } : { outcome: "ask", offer: "one-time-key" };
     }
+    case "upload":
+      if (!refApprovedPage(input.session) || !input.images_only || input.cross_origin_form) return { outcome: "ask", offer: "one-time-upload" };
+      return input.site_uploads_granted ? { outcome: "allow", grant: "site-uploads" } : { outcome: "ask", offer: "site-uploads" };
     case "pointer": {
       if (!input.action_valid) return { outcome: "refuse", code: "invalid-pointer-action" };
       if (!input.session.has_snapshot) return { outcome: "refuse", code: "no-session" };
@@ -358,6 +364,7 @@ const OFFERS: RememberOffer[] = [
   { kind: "sensitive", app: "gmail", scopes: [] },
   { kind: "folder-write", path: "/Users/alice/docs", scheduled: false },
   { kind: "model-disclosure", scope: "sensitive" },
+  { kind: "model-disclosure", scope: "images" },
   { kind: "other-app-chat", target: { kind: "other-app", id: "notion", label: "Notion" } },
   ...WEB_PERMISSIONS.flatMap((primary): RememberOffer[] =>
     [[], ...WEB_PERMISSIONS.map(p => [p]), WEB_PERMISSIONS.slice(0, 2)].map(alternatives => ({ kind: "web-scope", primary, alternatives }))),
@@ -429,6 +436,9 @@ function* browserInputs(): Generator<WasmBrowserReviewInput> {
   yield* product<BrowserInput<"press">>({ op: ["press"], key_empty: BOOLS, key_invalid: BOOLS, key_blocked: BOOLS,
     key_risky: BOOLS, key_submits: BOOLS, session: PAGE_SESSIONS });
 
+  yield* product<BrowserInput<"upload">>({ op: ["upload"], images_only: BOOLS, cross_origin_form: BOOLS, site_uploads_granted: BOOLS,
+    session: PAGE_SESSIONS });
+
   yield* product<BrowserInput<"pointer">>({ op: ["pointer"], action_valid: BOOLS, url_valid: BOOLS, steps_valid: BOOLS,
     click_has_ref: BOOLS, drag_ref_mode: BOOLS, drag_has_coords: BOOLS, refs_format_valid: BOOLS, refs_present: BOOLS,
     ref_disabled: BOOLS, ref_password: BOOLS, ref_file_input: BOOLS, ref_download: BOOLS, ref_cross_origin_form: BOOLS,
@@ -486,7 +496,7 @@ describe("Step 5 policy kernel differential tests", () => {
 
   it("wasmEvaluateBrowserReview matches the independent reference for every deciding fact", () => {
     assert.equal(compareAll(browserInputs(), wasmEvaluateBrowserReview, refBrowserReview),
-      65_536 + (32_768 + 16_384) + (8_192 + 131_072) + 4_096 + (262_144 + 512));
+      65_536 + (32_768 + 16_384) + (8_192 + 131_072) + 4_096 + 1_024 + (262_144 + 512));
   });
 
   it("wasmEvaluateDesktopCommit matches the independent reference for every input", () => {

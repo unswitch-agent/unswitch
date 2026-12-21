@@ -3,6 +3,7 @@ import type {
   BackgroundGoal, Chat, TodayGoalCommand, TodayGoalInput, TodayItem, TodayRun, TodayScope,
   TodaySettings, TodaySummary, TodayView,
 } from "../../shared/types.ts";
+import { todayItemState } from "../../shared/today-inbox.ts";
 import { translator } from "../../shared/messages.ts";
 import { chatDisclosureEvidence } from "../disclosure/model-transfer.ts";
 import { matchingPrivateTokens } from "../disclosure/precheck.ts";
@@ -325,16 +326,17 @@ export function cleanupOrphanTodayChats(uid: string, state: UserState, data: Tod
 }
 
 export function isCompletedTodayItem(item: TodayItem, now = Date.now()): boolean {
-  return item.status === "done" || (item.status === "open" && item.kind === "completed" && (item.snoozedUntil ?? 0) <= now);
+  const state = todayItemState(item, now);
+  return state === "done" || state === "reported";
 }
 
 export function isEarlierTodayItem(item: TodayItem, allItems: readonly TodayItem[], now = Date.now()): boolean {
-  if (item.status === "dismissed") return true;
-  if (item.status === "open" && (item.snoozedUntil ?? 0) > now) return true;
-  if (item.kind === "brief" && item.status === "open" && (item.snoozedUntil ?? 0) <= now) {
+  const state = todayItemState(item, now);
+  if (state === "deferred") return true;
+  if (item.kind === "brief" && state === "active") {
     let latestBriefAt = -Infinity;
     for (const other of allItems) {
-      if (other.kind === "brief" && other.status === "open" && (other.snoozedUntil ?? 0) <= now) {
+      if (other.kind === "brief" && todayItemState(other, now) === "active") {
         if (other.createdAt > latestBriefAt) latestBriefAt = other.createdAt;
       }
     }

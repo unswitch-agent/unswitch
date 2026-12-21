@@ -215,6 +215,7 @@ export function ScheduleTaskModal({
   const t = useT();
   const providers = useApp((s) => s.providers);
   const providerCatalogs = useApp((s) => s.providerCatalogs);
+  const openrouterFreeModels = useApp((s) => s.openrouterFreeModels);
   const defaultModel = useApp((s) => s.settings.defaultModel);
   const projects = useApp((s) => s.projects);
 
@@ -232,11 +233,14 @@ export function ScheduleTaskModal({
   }, [open, mode, task, initialDraft]);
 
   const missingDestination = Boolean(draft.projectId) && !projects.some((p) => p.id === draft.projectId);
-  const defaultModelInfo = useMemo(() => findModel(providers, defaultModel, providerCatalogs), [providers, defaultModel, providerCatalogs]);
+  const defaultModelInfo = useMemo(
+    () => findModel(providers, defaultModel, providerCatalogs, openrouterFreeModels),
+    [providers, defaultModel, providerCatalogs, openrouterFreeModels],
+  );
   const selectedRef = useMemo(() => parseModelKey(draft.modelVal), [draft.modelVal]);
   const selectedModelInfo = useMemo(
-    () => (selectedRef ? findModel(providers, selectedRef, providerCatalogs) : null),
-    [providers, selectedRef, providerCatalogs],
+    () => (selectedRef ? findModel(providers, selectedRef, providerCatalogs, openrouterFreeModels) : null),
+    [providers, selectedRef, providerCatalogs, openrouterFreeModels],
   );
 
   const toggleDay = (day: number) => {

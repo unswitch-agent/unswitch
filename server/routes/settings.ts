@@ -76,7 +76,9 @@ settingsRoutes.patch("/settings/browser-chat-typing", async c => {
     return c.json({ error: "Invalid browser chat permission." }, 400);
   }
   try {
+    if (!body.enabled) await commitSignedBrokerAction(c);
     changeBrowserChatTyping(uid, body.chatId, body.enabled);
+    if (body.enabled) await commitSignedBrokerAction(c);
     return c.json({ ok: true });
   } catch {
     return c.json({ error: "Could not change typing permission for this chat." }, 400);
@@ -88,7 +90,9 @@ settingsRoutes.patch("/settings/browser-sites", async c => {
   if (!body || typeof body.origin !== "string" || typeof body.enabled !== "boolean" ||
       !isBrowserSitePermissionKind(body.permission)) return c.json({ error: "Invalid site permission." }, 400);
   try {
+    if (!body.enabled) await commitSignedBrokerAction(c);
     await changeBrowserSite(uid, { origin: body.origin, permission: body.permission }, body.enabled);
+    if (body.enabled) await commitSignedBrokerAction(c);
     return c.json({ sites: browserSiteGrants(uid) });
   } catch {
     return c.json({ error: "Could not change this site permission. Check the address and Web Policies." }, 400);

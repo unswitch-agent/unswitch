@@ -22,6 +22,8 @@ import {
   type AuxiliaryPurpose,
   type BrokerFrame,
   MAX_BROKER_FRAME_BYTES,
+  PERSON_REQUIRED,
+  TASK_PERMISSION_REQUIRED,
   type SandboxSpawnRequest,
 } from "./protocol.ts";
 
@@ -46,6 +48,15 @@ export function withChatDispatch<T>(chatId: string, work: () => T): T {
 const scheduledDispatch = new AsyncLocalStorage<{ task: string; unattended: boolean }>();
 export function withScheduledDispatch<T>(task: string, unattended: boolean, work: () => T): T {
   return scheduledDispatch.run({ task, unattended }, work);
+}
+// A provider adapter can replace the broker's error with its own wording. Record
+// a missing task permission here, so a run never reports it as a failed request.
+type TaskRefusal = "permission" | "person";
+const taskRefusals = new AsyncLocalStorage<{ refused?: TaskRefusal }>();
+export async function trackTaskRefusal<T>(work: () => Promise<T>): Promise<{ result: PromiseSettledResult<T>; refused?: TaskRefusal }> {
+  const seen: { refused?: TaskRefusal } = {};
+  const [result] = await Promise.allSettled([taskRefusals.run(seen, work)]);
+  return { result, refused: seen.refused };
 }
 const providerDispatchPolicy = new AsyncLocalStorage<DispatchPolicy>();
 
@@ -356,6 +367,7 @@ export class BrokerClient {
     if (opts.signal?.aborted) throw new Error("Request was cancelled.");
 
     const id = ++this.seq;
+    const refusals = taskRefusals.getStore();
     return new Promise<T>((resolve, reject) => {
       const onAbort = () => {
         const entry = this.pending.get(id);
@@ -373,6 +385,10 @@ export class BrokerClient {
         },
         reject: (err) => {
           opts.signal?.removeEventListener("abort", onAbort);
+          if (refusals && err instanceof Error) {
+            if (err.message === PERSON_REQUIRED) refusals.refused = "person";
+            else if (err.message === TASK_PERMISSION_REQUIRED) refusals.refused ??= "permission";
+          }
           reject(err);
         },
         onEvent: opts.onEvent,

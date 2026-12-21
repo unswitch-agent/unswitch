@@ -98,6 +98,7 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
   let status, authorizeUrl, pending;
   let failLoad = false, failStart = false, blockPopup = false;
   const changes = [];
+  const starts = [];
   const opened = [];
   const tab = { location: { href: "https://previous.example.test/" }, close() { this.closed = true; } };
   t.mock.method(window, "open", (...args) => {
@@ -112,10 +113,14 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
         break;
       case "POST /api/plugins/openbudget/oauth/start":
         if (failStart) return Response.json({}, { status: 503 });
-        status = { ...disconnected, signIn: "waiting" };
+        starts.push(JSON.parse(init.body));
+        status = starts.at(-1).again ? { ...status, signIn: "waiting" } : { ...disconnected, signIn: "waiting" };
         if (pending) await pending.promise;
         return Response.json({ authorizeUrl });
       case "DELETE /api/plugins/openbudget/oauth/pending":
+        changes.push(action);
+        status = status.connected ? { ...status, signIn: "idle" } : disconnected;
+        break;
       case "DELETE /api/plugins/openbudget/connection":
         changes.push(action);
         status = disconnected;
@@ -277,6 +282,15 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
     assert.doesNotMatch(voice.speech, /Fixture/);
     assert.equal(spokenDecision(tr("common.yes"), voice), "approve");
     assert.equal(spokenDecision(tr("common.no"), voice), "deny");
+
+    // A connected account can be repaired in place, and cancelling keeps it.
+    assert.ok(document.body.textContent.includes(tr("openbudget.againHint")));
+    await click("models.signInAgain");
+    assert.deepEqual(starts.at(-1), { again: true });
+    assert.ok(document.body.textContent.includes(tr("openbudget.waiting")));
+    await click("common.cancel");
+    assert.equal(changes.at(-1), "DELETE /api/plugins/openbudget/oauth/pending");
+    assert.ok(document.body.textContent.includes(tr("openbudget.connected")));
 
     await click("connections.disconnect");
     assert.equal(changes.at(-1), "DELETE /api/plugins/openbudget/connection");

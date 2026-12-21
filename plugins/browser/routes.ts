@@ -274,6 +274,7 @@ export function browserRoutes(): Hono {
         scopeId: body.scopeId, controllerSessionId: sessionId, origin: body.origin, kind: body.kind,
         enabled: body.enabled, revision: body.revision,
       });
+      await commitSignedBrokerAction(c);
       browserBridge.updateSnapshot(snap);
       return c.json(snap);
     } catch {

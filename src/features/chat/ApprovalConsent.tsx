@@ -3,7 +3,7 @@ import { consentControlId, lookupTrustLabels, offerControlId } from "@/features/
 import { useT } from "@/lib/i18n";
 import { webApprovalWords } from "@/lib/webApproval";
 import { useApp } from "@/lib/store";
-import { CONSENT_REGISTRY, deriveRememberOffer, isLookupDisclosurePlugin, ONE_TIME_ONLY_REASONS, type RememberOffer } from "@shared/consent-registry";
+import { CONSENT_REGISTRY, deriveRememberOffer, isLookupDisclosurePlugin, offerTrust, ONE_TIME_ONLY_REASONS, type RememberOffer } from "@shared/consent-registry";
 import { ownsWebPermission, type ApprovalPart, type ScheduleApproval } from "@shared/types";
 import { pluginReadLabels } from "./approvalCopy";
 
@@ -65,7 +65,7 @@ function permissionLocation(offer: RememberOffer, name: string, account: string 
     case "other-app-chat":
       return chatLocation(false, t);
     case "model-disclosure": {
-      const scope = offer.scope === "sensitive" ? sensitive : offer.scope.map(category => t(`disclosure.category.${category}`)).join(" · ");
+      const scope = offer.scope === "sensitive" ? sensitive : offer.scope === "images" ? t("disclosure.category.images") : offer.scope.map(category => t(`disclosure.category.${category}`)).join(" · ");
       return { to: "/connections?modelPermissions=1", path: [connections, t("disclosure.modelPermissions"), scope] };
     }
     case "plugin-read-auto":
@@ -111,7 +111,10 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
     to: "/settings?section=browser", path: [t("nav.settings"), t("browser.site.title"), t("browser.chatTyping.title")],
   } : chatRead ? chatLocation(health, t)
     : offer && permissionLocation(offer, name || owner || t("parts.approval.thisApp"), approval.account, t);
-  const path = location?.path.join(" → ");
+  const trust = offerTrust(offer);
+  const trustLocation = trust && !chatTyping && !chatRead
+    ? permissionLocation({ kind: "disclosure-trust", target: trust }, trust.label, undefined, t) : undefined;
+  const locations = [location, trustLocation].filter(item => !!item);
   let text: string;
   if (chatTyping) {
     text = t(part.savedConsent ? "browser.chatTyping.savedBoth" : "browser.chatTyping.saved");
@@ -136,6 +139,7 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
       : t("parts.permission.pluginTrust", { name: target.label, plugin: name ?? target.pluginId });
   } else if (offer) {
     text = t(`parts.permission.${offer.kind}`, { name: target?.label ?? name ?? owner ?? "" });
+    if (trust) text += " " + t("parts.permission.disclosure-trust", { name: trust.label });
   } else {
     text = reason && Object.hasOwn(ONE_TIME_ONLY_REASONS, reason) ? t(`parts.oneTime.${reason}`) : t("parts.permission.once");
   }
@@ -148,9 +152,9 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
       {text && <p>{text}{scheduled && !receipt && !savedSchedule && <> {t("parts.permission.schedule")}</>}</p>}
       {browserSession?.actions && <p>{t("browser.session.actionsRequested")}</p>}
       {browserSession?.resources && part?.browserSession && <p>{t("browser.session.resourcesRequested", { site: part.browserSession.origin })}</p>}
-      {location && (part?.status !== "pending" && inRouter
-        ? <Link to={location.to} className="inline-block max-w-full py-1 font-medium text-accent underline underline-offset-2">{path}</Link>
-        : <p className="font-medium text-ink-2">{path}</p>)}
+      {locations.map(({ to, path }) => part?.status !== "pending" && inRouter
+        ? <Link key={path.join()} to={to} className="block w-fit max-w-full py-1 font-medium text-accent underline underline-offset-2">{path.join(" → ")}</Link>
+        : <p key={path.join()} className="font-medium text-ink-2">{path.join(" → ")}</p>)}
     </div>
   );
 }

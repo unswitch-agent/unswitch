@@ -428,11 +428,15 @@ export function reviewDirectAction(
   for (const scope of opts.sensitive ?? []) request.fields.push({
     label: message(locale, "connector.review.sensitive"), value: sensitiveLabel(scope, locale),
   });
+  const missing = !opts.forceAsk && !request.noAlways && sensitive?.missing.length ? sensitive.missing.map(g => ({ app, ...g })) : undefined;
+  const offered = !grant || actionAllowed || opts.forceAsk || request.noAlways ? undefined : { app, ...grant };
+  // An allowed change is checked before it leaves, so a card that can save this change must run the same check first.
+  const sendsContent = opts.sendsContent ?? (missing || offered ? true : undefined);
   if (disclosure) {
     const grantableAction = sensitive ? sensitive.allowed || sensitive.missing.length > 0 : Boolean(actionAllowed || grant);
     const canTrustDisclosure = !opts.forceAsk && !request.noAlways && grantableAction;
     return {
-      outcome: "ask", directEffect: kind, sendsContent: opts.sendsContent, ...(opts.opaqueContent ? { opaqueContent: true } : {}),
+      outcome: "ask", directEffect: kind, sendsContent, sensitiveGrants: missing, grant: offered, ...(opts.opaqueContent ? { opaqueContent: true } : {}),
       request: {
         ...request,
         noAlways: !canTrustDisclosure,
@@ -445,10 +449,10 @@ export function reviewDirectAction(
   }
   return {
     outcome: "ask", directEffect: kind,
-    sendsContent: opts.sendsContent,
+    sendsContent,
     ...(opts.opaqueContent ? { opaqueContent: true } : {}),
-    sensitiveGrants: !opts.forceAsk && !request.noAlways && sensitive?.missing.length ? sensitive.missing.map(g => ({ app, ...g })) : undefined,
+    sensitiveGrants: missing,
     request: opts.forceAsk || (!grant && !sensitive?.missing.length) ? { ...request, noAlways: true, oneTimeReason: "ungrantable-action" } : request,
-    grant: !grant || opts.forceAsk || request.noAlways ? undefined : { app, ...grant },
+    grant: offered,
   };
 }

@@ -9,6 +9,9 @@ export const SENSITIVE_CHANGES: {
   readonly calendarUpdate: {"publishes":true,"apps":readonly ["icloud-calendar","caldav-calendar","mac-calendar"],"kind":"write","targeted":true};
   readonly calendarDelete: {"publishes":true,"apps":readonly ["icloud-calendar","caldav-calendar","mac-calendar"],"kind":"delete","targeted":true};
   readonly sendMail: {"publishes":true,"apps":readonly ["gmail","outlook","icloud-mail","yahoo-mail","proton-mail","imap-mail"],"kind":"send","targeted":true,"targetRequired":true};
+  readonly postMessage: {"publishes":true,"apps":readonly ["slack","microsoft-teams"],"kind":"send","targeted":true,"targetRequired":true};
+  readonly createMeeting: {"apps":readonly ["google-meet","microsoft-teams","zoom"],"kind":"write","targeted":false};
+  readonly openMeeting: {"apps":readonly ["google-meet","microsoft-teams","zoom"],"kind":"share","targeted":false};
   readonly draft: {"apps":readonly ["gmail","outlook"],"kind":"write","targeted":false};
   readonly folderDraft: {"publishes":true,"apps":readonly ["icloud-mail","yahoo-mail","proton-mail","imap-mail"],"kind":"write","targeted":true};
   readonly moveMail: {"publishes":true,"apps":readonly ["icloud-mail","yahoo-mail","proton-mail","imap-mail"],"kind":"share","targeted":true};

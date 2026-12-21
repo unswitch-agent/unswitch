@@ -4,6 +4,18 @@
 import type { BackgroundGoal, TodayItem, TodayView } from "./types/today.ts";
 import type { JobEffect, JobOccurrence, JobReview } from "./types/jobs.ts";
 
+export function todayItemState(item: TodayItem, now: number) {
+  switch (item.status) {
+    case "done": return "done";
+    case "dismissed": return "deferred";
+    case "open":
+      if ((item.snoozedUntil ?? 0) > now) return "deferred";
+      // A report of completed work is already in Completed before it is read.
+      return item.kind === "completed" ? "reported" : "active";
+    default: return item.status satisfies never;
+  }
+}
+
 export interface InboxJobEntry {
   occurrence: JobOccurrence;
   title: string;
@@ -74,9 +86,9 @@ export function classifyTodayInbox(view: TodayView, now = Date.now()): TodayInbo
   };
 
   for (const item of view.items) {
-    if (item.status === "dismissed") continue;
-    if (item.snoozedUntil && item.snoozedUntil > now) continue;
-    if (item.status === "done" || (item.status === "open" && item.kind === "completed")) {
+    const state = todayItemState(item, now);
+    if (state === "deferred") continue;
+    if (state === "done" || state === "reported") {
       buckets.completed.items.push(item);
       continue;
     }

@@ -184,9 +184,16 @@ function isEnabled(userId: string, id: string, defaultEnabled: boolean): boolean
 
 const clearLookupDisclosure = { disclosurePolicy: undefined, disclosureTrustEnrollment: undefined };
 
-// Target identities can include account identifiers. Persist only their digest.
+// A pending call must match the exact snapshot. Reusable trust belongs
+// to the enrolled collection, independent of which rows are returned.
+export function lookupSnapshotTarget(enrollment: readonly unknown[], snapshot: readonly unknown[]) {
+  const hash = (value: readonly unknown[]) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  return "lookup-snapshot:" + hash(enrollment) + ":" + hash(snapshot);
+}
+
 function lookupBinding(id: LookupDisclosurePlugin, target: string) {
-  return createHash("sha256").update(JSON.stringify([id, target])).digest("hex");
+  const stable = /^lookup-snapshot:([a-f0-9]{64}):[a-f0-9]{64}$/.exec(target);
+  return createHash("sha256").update(JSON.stringify([id, stable ? ["collection", stable[1]] : target])).digest("hex");
 }
 
 export function lookupDisclosureGranted(state: UserState, id: LookupDisclosurePlugin, target?: string) {

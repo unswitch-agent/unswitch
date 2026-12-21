@@ -3,6 +3,7 @@
 
 import type { ModelRef } from "../../shared/types.ts";
 import { knownModel } from "../core/providers.ts";
+import { isOpenRouterFreeModelId } from "../models/openrouter-models.ts";
 import type { UserState } from "../store/db.ts";
 
 function fastCandidateIds(provider: string, activeId: string): readonly string[] {
@@ -34,6 +35,7 @@ function fastCandidateIds(provider: string, activeId: string): readonly string[]
  */
 export function resolveBackgroundModel(state: UserState, active: ModelRef): ModelRef {
   if (state.settings.backgroundModelTier !== "fast") return active;
+  if (active.provider === "openrouter" && isOpenRouterFreeModelId(active.id)) return active;
   for (const id of fastCandidateIds(active.provider, active.id)) {
     if (id === active.id) return active;
     const resolved = knownModel({ provider: active.provider, id });

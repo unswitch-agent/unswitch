@@ -42,7 +42,7 @@ export function filterCatalogModels(models: readonly ModelInfo[], query: string,
   if (tokens.length === 0) return [...models];
   const pLower = (providerName ?? "").toLowerCase();
   return models.filter((m) => {
-    const haystack = `${m.name} ${m.id} ${pLower}`.toLowerCase();
+    const haystack = `${m.name} ${m.id} ${pLower} ${m.free ? "free" : ""}`.toLowerCase();
     return tokens.every((tok) => haystack.includes(tok));
   });
 }
@@ -79,4 +79,66 @@ export function modelsForProviderDisplay({
     base.push(match ?? { provider: provider.id, id: selectedRef.id, name: selectedRef.id });
   }
   return base;
+}
+
+/**
+ * Splits a provider's displayed models into regular (ZDR/paid) entries and OpenRouter's live
+ * top-3 `:free` models so selectors can render the free testing disclaimer subsection cleanly.
+ */
+export function splitProviderModelsForDisplay({
+  provider,
+  catalog,
+  freeModels,
+  query,
+  showAll,
+  selectedRef,
+}: {
+  provider: ProviderInfo;
+  catalog?: readonly ModelInfo[];
+  freeModels?: readonly ModelInfo[];
+  query: string;
+  showAll: boolean;
+  selectedRef?: ModelRef | null;
+}): { regular: ModelInfo[]; free: ModelInfo[] } {
+  const isOpenRouter = provider.id === "openrouter";
+  const freePool: ModelInfo[] = [];
+  const seenFree = new Set<string>();
+  if (isOpenRouter) {
+    const candidates = [
+      ...(catalog?.filter((m) => m.free) ?? []),
+      ...(freeModels ?? []),
+    ];
+    for (const m of candidates) {
+      if (seenFree.has(m.id)) continue;
+      seenFree.add(m.id);
+      freePool.push(m.free ? m : { ...m, free: true });
+      if (freePool.length >= 3) break;
+    }
+    if (selectedRef && selectedRef.provider === provider.id && !seenFree.has(selectedRef.id)) {
+      const lower = selectedRef.id.trim().toLowerCase();
+      const catalogMatch = catalog?.find((m) => m.id === selectedRef.id);
+      const freeMatch = freeModels?.find((m) => m.id === selectedRef.id);
+      if (lower.endsWith(":free") || lower === "openrouter/free" || catalogMatch?.free || freeMatch) {
+        const chosen = freeMatch ?? catalogMatch;
+        freePool.push(chosen ? (chosen.free ? chosen : { ...chosen, free: true }) : { provider: provider.id, id: selectedRef.id, name: selectedRef.id, free: true });
+        seenFree.add(selectedRef.id);
+      }
+    }
+  }
+
+  const regularProvider: ProviderInfo = isOpenRouter
+    ? { ...provider, models: provider.models.filter((m) => !m.free) }
+    : provider;
+  const regularCatalog = isOpenRouter ? catalog?.filter((m) => !m.free) : catalog;
+  const selectedInFree = Boolean(selectedRef && selectedRef.provider === provider.id && seenFree.has(selectedRef.id));
+
+  const regular = modelsForProviderDisplay({
+    provider: regularProvider,
+    catalog: regularCatalog,
+    query,
+    showAll,
+    selectedRef: selectedInFree ? null : selectedRef,
+  });
+  const free = query.trim() ? filterCatalogModels(freePool, query, provider.name) : freePool;
+  return { regular, free };
 }

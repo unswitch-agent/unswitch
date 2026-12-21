@@ -147,7 +147,7 @@ it("each one-use broker action uses only its signed inline queue and cannot save
       () => review.direct("write", { app, args: { text: "fixture" } }, "owner", signal, false, Date.now() + 60_000)),
     ...["telegram.reply", "slackChannel.reply"].map(label =>
       () => review.confirm(label, { target: "fixture", text: "message" }, signal, false)),
-    () => review.browser("https://example.org", { op: "type", text: "fixture" }, signal),
+    () => review.browser("https://example.org", { op: "type", text: "fixture" }, signal, { scopeId: "fixture", sessionActions: false, refs: new Map() }),
     connector("composio.callTool", payload("fixture")),
     connector("composio.transferBegin", { session: "fixture", plan: { target: "fixture" } }),
     connector("mcpHttp.op", { action: "callTool", serverId: "fixture" }),
@@ -429,8 +429,8 @@ it("provider-specific settings survive switching, restarting and revoking anothe
   await put(path, "memory", "allow");
   await put(path, "sensitive", "trust");
   await put(pinned, "files", "allow");
-  const a = { memory: "allow", tools: "ask", files: "ask", sensitive: "trust" };
-  const b = { memory: "ask", tools: "ask", files: "allow", sensitive: "ask" };
+  const a = { memory: "allow", tools: "ask", files: "ask", images: "ask", sensitive: "trust" };
+  const b = { memory: "ask", tools: "ask", files: "allow", images: "ask", sensitive: "ask" };
   assert.deepEqual(await (await connectionRoutes.request(path)).json(), a);
   assert.deepEqual(await (await connectionRoutes.request(pinned)).json(), b);
   state.settings.defaultModel = { provider: "fixture-b", id: "large" };
@@ -603,4 +603,53 @@ it("a signed page, domain, query, search or trust choice never asks for a second
   }
   assert.deepEqual(prompts, []);
   assert.deepEqual(await list(), initial);
+});
+
+it("exhaustive trust graph for signed web access and disclosure", async t => {
+  const { BUILT_IN_CONNECTORS } = await import("../shared/types/settings.ts");
+  const { pairedReadFixture } = await import("./helpers/paired-read.ts");
+  const { broker, sign, prompts } = await pairedReadFixture(t);
+  assert.deepEqual(BUILT_IN_CONNECTORS, { web_search: ["searches", "query"], web_fetch: ["domain", "page"] });
+  await broker.client.call("web.initialize", { apps: [] });
+  let edges = 0;
+  for (const operation of ["web_fetch", "web_search"] as const) {
+    const fetch = operation === "web_fetch";
+    const route = "connections/built-in/" + operation + "/permissions";
+    const origin = "https://docs.example.org";
+    const url = origin + "/guide";
+    const set = async (bit: number, allow: boolean) => {
+      if (bit === 2) return sign(route, { disclosurePolicy: allow ? "trust" : "ask" }, "PATCH");
+      const kind = BUILT_IN_CONNECTORS[operation][bit];
+      // The UI revokes a saved page/query by its opaque ID, never its private text.
+      const saved = await broker.client.call<{ webPermissions: { kind: string; value?: string }[] }>("web.initialize", { apps: [] });
+      const value = allow ? bit === 0 ? fetch ? origin : undefined : fetch ? url : "orchards"
+        : saved.webPermissions.find(entry => entry.kind === kind)?.value;
+      return sign(route, { kind, allow, value }, "PATCH");
+    };
+    for (let mask = 0; mask < 8; mask++) {
+      for (let i = 0; i < 3; i++) await set(i, !!(mask & (1 << i)));
+      for (let i = 0; i < 3; i++) {
+        for (const allow of [true, false]) {
+          const next = allow ? mask | (1 << i) : mask & ~(1 << i);
+          await set(i, allow);
+          for (const exact of [true, false]) {
+            const request = fetch ? { url: exact ? url : url + "/other" } : { query: exact ? "orchards" : "oranges" };
+            // Known private text always needs both disclosure and access.
+            const staged = await broker.client.call<{ automatic: boolean; id: string }>("web.stage", {
+              operation, request, chat: "next", sensitiveMatch: true,
+            });
+            const access = !!(next & 1) || (exact && !!(next & 2));
+            assert.equal(staged.automatic, access && !!(next & 4), JSON.stringify({ operation, mask, i, allow, exact }));
+            await broker.client.call("web.discard", { id: staged.id });
+          }
+          edges++;
+          if (mask !== next) await set(i, !allow);
+        }
+      }
+    }
+    for (let i = 0; i < 3; i++) await set(i, false);
+  }
+  assert.equal(edges, 96);
+  assert.deepEqual(prompts, []);
+  t.diagnostic("2 web tools, 8 states each, 96 signed edits, 192 staged requests");
 });

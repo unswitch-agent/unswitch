@@ -110,6 +110,7 @@ export function rememberLabel(
         resources: "browser.site.resourcesHint",
         typing: "browser.site.alwaysType",
         actions: "browser.site.actionsHint",
+        uploads: "browser.site.uploadsHint",
       } as const satisfies Record<typeof offer.site.permission, MessageKey>;
       return t(labels[offer.site.permission], { site: offer.site.origin });
     }

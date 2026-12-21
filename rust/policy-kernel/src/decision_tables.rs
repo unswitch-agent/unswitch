@@ -1039,6 +1039,11 @@ fn browser_outcomes(op: BrowserOp) -> Vec<(&'static str, BrowserReviewDecision)>
             ("ask-one-time-key", ask(O::OneTimeKey, None)),
             ("ask-one-time-key(session=actions)", ask(O::OneTimeKey, Some((true, false)))),
         ],
+        BrowserOp::Upload => vec![
+            ("allow-site-uploads", allow(G::SiteUploads)),
+            ("ask-site-uploads", ask(O::SiteUploads, None)),
+            ("ask-one-time-upload", ask(O::OneTimeUpload, None)),
+        ],
         BrowserOp::Pointer => vec![
             ("refuse-invalid-pointer-action", refuse(R::InvalidPointerAction)),
             ("refuse-no-session", refuse(R::NoSession)),
@@ -1622,6 +1627,7 @@ mod tests {
                 ("browser_type", 1_179_648),
                 ("browser_press", 2_048),
                 ("browser_pointer", 4_352),
+                ("browser_upload", 1_024),
                 ("desktop_fixed", 3),
                 ("desktop_ref_activation", 24),
                 ("desktop_coordinate_click", 576),

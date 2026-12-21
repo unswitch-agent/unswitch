@@ -1002,3 +1002,100 @@ describe("Today", () => {
     assert.deepEqual(updateItem.mock.calls[1].arguments.slice(0, 3), ["item-meeting", "read", 2]);
   });
 });
+
+it("the Today lifecycle model matches every rendered card and its primary controls", async t => {
+  const { todayCases } = await import("../formal/today-cards.ts");
+  const { SUPPORTED_LOCALES } = await import("../shared/brand.ts");
+  const { translate } = await import("../src/locales/index.ts");
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const rows = [...todayCases(now)];
+  const snapshot = { ...enabled, items: rows.map(row => row.item) };
+  t.mock.method(api, "today", async () => snapshot);
+  await mount(t, snapshot);
+  for (const { code } of SUPPORTED_LOCALES) {
+    await act(async () => useApp.setState(s => ({ settings: { ...s.settings, locale: code } })));
+    const cards = [...document.querySelectorAll("h3")].filter(h => h.closest("[data-today-item]"));
+    const index = new Map(cards.map(h => [h.textContent, h.closest("[data-today-item]")]));
+    assert.equal(cards.length, rows.length);
+    for (const { item, done, restore, listen } of rows) {
+      const card = index.get(item.id);
+      assert.ok(card, item.id);
+      for (const [key, expected] of [["today.markDone", done], ["today.restore", restore], ["today.listen", listen]]) {
+        const controls = [...card.querySelectorAll("button")].filter(b => b.textContent === translate(code, key));
+        const trace = code + " " + item.id + " " + key;
+        assert.equal(controls.length, Number(expected), trace);
+        for (const control of controls) {
+          assert.equal(control.disabled, false, trace);
+          assert.equal(control.closest('[role="menu"],[hidden],[aria-hidden="true"]'), null, trace);
+          assert.equal(card.contains(control.closest("details")), false, trace);
+        }
+      }
+    }
+  }
+  t.diagnostic(rows.length + " item states across " + SUPPORTED_LOCALES.length + " locales");
+});
+
+it("each Today completion control sends exactly its own command and revision", async t => {
+  const { todayCases } = await import("../formal/today-cards.ts");
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const steps = [...todayCases(now)].filter(row => row.done || row.restore);
+  // After each dispatch, supply the next independent case instead of a
+  // simulated outcome. The route checker verifies the actual outcomes.
+  let cursor = 0;
+  const snapshot = () => ({ ...enabled, summary: { ...enabled.summary, revision: cursor + 1 },
+    items: cursor < steps.length ? [steps[cursor].item] : [] });
+  t.mock.method(api, "today", async () => snapshot());
+  const update = t.mock.method(api, "updateTodayItem", async () => {
+    cursor++;
+    return snapshot();
+  });
+  await mount(t, snapshot());
+  for (const [index, { item, done }] of steps.entries()) {
+    const card = document.querySelector("[data-today-item]");
+    assert.equal(card?.querySelector("h3")?.textContent, item.id);
+    const control = [...card.querySelectorAll("button")].find(b => b.textContent === (done ? "Mark done" : "Restore"));
+    assert.ok(control, item.id);
+    await act(async () => control.click());
+    assert.equal(update.mock.callCount(), index + 1, item.id);
+    assert.deepEqual(update.mock.calls[index].arguments, [item.id, done ? "done" : "restore", index + 1, undefined], item.id);
+  }
+  t.diagnostic(steps.length + " verified button clicks");
+});
+
+it("daily brief completion stops speech, preserves the draft and only moves that card", async t => {
+  const items = ["first", "second"].map(id => ({
+    id, title: id, detail: "Fixture summary", draft: "Review first", kind: "brief", status: "open",
+    chatId: "fixture", projectId: null, read: false, sources: [], createdAt: 1, updatedAt: 1,
+  }));
+  let snapshot = { ...enabled, items };
+  t.mock.method(api, "today", async () => snapshot);
+  const calls = [];
+  t.mock.method(api, "updateTodayItem", async (id, command, revision) => {
+    calls.push([id, command, revision]);
+    snapshot = { ...snapshot, summary: { ...snapshot.summary, revision: revision + 1 },
+      items: snapshot.items.map(item => item.id !== id ? item : { ...item, status: command === "done" ? "done" : "open" }) };
+    return snapshot;
+  });
+  t.mock.method(SpeechPlayer.prototype, "enqueue", () => {});
+  const stopped = t.mock.method(SpeechPlayer.prototype, "close", () => {});
+  globalThis.AudioContext = class { async resume() {} async close() {} };
+  t.after(() => { delete globalThis.AudioContext; });
+  await mount(t, snapshot);
+  const brief = id => [...document.querySelectorAll('[data-today-item="brief"]')]
+    .find(card => card.querySelector("h3").textContent === id);
+  const action = (id, label) => [...brief(id).querySelectorAll("button")].find(b => b.textContent === label);
+  await act(async () => action("second", "Read aloud").click());
+  assert.ok(action("second", "Stop"));
+  await act(async () => action("second", "Mark done").click());
+  assert.equal(stopped.mock.callCount(), 1);
+  assert.ok(action("first", "Mark done"));
+  assert.equal(action("second", "Mark done"), undefined);
+  assert.match(action("second", "Restore").closest("section").querySelector("h2").textContent, /Completed/);
+  await act(async () => action("second", "Restore").click());
+  assert.ok(action("second", "Mark done"));
+  assert.ok(action("second", "Read aloud"));
+  assert.match(brief("second").querySelector("details").textContent, /Review first/);
+  assert.deepEqual(calls, [["second", "done", 2], ["second", "restore", 3]]);
+});

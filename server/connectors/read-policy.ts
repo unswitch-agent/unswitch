@@ -6,7 +6,7 @@ import { translator } from "../../shared/messages.ts";
 import { formatBytes } from "../../shared/format.ts";
 import { canWidenConnectionPolicy, commitConnectionPolicy, connectionIsOff } from "./connection-permissions.ts";
 import { liveAccountReadGrants, sameAccountRead } from "../../shared/standing-grants.ts";
-import { liveAttachmentStorage } from "../../shared/attachment-storage.ts";
+import { liveAttachmentStorage, sameStorage } from "../../shared/attachment-storage.ts";
 import { scopedProviderAccount } from "./composio/operations.ts";
 import { otherAppChatGrantKey, parseOtherAppChatGrant } from "./composio/chat-grant.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
@@ -55,8 +55,18 @@ export function saveAccountConsent(conn: Connection, consent: NonNullable<ReadRe
   throw new Error("The account or read permission changed.");
 }
 
+/** The read planner's own test for a saved choice, bound to one live enrollment. */
+export function accountConsentSaved(conn: Connection, { offer, grant }: NonNullable<ReadReview["accountConsent"]>): boolean {
+  if (offer.kind === "attachment-storage") {
+    const [live] = liveAttachmentStorage(conn, [{ ...grant, policy: "allow" }]);
+    return !!live && !!conn.attachmentStorage?.some(g => sameStorage(g, live));
+  }
+  const [live] = liveAccountReadGrants(conn, [grant]);
+  return !!live && !!conn.accountReadGrants?.some(g => sameAccountRead(g, live));
+}
+
 /** Match a broker receipt only against a unique, still-enrolled account. Display strings never authorize a read. */
-export function applyReadReceipt(conn: Connection, receipt: Extract<ReadReceipt, { fingerprint: string }>, allow: boolean) {
+export function applyReadReceipt(conn: Connection, receipt: Exclude<Extract<ReadReceipt, { fingerprint: string }>, { changes: unknown }>, allow: boolean) {
   if (conn.app !== receipt.app || conn.state !== "ready" || connectionIsOff(conn)) return false;
   const matches = conn.accounts?.flatMap(account => {
     const id = conn.connector === "direct" ? account.id : account.composioId;
@@ -118,7 +128,7 @@ export function planAccountReads(reads: AccountRead[], connections: Connection[]
     const conn = connections.find(c => c.app === first.app)!;
     const account = grantAccount(conn, first.accountId, first.connectedAt, first.providerScope);
     const [grant] = account && canWidenConnectionPolicy(conn) ? liveAccountReadGrants(conn, [first]) : [];
-    const saved = grant && conn.accountReadGrants?.some(g => sameAccountRead(g, grant));
+    const saved = grant && accountConsentSaved(conn, { offer: { kind: "account-read-auto", app: conn.app }, grant });
     const chatGrant = conn.readPolicy === "chat" && account && !saved ? key : undefined;
     const held = chatGrant && chat.readGrants?.includes(chatGrant);
     const staged = group.some(read => read.temporaryStorage);
@@ -274,6 +284,17 @@ export function hasOtherAppChatGrant(
   if (!key) return false;
   const chat = state.chats.find((c) => c.id === chatId);
   return Boolean(chat?.readGrants?.includes(key));
+}
+
+/** Save an offered chat grant only while its app and revocation revision are unchanged. */
+export function saveOtherAppChatGrant(userId: string, otherId: string, grant: { chatId: string; key: string; revision: number }): boolean {
+  const state = user(userId);
+  const chat = state.chats.find(c => c.id === grant.chatId);
+  if (!chat || (chat.readGrantRevisions?.[grant.key] ?? 0) !== grant.revision ||
+      !state.otherApps.some(a => a.id === otherId && a.access === "ask" && a.seenAt > 0)) return false;
+  const grants = chat.readGrants ?? [];
+  if (!grants.includes(grant.key)) commitPermission(chat, { readGrants: [...grants, grant.key] });
+  return true;
 }
 
 /** Lists every live per-chat grant for Composio Other apps across all chats. */

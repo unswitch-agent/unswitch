@@ -281,7 +281,7 @@ export type WasmWebPermKind = "searches" | "query" | "domain" | "page";
 
 export type WasmWebDestinationOnly = "domain" | "searches";
 
-export type WasmBrowserSitePerm = "access" | "links" | "resources" | "typing" | "actions";
+export type WasmBrowserSitePerm = "access" | "links" | "resources" | "typing" | "actions" | "uploads";
 
 export type WasmOneTimeReason =
   | "unverified-tool"
@@ -302,7 +302,6 @@ export type WasmOneTimeReason =
   | "account-read-policy"
   | "unverified-scope"
   | "unknown-model-source"
-  | "online-ocr"
   | "browser-model-switch"
   | "browser-origin-navigation"
   | "browser-upload"
@@ -367,9 +366,10 @@ export type WasmBrowserReviewInput =
   | { op: "click"; ref_format_valid: boolean; has_ref_meta: boolean; disabled: boolean; is_file_input: boolean; is_download_link: boolean; is_password: boolean; has_destructive: boolean; has_consent: boolean; is_submit: boolean; routine_submit: boolean; cross_origin_form: boolean; cross_origin_href: boolean; site_actions_granted: boolean; session: WasmBrowserSessionFacts }
   | { op: "type"; ref_format_valid: boolean; has_ref_meta: boolean; is_password: boolean; is_file_input: boolean; disabled_or_readonly: boolean; text_empty: boolean; text_too_long: boolean; url_valid: boolean; is_submit: boolean; has_risky_text: boolean; cross_origin_form: boolean; press_enter: boolean; private_data_read: boolean; text_over_200: boolean; site_actions_granted: boolean; site_typing_granted: boolean; chat_typing_allowed: boolean; session: WasmBrowserSessionFacts }
   | { op: "press"; key_empty: boolean; key_invalid: boolean; key_blocked: boolean; key_risky: boolean; key_submits: boolean; session: WasmBrowserSessionFacts }
-  | { op: "pointer"; action_valid: boolean; url_valid: boolean; steps_valid: boolean; click_has_ref: boolean; drag_ref_mode: boolean; drag_has_coords: boolean; refs_format_valid: boolean; refs_present: boolean; ref_disabled: boolean; ref_password: boolean; ref_file_input: boolean; ref_download: boolean; ref_cross_origin_form: boolean; ref_cross_origin_href: boolean; ref_destructive: boolean; coords_in_bounds: boolean; site_actions_granted: boolean; session: WasmBrowserSessionFacts };
+  | { op: "pointer"; action_valid: boolean; url_valid: boolean; steps_valid: boolean; click_has_ref: boolean; drag_ref_mode: boolean; drag_has_coords: boolean; refs_format_valid: boolean; refs_present: boolean; ref_disabled: boolean; ref_password: boolean; ref_file_input: boolean; ref_download: boolean; ref_cross_origin_form: boolean; ref_cross_origin_href: boolean; ref_destructive: boolean; coords_in_bounds: boolean; site_actions_granted: boolean; session: WasmBrowserSessionFacts }
+  | { op: "upload"; images_only: boolean; cross_origin_form: boolean; site_uploads_granted: boolean; session: WasmBrowserSessionFacts };
 
-export type WasmBrowserAllowGrant = "plain" | "links" | "session" | "site-root" | "site-actions" | "typing";
+export type WasmBrowserAllowGrant = "plain" | "links" | "session" | "site-root" | "site-actions" | "typing" | "site-uploads";
 
 export type WasmBrowserRefuseCode =
   | "invalid-input"
@@ -404,7 +404,14 @@ export interface WasmBrowserSessionOfferFlags {
   resources: boolean;
 }
 
-export type WasmBrowserAskOffer = "open-site" | "site-actions" | "site-typing" | "one-time-committing" | "one-time-key";
+export type WasmBrowserAskOffer =
+  | "open-site"
+  | "site-actions"
+  | "site-typing"
+  | "one-time-committing"
+  | "one-time-key"
+  | "site-uploads"
+  | "one-time-upload";
 
 export type WasmBrowserReviewDecision =
   | { outcome: "allow"; grant: WasmBrowserAllowGrant }

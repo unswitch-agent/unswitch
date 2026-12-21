@@ -1,7 +1,8 @@
 // Phase 2 D2: Startup recovery (lease fencing, quarantine, never auto-restarting live media/desktop/temp)
 // and shared admission tick coordinator reusing the scheduler's concurrency cap.
 
-import { activeRunCount, clearRunTimer, MAX_CONCURRENT_SCHEDULED_RUNS, reserveScheduledSlot } from "../schedules/runner.ts";
+import type { ModelRef } from "../../shared/types.ts";
+import { activeRunCount, clearRunTimer, hasScheduledCapacity, MAX_CONCURRENT_SCHEDULED_RUNS, reserveScheduledSlot } from "../schedules/runner.ts";
 import { user } from "../store/db.ts";
 import { applyJobTransition, isTerminalJobState } from "./state-machine.ts";
 import { appendJobEvent, commitJobs, publishJobs, syncLegacyDefinitions } from "./store.ts";
@@ -112,9 +113,10 @@ export async function tickJobs(userId: string, now = Date.now()): Promise<{ expi
   let publishNeeded = false;
   let expired = 0;
   let woke = 0;
-  const toRun: { runId: string; origin: string; leaseGeneration: number }[] = [];
+  const toRun: { runId: string; origin: string; leaseGeneration: number; model: ModelRef | null }[] = [];
 
-  const current = user(userId).jobs;
+  const state = user(userId);
+  const current = state.jobs;
   if (!current?.occurrences.some(o => !isTerminalJobState(o.state) && o.state !== "uncertain" &&
     ((o.deadlineAt ?? Infinity) <= now || (o.state === "backoff" && (o.nextEligibleAt ?? Infinity) <= now) ||
     (o.state === "queued" && current.definitions.some(d => d.jobId === o.jobId && d.enabled && executors.has(d.origin)))))) {
@@ -152,7 +154,10 @@ export async function tickJobs(userId: string, now = Date.now()): Promise<{ expi
       if (occ.state === "queued" && !occ.quarantined) {
         const def = nextJobs.definitions.find((d) => d.jobId === occ.jobId);
         if (def && def.enabled && executors.has(def.origin)) {
-          toRun.push({ runId: occ.runId, origin: def.origin, leaseGeneration: occ.leaseGeneration });
+          const schedTask = def.trigger.scheduleId ? state.schedules.find((s) => s.id === def.trigger.scheduleId) : undefined;
+          const sourceChat = occ.sourceChatId ? state.chats.find((c) => c.id === occ.sourceChatId) : undefined;
+          const model = schedTask?.model ?? sourceChat?.model ?? (def.origin === "today-goal" ? state.today?.settings.model : null) ?? null;
+          toRun.push({ runId: occ.runId, origin: def.origin, leaseGeneration: occ.leaseGeneration, model });
         }
       }
     }
@@ -163,9 +168,10 @@ export async function tickJobs(userId: string, now = Date.now()): Promise<{ expi
   let admitted = 0;
   for (const item of toRun) {
     if (activeRunCount(userId) >= MAX_CONCURRENT_SCHEDULED_RUNS) break;
+    if (!hasScheduledCapacity(userId, item.model)) continue;
     const slotId = `job:${item.runId}`;
     try {
-      reserveScheduledSlot(userId, slotId);
+      reserveScheduledSlot(userId, slotId, undefined, item.model);
     } catch {
       break;
     }

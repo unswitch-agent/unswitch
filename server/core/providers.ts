@@ -212,13 +212,14 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
   let checkedPolicy: string | undefined;
   let finalImages: CompleteImageBlock[] | undefined = candidateImages;
   if (options.purpose === "online-ocr") {
-    // A saved model grant never covers these pixels. Only the fixed prompt and
-    // the exact image shown in this one-time review may leave the device.
-    checkedPolicy = modelDisclosureBinding(state);
+    // Other saved model choices never cover these pixels. Only the fixed prompt and
+    // the exact image that was shown, or that the image choice covers, may leave the device.
     const image = candidateImages?.[0];
     signal?.throwIfAborted();
     if (!image || image.mimeType !== "image/jpeg" || adapter.localOnly || !options.stillAllowed() ||
         await options.review(Object.freeze(outgoing), image) !== true) throw new ModelConsentRequired();
+    // Approving may itself save the image choice. A revocation during the review fails stillAllowed.
+    checkedPolicy = modelDisclosureBinding(state);
   } else if (options.purpose === "desktop-intent") {
     const risk = await assessDisclosure(input, Boolean(candidateImages?.length), signal);
     signal?.throwIfAborted();

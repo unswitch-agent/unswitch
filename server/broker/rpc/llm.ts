@@ -6,8 +6,15 @@ import { BRAND, brandCopy } from "../../../shared/brand.ts";
 import type { LocalLlmService } from "../../local-llm/service.ts";
 import {
   enforceOpenRouterZdrPayload,
+  extractOpenRouterFreeModels,
   extractOpenRouterZdrIds,
+  fallbackOpenRouterFreePiModel,
+  isOpenRouterFreeModelId,
+  isValidOpenRouterFreeModelId,
+  OPENROUTER_FREE_MODELS_URL,
   OPENROUTER_ZDR_ENDPOINTS_URL,
+  type OpenRouterLiveFreeModel,
+  toOpenRouterFreePiModel,
   withOpenRouterZdrModel,
 } from "../../models/openrouter-models.ts";
 import { APP_IDENTITY, type createPiModels } from "../../models/pi-models.ts";
@@ -87,6 +94,7 @@ export interface BrokerLlmDeps {
 
 export class BrokerLlmHandlers {
   private openrouterZdrCache: { modelIds: string[]; expiresAt: number } | null = null;
+  private openrouterFreeCache: { models: OpenRouterLiveFreeModel[]; expiresAt: number } | null = null;
 
   constructor(private readonly deps: BrokerLlmDeps) {}
 
@@ -147,6 +155,8 @@ export class BrokerLlmHandlers {
       }
       case "llm.openrouterZdrModels":
         return { handled: true, result: await this.fetchOpenRouterZdrModels(signal) };
+      case "llm.openrouterFreeModels":
+        return { handled: true, result: await this.fetchOpenRouterFreeModels(signal) };
       case "localLlm.status":
         return { handled: true, result: await this.deps.localLlm.status() };
       case "localLlm.download":
@@ -218,6 +228,57 @@ export class BrokerLlmHandlers {
     return { modelIds: this.openrouterZdrCache?.modelIds ?? null };
   }
 
+  private async fetchOpenRouterFreeModels(signal: AbortSignal): Promise<{ models: OpenRouterLiveFreeModel[] | null }> {
+    const now = Date.now();
+    if (this.openrouterFreeCache && this.openrouterFreeCache.expiresAt > now) {
+      return { models: this.openrouterFreeCache.models };
+    }
+    try {
+      const fetchFn =
+        this.deps.openrouterZdrFetch ??
+        (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+          await authorizeProviderSend();
+          return fetch(input, init);
+        });
+      const response = await fetchFn(OPENROUTER_FREE_MODELS_URL, {
+        headers: {
+          accept: "application/json",
+          ...getIdentityHeaders({ provider: "openrouter", baseUrl: OPENROUTER_FREE_MODELS_URL }, APP_IDENTITY),
+        },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(6_000)]),
+      });
+      if (!response.ok) return { models: this.openrouterFreeCache?.models ?? null };
+      const body = (await response.json()) as unknown;
+      const models = extractOpenRouterFreeModels(body);
+      this.openrouterFreeCache = {
+        models,
+        expiresAt: now + (models.length > 0 ? 15 * 60_000 : 5 * 60_000),
+      };
+      return { models };
+    } catch {
+      // Fail soft when offline or timed out.
+    }
+    return { models: this.openrouterFreeCache?.models ?? null };
+  }
+
+  private async resolveBrokerModel(providerId: string, modelId: string, signal: AbortSignal) {
+    const bundled = this.deps.piModels.getModel(providerId, modelId);
+    if (bundled) return bundled;
+    if (providerId === "openrouter" && isValidOpenRouterFreeModelId(modelId)) {
+      const now = Date.now();
+      let live = this.openrouterFreeCache && this.openrouterFreeCache.expiresAt > now
+        ? this.openrouterFreeCache.models
+        : null;
+      if (!live) {
+        const fetched = await this.fetchOpenRouterFreeModels(signal);
+        live = fetched.models;
+      }
+      const match = live?.find((m) => m.id === modelId);
+      return match ? toOpenRouterFreePiModel(match) : fallbackOpenRouterFreePiModel(modelId);
+    }
+    return undefined;
+  }
+
   private async handleLlmCompleteSimple(params: Record<string, unknown>, signal: AbortSignal) {
     const providerId = assertLlmProviderId(params.providerId);
     const modelId = String(params.modelId ?? "");
@@ -231,26 +292,28 @@ export class BrokerLlmHandlers {
       finalizeErroredReply("completion", providerId, modelId, reply, replyDiag);
       return reply;
     }
-    const rawModel = this.deps.piModels.getModel(providerId, modelId);
+    const rawModel = await this.resolveBrokerModel(providerId, modelId, signal);
     if (!rawModel) throw new Error(`Unknown model: ${providerId}/${modelId}`);
-    const model = providerId === "openrouter" ? withOpenRouterZdrModel(rawModel) : rawModel;
+    const enforceZdr = providerId === "openrouter" && !isOpenRouterFreeModelId(rawModel.id);
+    const model = enforceZdr ? withOpenRouterZdrModel(rawModel) : rawModel;
     const apiKeyOverride =
       typeof params.apiKeyOverride === "string" && params.apiKeyOverride.trim()
         ? params.apiKeyOverride.trim()
         : undefined;
     // Lock `apiKeyOverride` strictly to fixed verify-only probes so a compromised runtime cannot
     // exfiltrate chat/private data via an attacker-supplied API key (`F38`).
-    const context = apiKeyOverride
+    const probe = !apiKeyOverride && params.verifyOnly === true && this.deps.transactions.grants.consumeVerification(providerId, modelId);
+    if (!apiKeyOverride && params.verifyOnly === true && !probe) throw new Error("Model verification expired.");
+    const context = apiKeyOverride || probe
       ? ({
           messages: [{ role: "user", content: "Reply with the single word: ready", timestamp: Date.now() }],
         } as Parameters<typeof this.deps.piModels.completeSimple>[1])
       : (params.context as Parameters<typeof this.deps.piModels.completeSimple>[1]);
-    const opts = apiKeyOverride ? { maxTokens: 512, maxRetries: 0 } : allowedLlmOptions(params.options);
+    const opts = apiKeyOverride || probe ? { maxTokens: 512, maxRetries: 0 } : allowedLlmOptions(params.options);
     checkApplicationData({ modelId, context, opts });
-    const zdrOption =
-      providerId === "openrouter"
-        ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
-        : {};
+    const zdrOption = enforceZdr
+      ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
+      : {};
     const run = async () => {
       if (apiKeyOverride && params.saveIfOk === true && (await this.deps.vault.read(providerId))?.type === "oauth") {
         throw new Error("Remove the existing browser sign-in before saving an API key.");
@@ -258,7 +321,7 @@ export class BrokerLlmHandlers {
       if (!apiKeyOverride && !(await this.deps.vault.read(providerId))) {
         throw new Error(`Add this provider in ${brandCopy().name} first.`);
       }
-      if (!apiKeyOverride) await this.deps.transactions.model(providerId, modelId, context, signal, "completion");
+      if (!apiKeyOverride && !probe) await this.deps.transactions.model(providerId, modelId, context, signal, "completion");
       await authorizeProviderSend();
       const streamDiag = createStreamDiagnosticsCollector();
       const reply = await this.deps.piModels.completeSimple(model, context, {
@@ -303,16 +366,16 @@ export class BrokerLlmHandlers {
       finalizeErroredReply("stream", providerId, modelId, finalMsg, replyDiag);
       return finalMsg;
     }
-    const rawModel = this.deps.piModels.getModel(providerId, modelId);
+    const rawModel = await this.resolveBrokerModel(providerId, modelId, signal);
     if (!rawModel) throw new Error(`Unknown model: ${providerId}/${modelId}`);
-    const model = providerId === "openrouter" ? withOpenRouterZdrModel(rawModel) : rawModel;
+    const enforceZdr = providerId === "openrouter" && !isOpenRouterFreeModelId(rawModel.id);
+    const model = enforceZdr ? withOpenRouterZdrModel(rawModel) : rawModel;
     const context = params.context as Parameters<typeof this.deps.piModels.streamSimple>[1];
     const opts = allowedLlmOptions(params.options);
     checkApplicationData({ modelId, context, opts });
-    const zdrOption =
-      providerId === "openrouter"
-        ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
-        : {};
+    const zdrOption = enforceZdr
+      ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
+      : {};
     return withCredentialCheck(this.deps.vault.bindCredentialEnrollment(providerId), async () => {
       if (!(await this.deps.vault.read(providerId))) {
         throw new Error(`Add this provider in ${brandCopy().name} first.`);

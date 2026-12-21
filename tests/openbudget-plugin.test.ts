@@ -5,7 +5,7 @@ import { setImmediate as tick } from "node:timers/promises";
 import { Hono } from "hono";
 import { openBudgetPlugin } from "../plugins/openbudget/server.ts";
 import type { OpenBudgetStatus } from "../plugins/openbudget/types.ts";
-import { BrokerClient, _setBrokerClientForTest } from "../server/broker/client.ts";
+import { BrokerClient, getBrokerClient, _setBrokerClientForTest } from "../server/broker/client.ts";
 import { isConnectorRequest } from "../server/broker/connector-requests.ts";
 import { activePluginInstructions, getExtensionDetail, mountPluginRoutes, registerPlugin, setExtensionEnabledAsync } from "../server/core/plugins.ts";
 import { registerModelProvider } from "../server/core/providers.ts";
@@ -796,4 +796,47 @@ test("a stale Settings view cannot widen either OpenBudget scope after a reconne
   await connect();
   assert.equal((await request("permissions", "PATCH", { readVersion: before.readVersion, investmentReadPolicy: "allow" })).status, 409);
   assert.equal((await status()).investmentReadPolicy, "each");
+});
+
+test("a failed status lookup never reports a working OpenBudget sign-in as missing", async t => {
+  await connect();
+  await policy("allow");
+  const run = await session(t);
+  const client = getBrokerClient();
+  const call = client.call.bind(client);
+  let failing = true;
+  t.mock.method(client, "call", (method: string, ...rest: [Record<string, unknown>?, object?]) =>
+    failing && method === "openbudget.status" ? Promise.reject(new Error("The credential vault is locked.")) : call(method, ...rest));
+  assert.equal((await status()).connected, true);
+  assert.equal((await run.callTool("busy", accounts, {})).isError, false);
+  // The app can start before the vault is unlocked. The saved sign-in and choices must survive that too.
+  await openBudgetPlugin.onBrokerReady!();
+  assert.equal(enrollment, "enrollment-" + attempt);
+  assert.equal((await status()).readPolicy, "allow");
+  assert.equal((await run.callTool("restarted", accounts, {})).isError, false);
+  // An answer that the account is gone is still final.
+  failing = false;
+  enrollment = undefined;
+  assert.equal((await status()).connected, false);
+  assert.equal((await run.callTool("gone", accounts, {})).isError, true);
+});
+
+test("signing in again keeps the current OpenBudget account until the new sign-in is complete", async () => {
+  await connect();
+  await policy("allow");
+  const first = enrollment;
+  const again = () => request("oauth/start", "POST", { again: true });
+  assert.equal((await request("oauth/start", "POST")).status, 409);
+  assert.equal((await again()).status, 200);
+  assert.deepEqual([(await status()).connected, (await status()).signIn, (await status()).readPolicy], [true, "waiting", "allow"]);
+  await request("oauth/pending", "DELETE");
+  finish!();
+  await tick();
+  assert.deepEqual([enrollment, (await status()).connected, (await status()).readPolicy], [first, true, "allow"]);
+  assert.equal((await again()).status, 200);
+  finish!();
+  await tick();
+  assert.notEqual(enrollment, first);
+  // The new sign-in may be a different profile, so it starts without the earlier choices.
+  assert.deepEqual([(await status()).connected, (await status()).signIn, (await status()).readPolicy], [true, "idle", "each"]);
 });

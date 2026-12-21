@@ -20,10 +20,6 @@ import {
 } from "../../shared/types.ts";
 import { emit, flushIfDirty, user, type UserState } from "./db.ts";
 
-export function isModelDisclosureCategory(value: unknown): value is ModelDisclosureCategory {
-  return typeof value === "string" && (MODEL_DISCLOSURE_CATEGORIES as readonly string[]).includes(value);
-}
-
 const pluginToolSources = PLUGIN_IDS.flatMap((id) => {
   const meta = PLUGIN_CAPABILITY_META[id];
   return meta.modelDisclosureCategory === "tools" ? [id, meta.scheduledId] : [];
@@ -64,6 +60,7 @@ function compactModelDisclosure(entry: Partial<ModelDisclosureRules>): Partial<M
     if (entry[c] === "allow") next[c] = "allow";
   }
   if (entry.sensitive === "trust") next.sensitive = "trust";
+  if (entry.images === "allow") next.images = "allow";
   return Object.keys(next).length > 0 ? next : undefined;
 }
 
@@ -108,6 +105,10 @@ export function setModelDisclosureSensitive(
   provider?: string,
 ): ModelDisclosureRules {
   return changeRules(uid, provider, { sensitive: policy }, policy === "ask");
+}
+
+export function setModelDisclosureImages(uid: string, policy: ModelDisclosurePolicy, provider?: string): ModelDisclosureRules {
+  return changeRules(uid, provider, { images: policy }, policy === "ask");
 }
 
 export function setModelDisclosureRule(

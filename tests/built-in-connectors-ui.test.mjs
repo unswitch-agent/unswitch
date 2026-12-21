@@ -163,7 +163,7 @@ test("Privacy clears only individual web permissions and blocked custom servers 
   assert.ok(dialog.querySelector('[value=trust]'));
 });
 
-test("Chat model permissions in Connections displays 4 distinct rules for the selected provider, toggles each independently, and resets cleanly", async t => {
+test("Chat model permissions in Connections displays 5 distinct rules for the selected provider, toggles each independently, and resets cleanly", async t => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connections", pretendToBeVisual: true });
   const { window } = dom;
   for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
@@ -198,21 +198,23 @@ test("Chat model permissions in Connections displays 4 distinct rules for the se
   assert.ok(document.body.textContent.includes(en["disclosure.category.memory"]));
   assert.ok(document.body.textContent.includes(en["disclosure.category.tools"]));
   assert.ok(document.body.textContent.includes(en["disclosure.category.files"]));
+  assert.ok(document.body.textContent.includes(en["disclosure.category.images"]));
   assert.ok(document.body.textContent.includes(en["disclosure.sensitiveCheck"]));
 
-  // "tools" is allow while "memory", "files", and "sensitive" stay ask.
+  // "tools" is allow while "memory", "files", "images" and "sensitive" stay ask.
   const groups = [...document.querySelectorAll('[role=radiogroup]')];
-  assert.equal(groups.length, 4);
+  assert.equal(groups.length, 5);
   assert.equal(groups[0].querySelector('[role=radio][value="ask"]').getAttribute("aria-checked"), "true");
   assert.equal(groups[1].querySelector('[role=radio][value="allow"]').getAttribute("aria-checked"), "true");
   assert.equal(groups[2].querySelector('[role=radio][value="ask"]').getAttribute("aria-checked"), "true");
   assert.equal(groups[3].querySelector('[role=radio][value="ask"]').getAttribute("aria-checked"), "true");
+  assert.equal(groups[4].querySelector('[role=radio][value="ask"]').getAttribute("aria-checked"), "true");
 
   // Toggle "memory" to allow and "sensitive" to trust independently.
   await act(async () => groups[0].querySelector('[role=radio][value="allow"]').click());
   await act(async () => new Promise(r => setTimeout(r, 20)));
   assert.deepEqual(user(LOCAL_USER).settings.modelDisclosure, { tools: "allow", memory: "allow" });
-  await act(async () => groups[3].querySelector('[role=radio][value="trust"]').click());
+  await act(async () => groups[4].querySelector('[role=radio][value="trust"]').click());
   await act(async () => new Promise(r => setTimeout(r, 20)));
   assert.deepEqual(user(LOCAL_USER).settings.modelDisclosure, { tools: "allow", memory: "allow", sensitive: "trust" });
 
@@ -585,6 +587,24 @@ test("inline permissions reuse the displayed choice, reset between scopes and su
     assert.ok(document.body.textContent.includes(snapshot.pending.category));
     await click(button("web.permissions.once"));
     assert.deepEqual(choices.at(-1), ["one-use", "once"]);
+    // An account change the broker classified shows the whole request and names what Always allow would save.
+    snapshot.pending = { id: "change", provider: "Unswitch", purpose: "Review", category: "Account operation · " + "long".repeat(60), onceOnly: true,
+      changes: { app: "gmail", list: [{ kind: "write" }, { kind: "send", sensitive: { effect: "sendMail", target: "friend@example.test" } }] } };
+    await act(async () => { useApp.setState({ connections: [{ app: "gmail", name: "Gmail", connector: "composio" }] }); updateCard(); });
+    assert.ok(document.body.textContent.includes(snapshot.pending.category));
+    assert.ok(document.body.textContent.includes(translate(locale, "dispatch.rememberChanges")));
+    assert.match(document.body.textContent, /friend@example\.test/);
+    assert.equal(checkbox().checked, false);
+    const { onceOnly: _once, ...listed } = snapshot.pending;
+    await click(checkbox());
+    await click(button("disclosure.policy.allow"));
+    assert.deepEqual(choices.at(-1), ["change", "always"]);
+    snapshot.saved = [{ ...listed, category: "Account changes", account: "#0123456789" }];
+    await act(async () => updateCard());
+    assert.ok(document.body.textContent.includes("Gmail"));
+    assert.match(document.body.textContent, /friend@example\.test/);
+    await click(button("sensitive.revoke"));
+    assert.deepEqual(choices.at(-1), ["change", "revoke"]);
   }
 });
 
@@ -610,7 +630,7 @@ test("a pinned chat shows and changes the receiving provider's choices even when
   await act(async () => root.render(createElement(ModelPermissionShortcut, { provider: "fixture-pinned" })));
   await act(async () => document.querySelector("button").click());
   assert.match(document.body.textContent, /fixture-pinned/);
-  assert.equal(document.querySelectorAll('[role=radio][value=ask][aria-checked=true]').length, 4);
+  assert.equal(document.querySelectorAll('[role=radio][value=ask][aria-checked=true]').length, 5);
   await act(async () => document.querySelector('[role=radio][value=allow]').click());
   assert.equal(modelDisclosureRules(state, "fixture-pinned").memory, "allow");
   assert.equal(modelDisclosureRules(state, "fixture-pinned").sensitive, "ask");

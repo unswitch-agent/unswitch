@@ -181,7 +181,7 @@ export function isCardConsentDecision(v) {
 }
 
 function isBrowserAllowGrant(v) {
-  return typeof v === "string" && ["plain","links","session","site-root","site-actions","typing"].includes(v);
+  return typeof v === "string" && ["plain","links","session","site-root","site-actions","typing","site-uploads"].includes(v);
 }
 
 function isBrowserRefuseCode(v) {
@@ -189,7 +189,7 @@ function isBrowserRefuseCode(v) {
 }
 
 function isBrowserAskOffer(v) {
-  return typeof v === "string" && ["open-site","site-actions","site-typing","one-time-committing","one-time-key"].includes(v);
+  return typeof v === "string" && ["open-site","site-actions","site-typing","one-time-committing","one-time-key","site-uploads","one-time-upload"].includes(v);
 }
 
 function isBrowserSessionOfferFlags(v) {

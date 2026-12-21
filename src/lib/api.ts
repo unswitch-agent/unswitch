@@ -502,6 +502,7 @@ export const api = {
     apiRequest<SignInState>("POST", `/providers/${encodeURIComponent(providerId)}/signin/answer`, { promptId, value }),
   signInCancel: (providerId: string) => apiRequest<SignInState>("POST", `/providers/${encodeURIComponent(providerId)}/signin/cancel`),
   providerModels: (providerId: string) => apiRequest<ModelInfo[]>("GET", `/providers/${encodeURIComponent(providerId)}/models`),
+  openrouterFreeModels: () => apiRequest<ModelInfo[]>("GET", "/providers/openrouter/free-models"),
   localLlmStatus: () => apiRequest<LocalLlmStatus>("GET", "/providers/local/status"),
   localLlmDownload: (modelId: string) => apiRequest<LocalLlmStatus>("POST", "/providers/local/download", { modelId }),
   localLlmCancel: (modelId: string) => apiRequest<LocalLlmStatus>("POST", "/providers/local/cancel", { modelId }),

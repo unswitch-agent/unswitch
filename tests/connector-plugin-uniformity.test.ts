@@ -229,3 +229,55 @@ it("every plugin has an explicit permission owner and each saved choice is scope
   }
   assert.deepEqual(covered, [...PLUGIN_IDS]);
 });
+
+it("exhaustive trust graph for independent outbound plugin owners", async t => {
+  const { DISCLOSURE_TRUST_OWNERS, LOOKUP_DISCLOSURE_PLUGINS } = await import("../shared/consent-registry.ts");
+  const { SHOP_TARGET, setShopDisclosurePolicy } = await import("../plugins/shop/settings.ts");
+  const { resetUser, user, _reloadFromDiskForTest } = await import("../server/store/db.ts");
+  const { startTestBroker } = await import("./helpers/broker-harness.ts");
+  const { commitPluginSettings } = await import("../server/core/plugins.ts");
+  const uid = LOCAL_USER;
+  const state = resetUser(uid);
+  const broker = startTestBroker();
+  t.after(broker.close);
+  await broker.vault.writeSecret("elevenlabs", "fixture-audio-credential");
+  const owners = ["music", "podcast", "shop", "standup"] as const;
+  assert.deepEqual(PLUGIN_IDS.filter(id => SERVER_PLUGINS[id].disclosure).sort(), owners);
+  assert.deepEqual(Object.keys(DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints).sort(),
+    [...LOOKUP_DISCLOSURE_PLUGINS, ...owners].sort());
+  for (const id of owners) {
+    state.enabledExtensions[id] = true;
+    state.pluginSettings[id] = { quality: "hyper" };
+  }
+  const target = (id: typeof owners[number]) =>
+    id === "shop" ? SHOP_TARGET : "elevenlabs:" + broker.vault.credentialIdentity("elevenlabs");
+  const set = async (id: typeof owners[number], allow: boolean) => {
+    if (allow) await SERVER_PLUGINS[id].disclosure!.applyTrust(uid, target(id), () => true);
+    else if (id === "shop") setShopDisclosurePolicy(uid, "ask");
+    else {
+      const clear = { disclosurePolicy: undefined, disclosureTrustEnrollment: undefined };
+      commitPluginSettings(uid, id, clear, clear);
+    }
+  };
+  let edges = 0;
+  for (let mask = 0; mask < 2 ** owners.length; mask++) {
+    for (const [i, id] of owners.entries()) await set(id, !!(mask & (1 << i)));
+    for (const [i, id] of owners.entries()) {
+      for (const value of [true, false]) {
+        const next = value ? mask | (1 << i) : mask & ~(1 << i);
+        await set(id, value);
+        _reloadFromDiskForTest();
+        for (const [j, other] of owners.entries()) {
+          const hooks = SERVER_PLUGINS[other].disclosure!;
+          const trace = JSON.stringify({ mask, id, value, other });
+          assert.equal(hooks.isTrusted(user(uid), target(other)), !!(next & (1 << j)), trace);
+          assert.equal(hooks.isTrusted(user(uid), "other-target"), false, trace);
+        }
+        edges++;
+        if (mask !== next) await set(id, !value);
+      }
+    }
+  }
+  assert.equal(edges, 128);
+  t.diagnostic("16 joint plugin states, 128 edits, 1024 target checks after reload");
+});

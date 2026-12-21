@@ -1,13 +1,15 @@
 // The scheduler supplies both the heartbeat and the capacity budget. Calling this module never starts a second timer.
+import { createHash } from "node:crypto";
 import { translator } from "../../shared/messages.ts";
-import { DEFAULT_SCHEDULE_TIMEOUT_MINUTES, isDirectApp, type BackgroundGoal, type Chat, type TodayRun, type TodayScope } from "../../shared/types.ts";
+import { DEFAULT_SCHEDULE_TIMEOUT_MINUTES, isDirectApp, type BackgroundGoal, type Chat, type ModelRef, type TodayRun, type TodayScope } from "../../shared/types.ts";
+import { withScheduledDispatch } from "../broker/client.ts";
 import { sourceForAccount } from "../connectors/access.ts";
 import { resolveBackgroundModel } from "../engine/background-model.ts";
 import { isRunning, onRunCompleted, sendMessage, stopRun, type RunCompletedInfo } from "../engine/run.ts";
 import { NoteRefused } from "../memory/guard.ts";
 import { addMemorySuggestion } from "../memory/store.ts";
 import { canScheduleConnector } from "../schedules/connectors.ts";
-import { activeRunCount, clearRunTimer, MAX_CONCURRENT_SCHEDULED_RUNS, onSchedulerTick, reserveScheduledSlot } from "../schedules/runner.ts";
+import { clearRunTimer, hasScheduledCapacity, onSchedulerTick, reserveScheduledSlot } from "../schedules/runner.ts";
 import { emit, flush, isResetting, newId, user, type UserState } from "../store/db.ts";
 import { briefDue, briefSlot, nextCheck, withinHours } from "./clock.ts";
 import { acceptReport, addAttention, refreshReminders, trimHistory } from "./feed.ts";
@@ -264,6 +266,19 @@ function existingTodayContext(state: UserState, data: TodayData, scope: TodaySco
   return { summary, evidence };
 }
 
+function todayRunModel(state: UserState, data: TodayData): ModelRef | null {
+  const base = state.settings.defaultModel;
+  return data.settings.model ?? (base ? resolveBackgroundModel(state, base) : null);
+}
+
+/** Saved permissions belong to what the user selected for Today, not to one run. Another
+ * account, source, project or model needs a new choice. An unavailable account does not. */
+function permissionTask(data: TodayData, projectId: string | null, model: ModelRef | null, assigned?: TodayScope) {
+  const { accounts, memory, notes } = assigned ?? data.settings;
+  const selected = projectId ? [] : accounts.map(a => JSON.stringify([a.app, a.accountId, a.connectedAt, [...(a.channels ?? [])].sort()])).sort();
+  return "today." + createHash("sha256").update(JSON.stringify([projectId, model?.provider, model?.id, selected, memory, !projectId && notes])).digest("hex");
+}
+
 function start(uid: string, now: number, request: Scan | BackgroundGoal, attended = false) {
   const state = user(uid);
   const data = requireToday(state);
@@ -295,16 +310,16 @@ function start(uid: string, now: number, request: Scan | BackgroundGoal, attende
   };
   const existing = !goal ? existingTodayContext(state, data, scope, now) : undefined;
   const evidence = goal ? assignment?.evidence : existing?.evidence;
-  const base = state.settings.defaultModel;
+  const model = todayRunModel(state, data);
   const chat: Chat = {
     id: chatId, todayRunId: id, scheduledTaskId: id,
     title: goal?.objective.slice(0, 80) ?? t(kind === "brief" ? "today.brief" : "today.check"),
     projectId, createdAt: now, updatedAt: now, pinned: false, preview: "", running: false, waiting: null,
-    model: data.settings.model ?? (base ? resolveBackgroundModel(state, base) : null),
+    model,
     privateSources: evidence?.sources.slice() ?? [], modelMetadataSources: evidence?.metadata.slice(),
     untrustedContentRead: Boolean(evidence?.untrusted), memoryPaused: !scope.memory && !projectId,
   };
-  reserveScheduledSlot(uid, chatId, attended ? undefined : Math.min(DEFAULT_SCHEDULE_TIMEOUT_MINUTES * 60_000, (goal?.deadline ?? Infinity) - now));
+  reserveScheduledSlot(uid, chatId, attended ? undefined : Math.min(DEFAULT_SCHEDULE_TIMEOUT_MINUTES * 60_000, (goal?.deadline ?? Infinity) - now), model);
   data.runs.unshift(run);
   data.active[id] = scope;
   if (goal) {
@@ -335,7 +350,8 @@ function start(uid: string, now: number, request: Scan | BackgroundGoal, attende
     const action = goal?.actionStatus ? undefined : goal?.action;
     const text = todayPrompt(run, { ...scope, action }, cursor?.lastSuccessAt, goal, existing?.summary);
     flush();
-    const result = sendMessage(uid, chatId, { text }, { todayStart: true, unattended: !attended, approvedUrls: [] });
+    const result = withScheduledDispatch(permissionTask(data, projectId, model, assignment ? scope : undefined), !attended, () =>
+      sendMessage(uid, chatId, { text }, { todayStart: true, unattended: !attended, approvedUrls: [] }));
     if (result.ok) return chatId;
   } catch {
     // No exception text or model payload belongs in a notification.
@@ -404,13 +420,14 @@ export function tickToday(uid: string, now = Date.now()) {
     else data.nextCheckAt = nextCheck(data.settings, now);
     changed = true;
   }
+  const model = todayRunModel(state, data);
   for (const goal of [...data.goals].reverse()) {
-    if (activeRunCount(uid) >= MAX_CONCURRENT_SCHEDULED_RUNS) break;
+    if (!hasScheduledCapacity(uid, model)) break;
     if (goal.status !== "queued" && !(goal.status === "waiting" && (goal.nextRunAt ?? Infinity) <= now && withinHours(data.settings, now))) continue;
     if (goal.lastChatId && isRunning(goal.lastChatId)) continue;
     start(uid, now, goal);
   }
-  while (data.pending.length && activeRunCount(uid) < MAX_CONCURRENT_SCHEDULED_RUNS) {
+  while (data.pending.length && hasScheduledCapacity(uid, model)) {
     const request = data.pending.shift();
     if (request) start(uid, now, request);
     changed = true;

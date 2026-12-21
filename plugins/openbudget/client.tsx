@@ -34,7 +34,7 @@ function OpenBudgetSettings() {
     if (next.signIn !== "waiting") setAuthUrl(null);
     if (next.connected) setProblem((current) => current === "connectDialog.timeout" ? null : current);
   }, t("connections.checkError"));
-  const waiting = status?.signIn === "waiting" && !status.connected;
+  const waiting = status?.signIn === "waiting";
   const signIn = usePluginSignIn(enabled, waiting || busy === "start");
 
   useOAuthPolling({
@@ -54,11 +54,11 @@ function OpenBudgetSettings() {
   const savedTrust = status.disclosurePolicy === "trust" || (!canTrust && !!plugin?.lookupDisclosureTrusted);
 
   const start = async () => {
-    if (!enabled || connected || waiting || busy) return;
+    if (!enabled || waiting || busy) return;
     setBusy("start");
     setProblem(null);
     try {
-      const result = await signIn("https://api.openbudget.sh", () => apiRequest("POST", base + "/oauth/start", {}));
+      const result = await signIn("https://api.openbudget.sh", () => apiRequest("POST", base + "/oauth/start", connected ? { again: true } : {}));
       if (!result) return;
       if (result.invalid) {
         setProblem("connectDialog.badUrl");
@@ -113,15 +113,21 @@ function OpenBudgetSettings() {
             {t(connected ? "openbudget.connected" : "openbudget.bankAccounts")}
           </h3>
           {connected && (
-            <Button size="sm" variant="ghost" disabled={!!busy} loading={busy === "disconnect"} onClick={() => void update("disconnect")}>
-              {t("connections.disconnect")}
-            </Button>
+            <div className="flex flex-wrap gap-1">
+              <Button size="sm" disabled={!!busy || !enabled || waiting} loading={busy === "start"} onClick={() => void start()}>
+                {t("models.signInAgain")}
+              </Button>
+              <Button size="sm" variant="ghost" disabled={!!busy} loading={busy === "disconnect"} onClick={() => void update("disconnect")}>
+                {t("connections.disconnect")}
+              </Button>
+            </div>
           )}
         </div>
         <div className="space-y-1 text-[0.8125rem] leading-relaxed text-ink-2">
           <p>{t(connected ? "openbudget.manageHint" : "openbudget.setup")}</p>
           <p>{t("openbudget.limits")}</p>
           <p>{t("openbudget.investor")}</p>
+          {connected && <p>{t("openbudget.againHint")}</p>}
           <p>{t(connected ? "openbudget.disconnectHint" : "openbudget.trial")}</p>
           <div className="flex flex-wrap gap-x-4">
             <a className={external} href="https://www.openbudget.sh/accounts" target="_blank" rel="noopener noreferrer">
@@ -132,7 +138,7 @@ function OpenBudgetSettings() {
             </a>
           </div>
         </div>
-        {!connected && (
+        {(!connected || waiting) && (
           <div className="space-y-2 border-t border-line pt-3">
             {!enabled ? <p className="text-sm text-ink-2">{t("openbudget.addFirst")}</p> : waiting ? (
               <>

@@ -1,15 +1,17 @@
 import type { Artifact } from "@shared/types";
 import { officeFormat, officeName, type OfficeFormat } from "@shared/office";
-import { presentationToMarkdown } from "@shared/presentation.mjs";
-import { cn, IconButton } from "@/design/ui";
+import { presentationToMarkdown } from "@shared/presentation/markdown.mjs";
+import { lazyImport } from "@/design/ErrorBoundary";
+import { cn, IconButton, Spinner } from "@/design/ui";
 import { downloadFromApi } from "@/lib/api";
 import { downloadBlob } from "@/lib/download";
 import { attempt } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 import { Download } from "lucide-react";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { DeferredMarkdown } from "./DeferredMarkdown";
-import { PresentationPreview } from "./PresentationPreview";
+
+const PresentationPreview = lazyImport(() => import("./PresentationPreview"), m => m.PresentationPreview);
 
 function download(name: string, content: string, mime: string) {
   downloadBlob(new Blob([content], { type: mime }), name);
@@ -101,8 +103,15 @@ function Sheet({ artifact }: { artifact: Artifact }) {
 }
 
 export function OfficePreview({ artifact, compact = false }: { artifact: Artifact; compact?: boolean }) {
+  const t = useT();
   if (artifact.kind === "spreadsheet") return <Sheet artifact={artifact} />;
-  if (artifact.kind === "presentation") return <PresentationPreview artifact={artifact} compact={compact} />;
+  if (artifact.kind === "presentation") return (
+    <Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-4 text-sm text-ink-2">
+      <Spinner />{t("files.previewLoading")}
+    </div>}>
+      <PresentationPreview artifact={artifact} compact={compact} />
+    </Suspense>
+  );
   return <div className="relative h-full overflow-y-auto">
     <div className="mx-auto max-w-[40rem] px-5 py-6 [overflow-wrap:anywhere] sm:px-10 sm:py-10">
       <DeferredMarkdown text={artifact.markdown ?? ""} className="prose-doc" />

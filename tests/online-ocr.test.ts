@@ -9,6 +9,7 @@ import { buildSystemPrompt } from "../server/engine/prompt.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { storeChatFile } from "../server/store/chat-files.ts";
 import { LOCAL_USER, messagesForStorage, resetUser, user } from "../server/store/db.ts";
+import { modelDisclosureRules, setModelDisclosureImages } from "../server/store/model-context.ts";
 import { TOOLS } from "../server/tools/index.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
@@ -26,7 +27,7 @@ function fixture(t: TestContext) {
   const chat: Chat = { id: "chat_fixture", projectId: null, title: "Agenda", createdAt: 1, updatedAt: 1, pinned: false,
     preview: "", model, privateSources: [], memoryPaused: true, waiting: null, running: false };
   state.chats.push(chat);
-  // Even standing trust for all ordinary model input must not authorize a single image.
+  // Standing trust for all other model input must not authorize a single image.
   state.settings.modelDisclosure = { sensitive: "trust", files: "allow", tools: "allow" };
   const calls: Record<string, unknown>[] = [];
   const call = broker.client.call.bind(broker.client);
@@ -61,11 +62,14 @@ async function review(t: TestContext, session: RunSession) {
   assert.equal(card.app, "model-provider");
   assert.equal(card.kind, "send");
   assert.equal(card.account, session.info.provider + " / " + session.info.id);
-  assert.equal(card.oneTimeReason, "online-ocr");
-  assert.equal(card.canAlways, false);
+  assert.equal(card.oneTimeReason, undefined);
+  assert.deepEqual(card.remember, { kind: "model-disclosure", scope: "images" });
+  assert.equal(card.modelDisclosureProvider, session.info.provider);
   assert.equal(card.previews?.length, 1);
   assert.equal(card.previews![0].mimeType, "image/jpeg");
-  assert.equal(session.decide({ partId: card.id, decision: "approve", via: "click", always: true }), false);
+  assert.equal(session.canDecide({ partId: card.id, decision: "approve", via: "voice", always: true }), false);
+  assert.equal(session.canDecide({ partId: card.id, decision: "approve", via: "click", always: true,
+    modelConsent: { provider: session.info.provider, scope: ["files"] } }), false);
   return card;
 }
 
@@ -208,4 +212,41 @@ it("temporary files use the same review, retain local text on decline, and wipe 
   assert.equal(calls.length, 0);
   assert.equal(state.artifacts.length, 0);
   assert.ok(bytes.every(value => value === 0));
+});
+
+it("Always allow covers later images for that provider only, until it is revoked", { skip }, async t => {
+  const { run, state, calls, upload, chat } = fixture(t);
+  const session = run();
+  const first = session.callTool("first", read.name, { file_id: upload(await scan()).id });
+  const card = await review(t, session);
+  assert.ok(session.decide({ partId: card.id, decision: "approve", via: "click", always: true,
+    modelConsent: { provider: model.provider, scope: "images" } }));
+  assert.match((await first).text, /Online OCR[\s\S]*Primary 13 September/);
+  assert.equal(calls.length, 1);
+  // The choice adds images and leaves every other choice as it was.
+  assert.deepEqual(modelDisclosureRules(state, model.provider), { sensitive: "trust", files: "allow", tools: "allow", memory: "ask", images: "allow" });
+  session.stop();
+
+  const again = run();
+  assert.match((await again.callTool("again", read.name, { file_id: upload(await partial()).id, online_ocr: true })).text, /Primary 13 September/);
+  assert.equal(cards(again).length, 0);
+  assert.equal(calls.length, 2);
+  again.stop();
+
+  chat.model = { provider: "anthropic", id: "claude-sonnet-5-5" };
+  const other = run();
+  const pending = other.callTool("other", read.name, { file_id: upload(await scan()).id });
+  await review(t, other);
+  assert.equal(calls.length, 2);
+  other.stop();
+  await pending;
+
+  chat.model = model;
+  setModelDisclosureImages(LOCAL_USER, "ask", model.provider);
+  const revoked = run();
+  const asked = revoked.callTool("revoked", read.name, { file_id: upload(await scan()).id });
+  await review(t, revoked);
+  revoked.stop();
+  await asked;
+  assert.equal(calls.length, 2);
 });

@@ -66,7 +66,11 @@ export type ModelDisclosureCategory = (typeof MODEL_DISCLOSURE_CATEGORIES)[numbe
 export type ModelDisclosureRules = Record<ModelDisclosureCategory, ModelDisclosurePolicy> & {
   /** Standardized sensitive-data check for the selected chat model ("ask" | "trust", default "ask"). */
   sensitive: DisclosurePolicy;
+  /** Images sent on their own for text recognition. No other choice covers them, and this one covers nothing else. */
+  images: ModelDisclosurePolicy;
 };
+/** What one card may save for a chat model. */
+export type ModelDisclosureScope = "sensitive" | "images" | ModelDisclosureCategory[];
 
 /** Page/query values are digests. A domain grant covers all addresses on the displayed origin. */
 export type WebPermission =
@@ -193,5 +197,6 @@ export function normalizeModelDisclosure(entry?: Partial<ModelDisclosureRules>):
     tools: entry?.tools === "allow" ? "allow" : "ask",
     files: entry?.files === "allow" ? "allow" : "ask",
     sensitive: entry?.sensitive === "trust" ? "trust" : "ask",
+    images: entry?.images === "allow" ? "allow" : "ask",
   };
 }
