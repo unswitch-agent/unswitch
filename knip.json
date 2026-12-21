@@ -36,7 +36,7 @@
   "ignoreDependencies": [
     "@earendil-works/gondolin"
   ],
-  "ignoreBinaries": ["cmake", "bwrap", "swiftc", "icacls", "pwsh"],
+  "ignoreBinaries": ["cc", "cmake", "bwrap", "swiftc", "icacls", "pwsh"],
   "ignoreUnresolved": ["./framing.mjs", "./sdk.mjs"],
   "ignoreExportsUsedInFile": true,
   "paths": {

@@ -71,12 +71,12 @@ it("renders and toggles Sensitive data check in Connections, Web, Notes, Text ch
 
   let interruptReset = false;
   t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (url === "/api/connections/model-context") {
+    if (typeof url === "string" && url.split("?")[0] === "/api/connections/model-context") {
       if (init?.method === "DELETE" && interruptReset) {
         interruptReset = false;
         return Response.json({ error: "Interrupted reset" }, { status: 503 });
       }
-      return connectionRoutes.request("/connections/model-context", init);
+      return connectionRoutes.request(url.slice(4), init);
     }
     return Response.json({}, { status: 404 });
   });
@@ -446,8 +446,8 @@ it("keeps Podcast ElevenLabs out of Connections and manages Sensitive data check
     if (typeof url === "string" && url.startsWith("/api/plugins/podcast/")) {
       return podcastApp.request(url, init);
     }
-    if (url === "/api/connections/model-context") {
-      return connectionRoutes.request("/connections/model-context", init);
+    if (typeof url === "string" && url.split("?")[0] === "/api/connections/model-context") {
+      return connectionRoutes.request(url.slice(4), init);
     }
     return Response.json({}, { status: 404 });
   });

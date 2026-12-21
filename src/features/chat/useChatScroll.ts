@@ -161,10 +161,21 @@ export function useChatScroll(chatId: string, loaded: boolean, contentKey: unkno
     snapToEnd();
   }, [chatId, loaded, snapToEnd]);
 
-  // Smoothly follow newly arriving messages and streamed tokens while stuck to the bottom.
+  // On a short viewport, start with the scope of a new review in view. Jump to latest
+  // still goes to the end, and readers who scrolled away stay where they are.
   useLayoutEffect(() => {
-    if (stickRef.current) startGlide("stream");
-  }, [contentKey, startGlide]);
+    if (!stickRef.current) return;
+    const el = scroller.current;
+    const card = el?.querySelector("[data-pending-permission]")?.getBoundingClientRect();
+    if (el && card && el.clientHeight && card.height + 24 > el.clientHeight) {
+      stopGlide();
+      el.scrollTop += card.top - el.getBoundingClientRect().top - 8;
+      stickRef.current = false;
+      setAtBottom(false);
+      return;
+    }
+    startGlide("stream");
+  }, [contentKey, loaded, startGlide, stopGlide]);
 
   // Follow smooth height growth (line wraps, visual cards, code blocks, side-panel resize).
   useEffect(() => {

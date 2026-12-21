@@ -1,4 +1,5 @@
-import { withProviderAuthority } from "./provider-authority.ts";
+import { checkAttachment } from "./transaction.ts";
+import { authorizeProviderSend, withProviderAuthority } from "./provider-authority.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { MAX_CONNECTOR_FILE_BYTES, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { attachmentRecipients, FILE_CHUNK_BYTES, fileStageArgs, GOOGLE_DRIVE_FOLDER_ID_RE, type AttachmentPlan, type FileStage } from "../connectors/composio/file-stage.ts";
@@ -54,7 +55,8 @@ interface Transfer {
   plan: AttachmentPlan;
   session: string;
   chunks: string[][];
-  files: { nonce: string; offset: number; dirty: boolean; key?: string }[];
+  current: () => void;
+  files: { nonce: string; offset: number; parts: Buffer[]; dirty: boolean; key?: string }[];
   closed: boolean;
   busy?: Promise<unknown>;
   timer: NodeJS.Timeout;
@@ -64,10 +66,14 @@ interface Transfer {
 /** Per broker channel. Only the broker mints staging names and assembles the final provider action. */
 export class FileTransfers {
   private transfers = new Map<string, Transfer>();
-  constructor(private provider: Provider) {}
+  constructor(private provider: Provider, private enrollment?: () => () => void, private inspect = checkAttachment) {}
 
-  begin(raw: unknown, session: unknown, chunks: unknown) {
+  begin(raw: unknown, session: unknown, chunks: unknown, checkPolicy?: () => void) {
     const plan = checkedPlan(raw);
+    // Reserve a bounded channel-wide staging budget. No attachment byte leaves
+    // the broker until the complete digest and credential checks have passed.
+    const reserved = [...this.transfers.values()].flatMap(t => t.plan.files).concat(plan.files);
+    if (reserved.reduce((sum, f) => sum + f.bytes, 0) > MAX_CONNECTOR_FILE_BYTES) throw invalid();
     if (typeof session !== "string" || !/^[\w-]{1,180}$/.test(session) || this.transfers.size >= 8) throw invalid();
     if (!Array.isArray(chunks) || chunks.length !== plan.files.length || chunks.some((v, i) => !Array.isArray(v) ||
         v.length !== Math.max(1, Math.ceil((plan.files[i]?.bytes ?? 0) / FILE_CHUNK_BYTES)) ||
@@ -76,14 +82,18 @@ export class FileTransfers {
     const expire = () => { void this.close(id).catch(() => console.warn("Temporary attachment cleanup failed.")); };
     const timer = setTimeout(expire, TRANSFER_IDLE_TIMEOUT_MS).unref();
     const hardTimer = setTimeout(expire, TRANSFER_MAX_LIFETIME_MS).unref();
+    const enrolled = this.enrollment?.();
     this.transfers.set(id, { plan, session, chunks: structuredClone(chunks), timer, hardTimer, closed: false,
-      files: plan.files.map(() => ({ nonce: randomBytes(16).toString("hex"), offset: 0, dirty: false })) });
+      current: () => { enrolled?.(); checkPolicy?.(); },
+      files: plan.files.map(() => ({ nonce: randomBytes(16).toString("hex"), offset: 0, parts: [], dirty: false })) });
     return id;
   }
 
   async advance(params: Record<string, unknown>, signal: AbortSignal) {
     const t = this.transfers.get(String(params.id));
     if (!t || t.closed || t.busy) throw invalid();
+    t.current();
+    signal.throwIfAborted();
     t.timer.refresh();
     const work = this.step(t, params, signal);
     t.busy = work;
@@ -131,12 +141,32 @@ export class FileTransfers {
       if (p.encoded.length > 4 * Math.ceil(FILE_CHUNK_BYTES / 3)) throw invalid();
       const bytes = Buffer.from(p.encoded, "base64");
       const size = bytes.length;
-      if (size !== Math.min(expected.bytes - file.offset, FILE_CHUNK_BYTES) || (!size && file.dirty) ||
+      if (size !== Math.min(expected.bytes - file.offset, FILE_CHUNK_BYTES) || (!size && file.parts.length > 0) ||
           createHash("sha256").update(bytes).digest("hex") !== t.chunks[i]?.[file.offset / FILE_CHUNK_BYTES]) throw invalid();
-      file.dirty = true;
-      await this.cell(session, file.nonce, { action: "write", encoded: p.encoded, offset: file.offset }, signal);
+      if (bytes.toString("base64") !== p.encoded) throw invalid();
+      file.parts.push(bytes);
       file.offset += size;
-    } else if (p.action === "seal" && file.dirty && file.offset === expected.bytes) {
+    } else if (p.action === "seal" && file.parts.length && file.offset === expected.bytes) {
+      const content = Buffer.concat(file.parts);
+      file.parts = [];
+      if (createHash("sha256").update(content).digest("hex") !== expected.sha256) throw invalid();
+      this.inspect(content);
+      file.dirty = true;
+      for (let offset = 0; offset < Math.max(content.length, 1); offset += FILE_CHUNK_BYTES) {
+        // Each chunk used to have its own RPC. Revalidate on every provider write
+        // even when a single seal operation drains the entire verified file.
+        await authorizeProviderSend();
+        signal.throwIfAborted();
+        t.current();
+        if (t.closed) throw invalid();
+        t.timer.refresh();
+        const encoded = content.subarray(offset, offset + FILE_CHUNK_BYTES).toString("base64");
+        await this.cell(session, file.nonce, { action: "write", encoded, offset }, signal);
+      }
+      await authorizeProviderSend();
+      signal.throwIfAborted();
+      t.current();
+      if (t.closed) throw invalid();
       const stdout = await this.cell(session, file.nonce, { action: "upload", digest: expected.sha256 }, signal);
       const key = new RegExp(`USW_${file.nonce}=([A-Za-z0-9._/+%=-]{1,1500})=END`).exec(stdout)?.[1];
       if (!key) throw new Error("Composio did not confirm the staged attachment.");
@@ -147,6 +177,7 @@ export class FileTransfers {
   }
 
   private async erase(t: Transfer, file: Transfer["files"][number]) {
+    t.current();
     const clean = () => withProviderAuthority(undefined, () => this.cell(t.session, file.nonce, { action: "clean" }, AbortSignal.timeout(8000)));
     try { await clean(); } catch { await clean(); }
     file.dirty = false;

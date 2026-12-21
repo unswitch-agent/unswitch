@@ -197,10 +197,13 @@ function commitOffer(uid: string, offer: RememberOffer, entry: PendingPermission
     case "plugin-read-auto":
       setPluginReadPolicy(uid, offer.target.pluginId, "allow", offer.target.policyKey);
       return true;
-    case "model-disclosure":
-      if (offer.scope === "sensitive") setModelDisclosureSensitive(uid, "trust");
-      else setModelDisclosureCategories(uid, offer.scope, "allow");
+    case "model-disclosure": {
+      const provider = effectiveChatModel(state, entry.chat)?.provider;
+      if (!provider) return false;
+      if (offer.scope === "sensitive") setModelDisclosureSensitive(uid, "trust", provider);
+      else setModelDisclosureCategories(uid, offer.scope, "allow", provider);
       return true;
+    }
     case "web-scope":
     case "other-app-chat":
     case "browser-site": return false;

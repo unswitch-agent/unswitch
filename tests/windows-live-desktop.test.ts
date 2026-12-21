@@ -17,6 +17,33 @@ import { LIVE_DESKTOP_FUNCTION_DECLARATIONS } from "../server/desktop/live-strea
 import { LIVE_TARGET_NOTICES } from "../server/desktop/window-title.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
 
+test("Windows launcher checks firewall and inherited pipes and assigns the restricted helper before resuming", () => {
+  const source = (name: string) => fs.readFileSync(new URL("../packaging/windows/" + name, import.meta.url), "utf8");
+  const runner = source("launcher/AgentDesktopRunner.cs");
+  assert.match(runner, /StartDesktopRestricted\(psi, tracked, input, output, errors\)/);
+  assert.match(runner, /JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE \| 0x8/);
+  assert.match(runner, /ActiveProcessLimit = 1;/);
+  const start = source("launcher/RestrictedDesktop.cs");
+  const ordered = [
+    "CheckDesktopFirewall(psi.FileName)", "RequireNative(CreateRestrictedToken(token, 1,",
+    "new IntPtr[] { si.Input, si.Output, si.Error }", "RequireNative(UpdateProcThreadAttribute(",
+    "RequireNative(CreateProcessAsUserW(restricted", "true, 0x08080404", "CreateKillOnCloseJob(tracked.Process)",
+    "if (tracked.JobHandle == IntPtr.Zero) throw", "RequireNative(ResumeThread(child.Thread) == 1)",
+  ];
+  let cursor = -1;
+  for (const step of ordered) {
+    cursor = start.indexOf(step, cursor + 1);
+    assert.notEqual(cursor, -1, step);
+  }
+  assert.match(start, /!running\) TerminateProcess/);
+  for (const property of ["FirewallEnabled", "ApplicationName", "Enabled", "Direction", "Action", "Protocol", "Profiles", "RemoteAddresses", "LocalAddresses"]) {
+    assert.ok(start.includes('"' + property + '"'), property);
+  }
+  const firewall = source("desktop-firewall.ps1");
+  assert.match(firewall, /'Inbound','Outbound'/);
+  assert.match(firewall, /-Program \$item.FullName -Direction \$direction -Action Block -Profile Any -Enabled True/);
+});
+
 const PICTURE = {
   ok: true, jpegBase64: "/9j/2Q==", app: "EXCEL.exe", windowId: "w-4201", pid: 5510, window: "Budget.xlsx - Excel",
   x: 100, y: 100, width: 1000, height: 700, imageWidth: 1000, imageHeight: 700, captureMs: 20,
@@ -191,7 +218,7 @@ test("a Live picture is taken only of a selected window, and only while the same
   await assert.rejects(capture(again), refused);
 });
 
-test("Windows Live requires a separate grant for commits and refuses unverified and secure controls even with it", async (t) => {
+test("Windows Live never authorizes detected commits, unverified or secure controls", async (t) => {
   const { begin, click, launcher, live, type } = await setup(t);
   const under = (control: object) => { launcher.inspect = () => ({ ...CONTROL, ...control }); };
 
@@ -211,13 +238,13 @@ test("Windows Live requires a separate grant for commits and refuses unverified 
   assert.deepEqual([args.windowId, args.x, args.y, args.apps], ["w-4201", 600, 450, ["EXCEL"]]);
 
   under({ role: "AXButton", label: "Send", isSecure: false, isButtonLike: true, isCanvasLike: false });
-  assert.equal(await click(scope), undefined);
+  assert.equal((await click(scope))?.error.code, "LIVE_COMMIT_BLOCKED");
   for (const label of ["", "  ", "\u200b"]) {
     under({ role: "AXButton", label, isSecure: false, isButtonLike: true, isCanvasLike: false });
     assert.equal((await click(scope))?.error.code, "LIVE_COMMIT_BLOCKED");
   }
   under({ role: "AXRow", label: "Sample search, press Tab then Enter to Remove Suggestion.", isSecure: false, isButtonLike: false, isCanvasLike: false });
-  assert.equal(await click(scope), undefined);
+  assert.equal((await click(scope))?.error.code, "LIVE_COMMIT_BLOCKED");
   // A prior launcher reported a failed hit test as a canvas with no role or password check.
   for (const control of [
     {}, { isCanvasLike: true },
@@ -268,7 +295,7 @@ test("Windows Live refuses keyboard input when focus cannot be verified, includi
   }
   assert.equal(launcher.calls.some(({ args }) => Array.isArray(args.args) && args.args.includes("press")), false);
   launcher.inspect = () => ({ ...CONTROL, focusedRole: "AXButton", focusedLabel: "Send" });
-  assert.equal((await press("return")).ok, true);
+  assert.equal((await press("return")).error?.code, "LIVE_COMMIT_BLOCKED");
 });
 
 test("Live Excel Ctrl-click uses the cell's current bounds and stops when its ref expires", async (t) => {

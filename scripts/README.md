@@ -16,7 +16,7 @@ Cross-platform maintenance, testing, and contributor helper scripts (run via `ts
 | `node scripts/smoke-production.mjs` | [`smoke-production.mjs`](smoke-production.mjs) | Starts the production broker + sandboxed runtime on a scratch data directory and verifies session pairing, isolation, and clean shutdown. |
 | `node scripts/prefetch-voice-models.mjs` | [`prefetch-voice-models.mjs`](prefetch-voice-models.mjs) | Pre-downloads checksum-pinned Whisper and Kokoro-82M weights into a bundle directory for macOS packaging. |
 | `node scripts/verify-installer-voice.mjs` | [`verify-installer-voice.mjs`](verify-installer-voice.mjs) | Verifies GPL-free offline voice assets (Whisper, Kokoro, CMUdict EN, TugaPhone `pt-BR`) for packaged installers. |
-| `tsx --no-cache scripts/evaluate-disclosure.ts` | [`evaluate-disclosure.ts`](evaluate-disclosure.ts) | Evaluates the offline disclosure reviewer against the bilingual qualification cases in [`disclosure-qualification.ts`](disclosure-qualification.ts). |
+| `tsx --no-cache scripts/evaluate-disclosure.ts` | [`evaluate-disclosure.ts`](evaluate-disclosure.ts) | Evaluates the offline disclosure reviewer against the multilingual qualification cases in [`disclosure-qualification.ts`](disclosure-qualification.ts). |
 
 ## Resetting User Data for Testing
 

@@ -60,7 +60,7 @@ import { BrokerClient, _setBrokerClientForTest } from "../server/broker/client.t
 import { BrokerServer } from "../server/broker/service.ts";
 import { runPiTurn } from "../server/engine/pi-runner.ts";
 import { RunSession } from "../server/engine/session.ts";
-import { LOCAL_USER } from "../server/store/db.ts";
+import { LOCAL_USER, user } from "../server/store/db.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
 
 process.env.NODE_ENV = "test";
@@ -82,6 +82,7 @@ for (const scenario of ["tool result", "tool error", "trusted repeated reads"]) 
   const models = createModels();
   models.setProvider(faux.provider);
   const model = faux.getModel();
+  if (trusted) user(LOCAL_USER).settings.defaultModel = { provider: model.provider, id: model.id };
   let executions = 0;
   let reviewedContext: unknown;
   const session = new RunSession(LOCAL_USER, {

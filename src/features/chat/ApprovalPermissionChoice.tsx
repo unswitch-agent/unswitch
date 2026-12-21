@@ -101,8 +101,14 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
     );
   }
   if (!label) return null;
+  return <RememberPermission label={label} checked={value === true} disabled={disabled} onChange={onChange} />;
+}
+
+export function RememberPermission({ label, checked, disabled, onChange }: {
+  label: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void;
+}) {
   return (
-    <Checkbox disabled={disabled} checked={value === true} onChange={onChange}>
+    <Checkbox disabled={disabled} checked={checked} onChange={onChange}>
       <span className="min-w-0 [overflow-wrap:anywhere]">
         {label}
       </span>

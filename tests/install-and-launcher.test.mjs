@@ -1089,6 +1089,10 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.match(installPs1, /appendWindowsPath=false/);
     assert.match(installPs1, /mountFsTab=false/);
     assert.match(installPs1, /Ensure-WslConfHardened/);
+    assert.match(installPs1, /gcc libc6-dev linux-libc-dev/);
+    assert.match(installPs1, /--exclude=server\/files\/build/);
+    assert.match(installPs1, /nodeHeaders\.ExitCode -ne 0/);
+    assert.match(runtimeDockerfile, /node-dist\/include\/node\/\. \/usr\/include\/node/);
     assert.match(installPs1, /Assert-WslGondolinReady/);
     assert.match(installPs1, /cd -P \/opt\/unswitch\/app\/current && exec \/usr\/bin\/node --disable-sigusr1 server\/guest\/verify-bundle\.mjs \/opt\/unswitch\/guest/);
     const parityChecks = installPs1.split("$parityVerified = Test-WslGuestParity");

@@ -80,6 +80,10 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
     assert.equal(PLUGIN_CAPABILITY_META.oura.externalDestination, true);
     assert.equal(PLUGIN_CAPABILITY_META.telegram.externalDestination, true);
     assert.equal(PLUGIN_CAPABILITY_META.telegram.modelDisclosureCategory, "tools");
+    assert.equal(typeof SERVER_PLUGINS.shop.disclosure?.isTrusted, "function");
+    assert.equal(typeof SERVER_PLUGINS.shop.disclosure?.applyTrust, "function");
+    assert.equal(PLUGIN_CAPABILITY_META.shop.externalDestination, true);
+    assert.equal(PLUGIN_CAPABILITY_META.shop.modelDisclosureCategory, "tools");
   });
 
   it("does not register retired plugins, their permissions or their broker calls", () => {
@@ -138,17 +142,90 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
       assertExplicitTaintFlags(spec);
     }
 
-    const pluginTools: ToolSpec[] = [
-      ...(SERVER_PLUGINS.podcast.tools?.(pluginContextFor(LOCAL_USER, "podcast")) ?? []),
-      ...(SERVER_PLUGINS.standup.tools?.(pluginContextFor(LOCAL_USER, "standup")) ?? []),
-      ...(SERVER_PLUGINS.music.tools?.(pluginContextFor(LOCAL_USER, "music")) ?? []),
-      ...(SERVER_PLUGINS.visuals.tools?.(pluginContextFor(LOCAL_USER, "visuals")) ?? []),
-      ...(SERVER_PLUGINS.telegram.tools?.(pluginContextFor(LOCAL_USER, "telegram")) ?? []),
-    ];
+    const pluginTools = PLUGIN_IDS.flatMap(id => SERVER_PLUGINS[id].tools?.(pluginContextFor(LOCAL_USER, id)) ?? []);
     assert.ok(pluginTools.length > 0);
     for (const spec of pluginTools) {
       assertNoLegacyApproval(spec);
       assertExplicitTaintFlags(spec);
     }
   });
+});
+
+// A new plugin needs a tested owner for each kind of reusable choice. Session
+// and one-time tools must not silently acquire a cross-chat account policy.
+it("every plugin has an explicit permission owner and each saved choice is scoped and revocable", async t => {
+  const { registerBuiltInPlugins } = await import("../plugins/index.ts");
+  const { SHOP_TARGET, setShopDisclosurePolicy } = await import("../plugins/shop/settings.ts");
+  const { resetUser } = await import("../server/store/db.ts");
+  const { startTestBroker } = await import("./helpers/broker-harness.ts");
+  const { commitPluginSettings } = await import("../server/core/plugins.ts");
+  const { setPluginReadPolicy, pluginReadPolicy, reviewPluginRead } = await import("../server/connectors/plugin-consent.ts");
+  const { reviewHealthRead, setHealthReadPolicies } = await import("../server/connectors/health-consent.ts");
+  const { HEALTH_PROVIDERS } = await import("../shared/types/connections.ts");
+  const { LOOKUP_DISCLOSURE_PLUGINS } = await import("../shared/consent-registry.ts");
+  const uid = LOCAL_USER;
+  const state = resetUser(uid);
+  const broker = startTestBroker();
+  t.after(broker.close);
+  registerBuiltInPlugins();
+  await broker.vault.writeSecret("elevenlabs", "fixture-audio-credential");
+  const covered: string[] = [];
+  const scopes = Object.keys(PLUGIN_READ_POLICIES);
+  assert.deepEqual([...scopes, ...HEALTH_PROVIDERS].sort(), [...LOOKUP_DISCLOSURE_PLUGINS].sort());
+  for (const id of PLUGIN_IDS) {
+    const plugin = SERVER_PLUGINS[id];
+    state.pluginSettings[id] = { enrollment: "fixture", readSince: 10, quality: "hyper" };
+    state.enabledExtensions[id] = true;
+    if (id === "garmin" || id === "oura" || id === "openbudget" || id === "telegram") {
+      const ctx = { userId: uid, chatId: "first", chatTitle: "Fixture", projectId: null, memoryAllowed: false, scheduled: false };
+      if (id === "garmin" || id === "oura") {
+        const review = () => reviewHealthRead(id, id, ctx);
+        assert.equal(review().outcome, "ask", id);
+        setHealthReadPolicies(uid, id, { readPolicy: "allow" });
+        for (const chatId of ["first", "second"]) {
+          ctx.chatId = chatId;
+          assert.equal(review().outcome, "allow", id);
+        }
+        setHealthReadPolicies(uid, id, { readPolicy: "chat" });
+        assert.equal(review().outcome, "ask", id);
+      } else {
+        for (const key of PLUGIN_READ_POLICIES[id]) {
+          const review = (): ReturnType<typeof reviewPluginRead> => reviewPluginRead(ctx, id, { title: "Read", fields: [] }, key);
+          assert.equal(review().outcome, "ask", id);
+          setPluginReadPolicy(uid, id, "allow", key);
+          for (const chatId of ["first", "second"]) {
+            ctx.chatId = chatId;
+            assert.equal(review().outcome, "allow", id);
+          }
+          for (const other of PLUGIN_READ_POLICIES[id]) {
+            if (other !== key) assert.equal(pluginReadPolicy(uid, id, other), "each");
+          }
+          setPluginReadPolicy(uid, id, "each", key);
+          assert.equal(review().outcome, "ask", id);
+        }
+      }
+    } else if (id === "music" || id === "standup" || id === "podcast" || id === "shop") {
+      const hooks = plugin.disclosure!;
+      const target = id === "shop" ? SHOP_TARGET : "elevenlabs:" + broker.vault.credentialIdentity("elevenlabs");
+      assert.equal(hooks.isTrusted(state, target), false, id);
+      await hooks.applyTrust(uid, target, () => true);
+      assert.equal(hooks.isTrusted(state, target), true, id);
+      assert.equal(hooks.isTrusted(state, "another-target"), false, id);
+      if (id === "shop") setShopDisclosurePolicy(uid, "ask");
+      else {
+        const clear = { disclosurePolicy: undefined, disclosureTrustEnrollment: undefined };
+        commitPluginSettings(uid, id, clear, clear);
+      }
+      assert.equal(hooks.isTrusted(state, target), false, id);
+    } else {
+      const dedicated: Record<typeof id, boolean> = { browser: true, fastforward: true, "slack-channel": true, visuals: false };
+      assert.ok(Object.hasOwn(dedicated, id), "Missing permission coverage for " + id);
+      assert.equal(PLUGIN_CAPABILITY_META[id].lockedOffScheduled, dedicated[id], id);
+      assert.equal(plugin.disclosure, undefined, id);
+      assert.equal(isLookupDisclosurePlugin(id), false, id);
+      assert.equal(Object.hasOwn(PLUGIN_READ_POLICIES, id), false, id);
+    }
+    covered.push(id);
+  }
+  assert.deepEqual(covered, [...PLUGIN_IDS]);
 });

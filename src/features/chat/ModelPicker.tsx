@@ -100,7 +100,7 @@ export function ModelPicker({
     }
   }, [open]);
 
-  const override = chat ? chat.model : (pending ?? null);
+  const override = chat ? chat.pinnedRoute ?? chat.model : (pending ?? null);
   const effortOverride = chat ? (chat.thinkingEffort ?? null) : (pendingEffort ?? null);
   const ref = override ?? fallback;
   const active = findModel(providers, ref, providerCatalogs);

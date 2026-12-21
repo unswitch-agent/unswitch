@@ -347,19 +347,22 @@ export class BrokerSlackChannel {
     signal?: AbortSignal,
     notice?: SlackNoticeKind,
     locale: "en" | "pt-BR" | "bg" = "en",
+    review?: (channel: string, text: string) => Promise<void>,
   ): Promise<{ ok: true; ts: string }> {
-    authorizeProviderSend();
+    await authorizeProviderSend();
     const stored = this.readStored();
     if (!stored || stored.enrollment.id !== enrollmentId) {
       throw new Error("Slack DM channel is not connected.");
     }
     const isGenericNotice = Boolean(notice && Object.hasOwn(SLACK_NOTICE_TEXT.en, notice));
+    let expires = Infinity;
     if (!isGenericNotice) {
       const tok = typeof ticket === "string" ? ticket : "";
       const entry = this.tickets.get(tok);
       if (!entry || entry.enrollmentId !== stored.enrollment.id || entry.expiresAt <= this.nowFn()) {
         throw new Error("Reply ticket is invalid or expired.");
       }
+      expires = entry.expiresAt;
       this.tickets.delete(tok);
     }
     const messageText = isGenericNotice
@@ -368,6 +371,12 @@ export class BrokerSlackChannel {
         ? text.trim().slice(0, MAX_REPLY_CHARS)
         : "";
     if (!messageText) throw new Error("Reply text is empty.");
+    if (review) {
+      await review(stored.enrollment.dmChannelId, messageText);
+      const current = this.readStored();
+      if (current?.enrollment.id !== enrollmentId || current?.enrollment.dmChannelId !== stored.enrollment.dmChannelId ||
+          current.botToken !== stored.botToken || this.nowFn() >= expires) throw new Error("Slack reply authorization expired.");
+    }
 
     const res = await this.slackApi(
       "chat.postMessage",

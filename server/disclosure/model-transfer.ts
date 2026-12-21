@@ -66,27 +66,21 @@ function hasUnknownLegacySourcesFor(state: UserState, chat: Chat | undefined): b
 }
 
 /** Noninteractive senders must check the same evidence again at provider dispatch. */
-export function chatDisclosureEvidence(state: UserState, chat: Chat | undefined, allowRunning = false, trustSensitive = false) {
+export function chatDisclosureEvidence(state: UserState, chat: Chat | undefined, allowRunning = false) {
   const sources = chatModelSources(chat);
   const retained = chat ? state.disclosureEvidence?.[chat.id] : undefined;
   const projectCurrent = chat ? bindChatProject(chat) : () => true;
   const sameSources = chat?.privateSources;
   const sameMetadata = chat?.modelMetadataSources;
   const hasUnknownLegacySources = hasUnknownLegacySourcesFor(state, chat);
-  const complete = trustSensitive
-    ? !hasUnknownLegacySources
-    : !retained?.overflow && !(sources.length && !retained) && !(chat && incompleteChatEvidence(state, chat));
+  const complete = !hasUnknownLegacySources && !retained?.overflow && !(sources.length && !retained) &&
+    !(chat && incompleteChatEvidence(state, chat));
   const current = () => !chat || (
-    projectCurrent() &&
-    state.chats.includes(chat) &&
-    (allowRunning || !chat.running) &&
-    (trustSensitive
-      ? !hasUnknownLegacySourcesFor(state, chat)
-      : (
-          sameDisclosureEvidence(retained, state.disclosureEvidence?.[chat.id]) &&
-          sameStringList(sameSources, chat.privateSources) &&
-          sameStringList(sameMetadata, chat.modelMetadataSources)
-        ))
+    projectCurrent() && state.chats.includes(chat) && (allowRunning || !chat.running) &&
+    !hasUnknownLegacySourcesFor(state, chat) &&
+    sameDisclosureEvidence(retained, state.disclosureEvidence?.[chat.id]) &&
+    sameStringList(sameSources, chat.privateSources) &&
+    sameStringList(sameMetadata, chat.modelMetadataSources)
   );
   return { sources, privateTokens: retained?.tokens.map(([token]) => token), allowed: () => complete && current() };
 }
@@ -103,19 +97,17 @@ export function chatExcerpt(state: UserState, chat: Chat, text: string) {
 
 export async function modelTransferDecision(
   state: UserState, purpose: ModelPurpose, input: DisclosureInput,
-  options: { opaque?: boolean; signal?: AbortSignal; categories?: readonly ModelDisclosureCategory[]; unknown?: boolean; privateTokens?: readonly string[]; mandatoryMatch?: boolean; liveDelegation?: boolean } = {},
+  options: { provider?: string; opaque?: boolean; signal?: AbortSignal; categories?: readonly ModelDisclosureCategory[]; unknown?: boolean; privateTokens?: readonly string[]; mandatoryMatch?: boolean; liveDelegation?: boolean } = {},
 ) {
   const scopes = options.categories ? [options.categories] : input.sources.map(modelCategoriesForSource);
   const categories = MODEL_DISCLOSURE_CATEGORIES.filter(category => scopes.some(scope => scope?.includes(category)));
   const unknown = options.unknown === true || scopes.includes(undefined);
-  const rules = modelDisclosureRules(state);
+  const rules = modelDisclosureRules(state, options.provider);
   const binding = modelDisclosureBinding(state);
   const privateContext = Boolean(input.sources.length || categories.length || options.opaque);
   const trustedSensitive = !options.liveDelegation && rules.sensitive === "trust";
   const skipClassifier = !privateContext;
-  const risk = trustedSensitive
-    ? "low"
-    : options.mandatoryMatch
+  const risk = options.mandatoryMatch
       ? "high"
       : await assessDisclosure(
           { ...input, operation: purpose },
@@ -124,10 +116,10 @@ export async function modelTransferDecision(
           options.privateTokens ?? [],
           skipClassifier,
           !skipClassifier,
-          false,
+          trustedSensitive,
         );
   // A setting can change while the offline classifier runs. A caller may only dispatch under the checked policy.
-  const current = modelDisclosureRules(state);
+  const current = modelDisclosureRules(state, options.provider);
   const policy = modelDisclosureBinding(state);
   const changed = policy !== binding;
   // Explicit delegation consent covers app/file results for this turn only.

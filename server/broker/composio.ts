@@ -6,6 +6,9 @@ import { attachmentTransport, downloadListedFile, fileRoute } from "./attachment
 import { ListedFiles } from "../connectors/composio/listed-files.ts";
 import { batchResults } from "../connectors/composio/batch-result.ts";
 import { DATA_DIR } from "../store/data-dir.ts";
+import { randomUUID } from "node:crypto";
+import { composioGrantIdentity } from "./read-scopes.ts";
+import { checkAttachment } from "./transaction.ts";
 import { FileTransfers } from "./file-transfers.ts";
 import { exposedComposioTools, extractComposioError, plannedCalls } from "../connectors/composio/dispatch.ts";
 import { CONNECT_URL, createComposioFetch, startComposioSignIn, finishComposioSignIn } from "../connectors/composio/transport.ts";
@@ -87,11 +90,15 @@ export class BrokerComposio {
     return (input, init) => withCredentialCheck(check, () => this.send(input, init));
   }
 
-  private composioStore(): McpOAuthServerStore {
+  private composioStore(signIn = false): McpOAuthServerStore {
     const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
     return {
       load: () => { check(); return this.loadComposioState(); },
-      save: (state: McpOAuthState) => { check(); this.vault.writeBlob(COMPOSIO_VAULT_KEY, state); },
+      save: (state: McpOAuthState) => {
+        check();
+        const brokerEnrollment = signIn ? randomUUID() : composioGrantIdentity(this.vault) ?? randomUUID();
+        this.vault.writeBlob(COMPOSIO_VAULT_KEY, { ...state, brokerEnrollment });
+      },
       withRefreshLock: this.runComposioRefresh,
     };
   }
@@ -227,7 +234,7 @@ export class BrokerComposio {
     return res;
   }
 
-  fileTransfers() { return new FileTransfers(this.callProvider.bind(this)); }
+  fileTransfers() { return new FileTransfers(this.callProvider.bind(this), () => this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY), bytes => checkAttachment(bytes, this.vault)); }
 
   private async callProvider(name: string, args: Record<string, unknown>, signal: AbortSignal) {
     const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
@@ -286,7 +293,7 @@ export class BrokerComposio {
     // Keep any existing live session intact until the new sign-in completes, while still aborting
     // if an explicit sign-out invalidates the blob enrollment while sign-in is in flight.
     const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
-    const store = this.composioStore();
+    const store = this.composioStore(true);
     const name = brandCopy().name;
     const pageHtml = (ok: boolean, msg: string) =>
       `<!doctype html><meta charset="utf-8"><title>${name}</title><body style="font-family:sans-serif;display:grid;place-items:center;min-height:100vh"><div><h1>${ok ? "Signed in to Composio" : "Sign-in did not finish"}</h1><p>${msg}</p></div></body>`;

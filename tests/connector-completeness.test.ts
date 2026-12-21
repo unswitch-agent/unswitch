@@ -418,7 +418,8 @@ it("reviews an iCloud occurrence and applies its edit only while its listed ETag
       const unattended = new RunSession(LOCAL_USER, chat, { provider: "test", id: "test", name: "Test" }, buildICloudCalendarTools(), { unattended: true });
       try {
         const result = await unattended.callTool(effect + outdated, tool, await request(effect + outdated));
-        assert.equal(result.isError, outdated, result.text);
+        assert.equal(result.isError, true);
+        if (!outdated) assert.match(result.text, /requires a person/);
         assert.ok(!unattended.stoppedFor);
       } finally { unattended.stop(); }
     }
@@ -443,10 +444,11 @@ it("discovers the new provider operations and applies the destination app’s pe
     ["notion", "change", "NOTION_UPDATE_PAGE"], ["onedrive", "share", "ONE_DRIVE_CREATE_LINK"],
     ["google-calendar", "read", "GOOGLECALENDAR_FREE_BUSY_QUERY"], ["outlook", "read", "OUTLOOK_SEARCH_EVENTS"],
   ]) {
-    const guide = await spec.run({ app, operation }, ctx);
-    assert.ok(guide.text.includes(slug), guide.text);
     const conn = user(LOCAL_USER).connections.find(c => c.app === app)!;
     conn.state = "ready";
+    conn.access = "write";
+    const guide = await spec.run({ app, operation }, ctx);
+    assert.ok(guide.text.includes(slug), guide.text);
     conn.access = "read";
     const payload = { tools: [{ tool_slug: slug, arguments: app === "google-docs" ? { document_id: "document", edit_docs: [{ insertText: { location: { index: 1 }, text: "Hello" } }] } : app === "google-slides" ? { presentationId: "deck", requests: [{ insertText: { objectId: "heading", text: "Hello" } }] } : {} }] };
     assert.equal(reviewFor(LOCAL_USER, payload).outcome, operation === "read" ? "allow" : "refuse");
@@ -677,14 +679,22 @@ it("attaches generated podcasts and documents to Gmail with recipient-scoped sta
   });
   const unattended = new RunSession(LOCAL_USER, scheduledChat, { provider: "test", id: "test", name: "Test" }, [tool], { unattended: true });
   try {
-    const autoSend = await unattended.callTool("auto-pod", tool.name, {
+    const delivery = {
       file_id: schedMp3Id,
       additional_file_ids: [schedDoc.id],
       to: ["Mat@Example.test"],
       subject: "Sunday Briefing",
       body: "Audio and summary attached.",
-    });
-    assert.equal(autoSend.isError, false, autoSend.text);
+    };
+    const autoSend = await unattended.callTool("auto-pod", tool.name, delivery);
+    assert.equal(autoSend.isError, true);
+    assert.match(autoSend.text, /requires a person/);
+    assert.equal(delivered.length, 1);
+    const attended = new RunSession(LOCAL_USER, scheduledChat, { provider: "test", id: "test", name: "Test" }, [tool]);
+    try {
+      const manual = await attended.callTool("manual-pod", tool.name, delivery);
+      assert.equal(manual.isError, false, manual.text);
+    } finally { attended.stop(); }
     assert.equal(delivered.length, 2);
     const stepArgs = (delivered[1].tools as { arguments: { attachment: unknown[] } }[])[0].arguments;
     assert.equal(Array.isArray(stepArgs.attachment), true);

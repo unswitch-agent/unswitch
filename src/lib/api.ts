@@ -1,3 +1,4 @@
+import type { DispatchChoice, DispatchPermission, DispatchPermissions } from "../../shared/dispatch-permissions.ts";
 import type { SensitiveChange } from "../../shared/sensitive-changes.ts";
 import type { ChatReadPlugin } from "../../shared/consent-registry.ts";
 import type { LocalLlmStatus } from "../../shared/local-llm.ts";
@@ -408,6 +409,9 @@ export async function browserStorageKey(install: string, device: string): Promis
 }
 
 export const api = {
+  dispatchPermissions: () => apiRequest<DispatchPermissions>("GET", "/permissions/dispatch"),
+  decideDispatch: (permission: DispatchPermission, action: DispatchChoice | "revoke") =>
+    apiRequest<{ ok: boolean }>("POST", "/permissions/dispatch", { action, permission }),
   openSession: async (k: string) => {
     const reply = await apiRequest<{ ok: boolean; requestKey?: string }>("POST", "/session", { k });
     if (reply.requestKey) {
@@ -560,7 +564,13 @@ export const api = {
   setEnabled: (app: AppId, enabled: boolean) => apiRequest<Connection>("POST", `/connections/${encodeURIComponent(app)}/enabled`, { enabled }),
   setAttachmentStorage: (app: AppId, accountId: string, connectedAt: number, policy: "allow" | "ask" | "block") =>
     apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, { attachmentStorageDecision: { accountId, connectedAt, policy } }),
-  setReadPolicy: (app: AppId, readPolicy: ReadPolicy) => apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, { readPolicy }),
+  setReadPolicy: (app: AppId, readPolicy: ReadPolicy, accounts: Connection["accounts"] = []) => {
+    const readAccounts = accounts.flatMap(a => a.status === "active" && a.composioId ? [a.composioId] : []);
+    return apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, {
+      readPolicy,
+      ...(readPolicy === "allow" && readAccounts.length ? { readAccounts } : {}),
+    });
+  },
   revokeAccountRead: (app: AppId, revokeAccountRead: AccountReadGrant) =>
     apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, { revokeAccountRead }),
   setDisclosurePolicy: (app: AppId, disclosurePolicy: DisclosurePolicy) =>

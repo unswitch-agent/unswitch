@@ -1,10 +1,11 @@
 // Broker-owned Web Policies, connector web protection, and web approval staging/sending.
 // Keeps authoritative web egress policy inside the outside Vault Broker process.
 
+import type { TransactionReview } from "./transaction.ts";
 import { WebApprovals } from "../egress/approval.ts";
 import { dispatchPublic } from "../egress/dispatch.ts";
 import { webAction, webReviewPayload, type WebAction } from "../egress/request.ts";
-import { containsPrivateIdentifier, deterministicDisclosureCheck } from "../disclosure/precheck.ts";
+import { credentialFinding, containsPrivateIdentifier, deterministicDisclosureCheck } from "../disclosure/precheck.ts";
 import type { DisclosureReviewer } from "../disclosure/service.ts";
 import { evaluateWebRules, matchingWebRules, webRuleURL } from "../security/web-policy-eval.ts";
 import {
@@ -30,7 +31,7 @@ import type { DirectAccounts } from "./direct-accounts.ts";
 
 const webRulesKey = "policy:web-rules:v1";
 const webScopesKey = "policy:web-scopes:v1";
-const webDisclosureKey = "policy:web-disclosure:v1";
+const webDisclosureKey = "policy:web-disclosure:v2";
 const webConnectorExceptionsKey = "policy:web-connector-exceptions:v1";
 const webInstalledAppsKey = "policy:web-installed-apps:v1";
 
@@ -411,8 +412,8 @@ export class BrokerWebPolicyOwner {
         : undefined;
     // The runtime can raise the risk for private evidence beyond this bounded broker sample.
     const risk = trustedDisclosure
-      ? ("low" as const)
-      : params.sensitiveMatch === true || params.evidenceOverflow === true
+      ? credentialFinding(payload.outgoing) ? ("high" as const) : opaque ? ("uncertain" as const) : ("low" as const)
+      : params.sensitiveMatch === true || params.evidenceOverflow === true || params.incomplete === true
         ? ("high" as const)
         : await this.reviewer.assess(input, signal, {
             opaque,
@@ -429,7 +430,7 @@ export class BrokerWebPolicyOwner {
     const sensitive = risk !== "low" && (params.sensitiveMatch === true ||
       deterministicDisclosureCheck(payload, extraPrivateTokens, { trustIntent: false }) !== null ||
       Boolean(url && containsPrivateIdentifier(url)));
-    const verifiedRead = !!url && risk !== "low" && !sensitive;
+    const verifiedRead = !!url && !opaque && !credentialFinding(payload.outgoing) && risk !== "low" && !sensitive;
     const pageBinding = verifiedRead ? this.webGrantBinding(action, true) : undefined;
     const pageGranted = Boolean(pageBinding?.[0]?.length);
     const automatic =
@@ -446,7 +447,7 @@ export class BrokerWebPolicyOwner {
     const destinationOnly = needsAccess && !privateOrigin &&
       (sensitive || risk === "high") && !verifiedRead && action.operation !== "web_request"
       ? (url ? "domain" : "searches") : undefined;
-    const allowDisclosureTrust = action.operation !== "web_request" && !needsAccess && !automatic && !verifiedRead;
+    const allowDisclosureTrust = !opaque && !credentialFinding(payload.outgoing) && action.operation !== "web_request" && !needsAccess && !automatic && !verifiedRead;
     const allowPermanent = destinationOnly ?? (action.operation !== "web_request" && !allowDisclosureTrust &&
       !privateOrigin && (verifiedRead || risk !== "high"));
     return {
@@ -465,7 +466,7 @@ export class BrokerWebPolicyOwner {
     };
   }
 
-  handleSend(params: Record<string, unknown>, signal: AbortSignal) {
+  async handleSend(params: Record<string, unknown>, signal: AbortSignal, transactions: TransactionReview, unattended: boolean) {
     const { request, automatic, action, trustRevision, grantBinding } = this.webApprovals.consume(
       params.id,
       params.chat,
@@ -490,6 +491,12 @@ export class BrokerWebPolicyOwner {
         }
       }
     };
+    authorize();
+    transactions.inspect(request);
+    if (action.operation === "web_request") {
+      await transactions.confirm("Custom HTTP request", request, signal, unattended);
+      authorize();
+    }
     return dispatchPublic(
       this.dataDir,
       request,

@@ -5,12 +5,13 @@ import { invalidatePendingSends, permissionRevision } from "../security/permissi
 //   - "memory": saved memory & personal/project instructions
 //   - "tools":  connected apps & MCP tools (Composio, direct mail/calendar, custom MCP, health, desktop)
 //   - "files":  local files, Notes, and attachments
-// Applies to whichever chat model provider the user chooses, across chat, voice, both engines, and schedules.
+// The broker independently checks the enrolled credential and scheduled task before dispatch.
 
 import { PLUGIN_CAPABILITY_META, PLUGIN_IDS } from "../../shared/capabilities.ts";
 import {
   APP_IDS,
   normalizeModelDisclosure,
+  providerDisclosure,
   MODEL_DISCLOSURE_CATEGORIES,
   type DisclosurePolicy,
   type ModelDisclosureCategory,
@@ -48,12 +49,13 @@ export function modelCategoriesForSource(source: string): readonly ModelDisclosu
   return toolSources.has(key.split(/[:/]/)[0] ?? "") ? ["tools"] : undefined;
 }
 
-export function modelDisclosureRules(state: UserState): ModelDisclosureRules {
-  return normalizeModelDisclosure(state.settings.modelDisclosure);
+export function modelDisclosureRules(state: UserState, provider?: string): ModelDisclosureRules {
+  return normalizeModelDisclosure(providerDisclosure(state.settings, provider));
 }
 
 export function modelDisclosureBinding(state: UserState): string {
-  return JSON.stringify([permissionRevision(state.settings), modelDisclosureRules(state)]);
+  const settings = state.settings;
+  return JSON.stringify([permissionRevision(settings), settings.modelDisclosureProvider, settings.modelDisclosure, settings.otherModelPermissions]);
 }
 
 function compactModelDisclosure(entry: Partial<ModelDisclosureRules>): Partial<ModelDisclosureRules> | undefined {
@@ -65,67 +67,58 @@ function compactModelDisclosure(entry: Partial<ModelDisclosureRules>): Partial<M
   return Object.keys(next).length > 0 ? next : undefined;
 }
 
+/** Keep the existing single-provider record readable across upgrades. Move the previous
+ * owner's choices atomically so a failed save can never reassign another provider's rules. */
+function changeRules(uid: string, provider: string | undefined, patch: Partial<ModelDisclosureRules>, revoke: boolean) {
+  const state = user(uid);
+  const { settings } = state;
+  const target = provider ?? settings.defaultModel?.provider ?? settings.modelDisclosureProvider ?? "__unselected__";
+  const previous = providerDisclosure(settings, target);
+  const modelDisclosure = compactModelDisclosure({ ...previous, ...patch });
+  if (JSON.stringify(modelDisclosure) === JSON.stringify(compactModelDisclosure(previous ?? {}))) {
+    flushIfDirty();
+    return modelDisclosureRules(state, target);
+  }
+  const others = new Map(Object.entries(settings.otherModelPermissions ?? {}));
+  if (settings.modelDisclosureProvider && settings.modelDisclosure) others.set(settings.modelDisclosureProvider, settings.modelDisclosure);
+  others.delete(target);
+  const next = {
+    modelDisclosure,
+    modelDisclosureProvider: modelDisclosure ? target : undefined,
+    otherModelPermissions: others.size ? Object.fromEntries(others) : undefined,
+  };
+  if (revoke) invalidatePendingSends(settings);
+  commitPermission(settings, next, revoke ? next : {});
+  emit(uid, { type: "settings", settings });
+  return modelDisclosureRules(state, target);
+}
+
 export function setModelDisclosureCategories(
   uid: string,
   categories: readonly ModelDisclosureCategory[],
   policy: ModelDisclosurePolicy,
+  provider?: string,
 ): ModelDisclosureRules {
-  const state = user(uid);
-  const entry: Partial<ModelDisclosureRules> = { ...state.settings.modelDisclosure };
-  let changed = false;
-
-  for (const category of categories) {
-    if (policy === "allow") {
-      if (entry[category] !== "allow") {
-        entry[category] = "allow";
-        changed = true;
-      }
-    } else if (category in entry) {
-      delete entry[category];
-      changed = true;
-    }
-  }
-  if (changed) {
-    if (policy === "ask") invalidatePendingSends(state.settings);
-    const next = { modelDisclosure: compactModelDisclosure(entry) };
-    commitPermission(state.settings, next, policy === "ask" ? next : {});
-    emit(uid, { type: "settings", settings: state.settings });
-  } else flushIfDirty();
-  return modelDisclosureRules(state);
+  return changeRules(uid, provider, Object.fromEntries(categories.map(category => [category, policy])), policy === "ask");
 }
 
 export function setModelDisclosureSensitive(
   uid: string,
   policy: DisclosurePolicy,
+  provider?: string,
 ): ModelDisclosureRules {
-  const state = user(uid);
-  const entry: Partial<ModelDisclosureRules> = { ...state.settings.modelDisclosure };
-  const current: DisclosurePolicy = entry.sensitive === "trust" ? "trust" : "ask";
-  if (current !== policy) {
-    if (policy === "ask") invalidatePendingSends(state.settings);
-    if (policy === "trust") entry.sensitive = "trust";
-    else delete entry.sensitive;
-    const next = { modelDisclosure: compactModelDisclosure(entry) };
-    commitPermission(state.settings, next, policy === "ask" ? next : {});
-    emit(uid, { type: "settings", settings: state.settings });
-  } else flushIfDirty();
-  return modelDisclosureRules(state);
+  return changeRules(uid, provider, { sensitive: policy }, policy === "ask");
 }
 
 export function setModelDisclosureRule(
   uid: string,
   category: ModelDisclosureCategory,
   policy: ModelDisclosurePolicy,
+  provider?: string,
 ): ModelDisclosureRules {
-  return setModelDisclosureCategories(uid, [category], policy);
+  return setModelDisclosureCategories(uid, [category], policy, provider);
 }
 
-export function clearModelDisclosureRules(uid: string): ModelDisclosureRules {
-  const state = user(uid);
-  if (state.settings.modelDisclosure !== undefined) {
-    invalidatePendingSends(state.settings);
-    commitPermission(state.settings, { modelDisclosure: undefined }, { modelDisclosure: undefined });
-    emit(uid, { type: "settings", settings: state.settings });
-  } else flushIfDirty();
-  return modelDisclosureRules(state);
+export function clearModelDisclosureRules(uid: string, provider?: string): ModelDisclosureRules {
+  return changeRules(uid, provider, normalizeModelDisclosure(), true);
 }

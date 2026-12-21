@@ -36,7 +36,7 @@ export interface Memory {
   /** True when the note was moved to `outdated` automatically after `expiresAt` passed. */
   expiredAutomatically?: boolean;
   /** How the note got here: asked in chat, noticed automatically, saved from a suggestion, or typed manually. */
-  via?: "asked" | "noticed" | "manual" | "suggested";
+  via?: "asked" | "noticed" | "manual" | "suggested" | "imported";
   /** Earlier wordings, newest first, kept when a note is corrected or updated. */
   history?: { text: string; at: number }[];
   /** The note that replaced this one when the fact changed. */

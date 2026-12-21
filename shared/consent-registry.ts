@@ -405,6 +405,7 @@ export const DISCLOSURE_TRUST_OWNERS = {
       openbudget: ["DELETE", "/plugins/openbudget/disclosure"],
       garmin: ["DELETE", "/plugins/garmin/disclosure"],
       oura: ["DELETE", "/plugins/oura/disclosure"],
+      shop: ["DELETE", "/plugins/shop/disclosure"],
     },
   },
   mcp: {

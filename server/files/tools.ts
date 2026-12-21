@@ -714,7 +714,7 @@ const CORE_LOCAL_TOOLS = buildFolderTools({
     write: "Create a new text file, or completely replace a small text file, in a folder the user shared for changes. To update an existing file, prefer files_edit instead of creating a separate companion file or rewriting the whole file. The user reviews the file before it is saved. Fails in folders shared for reading only.",
   },
   paramDesc: {
-    listPath: "Absolute path of a shared folder or a folder inside one. Omit to list the shared folders and their absolute paths.",
+    listPath: "Absolute path of a shared folder or a folder inside one. Omit to list the shared folders, their absolute paths, and their /shared/<grant-id> sandbox paths.",
     searchFolder: "Absolute path of one shared folder to search. Leave out to search all shared folders.",
     readPath: "Absolute path of the file.",
     editPath: "Absolute path of the existing file to update.",
@@ -749,7 +749,7 @@ const CORE_LOCAL_TOOLS = buildFolderTools({
     if (!grants.length) return { text: "No folders are shared.", summary: "No shared folders" };
     const list = grants.map((f) => {
       const canWrite = f.mode === "write" && !icloudPolicyError(state, f.path, "write");
-      return `${f.path} (${canWrite ? "read and change" : "read only"})`;
+      return `${f.path} (${canWrite ? "read and change" : "read only"}, sandbox: /shared/${f.id})`;
     });
     return { text: list.join("\n"), summary: `${grants.length} shared ${grants.length === 1 ? "folder" : "folders"}` };
   },

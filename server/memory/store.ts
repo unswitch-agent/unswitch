@@ -310,6 +310,11 @@ export function addMemory(userId: string, input: AddMemoryInput, approved = fals
   const now = Date.now();
   const checked = checkNote(input.text, input.author);
   const byModel = input.author.by === "model";
+  const source = input.sourceChatId && state.chats.find(chat => chat.id === input.sourceChatId);
+  if (byModel && !approved && (input.kind === "preference" || input.kind === "procedure" ||
+      input.origin === "inferred" || (source && source.untrustedContentRead))) {
+    throw new NoteRefused("Review this suggestion before adding it to memory.");
+  }
   if (byModel && checked.steering && !approved) {
     throw new NoteRefused("That note could change what the assistant sends or does later, so it requires your approval before it can be kept.");
   }
@@ -320,8 +325,9 @@ export function addMemory(userId: string, input: AddMemoryInput, approved = fals
   // when no explicit date was supplied, fall back to a conservative 30-day expiry instead of permanent.
   const kind: MemoryKind = input.kind ?? "fact";
   const parsedExpiry = wantsAlways ? undefined : parseExpiresAt(input.expiresAt, now);
-  const expiresAt =
-    parsedExpiry ?? (!wantsAlways && byModel && kind === "task" && input.expiresAt !== null ? defaultTaskExpiry(now) : undefined);
+  const requested = parsedExpiry ?? (!wantsAlways && byModel && kind === "task" && input.expiresAt !== null ? defaultTaskExpiry(now) : undefined);
+  const expiresAt = byModel && !approved && input.via === "noticed"
+    ? Math.min(requested ?? Infinity, now + 90 * DAY_MS) : requested;
   const scope: MemoryScope = input.scope === "project" && input.projectId ? "project" : "personal";
   const memory: Memory = {
     id: newId("mem"),
@@ -631,6 +637,16 @@ export function updateMemory(userId: string, memoryId: string, patch: MemoryPatc
   if (!memory) return undefined;
   const now = Date.now();
   const byModel = patch.author.by === "model";
+  if (byModel && (memory.via === "imported" || memory.kind === "preference" || memory.kind === "procedure" ||
+      patch.kind === "preference" || patch.kind === "procedure" || (memory.outdated && patch.outdated === false))) {
+    throw new NoteRefused("Only the person can restore imports or establish a preference or procedure.");
+  }
+  if (byModel && memory.via === "noticed" && patch.expiresAt !== undefined) {
+    const requested = parseExpiresAt(patch.expiresAt, now);
+    if (requested === undefined || requested > Math.min(memory.expiresAt ?? Infinity, now + 90 * DAY_MS)) {
+      throw new NoteRefused("Only the person can extend or remove this expiry.");
+    }
+  }
   if (byModel && (memory.pinned || memory.always)) throw new NoteRefused("Only the person can change a pinned or always-in-mind note.");
   let text = "";
   if (typeof patch.text === "string" && patch.text.trim()) {
@@ -1231,7 +1247,7 @@ export function relevantMemories(
 }
 
 const VALID_MEMORY_KINDS = new Set<MemoryKind>(["preference", "fact", "decision", "task", "procedure"]);
-const VALID_MEMORY_VIA = new Set<NonNullable<Memory["via"]>>(["asked", "noticed", "manual", "suggested"]);
+
 const MEMORY_ID_RE = /^mem_[a-f0-9]{16}$/;
 const MEMORY_SUGGESTION_ID_RE = /^memsug_[a-f0-9]{16}$/;
 
@@ -1315,7 +1331,9 @@ export function planMemoryImport(
       continue;
     }
 
-    const outdated = raw.outdated === true;
+    // An archive is not evidence of who wrote a note. Restore it to the reviewable
+    // inactive list. Only an explicit person action can re-enable it.
+    const outdated = true;
 
     const duplicate = state.memories.find(
       (m) =>
@@ -1336,7 +1354,6 @@ export function planMemoryImport(
 
     const kind: MemoryKind = VALID_MEMORY_KINDS.has(raw.kind as MemoryKind) ? (raw.kind as MemoryKind) : "fact";
     const origin: Memory["origin"] = raw.origin === "inferred" ? "inferred" : "stated";
-    const via = VALID_MEMORY_VIA.has(raw.via as NonNullable<Memory["via"]>) ? (raw.via as NonNullable<Memory["via"]>) : undefined;
     const rawChatId = typeof raw.sourceChatId === "string" ? raw.sourceChatId : undefined;
     const mappedChatId = rawChatId ? (refs.chatIdMap.get(rawChatId) ?? rawChatId) : undefined;
     const sourceChatId = mappedChatId && refs.validChatIds.has(mappedChatId) ? mappedChatId : undefined;
@@ -1344,12 +1361,10 @@ export function planMemoryImport(
     const createdAt = safeTimestamp(raw.createdAt, now);
     const updatedAt = safeTimestamp(raw.updatedAt, createdAt);
 
-    const wantsAlways = !outdated && raw.always === true && checkedText.length <= ALWAYS_BUDGET;
-    const pinned = wantsAlways && raw.pinned === true ? true : undefined;
     const rawExpires = typeof raw.expiresAt === "number" && Number.isFinite(raw.expiresAt) && raw.expiresAt > 0
       ? Math.round(raw.expiresAt)
       : undefined;
-    const expiresAt = wantsAlways ? undefined : rawExpires;
+    const expiresAt = rawExpires;
 
     let history: { text: string; at: number }[] | undefined;
     if (Array.isArray(raw.history)) {
@@ -1371,7 +1386,7 @@ export function planMemoryImport(
       ...(projectId ? { projectId } : {}),
       kind,
       origin,
-      ...(via ? { via } : {}),
+      via: "imported",
       ...(sourceChatId ? { sourceChatId } : {}),
       sourceLabel,
       createdAt,
@@ -1381,8 +1396,7 @@ export function planMemoryImport(
       ...(outdated && raw.expiredAutomatically === true ? { expiredAutomatically: true } : {}),
       ...(history ? { history } : {}),
       ...(raw.mapCleared === true ? { mapCleared: true } : {}),
-      ...(wantsAlways ? { always: true } : {}),
-      ...(pinned ? { pinned: true } : {}),
+
     };
 
     if (typeof raw.supersededBy === "string" && raw.supersededBy) {
@@ -1434,7 +1448,11 @@ export function planMemoryImport(
     const rawIds = rawMemoryEntities.get(memory.id);
     if (!rawIds) continue;
     const mapped = [...new Set(rawIds.map((id) => entityIdMap.get(id)).filter((id): id is string => Boolean(id)))];
-    if (mapped.length > 0) memory.entities = mapped;
+    const grounded = mapped.filter(id => {
+      const entity = state.graph.entities.find(row => row.id === id);
+      return entity && (id === SELF_ID || isGroundedGraphLabel(entity.name, memory.text, "entity"));
+    });
+    if (grounded.length > 0) memory.entities = grounded;
   }
 
   const existingRelKeys = new Set(
@@ -1453,7 +1471,8 @@ export function planMemoryImport(
     const memory = memoryById.get(memoryId);
     if (!memory) continue;
     const label = sanitizeGraphLabel(rec.label, person, 60, "relation", { safeOnly: true });
-    if (!label) continue;
+    if (!label || !memory.entities?.includes(from) || !memory.entities.includes(to) ||
+        !isGroundedGraphLabel(label, memory.text, "relation")) continue;
     const relKey = `${memoryId}\0${from}\0${key(label)}\0${to}`;
     if (existingRelKeys.has(relKey)) continue;
     existingRelKeys.add(relKey);
@@ -1522,7 +1541,7 @@ export function planMemoryImport(
       ...(projectId ? { projectId } : {}),
       kind,
       origin,
-      ...(raw.fromExternalContext === true ? { fromExternalContext: true } : {}),
+      fromExternalContext: true,
       ...(sourceChatId ? { sourceChatId } : {}),
       sourceLabel,
       ...(validNotePath(raw.sourceNotePath) ? { sourceNotePath: raw.sourceNotePath } : {}),

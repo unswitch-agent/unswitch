@@ -19,6 +19,7 @@ import {
 } from "../../models/stream-errors.ts";
 import type { EncryptedVaultStore } from "../../store/credentials.ts";
 import { scrubLogMessage } from "../../store/private.ts";
+import { checkApplicationData, type TransactionReview } from "../transaction.ts";
 import { authorizeProviderSend, withCredentialCheck } from "../provider-authority.ts";
 
 const LLM_PROVIDER_IDS = new Set(["anthropic", "openai", "google", "openrouter", "local"]);
@@ -75,6 +76,7 @@ function finalizeErroredReply(
 }
 
 export interface BrokerLlmDeps {
+  transactions: TransactionReview;
   vault: EncryptedVaultStore;
   piModels: ReturnType<typeof createPiModels>;
   localLlm: LocalLlmService;
@@ -244,6 +246,7 @@ export class BrokerLlmHandlers {
         } as Parameters<typeof this.deps.piModels.completeSimple>[1])
       : (params.context as Parameters<typeof this.deps.piModels.completeSimple>[1]);
     const opts = apiKeyOverride ? { maxTokens: 512, maxRetries: 0 } : allowedLlmOptions(params.options);
+    checkApplicationData({ modelId, context, opts });
     const zdrOption =
       providerId === "openrouter"
         ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
@@ -255,6 +258,7 @@ export class BrokerLlmHandlers {
       if (!apiKeyOverride && !(await this.deps.vault.read(providerId))) {
         throw new Error(`Add this provider in ${brandCopy().name} first.`);
       }
+      if (!apiKeyOverride) await this.deps.transactions.model(providerId, modelId, context, signal, "completion");
       await authorizeProviderSend();
       const streamDiag = createStreamDiagnosticsCollector();
       const reply = await this.deps.piModels.completeSimple(model, context, {
@@ -272,6 +276,7 @@ export class BrokerLlmHandlers {
           throw new Error("Remove the existing browser sign-in before saving an API key.");
         }
         await this.deps.vault.writeSecret(providerId, apiKeyOverride);
+        this.deps.transactions.grants.revoke(providerId);
       }
       return reply;
     };
@@ -303,6 +308,7 @@ export class BrokerLlmHandlers {
     const model = providerId === "openrouter" ? withOpenRouterZdrModel(rawModel) : rawModel;
     const context = params.context as Parameters<typeof this.deps.piModels.streamSimple>[1];
     const opts = allowedLlmOptions(params.options);
+    checkApplicationData({ modelId, context, opts });
     const zdrOption =
       providerId === "openrouter"
         ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
@@ -311,6 +317,7 @@ export class BrokerLlmHandlers {
       if (!(await this.deps.vault.read(providerId))) {
         throw new Error(`Add this provider in ${brandCopy().name} first.`);
       }
+      await this.deps.transactions.model(providerId, modelId, context, signal, "chat");
       await authorizeProviderSend();
       const streamDiag = createStreamDiagnosticsCollector();
       const stream = this.deps.piModels.streamSimple(model, context, {

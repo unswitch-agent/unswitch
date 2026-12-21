@@ -460,7 +460,7 @@ describe("property-based permission and lifecycle protocols", () => {
                   });
                   const id = leases.commit(browserId, channel, chatId, "start", payload);
                   const activeCount = [...model.grants.values()].filter((g) => !g.destroyed).length;
-                  if (!step.consentConfirmed || activeCount >= 16) {
+                  if (!step.consentConfirmed || step.allowCommits || activeCount >= 16) {
                     assert.equal(id, undefined);
                   } else {
                     assert.ok(typeof id === "string" && id.startsWith("glive_"));

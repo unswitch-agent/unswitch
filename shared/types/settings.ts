@@ -107,6 +107,10 @@ export interface Settings {
   removedConnectorWebRules?: string[];
   /** Rules for sending memory, tool data, and local files to the selected chat model ("allow" | "ask") plus sensitive-data check ("ask" | "trust"). */
   modelDisclosure?: Partial<ModelDisclosureRules>;
+  /** Provider owning the disclosure choices. Enrollment is independently bound by the broker. */
+  modelDisclosureProvider?: string;
+  /** Separately scoped choices for providers other than the last one edited. */
+  otherModelPermissions?: Record<string, Partial<ModelDisclosureRules>>;
   profileName: string;
   defaultModel: ModelRef | null;
   /** Default thinking effort for new chats (defaults to "medium" when unset). */
@@ -174,6 +178,13 @@ export interface Personality {
   formatting: Formatting;
   initiative: Initiative;
   instructions: string;
+}
+
+/** Use the destination on the card even when a chat is pinned to a non-default provider. */
+export function providerDisclosure(settings: Settings, provider = settings.defaultModel?.provider ?? settings.modelDisclosureProvider) {
+  const other = settings.otherModelPermissions;
+  if (provider && other && Object.hasOwn(other, provider)) return other[provider];
+  return settings.modelDisclosureProvider && settings.modelDisclosureProvider !== provider ? undefined : settings.modelDisclosure;
 }
 
 export function normalizeModelDisclosure(entry?: Partial<ModelDisclosureRules>): ModelDisclosureRules {

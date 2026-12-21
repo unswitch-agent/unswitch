@@ -16,7 +16,7 @@ import { BrowserPermissions } from "./browser-permissions.ts";
 import {
   beginBrowserNavigation, clearResourceNotices, executePointerAction, noteBlockedOrigin, pauseBrowserScope, requestBrowserFrame, resumeAgentScope, subscribeToFrames,
   initialBrowserMetrics, sendGuestCommand, revokeBrowserScope, uploadCommand, handleGuestFrame, sanitizeSelectResult, scrollCommand, snapshotCommand, snapshotResult,
-  type BrowserPointerAction, type BrowserScrollAction, type BrowserSnapshotAction, type BrowserUpload,
+  reviewBrowserAction, type BrowserAgentAction, type BrowserUpload,
 } from "./browser-actions.ts";
 import { browserAddress, browserToolPolicy, isBrowserPageAction, type BrowserNavigation, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
 import { browserEgressPoolStats, dispatchBrowser } from "../egress/dispatch.ts";
@@ -71,6 +71,7 @@ export class BrowserAuthority {
     private readonly webPolicy: BrokerWebPolicyOwner,
     private readonly vault: EncryptedVaultStore,
     hooks: BrowserAuthorityTestHooks = {},
+    private readonly transactions?: import("./transaction.ts").TransactionReview,
   ) {
     this.launchGuestImpl = hooks.launchGuest ?? launchBrowserGuest;
     this.hasCustomLauncher = Boolean(hooks.launchGuest);
@@ -632,6 +633,13 @@ export class BrowserAuthority {
     const cmd = "field" in params
       ? { op: "fill_login", expectedDocEpoch: scope.docEpoch, origin: params.origin, field: params.field, value: params.value }
       : uploadCommand(scope, params);
+    if ("files" in params && this.transactions) {
+      await this.transactions.browser(scope.currentUrl, cmd, scope.abort.signal);
+      this.assertController(scope, params.controllerSessionId);
+      if (scope.mode !== "takeover" || scope.modeEpoch !== params.modeEpoch || scope.docEpoch !== params.docEpoch ||
+          scope.reloading || normalizeOrigin(scope.currentUrl) !== params.origin) throw new Error("The upload destination changed.");
+      this.assertLiveSendGrant(scope, new URL(scope.currentUrl), "GET");
+    }
     await sendGuestCommand(scope, cmd);
     return { ok: true };
   }
@@ -644,17 +652,7 @@ export class BrowserAuthority {
     scopeId: string;
     grant?: BrowserSessionGrant;
     sessionRevision?: number;
-    action:
-      | { op: "open"; url: string }
-      | { op: "navigate"; direction: "back" | "forward" | "reload" }
-      | BrowserSnapshotAction
-      | { op: "click"; ref: string; origin?: string; docEpoch?: number }
-      | BrowserPointerAction
-      | ({ op: "upload" } & BrowserUpload)
-      | { op: "type"; ref: string; text: string; clear?: boolean; pressEnter?: boolean; origin?: string; docEpoch?: number }
-      | { op: "select"; ref: string; values: string[] }
-      | { op: "press"; key: string; origin?: string; docEpoch?: number }
-      | BrowserScrollAction;
+    action: BrowserAgentAction;
     signal?: AbortSignal;
   }): Promise<Record<string, unknown>> {
     const scope = this.assertScope(params.scopeId);
@@ -726,6 +724,7 @@ export class BrowserAuthority {
     const expectedDocEpoch = scope.docEpoch;
 
     const work = (async () => {
+      if (this.transactions) await reviewBrowserAction(scope, action, this.transactions, combinedSignal);
       const result = action.op === "pointer"
         ? await executePointerAction(scope, action, expectedDocEpoch, combinedSignal)
         : await sendGuestCommand<Record<string, unknown>>(scope, action.op === "upload" ? uploadCommand(scope, action) :

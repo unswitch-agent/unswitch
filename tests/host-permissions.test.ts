@@ -72,7 +72,7 @@ it("binds desktop sessions to fresh host enablement and accepts the shipped comm
   const desktop = new DesktopAuthority(host, base);
   const signal = new AbortController().signal;
   await assert.rejects(desktop.begin("chat-a", signal), /disabled/);
-  await host.setCapabilities({ enabled: true, fullControl: false, blocked: ["private.app"] });
+  await host.setCapabilities({ enabled: true, readOnly: false, fullControl: false, blocked: ["private.app"] });
   const session = await desktop.begin("chat-a", signal);
   const second = await desktop.begin("chat-b", signal);
   assert.notEqual(session, second);
@@ -116,7 +116,7 @@ it("binds desktop reviews and element references to the same conversation, windo
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const prompts: string[] = [];
   const host = new HostPermissions(base, () => {}, async text => { prompts.push(text); }, async () => {}, testSignMac);
-  await host.setCapabilities({ enabled: true, fullControl: false });
+  await host.setCapabilities({ enabled: true, readOnly: false, fullControl: false });
   const win = { id: "42", app: "Preview", bundle_id: "com.apple.Preview", title: "Test document", focused: true, pid: 123 };
   const inventory = async (verb: "list-apps" | "list-windows") => verb === "list-apps"
     ? { apps: [{ name: win.app, bundle_id: win.bundle_id, pid: win.pid }] } : { windows: [win] };
@@ -382,7 +382,7 @@ it("retains restrictions and unrelated host grants through failed and retried co
   assert.equal(reopened.desktopPolicy.physical, false);
 });
 
-it("defaults Computer Use to full control with zero per-step host prompts, including on legacy permissions.json without fullControl", { skip: process.platform !== "darwin" }, async t => {
+it("defaults to read-only and requires explicit full control on legacy installations", { skip: process.platform !== "darwin" }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-fc-host-")));
   t.after(() => rmSync(base, { recursive: true, force: true }));
 
@@ -390,9 +390,9 @@ it("defaults Computer Use to full control with zero per-step host prompts, inclu
   const host = new HostPermissions(base, () => {}, async text => { prompts.push(text); }, async () => {}, testSignMac);
   await host.setCapabilities({ enabled: true });
   assert.equal(prompts.length, 1);
-  assert.match(prompts[0], /full control/i);
-  assert.equal(host.desktopPolicy.fullControl, true);
-  assert.equal(host.desktopPolicy.readOnly, false);
+  assert.match(prompts[0], /read approved windows/i);
+  assert.equal(host.desktopPolicy.fullControl, false);
+  assert.equal(host.desktopPolicy.readOnly, true);
 
   // Simulate an existing installation's permissions.json written before `fullControl` existed.
   const permFile = join(base, "permissions.json");
@@ -415,6 +415,10 @@ it("defaults Computer Use to full control with zero per-step host prompts, inclu
   prompts.length = 0;
   const legacyHost = new HostPermissions(base, () => {}, async text => { prompts.push(text); }, async () => {}, testSignMac);
   assert.equal(legacyHost.desktopEnabled, true);
+  assert.equal(legacyHost.desktopPolicy.fullControl, false);
+  await legacyHost.setCapabilities({ enabled: true, readOnly: false, fullControl: true });
+  assert.equal(prompts.length, 1);
+  prompts.length = 0;
   assert.equal(legacyHost.desktopPolicy.fullControl, true);
   assert.equal(legacyHost.desktopPolicy.readOnly, false);
 
@@ -495,8 +499,7 @@ it("translates normalized window-relative coordinates strictly inside live bound
   t.after(() => rmSync(base, { recursive: true, force: true }));
 
   const host = new HostPermissions(base, () => {}, async () => {}, async () => {}, testSignMac);
-  // Fresh non-read-only enablement defaults physical: true.
-  await host.setCapabilities({ enabled: true });
+  await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true });
   assert.equal(host.desktopPolicy.physical, true);
 
   let win: { id: string; app: string; bundle_id: string; title: string; focused: boolean; pid: number; bounds?: { x: number; y: number; width: number; height: number } } = {

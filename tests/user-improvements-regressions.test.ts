@@ -162,7 +162,7 @@ describe("User improvements regression suite", () => {
     sawApproval = false;
     assert.ok(await session.reviewModelDisclosure({ messages: [...sent, { role: "user", content: "-----BEGIN PRIVATE KEY-----" }, message] },
       t.signal, false, ["tools"], undefined, false, spec.name));
-    assert.equal(sawApproval, true);
+    assert.equal(sawApproval, false, "A private key cannot be approved");
     const bound = session.modelTransferBinding(context);
     const checkSubscription = session.modelDestinationCheck();
     checkSubscription();
@@ -380,7 +380,7 @@ esac
     state.settings.modelDisclosure = { memory: "allow", tools: "ask", files: "ask", sensitive: "ask" };
 
     // Enabling desktop once through broker confirms fullControl:true (1 host prompt), then onBrokerReady syncs.
-    await broker.client.call("permissions.capabilities", { desktop: { enabled: true } });
+    await broker.client.call("permissions.capabilities", { desktop: { enabled: true, readOnly: false, fullControl: true, physical: true } });
     assert.equal(hostPrompts, 1);
     await fastForwardPlugin.onBrokerReady!();
     const syncedSettings = (await import("../plugins/fastforward/settings.ts")).currentSettings(pluginContextFor(LOCAL_USER, "fastforward"));

@@ -304,6 +304,7 @@ chatRoutes.post("/chats/:id/messages", async (c) => {
     ...(Array.isArray(raw.attachments) ? { attachments: raw.attachments as SendMessageBody["attachments"] } : {}),
     ...(typeof raw.viaVoice === "boolean" ? { viaVoice: raw.viaVoice } : {}),
   };
+  await commitSignedBrokerAction(c);
   const result = sendMessage(uid, c.req.param("id"), body);
   if (!result.ok) return c.json({ error: result.error }, result.status as 400);
   return c.json({ ok: true }, 202);

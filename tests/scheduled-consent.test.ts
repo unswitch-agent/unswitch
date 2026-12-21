@@ -250,6 +250,7 @@ test("a stopped model transfer saves only the offered category and keeps the sep
   assert.deepEqual(task.stoppedFor?.remember, { kind: "model-disclosure", scope: ["files"] });
   assert.equal((await save(task.id, click)).status, 200);
   assert.deepEqual(user(LOCAL_USER).settings.modelDisclosure, { files: "allow" });
+  assert.equal(user(LOCAL_USER).settings.modelDisclosureProvider, model.provider);
   await stopped(task.id);
   assert.deepEqual(task.stoppedFor?.remember, { kind: "model-disclosure", scope: "sensitive" });
 });

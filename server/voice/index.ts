@@ -1,3 +1,4 @@
+import { withChatDispatch } from "../broker/client.ts";
 import { message } from "../../shared/messages.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
@@ -328,7 +329,7 @@ voiceRoutes.post("/speak", async (c) => {
     }
     const trustedPlayback = isElevenLabsDisclosureTrusted(playbackChoice, enrollment);
     const chat = typeof body.chatId === "string" ? findChat(state, body.chatId) : undefined;
-    const evidence = chatDisclosureEvidence(state, chat, true, trustedPlayback);
+    const evidence = chatDisclosureEvidence(state, chat, true);
     const preview = body.preview === true && body.chatId === undefined && body.messageId === undefined;
     const hasMessageTarget = typeof body.chatId === "string" && body.chatId.length > 0;
     const localPlayback = (reason?: VoiceLocalFallbackReason, detail?: string) => {
@@ -367,25 +368,26 @@ voiceRoutes.post("/speak", async (c) => {
     };
     const initialReject = replyRejectionReason();
     if (initialReject) return localPlayback(fallbackReasonForReject(initialReject), initialReject);
-    const risk = preview || trustedPlayback
+    const risk = preview
       ? "low"
       : await assessDisclosure(
           { operation: "speech-playback", outgoing: text, intent: "", destination: "ElevenLabs", sources: evidence.sources },
           false,
           c.req.raw.signal,
-          evidence.privateTokens,
+          evidence.privateTokens, false, true, trustedPlayback,
         );
     if (risk !== "low") return localPlayback("privacy", `privacy-risk:${risk}`);
     const postRiskReject = replyRejectionReason();
     if (postRiskReject) return localPlayback(fallbackReasonForReject(postRiskReject), postRiskReject);
     const voiceId = resolveElevenLabsVoiceId(typeof body.voice === "string" ? body.voice : active.voiceId, active.voices);
     try {
-      const result = await withElevenLabsEnrollment(enrollment, () =>
+      const speak = () => withElevenLabsEnrollment(enrollment, () =>
         streamElevenLabsSpeech(text, voiceId, undefined, c.req.raw.signal, () => {
           if (!cloudPlaybackCurrent()) throw new Error("The speech provider changed.");
           if (replyRejectionReason() !== null) throw new Error("This reply now needs local playback.");
         }),
       );
+      const result = await (chat ? withChatDispatch(chat.id, speak) : speak());
       const headers: Record<string, string> = {
         "Content-Type": result.contentType,
         "Cache-Control": "no-store",

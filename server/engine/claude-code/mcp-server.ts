@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { type JsonObject, validateToolArguments } from "@earendil-works/pi-ai";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { withChatDispatch } from "../../broker/client.ts";
 import { sameSecret } from "../../broker/protocol.ts";
 import { parseJsonValue } from "../../routes/validation.ts";
 import { noBrowsers } from "../../security/gate.ts";
@@ -166,7 +167,7 @@ async function handleRpc(run: ActiveClaudeRun, message: RpcMessage): Promise<obj
         const callId = `cc_${randomBytes(6).toString("hex")}`;
         const outcome = run.abort.signal.aborted || cancel.signal.aborted
           ? { text: "This step was cancelled.", isError: true }
-          : await session.callTool(callId, name, args, cancel.signal);
+          : await withChatDispatch(session.chatId, () => session.callTool(callId, name, args, cancel.signal));
         if (outcome.newBrowserSessionActive && await run.onBrowserStart?.(outcome.newBrowserSessionActive, cancel.signal)) {
           return rpcError(id, -32603, "The user switched models.");
         }

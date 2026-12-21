@@ -127,6 +127,7 @@ test("Privacy clears only individual web permissions and blocked custom servers 
   globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   t.after(() => { globalThis.ResizeObserver = observer; });
   t.mock.method(globalThis, "fetch", async () => Response.json("ready"));
+  t.mock.method(api, "dispatchPermissions", async () => ({ saved: [], pending: null }));
   t.mock.method(api, "forgetSavedWebPermissions", async () => {
     const response = await connectionRoutes.request("/connections/built-in/saved", { method: "DELETE" });
     assert.equal(response.status, 200);
@@ -162,7 +163,7 @@ test("Privacy clears only individual web permissions and blocked custom servers 
   assert.ok(dialog.querySelector('[value=trust]'));
 });
 
-test("Chat model permissions in Connections displays 4 clear provider-agnostic rules, toggles each independently, and resets cleanly", async t => {
+test("Chat model permissions in Connections displays 4 distinct rules for the selected provider, toggles each independently, and resets cleanly", async t => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connections", pretendToBeVisual: true });
   const { window } = dom;
   for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
@@ -194,7 +195,6 @@ test("Chat model permissions in Connections displays 4 clear provider-agnostic r
   await act(async () => root.render(createElement(ModelContextPermissions)));
   await act(async () => new Promise(r => setTimeout(r, 20)));
   assert.ok(document.body.textContent.includes(en["disclosure.modelPermissions"]));
-  assert.ok(!document.body.textContent.includes("OpenAI"), "chat model permissions must not be scoped to a single provider");
   assert.ok(document.body.textContent.includes(en["disclosure.category.memory"]));
   assert.ok(document.body.textContent.includes(en["disclosure.category.tools"]));
   assert.ok(document.body.textContent.includes(en["disclosure.category.files"]));
@@ -518,4 +518,106 @@ test("SpeechPlayer.stopDeviceVoice detaches handlers before cancel() so canceled
   player.stop();
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(problems, []);
+});
+
+test("inline permissions reuse the displayed choice, reset between scopes and support Settings revocation", async t => {
+  const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/settings", pretendToBeVisual: true });
+  for (const key of ["window", "document", "HTMLElement", "HTMLButtonElement", "HTMLFormElement", "HTMLInputElement", "Node", "Event", "getComputedStyle", "localStorage"]) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const { createRoot } = await import("react-dom/client");
+  const { PendingPermission, SavedPermissions } = await import("../src/features/chat/DispatchPermissions.tsx");
+  const { api } = await import("../src/lib/api.ts");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { loadCatalog } = await import("../src/locales/index.ts");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => { await act(async () => root.unmount()); window.close(); });
+  const { applyServerEvent } = await import("../src/lib/events.ts");
+  let snapshot;
+  const updateCard = (type = "permissions.changed") => applyServerEvent({ type, pendingPermission: snapshot.pending }, useApp.setState, useApp.getState);
+  const choices = [];
+  t.mock.method(api, "dispatchPermissions", async () => structuredClone(snapshot));
+  t.mock.method(api, "decideDispatch", async (permission, action) => {
+    choices.push([permission.id, action]);
+    if (action === "always") snapshot.saved.push(permission);
+    if (action === "revoke") snapshot.saved = snapshot.saved.filter(p => p.id !== permission.id);
+    snapshot.pending = null;
+    updateCard();
+    return { ok: true };
+  });
+  const click = async el => act(async () => { assert.ok(el); el.click(); });
+  for (const locale of ["en", "pt-BR", "bg"]) for (const width of [1280, 360]) {
+    await loadCatalog(locale);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: width < 400 ? 350 : 800 });
+    const permission = { id: "first", provider: "fixture", purpose: "Conversation", category: "conversation text, tools and results",
+      model: "fixture/" + "long".repeat(34), task: "scheduled-fixture" };
+    snapshot = { pending: permission, saved: [] };
+    await act(async () => {
+      useApp.setState(s => ({ settings: { ...s.settings, locale } }));
+      updateCard("hello");
+      root.render(createElement("main", {}, createElement(PendingPermission), createElement(SavedPermissions)));
+    });
+    const checkbox = () => document.querySelector("input[type=checkbox]");
+    const button = key => [...document.querySelectorAll("button")].find(el => el.textContent === translate(locale, key));
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    assert.equal(checkbox().checked, false);
+    assert.ok(document.body.textContent.includes(permission.model));
+    assert.ok(document.body.textContent.includes(permission.task));
+    await click(checkbox());
+    await click(button("disclosure.policy.allow"));
+    assert.deepEqual(choices.at(-1), ["first", "always"]);
+    assert.equal(checkbox(), null);
+    assert.ok(document.body.textContent.includes(permission.model));
+    snapshot.pending = { ...permission, id: "second", task: undefined };
+    await act(async () => updateCard());
+    assert.equal(checkbox().checked, false);
+    await click(button("web.permissions.once"));
+    assert.deepEqual(choices.at(-1), ["second", "once"]);
+    await click(button("sensitive.revoke"));
+    assert.deepEqual(choices.at(-1), ["first", "revoke"]);
+    assert.ok(document.body.textContent.includes(translate(locale, "dispatch.empty")));
+  }
+});
+
+test("a pinned chat shows and changes the receiving provider's choices even when the default is fully trusted", async t => {
+  const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/chat/fixture", pretendToBeVisual: true });
+  for (const key of ["window", "document", "HTMLElement", "HTMLButtonElement", "HTMLFormElement", "HTMLInputElement", "Node", "Event", "getComputedStyle", "localStorage"]) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPermissionShortcut, ModelContextPermissions } = await import("../src/features/connections/ModelContextPermissions.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { resetUser } = await import("../server/store/db.ts");
+  const { modelDisclosureRules } = await import("../server/store/model-context.ts");
+  const state = resetUser(LOCAL_USER);
+  state.settings.defaultModel = { provider: "fixture-default", id: "default" };
+  state.settings.modelDisclosureProvider = "fixture-default";
+  state.settings.modelDisclosure = { memory: "allow", files: "allow", tools: "allow", sensitive: "trust" };
+  useApp.setState({ settings: structuredClone(state.settings) });
+  t.mock.method(globalThis, "fetch", async (url, init) => connectionRoutes.request(String(url).slice(4), init));
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => { await act(async () => root.unmount()); window.close(); });
+  await act(async () => root.render(createElement(ModelPermissionShortcut, { provider: "fixture-pinned" })));
+  await act(async () => document.querySelector("button").click());
+  assert.match(document.body.textContent, /fixture-pinned/);
+  assert.equal(document.querySelectorAll('[role=radio][value=ask][aria-checked=true]').length, 4);
+  await act(async () => document.querySelector('[role=radio][value=allow]').click());
+  assert.equal(modelDisclosureRules(state, "fixture-pinned").memory, "allow");
+  assert.equal(modelDisclosureRules(state, "fixture-pinned").sensitive, "ask");
+  assert.equal(modelDisclosureRules(state).sensitive, "trust");
+  await act(async () => {
+    useApp.setState({ settings: structuredClone(state.settings) });
+    root.render(createElement(ModelContextPermissions));
+  });
+  assert.equal(document.querySelector("select").value, "fixture-default");
+  assert.equal(document.querySelectorAll('[role=radio][value=allow][aria-checked=true]').length, 3);
+  await act(async () => {
+    const select = document.querySelector("select");
+    select.value = "fixture-pinned";
+    select.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  assert.equal(document.querySelectorAll('[role=radio][value=allow][aria-checked=true]').length, 1);
 });

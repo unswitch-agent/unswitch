@@ -109,7 +109,7 @@ esac
     broker.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  setHostCapabilities(await broker.client.call("permissions.capabilities", { desktop: { enabled: true } }));
+  setHostCapabilities(await broker.client.call("permissions.capabilities", { desktop: { enabled: true, readOnly: false, fullControl: true, physical: true } }));
   await refreshDesktopLocation();
   const state = user(LOCAL_USER);
   state.enabledExtensions.fastforward = true;
@@ -336,7 +336,7 @@ test("DesktopAuthority launch resolves third-party and system macOS apps inside 
   const launched: string[] = [];
   const signer = (data: string) => createHash("sha256").update("mac-launch-key:" + data).digest("hex");
   const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, signer);
-  await host.setCapabilities({ enabled: true });
+  await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true });
   // No lookupApp override: exercises the REAL Seatbelt-confined osascript lookup path!
   const authority = new DesktopAuthority(host, dir, undefined, undefined, async (bundleId) => {
     launched.push(bundleId);

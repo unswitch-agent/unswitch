@@ -11,6 +11,8 @@ import { memo, useState } from "react";
 import { NoteChip } from "@/features/notes/NoteChip";
 import { LiveDesktopHistory } from "../voice/LiveDesktopHistory";
 import { mainChatText, partitionMessageParts } from "./activityModel";
+import type { DispatchPermission } from "../../../shared/dispatch-permissions.ts";
+import { PendingPermission } from "./DispatchPermissions";
 import { CompletedActivityPill, WorkingTrigger } from "./AgentActivityTrigger";
 import { DeferredMarkdown } from "./DeferredMarkdown";
 import { ApprovalCard, ArtifactCard, ConnectCard, ErrorNote, LinkCard, MemoryChip, ScheduleApprovalNote } from "./Parts";
@@ -75,7 +77,7 @@ function formatCompactTokens(tokens: number): string {
   return String(tokens);
 }
 
-export function AssistantMessage({ message, inVoice = false }: { message: ChatMessage; inVoice?: boolean }) {
+export function AssistantMessage({ message, inVoice = false, permission }: { message: ChatMessage; inVoice?: boolean; permission?: DispatchPermission | null }) {
   const t = useT();
   const showTechnicalDetails = useApp((s) => s.settings.showTechnicalDetails);
   const parts = useReviewParts(message) ?? [];
@@ -85,7 +87,7 @@ export function AssistantMessage({ message, inVoice = false }: { message: ChatMe
   const chatParts = partition.chatParts;
   const lastChatPart = chatParts[chatParts.length - 1];
   const text = mainChatText(chatParts);
-  const waitingOnPerson = chatParts.some((p) => (p.type === "approval" || p.type === "connect" || p.type === "live-review") && p.status === "pending");
+  const waitingOnPerson = !!permission || chatParts.some((p) => (p.type === "approval" || p.type === "connect" || p.type === "live-review") && p.status === "pending");
   const showWorking = streaming && !waitingOnPerson && (partition.activeStep !== null || lastChatPart?.type !== "text");
   const showCompletedFooter = !streaming && (text.trim().length > 0 || (!inVoice && partition.hasActivity));
   const referencedNotes = [...new Set(
@@ -140,6 +142,7 @@ export function AssistantMessage({ message, inVoice = false }: { message: ChatMe
         }
       })}
 
+      {permission && <PendingPermission chatId={permission.chatId} />}
       {showWorking && (
         inVoice ? (
           <div className="uc-root my-2">
@@ -199,7 +202,7 @@ export function AssistantMessage({ message, inVoice = false }: { message: ChatMe
   );
 }
 
-export const MessageView = memo(function MessageView({ message }: { message: ChatMessage }) {
+export const MessageView = memo(function MessageView({ message, permission }: { message: ChatMessage; permission?: DispatchPermission | null }) {
   const t = useT();
-  return <article aria-label={message.role === "user" ? t("chat.you") : t("chat.assistant")}>{message.role === "user" ? <UserMessage message={message} /> : <AssistantMessage message={message} />}</article>;
+  return <article aria-label={message.role === "user" ? t("chat.you") : t("chat.assistant")}>{message.role === "user" ? <UserMessage message={message} /> : <AssistantMessage message={message} permission={permission} />}</article>;
 });

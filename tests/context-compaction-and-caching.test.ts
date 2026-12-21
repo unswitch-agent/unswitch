@@ -765,7 +765,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     });
     state.chats.push(chat);
     state.disclosureEvidence ??= {};
-    state.disclosureEvidence[chat.id] = { tokens: [["secret-tok", "gmail"]], results: [], overflow: false };
+    state.disclosureEvidence[chat.id] = { tokens: [["secret-tok", "gmail"]], results: [], overflow: false, incomplete: false };
 
     const masked = maskOldToolResults(chat.id, seq, 12_000);
     assert.ok(masked.maskedCount >= 1);

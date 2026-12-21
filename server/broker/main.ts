@@ -3,8 +3,8 @@
 // Starts OUTSIDE the OS sandbox, holds the encrypted vault + master key + launcher HMAC secret, and
 // starts the runtime (`server/boot.mjs --role=runtime`) inside macOS Seatbelt / Linux Bubblewrap with
 // vault files, Keychain, and host key dirs kernel-denied. The RPC channel is one private socket pair
-// that the runtime inherits when it is started (the RPC server itself never listens; short-lived
-// loopback listeners exist only for the per-turn Claude gateway and OAuth sign-in callbacks).
+// that the runtime inherits at startup. In production the broker owns the UI origin and
+// forwards API requests over a separate, private Unix socket.
 
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -18,6 +18,7 @@ import { detectHostPlatform } from "../../shared/host-platform.ts";
 import type { ProcessIsolation } from "../../shared/types.ts";
 import { APP_ROOT, realTarget } from "../files/paths.ts";
 import { installProviderPolicy, isolatedFetch } from "../egress/dispatch.ts";
+import { openTrustedUI } from "./trusted-ui.ts";
 import { openRuntimeListeners } from "./listeners.ts";
 import { TailscaleHttpsManager } from "./tailscale.ts";
 import { pairingLinkNotice, printPairingLinkOnSignal, shouldPrintPairingLink, PORT, WEB_PORT, PROD } from "../security/gate-helpers.ts";
@@ -226,7 +227,9 @@ export async function runBrokerSupervisor(): Promise<void> {
   const runtimeArgs = ["--disable-sigusr1", bootEntry, "--role=runtime"];
   const runtimeEnv = buildRuntimeEnv(runtimeTmp ?? "/tmp");
 
-  const listeners = await openRuntimeListeners(PORT);
+  const frontend = PROD ? await openTrustedUI(PORT, path.join(APP_ROOT, "dist"), () => tailscale.activeProxyConfig()) : undefined;
+  if (frontend) process.once("exit", frontend.shutdown);
+  const listeners = frontend ?? await openRuntimeListeners(PORT);
   runtimeEnv[envName("IPV6_LISTENER")] = listeners.ipv6 === undefined ? "0" : "1";
   const wrapped = wrapRuntimeCommand(process.execPath, runtimeArgs, runtimeEnv, sandboxOptions);
 

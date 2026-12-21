@@ -359,7 +359,7 @@ describe("Vault Broker hardening", () => {
       async () => undefined,
       signMac,
     );
-    await host.setCapabilities({ enabled: true, fullControl: false });
+    await host.setCapabilities({ enabled: true, readOnly: false, fullControl: false, physical: true });
     prompts.length = 0;
 
     let windowFocused = false;
@@ -491,7 +491,7 @@ describe("Vault Broker hardening", () => {
     }
 
     // Disabling physical input makes broker refuse `--headed focus-window` (fail closed).
-    await host.setCapabilities({ enabled: true, fullControl: false, physical: false });
+    await host.setCapabilities({ enabled: true, readOnly: false, fullControl: false, physical: false });
     const noPhysScope = await authority.begin("chat_no_phys", ac.signal);
     await assert.rejects(
       () => authority.prepare({ ...baseProfile(["--headed", "focus-window", "--window-id", "w1"]), desktopScope: noPhysScope }, ac.signal),

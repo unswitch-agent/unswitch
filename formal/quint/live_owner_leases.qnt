@@ -75,7 +75,7 @@ module live_owner_leases {
 
   action requestLease(b: str, ch: str, own: str, chat: str, consent: bool,
                       allowCommits: bool, allowDelegation: bool, reqShare: bool): bool = {
-    if (not(consent) or leases.keys().size() >= MAX_GRANTS) {
+    if (not(consent) or allowCommits or leases.keys().size() >= MAX_GRANTS) {
       // Refused start leaves leases unchanged.
       all {
         leases' = leases,
@@ -93,7 +93,7 @@ module live_owner_leases {
         channelId: ch,
         ownerId: own,
         chatId: chat,
-        allowCommits: allowCommits,
+        allowCommits: false,
         allowDelegation: allowDelegation,
         shareResults: allowDelegation and reqShare,
         claimed: false,
@@ -267,6 +267,18 @@ module live_owner_leases {
   val boundedGrants =
     leases.keys().size() <= MAX_GRANTS
 
+  // Invariant 5: Live can never authorize sensitive submissions.
+  val noLiveCommits =
+    leases.keys().forall(id => not(leases.get(id).allowCommits))
+
+  run manualCommitTest = init
+    .then(requestLease("b1", "ch1", "o1", "c1", true, true, true, true))
+    .expect(leases.keys() == Set() and nextId == 1)
+    .then(requestLease("b1", "ch1", "o1", "c1", true, false, true, true))
+    .expect(leases.keys() == Set(1) and noLiveCommits)
+    .then(claim(1, "ch1", "c1"))
+    .expect(leases.get(1).claimed and noLiveCommits)
+
   run heartbeatTest = init
     .then(requestLease("b1", "ch1", "o1", "c1", true, false, false, true))
     .expect(not(leases.get(1).shareResults))
@@ -281,7 +293,7 @@ module live_owner_leases {
   run leaseLimitTest = init
     .then(MAX_GRANTS.reps(i => requestLease("b1", "ch1", "o1", "c1", true, false, true, true)))
     .expect(leases.keys().size() == MAX_GRANTS)
-    .then(requestLease("b2", "ch2", "o2", "c2", true, true, true, true))
+    .then(requestLease("b2", "ch2", "o2", "c2", true, false, true, true))
     .expect(boundedGrants and nextId == MAX_GRANTS + 1)
 
   run ownerClaimTest = init

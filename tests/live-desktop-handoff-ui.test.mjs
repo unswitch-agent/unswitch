@@ -283,7 +283,6 @@ test("a late ordinary engine stays silent through consent, and only the confirme
   await click("Choose windows instead");
   const boxes = () => [...document.querySelectorAll('input[type="checkbox"]')];
   await act(async () => boxes()[0].click());
-  await act(async () => boxes()[1].click());
   await act(async () => boxes().at(-1).click());
   assert.equal(tracks.length, 0);
   assert.equal(starts.length, 0);
@@ -292,7 +291,7 @@ test("a late ordinary engine stays silent through consent, and only the confirme
   assert.equal(starts.length, 1);
   assert.deepEqual(starts[0].selectedApps, ["Notes"]);
   assert.deepEqual(starts[0].windowIds, ["w-101"]);
-  assert.equal(starts[0].allowCommits, true);
+  assert.equal(starts[0].allowCommits, false);
   assert.equal(starts[0].allowDelegation, false);
   assert.equal(starts[0].shareResults, false);
   await click("Mute microphone");

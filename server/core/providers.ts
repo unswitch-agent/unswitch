@@ -1,7 +1,7 @@
 import { auxiliaryOutgoing } from "../disclosure/auxiliary-input.ts";
-import { withProviderDispatch } from "../broker/client.ts";
+import { withChatDispatch, withProviderDispatch } from "../broker/client.ts";
 import { chatDisclosureEvidence, modelTransferDecision } from "../disclosure/model-transfer.ts";
-import { modelDisclosureBinding, modelDisclosureRules } from "../store/model-context.ts";
+import { modelDisclosureBinding } from "../store/model-context.ts";
 import { user } from "../store/db.ts";
 // Model engine & provider adapter registry.
 //
@@ -205,7 +205,7 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
   }
   const allowRunning = options.purpose === "compaction" && options.allowRunning === true;
   const evidence = options.purpose !== "local-comparison" && options.purpose !== "desktop-intent" && options.purpose !== "online-ocr"
-    ? chatDisclosureEvidence(state, options.chat, allowRunning, modelDisclosureRules(state).sensitive === "trust")
+    ? chatDisclosureEvidence(state, options.chat, allowRunning)
     : undefined;
   const sources = [...(evidence?.sources ?? []), ...("sources" in options ? options.sources : [])];
   const input = { operation: purpose, destination: `${provider} / ${id}`, outgoing, sources, intent: "" };
@@ -241,7 +241,7 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
   } else if (!adapter.localOnly) {
     if (evidence && !evidence.allowed()) throw new ModelConsentRequired();
     const privateTokens = evidence?.privateTokens;
-    const decision = await modelTransferDecision(state, options.purpose, { ...input, outgoing: auxiliaryOutgoing(options.purpose, systemPrompt, prompt, state.settings.locale) }, { signal, privateTokens });
+    const decision = await modelTransferDecision(state, options.purpose, { ...input, outgoing: auxiliaryOutgoing(options.purpose, systemPrompt, prompt, state.settings.locale) }, { provider, signal, privateTokens });
     if (decision.needsReview) throw new ModelConsentRequired();
     checkedPolicy = decision.policy;
   }
@@ -265,9 +265,11 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
   for (let attempt = 0; ; attempt++) {
     await authorize();
     try {
-      return await withProviderDispatch(authorize, signal, () =>
+      const send = () => withProviderDispatch(authorize, signal, () =>
         adapter.completeOnce(id, outgoing.systemPrompt, outgoing.prompt, callOpts),
+        undefined, false, purpose,
       );
+      return await ("chat" in options ? withChatDispatch(options.chat.id, send) : send());
     } catch (err) {
       if (attempt < maxRetries && err instanceof RetryableProviderStreamError) {
         await authorize();

@@ -435,6 +435,11 @@ describe("Garmin and Oura read-consent and scheduled read permissions", () => {
     //    automatic scheduled run completes cleanly AND marks privateSources/untrustedContentRead,
     //    while interactive chat STILL asks for consent.
     setHealthReadPolicies(LOCAL_USER, "oura", { scheduledReadPolicy: "allow" });
+    // Only a manual run can establish the task's independent broker permission.
+    const manual = nextCompletion();
+    runScheduledTaskNow(LOCAL_USER, task.id, { manual: true });
+    await manual;
+    assert.equal(lastToolError, false);
     const done2 = nextCompletion();
     const autoRun = runScheduledTaskNow(LOCAL_USER, task.id);
     await done2;

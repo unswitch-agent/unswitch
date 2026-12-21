@@ -21,6 +21,8 @@ RUN set -eu; \
     mkdir /tmp/node-dist; \
     tar -xJf /tmp/node.tar.xz --strip-components=1 -C /tmp/node-dist; \
     install -m 0755 /tmp/node-dist/bin/node /usr/bin/node; \
+    mkdir -p /usr/include/node; \
+    cp -a /tmp/node-dist/include/node/. /usr/include/node/; \
     cp -a /tmp/node-dist/lib/node_modules /usr/local/lib/; \
     install -m 0644 /tmp/node-dist/LICENSE /opt/unswitch/licenses/Node-LICENSE; \
     ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/bin/npm; \

@@ -116,6 +116,7 @@ namespace UnswitchLauncher
                 public Process Process;
                 public IntPtr JobHandle;
                 public string Scope;
+                public bool Cancelled;
                 public volatile bool TimedOut;
             }
 

@@ -1,4 +1,5 @@
 import { commitPermission } from "../store/permission-commit.ts";
+import { clearModelDisclosureRules } from "../store/model-context.ts";
 // Model provider listing, verification, key removal, and browser sign-in routes.
 
 import { Hono } from "hono";
@@ -122,6 +123,7 @@ providerRoutes.post("/providers/:id/verify", async (c) => {
   const id = c.req.param("id");
   const current = providerChange(id);
   const state = user(uid);
+  if (key) clearModelDisclosureRules(uid, id);
   const selected = permissionRevision(state.settings);
   const stillCurrent = () => current() && user(uid) === state && permissionRevision(state.settings) === selected;
   const result = await verifyProvider(id, modelId, key);
@@ -132,6 +134,7 @@ providerRoutes.post("/providers/:id/verify", async (c) => {
 providerRoutes.delete("/providers/:id/key", async (c) => {
   const id = c.req.param("id");
   const current = providerChange(id);
+  clearModelDisclosureRules(uid, id);
   await removeProviderKey(id);
   const state = user(uid);
   if (id !== "local" && state.settings.defaultModel?.provider === id) {
@@ -148,7 +151,11 @@ providerRoutes.delete("/providers/:id/key", async (c) => {
 });
 
 providerRoutes.get("/providers/:id/signin", (c) => c.json(signInState(c.req.param("id"))));
-providerRoutes.post("/providers/:id/signin", (c) => c.json(startSignIn(c.req.param("id"))));
+providerRoutes.post("/providers/:id/signin", (c) => {
+  const id = c.req.param("id");
+  clearModelDisclosureRules(uid, id);
+  return c.json(startSignIn(id));
+});
 providerRoutes.post("/providers/:id/signin/answer", async (c) => {
   const raw = await parseJsonObject(c);
   if (!raw || typeof raw.promptId !== "string" || !raw.promptId.trim()) {

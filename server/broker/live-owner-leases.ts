@@ -61,7 +61,7 @@ export class LiveOwnerLeases {
       grant.expires = Date.now() + this.ttl;
       return body.sessionId;
     }
-    if (operation !== "start" || body.consentConfirmed !== true || this.grants.size >= 16) return;
+    if (operation !== "start" || body.consentConfirmed !== true || body.allowCommits === true || this.grants.size >= 16) return;
     const apps = validateSelectedApps(body.selectedApps);
     const windowIds = validateLiveWindowIds(body.windowIds);
     const id = "glive_" + randomUUID();
@@ -71,7 +71,7 @@ export class LiveOwnerLeases {
       grant.timer = setTimeout(expire, grant.expires - Date.now()).unref();
     };
     this.grants.set(id, {
-      browserId, channel, chatId, owner: body.liveOwner, apps, windowIds, allowCommits: body.allowCommits === true, claimed: false,
+      browserId, channel, chatId, owner: body.liveOwner, apps, windowIds, allowCommits: false, claimed: false,
       allowDelegation: body.allowDelegation === true,
       shareResults: body.allowDelegation === true && body.shareResults === true,
       expires: Date.now() + this.ttl,

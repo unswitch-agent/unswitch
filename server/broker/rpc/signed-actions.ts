@@ -3,9 +3,11 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
-import type { AppId } from "../../../shared/types.ts";
+import { APP_IDS, type AppId } from "../../../shared/types/policy-primitives.ts";
+import { isRecord } from "../../../shared/record.ts";
 import { connectorWebTargets } from "../../../shared/web-policy.ts";
 import type { DisclosureReviewer } from "../../disclosure/service.ts";
+import { MAX_STANDARD_BODY_BYTES } from "../../security/http-gateway.ts";
 import { isCanonicalApiPath } from "../../security/gate-helpers.ts";
 import { checkedMcpUrl } from "../../security/mcp-url.ts";
 import type { WebPolicyCommit } from "../../security/web-policy-ops.ts";
@@ -13,6 +15,7 @@ import type { EncryptedVaultStore } from "../../store/credentials.ts";
 import type { BrowserAuthority } from "../browser-authority.ts";
 import { applyBrowserLogin } from "../browser-logins.ts";
 import type { BrowserSessions } from "../browser-sessions.ts";
+import type { TransactionReview } from "../transaction.ts";
 import { LiveOwnerLeases } from "../live-owner-leases.ts";
 import type { DirectAccounts } from "../direct-accounts.ts";
 import { sameSecret } from "../protocol.ts";
@@ -22,6 +25,8 @@ import type { BrokerWebPolicyOwner } from "../web-policy-owner.ts";
 const EMPTY_BODY_HASH = createHash("sha256").update("").digest("hex");
 
 type DeferredActionResult = {
+  permissionUpdated?: boolean;
+  readReceipt?: import("../../../shared/dispatch-permissions.ts").ReadReceipt;
   liveSessionId?: string;
   webCommit?: WebPolicyCommit;
   webError?: string;
@@ -33,6 +38,7 @@ type DeferredActionResult = {
 
 export interface SignedActionDeps {
   liveOwnerTimeoutMs?: number;
+  transactions: TransactionReview;
   vault: EncryptedVaultStore;
   browser: BrowserAuthority;
   sessions: BrowserSessions;
@@ -132,7 +138,7 @@ export class BrokerSignedActionGate {
     return false;
   }
 
-  verifyRequest(params: Record<string, unknown>, channel: Duplex) {
+  async verifyRequest(params: Record<string, unknown>, channel: Duplex) {
     const target = String(params.target);
     if (!target.startsWith("/") || target.startsWith("//") || target.includes("\\") || !isCanonicalApiPath(target)) {
       return { valid: false, extended: false };
@@ -161,15 +167,40 @@ export class BrokerSignedActionGate {
     } catch {
       return { valid: false, extended: false };
     }
+    // Changes to appearance, model selection and unrelated connections never erase standing permissions.
+    const grants = this.deps.transactions.grants;
+    if (params.method === "POST" && pathname === "/api/reset") grants.revoke();
+    if (params.method === "POST" && pathname === "/api/connections/composio/signout") grants.revoke("Composio");
+    const provider = /^\/api\/providers\/([\w-]+)\/(?:key|signin)$/.exec(pathname)?.[1];
+    if (provider && (params.method === "DELETE" || params.method === "POST")) grants.revoke(provider);
     const isMcpEnroll =
       (params.method === "POST" && pathname === "/api/mcp/servers") ||
       (params.method === "PATCH" && /^\/api\/mcp\/servers\/[A-Za-z0-9_-]{1,80}$/.test(pathname));
-    const maxSignedBytes = isMcpEnroll ? 65_536 : 16_384;
+    const chatSend = params.method === "POST" && /^\/api\/chats\/([\w-]+)\/messages$/.exec(pathname);
+    const maxSignedBytes = chatSend ? MAX_STANDARD_BODY_BYTES : isMcpEnroll ? 65_536 : 16_384;
     const hasVerifiedBody =
       typeof params.signedBody === "string" &&
       Buffer.byteLength(params.signedBody) <= maxSignedBytes &&
       createHash("sha256").update(params.signedBody).digest("hex") === params.digest;
 
+    const connection = APP_IDS.find(app => pathname === "/api/connections/" + app);
+    const health = /^\/api\/connections\/health\/(garmin|oura)\/policy$/.exec(pathname)?.[1];
+    const healthChat = /^\/api\/connections\/health\/(garmin|oura)\/permissions\/([\w-]+)$/.exec(pathname);
+    const generationAtVerification = this.signedCommitResetGen;
+    const session = verified.sessionId;
+    const liveSession = () => !!session && !channel.destroyed && generationAtVerification === this.signedCommitResetGen &&
+      this.deps.sessions.hasLiveSession(session);
+    const signedJson = (): unknown => {
+      if (!session || !hasVerifiedBody || params.deferCommit !== true) return;
+      try { return JSON.parse(String(params.signedBody)); } catch { return undefined; }
+    };
+    const confirmIncrease = async (operation: string, details: unknown) => {
+      const revision = this.deps.webPolicy.currentRevision();
+      await this.deps.transactions.confirm(operation, details, AbortSignal.timeout(90_000), false);
+      if (channel.destroyed || generationAtVerification !== this.signedCommitResetGen ||
+          !verified.sessionId || !this.deps.sessions.hasLiveSession(verified.sessionId) ||
+          revision !== this.deps.webPolicy.currentRevision()) throw new Error("Permission review expired.");
+    };
     let deferredAction: (() => DeferredActionResult | Promise<DeferredActionResult>) | undefined;
 
     if (hasVerifiedBody && isMcpEnroll) {
@@ -214,14 +245,58 @@ export class BrokerSignedActionGate {
       }
       const methodStr = String(params.method);
       const rawBody = hasVerifiedBody ? String(params.signedBody) : "";
-      deferredAction = () => this.deps.webPolicy.editWebPolicy(methodStr, pathname, rawBody) ?? {};
+      deferredAction = async () => {
+        if (methodStr === "PATCH") {
+          let body;
+          try { body = JSON.parse(rawBody); } catch { return { webError: "Invalid signed policy update." }; }
+          const increases = body?.allow === true || body?.disclosurePolicy === "trust" ||
+            (body?.remove === true ? Boolean(body.app) || body.decision === "deny" : body?.decision === "allow");
+          if (increases) await confirmIncrease("Save a standing web permission", { pathname, change: body });
+        }
+        return this.deps.webPolicy.editWebPolicy(methodStr, pathname, rawBody) ?? {};
+      };
+    } else if (params.method === "PATCH" && (connection || health)) {
+      const update = grants.readSettings(connection ?? health!, signedJson(), liveSession);
+      if (update) deferredAction = () => { update(); return { permissionUpdated: true }; };
+    } else if (params.method === "DELETE" && health && new URL(target, "http://localhost").searchParams.get("scope") !== "scheduled") {
+      const update = grants.readSettings(health, { readPolicy: "chat" }, liveSession);
+      if (update) deferredAction = () => { update(); return { permissionUpdated: true }; };
+    } else if (params.method === "DELETE" && (healthChat || pathname === "/api/connections/chat-reads")) {
+      const body = signedJson();
+      const chat = healthChat?.[2] ?? (isRecord(body) && body.kind === "connector" ? body.chatId : undefined);
+      if (typeof chat === "string") deferredAction = () => { grants.revokeChatRead(chat, healthChat?.[1], isRecord(body) ? body.grantKey : undefined); return {}; };
+    } else if (params.method === "PATCH" && pathname === "/api/plugins/openbudget/permissions") {
+      const update = grants.budgetDecision(signedJson(), undefined, liveSession);
+      if (update) deferredAction = () => { update(); return { permissionUpdated: true }; };
     } else if (hasVerifiedBody && params.method === "POST") {
       const live = /^\/api\/chats\/([a-zA-Z0-9_-]+)\/live-desktop\/(start|heartbeat)$/.exec(pathname);
-      if (live) {
+      if (chatSend) {
+        const chatId = chatSend[1]!;
+        const message = signedJson();
+        if (message) deferredAction = () => { grants.sentMessage(chatId, message, liveSession); return {}; };
+      } else if (pathname === "/api/permissions/dispatch") {
+        if (!verified.sessionId || params.deferCommit !== true) return verifiedPublic;
+        let body: unknown;
+        try { body = JSON.parse(String(params.signedBody)); } catch { return verifiedPublic; }
+        deferredAction = () => grants.decide(body);
+      } else if (live) {
         const browserId = verified.sessionId;
         if (!browserId || params.transport !== "http" || params.deferCommit !== true) return verifiedPublic;
         const raw = params.signedBody as string;
-        deferredAction = () => ({ liveSessionId: this.liveOwners.commit(browserId, channel, live[1]!, live[2]!, raw) });
+        const generation = this.signedCommitResetGen;
+        deferredAction = async () => {
+          if (live[2] === "start") {
+            const body = JSON.parse(raw);
+            if (body?.allowCommits === true || body?.consentConfirmed !== true) throw new Error("Live submissions require manual action.");
+            await this.deps.transactions.confirm("Start Gemini Live · share microphone, screen and app text with Google and allow desktop input", {
+              apps: body.selectedApps, windows: body.windowIds ?? "All windows in selected apps",
+              delegate: body.allowDelegation === true, shareAnswers: body.shareResults === true,
+            }, AbortSignal.timeout(90_000), false);
+            if (channel.destroyed || generation !== this.signedCommitResetGen || !this.deps.sessions.hasLiveSession(browserId))
+              throw new Error("Live session expired.");
+          }
+          return { liveSessionId: this.liveOwners.commit(browserId, channel, live[1]!, live[2]!, raw) };
+        };
       } else if (pathname === "/api/settings/browser-cookies") {
         if (!verified.sessionId || params.deferCommit !== true) return { valid: false, extended: false };
         const raw = params.signedBody as string;
@@ -296,8 +371,20 @@ export class BrokerSignedActionGate {
       } else if (/^\/api\/chats\/[a-zA-Z0-9_-]+\/decisions$/.test(pathname)) {
         const digestStr = String(params.digest);
         const rawBody = params.signedBody as string;
-        deferredAction = () => {
-          const observed = this.deps.webPolicy.webApprovals.observeDecisionOutcome(pathname, digestStr, rawBody);
+        const decision = signedJson();
+        const chat = pathname.split("/")[3]!;
+        const read = grants.budgetDecision(decision, chat, liveSession) ?? grants.readDecision(decision, chat, liveSession);
+        deferredAction = async () => {
+          if (read) { read(); return { permissionUpdated: true }; }
+          const observe = () => this.deps.webPolicy.webApprovals.observeDecisionOutcome(pathname, digestStr, rawBody);
+          let observed = observe();
+          if (observed?.scope || observed?.trustDisclosure) {
+            await confirmIncrease("Save a standing web permission", {
+              scope: observed.scope, destination: observed.display?.text, trust: observed.trustDisclosure,
+            });
+            observed = observe();
+            if (!observed) throw new Error("This web permission has expired.");
+          }
           if (!observed) return {};
           if (observed.scope) {
             if (!this.deps.webPolicy.saveScope(observed.scope, true)) {
@@ -370,7 +457,7 @@ export class BrokerSignedActionGate {
       });
       return { ...verifiedPublic, signedCommitToken };
     }
-    return { ...verifiedPublic, ...deferredAction() };
+    return { ...verifiedPublic, ...await deferredAction() };
   }
 
   async commitSignedAction(token: string, channel: Duplex) {

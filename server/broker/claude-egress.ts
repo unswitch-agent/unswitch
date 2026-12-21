@@ -1,3 +1,4 @@
+import { credentialFinding } from "../disclosure/precheck.ts";
 import { providerAuthority, withProviderAuthority } from "./provider-authority.ts";
 import { once } from "node:events";
 // The subscription provider has its own narrow gateway. It only accepts TLS for
@@ -43,7 +44,7 @@ function endError(res: http.ServerResponse, status: number) {
   res.end();
 }
 
-async function forward(req: http.IncomingMessage, res: http.ServerResponse, destination: URL, send: typeof fetch) {
+async function forward(req: http.IncomingMessage, res: http.ServerResponse, destination: URL, send: typeof fetch, inspect?: (data: unknown) => void) {
   const abort = new AbortController();
   res.once("close", () => abort.abort());
   const declared = Number(req.headers["content-length"]);
@@ -51,6 +52,15 @@ async function forward(req: http.IncomingMessage, res: http.ServerResponse, dest
   try {
     const bytes = await readBoundedStream(Readable.toWeb(req) as ReadableStream<Uint8Array>, MAX_EGRESS_BODY_BYTES);
     if (!bytes) return endError(res, 413);
+    if (destination.protocol === "https:" && destination.pathname.startsWith("/v1/messages")) {
+      if (req.headers["content-encoding"] && req.headers["content-encoding"] !== "identity") return endError(res, 415);
+      const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const data = req.headers["content-type"]?.includes("application/json") ? JSON.parse(raw) : raw;
+      try {
+        if (credentialFinding(raw) || credentialFinding(data)) return endError(res, 403);
+        inspect?.(data);
+      } catch { return endError(res, 403); }
+    }
     const headers = new Headers();
     for (const [name, value] of Object.entries(stripHopByHopHeaders(req.headers, ["host", "content-length"]))) {
       if (value !== undefined) {
@@ -74,7 +84,7 @@ async function forward(req: http.IncomingMessage, res: http.ServerResponse, dest
   } catch { if (res.headersSent) res.destroy(); else endError(res, 502); }
 }
 
-export async function openClaudeEgress(dataDir: string, runDir: string, invocation: ClaudeInvocation, runtimePort: number, providerFixture?: typeof fetch) {
+export async function openClaudeEgress(dataDir: string, runDir: string, invocation: ClaudeInvocation, runtimePort: number, providerFixture?: typeof fetch, inspect?: (data: unknown) => void) {
   if (providerFixture !== undefined && process.env.NODE_ENV !== "test") {
     throw new Error("openClaudeEgress providerFixture is available only when NODE_ENV is test.");
   }
@@ -93,7 +103,7 @@ export async function openClaudeEgress(dataDir: string, runDir: string, invocati
     if (![host, host + ":443"].includes(req.headers.host ?? "") || !/^\/(?!\/)/.test(target) || /[\\#]/.test(target)) return endError(res, 403);
     const destination = new URL("https://" + host + target);
     if (destination.hostname !== host) return endError(res, 403);
-    void withProviderAuthority(authority, () => forward(req, res, destination, providerSend));
+    void withProviderAuthority(authority, () => forward(req, res, destination, providerSend, inspect));
   })]));
   const bridge = invocation.action === "turn" ? "/mcp/" + invocation.bridgeToken : undefined;
   let activeBridgeRequests = 0;

@@ -942,13 +942,14 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
       await typeNotes("type-next-turn", "Notes from the next turn");
       for (const args of [{ text: "Routine", pressEnter: true }, { text: "Bearer synthetic-browser-credential-example" }]) {
         const restricted = session.callTool(args.pressEnter ? "enter" : "sensitive", "browser_type", { ref: textRef, ...args });
+        if (!args.pressEnter) {
+          assert.ok((await restricted).isError);
+          assert.ok(!session.current.parts?.some(part => part.type === "approval" && part.status === "pending"));
+          continue;
+        }
         const review = await waitForCard();
         assert.ok(!review.browserChatTyping);
-        if (args.pressEnter) {
-          assert.deepEqual(review.remember, { kind: "browser-site", site: { origin: grant.origin, permission: "actions" } });
-        } else {
-          assert.ok(!review.canAlways && !review.browserSession);
-        }
+        assert.deepEqual(review.remember, { kind: "browser-site", site: { origin: grant.origin, permission: "actions" } });
         assert.equal(session.decide({ partId: review.id, decision: "approve", via: "click", browserChatTyping: true }), false);
         assert.ok(session.decide({ partId: review.id, decision: "deny", via: "click" }));
         assert.ok((await restricted).isError);

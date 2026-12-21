@@ -12,6 +12,9 @@ const web = connections + "WebPermissionSettings.tsx";
 const other = connections + "OtherAppSetupDialog.tsx";
 const mcp = "src/features/settings/sections/CustomMcpSection.tsx";
 const editors: Readonly<Record<string, readonly string[]>> = {
+  decide: ["src/lib/disclosureDecision.ts", "src/features/chat/Parts.tsx"],
+  decideDispatch: ["src/features/chat/DispatchPermissions.tsx"],
+  revokeAccountRead: [details],
   setAccess: [details],
   setReadPolicy: [details],
   setAttachmentStorage: [details],
@@ -100,6 +103,15 @@ export function permissionUiInspector(file: string, sf: ts.SourceFile, violation
           const key = item.propertyName ?? item.name;
           if (key && (ts.isIdentifier(key) || ts.isStringLiteral(key))) checkOwner(item, key.text);
         }
+      }
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "decide" && clients.has(node.expression.expression.getText()) &&
+        file === "src/features/chat/Parts.tsx") {
+      const body = node.arguments[1];
+      if (!body || !ts.isObjectLiteralExpression(body) || !body.properties.some(item => ts.isPropertyAssignment(item) &&
+          item.name.getText() === "decision" && ts.isStringLiteral(item.initializer) && item.initializer.text === "dismiss")) {
+        report(node, "Send approvals through sendApproval so text and voice sign the same permission scope.");
       }
     }
     if (!permissionSurface || !(ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) || !switches.has(node.tagName.getText())) return;

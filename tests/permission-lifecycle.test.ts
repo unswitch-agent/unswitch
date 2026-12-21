@@ -357,6 +357,7 @@ test("permission increases require a successful save before dispatch, including 
   state.chats.push({ id: "grants", title: "Grants", projectId: null, model: null, updatedAt: 1, createdAt: 1, waiting: null,
     memoryPaused: false, pinned: false, preview: "", running: false });
   state.settings.scheduledConnectors = { notes: false, gmail: true };
+  state.settings.defaultModel = { provider: "fixture", id: "fixture" };
   const grant = [
     () => connectionRoutes.request("/connections/model-context", body("PUT", { category: "memory", policy: "allow" })),
     () => connectionRoutes.request("/connections/model-context", body("PUT", { sensitive: "trust" })),

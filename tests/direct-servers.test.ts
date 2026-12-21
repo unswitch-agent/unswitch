@@ -202,10 +202,10 @@ test("Microsoft mail uses PKCE, verifies before saving and rotates tokens only i
   assert.equal(saved.microsoft.refreshToken, "fixture-refresh-1");
   saved.microsoft.expiresAt = Date.now();
   broker.vault.writeBlob(DIRECT_VAULT_KEY, stored);
-  // Exercise two concurrent acquisitions. Invalid message bodies stop both before any real SMTP connection.
+  // Two concurrent reads exercise token rotation. Invalid bodies stop both before any IMAP connection.
   const op = () => withProviderDispatch(() => {}, undefined, () => broker.client.call("direct.mailOp", {
-    app: "imap-mail", op: "send", accountId: saved.id, connectedAt: saved.connectedAt, args: { body: {} },
-  }), () => "send");
+    app: "imap-mail", op: "listFolders", accountId: saved.id, connectedAt: saved.connectedAt, args: { body: {} },
+  }), () => "read");
   await Promise.all([assert.rejects(op(), /body must be text/), assert.rejects(op(), /body must be text/)]);
   assert.equal(forms.length, 2);
   assert.equal(forms[1]?.get("grant_type"), "refresh_token");

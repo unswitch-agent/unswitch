@@ -34,6 +34,33 @@ const blocked = { level: "blocked", engine: "none", detail: "not verified" } as 
 const seatbeltUsable =
   process.platform === "darwin" && spawnSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"]).status === 0;
 
+it("the Linux file filter covers asynchronous filesystem threads and executable creation", { skip: process.platform !== "linux" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "file-filter-"));
+  try {
+    // Apply the process-wide filter in a disposable child, independently of Bubblewrap.
+    const probe = spawnSync(process.execPath, ["-e", `
+      const assert = require("node:assert/strict");
+      const fs = require("node:fs");
+      const { spawnSync } = require("node:child_process");
+      (async () => {
+        await fs.promises.writeFile("allowed.txt", "before", { mode: 0o600 });
+        require(process.argv[1]);
+        await fs.promises.writeFile("new.txt", "after", { mode: 0o600 });
+        assert.equal(fs.readFileSync("new.txt", "utf8"), "after");
+        await assert.rejects(fs.promises.chmod("allowed.txt", 0o700), { code: "EPERM" });
+        const fd = fs.openSync("new.txt", "r");
+        try { assert.throws(() => fs.fchmodSync(fd, 0o700), { code: "EPERM" }); }
+        finally { fs.closeSync(fd); }
+        assert.throws(() => fs.writeFileSync("executable", "", { mode: 0o755 }), { code: "EPERM" });
+        const thread = new (require("node:worker_threads").Worker)("process.exit(0)", { eval: true });
+        assert.deepEqual(await require("node:events").once(thread, "exit"), [0]);
+        assert.equal(spawnSync(process.execPath, ["-v"]).error?.code, "EPERM");
+      })().catch(error => { console.error(error); process.exitCode = 1; });
+    `, path.join(path.dirname(WORKER), "build/file-filter.node")], { cwd: dir, encoding: "utf8", timeout: 10_000 });
+    assert.equal(probe.status, 0, probe.stderr);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 type Reply = { ok: boolean; result?: Record<string, unknown>; error?: string };
 
 /** Starts the file worker exactly as a driver's spawn spec says, and talks to it over its own framing. */

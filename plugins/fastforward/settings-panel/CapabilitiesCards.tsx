@@ -106,16 +106,16 @@ export function ComputerUseCard({
               <RadioCard
                 value="full-control"
                 title={t("fastforward.accessFullControlTitle")}
-                badge={
-                  <span className="rounded-full bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2 group-data-[state=checked]:bg-surface">
-                    {t("common.default")}
-                  </span>
-                }
                 description={t("fastforward.accessFullControlDesc")}
               />
               <RadioCard
                 value="read-only"
                 title={t("fastforward.accessReadOnlyTitle")}
+                badge={
+                  <span className="rounded-full bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2 group-data-[state=checked]:bg-surface">
+                    {t("common.default")}
+                  </span>
+                }
                 description={t("fastforward.accessReadOnlyDesc")}
               />
               <RadioCard
@@ -132,16 +132,6 @@ export function ComputerUseCard({
                 <p className="text-sm font-medium text-ink">{t("fastforward.commitGateTitle")}</p>
                 <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.commitGateDesc")}</p>
               </div>
-              <Segmented<"ask" | "allow">
-                value={s.fullControlCommitGate ? "ask" : "allow"}
-                options={[
-                  { value: "ask", label: t("connections.access.ask") },
-                  { value: "allow", label: t("sensitive.allow") },
-                ]}
-                onChange={value => void onSavePatch({ fullControlCommitGate: value === "ask" })}
-                label={t("fastforward.commitGateTitle")}
-                disabled={busy}
-              />
             </div>
           )}
 

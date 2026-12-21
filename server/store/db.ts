@@ -56,6 +56,7 @@ export interface UserState {
   triggers?: import("../../shared/types/triggers.ts").TriggersState;
   setup: SetupState;
   settings: Settings;
+  disclosureVersion?: number;
   /** Local labels for explicitly saved exact web permissions, served only by their connector editor. */
   webPermissionLabels?: Record<string, string>;
   personality: Personality;
@@ -139,6 +140,7 @@ export function freshUserState(): UserState {
     folders: [],
     schedules: [],
     installId: newId("inst"),
+    disclosureVersion: 2,
   };
 }
 
@@ -436,6 +438,20 @@ function migrate(state: UserState, legacy: boolean): void {
   }
   state.enabledExtensions ??= {};
   state.pluginSettings ??= {};
+  if (state.disclosureVersion !== 2) {
+    // Old broad skips cannot be attributed to a provider, account or purpose.
+    delete state.settings.modelDisclosure;
+    delete state.settings.modelDisclosureProvider;
+    delete state.settings.otherModelPermissions;
+    if (state.settings.composioDisclosure?.policy === "trust") state.settings.composioDisclosure.policy = "ask";
+    if (state.settings.composioDisclosure?.scheduledPolicy === "trust") state.settings.composioDisclosure.scheduledPolicy = "ask";
+    for (const owner of [...state.connections, ...state.otherApps, ...state.mcpServers,
+      ...Object.values(state.pluginSettings), state.settings.voice]) {
+      if (owner?.disclosurePolicy === "trust") delete owner.disclosurePolicy;
+    }
+    state.disclosureVersion = 2;
+    scrubbedOnLoad = true;
+  }
   for (const id of RETIRED_PLUGIN_IDS) {
     for (const settings of [state.enabledExtensions, state.pluginSettings, state.settings.scheduledConnectors]) {
       if (settings && Object.hasOwn(settings, id)) {

@@ -506,6 +506,27 @@ export class EncryptedVaultStore implements CredentialStore {
     return typeof stored === "string" && stored ? stored : null;
   }
 
+  /** Compare application data inside the vault. Never expose the matched credential or its name. */
+  checkManagedContent(content: string) {
+    this.ensureInit();
+    if (this.vaultLocked) throw new Error("The credential vault is locked.");
+    const inspect = (value: unknown, field = "") => {
+      if (typeof value === "string") {
+        if (/^(?:key|password|access|refresh|token|access_?token|refresh_?token|client_?secret|botToken|appToken|apiKey)$/i.test(field) &&
+            value.length >= 8 && (content.includes(value) || content.includes(JSON.stringify(value).slice(1, -1)) ||
+              content.includes(encodeURIComponent(value)))) {
+          throw new Error("Remove the managed credential before sharing this content.");
+        }
+      } else if (value && typeof value === "object") {
+        for (const [name, child] of Object.entries(value)) inspect(child, name);
+      }
+    };
+    inspect(this.payload.credentials);
+    for (const [name, blob] of Object.entries(this.payload.blobs)) {
+      if (name.endsWith(":oauth") || name.endsWith(":bot") || name === "garmin:auth" || name === DIRECT_VAULT_KEY || name === "hosted-browser:logins:v1") inspect(blob);
+    }
+  }
+
   /** Convenience helper for reading an API key or bearer token secret. */
   async readSecret(id: string): Promise<string | undefined> {
     const stored = await this.read(id);

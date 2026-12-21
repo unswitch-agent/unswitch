@@ -1734,10 +1734,15 @@ describe("composio Other apps multi-app generalization", () => {
       const pend = session.callTool(id, "COMPOSIO_MULTI_EXECUTE_TOOL", {
         tools: [{ tool_slug: slug, account, arguments: extraArgs }],
       });
+      if (id === "c-secret") {
+        assert.ok((await pend).isError);
+        assert.equal(pendingCard(session), undefined);
+        continue;
+      }
       await waitForCardOf(session);
       const card = pendingCard(session)!;
       assert.ok(card, `expected ${id} (${slug}) to require approval`);
-      if (id === "c-url" || id === "c-secret") {
+      if (id === "c-url") {
         assert.equal(card.canAlways, true, `${id} under disclosurePolicy:ask must offer Always trust for Mercury MCP`);
         assert.deepEqual(card.disclosureTrustTarget, { kind: "other-app", id: "mercury_mcp", label: "Mercury MCP" });
         assert.equal(card.chatGrantTarget, undefined, `${id} must not expose chatGrantTarget`);

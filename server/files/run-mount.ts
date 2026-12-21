@@ -18,6 +18,22 @@ import { fileRequest, sandboxAllowsFiles } from "./sandbox/index.ts";
 
 const LIMIT = MAX_HOST_WRITE_BYTES;
 const CARD_CHARS = 12_000;
+const DEFAULT_MAX_VFS_READDIRS_PER_INVOCATION = 50;
+const DEFAULT_MAX_VFS_OPS_PER_INVOCATION = 1_000;
+const DEFAULT_MAX_VFS_EFFECTS_PER_INVOCATION = 2_500;
+const DEFAULT_MAX_VFS_READDIRS_PER_TURN = 150;
+const DEFAULT_MAX_VFS_OPS_PER_TURN = 3_000;
+const DEFAULT_MAX_VFS_EFFECTS_PER_TURN = 7_500;
+
+export interface RunMountBudget {
+  maxReadDirsPerInvocation?: number;
+  maxOpsPerInvocation?: number;
+  maxEffectsPerInvocation?: number;
+  maxReadDirsPerTurn?: number;
+  maxOpsPerTurn?: number;
+  maxEffectsPerTurn?: number;
+}
+
 type Change = "write" | "mkdir" | "rename" | "unlink" | "rmdir";
 interface Stat { kind: "file" | "directory" | "missing"; stamp: string; empty?: boolean; size: number; mode: number; notesRoot?: string }
 class FsError extends Error { constructor(readonly errno: number) { super("Virtual file operation failed."); } }
@@ -27,7 +43,65 @@ export class RunMount {
   // Gondolin can retry a failed close from release or teardown. Keep its decision
   // until a program writes new data. A release alone cannot authorize publication.
   private commits = new Map<string, { digest: string; stamp: string; failed?: boolean; result: Promise<Stat | undefined> }>();
-  constructor(private session: RunSession) {}
+  private readonly maxReadDirsPerInvocation: number;
+  private readonly maxOpsPerInvocation: number;
+  private readonly maxEffectsPerInvocation: number;
+  private readonly maxReadDirsPerTurn: number;
+  private readonly maxOpsPerTurn: number;
+  private readonly maxEffectsPerTurn: number;
+  private readDirsInInvocation = 0;
+  private opsInInvocation = 0;
+  private effectsInInvocation = 0;
+  private readDirsInTurn = 0;
+  private opsInTurn = 0;
+  private effectsInTurn = 0;
+
+  constructor(private session: RunSession, budget: RunMountBudget = {}) {
+    this.maxReadDirsPerInvocation = budget.maxReadDirsPerInvocation ?? DEFAULT_MAX_VFS_READDIRS_PER_INVOCATION;
+    this.maxOpsPerInvocation = budget.maxOpsPerInvocation ?? DEFAULT_MAX_VFS_OPS_PER_INVOCATION;
+    this.maxEffectsPerInvocation = budget.maxEffectsPerInvocation ?? DEFAULT_MAX_VFS_EFFECTS_PER_INVOCATION;
+    this.maxReadDirsPerTurn = budget.maxReadDirsPerTurn ?? DEFAULT_MAX_VFS_READDIRS_PER_TURN;
+    this.maxOpsPerTurn = budget.maxOpsPerTurn ?? DEFAULT_MAX_VFS_OPS_PER_TURN;
+    this.maxEffectsPerTurn = budget.maxEffectsPerTurn ?? DEFAULT_MAX_VFS_EFFECTS_PER_TURN;
+  }
+
+  beginInvocation(): void {
+    this.readDirsInInvocation = 0;
+    this.opsInInvocation = 0;
+    this.effectsInInvocation = 0;
+  }
+
+  private consumeBudget(frame: Record<string, unknown>): string | null {
+    const isOp = frame.method !== "check";
+    const isReadDir = frame.method === "readDir";
+    const nextEffectsInTurn = this.effectsInTurn + 1;
+    const nextOpsInTurn = this.opsInTurn + (isOp ? 1 : 0);
+    const nextReadDirsInTurn = this.readDirsInTurn + (isReadDir ? 1 : 0);
+    if (
+      nextReadDirsInTurn > this.maxReadDirsPerTurn ||
+      nextOpsInTurn > this.maxOpsPerTurn ||
+      nextEffectsInTurn > this.maxEffectsPerTurn
+    ) {
+      return `Shared folder access stopped: this turn exceeded the /shared operation limit in run_code (${this.maxReadDirsPerTurn} directory listings / ${this.maxOpsPerTurn} file operations). Use files_list, files_search, and files_read instead of scanning /shared. (The code workspace was reset; recreate any temporary files in /work if needed.)`;
+    }
+    const nextEffectsInInvocation = this.effectsInInvocation + 1;
+    const nextOpsInInvocation = this.opsInInvocation + (isOp ? 1 : 0);
+    const nextReadDirsInInvocation = this.readDirsInInvocation + (isReadDir ? 1 : 0);
+    if (
+      nextReadDirsInInvocation > this.maxReadDirsPerInvocation ||
+      nextOpsInInvocation > this.maxOpsPerInvocation ||
+      nextEffectsInInvocation > this.maxEffectsPerInvocation
+    ) {
+      return `Shared folder access stopped: this script exceeded the per-run /shared operation limit (${this.maxReadDirsPerInvocation} directory listings / ${this.maxOpsPerInvocation} file operations). Do not recursively walk, glob, or scan /shared from run_code. Use files_list or files_search to locate specific files first, then open only those target paths under /shared/<grant-id>. (The code workspace was reset; recreate any temporary files in /work if needed.)`;
+    }
+    this.effectsInInvocation = nextEffectsInInvocation;
+    this.opsInInvocation = nextOpsInInvocation;
+    this.readDirsInInvocation = nextReadDirsInInvocation;
+    this.effectsInTurn = nextEffectsInTurn;
+    this.opsInTurn = nextOpsInTurn;
+    this.readDirsInTurn = nextReadDirsInTurn;
+    return null;
+  }
 
   private location(name: string, access: "read" | "write") {
     const parts = name.slice(1).split("/");
@@ -215,9 +289,13 @@ export class RunMount {
     if (typeof dest === "string") this.commits.delete(dest);
   }
 
-  async reply(frame: Record<string, unknown>, signal: AbortSignal) {
+  async reply(frame: Record<string, unknown>, signal: AbortSignal): Promise<{ value: unknown } | { errno: number; budgetExceeded?: string }> {
     try {
       if (this.session.scheduled) signal = scheduledAccessSignal(this.session.state, { app: "local-files" }, undefined, signal);
+      signal.throwIfAborted();
+      if (!this.session.allowsScheduledConnector("local-files") || !sandboxAllowsFiles()) return { errno: 13 };
+      const budgetError = this.consumeBudget(frame);
+      if (budgetError) return { errno: 13, budgetExceeded: budgetError };
       const value = await this.operation(frame, signal);
       signal.throwIfAborted();
       if (["stat", "readDir", "readFile"].includes(String(frame.method))) {

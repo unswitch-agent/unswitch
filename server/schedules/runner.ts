@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { withScheduledDispatch } from "../broker/client.ts";
 import { translator } from "../../shared/messages.ts";
 // Automatic and manual runs each get a dedicated chat, a time limit and a concurrency slot.
 
@@ -201,9 +203,10 @@ export function runScheduledTaskNow(
   publishSchedules(userId);
 
   try {
-    const started = sendMessage(userId, chat.id, { text: task.prompt }, {
+    const scope = createHash("sha256").update(JSON.stringify([task.prompt, task.schedule, task.model, task.projectId, task.approvedUrls])).digest("hex");
+    const started = withScheduledDispatch(task.id + "." + scope, !opts.manual, () => sendMessage(userId, chat.id, { text: task.prompt }, {
       unattended: !opts.manual, approvedUrls: task.createdBy === "user" ? undefined : task.approvedUrls ?? [],
-    });
+    }));
     if (!started.ok) throw new Error(started.error);
   } catch (error) {
     clearRunTimer(chat.id);

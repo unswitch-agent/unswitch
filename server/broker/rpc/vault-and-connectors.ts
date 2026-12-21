@@ -14,6 +14,7 @@ import type { BrokerComposio } from "../composio.ts";
 import type { BrokerTelegram } from "../telegram.ts";
 import { BrokerSlackChannel } from "../slack-channel.ts";
 import type { BrokerOpenBudget } from "../openbudget.ts";
+import type { BrokerShop } from "../shop.ts";
 import { hasExplicitVerifyCredentials, type DirectAccounts } from "../direct-accounts.ts";
 import { isDirectMailApp } from "../direct-mail-transport.ts";
 import type { HostPermissions } from "../host-permissions.ts";
@@ -46,10 +47,12 @@ export interface VaultAndConnectorRpcDeps {
   composio: BrokerComposio;
   telegram: BrokerTelegram;
   openBudget: BrokerOpenBudget;
+  shop: BrokerShop;
   direct: DirectAccounts;
   hostPermissions: HostPermissions;
   webPolicy: BrokerWebPolicyOwner;
   signedActions: BrokerSignedActionGate;
+  transactions: import("../transaction.ts").TransactionReview;
   allowUnsignedMcpForTest: boolean;
   removeDrivePermissions: (id?: string) => Promise<void>;
 }
@@ -73,9 +76,16 @@ export async function dispatchVaultAndConnectorsRpc(
     channel: Duplex;
     authority?: string;
     preparedId?: string;
+    replyReview?: (target: unknown, text: string) => Promise<void>;
   },
   deps: VaultAndConnectorRpcDeps,
 ): Promise<{ handled: true; result: unknown } | { handled: false }> {
+  const grants = deps.transactions.grants;
+  if (method === "vault.clearAll" || method === "direct.clearAll" || method === "direct.removeAll") {
+    await deps.transactions.confirm("Remove stored credentials", { operation: method, app: params.app }, ctx.abort.signal, grants.unattended);
+    // Do not make credential erasure depend on an unrelated vault write.
+    grants.invalidate();
+  }
   switch (method) {
     case "vault.status":
       return { handled: true, result: { locked: deps.vault.locked, keyring: deps.vault.keyring } };
@@ -183,6 +193,7 @@ export async function dispatchVaultAndConnectorsRpc(
           deps.openBudget.close().catch(() => undefined),
           ...evicted.map((client) => client.close().catch(() => undefined)),
         ]);
+        deps.shop.close();
       }
       return { handled: true, result: { ok: true } };
     }
@@ -213,8 +224,12 @@ export async function dispatchVaultAndConnectorsRpc(
       return { handled: true, result: await deps.composio.composioStatus() };
     case "composio.listTools":
       return { handled: true, result: await deps.composio.composioListTools(ctx.abort.signal) };
-    case "composio.transferBegin":
-      return { handled: true, result: ctx.transfers.begin(params.plan, params.session, params.chunks) };
+    case "composio.transferBegin": {
+      const scope = grants.binding();
+      return { handled: true, result: ctx.transfers.begin(params.plan, params.session, params.chunks, () => {
+        if (scope !== grants.binding()) throw new Error("File transfer permission changed.");
+      }) };
+    }
     case "composio.transferStep":
       return { handled: true, result: await ctx.transfers.advance(params, ctx.abort.signal) };
     case "composio.transferClose":
@@ -222,15 +237,16 @@ export async function dispatchVaultAndConnectorsRpc(
       return { handled: true, result: true };
     case "composio.readAttachment":
       return { handled: true, result: await deps.composio.readAttachment(params, ctx.abort.signal) };
-    case "composio.callTool":
-      return {
-        handled: true,
-        result: await deps.composio.composioCallTool(
-          String(params.name ?? ""),
-          (params.args as Record<string, unknown>) ?? {},
-          ctx.abort.signal,
-        ),
-      };
+    case "composio.callTool": {
+      const name = String(params.name ?? "");
+      try {
+        const result = await deps.composio.composioCallTool(name, (params.args as Record<string, unknown>) ?? {}, ctx.abort.signal);
+        return { handled: true, result };
+      } finally {
+        // The provider can change a default account even if its response is lost.
+        if (name === "COMPOSIO_MANAGE_CONNECTIONS") grants.revoke("Composio");
+      }
+    }
     case "composio.renew":
       return { handled: true, result: await deps.composio.composioRenew() };
     case "composio.startSignIn":
@@ -247,7 +263,8 @@ export async function dispatchVaultAndConnectorsRpc(
     case "telegram.poll":
       return { handled: true, result: await deps.telegram.poll(params.enrollment, params.readSince, ctx.abort.signal) };
     case "telegram.reply":
-      return { handled: true, result: await deps.telegram.reply(params.enrollment, params.ticket, params.text, ctx.abort.signal, params.notice, params.locale) };
+      if (!ctx.replyReview) throw new Error("Missing Telegram host review.");
+      return { handled: true, result: await deps.telegram.reply(params.enrollment, params.ticket, params.text, ctx.abort.signal, params.notice, params.locale, ctx.replyReview) };
     case "telegram.disconnect":
       return { handled: true, result: deps.telegram.disconnect() };
 
@@ -260,6 +277,7 @@ export async function dispatchVaultAndConnectorsRpc(
     case "slackChannel.poll":
       return { handled: true, result: await slackChannelFor(deps).pollConnected(params.enrollment, ctx.abort.signal) };
     case "slackChannel.reply":
+      if (!ctx.replyReview) throw new Error("Missing Slack host review.");
       return {
         handled: true,
         result: await slackChannelFor(deps).reply(
@@ -269,6 +287,7 @@ export async function dispatchVaultAndConnectorsRpc(
           ctx.abort.signal,
           params.notice as Parameters<BrokerSlackChannel["reply"]>[4],
           params.locale as Parameters<BrokerSlackChannel["reply"]>[5],
+          ctx.replyReview,
         ),
       };
     case "slackChannel.disconnect":
@@ -278,13 +297,22 @@ export async function dispatchVaultAndConnectorsRpc(
       return { handled: true, result: deps.openBudget.status() };
     case "openbudget.start":
       return { handled: true, result: await deps.openBudget.start(ctx.emitEvent, ctx.abort.signal) };
-    case "openbudget.disconnect":
-      return { handled: true, result: await deps.openBudget.disconnect() };
+    case "openbudget.disconnect": {
+      const result = await deps.openBudget.disconnect();
+      grants.revoke("OpenBudget");
+      return { handled: true, result };
+    }
     case "openbudget.callTool":
       if (typeof params.name !== "string" || typeof params.enrollment !== "string" ||
           !params.args || typeof params.args !== "object" || Array.isArray(params.args)) throw new Error("Invalid OpenBudget request.");
       return { handled: true, result: await deps.openBudget.callTool(
         params.name, params.args as Record<string, unknown>, ctx.abort.signal, params.enrollment,
+      ) };
+    case "shop.callTool":
+      if (typeof params.name !== "string" ||
+          !params.args || typeof params.args !== "object" || Array.isArray(params.args)) throw new Error("Invalid Shop request.");
+      return { handled: true, result: await deps.shop.callTool(
+        params.name, params.args as Record<string, unknown>, ctx.abort.signal,
       ) };
 
     case "direct.listAccounts": {
@@ -416,9 +444,12 @@ export async function dispatchVaultAndConnectorsRpc(
     }
 
     case "http.garmin":
-      return { handled: true, result: await deps.proxies.handleGarminProxy(params, ctx.abort.signal) };
-    case "http.oura":
-      return { handled: true, result: await deps.proxies.handleOuraProxy(params, ctx.abort.signal) };
+    case "http.oura": {
+      const result = method === "http.garmin" ? await deps.proxies.handleGarminProxy(params, ctx.abort.signal)
+        : await deps.proxies.handleOuraProxy(params, ctx.abort.signal);
+      if (["disconnect", "clearCredentials", "reset"].includes(String(params.action))) grants.revoke(method);
+      return { handled: true, result };
+    }
     case "http.elevenlabs":
       return { handled: true, result: await deps.proxies.handleElevenLabsProxy(params, ctx.emitEvent, ctx.abort.signal) };
     case "mcpHttp.op":

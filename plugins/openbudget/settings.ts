@@ -59,10 +59,12 @@ export async function restoreConnection() {
   else if (!enabled() && settings()?.enrollment) revoke();
 }
 
-export async function setPolicy(policy: OpenBudgetStatus["readPolicy"], key: "readPolicy" | "investmentReadPolicy", readVersion: unknown) {
+export async function setPolicy(policy: OpenBudgetStatus["readPolicy"], key: "readPolicy" | "investmentReadPolicy", readVersion: unknown, commit: () => Promise<void>) {
   const current = () => enabled() && matchesReadVersion(uid, id, policy, readVersion);
   if (!current()) return false;
   if (policy === "allow" && (!await verifyConnection() || !current())) return false;
+  await commit();
+  if (!current()) return false;
   setPluginReadPolicy(uid, id, policy, key);
   return true;
 }

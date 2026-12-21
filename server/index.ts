@@ -8,7 +8,6 @@ import { clearRunFiles } from "./engine/claude-code/cli.ts";
 
 import "./env.ts";
 import { createAdaptorServer } from "@hono/node-server";
-import { registerProductionStatic } from "./static-spa.ts";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
 import { brandCopy, envName } from "../shared/brand.ts";
 import type { ProcessIsolation } from "../shared/types.ts";
@@ -49,7 +48,7 @@ import { settleMemorySearch } from "./memory/search.ts";
 import { expireStaleMemories } from "./memory/store.ts";
 import { checkNotesChangesAndReindex } from "./notes/search.ts";
 import { adoptDefaultModel } from "./routes/providers.ts";
-import { runtimeStatus } from "./routes/session.ts";
+import { announcePermission, runtimeStatus } from "./routes/session.ts";
 import { recoverToday } from "./today/store.ts";
 import { runPrivateDraft } from "./jobs/private-draft.ts";
 import { recoverDelivery } from "./jobs/delivery.ts";
@@ -59,7 +58,6 @@ import { onSchedulerTick, startScheduler } from "./schedules/runner.ts";
 import {
   configureLanHttpsProxy,
   PORT,
-  PROD,
 } from "./security/gate.ts";
 import { keyringStatus, setBrokerVaultStatus } from "./store/credentials.ts";
 import type { KeyringStatus } from "./store/keyring/index.ts";
@@ -82,7 +80,6 @@ registerBuiltInPlugins();
 
 const app = createRuntimeApp();
 
-if (PROD) registerProductionStatic(app);
 
 // Startup hygiene and subsystem initialization.
 privateDir(DATA_DIR);
@@ -93,6 +90,9 @@ await initBrokerClient();
 setProcessIsolation(await getBrokerClient().call<ProcessIsolation>("runtime.isolation"));
 // Subscribe BEFORE fetching initial proxy config so late boot-time Tailscale startup or
 // IP/hostname recovery pushes never race with startup.
+getBrokerClient().onHostEvent((event, payload) => {
+  if (event === "permissions_changed") announcePermission(payload?.permission as import("../shared/dispatch-permissions.ts").DispatchPermission | null);
+});
 getBrokerClient().onLanProxyConfig((cfg) => configureLanHttpsProxy(cfg));
 const lanProxy = await getBrokerClient().call<{ httpsPort: number; proxySecret: string; hostname: string } | null>("runtime.lanProxyConfig");
 configureLanHttpsProxy(lanProxy);
@@ -172,7 +172,7 @@ onSignedIn((providerId) => {
   syncConnect(uid, { discover: true, force: true }).catch((err) => console.warn("[connections]", scrubLogMessage(err)));
 });
 
-// Only the supervisor creates network listeners. FDs 4 and 5 can accept browser traffic
+// Production inherits only the private API listener. Development receives loopback sockets
 // even in a private Linux network namespace. Missing descriptors stop startup.
 const ipv6 = process.env[envName("IPV6_LISTENER")] === "1";
 if (ipv6) createAdaptorServer({ fetch: app.fetch }).listen({ fd: 5 });

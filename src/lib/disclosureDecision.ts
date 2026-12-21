@@ -1,4 +1,6 @@
 import type { ApprovalPart, DecisionBody } from "@shared/types";
+import { deriveRememberOffer } from "@shared/consent-registry";
+import { isRecord } from "@shared/record";
 import { api } from "./api";
 import { t } from "./i18n";
 import { useApp } from "./store";
@@ -13,7 +15,23 @@ export async function disclosureDecision(part: ApprovalPart) {
 // A decision may have reached the runtime even if the response or chat event
 // was lost. Reconcile the card by reading the chat, never by replaying approval.
 export async function sendApproval(chatId: string, part: ApprovalPart, body: Omit<DecisionBody, "partId">) {
-  const request = { ...body, partId: part.id, ...(body.decision === "approve" ? await disclosureDecision(part) : {}) };
+  const offer = deriveRememberOffer(part);
+  const request: DecisionBody = { ...body, partId: part.id, ...(body.decision === "approve" ? await disclosureDecision(part) : {}) };
+  if (body.decision === "approve" && !part.scheduled) {
+    if (offer?.kind === "account-read-auto" && offer.app === part.app && part.readAccess?.app === part.app) {
+      request.readAccess = part.readAccess;
+    } else if (offer?.kind === "health-read-auto" && !offer.target.scheduled && offer.target.provider === part.app) {
+      request.readAccess = { app: offer.target.provider, duration: "chat" };
+    }
+  }
+  if (body.decision === "approve" && part.app === "openbudget" && part.kind === "read" && !part.scheduled &&
+      offer?.kind === "plugin-read-auto" && offer.target.pluginId === "openbudget" && part.details) {
+    let details: unknown;
+    try { details = JSON.parse(part.details); } catch { throw new Error(t("dispatch.failed")); }
+    if (isRecord(details) && typeof details.operation === "string" && isRecord(details.arguments)) {
+      request.openBudgetRead = { operation: details.operation, arguments: details.arguments, policyKey: offer.target.policyKey };
+    }
+  }
   if (part.app !== "browser") return api.decide(chatId, request);
 
   const pending = () => useApp.getState().messages[chatId]?.some(m =>

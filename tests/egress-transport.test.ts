@@ -186,7 +186,7 @@ test("signed web decisions and revocations reach the gateway before any network 
   assert.deepEqual([trustedPii.risk, trustedPii.automatic], ["low", true]);
   const trustedSecret = await call.call<{ automatic: boolean; risk: string }>("web.stage",
     { operation: "web_search", request: { query: "fixture sk-proj-1234567890abcdefghijklmnop" }, chat: "fixture" });
-  assert.deepEqual([trustedSecret.risk, trustedSecret.automatic], ["low", true]);
+  assert.deepEqual([trustedSecret.risk, trustedSecret.automatic], ["high", false]);
   await change({ disclosurePolicy: "ask" });
   const hard = await call.call<{ automatic: boolean; risk: string }>("web.stage",
     { operation: "web_search", request: { query: "fixture sk-proj-1234567890abcdefghijklmnop" }, chat: "fixture" });
@@ -197,7 +197,9 @@ test("signed web decisions and revocations reach the gateway before any network 
       run: () => assert.fail("The sensitive search should stop before delivery.") })));
   try {
     for (let i = 0; i < 140; i++) session.recordPromptMetadata("user-" + i + "@example.test");
-    const attempt = session.callTool("search", "web_search", { query: "fixture sk-proj-1234567890abcdefghijklmnop" }, AbortSignal.timeout(2500));
+    const secret = await session.callTool("key", "web_search", { query: "fixture sk-proj-1234567890abcdefghijklmnop" });
+    assert.equal(secret.isError, true);
+    const attempt = session.callTool("search", "web_search", { query: "fixture user-134@example.test" }, AbortSignal.timeout(2500));
     const pending = () => session.current.parts?.find(p => p.type === "approval" && p.status === "pending");
     for (let i = 0; i < 100 && !pending(); i++) await wait(5);
     const card = pending();

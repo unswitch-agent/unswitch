@@ -247,6 +247,9 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
     const state = user(LOCAL_USER);
     const chat = makeChat("sensitive-podcast-receipt", { scheduledTaskId: "daily-brief" });
     state.chats.push(chat);
+    (state.disclosureEvidence ??= {})[chat.id] = {
+      tokens: [["contact@example.test", null]], results: [], overflow: false, incomplete: false,
+    };
     const spec = {
       name: "create_podcast", app: "podcast" as const, readsPrivateData: false,
       label: "Record podcast", description: "Test", parameters: {}, running: () => "Recording",
@@ -254,7 +257,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
     };
     const session = new RunSession(LOCAL_USER, chat, MODEL, [spec]);
     const review = () => modelToolResult(session, spec.name, {
-      isError: false, text: "Episode sk-proj-1234567890abcdefghijklmnop",
+      isError: false, text: "Episode contact@example.test",
     }, AbortSignal.timeout(3000));
     try {
       const pending = review();
@@ -603,17 +606,14 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
       assert.equal(session.decide({ partId: altCard.id, decision: "deny", via: "click" }), true);
       assert.equal((await altPending).isError, true);
 
-      // High-risk secret under disclosurePolicy:"ask" NEVER grants standing permission — offers only disclosure-trust.
+      // Recognized credentials never offer a grant.
       gmail.access = "ask";
       gmail.disclosurePolicy = "ask";
       gmail.standing = [];
       const secretPending = session.callTool("g-secret-label", BATCH_TOOL, {
         tools: [{ tool_slug: "GMAIL_CREATE_LABEL", account: "alice@example.test", arguments: { user_id: "me", label_name: "sk-proj-1234567890abcdefghijklmnop" } }],
       });
-      const secretCard = await waitForCard(session);
-      assertCardInvariants(secretCard, gmail, { canAlways: true, rememberKind: "disclosure-trust", label: "high-risk secret disclosure-trust" });
-      assert.deepEqual(secretCard.disclosureTrustTarget, { kind: "connection", app: "gmail", label: "Gmail" });
-      assert.equal(session.decide({ partId: secretCard.id, decision: "deny", via: "click" }), true);
+      assert.ok(!session.current.parts?.some(p => p.type === "approval" && p.status === "pending"));
       assert.equal((await secretPending).isError, true);
     } finally {
       session.stop();
@@ -941,8 +941,8 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
       // 3. Multi-destination guard: two DIFFERENT untrusted Other apps flagged in one batch MUST NOT offer a misleading single-app trust checkbox!
       const multiDest = session.callTool("merc-linear-multi", BATCH_TOOL, {
         tools: [
-          { tool_slug: "MERCURY_MCP_GET_ACCOUNTS", account: "mercury_mcp_acct1", arguments: { note: "sk-proj-1234567890abcdefghijklmnop" } },
-          { tool_slug: "LINEAR_LIST_ISSUES", arguments: { query: "sk-proj-1234567890abcdefghijklmnop" } },
+          { tool_slug: "MERCURY_MCP_GET_ACCOUNTS", account: "mercury_mcp_acct1", arguments: { note: "contact@example.test" } },
+          { tool_slug: "LINEAR_LIST_ISSUES", arguments: { query: "contact@example.test" } },
         ],
       });
       const multiCard = await waitForCard(session);
@@ -955,7 +955,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
       session.stop();
     }
 
-    // 4. Clean-chat Other app with secret token under disclosurePolicy:"ask" strips chatGrantTarget and offers disclosure-trust (NO dead-end!).
+    // A credential in a clean chat cannot be approved either.
     const cleanChat = makeChat("mercury-clean-secret");
     state.chats.push(cleanChat);
     const cleanSession = new RunSession(LOCAL_USER, cleanChat, MODEL, specs, { requestText: "Update Mercury memo" });
@@ -963,15 +963,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
       const secretCall = cleanSession.callTool("merc-clean-sec", BATCH_TOOL, {
         tools: [{ tool_slug: "MERCURY_MCP_UPDATE_MEMO", account: "mercury_mcp_acct1", arguments: { memo: "sk-proj-1234567890abcdefghijklmnop" } }],
       });
-      const secretCard = await waitForCard(cleanSession);
-      assertCardInvariants(secretCard, undefined, {
-        canAlways: true,
-        rememberKind: "disclosure-trust",
-        label: "clean-chat Mercury secret -> disclosure-trust",
-      });
-      assert.equal(secretCard.chatGrantTarget, undefined, "secret payload must never grant chat access");
-      assert.deepEqual(secretCard.disclosureTrustTarget, { kind: "other-app", id: "mercury_mcp", label: "Mercury MCP" });
-      assert.equal(cleanSession.decide({ partId: secretCard.id, decision: "deny", via: "click" }), true);
+      assert.ok(!cleanSession.current.parts?.some(p => p.type === "approval" && p.status === "pending"));
       assert.equal((await secretCall).isError, true);
     } finally {
       cleanSession.stop();

@@ -2,6 +2,7 @@
 // Dispatches turns uniformly to whichever ModelProviderAdapter owns the selected model,
 // manages steering, retries, stop signals, and background memory review.
 
+import { withChatDispatch } from "../broker/client.ts";
 import { randomBytes } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
@@ -531,7 +532,11 @@ export function retry(userId: string, chatId: string): StartResult {
   return { ok: true };
 }
 
-async function execute(
+function execute(...args: Parameters<typeof executeTurn>) {
+  return withChatDispatch(args[1].id, () => executeTurn(...args));
+}
+
+async function executeTurn(
   userId: string,
   chat: Chat,
   mode: TurnRequest,

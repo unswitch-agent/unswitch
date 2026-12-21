@@ -1,5 +1,6 @@
 // Health, session cookie exchange, bootstrap payload, and SSE event stream routes.
 
+import type { DispatchPermission, DispatchPermissions, ReadReceipt } from "../../shared/dispatch-permissions.ts";
 import { PI_AI_VERSION } from "@earendil-works/pi-ai";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -7,6 +8,10 @@ import { brandCopy, envName } from "../../shared/brand.ts";
 import type { Bootstrap, RuntimeStatus, ServerEvent } from "../../shared/types.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import type { TailscalePrepareResult, TailscaleStatusSummary } from "../broker/tailscale.ts";
+import { applyReadReceipt } from "../connectors/read-policy.ts";
+import { setHealthReadPolicies } from "../connectors/health-consent.ts";
+import { setPluginReadPolicy } from "../connectors/plugin-consent.ts";
+import { isRecord } from "../../shared/record.ts";
 import { connectSignedIn } from "../connectors/composio/oauth.ts";
 import { getObservedOtherAppStatuses } from "../connectors/composio/status.ts";
 import { listExtensions } from "../core/plugins.ts";
@@ -43,12 +48,20 @@ import {
 } from "../security/gate.ts";
 import { processIsolation } from "../security/isolation.ts";
 import { credentials, keyringStatus } from "../store/credentials.ts";
-import { DATA_DIR, LOCAL_USER, subscribe, user } from "../store/db.ts";
+import { DATA_DIR, emit, LOCAL_USER, subscribe, user } from "../store/db.ts";
 import { todaySummary } from "../today/store.ts";
 import { APP_VERSION } from "../version.ts";
 import { optionalJsonObject, parseJsonObject } from "./validation.ts";
 
 const uid = LOCAL_USER;
+
+// Mirror only the current card for a newly paired or reconnecting tab. Decisions always
+// go back to the broker. The runtime cannot restore an old card or read a saved grant token.
+let pendingPermission: DispatchPermission | null = null;
+export function announcePermission(permission: DispatchPermission | null) {
+  pendingPermission = permission;
+  emit(uid, { type: "permissions.changed", pendingPermission });
+}
 
 /** `vaultLocked`: the encrypted vault could not be opened, so nothing can be saved to it until a restart unlocks it. */
 export function runtimeStatus(): RuntimeStatus {
@@ -105,7 +118,31 @@ export async function bootstrap(): Promise<Bootstrap> {
   };
 }
 
-export const sessionRoutes = new Hono<{ Variables: { pairingInvitation?: string; pairingOrigin?: string } }>();
+export const sessionRoutes = new Hono<{ Variables: { permissionUpdated?: boolean; readReceipt?: ReadReceipt; pairingInvitation?: string; pairingOrigin?: string } }>();
+
+sessionRoutes.get("/permissions/dispatch", async c => c.json(await getBrokerClient().call<DispatchPermissions>("permissions.list", {})));
+sessionRoutes.post("/permissions/dispatch", async c => {
+  await commitSignedBrokerAction(c, true);
+  if (!c.get("permissionUpdated")) return c.json({ error: "The permission changed. Check the current request." }, 409);
+  const body = await parseJsonObject(c);
+  const scope = body?.permission;
+  const receipt = c.get("readReceipt");
+  if (receipt && (body?.action === "always" || body?.action === "revoke")) {
+    const allow = body.action === "always";
+    if ("fingerprint" in receipt) {
+      const state = user(uid);
+      const conn = state.connections.find(c => c.app === receipt.app);
+      if (conn && applyReadReceipt(conn, receipt, allow)) emit(uid, { type: "connections", connections: state.connections });
+    } else if (user(uid).pluginSettings[receipt.app]) {
+      setHealthReadPolicies(uid, receipt.app, { readPolicy: allow ? "allow" : "chat" });
+    }
+  }
+  if (body?.action === "revoke" && isRecord(scope) && scope.provider === "OpenBudget" && !scope.task &&
+      user(uid).pluginSettings.openbudget && (scope.category === "Investment records" || scope.category === "Bank records")) {
+    setPluginReadPolicy(uid, "openbudget", "each", scope.category === "Investment records" ? "investmentReadPolicy" : "readPolicy");
+  }
+  return c.json({ ok: true });
+});
 
 sessionRoutes.post("/session/prove", proveSession);
 sessionRoutes.post("/session", (c) => openSession(c));
@@ -251,7 +288,7 @@ sessionRoutes.get("/events", (c) => {
     const owner = browserId && !resolveRequestOrigin(c).isHttps
       ? attachLiveOwner(browserId, event => enqueue({ type: "live.desktop", event }))
       : undefined;
-    queue.push({ type: "hello", liveOwner: owner?.token });
+    queue.push({ type: "hello", liveOwner: owner?.token, pendingPermission });
     const unsubscribe = subscribe(uid, (event) => {
       if (event.type !== "live.desktop" && event.type !== "hello") enqueue(event);
     });

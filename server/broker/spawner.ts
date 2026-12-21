@@ -1,5 +1,6 @@
 // Sibling OS-sandboxed process spawner, lifecycle cleanup, and Hardware Escape monitor for BrokerServer.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -101,6 +102,7 @@ export interface BrokerSpawnerDeps {
   vault: EncryptedVaultStore;
   spawnPolicy: Partial<SpawnPolicyContext>;
   getHostPermissions: () => HostPermissions;
+  getTransactions: () => import("./transaction.ts").TransactionReview;
   getDesktopAuthority: () => DesktopAuthority;
   winHostBridge?: WinHostBridge;
   linuxWindowOpacity?: LinuxWindowOpacityController;
@@ -123,6 +125,7 @@ export class BrokerSpawner {
   private readonly guests = new Map<string, Promise<void>>();
   private readonly children = new Map<string, ChildProcess>();
   private readonly desktopChildren = new Map<ChildProcess, string>();
+  private readonly reviewingInput = new AsyncLocalStorage<RemoteDesktopChild>();
   private readonly remoteDesktopChildren = new Map<string, RemoteDesktopChild>();
   private readonly claudeChildren = new Map<ChildProcess, string | undefined>();
   private readonly spawnSlots = new Map<ReturnType<typeof sanitizeSpawnProfile>["kind"], number>();
@@ -204,7 +207,12 @@ export class BrokerSpawner {
   }
 
   stopDesktop(): Promise<void> {
+    // A native confirmation can be opened while checking buffered input. Only
+    // the requesting, still-unlaunched operation can resume after that dialog.
+    // Escape, revocation and disconnect still cancel every pending operation.
+    const waiting = this.reviewingInput.getStore();
     for (const remote of this.remoteDesktopChildren.values()) {
+      if (remote === waiting) continue;
       remote.killed = true;
       remote.abort.abort();
     }
@@ -615,9 +623,13 @@ export class BrokerSpawner {
         cwd = brokerDirectory(profile.workDir);
         if (profile.env.CLAUDE_CONFIG_DIR) brokerDirectory(profile.env.CLAUDE_CONFIG_DIR);
         const call = profile.invocation;
+        const transactions = this.deps.getTransactions();
+        if (call.action === "turn" || call.action === "complete") {
+          await transactions.model("claude-code", call.model, { system: call.system, tools: "tools" in call ? call.tools : undefined }, signal, call.action === "turn" ? "chat" : "completion");
+        } else if (call.action === "login" || call.action === "logout") transactions.grants.revoke("claude-code");
         turnSnapshot = fs.mkdtempSync(path.join(path.dirname(cwd), "turn-"));
         try {
-          egress = await openClaudeEgress(this.deps.dataDir, turnSnapshot, call, profile.port);
+          egress = await openClaudeEgress(this.deps.dataDir, turnSnapshot, call, profile.port, undefined, data => transactions.inspect(data));
           const { args: cliArgs, mcp } = claudeCommand(call, turnSnapshot, egress.port);
           if (turnSnapshot && mcp && "system" in call) {
             fs.writeFileSync(path.join(turnSnapshot, "system.txt"), call.system, { mode: 0o600, flag: "wx" });
@@ -780,7 +792,7 @@ export class BrokerSpawner {
                   }
                   const combinedSignal = AbortSignal.any([signal, abort.signal]);
                   if (checkStdin) {
-                    const gate = await checkStdin(stdinBuf, combinedSignal);
+                    const gate = await this.reviewingInput.run(entry, checkStdin, stdinBuf, combinedSignal);
                     if (!gate.ok) {
                       const out = Buffer.from(gate.immediateResult, "utf8");
                       for (let i = 0; i < out.length; i += 64 * 1024) {

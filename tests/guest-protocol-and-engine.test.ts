@@ -17,6 +17,8 @@ import { onRunCompleted } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { addVerifiedFolder } from "../server/files/grants.ts";
 import { RunMount } from "../server/files/run-mount.ts";
+import { _setSandboxStatusForTest } from "../server/files/sandbox/index.ts";
+import { FILE_TOOLS } from "../server/files/tools.ts";
 import { reviewExchange } from "../server/memory/notetaker.ts";
 import { addMemory, alwaysNotes, relevantMemories } from "../server/memory/store.ts";
 import { chatRoutes } from "../server/routes/chats.ts";
@@ -737,5 +739,337 @@ describe("Harness 3: VM-free guest protocol, scheduled guest eligibility, card c
     assert.doesNotMatch(replies[1]?.content[0]?.text ?? "", /Repeated error/i);
     assert.match(replies[2]?.content[0]?.text ?? "", /Repeated error: demo_fail_tool failed with the same error 3 times/i);
     assert.match(replies[3]?.content[0]?.text ?? "", /Repeated error: demo_fail_tool failed with the same error 4 times/i);
+  });
+
+  it("run_code active timeout does not pause during non-interactive /shared file effects", { timeout: 10_000 }, async (t) => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "test";
+    _setSandboxStatusForTest({ level: "os", engine: "macos-seatbelt", detail: "Test stub" });
+    t.after(() => {
+      _setSandboxStatusForTest({ level: "blocked", engine: "none", detail: "Not probed" });
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    });
+
+    const chat = makeChat("chat_code_timeout_io");
+    const session = new RunSession(LOCAL_USER, chat, TEST_MODEL_INFO, []);
+    const fake = new FakeGuestChild();
+    const origCall = broker.client.call.bind(broker.client);
+    const callSpy = t.mock.method(BrokerClient.prototype, "call", async function (this: BrokerClient, method: string, params?: Record<string, unknown>, opts?: never) {
+      if (method === "sandbox.codeStatus") return true;
+      return origCall(method, params, opts);
+    });
+    const spawnSpy = t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => fake as never);
+    t.after(() => {
+      spawnSpy.mock.restore();
+      callSpy.mock.restore();
+    });
+
+    const cs = await codeSession(session, { runTimeoutMs: 120, maxWallMs: 5_000 });
+    assert.ok(cs);
+    t.after(() => cs.close());
+
+    let effectId = 0;
+    let emitter: ReturnType<typeof setInterval> | undefined;
+    t.after(() => {
+      if (emitter) clearInterval(emitter);
+    });
+    fake.on("hostLine", (line: string) => {
+      if (line === "C+") {
+        fake.sendFrame("C", { op: "ready" });
+      } else if (line.includes('"exec"')) {
+        fake.sendFrame("C", { op: "effect", id: ++effectId, effect: "file", payload: { method: "stat", name: "/" } });
+        emitter = setInterval(() => {
+          if (fake.killed) {
+            if (emitter) clearInterval(emitter);
+            return;
+          }
+          fake.sendFrame("C", { op: "effect", id: ++effectId, effect: "file", payload: { method: "stat", name: "/" } });
+        }, 20);
+      }
+    });
+    setImmediate().then(() => fake.sendRaw("UNSWITCH-GUEST/1"));
+
+    const startedAt = Date.now();
+    await assert.rejects(
+      async () => { await cs.tool.run({ script: "python3 -c 'import os; list(os.walk(\"/shared\"))'" }, session.ctx); },
+      /timed out after 5 minutes/i,
+    );
+    const elapsedMs = Date.now() - startedAt;
+    assert.ok(elapsedMs < 1_000, `expected prompt timeout, took ${elapsedMs}ms`);
+    assert.equal(fake.killed, true);
+  });
+
+  it("run_code active timeout pauses during interactive user approval waits and resumes after approval", { timeout: 10_000 }, async (t) => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+
+    const webRequestStub: ToolSpec = {
+      name: "web_request",
+      app: "web",
+      label: "Web request",
+      live: true,
+      description: "HTTP",
+      parameters: { type: "object", properties: { url: { type: "string" } } },
+      running: () => "Fetching",
+      review: () => ({
+        outcome: "ask",
+        request: {
+          kind: "send",
+          noAlways: true,
+          oneTimeReason: "custom-http-request",
+          app: "web",
+          title: "Allow HTTP request?",
+          fields: [{ label: "URL", value: "https://example.test/data" }],
+        },
+      }),
+      run: async () => ({
+        summary: "ok",
+        text: "ok",
+        httpResponse: { status: 200, contentType: "text/plain", body: "approved-body" },
+      }),
+    };
+
+    const chat = makeChat("chat_code_timeout_pause");
+    const session = new RunSession(LOCAL_USER, chat, TEST_MODEL_INFO, [webRequestStub]);
+    const fake = new FakeGuestChild();
+    const origCall = broker.client.call.bind(broker.client);
+    const callSpy = t.mock.method(BrokerClient.prototype, "call", async function (this: BrokerClient, method: string, params?: Record<string, unknown>, opts?: never) {
+      if (method === "sandbox.codeStatus") return true;
+      return origCall(method, params, opts);
+    });
+    const spawnSpy = t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => fake as never);
+    t.after(() => {
+      spawnSpy.mock.restore();
+      callSpy.mock.restore();
+    });
+
+    const cs = await codeSession(session, { runTimeoutMs: 120, maxWallMs: 5_000 });
+    assert.ok(cs);
+    t.after(() => cs.close());
+
+    fake.on("hostLine", (line: string) => {
+      if (line === "C+") {
+        fake.sendFrame("C", { op: "ready" });
+      } else if (line.includes('"exec"')) {
+        fake.sendFrame("C", { op: "effect", id: 1, effect: "http", payload: { method: "GET", url: "https://example.test/data" } });
+      } else if (line.startsWith("C{") && line.includes('"reply"')) {
+        fake.sendFrame("C", { op: "exit", stdout: "approved-body", stderr: "", code: 0, signal: null });
+      }
+    });
+    setImmediate().then(() => fake.sendRaw("UNSWITCH-GUEST/1"));
+
+    let settled = false;
+    const runPromise = Promise.resolve(cs.tool.run({ script: "curl https://example.test/data" }, session.ctx)).finally(() => {
+      settled = true;
+    });
+
+    const deadline = Date.now() + 2_000;
+    let card: ApprovalPart | undefined;
+    while (!card && Date.now() < deadline) {
+      const found = session.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
+      if (found) card = found;
+      else await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(card, "expected approval card to appear");
+
+    // Wait longer than runTimeoutMs while waiting on the user approval.
+    await new Promise((r) => setTimeout(r, 220));
+    assert.equal(settled, false, "run_code must stay paused while awaiting user approval");
+
+    assert.ok(session.decide({ partId: card.id, decision: "approve" }));
+    const outcome = await runPromise;
+    assert.notEqual(outcome.isError, true);
+    assert.match(outcome.text, /approved-body/);
+  });
+
+  it("run_code hard wall-clock cap fires even while waiting on a user approval card", { timeout: 10_000 }, async (t) => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+
+    const webRequestStub: ToolSpec = {
+      name: "web_request",
+      app: "web",
+      label: "Web request",
+      live: true,
+      description: "HTTP",
+      parameters: { type: "object", properties: { url: { type: "string" } } },
+      running: () => "Fetching",
+      review: () => ({
+        outcome: "ask",
+        request: {
+          kind: "send",
+          noAlways: true,
+          oneTimeReason: "custom-http-request",
+          app: "web",
+          title: "Allow HTTP request?",
+          fields: [{ label: "URL", value: "https://example.test/stall" }],
+        },
+      }),
+      run: async () => assert.fail("unanswered approval must never run"),
+    };
+
+    const chat = makeChat("chat_code_wall_cap");
+    const session = new RunSession(LOCAL_USER, chat, TEST_MODEL_INFO, [webRequestStub]);
+    const fake = new FakeGuestChild();
+    const origCall = broker.client.call.bind(broker.client);
+    const callSpy = t.mock.method(BrokerClient.prototype, "call", async function (this: BrokerClient, method: string, params?: Record<string, unknown>, opts?: never) {
+      if (method === "sandbox.codeStatus") return true;
+      return origCall(method, params, opts);
+    });
+    const spawnSpy = t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => fake as never);
+    t.after(() => {
+      spawnSpy.mock.restore();
+      callSpy.mock.restore();
+    });
+
+    const cs = await codeSession(session, { runTimeoutMs: 5_000, maxWallMs: 120 });
+    assert.ok(cs);
+    t.after(() => cs.close());
+
+    fake.on("hostLine", (line: string) => {
+      if (line === "C+") {
+        fake.sendFrame("C", { op: "ready" });
+      } else if (line.includes('"exec"')) {
+        fake.sendFrame("C", { op: "effect", id: 1, effect: "http", payload: { method: "GET", url: "https://example.test/stall" } });
+      }
+    });
+    setImmediate().then(() => fake.sendRaw("UNSWITCH-GUEST/1"));
+
+    const runPromise = Promise.resolve(cs.tool.run({ script: "curl https://example.test/stall" }, session.ctx));
+    const deadline = Date.now() + 2_000;
+    let card: ApprovalPart | undefined;
+    while (!card && Date.now() < deadline) {
+      const found = session.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
+      if (found) card = found;
+      else await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(card, "expected approval card to appear before wall-clock cap");
+
+    await assert.rejects(() => runPromise, /15-minute wall-clock limit/i);
+    assert.equal(fake.killed, true);
+  });
+
+  it("RunMount and codeSession enforce per-invocation and per-turn /shared VFS budgets and recycle cleanly", { timeout: 10_000 }, async (t) => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "test";
+    _setSandboxStatusForTest({ level: "os", engine: "macos-seatbelt", detail: "Test stub" });
+    t.after(() => {
+      _setSandboxStatusForTest({ level: "blocked", engine: "none", detail: "Not probed" });
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    });
+
+    // 1. Direct RunMount per-invocation and per-turn budget checks.
+    const directChat = makeChat("chat_mount_budget");
+    const directSession = new RunSession(LOCAL_USER, directChat, TEST_MODEL_INFO, []);
+    const mount = new RunMount(directSession, { maxReadDirsPerInvocation: 2, maxReadDirsPerTurn: 3 });
+    const ac = new AbortController();
+
+    const r1 = await mount.reply({ method: "readDir", name: "/" }, ac.signal);
+    const r2 = await mount.reply({ method: "readDir", name: "/" }, ac.signal);
+    assert.ok("value" in r1 && "value" in r2);
+    const r3 = await mount.reply({ method: "readDir", name: "/" }, ac.signal);
+    assert.ok("errno" in r3 && r3.errno === 13);
+    assert.match(r3.budgetExceeded ?? "", /per-run \/shared operation limit/i);
+    assert.match(r3.budgetExceeded ?? "", /files_list|files_search/i);
+
+    mount.beginInvocation();
+    const r4 = await mount.reply({ method: "readDir", name: "/" }, ac.signal);
+    assert.ok("value" in r4);
+    const r5 = await mount.reply({ method: "readDir", name: "/" }, ac.signal);
+    assert.ok("errno" in r5 && r5.errno === 13);
+    assert.match(r5.budgetExceeded ?? "", /this turn exceeded the \/shared operation limit/i);
+
+    // 2. codeSession recycles the guest VM on budget exceed so follow-up targeted scripts still succeed.
+    const csChat = makeChat("chat_code_vfs_recycle");
+    const csSession = new RunSession(LOCAL_USER, csChat, TEST_MODEL_INFO, []);
+    const children: FakeGuestChild[] = [];
+    const origCall = broker.client.call.bind(broker.client);
+    const callSpy = t.mock.method(BrokerClient.prototype, "call", async function (this: BrokerClient, method: string, params?: Record<string, unknown>, opts?: never) {
+      if (method === "sandbox.codeStatus") return true;
+      return origCall(method, params, opts);
+    });
+    const spawnSpy = t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => {
+      const next = new FakeGuestChild();
+      const idx = children.length;
+      children.push(next);
+      let nextEffectId = 0;
+      next.on("hostLine", (line: string) => {
+        if (line === "C+") {
+          next.sendFrame("C", { op: "ready" });
+        } else if (line.includes('"exec"')) {
+          next.sendFrame("C", { op: "effect", id: ++nextEffectId, effect: "file", payload: { method: "readDir", name: "/" } });
+        } else if (line.startsWith("C{") && line.includes('"reply"')) {
+          if (idx === 0 && nextEffectId < 3) {
+            next.sendFrame("C", { op: "effect", id: ++nextEffectId, effect: "file", payload: { method: "readDir", name: "/" } });
+          } else if (idx === 1) {
+            next.sendFrame("C", { op: "exit", stdout: "targeted-ok", stderr: "", code: 0, signal: null });
+          }
+        }
+      });
+      setImmediate().then(() => next.sendRaw("UNSWITCH-GUEST/1"));
+      return next as never;
+    });
+    t.after(() => {
+      spawnSpy.mock.restore();
+      callSpy.mock.restore();
+    });
+
+    const cs = await codeSession(csSession, { vfsBudget: { maxReadDirsPerInvocation: 2, maxReadDirsPerTurn: 5 } });
+    assert.ok(cs);
+    t.after(() => cs.close());
+
+    const first = await cs.tool.run({ script: "python3 -c 'import os; list(os.walk(\"/shared\"))'" }, csSession.ctx);
+    assert.equal(first.isError, true);
+    assert.equal(first.summary, "Shared folder scan limit reached");
+    assert.match(first.text, /files_list|files_search/i);
+    assert.equal(children[0]?.killed, true);
+
+    const second = await cs.tool.run({ script: "ls /shared" }, csSession.ctx);
+    assert.notEqual(second.isError, true);
+    assert.match(second.text, /targeted-ok/);
+    assert.equal(children.length, 2);
+  });
+
+  it("files_list root includes /shared/<grant-id> and run_code description steers away from walking /shared", async (t) => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+
+    const shared = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-list-grant-")));
+    t.after(() => rmSync(shared, { recursive: true, force: true }));
+    const [grant] = addVerifiedFolder(LOCAL_USER, shared, "read", "ask");
+
+    const filesList = FILE_TOOLS.find((tool) => tool.name === "files_list");
+    assert.ok(filesList);
+    const chat = makeChat("chat_files_list_grant");
+    const session = new RunSession(LOCAL_USER, chat, TEST_MODEL_INFO, []);
+    const listed = await filesList.run({}, session.ctx, new AbortController().signal);
+    assert.ok(listed.text.includes(grant.path));
+    assert.ok(listed.text.includes(`sandbox: /shared/${grant.id}`));
+
+    const origCall = broker.client.call.bind(broker.client);
+    const callSpy = t.mock.method(BrokerClient.prototype, "call", async function (this: BrokerClient, method: string, params?: Record<string, unknown>, opts?: never) {
+      if (method === "sandbox.codeStatus") return true;
+      return origCall(method, params, opts);
+    });
+    t.after(() => callSpy.mock.restore());
+    const cs = await codeSession(session);
+    assert.ok(cs);
+    t.after(() => cs.close());
+    assert.match(cs.tool.description, /files_list/);
+    assert.match(cs.tool.description, /files_search/);
+    assert.match(cs.tool.description, /never recursively walk/i);
   });
 });

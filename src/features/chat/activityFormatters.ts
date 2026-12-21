@@ -222,6 +222,99 @@ function findDominantArray(obj: Record<string, unknown>): { key: string; items: 
   return null;
 }
 
+function formatShopPrice(price: unknown, locale: string): string | undefined {
+  if (!isRecord(price)) return undefined;
+  const amount = price.amount;
+  const currency = typeof price.currency === "string" && /^[A-Z]{3}$/.test(price.currency) ? price.currency : "USD";
+  if (typeof amount !== "number" || !Number.isFinite(amount)) return undefined;
+  try {
+    const digits = new Intl.NumberFormat(locale, { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
+    return new Intl.NumberFormat(locale, { style: "currency", currency }).format(amount / 10 ** digits);
+  } catch {
+    return `${(amount / 100).toFixed(2)} ${currency}`;
+  }
+}
+
+function formatShop(
+  tool: string,
+  args: Record<string, unknown>,
+  parsed: unknown,
+  labels: FormatterLabels,
+): FormattedToolPayload | null {
+  if (!isRecord(parsed)) return null;
+  if (tool === "shop_search_catalog" || tool === "shop_lookup_catalog") {
+    const catalogArgs = isRecord(args.catalog) ? args.catalog : {};
+    const inputSummary = typeof catalogArgs.query === "string" ? `"${truncateText(catalogArgs.query, 48)}"` : undefined;
+    const products = Array.isArray(parsed.products) ? parsed.products : Array.isArray(parsed.offers) ? parsed.offers : null;
+    if (!products) return null;
+    const items: FormattedDataRow[] = [];
+    for (const raw of products.slice(0, 8)) {
+      if (!isRecord(raw)) continue;
+      const variants = Array.isArray(raw.variants) ? raw.variants : [];
+      const firstVariant = isRecord(variants[0]) ? variants[0] : undefined;
+      const seller = isRecord(firstVariant?.seller) ? firstVariant.seller : isRecord(raw.seller) ? raw.seller : undefined;
+      const priceRange = isRecord(raw.price_range) ? raw.price_range : undefined;
+      const price = formatShopPrice(firstVariant?.price ?? priceRange?.min ?? raw.price, labels.locale);
+      const href = safeExternalUrl(pickString(firstVariant ?? raw, ["url"])) ?? undefined;
+      items.push({
+        title: truncateText(pickString(raw, ["title", "name"]) ?? "Product", 72),
+        subtitle: pickString(seller ?? {}, ["name", "domain"]),
+        value: price,
+        href,
+      });
+    }
+    const omitted = Math.max(0, products.length - 8);
+    if (items.length === 0) {
+      return { inputSummary, blocks: [{ type: "empty", title: labels.noMatches }], badge: { label: "0", tone: "neutral" } };
+    }
+    return {
+      inputSummary,
+      blocks: [{ type: "rows", items, omitted }],
+      badge: { label: String(products.length), tone: "ok" },
+    };
+  }
+  if (tool === "shop_ask_business") {
+    const answer = isRecord(parsed.answer) ? pickString(parsed.answer, ["plain", "text"]) : pickString(parsed, ["answer"]);
+    if (!answer) return null;
+    const shop = typeof args.shop === "string" ? args.shop : undefined;
+    return { inputSummary: shop, blocks: [{ type: "markdown", text: truncateText(answer, 1200) }] };
+  }
+  if (tool === "shop_search_locations" || tool === "shop_lookup_locations") {
+    const locations = Array.isArray(parsed.locations) ? parsed.locations : null;
+    if (!locations) return null;
+    const shop = typeof args.shop === "string" ? args.shop : undefined;
+    if (locations.length === 0) {
+      return { inputSummary: shop, blocks: [{ type: "empty", title: labels.noMatches }], badge: { label: "0", tone: "neutral" } };
+    }
+    const items: FormattedDataRow[] = locations.slice(0, 8).flatMap((raw) => {
+      if (!isRecord(raw)) return [];
+      const addr = isRecord(raw.address) ? [raw.address.address_locality, raw.address.address_region].filter(Boolean).join(", ") : undefined;
+      return [{ title: truncateText(pickString(raw, ["name", "title"]) ?? "Store", 64), subtitle: addr }];
+    });
+    return { inputSummary: shop, blocks: [{ type: "rows", items, omitted: Math.max(0, locations.length - 8) }], badge: { label: String(locations.length), tone: "ok" } };
+  }
+  if (tool === "shop_get_cart" || tool === "shop_create_cart" || tool === "shop_update_cart" ||
+      tool === "shop_get_checkout" || tool === "shop_create_checkout" || tool === "shop_update_checkout") {
+    const kv: FormattedKvItem[] = [];
+    if (typeof args.shop === "string") kv.push({ label: "Store", value: args.shop });
+    const status = pickString(parsed, ["status"]);
+    if (status) kv.push({ label: "Status", value: status });
+    const lineItems = Array.isArray(parsed.line_items) ? parsed.line_items : [];
+    if (lineItems.length > 0) kv.push({ label: "Items", value: String(lineItems.length) });
+    const totals = Array.isArray(parsed.totals) ? parsed.totals : [];
+    const grandTotal = totals.find((t) => isRecord(t) && t.type === "total");
+    if (isRecord(grandTotal)) {
+      const formatted = formatShopPrice({ amount: grandTotal.amount, currency: parsed.currency }, labels.locale);
+      if (formatted) kv.push({ label: "Total", value: formatted });
+    }
+    const continueUrl = safeExternalUrl(pickString(parsed, ["continue_url"]));
+    if (continueUrl) kv.push({ label: "Checkout link", value: continueUrl });
+    if (kv.length === 0) return null;
+    return { inputSummary: typeof args.shop === "string" ? args.shop : undefined, blocks: [{ type: "kv", items: kv }] };
+  }
+  return null;
+}
+
 function formatOpenBudget(
   tool: string,
   args: Record<string, unknown>,
@@ -505,6 +598,11 @@ export function formatToolActivity(part: ActivityPart, labels: FormatterLabels):
   if (part.tool.startsWith("openbudget_")) {
     const ob = formatOpenBudget(part.tool, args, parsed, labels);
     if (ob) return { ...baseRaw, ...ob };
+  }
+
+  if (part.tool.startsWith("shop_")) {
+    const shop = formatShop(part.tool, args, parsed, labels);
+    if (shop) return { ...baseRaw, ...shop };
   }
 
   const goalOrSched = formatGoalOrSchedule(part, args, parsed, unwrapped, labels);

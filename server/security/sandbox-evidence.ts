@@ -4,8 +4,8 @@ import type { SandboxEngine } from "../../shared/types.ts";
 
 type Driver = Exclude<SandboxEngine, "none">;
 export type ProbeVerdict = "allowed" | "denied" | "inconclusive";
-type LinuxEffect = "hidden" | "read-only" | "sentinel";
-const linuxErrors = { hidden: "ENOENT", "read-only": "EROFS", sentinel: "EACCES" };
+type LinuxEffect = "hidden" | "read-only" | "sentinel" | "seccomp";
+const linuxErrors = { hidden: "ENOENT", "read-only": "EROFS", sentinel: "EACCES", seccomp: "EPERM" };
 
 export function accessVerdict(engine: Driver, allowed: unknown, code: unknown, linux?: LinuxEffect): ProbeVerdict {
   if (allowed === true && code === undefined) return "allowed";

@@ -187,7 +187,7 @@ export function ApprovalCardBody({
 
       {part.app === "model-provider" && !onlineOcr && !isBrowserModelSwitch(part) && (
         <div className={padX}>
-          <ModelPermissionShortcut />
+          <ModelPermissionShortcut provider={part.modelDisclosureProvider} />
         </div>
       )}
 

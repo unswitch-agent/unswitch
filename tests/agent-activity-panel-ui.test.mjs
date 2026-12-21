@@ -626,3 +626,76 @@ test("splitThoughtTitleAndBody strips matching bold headings even when explicitT
     { title: "Explicit title", body: "**Other heading**\n\nBody text" },
   );
 });
+
+test("the full chat shell renders a broker request in the active reply only and examples just edit the draft", async t => {
+  const { window, cleanup } = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { MemoryRouter, Route, Routes } = await import("react-router");
+  const { Tooltip } = await import("radix-ui");
+  const { ChatPage } = await import("../src/features/chat/ChatPage.tsx");
+  const { Shell } = await import("../src/app/Shell.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const original = useApp.getState();
+  const chat = sampleChat({ running: true, projectId: null });
+  const messages = [
+    { id: "msg-user", chatId: chat.id, role: "user", text: "Review my sample data", status: "done", createdAt: 1 },
+    sampleAssistantMessage({ parts: [], status: "streaming" }),
+  ];
+  const permission = { id: "approval-one", chatId: chat.id, provider: "OpenBudget", purpose: "Read", category: "Investment records" };
+  const decisions = [];
+  t.mock.method(api, "getChat", async () => ({ chat, messages }));
+  t.mock.method(api, "decideDispatch", async (p, action) => {
+    decisions.push([p, action]);
+    useApp.setState({ pendingPermission: null });
+    return { ok: true };
+  });
+  const send = t.mock.fn(async () => null);
+  useApp.setState({ ...original, navCollapsed: true, voiceFor: null, chats: [chat], connections: [], activityPanelOpen: false,
+    loaded: { [chat.id]: true }, messages: { [chat.id]: messages }, pendingPermission: null,
+    settings: { ...original.settings, locale: "en" }, drafts: { new: "Keep this text" }, send });
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.setState(original, true);
+    cleanup();
+  });
+  const render = async path => {
+    await act(async () => root.render(el(MemoryRouter, { key: path, initialEntries: [path] },
+      el(Tooltip.Provider, {}, el(Routes, {}, el(Route, { element: el(Shell) },
+        el(Route, { path: "/chat/:chatId", element: el(ChatPage) }), el(Route, { path: "/", element: el(ChatPage) })))))));
+    await flushUi();
+  };
+  const setPending = async pendingPermission => act(async () => useApp.setState({ pendingPermission }));
+  const card = () => document.querySelector('main [role="region"][aria-label="Allow this request?"]');
+  await render("/chat/" + chat.id);
+  for (const width of [1280, 360]) {
+    window.innerWidth = width;
+    window.innerHeight = width === 360 ? 320 : 800;
+    await setPending({ ...permission, chatId: "other-chat" });
+    assert.equal(card(), null);
+    await setPending(permission);
+    const reply = document.querySelectorAll("main article")[1];
+    assert.ok(reply.contains(card()));
+    assert.ok(card().closest(".overflow-y-auto")?.contains(document.querySelector("main article")));
+    assert.ok(card().textContent.includes("Investment holdings, activity and categories"));
+    assert.ok(document.querySelector("main header").textContent.includes("Waiting for you"));
+    assert.ok(!reply.textContent.includes("Working"));
+    assert.equal(document.querySelectorAll('main [aria-label="Allow this request?"]').length, 1);
+    await act(async () => card().querySelector('input[type="checkbox"]').click());
+    await act(async () => card().querySelector("button").click());
+    assert.deepEqual(decisions.at(-1), [permission, "always"]);
+    assert.equal(card(), null);
+  }
+  await render("/");
+  const examples = document.querySelector("main details");
+  assert.equal(examples.open, false);
+  assert.equal(examples.querySelector("summary").textContent, "Try an example");
+  await act(async () => examples.querySelector("summary").click());
+  assert.equal(examples.querySelectorAll("li button").length, 5);
+  await act(async () => examples.querySelectorAll("li button")[2].click());
+  assert.equal(examples.open, false);
+  assert.equal(useApp.getState().drafts.new, "Keep this text\nUpdate my to do items from my unread emails");
+  assert.equal(document.activeElement, document.getElementById("composer-input"));
+  assert.equal(send.mock.callCount(), 0);
+});

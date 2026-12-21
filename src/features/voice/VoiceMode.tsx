@@ -1,3 +1,4 @@
+import { PendingPermission } from "@/features/chat/DispatchPermissions";
 import { SPEECH_LANGUAGES } from "@shared/voice";
 import { ArtifactPanel } from "@/features/chat/ArtifactPanel";
 import { AssistantMessage } from "@/features/chat/MessageView";
@@ -137,7 +138,9 @@ function VoiceSession({
   const micProblem = !live.active && s.mic !== "on" && s.mic !== "starting" ? MIC_HELP_KEYS[s.mic] : null;
 
   // Pending approvals, connect prompts, and sign-in links always take priority over visuals and artifact overlays.
-  const hasPriorityCard = Boolean(s.approval || s.connect || s.link);
+  const dispatch = useApp(state => state.pendingPermission && (!state.pendingPermission.chatId || state.pendingPermission.chatId === s.chatId)
+    ? state.pendingPermission : null);
+  const hasPriorityCard = Boolean(dispatch || s.approval || s.connect || s.link);
   const showComposerActions = !live.active && s.ready && !hasPriorityCard;
   const fallbackReason = live.active ? null : s.localFallbackReason ?? s.engine?.fallbackReason ?? null;
   const showFullReply = Boolean(s.lastAssistant && !hasPriorityCard && (live.active || s.ready) && replyDetails.show);
@@ -310,7 +313,11 @@ function VoiceSession({
         </p>
       )}
 
-      {s.approval && s.prompt ? (
+      {dispatch ? (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+          <div className="mx-auto max-w-[46rem]"><PendingPermission chatId={dispatch.chatId} /></div>
+        </div>
+      ) : s.approval && s.prompt ? (
         <VoiceApprovalCard
           key={s.approval.id}
           approval={s.approval}

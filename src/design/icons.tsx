@@ -1,6 +1,6 @@
 import { BRAND, brandCopy, type Locale } from "@shared/brand";
 import type { ArtifactKind, SourceId } from "@shared/types";
-import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Plug, Presentation, Send, Server, Shield, Sun, Table, UsersRound, Video } from "lucide-react";
+import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Plug, Presentation, Send, Server, Shield, ShoppingBag, Sun, Table, UsersRound, Video } from "lucide-react";
 import type { CSSProperties } from "react";
 import { type MessageKey, t, useLocale } from "@/lib/i18n";
 import { cn } from "./ui";
@@ -25,6 +25,7 @@ const APP: Record<SourceId, { icon: typeof Mail; hue: string }> = {
   zoom: { icon: Video, hue: "#2868ec" },
   telegram: { icon: Send, hue: "#168cc9" },
   "slack-channel": { icon: Hash, hue: "#4a154b" },
+  shop: { icon: ShoppingBag, hue: "#5a31f4" },
   slack: { icon: Hash, hue: "#7b3f86" },
   notion: { icon: NotebookText, hue: "#5d574e" },
   outlook: { icon: Inbox, hue: "#1c7396" },

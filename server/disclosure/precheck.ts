@@ -308,6 +308,21 @@ export function matchingPrivateTokens(value: unknown, candidates: readonly strin
   return candidates.filter(privateTokenMatcher(normalizeForScan(decoded.replace(/\+/g, " ")), normalizeForScan(decoded), normalizeForScan(raw)));
 }
 
+/** Structural checks also apply to trusted destinations. No model or source metadata required. */
+export function credentialFinding(outgoing: unknown, inspect?: (expanded: string) => void): "credential" | "uninspected" | undefined {
+  let raw: string;
+  try { raw = typeof outgoing === "string" ? outgoing : JSON.stringify(outgoing) ?? ""; }
+  catch { return "uninspected"; }
+  if (raw.length > MAX_MANDATORY_SCAN_CHARS) return "uninspected";
+  const decoded = extractDecodedBase64Bodies(outgoing);
+  if (decoded === undefined) return "uninspected";
+  const text = decoded ? raw + "\n" + decoded : raw;
+  const expanded = decodePercentTwice(text);
+  inspect?.(expanded === text ? text : text + "\n" + expanded);
+  if (matchesSecretPattern(normalizeForScan(text)) || matchesSecretPattern(normalizeForScan(expanded)) ||
+      matchesSecretPattern(normalizeForScan(expanded.replace(/\+/g, " ")))) return "credential";
+}
+
 /**
  * Deterministic risk floor evaluated before the local LLM runs.
  * Returns `null` when no deterministic trigger fires (deferring to the local LLM).
@@ -395,8 +410,11 @@ export function deterministicDisclosureCheck(
 export function disclosureBeforeClassifier(input: DisclosureInput, jsonBytes: number, options: {
   opaque?: boolean; trusted?: boolean; skipClassifier?: boolean; extraPrivateTokens?: readonly string[]; trustIntent?: boolean; includeInjectionFloor?: boolean;
 }): Exposure | undefined {
-  if (options.trusted) return "low";
   if (jsonBytes > MAX_ASSESS_JSON_BYTES) return "high";
+  if (options.trusted) {
+    if (credentialFinding(input.outgoing)) return "high";
+    return options.opaque ? "uncertain" : "low";
+  }
   const floor = deterministicDisclosureCheck(input, options.extraPrivateTokens, {
     trustIntent: options.trustIntent,
     includeInjectionFloor: options.includeInjectionFloor,

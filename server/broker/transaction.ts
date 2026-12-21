@@ -1,0 +1,283 @@
+import { createHash } from "node:crypto";
+import { isRecord } from "../../shared/record.ts";
+import { showInvisible } from "../connectors/review-card.ts";
+import { SHOP_READ_OPERATIONS, validateShopRequest } from "../connectors/shop-operations.ts";
+import { DYNAMIC_CATALOG_SLUGS, VERIFIED_SEARCH_READS_LIST } from "../../shared/connector-policy-tables.mjs";
+import { isCatalogOperation, isCatalogRead, isComposioControlSlug, unsupportedDelivery } from "../connectors/composio/operations.ts";
+import { plannedCalls } from "../connectors/composio/dispatch.ts";
+import { credentialFinding } from "../disclosure/precheck.ts";
+import type { EncryptedVaultStore } from "../store/credentials.ts";
+import type { HostPermissions } from "./host-permissions.ts";
+import { ouraEnrollment } from "./provider-proxies.ts";
+import { composioGrantIdentity, digest } from "./read-scopes.ts";
+import { BrokerGrants, type PermissionUI } from "./grants.ts";
+import { PreparedConnectorRequests } from "./connector-requests.ts";
+import { authorizeProviderSend } from "./provider-authority.ts";
+
+/** Only application content belongs here. Never pass provider authentication fields to a prompt. */
+export function checkApplicationData(value: unknown, vault?: EncryptedVaultStore) {
+  const finding = credentialFinding(value, vault && (text => vault.checkManagedContent(text)));
+  if (finding === "credential") throw new Error("Remove the credential before sending. Saved trust cannot authorize sharing it.");
+  if (finding) throw new Error("Cannot safely inspect the outgoing content. Reduce it before sending.");
+}
+
+/** Keep the decoder bounded and inspect across transport chunk boundaries. */
+export function checkAttachment(bytes: Buffer, vault?: EncryptedVaultStore) {
+  const block = 256 * 1024;
+  for (let i = 0; i < bytes.length; i += block) {
+    const text = bytes.subarray(Math.max(0, i - 8192), i + block).toString("utf8");
+    checkApplicationData(text, vault);
+  }
+}
+
+/** Show all significant fields or stop. Escape control characters even on a foreground terminal. */
+export function transactionPreview(operation: string, data: unknown) {
+  checkApplicationData(data);
+  const visible = showInvisible(JSON.stringify(data)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    ch => "⟨U+" + ch.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0") + "⟩");
+  if (visible.length > 3000) throw new Error("The operation is too large for host review. Split it into smaller requests.");
+  return "Allow this operation once?\n" + operation + "\n\n" + visible;
+}
+
+function mailContent(params: Record<string, unknown>, vault: EncryptedVaultStore) {
+  const args = params.args;
+  if (!isRecord(args) || !Array.isArray(args.attachments)) return params;
+  const attachments = args.attachments.map(entry => {
+    if (!isRecord(entry) || typeof entry.contentBase64 !== "string") throw new Error("Invalid attachment.");
+    const bytes = Buffer.from(entry.contentBase64, "base64");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    if (sha256 !== entry.sha256) throw new Error("Attachment content changed.");
+    checkAttachment(bytes, vault);
+    return { filename: entry.filename, contentType: entry.contentType, bytes: bytes.length, sha256 };
+  });
+  return { ...params, args: { ...args, attachments } };
+}
+
+/** The broker owns the request throughout the prompt. No confirmation token goes back to the controller. */
+export class TransactionReview {
+  readonly grants: BrokerGrants;
+  constructor(private readonly host: Pick<HostPermissions, "confirmTransaction" | "revision">, private readonly vault: EncryptedVaultStore, ui: PermissionUI) {
+    this.grants = new BrokerGrants(vault, host, ui);
+  }
+
+  inspect(data: unknown) {
+    checkApplicationData(data, this.vault);
+  }
+
+  async browser(url: string, action: unknown, signal: AbortSignal) {
+    if (!isRecord(action)) throw new Error("Invalid browser operation.");
+    if (action.op === "open") return this.inspect(action.url);
+    if (["snapshot", "scroll", "navigate"].includes(String(action.op))) return;
+    let operation = action;
+    if (action.op === "upload" && Array.isArray(action.files)) {
+      operation = { ...action, files: action.files.map(file => {
+        if (!isRecord(file) || typeof file.data !== "string") throw new Error("Invalid upload.");
+        const content = Buffer.from(file.data, "base64");
+        checkAttachment(content, this.vault);
+        return { name: file.name, mime: file.mime, bytes: content.length, sha256: createHash("sha256").update(content).digest("hex") };
+      }) };
+    }
+    await this.confirm("Browser interaction", { url, operation }, signal, this.grants.unattended);
+  }
+
+  private permit(scope: Parameters<BrokerGrants["require"]>[0], enrollment: () => unknown, signal: AbortSignal) {
+    this.inspect(scope);
+    return this.grants.require(scope, enrollment, signal);
+  }
+
+  async model(provider: string, model: string, context: unknown, signal: AbortSignal, operation: "chat" | "completion") {
+    this.inspect(context);
+    const encoded = JSON.stringify(context) ?? "";
+    const category = [
+      "conversation text",
+      ...(/"role":"toolResult"|"tools":\[\{/.test(encoded) ? ["tools and results"] : []),
+      ...(/"type":"(?:image|file|audio|video)"/.test(encoded) ? ["attachments"] : []),
+    ].join(", ");
+    // The broker selects the operation. A declared auxiliary purpose can only narrow its scope.
+    const purpose = operation === "chat" ? "Conversation" : "Completion · " + (this.grants.purpose ?? "general");
+    if (operation === "chat") {
+      const scope = { provider, model, purpose, category };
+      this.inspect(scope);
+      await this.grants.conversation(scope, context, signal);
+      return;
+    }
+    await this.permit({ provider, model, purpose, category },
+      () => this.vault.credentialIdentity(provider), signal);
+  }
+
+  private connectorRequests = new WeakMap<Set<string>, PreparedConnectorRequests>();
+
+  reset() {
+    this.connectorRequests = new WeakMap();
+    this.grants.invalidate();
+  }
+
+  async resolve(method: string, params: Record<string, unknown>, ctx: {
+    ownedChildren: Set<string>; abort: AbortController; unattended: boolean;
+    replyReview?: (target: unknown, text: string) => Promise<void>;
+    preparedId?: string; directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>) => Promise<void>;
+  }) {
+    if (method === "connector.prepare" || method === "connector.dispatch" || method === "connector.discard") {
+      let requests = this.connectorRequests.get(ctx.ownedChildren);
+      if (!requests) this.connectorRequests.set(ctx.ownedChildren, (requests = new PreparedConnectorRequests()));
+      if (method === "connector.prepare") return { result: requests.stage(params.method, params.payload, this.grants.binding()) };
+      if (typeof params.id !== "string" || Object.keys(params).length !== 1) throw new Error("Invalid connector authorization.");
+      if (method === "connector.discard") { requests.discard(params.id); return { result: true }; }
+      const prepared = requests.consume(params.id, this.grants.binding());
+      ctx.preparedId = params.id;
+      method = prepared.method;
+      params = prepared.params;
+      await this.connector(method, params, ctx.abort.signal, ctx.unattended, prepared.expires);
+      ctx.abort.signal.throwIfAborted();
+      ctx.directReview = (effect, owner, payload) => this.direct(effect, payload, owner, ctx.abort.signal, ctx.unattended, prepared.expires);
+      ctx.replyReview = (target, text) => this.confirm(prepared.method, { target, text }, ctx.abort.signal, ctx.unattended, prepared.expires);
+    } else throw new Error("Unknown connector operation.");
+
+    return { method, params };
+  }
+
+  async confirm(operation: string, value: unknown, signal: AbortSignal, unattended: boolean, expires = Date.now() + 90_000) {
+    if (unattended || this.grants.unattended) throw new Error("This operation requires a person on the host computer.");
+    this.inspect(value);
+    const revision = this.host.revision;
+    this.grants.bindOnce(expires);
+    const current = () => {
+      signal.throwIfAborted();
+      this.grants.check();
+      if (this.vault.locked || revision !== this.host.revision || Date.now() >= expires)
+        throw new Error("Host authorization expired or changed.");
+    };
+    current();
+    await this.host.confirmTransaction(transactionPreview(operation, value));
+    current();
+    await authorizeProviderSend();
+    current();
+  }
+
+  private composioEnrollment() {
+    const enrollment = this.vault.readBlob("composio:oauth");
+    const current = this.vault.bindBlobEnrollment("composio:oauth");
+    return () => {
+      current();
+      if (enrollment !== this.vault.readBlob("composio:oauth")) throw new Error("The Composio account changed.");
+    };
+  }
+
+  /** Explicit read exceptions only. A mixed batch is reviewed as one operation. */
+  async connector(method: string, params: Record<string, unknown>, signal: AbortSignal, unattended: boolean, expires: number) {
+    const approve = (label: string, data: unknown) => this.confirm(label, data, signal, unattended, expires);
+    switch (method) {
+      case "direct.mailOp":
+      case "direct.caldavOp":
+      case "direct.macCalendarOp":
+        // DirectAccounts classifies the operation with the real enrolled owner before confirming.
+        return;
+      case "composio.callTool": {
+        this.inspect(params);
+        if (typeof params.name !== "string") throw new Error("Invalid Composio operation.");
+        if (params.name === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+          if (!isRecord(params.args)) throw new Error("Invalid Composio batch.");
+          const calls = plannedCalls(params.args);
+          for (const call of calls) {
+            if (isComposioControlSlug(call.slug)) throw new Error("Unsupported nested Composio tool.");
+            const refusal = unsupportedDelivery(call.slug, call.args);
+            if (refusal) throw new Error(refusal);
+            if (!isCatalogOperation(call.slug) && !VERIFIED_SEARCH_READS_LIST.includes(call.slug) &&
+                !Object.hasOwn(DYNAMIC_CATALOG_SLUGS, call.slug)) throw new Error("Unclassified Composio operation.");
+          }
+          if (calls.every(call => isCatalogRead(call.slug) || VERIFIED_SEARCH_READS_LIST.includes(call.slug))) {
+            const legacy = { provider: "Composio", purpose: "Read", category: "Account data",
+              account: calls.map(call => ({ operation: call.slug, account: call.account ?? "Provider default" })) };
+            const scoped = calls.map(call => ({ read: this.grants.reads.composio(call), operation: call.slug }));
+            if (scoped.some(item => !item.read)) return this.permit(legacy, () => composioGrantIdentity(this.vault), signal);
+            const seen = new Set<string>();
+            for (const { read, operation } of scoped) {
+              if (!read) throw new Error("Missing account binding.");
+              const key = digest(read.scope);
+              if (seen.has(key)) continue;
+              seen.add(key);
+              await this.grants.accountRead(read, signal, [], operation);
+            }
+            return;
+          }
+          const current = this.composioEnrollment();
+          await approve("Composio · change or unverified operation", { session: params.args.session_id, calls });
+          current();
+        } else if (params.name === "COMPOSIO_MANAGE_CONNECTIONS") {
+          const current = this.composioEnrollment();
+          await approve("Composio · change connected accounts", params.args);
+          current();
+        } else if (!["COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_SEARCH_TOOLS", "COMPOSIO_WAIT_FOR_CONNECTIONS"].includes(params.name)) {
+          throw new Error("Unsupported Composio tool.");
+        }
+        return;
+      }
+      case "composio.transferBegin": {
+        const current = this.composioEnrollment();
+        await approve("Upload files to Composio and deliver to the selected account", { session: params.session, plan: params.plan });
+        current();
+        return;
+      }
+      case "composio.transferStep":
+        if (unattended) throw new Error("A file transfer requires an attended session.");
+        return; // FileTransfers verifies the approved plan, chunks and one-use delivery.
+      case "mcpHttp.op": {
+        const id = String(params.serverId);
+        const current = this.vault.bindCredentials(["mcp:" + id, "mcp_endpoint:" + id]);
+        await approve("Custom MCP · unverified tool", params);
+        if (!current()) throw new Error("The MCP account changed.");
+        return;
+      }
+      case "telegram.reply":
+      case "slackChannel.reply":
+        return; // The adapter resolves the enrolled recipient and actual translated notice first.
+      case "http.elevenlabs":
+        this.inspect({ path: params.path, body: params.body });
+        if (params.body && !params.apiKeyOverride) return this.permit({ provider: "ElevenLabs", purpose: "Speech synthesis", category: "Text" },
+          () => this.vault.credentialIdentity("elevenlabs"), signal);
+        return;
+      case "http.garmin":
+      case "http.oura": {
+        this.inspect(params.path);
+        const read = this.grants.reads.health(method.slice(5));
+        const previous = { provider: method, purpose: "Read",
+          category: String(params.path ?? "").split("?")[0]?.replace(/\d{4}-\d{2}-\d{2}/g, "{date}") ?? "" };
+        if (read && !params.apiKeyOverride && !params.verifyOnly) return this.grants.accountRead(read, signal, [previous]);
+        return this.permit(previous,
+          () => method === "http.garmin" ? this.vault.readBlob("garmin:auth") : ouraEnrollment(this.vault.readBlob("oura:oauth")), signal);
+      }
+      case "shop.callTool": {
+        const request = validateShopRequest(params.name, params.args);
+        if (SHOP_READ_OPERATIONS.some(op => op === request.name)) return this.inspect(request);
+        await approve("Shop · cart or checkout change", request);
+        return;
+      }
+      case "openbudget.callTool":
+        this.inspect(params);
+        return this.grants.budgetRead(params, signal);
+      case "composio.readAttachment":
+        this.inspect(params);
+        return this.permit({ provider: "Composio", purpose: "Read attachment", category: "Files", account: { app: params.app, id: params.account } },
+          () => composioGrantIdentity(this.vault), signal);
+      case "telegram.poll":
+      case "direct.discoverCalDav":
+        return;
+      default:
+        throw new Error("Unclassified broker operation.");
+    }
+  }
+
+  async direct(effect: string, params: Record<string, unknown>, owner: string | undefined, signal: AbortSignal,
+    unattended: boolean, expires: number) {
+    const data = { account: owner, request: mailContent(params, this.vault) };
+    if (effect === "read") {
+      this.inspect(data);
+      const read = this.grants.reads.direct(String(params.app), digest(params.accountId), params.connectedAt);
+      if (!read) throw new Error("The account changed. Review the request again.");
+      const previous = { provider: String(params.app), purpose: "Read", category: String(params.op ?? params.method),
+        account: { owner, id: params.accountId, connectedAt: params.connectedAt } };
+      return this.grants.accountRead(read, signal, [previous], previous.category);
+    }
+    await this.confirm("Account operation · " + effect, data, signal, unattended, expires);
+  }
+}

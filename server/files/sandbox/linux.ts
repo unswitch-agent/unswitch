@@ -78,7 +78,7 @@ export function buildBwrapArgs(grants: GrantSpec[], workerPath: string, configJs
 
   // Worker script and its companion plain-JS modules (read-only).
   args.push("--ro-bind", workerReal, workerReal);
-  for (const companion of workerCompanionFiles(workerReal)) {
+  for (const companion of [...workerCompanionFiles(workerReal), path.join(path.dirname(workerReal), "build/file-filter.node")]) {
     if (exists(companion)) args.push("--ro-bind", companion, companion);
   }
 

@@ -16,6 +16,7 @@
 - **[`plugins/garmin/`](garmin/README.md)** — Optional read-only Garmin Connect health metrics via your Personal API Key with per-chat consent (off by default).
 - **[`plugins/openbudget/`](openbudget/README.md)** — Read balances and bank transactions. With Investor, review positions, trades and dividends. Choose permissions separately for account and investment reads.
 - **[`plugins/oura/`](oura/README.md)** — Optional read-only Oura Ring Cloud API v2 health metrics via OAuth 2.0 (PKCE) with per-chat consent (off by default).
+- **[`plugins/shop/`](shop/README.md)** — Anonymous product search, store lookup, cart management, and checkout-link handoff via Shopify's public Shop MCP (`https://mcp.shop.com/`), with Ask-first writes and no payment execution (off by default).
 - **[Telegram](telegram/)** pairs a dedicated bot to one private chat and optionally collects new messages. Unswitch asks before each read by default. You can also choose per-chat or automatic access.
 
 See [Messaging on this computer](../docs/connecting-apps.md#messaging-on-this-computer) for setup and limits.
