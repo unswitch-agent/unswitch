@@ -136,7 +136,7 @@ test("every automatic chat run is started under a task the user can approve", ()
     for (const { index } of source.matchAll(/\bsendMessage\(/g)) {
       const call = source.slice(index, source.indexOf(";", index));
       if (!/\bunattended\b/.test(call) || source.slice(0, index).endsWith("export function ")) continue;
-      starters.push(file);
+      starters.push(file.replaceAll("\\", "/"));
       assert.match(source.slice(Math.max(0, index - 200), index), /withScheduledDispatch\([^;]*$/, file);
     }
   }
