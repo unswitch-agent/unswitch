@@ -107,7 +107,7 @@ export class BrokerGrants {
       return { permissionUpdated: true, readReceipt: entry.permission.task ? undefined : entry.target };
     }
     const active = this.review;
-    if (!active || !isDeepStrictEqual(active.permission, permission) ||
+    if (!active || !isDeepStrictEqual(active.permission, permission) || (active.permission.onceOnly && action === "always") ||
         (action !== "once" && action !== "always" && action !== "deny")) return { permissionUpdated: false };
     active.finish(action);
     if (action !== "deny") await active.done;
@@ -130,6 +130,30 @@ export class BrokerGrants {
       deadline.addEventListener("abort", cancel, { once: true });
       this.ui.changed(permission);
     });
+  }
+
+  // Exact actions share the signed inline queue, but can never grant repeat access.
+  async reviewOnce(message: string, signal: AbortSignal) {
+    const request = this.requests.getStore();
+    if (!request || request.unattended || this.vault.locked) throw new Error("This operation requires a person.");
+    const card: DispatchPermission = {
+      id: randomUUID(), onceOnly: true, provider: "Unswitch", purpose: "Review", category: message,
+      ...(request.chatId ? { chatId: request.chatId } : {}),
+      ...(request.task ? { task: request.task.split(".")[0] } : {}),
+    };
+    if (Buffer.byteLength(JSON.stringify(card)) > 15000) throw new Error("The request is too large for review.");
+    const operation: Promise<void> = this.pending.then(async () => {
+      signal.throwIfAborted();
+      this.check(request);
+      if (this.vault.locked || await this.ask(card, signal, operation, card.id) !== "once") {
+        throw new Error("Permission declined or expired.");
+      }
+      signal.throwIfAborted();
+      this.check(request);
+      if (this.vault.locked) throw new Error("Permission expired.");
+    });
+    this.pending = operation.catch(() => undefined);
+    return operation;
   }
 
   private remove(entries: Entry[]) {

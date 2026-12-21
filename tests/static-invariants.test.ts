@@ -306,6 +306,35 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.ok(!messages.includes("through readDecision"));
   });
 
+  it("rejects second reviews after a signed decision and popup paths across connectors, plugins and clients", t => {
+    const forbidden = {
+      "server/broker/rpc/signed-actions.ts": [
+        'await this.deps.transactions.confirm("Save a standing web permission", scope);',
+        'await confirmIncrease("trust", scope);',
+        'const { confirm: askAgain } = transactions;',
+        'this.deps.transactions.grants["reviewOnce"](request);',
+        'grants.require(scope);',
+      ],
+      "server/broker/web-policy-owner.ts": ['transactions["confirm"](request);', 'newReview.prompt();'],
+      "server/broker/host-permissions.ts": [
+        'class Host { confirmTransaction(msg) { this.requestConfirmation(msg); } }',
+        'async function again(msg) { await confirmOnHostPrompt(msg); }',
+        'const show = hostConfirmBridge;',
+      ],
+      "server/connectors/fixture.ts": ['import { confirmOnHostPrompt as show } from "../broker/host-permissions.ts";', 'host.confirmDesktop(msg);'],
+      "plugins/fixture/server.ts": ['spawn("/usr/bin/zenity", args);', 'const ask = host.confirmTransaction;'],
+      "plugins/fixture/client.tsx": ['window.confirm("allow?");', 'globalThis["prompt"]("allow?");', 'const { alert: show } = window;'],
+      "src/features/chat/Parts.tsx": ['<Modal><ApprovalCardBody part={card} /></Modal>;', 'confirm("allow?");', 'const again = window.confirm;', 'dialog.showModal();'],
+    };
+    const dir = setupFixtureRepo(Object.fromEntries(Object.entries(forbidden).map(([file, lines]) => [file, lines.join("\n")])));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations.filter(v => v.rule === "no-permission-popup");
+    for (const [file, lines] of Object.entries(forbidden)) {
+      const blocked = new Set(hits.filter(v => v.file === file).map(v => v.line));
+      lines.forEach((line, i) => assert.ok(blocked.has(i + 1), file + " " + line));
+    }
+  });
+
   it("enforces permission ownership, schema discovery, and raw savePermissions bans", (t) => {
     const dir = setupFixtureRepo({
       "shared/types/settings.ts": "export interface Settings { newSecurityPolicy?: boolean; memoryEnabled: boolean; }\n",

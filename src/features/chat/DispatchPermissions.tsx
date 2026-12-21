@@ -33,6 +33,9 @@ function PermissionScope({ permission }: { permission: DispatchPermission }) {
   const t = useT();
   const { provider, model, purpose, account, category, task } = permission;
   const name = useApp(s => task && s.schedules.find(item => item.id === task)?.name);
+  if (permission.onceOnly) return (
+    <bdi className="block whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{category}</bdi>
+  );
   const operation = purpose === "Conversation" ? t("dispatch.conversation")
     : purpose === "Read" ? t("dispatch.read")
     : purpose === "Read attachment" ? t("dispatch.attachment")
@@ -90,9 +93,9 @@ function PermissionReview({ permission, reload, saved = false }: { permission: D
           {scope}
         </div>
         <div className="flex shrink-0 flex-wrap gap-2 border-t border-line bg-sunken/50 px-4 py-2">
-          <div className="w-full">
+          {!permission.onceOnly && <div className="w-full">
             <RememberPermission label={t(permission.accountReads ? "dispatch.rememberReads" : "dispatch.remember")} checked={always} onChange={setAlways} disabled={busy} />
-          </div>
+          </div>}
           <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" disabled={busy} onClick={() => void decide(always ? "always" : "once")}>
             {t(always ? "disclosure.policy.allow" : "web.permissions.once")}
           </Button>

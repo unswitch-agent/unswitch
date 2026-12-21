@@ -3,7 +3,7 @@
 ## v0.1.16
 
 - **Remembered read permissions.** Choose **Always allow** in Connections or in the conversation. Searches and follow-up reads for the same account can reuse that choice across chats until you revoke it. Writes, scheduled tasks and other accounts keep their own permissions.
-- **Inline approvals.** Permission cards appear in the active conversation. Approving a matching request in Settings clears the open card. An older permission saved only in the chat runtime may need one more confirmation.
+- **Inline approvals.** Permission cards appear in the active conversation. Saving web access or trust from a card or Settings no longer opens a second confirmation. Approving a matching request in Settings clears the open card. An older permission saved only in the chat runtime may need one more confirmation.
 - **Private data and desktop access.** The broker checks approved requests before sending data to a model or connected service. This release also tightens file handling on Linux and desktop controls on macOS and Windows.
 - **Shop plugin.** Enable Shop to search products, compare options and prepare a cart. Cart and checkout changes require your approval. You complete payment in your browser.
 

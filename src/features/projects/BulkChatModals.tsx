@@ -234,7 +234,7 @@ export function DeleteChatsModal({
   const preview = chats.slice(0, MAX_PREVIEW_TITLES);
   const remaining = Math.max(0, chats.length - preview.length);
 
-  const confirm = async () => {
+  const confirmBulk = async () => {
     if (busy || chats.length === 0) return;
     setBusy(true);
     const res = await useApp.getState().deleteChats(chats.map((c) => c.id));
@@ -256,7 +256,7 @@ export function DeleteChatsModal({
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             {t("common.cancel")}
           </Button>
-          <Button variant="danger" loading={busy} onClick={() => void confirm()}>
+          <Button variant="danger" loading={busy} onClick={() => void confirmBulk()}>
             {t("chatMenu.deleteSelectedAction", { count: chats.length })}
           </Button>
         </>

@@ -578,6 +578,13 @@ test("inline permissions reuse the displayed choice, reset between scopes and su
     await click(button("sensitive.revoke"));
     assert.deepEqual(choices.at(-1), ["first", "revoke"]);
     assert.ok(document.body.textContent.includes(translate(locale, "dispatch.empty")));
+    snapshot.pending = { id: "one-use", provider: "Unswitch", purpose: "Review", category: "Update cart · merchant.example", onceOnly: true };
+    await act(async () => updateCard());
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    assert.equal(checkbox(), null);
+    assert.ok(document.body.textContent.includes(snapshot.pending.category));
+    await click(button("web.permissions.once"));
+    assert.deepEqual(choices.at(-1), ["one-use", "once"]);
   }
 });
 

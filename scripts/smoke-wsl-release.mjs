@@ -38,7 +38,7 @@ try {
     cd "$1"
     tar -xzf -
     ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --omit=dev --no-audit --no-fund
-    /usr/bin/node -e 'require("./server/files/build/file-filter.node")'
+    LD_PRELOAD=$PWD/server/files/build/file-filter.node /usr/bin/node -e 'require("./server/files/build/file-filter.node")'
     /usr/bin/node --disable-sigusr1 server/guest/verify-bundle.mjs /opt/unswitch/guest
   `, "_", root, nodeVersion], { stdio: [inputFile, "inherit", "inherit"], timeout: 300_000 });
   const secret = randomBytes(32).toString("hex");

@@ -1,4 +1,4 @@
-// Installed once by the file worker after Node starts, before reading any requests.
+// The worker preloads this module before Node initializes its event loop.
 #define _GNU_SOURCE
 #include <node_api.h>
 #include <errno.h>
@@ -37,6 +37,19 @@
     BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_##n, 0, 5), \
     LOAD(args[flags]), BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, O_CREAT | (O_TMPFILE & ~O_DIRECTORY), 0, 3), \
     LOAD(args[mode]), BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, 07111, 0, 1), DENIED, LOAD(nr)
+
+// libuv can open an epoll control ring before it loads JS. Denying enter
+// on an already active ring aborts the worker. Force the syscall fallback
+// at startup, then install the full thread-synchronized filter before IPC.
+__attribute__((constructor)) static void disable_rings(void) {
+    struct sock_filter filter[] = {
+        LOAD(nr), BLOCK(io_uring_setup),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog program = { .len = sizeof(filter) / sizeof(filter[0]), .filter = filter };
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
+        syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &program) != 0) _exit(126);
+}
 
 NAPI_MODULE_INIT() {
     struct sock_filter filter[] = {

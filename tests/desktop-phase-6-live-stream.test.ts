@@ -353,11 +353,13 @@ describe("Phase 6: Broker-owned GeminiLiveManager end-to-end over BrokerServer",
     const harness = startTestBroker({
       dataDir: tempDir,
       simulateDesktopEscape: true,
-      confirmHostPermission: async (msg) => {
-        if (/observe open non-blocked windows/.test(msg)) {
-          prompts.push(msg);
+      reviewPermissionForTest: async permission => {
+        if (/observe open non-blocked windows/.test(permission.category)) {
+          assert.equal(permission.onceOnly, true);
+          prompts.push(permission.category);
           await new Promise<void>((resolve) => { finishPrompt = resolve; });
         }
+        return "once";
       },
       geminiLiveWsFactory: (url) => {
         const sock = new MockLiveSocket(url);
@@ -512,7 +514,7 @@ describe("Phase 6: Broker-owned GeminiLiveManager end-to-end over BrokerServer",
           socket.serverSend({ goAway: { timeLeft: "5s" } });
           assert.equal((await client.call<{ activeSessionCount: number }>("geminiLive.status")).activeSessionCount, 0);
           assert.equal(sockets.at(-1), socket);
-          // The native bulk-removal prompt ends audio before it displays anything on the host.
+          // Bulk removal ends audio before displaying the inline broker review.
           if (phase === "reset") assert.deepEqual(socket.sent.slice(sent).map(message => JSON.parse(String(message))),
             [{ realtimeInput: { audioStreamEnd: true } }]);
           else assert.equal(socket.sent.length, sent);

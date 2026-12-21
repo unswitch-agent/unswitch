@@ -2333,7 +2333,7 @@ export const ptBR = {
   "mcp.deleteConfirm": "Remover o servidor MCP “{name}”?",
   "mcp.deleteDesc": "O token ou as variáveis de ambiente salvas para ele também serão excluídos deste computador.",
   "mcp.blocked": "Bloquear chamadas",
-  "mcp.disclosureHint": "A confiança pula a análise de conteúdo. Credenciais ainda são verificadas. Confirme cada chamada no computador host.",
+  "mcp.disclosureHint": "A confiança pula a análise de conteúdo. Credenciais ainda são verificadas. Revise cada chamada na conversa.",
   "mcp.inactiveHint": "Chamadas bloqueadas. A confiança salva só se aplica se você reativar as chamadas.",
 
   // Voice mode

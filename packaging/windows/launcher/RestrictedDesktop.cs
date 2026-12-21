@@ -71,8 +71,6 @@ namespace UnswitchLauncher
                 public int Id, ThreadId;
             }
             [DllImport("advapi32.dll", SetLastError = true)]
-            private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
-            [DllImport("advapi32.dll", SetLastError = true)]
             private static extern bool CreateRestrictedToken(IntPtr token, uint flags, uint disableCount, IntPtr disable,
                 uint deleteCount, IntPtr delete, uint restrictCount, IntPtr restrict, out IntPtr result);
             [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

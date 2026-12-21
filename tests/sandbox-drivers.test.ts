@@ -38,6 +38,7 @@ it("the Linux file filter covers asynchronous filesystem threads and executable 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "file-filter-"));
   try {
     // Apply the process-wide filter in a disposable child, independently of Bubblewrap.
+    const filter = path.join(path.dirname(WORKER), "build/file-filter.node");
     const probe = spawnSync(process.execPath, ["-e", `
       const assert = require("node:assert/strict");
       const fs = require("node:fs");
@@ -56,7 +57,7 @@ it("the Linux file filter covers asynchronous filesystem threads and executable 
         assert.deepEqual(await require("node:events").once(thread, "exit"), [0]);
         assert.equal(spawnSync(process.execPath, ["-v"]).error?.code, "EPERM");
       })().catch(error => { console.error(error); process.exitCode = 1; });
-    `, path.join(path.dirname(WORKER), "build/file-filter.node")], { cwd: dir, encoding: "utf8", timeout: 10_000 });
+    `, filter], { cwd: dir, env: { ...process.env, LD_PRELOAD: filter }, encoding: "utf8", timeout: 10_000 });
     assert.equal(probe.status, 0, probe.stderr);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -148,6 +149,10 @@ describe("cross-platform OS sandbox drivers", () => {
     assert.ok(args.includes("--die-with-parent"));
     assert.ok(args.includes("--new-session"));
     assert.ok(args.includes("--clearenv"));
+    const preload = args.indexOf("LD_PRELOAD");
+    assert.deepEqual(args.slice(preload - 4, preload + 2), [
+      "--ro-bind", "/opt/unswitch/server/files/build/file-filter.node", "/file-filter.node", "--setenv", "LD_PRELOAD", "/file-filter.node",
+    ]);
     const tmpfsIdx = args.indexOf("--tmpfs");
     assert.equal(args[tmpfsIdx + 1], "/");
     const commandIdx = args.indexOf("--");

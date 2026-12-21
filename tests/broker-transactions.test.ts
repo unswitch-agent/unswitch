@@ -15,15 +15,17 @@ const payload = (text: string, slug = "GMAIL_SEND_EMAIL") => ({
   args: { tools: [{ tool_slug: slug, arguments: { body: text }, connected_account_id: "ca_fixture" }] },
 });
 
-it("broker owns the host decision, consumes the prepared payload once and never asks for unattended sends", async t => {
+it("broker owns the inline decision, consumes the prepared payload once and never asks for unattended sends", async t => {
   const prompts: string[] = [];
   let approve!: () => void, notify!: () => void;
   const decision = new Promise<void>(resolve => { approve = resolve; });
   const entered = new Promise<void>(resolve => { notify = resolve; });
-  const broker = startTestBroker({ confirmHostPermission: async message => {
-    prompts.push(message);
+  const broker = startTestBroker({ reviewPermissionForTest: async permission => {
+    assert.equal(permission.onceOnly, true);
+    prompts.push(permission.category);
     notify();
     await decision;
+    return "once";
   } });
   t.after(broker.close);
   const sends = t.mock.method(BrokerComposio.prototype, "composioCallTool", async () => ({ text: "Sent", structured: {} }));
@@ -52,8 +54,8 @@ it("broker owns the host decision, consumes the prepared payload once and never 
 it("a catalog read has one scoped inline permission and a mixed batch cannot reuse it", async t => {
   const prompts: string[] = [];
   const broker = startTestBroker({
-    reviewPermissionForTest: async p => { prompts.push(JSON.stringify(p)); return "always"; },
-    confirmHostPermission: async () => { throw new Error("Declined on host"); },
+    reviewPermissionForTest: async p => { prompts.push(JSON.stringify(p)); return p.onceOnly ? "deny" : "always"; },
+    confirmHostPermission: async () => assert.fail("Unexpected native prompt"),
   });
   t.after(broker.close);
   const sends = t.mock.method(BrokerComposio.prototype, "composioCallTool", async () => ({ text: "Read", structured: {} }));
@@ -63,7 +65,7 @@ it("a catalog read has one scoped inline permission and a mixed batch cannot reu
   assert.equal(prompts.length, 1);
   assert.match(prompts[0]!, /GMAIL_FETCH_EMAILS/);
   read.args.tools.push(...payload("Write").args.tools);
-  await assert.rejects(broker.client.call("composio.callTool", read), /Declined on host/);
+  await assert.rejects(broker.client.call("composio.callTool", read), /declined/);
   assert.equal(sends.mock.callCount(), 2);
 });
 
@@ -103,25 +105,82 @@ it("managed credentials without a recognized format and unknown operations never
   await assert.rejects(broker.client.call("composio.callTool", payload("text", "UNKNOWN_FIXTURE")), /Unclassified/);
 });
 
-it("cart changes require host review and cannot execute unattended", async t => {
+it("cart changes require inline review and cannot execute unattended", async t => {
   const prompts: string[] = [];
-  const broker = startTestBroker({ confirmHostPermission: async msg => {
-    prompts.push(msg);
-    throw new Error("Declined on host");
+  const broker = startTestBroker({ reviewPermissionForTest: async p => {
+    assert.equal(p.onceOnly, true);
+    prompts.push(p.category);
+    return "deny";
   } });
   t.after(broker.close);
   const request = { name: "create_cart", args: { shop: "merchant.example",
     cart: { line_items: [{ item: { id: "v1" }, quantity: 1 }] } } };
   const call = () => broker.client.call("shop.callTool", request);
   await assert.rejects(withProviderDispatch(() => {}, undefined, call, undefined, true), /requires a person/);
-  await assert.rejects(call(), /Declined on host/);
+  await assert.rejects(call(), /declined/);
   assert.equal(prompts.length, 1);
   assert.match(prompts[0]!, /merchant.example/);
 });
 
-it("a changed enrollment during the native prompt invalidates the reviewed request", async t => {
-  const broker = startTestBroker({ confirmHostPermission: async () => {
+it("each one-use broker action uses only its signed inline queue and cannot save or outlive a cancelled request", async t => {
+  const { TransactionReview } = await import("../server/broker/transaction.ts");
+  const { ProviderCheckChannel } = await import("../server/broker/provider-authority.ts");
+  const broker = startTestBroker({ confirmHostPermission: async () => assert.fail("Unexpected native popup") });
+  t.after(broker.close);
+  const channel = new ProviderCheckChannel(() => assert.fail("Unexpected network access"));
+  const cards: DispatchPermission[] = [];
+  const review: InstanceType<typeof TransactionReview> = new TransactionReview({
+    revision: 0,
+    confirmTransaction: async (message, signal) => {
+      assert.ok(signal);
+      await review.grants.reviewOnce(message, signal);
+    },
+  }, broker.vault, { changed: p => { if (p) cards.push(p); } });
+  const abort = new AbortController();
+  const { signal } = abort;
+  const perform = (op: () => Promise<void>) => review.grants.run(
+    { type: "req", id: 1, chatId: "review", method: "connector.dispatch" }, channel, signal, op);
+  const connector = (method: string, args: Record<string, unknown>) =>
+    () => review.connector(method, args, signal, false, Date.now() + 60_000);
+  const tasks = [
+    ...["imap-mail", "caldav-calendar", "mac-calendar"].map(app =>
+      () => review.direct("write", { app, args: { text: "fixture" } }, "owner", signal, false, Date.now() + 60_000)),
+    ...["telegram.reply", "slackChannel.reply"].map(label =>
+      () => review.confirm(label, { target: "fixture", text: "message" }, signal, false)),
+    () => review.browser("https://example.org", { op: "type", text: "fixture" }, signal),
+    connector("composio.callTool", payload("fixture")),
+    connector("composio.transferBegin", { session: "fixture", plan: { target: "fixture" } }),
+    connector("mcpHttp.op", { action: "callTool", serverId: "fixture" }),
+    connector("shop.callTool", { name: "create_cart", args: { shop: "merchant.example",
+      cart: { line_items: [{ item: { id: "v1" }, quantity: 1 }] } } }),
+  ];
+  for (const [index, op] of tasks.entries()) {
+    const pending = perform(op);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(cards.length, index + 1);
+    const permission = cards[index]!;
+    assert.equal(permission.chatId, "review");
+    assert.equal(permission.onceOnly, true);
+    const decide = (action: string) => review.grants.decide({ action, permission });
+    assert.equal((await decide("always")).permissionUpdated, false);
+    assert.equal((await decide("once")).permissionUpdated, true);
+    await pending;
+    assert.equal((await decide("once")).permissionUpdated, false);
+    assert.equal(review.grants.snapshot().pending, null);
+  }
+  const cancelled = assert.rejects(perform(tasks[0]!), /declined|abort/i);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cards.length, tasks.length + 1);
+  abort.abort();
+  await cancelled;
+  assert.equal((await review.grants.decide({ action: "once", permission: cards.at(-1) })).permissionUpdated, false);
+  assert.equal(review.grants.snapshot().pending, null);
+});
+
+it("a changed enrollment during the inline review invalidates the reviewed request", async t => {
+  const broker = startTestBroker({ reviewPermissionForTest: async () => {
     broker.vault.writeBlob("composio:oauth", { generation: "replacement" });
+    return "once";
   } });
   t.after(broker.close);
   const sends = t.mock.method(BrokerComposio.prototype, "composioCallTool", async () => assert.fail("Unexpected send"));
@@ -336,6 +395,22 @@ it("paired inline consent binds the visible scope, survives Settings edits and c
   assert.equal((await decide("deny", (await list()).pending!)).status, 200);
   await rejected;
   assert.equal(sends.mock.callCount(), 7);
+
+  const readyWrite = changed();
+  const send = withChatDispatch("first", () => broker.client.call("composio.callTool", payload("Send draft")));
+  await readyWrite;
+  const review = (await list()).pending!;
+  assert.equal(review.onceOnly, true);
+  assert.equal(review.chatId, "first");
+  assert.match(review.category, /Send draft/);
+  assert.equal((await decide("always", review)).status, 409);
+  assert.equal((await decide("once", { ...review, category: "Other draft" })).status, 409);
+  assert.equal(sends.mock.callCount(), 7);
+  assert.equal((await decide("once", review)).status, 200);
+  await send;
+  assert.equal((await decide("once", review)).status, 409);
+  assert.deepEqual(await list(), { pending: null, saved: [] });
+  assert.equal(sends.mock.callCount(), 8);
 });
 
 it("provider-specific settings survive switching, restarting and revoking another provider", async () => {
@@ -484,4 +559,48 @@ it("one interactive Always allow covers concurrent OpenBudget investment reads a
   assert.deepEqual(prompts.map(p => [p.chatId, p.category]), [["one", "Investment records"]]);
   await read("two", "list_accounts");
   assert.equal(prompts[1]?.category, "Bank records");
+});
+
+it("a signed page, domain, query, search or trust choice never asks for a second confirmation", async t => {
+  const { pairedReadFixture } = await import("./helpers/paired-read.ts");
+  const { broker, sign, prompts, list } = await pairedReadFixture(t);
+  const initial = await list();
+  assert.equal(initial.pending, null);
+  const state = () => broker.client.call<{ webPermissions: { kind: string; value?: string }[] }>("web.initialize", { apps: [] });
+  await state();
+  for (const kind of ["domain", "page", "searches", "query"]) {
+    const page = kind === "page" || kind === "domain";
+    const operation = page ? "web_fetch" : "web_search";
+    const route = "connections/built-in/" + operation + "/permissions";
+    const url = "https://docs.example.org/guide";
+    const stage = (chat: string, other = false) => broker.client.call<{ id: string; details: string; automatic: boolean }>("web.stage", {
+      operation, chat, request: page ? { url: other ? url + "/next" : url } : { query: other ? "oranges" : "orchards" },
+    });
+    const first = await stage("first");
+    assert.equal(first.automatic, false);
+    const click = { partId: first.id, decision: "approve", via: "click", always: true,
+      webPermissionKind: kind, displayedHash: createHash("sha256").update(first.details).digest("hex") };
+    for (const invalid of [{ ...click, via: "voice" }, { ...click, displayedHash: "0".repeat(64) },
+      { ...click, webPermissionKind: page ? "searches" : "domain" }]) {
+      await sign("chats/first/decisions", invalid);
+      assert.deepEqual((await state()).webPermissions, []);
+    }
+    await sign("chats/first/decisions", click);
+    const grants = (await state()).webPermissions;
+    assert.deepEqual(grants.map(entry => entry.kind), [kind]);
+    if (kind === "domain") assert.equal(grants[0]?.value, new URL(url).origin);
+    await sign(route, { disclosurePolicy: "trust" }, "PATCH");
+    assert.equal((await stage("next")).automatic, true, kind);
+    assert.equal((await stage("next", true)).automatic, kind === "domain" || kind === "searches", kind);
+    await sign(route, { kind, allow: false, value: grants[0]?.value }, "PATCH");
+    await sign("chats/first/decisions", click);
+    assert.deepEqual((await state()).webPermissions, [], "stale click must not restore revoked access");
+    assert.equal((await stage("next")).automatic, false);
+    await sign(route, { kind, allow: true, value: page ? kind === "domain" ? new URL(url).origin : url : "orchards" }, "PATCH");
+    assert.equal((await stage("next")).automatic, true);
+    await sign(route, { kind, allow: false, value: grants[0]?.value }, "PATCH");
+    await sign(route, { disclosurePolicy: "ask" }, "PATCH");
+  }
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(await list(), initial);
 });

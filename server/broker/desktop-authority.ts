@@ -529,7 +529,7 @@ export class DesktopAuthority {
       const prompt = observation
         ? `Allow ${brandCopy().name} to observe open non-blocked windows in memory until you stop Fast-Forward?\n\nYou will review all captured text before anything is sent.`
         : `Allow ${brandCopy().name} to list app and window names for this desktop session?\n\nConversation: ` + chatId;
-      await this.host.confirmDesktop(prompt, observation);
+      await this.host.confirmDesktop(prompt, observation, signal);
     }
     signal.throwIfAborted();
     if (!(observation ? this.host.observerPolicy.prompt : this.host.desktopEnabled) || revision !== this.host.revision) return refuse();
@@ -1404,7 +1404,7 @@ export class DesktopAuthority {
           if (target.windowTitle !== undefined) lines.push(`Window title: ${clipDialogField(target.windowTitle, 120)}`);
           const label = lines.join("\n");
           const minutes = Math.round(cls.ttl / 60_000);
-          await this.host.confirmDesktop(`Allow this ${brandCopy().name} conversation to ${cls.actionText} the following target for up to ${minutes} minutes?\n\n` + label, scope.observation);
+          await this.host.confirmDesktop(`Allow this ${brandCopy().name} conversation to ${cls.actionText} the following target for up to ${minutes} minutes?\n\n` + label, scope.observation, signal);
           valid();
           const recheck = await resolve(true);
           if (key({ ...recheck, bounds: undefined }) !== key({ ...target, bounds: undefined })) refuse();
@@ -1707,7 +1707,7 @@ export class DesktopAuthority {
               await this.host.confirmDesktop(transactionPreview("Desktop · " + decision.actionKind, {
                 app: liveTarget.app, window: liveTarget.windowTitle, control: decision.targetLabel,
                 reason: decision.reasonCode, action: cmd.verb, text: stdinText, args,
-              }));
+              }), false, gateSignal);
               valid();
               gateSignal.throwIfAborted();
               const refreshed = await resolve(true);
@@ -2685,7 +2685,7 @@ export class DesktopAuthority {
           const minutes = Math.round(cls.ttl / 60_000);
           await this.host.confirmDesktop(
             `Allow this ${brandCopy().name} conversation to ${cls.actionText} the following target for up to ${minutes} minutes?\n\n` + lines.join("\n"),
-            false,
+            false, signal,
           );
           validateScope();
           scope.grants.set(permission, Date.now() + cls.ttl);

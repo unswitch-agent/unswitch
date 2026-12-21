@@ -194,12 +194,13 @@ export class BrokerSignedActionGate {
       if (!session || !hasVerifiedBody || params.deferCommit !== true) return;
       try { return JSON.parse(String(params.signedBody)); } catch { return undefined; }
     };
-    const confirmIncrease = async (operation: string, details: unknown) => {
-      const revision = this.deps.webPolicy.currentRevision();
-      await this.deps.transactions.confirm(operation, details, AbortSignal.timeout(90_000), false);
-      if (channel.destroyed || generationAtVerification !== this.signedCommitResetGen ||
-          !verified.sessionId || !this.deps.sessions.hasLiveSession(verified.sessionId) ||
-          revision !== this.deps.webPolicy.currentRevision()) throw new Error("Permission review expired.");
+    // A signed Settings edit or exact card selection is the decision. Recheck
+    // the session and policy at commit without starting a second approval.
+    const webRevision = this.deps.webPolicy.currentRevision();
+    const checkWebDecision = () => {
+      if (!liveSession() || this.deps.vault.locked || webRevision !== this.deps.webPolicy.currentRevision()) {
+        throw new Error("Permission review expired.");
+      }
     };
     let deferredAction: (() => DeferredActionResult | Promise<DeferredActionResult>) | undefined;
 
@@ -245,14 +246,8 @@ export class BrokerSignedActionGate {
       }
       const methodStr = String(params.method);
       const rawBody = hasVerifiedBody ? String(params.signedBody) : "";
-      deferredAction = async () => {
-        if (methodStr === "PATCH") {
-          let body;
-          try { body = JSON.parse(rawBody); } catch { return { webError: "Invalid signed policy update." }; }
-          const increases = body?.allow === true || body?.disclosurePolicy === "trust" ||
-            (body?.remove === true ? Boolean(body.app) || body.decision === "deny" : body?.decision === "allow");
-          if (increases) await confirmIncrease("Save a standing web permission", { pathname, change: body });
-        }
+      deferredAction = () => {
+        checkWebDecision();
         return this.deps.webPolicy.editWebPolicy(methodStr, pathname, rawBody) ?? {};
       };
     } else if (params.method === "PATCH" && (connection || health)) {
@@ -283,17 +278,11 @@ export class BrokerSignedActionGate {
         const browserId = verified.sessionId;
         if (!browserId || params.transport !== "http" || params.deferCommit !== true) return verifiedPublic;
         const raw = params.signedBody as string;
-        const generation = this.signedCommitResetGen;
-        deferredAction = async () => {
+        deferredAction = () => {
+          if (!liveSession() || this.deps.vault.locked) throw new Error("Live session expired.");
           if (live[2] === "start") {
             const body = JSON.parse(raw);
             if (body?.allowCommits === true || body?.consentConfirmed !== true) throw new Error("Live submissions require manual action.");
-            await this.deps.transactions.confirm("Start Gemini Live · share microphone, screen and app text with Google and allow desktop input", {
-              apps: body.selectedApps, windows: body.windowIds ?? "All windows in selected apps",
-              delegate: body.allowDelegation === true, shareAnswers: body.shareResults === true,
-            }, AbortSignal.timeout(90_000), false);
-            if (channel.destroyed || generation !== this.signedCommitResetGen || !this.deps.sessions.hasLiveSession(browserId))
-              throw new Error("Live session expired.");
           }
           return { liveSessionId: this.liveOwners.commit(browserId, channel, live[1]!, live[2]!, raw) };
         };
@@ -374,17 +363,10 @@ export class BrokerSignedActionGate {
         const decision = signedJson();
         const chat = pathname.split("/")[3]!;
         const read = grants.budgetDecision(decision, chat, liveSession) ?? grants.readDecision(decision, chat, liveSession);
-        deferredAction = async () => {
+        deferredAction = () => {
           if (read) { read(); return { permissionUpdated: true }; }
-          const observe = () => this.deps.webPolicy.webApprovals.observeDecisionOutcome(pathname, digestStr, rawBody);
-          let observed = observe();
-          if (observed?.scope || observed?.trustDisclosure) {
-            await confirmIncrease("Save a standing web permission", {
-              scope: observed.scope, destination: observed.display?.text, trust: observed.trustDisclosure,
-            });
-            observed = observe();
-            if (!observed) throw new Error("This web permission has expired.");
-          }
+          const observed = this.deps.webPolicy.webApprovals.observeDecisionOutcome(pathname, digestStr, rawBody);
+          if (observed?.scope || observed?.trustDisclosure) checkWebDecision();
           if (!observed) return {};
           if (observed.scope) {
             if (!this.deps.webPolicy.saveScope(observed.scope, true)) {

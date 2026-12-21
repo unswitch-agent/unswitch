@@ -37,6 +37,9 @@ const { DATA_DIR, defaultDataDir, user } = await import("../server/store/db.ts")
 
 const WORKER = fileURLToPath(new URL("../server/files/worker.mjs", import.meta.url));
 
+const workerEnv = process.platform === "linux"
+  ? { ...process.env, LD_PRELOAD: path.join(path.dirname(WORKER), "build/file-filter.node") } : process.env;
+
 function runWorkerOp(
   grants: { path: string; mode: string }[],
   op: string,
@@ -47,7 +50,7 @@ function runWorkerOp(
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   return new Promise((resolve, reject) => {
     const config = JSON.stringify({ grants, denied, notesRoots });
-    const child = spawn(process.execPath, [...(preload ? ["--import", preload] : []), WORKER, config], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [...(preload ? ["--import", preload] : []), WORKER, config], { env: workerEnv, stdio: ["pipe", "pipe", "pipe"] });
     const rl = readline.createInterface({ input: child.stdout });
     let sent = false;
     rl.on("line", (line) => {
@@ -375,7 +378,7 @@ describe("file sandbox path rules", () => {
 
       // Verify live worker.mjs returns the exact content cleanly over strict 0x0A NDJSON framing.
       const config = JSON.stringify({ grants: [{ path: dir, mode: "read" }], denied: alwaysDenied() });
-      const child = spawn(process.execPath, [WORKER, config], { stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(process.execPath, [WORKER, config], { env: workerEnv, stdio: ["pipe", "pipe", "pipe"] });
       const received: Record<string, unknown>[] = [];
       const result = await new Promise<{ ok: boolean; result?: { text?: string } }>((resolve, reject) => {
         attachJsonLineReader(child.stdout, (line) => {

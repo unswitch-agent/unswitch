@@ -493,9 +493,10 @@ export class BrokerWebPolicyOwner {
     };
     authorize();
     transactions.inspect(request);
-    if (action.operation === "web_request") {
-      await transactions.confirm("Custom HTTP request", request, signal, unattended);
-      authorize();
+    // WebApprovals.consume requires the signed hash of this exact request.
+    // Custom HTTP is never automatic and never available to unattended work.
+    if (action.operation === "web_request" && (automatic || unattended || transactions.grants.unattended)) {
+      throw new Error("This operation requires a person.");
     }
     return dispatchPublic(
       this.dataDir,

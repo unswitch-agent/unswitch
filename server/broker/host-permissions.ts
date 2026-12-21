@@ -567,6 +567,7 @@ export async function pinFolderBounded(
 
 export interface HostPermissionsOptions {
   onDesktopConfirmation?: (pending: boolean) => void;
+  reviewAction?: (message: string, signal: AbortSignal) => Promise<void>;
   pinFolder?: FolderPinFn;
   pinTimeoutMs?: number;
 }
@@ -593,7 +594,7 @@ export class HostPermissions {
   constructor(
     directory: string,
     private readonly invalidate: () => void | Promise<void>,
-    private readonly confirm = confirmOnHost,
+    private readonly testConfirm: ((message: string) => Promise<void>) | undefined,
     private readonly stopObservers: () => Promise<void> = async () => {},
     private readonly signMac: (data: string) => string | null,
     private readonly invalidateDesktop: () => void | Promise<void> = invalidate,
@@ -641,7 +642,10 @@ export class HostPermissions {
       ...(loaded.readOnly || meta.readOnly ? { readOnly: true } : {}),
     };
   }
-  private async requestConfirmation(message: string): Promise<void> {
+  private requestConfirmation(message: string) {
+    return this.guardedReview(() => (this.testConfirm ?? confirmOnHost)(message));
+  }
+  private async guardedReview(review: () => Promise<void>): Promise<void> {
     const now = Date.now();
     if (this.cancelCooldownMs > 0) {
       const backoffMs = Math.min(this.cancelCooldownMs * Math.pow(2, Math.max(0, this.consecutiveCancels - 1)), 300_000);
@@ -654,10 +658,10 @@ export class HostPermissions {
       }
       this.recentPromptTimes.push(now);
     }
-    // Dismiss runtime-controlled floating overlays before displaying any independent host dialog.
+    // Stop overlays and observation for both enrollment and inline review.
     await this.stopObservers().catch(() => undefined);
     try {
-      await this.confirm(message);
+      await review();
       this.lastCancelAt = 0;
       this.consecutiveCancels = 0;
     } catch (err) {
@@ -1001,12 +1005,16 @@ export class HostPermissions {
   get capabilities(): HostCapabilities {
     return { desktop: { enabled: this.state.desktop, ...this.desktopPolicy }, observer: this.state.observer ?? noObserver(), paused: this.state.paused === true };
   }
-  async confirmDesktop(message: string, observation = false) {
+  async confirmDesktop(message: string, observation = false, signal?: AbortSignal) {
     if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
     if (observation ? !this.observerPolicy.prompt : !this.desktopEnabled) throw new Error("Computer Use is paused or disabled.");
-    return this.confirmTransaction(message);
+    return this.confirmTransaction(message, signal);
   }
-  async confirmTransaction(message: string) {
+  async confirmTransaction(message: string, cancellation?: AbortSignal) {
+    const timeout = AbortSignal.timeout(90_000);
+    const signal = cancellation ? AbortSignal.any([timeout, cancellation]) : timeout;
+    const review = this.options?.reviewAction ?? this.testConfirm;
+    if (!review) throw new Error("No paired action reviewer.");
     if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
     this.desktopConfirming = true;
     let done!: () => void;
@@ -1014,7 +1022,7 @@ export class HostPermissions {
     try {
       this.options?.onDesktopConfirmation?.(true);
       await this.invalidateDesktop();
-      await this.requestConfirmation(message);
+      await this.guardedReview(() => review(message, signal));
     } finally {
       this.desktopConfirming = false;
       this.pendingDesktopConfirm = null;

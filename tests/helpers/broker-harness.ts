@@ -40,7 +40,7 @@ export function startTestBroker(opts: TestBrokerOptions = {}): TestBrokerHarness
     ...rest,
     vault,
     allowUnsignedMcpForTest: opts.allowUnsignedMcpForTest ?? true,
-    reviewPermissionForTest: interactivePermissions ? undefined : opts.reviewPermissionForTest ?? (async () => "always"),
+    reviewPermissionForTest: interactivePermissions ? undefined : opts.reviewPermissionForTest ?? (async p => p.onceOnly ? "once" : "always"),
     confirmHostPermission: opts.confirmHostPermission ?? (async () => undefined),
     ...(requestedFetch === null ? {} : { providerFetch: delegatingFetch }),
   });

@@ -4,7 +4,7 @@ import type { AppId, HealthProvider } from "./types/connections.ts";
 export type ReadReceipt = { app: AppId; fingerprint: string; connectedAt?: number; providerScope?: string }
   | { app: HealthProvider };
 
-/** Only displayable scope data crosses the broker boundary. Never send enrollment hashes or request bodies. */
+/** Only displayable review data crosses the broker boundary. One-time previews never enter saved permissions. */
 export interface DispatchPermission {
   id: string;
   provider: string;
@@ -14,6 +14,8 @@ export interface DispatchPermission {
   account?: string;
   /** The durable option covers account reads, even when the current operation is listed. */
   accountReads?: true;
+  /** A one-use broker action. Category contains the complete, inspected preview. */
+  onceOnly?: true;
   task?: string;
   /** Presentation only. Never persisted or used to authorize access. */
   chatId?: string;

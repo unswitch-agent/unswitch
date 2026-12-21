@@ -538,7 +538,10 @@ describe("2. Standardized disclosurePolicy ('ask' | 'trust') across listed apps 
 describe("3. Standardized broker-authoritative disclosurePolicy for built-in web tools", () => {
   it("persists webDisclosure in the broker vault, skips Qwen on saved scopes when trusted, and preserves denies and web_request one-time review", async () => {
     resetUser(LOCAL_USER);
-    const broker = startTestBroker();
+    const broker = startTestBroker({
+      confirmHostPermission: async () => assert.fail("Unexpected native web permission prompt"),
+      reviewPermissionForTest: async () => assert.fail("Unexpected second web permission card"),
+    });
     try {
       // Mount signed API app backed by the real broker so broker intercepts signed PATCH/POST requests!
       let activeSession: RunSession | null = null;

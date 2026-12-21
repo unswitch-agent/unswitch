@@ -2332,7 +2332,7 @@ export const en = {
   "mcp.deleteConfirm": "Remove MCP server “{name}”?",
   "mcp.deleteDesc": "Its saved token or environment variables will also be deleted from this computer.",
   "mcp.blocked": "Block tool calls",
-  "mcp.disclosureHint": "Trust skips content review. Credentials are still checked. Confirm each tool call on the host computer.",
+  "mcp.disclosureHint": "Trust skips content review. Credentials are still checked. Review each tool call in the conversation.",
   "mcp.inactiveHint": "Tool calls are blocked. Saved data trust only applies if you enable calls again.",
 
   // Voice mode

@@ -35,8 +35,8 @@ export function transactionPreview(operation: string, data: unknown) {
   checkApplicationData(data);
   const visible = showInvisible(JSON.stringify(data)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
     ch => "⟨U+" + ch.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0") + "⟩");
-  if (visible.length > 3000) throw new Error("The operation is too large for host review. Split it into smaller requests.");
-  return "Allow this operation once?\n" + operation + "\n\n" + visible;
+  if (visible.length > 3000) throw new Error("The operation is too large for review. Split it into smaller requests.");
+  return operation + "\n\n" + visible;
 }
 
 function mailContent(params: Record<string, unknown>, vault: EncryptedVaultStore) {
@@ -137,7 +137,7 @@ export class TransactionReview {
   }
 
   async confirm(operation: string, value: unknown, signal: AbortSignal, unattended: boolean, expires = Date.now() + 90_000) {
-    if (unattended || this.grants.unattended) throw new Error("This operation requires a person on the host computer.");
+    if (unattended || this.grants.unattended) throw new Error("This operation requires a person to approve it.");
     this.inspect(value);
     const revision = this.host.revision;
     this.grants.bindOnce(expires);
@@ -148,7 +148,8 @@ export class TransactionReview {
         throw new Error("Host authorization expired or changed.");
     };
     current();
-    await this.host.confirmTransaction(transactionPreview(operation, value));
+    const deadline = AbortSignal.timeout(Math.max(0, expires - Date.now()));
+    await this.host.confirmTransaction(transactionPreview(operation, value), AbortSignal.any([signal, deadline]));
     current();
     await authorizeProviderSend();
     current();

@@ -165,7 +165,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
       pendingScreen = undefined;
       owner = undefined;
       screenDecisions.push(decision);
-      return Response.json(decision.decision === "approve" ? { proposal: { prompt: preparedReply } } : { ok: true });
+      return Response.json(decision.decision === "approve" ? { proposal: { prompt: preparedReply, data: [], unseenNames: [], screenCount: 1, createdAt: Date.now() } } : { ok: true });
     }
     throw Error("Unexpected request " + url);
   });
@@ -867,10 +867,13 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     assert.deepEqual(cloudReplies.at(-1), { preview: true, provider: "elevenlabs", text: VOICE_PREVIEW_TEXT[locale], voice: "preview-voice" });
     await act(async () => root.render(null));
   }
-  const { PluginGlobalOverlays } = await import("../src/lib/pluginUi.tsx");
+  const { PluginGlobalOverlays, PluginComposerBanners } = await import("../src/lib/pluginUi.tsx");
+  const inlineReview = () => document.querySelector("[data-screen-review]");
+  const reviewButton = label => [...inlineReview().querySelectorAll("button")].find(b => b.textContent === label);
   await act(async () => {
     state.set({ voiceFor: null });
     root.render(createElement(Tooltip.Provider, {}, createElement(MemoryRouter, {},
+      createElement(PluginComposerBanners, { draftKey: chatId, enabledPluginIds: new Set(["fastforward"]) }),
       createElement(PluginGlobalOverlays, { enabledPluginIds: new Set(["fastforward"]) }))));
   });
   for (const [locale, yes, no] of [["en", "Yes", "No"], ["pt-BR", "Sim", "Não"]]) {
@@ -883,9 +886,12 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
         pendingScreen = screen;
         dispatchPluginEvent("fastforward", "review", {});
       });
-      await waitFor(() => dialog()?.querySelector("pre")?.textContent === screen.details);
+      await waitFor(() => inlineReview()?.querySelector("pre")?.textContent === screen.details);
+      assert.equal(dialog(), null, "screen approval stays inline with the composer");
+      // Successive inline cards share the same double-click guard in this conversation.
+      await act(async () => delay(750));
       const before = screenDecisions.length;
-      await act(async () => button(allow ? yes : no).click());
+      await act(async () => reviewButton(allow ? yes : no).click());
       await waitFor(() => screenDecisions.length === before + 1);
       assert.deepEqual(screenDecisions.at(-1), { partId: screen.id, decision: allow ? "approve" : "deny", via: "click",
         ...(allow ? { displayedHash: createHash("sha256").update(screen.details).digest("hex") } : {}) });
@@ -895,15 +901,16 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   pendingClaim = "shortcut-click";
   pendingScreen = { ...card, id: pendingClaim, reason: "desktop-inference", app: "desktop", canAlways: false };
   await act(async () => dispatchPluginEvent("fastforward", "review", {}));
-  await waitFor(() => Boolean(dialog()));
-  assert.equal(dialog().querySelector("pre")?.textContent ?? "", "");
+  await waitFor(() => Boolean(inlineReview()));
+  assert.equal(inlineReview().querySelector("pre")?.textContent ?? "", "");
+  await act(async () => delay(750));
   const beforeClaim = screenDecisions.length;
-  await act(async () => button("Sim").click());
-  await waitFor(() => dialog()?.querySelector("pre")?.textContent === card.details);
-  await act(async () => button("Sim").click());
+  await act(async () => reviewButton("Sim").click());
+  await waitFor(() => inlineReview()?.querySelector("pre")?.textContent === card.details);
+  await act(async () => reviewButton("Sim").click());
   assert.equal(screenDecisions.length, beforeClaim, "a second click on the chooser cannot send the newly revealed screen text");
   await act(async () => delay(750));
-  await act(async () => button("Não").click());
+  await act(async () => reviewButton("Não").click());
   await waitFor(() => screenDecisions.length === beforeClaim + 1);
   const { ApprovalCard } = await import("../src/features/chat/Parts.tsx");
   for (const [part, kind] of webClicks) {
@@ -913,12 +920,10 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     await act(async () => radio(kind).click());
     const primary = document.querySelector("footer button.btn-primary");
     assert.ok(primary);
-    if (part !== domain) {
-      const count = decisions.length;
-      await act(async () => primary.click());
-      assert.equal(decisions.length, count, "a double click must not authorize the replacement card");
-      await act(async () => delay(710));
-    }
+    const count = decisions.length;
+    await act(async () => primary.click());
+    assert.equal(decisions.length, count, "a double click must not authorize the replacement card, even across plugins");
+    await act(async () => delay(710));
     await act(async () => primary.click());
     await waitFor(() => decisions.at(-1)?.partId === part.id);
     assert.deepEqual(decisions.at(-1), { id: chatId, partId: part.id, displayedHash, decision: "approve", always: true, webPermissionKind: kind, via: "click" });

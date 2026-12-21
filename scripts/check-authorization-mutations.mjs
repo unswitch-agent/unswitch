@@ -10,10 +10,15 @@ const session = "server/engine/session.ts";
 const accountMatrix = "all registered account connectors use the same signed Settings, card, reuse and revoke contract";
 const pluginMatrix = "every plugin has an explicit permission owner and each saved choice is scoped and revocable";
 const matrices = {
+  web: "tests/broker-transactions.test.ts",
   connector: "tests/broker-read-consent.test.ts",
   plugin: "tests/connector-plugin-uniformity.test.ts",
 };
 const mutations = [
+  ["web", "a signed page, domain, query, search or trust choice never asks for a second confirmation",
+    "server/broker/rpc/signed-actions.ts",
+    "if (observed?.scope || observed?.trustDisclosure) checkWebDecision();",
+    'if (observed?.scope || observed?.trustDisclosure) return this.deps.transactions.confirm("Save a standing web permission", observed.scope, AbortSignal.timeout(2000), false);'],
   // Drop precisely one provider's choice. Representative happy paths for a
   // different provider would pass, so require the exhaustive matrix to fail.
   ...["imap-mail", "zoom"].map(app => ["connector", accountMatrix, "server/broker/grants.ts",

@@ -132,7 +132,10 @@ test("a confined HTTP worker streams exact bytes, limits the body, and leaves re
   });
 
 test("signed web decisions and revocations reach the gateway before any network connection", async t => {
-  const harness = startTestBroker();
+  const harness = startTestBroker({
+    confirmHostPermission: async () => assert.fail("Unexpected host popup"),
+    reviewPermissionForTest: async () => assert.fail("Unexpected duplicate card"),
+  });
   t.after(harness.close);
   const app = new Hono();
   app.use("/api/*", sameOriginOnly);
@@ -294,6 +297,20 @@ test("signed web decisions and revocations reach the gateway before any network 
       await change({ ...exactWebPermission("query", "unrelated"), allow: false });
       await change(revoked, connector);
     }
+    // Only the exact signed POST reaches the (stubbed) resolver, once.
+    const post = await call.call<{ id: string; details: string; automatic: boolean }>("web.stage", {
+      chat: "fixture", operation: "web_request", request: { url, method: "POST", body: "fixture" },
+    });
+    assert.equal(post.automatic, false);
+    const approve = { partId: post.id, via: "click", decision: "approve",
+      displayedHash: createHash("sha256").update(post.details).digest("hex") };
+    const beforePost = lookup.mock.callCount();
+    assert.equal((await browser.request("/api/chats/fixture/decisions", { method: "POST", body: JSON.stringify(approve) })).status, 200);
+    const deliverPost = () => call.call("web.send", { id: post.id, chat: "fixture", url });
+    await assert.rejects(deliverPost());
+    assert.equal(lookup.mock.callCount(), beforePost + 1);
+    await assert.rejects(deliverPost(), /fresh web consent/);
+    assert.equal(lookup.mock.callCount(), beforePost + 1);
   } finally { lookup.mock.restore(); syncBuiltinESMExports(); }
 
 });

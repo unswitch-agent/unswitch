@@ -32,7 +32,6 @@ import { requiresDirectAuthorization } from "./direct-effect.ts";
 import { assertSafeICloudUrl } from "./direct-caldav-transport.ts";
 import { GeminiLiveManager, type GeminiLiveTimingOptions, type GeminiLiveWsFactory } from "./gemini-live.ts";
 import {
-  confirmOnHostPrompt,
   HOST_POLICY_META_KEY,
   HostPermissions,
   setHostConfirmBridge,
@@ -301,6 +300,7 @@ export class BrokerServer {
       },
       {
         onDesktopConfirmation: (pending) => this.geminiLive.setHostConfirming(pending),
+        reviewAction: (message, signal) => this.transactions.grants.reviewOnce(message, signal),
         ...(process.env.NODE_ENV === "test" ? { pinFolder: opts.hostPinFolder, pinTimeoutMs: opts.hostPinTimeoutMs } : {}),
       },
     );
@@ -359,7 +359,7 @@ export class BrokerServer {
     this.shop = new BrokerShop(this.dataDir, fixtureFetch);
     this.sessions = new BrowserSessions(
       this.vault, opts.launcherSecret, undefined,
-      opts.confirmHostPermission ? (msg) => opts.confirmHostPermission!(msg) : confirmOnHostPrompt,
+      opts.confirmHostPermission,
       undefined, { getHttpsOrigin: () => this.activeHttpsOrigin() },
     );
     if (this.tailscale) {
