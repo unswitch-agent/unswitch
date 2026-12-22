@@ -1164,7 +1164,7 @@ mod tests {
     #[test]
     fn resolve_card_consent_wrapper_maps_static_tables() {
         assert!(valid_plugin_read_scope("telegram", "readPolicy"));
-        assert!(valid_plugin_read_scope("clawcall", "readPolicy"));
+        assert!(valid_plugin_read_scope("telebee", "readPolicy"));
         assert!(valid_plugin_read_scope("openbudget", "investmentReadPolicy"));
         assert!(!valid_plugin_read_scope("telegram", "investmentReadPolicy"));
         assert!(is_lookup_disclosure_plugin("garmin"));

@@ -8,7 +8,7 @@ import {
   type OneTimeOnlyReason,
   type RememberOffer,
 } from "../consent-registry.ts";
-import type { ActionKind, AppId, SourceId } from "./connections.ts";
+import type { ActionKind, AppId, ReadAccess, SourceId } from "./connections.ts";
 import type { LearnedProcedureUsageReceipt } from "./learning.ts";
 import type { MemoryKind, MemoryScope } from "./memory.ts";
 import type { ModelInfo, ModelRef, ThinkingEffort } from "./models.ts";
@@ -175,7 +175,7 @@ export interface Attachment {
 
 export interface Chat {
   /** Set only at external conversation creation, independent of its editable title or active run. */
-  externalOrigin?: "telegram" | "signal" | "slack" | "clawcall";
+  externalOrigin?: "telegram" | "signal" | "slack" | "telebee" | "clawcall";
   /** Optional temporary chat flag: hard-excluded from learning and automatic memory capture. */
   temporary?: boolean;
   /** Optional explicit pinned model route overriding auto-routing for this chat. */
@@ -253,15 +253,6 @@ export interface ApprovalPreview {
   mimeType: "image/jpeg" | "image/png" | "image/webp";
   data: string;
 }
-
-/** Opaque reference to the exact account on a read card. No credentials or provider handles. */
-export type ReadAccess = {
-  app: AppId;
-  fingerprint: string;
-  connectedAt: number;
-  providerScope?: string;
-  duration: "once" | "chat";
-} | { app: "garmin" | "oura"; duration: "chat"; /** Always allow for scheduled tasks only. */ scheduled?: true };
 
 export interface ApprovalPart {
   readAccess?: ReadAccess;
@@ -464,8 +455,9 @@ export interface ChatMessage {
     hint?: string;
     /** Allowlisted diagnostics for display only. Never include raw provider errors. */
     technicalDetails?: string;
-    action?: "model-settings" | "retry" | "run-manual";
-    secondaryAction?: "schedules" | "connections" | "folders";
+    /** `new-chat`: this chat can't continue. With `schedules`, the new run starts from Scheduled tasks. */
+    action?: "model-settings" | "retry" | "run-manual" | "new-chat";
+    secondaryAction?: "schedules" | "connections" | "folders" | "memory";
   };
 }
 

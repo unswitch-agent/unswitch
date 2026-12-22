@@ -1,4 +1,6 @@
+import { locateInClaudeRequest } from "../disclosure/credential-place.ts";
 import { credentialFinding } from "../disclosure/precheck.ts";
+import { localRefusal } from "../models/local-refusals.ts";
 import { providerAuthority, withProviderAuthority } from "./provider-authority.ts";
 import { once } from "node:events";
 // The subscription provider has its own narrow gateway. It only accepts TLS for
@@ -17,7 +19,7 @@ import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { brokerDirectory, safeRmTree } from "../store/private.ts";
 import { requireChildVolume } from "./child-volumes.ts";
 import type { ClaudeInvocation } from "./claude-invocation.ts";
-import { sameSecret } from "./protocol.ts";
+import { type BlockedRequest, sameSecret } from "./protocol.ts";
 
 const MAX_EGRESS_BODY_BYTES = 32 * 1024 * 1024;
 
@@ -44,22 +46,40 @@ function endError(res: http.ServerResponse, status: number) {
   res.end();
 }
 
-async function forward(req: http.IncomingMessage, res: http.ServerResponse, destination: URL, send: typeof fetch, inspect?: (data: unknown) => void) {
+/** The CLI only learns that the request failed. The reason goes to the app outside the CLI. */
+function blockedRequest(raw: string, data: unknown, inspect?: (data: unknown) => void): BlockedRequest | undefined {
+  try {
+    const findings = [credentialFinding(raw), credentialFinding(data)];
+    if (findings.includes("credential")) return { kind: "secret_blocked", place: locateInClaudeRequest(data) };
+    if (findings.some(Boolean)) return { kind: "content_unchecked" };
+    inspect?.(data);
+  } catch (error) {
+    const secret = error instanceof Error && localRefusal(error.message) === "secret_blocked";
+    return { kind: secret ? "secret_blocked" : "content_unchecked" };
+  }
+}
+
+/** `outcome` follows model requests only. The last one that failed decides why the CLI stopped, so a failure
+ * from the provider replaces an older local block and a request that got through changes nothing. */
+async function forward(req: http.IncomingMessage, res: http.ServerResponse, destination: URL, send: typeof fetch,
+  model?: { outcome: { blocked?: BlockedRequest }; inspect?: (data: unknown) => void }) {
   const abort = new AbortController();
   res.once("close", () => abort.abort());
   const declared = Number(req.headers["content-length"]);
   if (declared > MAX_EGRESS_BODY_BYTES) return endError(res, 413);
+  const outcome = destination.protocol === "https:" && destination.pathname.startsWith("/v1/messages") ? model?.outcome ?? {} : undefined;
   try {
     const bytes = await readBoundedStream(Readable.toWeb(req) as ReadableStream<Uint8Array>, MAX_EGRESS_BODY_BYTES);
     if (!bytes) return endError(res, 413);
-    if (destination.protocol === "https:" && destination.pathname.startsWith("/v1/messages")) {
+    if (outcome) {
       if (req.headers["content-encoding"] && req.headers["content-encoding"] !== "identity") return endError(res, 415);
       const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       const data = req.headers["content-type"]?.includes("application/json") ? JSON.parse(raw) : raw;
-      try {
-        if (credentialFinding(raw) || credentialFinding(data)) return endError(res, 403);
-        inspect?.(data);
-      } catch { return endError(res, 403); }
+      const blocked = blockedRequest(raw, data, model?.inspect);
+      if (blocked) {
+        outcome.blocked = blocked;
+        return endError(res, 403);
+      }
     }
     const headers = new Headers();
     for (const [name, value] of Object.entries(stripHopByHopHeaders(req.headers, ["host", "content-length"]))) {
@@ -69,6 +89,7 @@ async function forward(req: http.IncomingMessage, res: http.ServerResponse, dest
     }
     const reply = await send(destination, { method: req.method, headers, redirect: "manual", signal: abort.signal,
       ...(bytes.length ? { body: new Uint8Array(bytes) } : {}) });
+    if (outcome && !reply.ok) outcome.blocked = undefined;
     const outHeaders: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(stripHopByHopHeaders(Object.fromEntries(reply.headers)))) {
       if (v !== undefined) outHeaders[k] = v;
@@ -81,7 +102,10 @@ async function forward(req: http.IncomingMessage, res: http.ServerResponse, dest
       if (!res.write(data)) await once(res, "drain", { signal: abort.signal });
     }
     res.end();
-  } catch { if (res.headersSent) res.destroy(); else endError(res, 502); }
+  } catch {
+    if (outcome && !abort.signal.aborted) outcome.blocked = undefined;
+    if (res.headersSent) res.destroy(); else endError(res, 502);
+  }
 }
 
 export async function openClaudeEgress(dataDir: string, runDir: string, invocation: ClaudeInvocation, runtimePort: number, providerFixture?: typeof fetch, inspect?: (data: unknown) => void) {
@@ -95,6 +119,7 @@ export async function openClaudeEgress(dataDir: string, runDir: string, invocati
   const budgets = { requestLimit: MAX_EGRESS_BODY_BYTES, responseLimit: MAX_EGRESS_BODY_BYTES, timeoutMs: 10 * 60_000 };
   const bridgeBudgets = { requestLimit: MAX_EGRESS_BODY_BYTES, responseLimit: MAX_EGRESS_BODY_BYTES, timeoutMs: 60 * 60_000 };
   const authority = providerAuthority();
+  const outcome: { blocked?: BlockedRequest } = {};
   const providerSend: typeof fetch = providerFixture ? async (input, init) => { await authority?.(); return providerFixture(input, init); } : isolatedFetch(dataDir, { ...budgets, authorize: url => {
     if (url.protocol !== "https:" || url.port || !destinations.includes(url.hostname)) throw new Error("Unknown subscription destination.");
   } });
@@ -103,7 +128,7 @@ export async function openClaudeEgress(dataDir: string, runDir: string, invocati
     if (![host, host + ":443"].includes(req.headers.host ?? "") || !/^\/(?!\/)/.test(target) || /[\\#]/.test(target)) return endError(res, 403);
     const destination = new URL("https://" + host + target);
     if (destination.hostname !== host) return endError(res, 403);
-    void withProviderAuthority(authority, () => forward(req, res, destination, providerSend, inspect));
+    void withProviderAuthority(authority, () => forward(req, res, destination, providerSend, { outcome, inspect }));
   })]));
   const bridge = invocation.action === "turn" ? "/mcp/" + invocation.bridgeToken : undefined;
   let activeBridgeRequests = 0;
@@ -172,6 +197,6 @@ export async function openClaudeEgress(dataDir: string, runDir: string, invocati
       }
     }
     const proxy = "http://" + userPass + "@127.0.0.1:" + port;
-    return { port, socketPath, close, env: { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1,localhost", NODE_EXTRA_CA_CERTS: caFile, SSL_CERT_FILE: caFile } };
+    return { port, socketPath, close, outcome, env: { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1,localhost", NODE_EXTRA_CA_CERTS: caFile, SSL_CERT_FILE: caFile } };
   } catch (error) { close(); throw error; }
 }

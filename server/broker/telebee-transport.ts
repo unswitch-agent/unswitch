@@ -1,23 +1,23 @@
-// Transport helpers for BrokerClawCall: pinned REST route mapping, MCP tool argument translation,
+// Transport helpers for BrokerTelebee: pinned REST route mapping, MCP tool argument translation,
 // guide revision extraction, and inbound call/lookup event normalizers.
 
-import type { ClawCallInboundCallSummary, ClawCallInboundLookupEvent } from "../../shared/clawcall.ts";
+import type { TelebeeInboundCallSummary, TelebeeInboundLookupEvent } from "../../shared/telebee.ts";
 import { asRecord, isRecord } from "../../shared/record.ts";
-import { formatClawCallError, type ClawCallOperation } from "../connectors/clawcall-operations.ts";
+import { formatTelebeeError, type TelebeeOperation } from "../connectors/telebee-operations.ts";
 
-export const CLAWCALL_ORIGIN = "https://api.clawcall.dev";
-export const CLAWCALL_MCP_URL = CLAWCALL_ORIGIN + "/mcp";
-export const CLAWCALL_GUIDE_INDEX_URL = CLAWCALL_ORIGIN + "/guides/v1/index.md";
-export const CLAWCALL_SCOPES = "calls:read calls:write";
+export const TELEBEE_ORIGIN = "https://api.telebee.ai";
+export const TELEBEE_MCP_URL = TELEBEE_ORIGIN + "/mcp";
+export const TELEBEE_GUIDE_INDEX_URL = TELEBEE_ORIGIN + "/guides/v1/index.md";
+export const TELEBEE_SCOPES = "calls:read calls:write";
 const GUIDE_REV_RE = /Guide revision:\s*`([a-f0-9]{64})`|\brevision=([a-f0-9]{64})\b/i;
 
-export interface ClawCallInboundEntitlement {
+export interface TelebeeInboundEntitlement {
   inboundCapable: boolean;
   reservedNumber?: string;
   answeringNumbers?: string[];
 }
 
-export function extractInboundEntitlement(raw: unknown): ClawCallInboundEntitlement {
+export function extractInboundEntitlement(raw: unknown): TelebeeInboundEntitlement {
   const rec = asRecord(raw);
   const inbound = asRecord(rec?.inbound);
   if (!inbound || inbound.enabled !== true) return { inboundCapable: false };
@@ -45,7 +45,7 @@ export function parseGuideRevision(markdown: string): string | undefined {
   return rev && /^[a-f0-9]{64}$/.test(rev) ? rev : undefined;
 }
 
-export function toMcpToolCall(name: ClawCallOperation, args: Record<string, unknown>): { tool: string; args: Record<string, unknown> } {
+export function toMcpToolCall(name: TelebeeOperation, args: Record<string, unknown>): { tool: string; args: Record<string, unknown> } {
   switch (name) {
     case "reply_live_call":
       return {
@@ -84,7 +84,7 @@ export interface RestRoute {
   needsGuideRevision?: boolean;
 }
 
-export function toRestRoute(name: ClawCallOperation, args: Record<string, unknown>): RestRoute {
+export function toRestRoute(name: TelebeeOperation, args: Record<string, unknown>): RestRoute {
   switch (name) {
     case "get_balance":
       return { method: "GET", path: "/balance" };
@@ -169,7 +169,7 @@ export function extractMcpPayload(raw: unknown): unknown {
       .filter(Boolean)
       .join("\n")
       .trim();
-    throw new Error(text ? text.slice(0, 400) : "ClawCall returned an error.");
+    throw new Error(text ? text.slice(0, 400) : "Telebee returned an error.");
   }
   if (rec.structuredContent !== undefined) return rec.structuredContent;
   const content = Array.isArray(rec.content) ? rec.content : [];
@@ -186,7 +186,7 @@ export function extractMcpPayload(raw: unknown): unknown {
   }
 }
 
-export function parseCallList(raw: unknown): ClawCallInboundCallSummary[] {
+export function parseCallList(raw: unknown): TelebeeInboundCallSummary[] {
   const rec = asRecord(raw);
   const rows = Array.isArray(raw)
     ? raw
@@ -197,7 +197,7 @@ export function parseCallList(raw: unknown): ClawCallInboundCallSummary[] {
         : Array.isArray(rec?.items)
           ? rec.items
           : [];
-  const out: ClawCallInboundCallSummary[] = [];
+  const out: TelebeeInboundCallSummary[] = [];
   for (const row of rows) {
     const item = asRecord(row);
     const id = typeof item?.id === "string" ? item.id.trim() : typeof item?.call_id === "string" ? item.call_id.trim() : "";
@@ -256,7 +256,7 @@ export function parseCallList(raw: unknown): ClawCallInboundCallSummary[] {
   return out;
 }
 
-export function normalizeLookupEvent(callId: string, raw: unknown): ClawCallInboundLookupEvent {
+export function normalizeLookupEvent(callId: string, raw: unknown): TelebeeInboundLookupEvent {
   const rec = asRecord(raw) ?? {};
   const eventObj = asRecord(rec.event);
   const rawEvent =
@@ -265,7 +265,7 @@ export function normalizeLookupEvent(callId: string, raw: unknown): ClawCallInbo
       : typeof eventObj?.type === "string"
         ? eventObj.type
         : "";
-  const event: ClawCallInboundLookupEvent["event"] =
+  const event: TelebeeInboundLookupEvent["event"] =
     rawEvent === "request" || rawEvent === "loop_in" || rawEvent === "waiting" ||
     rawEvent === "superseded" || rawEvent === "taken_over" || rawEvent === "ended"
       ? rawEvent
@@ -322,6 +322,6 @@ export function isGuideRevisionMismatch(status: number, body: unknown): boolean 
   return code === "guide_revision_mismatch" && rec?.operation_started === false;
 }
 
-export function throwClawCallHttpError(status: number, body: unknown): never {
-  throw new Error(formatClawCallError(undefined, status, body));
+export function throwTelebeeHttpError(status: number, body: unknown): never {
+  throw new Error(formatTelebeeError(undefined, status, body));
 }

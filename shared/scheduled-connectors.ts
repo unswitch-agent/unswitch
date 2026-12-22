@@ -22,7 +22,7 @@ export const SCHEDULED_PERMISSIONS = {
   web_request: "review", schedules: "changes",
   "local-files": "folders",
   notes: "none", documents: "none", skills: "none", memory: "none", run_code: "none", visuals: "none",
-  telegram: "locked", "slack-channel": "locked", clawcall: "locked", desktop: "locked", browser: "locked",
+  telegram: "locked", "slack-channel": "locked", telebee: "locked", desktop: "locked", browser: "locked",
 } as const satisfies Record<AppId | ScheduledCapabilityId, ScheduledPermission>;
 
 /** Other apps and custom MCP servers are not in the registry. Their calls are unverified. */

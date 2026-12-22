@@ -2,7 +2,9 @@
 // The runtime's word is never evidence. A row starts from a signed click, and every request is
 // classified here again from its real method, arguments and enrolled account before a row can cover it.
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { isAccountChanges, validAccountChange, type AccountChange, type AccountChanges } from "../../shared/account-changes.ts";
+import type { DispatchPermission } from "../../shared/dispatch-permissions.ts";
 import { isRecord } from "../../shared/record.ts";
 import { recipientSendScopes, sensitiveChanges, supportsWholeAccount, type SensitiveChange } from "../../shared/sensitive-changes.ts";
 import { APP_IDS, isDirectApp, type ActionKind, type AppId } from "../../shared/types/policy-primitives.ts";
@@ -14,8 +16,9 @@ import type { EncryptedVaultStore } from "../store/credentials.ts";
 import { CHANGE_GRANTS_KEY } from "../store/vault-paths.ts";
 import { composioGrantIdentity, digest, type ReadScopes } from "./read-scopes.ts";
 
-/** `account` is a digest, or "*" for routine edits in every account of one Composio sign-in. */
-interface Row { id: string; app: AppId; account: string; connectedAt?: number; enrollment: string; change: AccountChange }
+/** `account` is a digest, or "*" for routine edits in every account of one Composio sign-in.
+ * Only a card that names scheduled tasks saves `schedules`. Every other row covers chats alone. */
+interface Row { id: string; app: AppId; account: string; connectedAt?: number; enrollment: string; change: AccountChange; schedules?: true }
 interface HostedCall { slug: string; account?: string; args: Record<string, unknown> }
 const EVERY = "*";
 const MAX_ROWS = 512;
@@ -73,6 +76,12 @@ export function directChange(effect: string, params: Record<string, unknown>): A
   return changes && accepted({ app, fingerprint: digest(params.accountId), connectedAt: params.connectedAt, changes });
 }
 
+/** How a saved or offered change reads in the app. An account digest is shortened, and the "*" of routine edits names no account. */
+function changePermission(id: string, { app, fingerprint, changes, schedules }: AccountChanges): DispatchPermission {
+  return { id, provider: app, purpose: "Change", category: "Account changes", ...(fingerprint === EVERY ? {} : { account: "#" + fingerprint.slice(0, 10) }),
+    ...(schedules ? { reach: "everywhere" as const } : {}), changes: { app, list: changes } };
+}
+
 const accepted = (value: AccountChanges) => isAccountChanges(value) ? value : undefined;
 
 const covers = (saved: AccountChange, needed: AccountChange) => saved.kind === needed.kind &&
@@ -101,6 +110,19 @@ export class ChangeGrants {
     return this.vault.locked ? [] : this.rows().filter(row => row.enrollment === this.enrollment(row.app, row.account, row.connectedAt));
   }
 
+  list(): DispatchPermission[] {
+    return this.saved().map(({ id, account: fingerprint, change, ...row }) => changePermission(id, { ...row, fingerprint, changes: [change] }));
+  }
+
+  /** Remove the row that Settings showed. The runtime drops its copy too, unless the row named no single account. */
+  revoke(shown: unknown): { receipt?: AccountChanges } | undefined {
+    const id = this.list().find(row => isDeepStrictEqual(row, shown))?.id;
+    const row = id && this.saved().find(saved => saved.id === id);
+    if (!row) return;
+    this.remove(saved => saved.id === id);
+    return row.account === EVERY ? {} : { receipt: { app: row.app, fingerprint: row.account, connectedAt: row.connectedAt, changes: [row.change] } };
+  }
+
   hosted(calls: HostedCall[]): AccountChanges[] | undefined {
     const needed: AccountChanges[] = [];
     for (const call of calls) {
@@ -112,33 +134,45 @@ export class ChangeGrants {
   }
 
   /** One account's changes can be offered together. A request across accounts keeps its one-time review. */
-  offer(needed: AccountChanges[] | undefined): AccountChanges | undefined {
+  offer(needed: AccountChanges[] | undefined, schedules = false): AccountChanges | undefined {
     const [first] = needed ?? [];
     if (!first || !needed?.every(n => n.app === first.app && n.fingerprint === first.fingerprint) ||
         !this.enrollment(first.app, first.fingerprint, first.connectedAt)) return;
     const changes: AccountChange[] = [];
     for (const change of needed.flatMap(n => n.changes)) {
-      if (!this.covering(first, change) && !changes.some(c => covers(c, change))) changes.push(change);
+      if (!this.covering(first, change, schedules) && !changes.some(c => covers(c, change))) changes.push(change);
     }
-    return accepted({ ...first, changes });
+    return accepted({ ...first, changes, ...(schedules ? { schedules } : {}) });
   }
 
-  private covering(needed: AccountChanges, change: AccountChange) {
-    return this.rows().find(row => row.app === needed.app && covers(row.change, change) &&
+  /** The choice a stopped automatic run leaves behind. It lapses with the account, its permissions or the vault session it came from. */
+  refusal(offer: AccountChanges, live: () => boolean, changed: () => void) {
+    const { app, fingerprint, connectedAt } = offer;
+    const generation = this.generations.get(app), enrollment = this.enrollment(app, fingerprint, connectedAt);
+    return {
+      permission: changePermission(randomUUID(), offer),
+      current: () => !this.vault.locked && live() && Boolean(enrollment) && generation === this.generations.get(app) &&
+        enrollment === this.enrollment(app, fingerprint, connectedAt),
+      save: () => { this.save(offer); changed(); return offer; },
+    };
+  }
+
+  private covering(needed: AccountChanges, change: AccountChange, schedules: boolean) {
+    return this.rows().find(row => row.app === needed.app && covers(row.change, change) && (!schedules || row.schedules === true) &&
       (row.account === needed.fingerprint || (row.account === EVERY && change.kind === "write" && !change.sensitive)) &&
       row.enrollment === this.enrollment(row.app, row.account, row.connectedAt));
   }
 
   /** A check that keeps passing only while every change stays covered by a saved row. */
-  covered(needed: AccountChanges[] | undefined): (() => void) | undefined {
+  covered(needed: AccountChanges[] | undefined, schedules = false): (() => void) | undefined {
     if (!needed?.length || this.vault.locked) return;
-    const all = () => !this.vault.locked && needed.every(n => n.changes.length > 0 && n.changes.every(change => this.covering(n, change)));
+    const all = () => !this.vault.locked && needed.every(n => n.changes.length > 0 && n.changes.every(change => this.covering(n, change, schedules)));
     return all() ? () => { if (!all()) throw new Error("The saved change permission was revoked."); } : undefined;
   }
 
-  save(value: AccountChanges) { this.add(value.app, value.fingerprint, value.connectedAt, value.changes); }
+  save(value: AccountChanges) { this.add(value.app, value.fingerprint, value.connectedAt, value.changes, value.schedules); }
 
-  private add(app: AppId, account: string, connectedAt: number | undefined, changes: readonly AccountChange[]) {
+  private add(app: AppId, account: string, connectedAt: number | undefined, changes: readonly AccountChange[], schedules?: true) {
     const enrollment = this.enrollment(app, account, connectedAt);
     if (this.vault.locked || !enrollment) throw new Error("The account changed. Review the request again.");
     const same = (row: Row, change: AccountChange) => row.app === app && row.account === account &&
@@ -146,11 +180,13 @@ export class ChangeGrants {
     const rows = this.rows();
     const live = new Set(this.saved().map(row => row.id));
     const kept = rows.filter(row => live.has(row.id) || !changes.some(change => same(row, change)));
-    const added = changes.filter(change => !kept.some(row => same(row, change)));
+    const added = changes.filter(change => !kept.some(row => same(row, change) && (row.schedules || !schedules)));
     if (!added.length) return;
-    if (kept.length + added.length > MAX_ROWS) throw new Error("Remove a saved permission in Settings before adding another.");
-    this.vault.commitPolicyBlobs({ [CHANGE_GRANTS_KEY]: [...kept, ...added.map(change => ({ id: randomUUID(), app, account,
-      ...(connectedAt === undefined ? {} : { connectedAt }), enrollment, change }))] }, {});
+    // The wider choice replaces the chat-only row for the same change, so revoking it leaves nothing behind.
+    const next = [...kept.filter(row => !added.some(change => same(row, change))), ...added.map(change => ({ id: randomUUID(), app, account,
+      ...(connectedAt === undefined ? {} : { connectedAt }), enrollment, change, ...(schedules ? { schedules } : {}) }))];
+    if (next.length > MAX_ROWS) throw new Error("Remove a saved permission in Settings before adding another.");
+    this.vault.commitPolicyBlobs({ [CHANGE_GRANTS_KEY]: next }, {});
   }
 
   remove(drop: (row: Row) => boolean) {
@@ -175,7 +211,7 @@ export class ChangeGrants {
     };
   }
 
-  /** Always allow on a chat card. The runtime accepts the decision only if it names what that card offered. */
+  /** Always allow on a chat card or a stopped run. The runtime accepts the decision only if it names what that card offered. */
   card(body: unknown, live: () => boolean) {
     if (!isRecord(body) || body.decision !== "approve" || body.always !== true || body.via !== "click" || !isAccountChanges(body.changeAccess)) return;
     const value = body.changeAccess;

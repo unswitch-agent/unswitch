@@ -10,6 +10,7 @@ import { PORT, sameOriginOnly, sessionOnly, commitSignedBrokerAction } from "../
 import { sessionRoutes } from "../../server/routes/session.ts";
 import { connectionRoutes } from "../../server/routes/connections.ts";
 import { settingsRoutes } from "../../server/routes/settings.ts";
+import { scheduleRoutes } from "../../server/routes/schedules.ts";
 import { user, LOCAL_USER } from "../../server/store/db.ts";
 
 export async function pairedReadFixture(t: TestContext, interactive = false) {
@@ -26,6 +27,7 @@ export async function pairedReadFixture(t: TestContext, interactive = false) {
   app.route("/api", sessionRoutes);
   app.route("/api", connectionRoutes);
   app.route("/api", settingsRoutes);
+  app.route("/api", scheduleRoutes);
   app.post("/api/chats/:id/messages", async c => {
     await commitSignedBrokerAction(c, true);
     return c.json({ ok: true });
@@ -35,9 +37,10 @@ export async function pairedReadFixture(t: TestContext, interactive = false) {
     return c.json({ ok: true });
   });
   const browser = await pairTestBrowser(app, "http://127.0.0.1:" + PORT, broker.broker.mintPairingToken());
+  const request = (path: string, body: object, method = "POST") => browser.request("/api/" + path, { method,
+    headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const sign = async (path: string, body: object, method = "POST") => {
-    const response = await browser.request("/api/" + path, { method,
-      headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const response = await request(path, body, method);
     assert.equal(response.status, 200, await response.text());
   };
   const mail = { app: "imap-mail", imapHost: "in.example.test", smtpHost: "out.example.test",
@@ -57,5 +60,5 @@ export async function pairedReadFixture(t: TestContext, interactive = false) {
     }), () => "read"));
   const list = () => broker.client.call<DispatchPermissions>("permissions.list");
   const change = (readPolicy: string) => sign("connections/imap-mail", { readPolicy }, "PATCH");
-  return { broker, prompts, calls, account, other, conn, enroll, sign, read, list, change };
+  return { broker, prompts, calls, account, other, conn, enroll, request, sign, read, list, change };
 }

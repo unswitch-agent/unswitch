@@ -1,8 +1,10 @@
 // Scheduled tasks types: recurring or one-shot assistant jobs with model selection.
 
-import type { ActionKind } from "./connections.ts";
+import type { AccountChanges } from "../account-changes.ts";
+import type { ActionKind, ReadAccess } from "./connections.ts";
 import type { ModelRef } from "./models.ts";
 import type { OneTimeOnlyReason, RememberOffer } from "../consent-registry.ts";
+import type { DispatchPermission } from "../dispatch-permissions.ts";
 
 export const DEFAULT_SCHEDULE_TIMEOUT_MINUTES = 30;
 export const MIN_SCHEDULE_TIMEOUT_MINUTES = 1;
@@ -28,14 +30,27 @@ export interface ScheduleSpec {
 
 export type ScheduleRunStatus = "idle" | "running" | "ok" | "error" | "needs-approval";
 
-export interface ScheduleApproval {
+interface StopDispositions {
   /** Describes the scope. A snapshot alone can never authorize a grant or run an action. */
-  remember?: RememberOffer;
+  remember: RememberOffer;
+  /** Why nothing can be saved for this step. */
+  oneTimeReason: OneTimeOnlyReason;
+  /** The permission the vault found missing. Always allow saves exactly this. */
+  refused: DispatchPermission;
+  /** The account needs connecting first. There is nothing to approve yet. */
+  connect: true;
+}
+
+/** A stop as it was saved. Those from older versions can lack a disposition. */
+export interface ScheduleApproval extends Partial<StopDispositions> {
   /** Opaque reference to a separate, server-verified permission for the latest stop. */
   permissionId?: string;
   /** Historical receipt. The stopped action was not executed. */
   savedConsent?: true;
-  oneTimeReason?: OneTimeOnlyReason;
+  /** The account read that `remember` offers, in the form the vault checks. */
+  readAccess?: ReadAccess;
+  /** The account changes that `remember` offers, in the form the vault checks. */
+  changeAccess?: AccountChanges;
   readDuration?: "chat" | "once";
   temporaryStorage?: boolean;
   title: string;
@@ -45,6 +60,11 @@ export interface ScheduleApproval {
   reason?: string;
   fields: { label: string; value: string }[];
 }
+
+/** A stop as a run reports it: something to save, or the reason why not. Exactly one, so no card is a dead end. */
+export type ScheduleStop = Omit<ScheduleApproval, keyof StopDispositions> & {
+  [Kind in keyof StopDispositions]: Pick<StopDispositions, Kind> & { [Other in Exclude<keyof StopDispositions, Kind>]?: never }
+}[keyof StopDispositions];
 
 export interface ScheduledTask {
   createdBy?: "user" | "assistant";

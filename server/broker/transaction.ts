@@ -4,12 +4,12 @@ import { browserAddress } from "../../shared/browser-navigation.ts";
 import { browserUse, type BrowserElementRef } from "../security/browser-use.ts";
 import { showInvisible } from "../connectors/review-card.ts";
 import { SHOP_READ_OPERATIONS, validateShopRequest } from "../connectors/shop-operations.ts";
-import { clawCallActionLabel, isClawCallReadOperation, validateClawCallRequest } from "../connectors/clawcall-operations.ts";
-import { CLAWCALL_VAULT_KEY } from "../store/vault-paths.ts";
+import { telebeeActionLabel, isTelebeeReadOperation, validateTelebeeRequest } from "../connectors/telebee-operations.ts";
+import { TELEBEE_VAULT_KEY } from "../store/vault-paths.ts";
 import { DYNAMIC_CATALOG_SLUGS, VERIFIED_SEARCH_READS_LIST } from "../../shared/connector-policy-tables.mjs";
 import { isCatalogOperation, isCatalogRead, isComposioControlSlug, unsupportedDelivery } from "../connectors/composio/operations.ts";
 import { plannedCalls } from "../connectors/composio/dispatch.ts";
-import { credentialFinding } from "../disclosure/precheck.ts";
+import { credentialFinding, isJwtOnlyUrlFinding, safeUrlDisplay } from "../disclosure/precheck.ts";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
 import type { HostPermissions } from "./host-permissions.ts";
 import { ouraEnrollment } from "./provider-proxies.ts";
@@ -87,7 +87,21 @@ export class TransactionReview {
   async browser(url: string, action: unknown, signal: AbortSignal,
     page: { scopeId: string; sessionActions: boolean; refs: ReadonlyMap<string, BrowserElementRef> }) {
     if (!isRecord(action)) throw new Error("Invalid browser operation.");
-    if (action.op === "open") return this.inspect(action.url);
+    if (action.op === "open") {
+      const finding = credentialFinding(action.url, text => this.vault.checkManagedContent(text));
+      if (!finding) return;
+      if (finding === "credential" && typeof action.url === "string" && isJwtOnlyUrlFinding(action.url)) {
+        await this.confirm(
+          "Open signed link in browser",
+          { origin: new URL(action.url).origin, url: safeUrlDisplay(action.url), token: "JWT redacted" },
+          signal,
+          this.grants.unattended,
+        );
+        return;
+      }
+      if (finding === "credential") throw new Error("Remove the credential before sending. Saved trust cannot authorize sharing it.");
+      throw new Error("Cannot safely inspect the outgoing content. Reduce it before sending.");
+    }
     if (["snapshot", "scroll", "navigate"].includes(String(action.op))) return;
     let operation = action;
     if (action.op === "upload" && Array.isArray(action.files)) {
@@ -162,7 +176,8 @@ export class TransactionReview {
 
   /** Resolves to true when saved choices covered the change, so nobody was asked. */
   private async review(operation: string, value: unknown, signal: AbortSignal, unattended: boolean, expires = Date.now() + 90_000, changes?: AccountChanges[]) {
-    if (unattended || this.grants.unattended) throw new Error(PERSON_REQUIRED);
+    const alone = unattended || this.grants.unattended;
+    if (alone && !changes) throw new Error(PERSON_REQUIRED);
     this.inspect(value);
     const revision = this.host.revision;
     this.grants.bindOnce(expires);
@@ -175,6 +190,7 @@ export class TransactionReview {
     current();
     const deadline = AbortSignal.timeout(Math.max(0, expires - Date.now()));
     const covered = this.grants.coversChange(changes);
+    if (!covered && alone) this.grants.refuseChange();
     if (!covered)
       await this.host.confirmTransaction(transactionPreview(operation, value), AbortSignal.any([signal, deadline]));
     current();
@@ -291,23 +307,23 @@ export class TransactionReview {
       case "openbudget.callTool":
         this.inspect(params);
         return this.grants.budgetRead(params, signal);
-      case "clawcall.callTool": {
-        const request = validateClawCallRequest(params.name, params.args);
-        if (isClawCallReadOperation(request.name)) {
+      case "telebee.callTool": {
+        const request = validateTelebeeRequest(params.name, params.args);
+        if (isTelebeeReadOperation(request.name)) {
           this.inspect(request);
           return this.permit(
-            { provider: "ClawCall", purpose: "Read", category: "Call history and settings" },
-            () => this.vault.readBlob<{ enrollment?: string }>(CLAWCALL_VAULT_KEY)?.enrollment,
+            { provider: "Telebee", purpose: "Read", category: "Call history and settings" },
+            () => this.vault.readBlob<{ enrollment?: string }>(TELEBEE_VAULT_KEY)?.enrollment,
             signal,
           );
         }
-        await approve("ClawCall · " + clawCallActionLabel(request.name), request);
+        await approve("Telebee · " + telebeeActionLabel(request.name), request);
         return;
       }
-      case "clawcall.replyLookup":
+      case "telebee.replyLookup":
         return; // The adapter verifies the single-use ticket and calls ctx.replyReview.
-      case "clawcall.pollInbound":
-      case "clawcall.trackInbound":
+      case "telebee.pollInbound":
+      case "telebee.trackInbound":
         return;
       case "composio.readAttachment":
         this.inspect(params);

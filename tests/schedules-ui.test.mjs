@@ -506,6 +506,116 @@ describe("SchedulesPage timeout configuration and readable error display", () =>
     }
   });
 
+  // The server half of this rule is tests/scheduled-stop-law.test.ts. It checks that these saves reach the vault.
+  it("offers Always allow on every stop that can be saved, and says what to do on every other", async t => {
+    const window = setupDom();
+    const { Tooltip } = await import("radix-ui");
+    const { MemoryRouter } = await import("react-router");
+    const { createRoot } = await import("react-dom/client");
+    const { useApp } = await import("../src/lib/store.ts");
+    const { translate, loadCatalog } = await import("../src/locales/index.ts");
+    const { SchedulesPage } = await import("../src/features/schedules/SchedulesPage.tsx");
+    const { ScheduleApprovalNote } = await import("../src/features/chat/Parts.tsx");
+    const { ONE_TIME_ONLY_REASONS, REMEMBER_OFFER_UI } = await import("../shared/consent-registry.ts");
+    const { STANDING_GRANT_KINDS } = await import("../shared/connector-policy-tables.mjs");
+    const { stopEvidence } = await import("../shared/schedule-stop.ts");
+    const previous = useApp.getState();
+    const root = createRoot(document.querySelector("#root"));
+    t.after(async () => {
+      await act(async () => root.unmount());
+      useApp.setState(previous);
+      window.close();
+    });
+    const row = { id: "refused_fixture", provider: "http.garmin", category: "Health", purpose: "Read" };
+    const readAccess = { app: "gmail", fingerprint: "a".repeat(64), connectedAt: 1, duration: "once" };
+    const send = { kind: "send", sensitive: { effect: "sendMail", target: "friend@example.test" } };
+    const changeAccess = { app: "gmail", fingerprint: "a".repeat(64), connectedAt: 1, changes: [send], schedules: true };
+    // Each value is the checkbox label.
+    const refusals = [
+      [{ ...row, provider: "gmail", purpose: "Change", category: "Account changes", account: "#0123456789", reach: "everywhere",
+        changes: { app: "gmail", list: [send] } }, "dispatch.rememberChangesEverywhere"],
+      [{ ...row, accountReads: true, reach: "schedules" }, "dispatch.rememberScheduledReads"],
+      [{ ...row, provider: "Composio", account: "gmail · #0123456789", accountReads: true, reach: "everywhere" }, "dispatch.rememberReads"],
+      [{ ...row, provider: "google", purpose: "Conversation", category: "conversation text, tools and results", model: "fixture-model", reach: "everywhere" }, "dispatch.rememberModel"],
+      [{ ...row, provider: "ElevenLabs", purpose: "Speech synthesis", category: "Text", reach: "everywhere" }, "dispatch.remember"],
+      [{ ...row, provider: "OpenBudget", category: "Bank records", reach: "everywhere" }, "dispatch.remember"],
+    ].map(([refused, label]) => ({ refused, label, reason: "Review fixture" }));
+    const offers = {
+      "account-read-auto": { app: "gmail" }, "attachment-storage": { app: "gmail" }, standing: { app: "gmail" },
+      sensitive: { app: "gmail", scopes: [send.sensitive] },
+      "disclosure-trust": { target: { kind: "connection", app: "gmail", label: "Gmail" } },
+      "model-disclosure": { scope: ["files"] },
+      "plugin-read-auto": { target: { pluginId: "openbudget", policyKey: "readPolicy", label: "OpenBudget" } },
+      "health-read-auto": { target: { provider: "garmin", label: "Garmin", scheduled: true } },
+      "folder-write": { path: "/Users/alice/Reports", scheduled: true },
+    };
+    // Only a freshly shown request can save these.
+    const attended = {
+      "web-scope": { primary: { kind: "search", provider: "brave" }, alternatives: [] },
+      "browser-site": { site: { origin: "https://shop.example", permission: "open" } },
+      "other-app-chat": { target: { app: "other:fixture", label: "Fixture" } },
+    };
+    assert.deepEqual(Object.keys({ ...offers, ...attended }).sort(), Object.keys(REMEMBER_OFFER_UI).sort(), "a new kind of offer needs a row here");
+    const stops = [
+      ...refusals,
+      ...STANDING_GRANT_KINDS.map(kind => ({ remember: { kind: "standing", app: "gmail" }, app: "gmail", kind, label: true, changeAccess: { ...changeAccess, changes: [{ kind }] } })),
+      ...Object.entries(offers).filter(([kind]) => kind !== "standing").map(([kind, offer]) => ({ remember: { kind, ...offer }, label: true, ...(kind === "account-read-auto" ? { readAccess } : kind === "sensitive" ? { changeAccess } : {}) })),
+      ...Object.entries(attended).map(([kind, offer]) => ({ remember: { kind, ...offer }, hint: "parts.permission.rerun" })),
+      ...Object.keys(ONE_TIME_ONLY_REASONS).map(oneTimeReason => ({ oneTimeReason, hint: "parts.permission.rerun" })),
+      { connect: true, hint: "parts.scheduleApproval.connect" },
+    ];
+    const writes = [];
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      writes.push([url, JSON.parse(init.body)]);
+      return Response.json({ ok: true });
+    });
+    const box = () => document.querySelector('input[type="checkbox"]');
+    for (const [locale, width] of [["en", 1280], ["pt-BR", 360], ["bg", 320]]) {
+      await loadCatalog(locale);
+      const tr = translate.bind(null, locale);
+      window.innerWidth = width;
+      window.innerHeight = width < 640 ? 320 : 800;
+      for (const chat of [true, false]) for (const [index, { label, hint, ...disposition }] of stops.entries()) {
+        const where = JSON.stringify([locale, chat, disposition]);
+        const stop = { title: "Garmin sleep", app: "garmin", kind: "read", fields: [], ...disposition, ...(label ? { permissionId: "permission_" + index } : {}) };
+        const task = { id: "sch_law", name: "Sleep", prompt: "Summarize my sleep", schedule: { kind: "daily", time: "07:30" }, model: null, projectId: null,
+          enabled: true, nextRunAt: null, runCount: 1, lastRunStatus: "needs-approval", lastRunChatId: "chat_law", stoppedFor: stop };
+        await act(async () => {
+          useApp.setState({ settings: { ...previous.settings, locale }, schedules: [task], chats: [{ id: "chat_law", scheduledTaskId: task.id }],
+            connections: [{ app: "gmail", name: "Gmail" }] });
+          const card = chat ? el(ScheduleApprovalNote, { message: { chatId: "chat_law", stoppedFor: stop } }) : el(SchedulesPage);
+          root.render(el(Tooltip.Provider, null, el(MemoryRouter, {}, el("main", { key: where }, card))));
+        });
+        if (!label) {
+          assert.equal(box(), null, where);
+          assert.ok(document.body.textContent.includes(tr(hint)), where);
+          continue;
+        }
+        const choice = box() ?? assert.fail("no Always allow on " + where);
+        if (label !== true) assert.ok(choice.closest("label").textContent.includes(tr(label)), where);
+        const { refused } = disposition;
+        const changes = refused?.changes?.list ?? disposition.changeAccess?.changes;
+        if (changes) {
+          // Nobody watches the runs this allows. The card names each change it saves, and where the choice applies.
+          assert.ok(!changes.includes(send) || choice.closest("label").textContent.includes("friend@example.test"), where);
+          assert.ok(choice.closest("label").textContent.includes(tr("parts.permission.allRuns")), where);
+          assert.equal(choice.closest("label").textContent.includes(tr("dispatch.attachmentsAsk")), changes.includes(send), where);
+        }
+        if (refused) {
+          assert.ok(choice.closest("label").textContent.includes(tr(refused.reach === "schedules" ? "parts.permission.scheduledOnly" : "parts.permission.allRuns")), where);
+          assert.ok(document.body.textContent.includes("Review fixture"), where);
+        }
+        writes.length = 0;
+        await act(async () => choice.click());
+        await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === tr("parts.permission.save")).click());
+        assert.deepEqual(writes, [["/api/schedules/sch_law/permission",
+          { chatId: "chat_law", permissionId: stop.permissionId, via: "click", ...stopEvidence(stop) }]], where);
+        assert.equal(document.querySelector("h4").textContent, tr("parts.permission.stopped"), where);
+        if (refused) assert.ok(document.querySelector('a[href="/settings?section=privacy"]'), where);
+      }
+    }
+  });
+
   it("renders first-run, permission and error hints across desktop and mobile and links to the right podcast settings", async (t) => {
     const window = setupDom();
     const { Tooltip } = await import("radix-ui");

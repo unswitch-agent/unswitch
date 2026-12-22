@@ -29,6 +29,7 @@ export function claudeConfigDir(dataDir: string): string {
 
 export type ClaudeInvocation =
   | { action: "version" | "status" | "login" | "logout" }
+  | { action: "verify"; model: string }
   | { action: "complete"; model: string; system: string }
   | { action: "turn"; model: string; system: string; session: string; effort?: string; tools: string[]; bridgeToken: string };
 
@@ -37,11 +38,12 @@ export function parseClaudeInvocation(value: unknown): ClaudeInvocation {
   const v = value as Record<string, unknown>;
   switch (v.action) {
     case "version": case "status": case "login": case "logout": return { action: v.action };
-    case "complete": case "turn": break;
+    case "verify": case "complete": case "turn": break;
     default: throw new Error("Unknown Claude operation.");
   }
-  if (typeof v.system !== "string" || Buffer.byteLength(v.system) > 512 * 1024) throw new Error("Invalid Claude system prompt.");
   if (typeof v.model !== "string" || !["sonnet", "opus", "haiku"].includes(v.model)) throw new Error("Unknown Claude model.");
+  if (v.action === "verify") return { action: "verify", model: v.model };
+  if (typeof v.system !== "string" || Buffer.byteLength(v.system) > 512 * 1024) throw new Error("Invalid Claude system prompt.");
   const { model, system } = v;
   if (v.action === "complete") return { action: "complete", model, system };
   if (typeof v.session !== "string" || !CLAUDE_SESSION_UUID_RE.test(v.session) || v.resume !== undefined) throw new Error("Invalid Claude session.");
@@ -57,10 +59,15 @@ export function claudeCommand(call: ClaudeInvocation, turnDir: string, port: num
     case "status": return { args: ["auth", "status", "--json"] };
     case "login": return { args: ["auth", "login"] };
     case "logout": return { args: ["auth", "logout"] };
+    case "verify":
     case "complete":
     case "turn": {
       const args = ["-p", "--model", call.model, ...LOCKED_DOWN, "--system-prompt-file", path.join(turnDir, "system.txt"), "--mcp-config", path.join(turnDir, "mcp.json")];
-      if (call.action === "complete") return { args: [...args, "--output-format", "json", "--no-session-persistence"], mcp: '{"mcpServers":{}}' };
+      if (call.action !== "turn") {
+        args.push("--output-format", "json", "--no-session-persistence");
+        if (call.action === "verify") args.push("Reply with the single word: ready");
+        return { args, mcp: '{"mcpServers":{}}' };
+      }
       if (call.effort) args.push("--effort", call.effort);
       // Wildcard only Unswitch's own bridge namespace so tools added mid-turn via
       // `notifications/tools/list_changed` remain callable while Unswitch's RunSession

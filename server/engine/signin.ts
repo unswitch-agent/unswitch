@@ -112,7 +112,9 @@ export function startSignIn(providerId: string): SignInState {
 
   const fail = (err: unknown) => {
     if (stale()) return;
-    update(flow, { status: "error", error: plain(err), prompt: undefined });
+    flow.answer?.reject(err instanceof Error ? err : new Error("Sign-in failed."));
+    flow.answer = undefined;
+    update(flow, { status: "error", error: plain(err), prompt: undefined, url: undefined, instructions: undefined });
   };
 
   handler.start((patch) => !stale() && update(flow, patch), flow.abort.signal, askPrompt).then(finish, fail);

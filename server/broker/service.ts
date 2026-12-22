@@ -24,7 +24,7 @@ import { BrokerComposio } from "./composio.ts";
 import { BrokerTelegram } from "./telegram.ts";
 import { BrokerOpenBudget } from "./openbudget.ts";
 import { BrokerShop } from "./shop.ts";
-import { BrokerClawCall } from "./clawcall.ts";
+import { BrokerTelebee } from "./telebee.ts";
 import { isConnectorRequest } from "./connector-requests.ts";
 import { TransactionReview } from "./transaction.ts";
 import { DesktopAuthority } from "./desktop-authority.ts";
@@ -40,7 +40,7 @@ import {
 } from "./host-permissions.ts";
 import { BrokerHttpMcpPool } from "./http-mcp.ts";
 import { ModelDownloads } from "./model-downloads.ts";
-import { type BrokerFrame, MAX_BROKER_FRAME_BYTES } from "./protocol.ts";
+import { type BrokerFrame, MAX_BROKER_FRAME_BYTES, TaskPermissionRequired } from "./protocol.ts";
 import { authorizeProviderSend, ProviderCheckChannel } from "./provider-authority.ts";
 import { ProviderProxies } from "./provider-proxies.ts";
 import { dispatchBrowserRpc } from "./rpc/browser.ts";
@@ -79,10 +79,10 @@ export interface BrokerServerOptions {
   confirmHostPermission?: (message: string) => Promise<void>;
   /** Test-only: loopback/mock base URL override for ElevenLabs proxy tests. */
   elevenLabsBaseUrl?: string;
-  /** Test-only: fetch implementation for Garmin/Oura/ElevenLabs provider proxies. */
+  /** Test-only: fetch implementation for Garmin/Oura/ElevenLabs proxies and the Claude Code gateway. */
   providerFetch?: typeof fetch;
-  /** Test-only (NODE_ENV=test): fetch implementation for ClawCall broker tests. */
-  clawcallFetch?: typeof fetch;
+  /** Test-only (NODE_ENV=test): fetch implementation for Telebee broker tests. */
+  telebeeFetch?: typeof fetch;
   /** Test-only (NODE_ENV=test): fetch implementations for manual update checks and Composio attachment staging. */
   updateFetch?: typeof fetch;
   attachmentFetch?: typeof fetch;
@@ -125,7 +125,7 @@ export class BrokerServer {
   private readonly telegram: BrokerTelegram;
   private readonly openBudget: BrokerOpenBudget;
   private readonly shop: BrokerShop;
-  private readonly clawCall: BrokerClawCall;
+  private readonly telebee: BrokerTelebee;
   private readonly proxies: ProviderProxies;
   private readonly vault: EncryptedVaultStore;
   private readonly piModels: ReturnType<typeof createPiModels>;
@@ -218,6 +218,7 @@ export class BrokerServer {
       dataDir: this.dataDir,
       vault: this.vault,
       spawnPolicy: this.spawnPolicy,
+      claudeProviderFixture: opts.providerFetch,
       getHostPermissions: () => this.hostPermissions,
       getTransactions: () => this.transactions,
       getDesktopAuthority: () => this.desktopAuthority,
@@ -347,7 +348,7 @@ export class BrokerServer {
     this.telegram = new BrokerTelegram(this.vault, this.dataDir, fixtureFetch);
     this.openBudget = new BrokerOpenBudget(this.vault, this.dataDir);
     this.shop = new BrokerShop(this.dataDir, fixtureFetch);
-    this.clawCall = new BrokerClawCall(this.vault, this.dataDir, process.env.NODE_ENV === "test" ? wrapFetch(opts.clawcallFetch) : undefined);
+    this.telebee = new BrokerTelebee(this.vault, this.dataDir, process.env.NODE_ENV === "test" ? wrapFetch(opts.telebeeFetch) : undefined);
     this.sessions = new BrowserSessions(
       this.vault, opts.launcherSecret, undefined,
       opts.confirmHostPermission,
@@ -480,7 +481,7 @@ export class BrokerServer {
     this.inFlightAborts.clear();
     this.telegram.close();
     this.shop.close();
-    await Promise.all([this.composio.close(), this.openBudget.close(), this.clawCall.close(), this.httpMcp.closeAll()]);
+    await Promise.all([this.composio.close(), this.openBudget.close(), this.telebee.close(), this.httpMcp.closeAll()]);
     for (const channel of this.channels) channel.destroy();
     this.channels.clear();
     await this.spawner.stopAll();
@@ -549,7 +550,7 @@ export class BrokerServer {
               return;
             }
             const reqParams = frame.params && typeof frame.params === "object" && !Array.isArray(frame.params) ? frame.params : {};
-            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget|shop|clawcall)\./.test(frame.method) ||
+            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget|shop|telebee)\./.test(frame.method) ||
               /^telegram\.(start|pair)$/.test(frame.method);
             if (providerRequest && this.activeProviderRequests >= 8) {
               send({ type: "res", id: frame.id, ok: false, error: "Too many active provider requests. Try again after one finishes." });
@@ -564,7 +565,8 @@ export class BrokerServer {
               this.dispatch(frame.id, frame.method, reqParams, { abort, emitEvent, send, ownedChildren, transfers, channel: sock, unattended: frame.unattended === true, authority: frame.authority }),
             )
               .then((result) => send({ type: "res", id: frame.id, ok: true, result }))
-              .catch((err) => send({ type: "res", id: frame.id, ok: false, error: err instanceof Error ? err.message : String(err) }))
+              .catch((err) => send({ type: "res", id: frame.id, ok: false, error: err instanceof Error ? err.message : String(err),
+                ...(err instanceof TaskPermissionRequired ? { refused: err.permission } : {}) }))
               .finally(() => {
                 if (providerRequest) this.activeProviderRequests--;
                 ownedRequests.delete(abort);
@@ -657,7 +659,7 @@ export class BrokerServer {
       telegram: this.telegram,
       openBudget: this.openBudget,
       shop: this.shop,
-      clawCall: this.clawCall,
+      telebee: this.telebee,
       direct: this.direct,
       hostPermissions: this.hostPermissions,
       webPolicy: this.webPolicy,

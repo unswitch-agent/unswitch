@@ -148,3 +148,65 @@ it("one click on a real chat card allows an account change in the chat and in th
   assert.equal(prompts.length, 0, "the broker never asked again");
   assert.equal(calls.mock.callCount(), 2);
 });
+
+it("Always allow on a task a person runs covers its automatic runs, and only that card says so", async t => {
+  const { conn, sign, calls, prompts, list } = await fixture(t);
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { RunSession } = await import("../server/engine/session.ts");
+  const { buildDirectMailTools } = await import("../server/connectors/direct/mail.ts");
+  const { syncDirectAccountsFromBroker } = await import("../server/connectors/direct/store.ts");
+  const { withChatDispatch, withScheduledDispatch } = await import("../server/broker/client.ts");
+  const { setScheduledAccess } = await import("../server/schedules/connectors.ts");
+  const { ApprovalPermissionChoice } = await import("../src/features/chat/ApprovalPermissionChoice.tsx");
+  const { sendApproval } = await import("../src/lib/disclosureDecision.ts");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const { translate, loadCatalog } = await import("../src/locales/index.ts");
+  const { waitsForApproval } = await import("./helpers/wait-for-approval.ts");
+  Object.assign(conn, { live: true, access: "ask", standing: [], disclosurePolicy: "ask", readPolicy: "allow" });
+  await syncDirectAccountsFromBroker();
+  setScheduledAccess(user(LOCAL_USER), "imap-mail", true);
+  calls.mock.mockImplementation(async () => ({ visible: { accepted: ["friend@example.test"], rejected: [], unconfirmed: [] }, blind: { rejected: 0, unconfirmed: 0 } }));
+  let session;
+  t.mock.method(api, "decide", async (id, body) => {
+    await sign("chats/" + id + "/decisions", body);
+    assert.ok(session.decide(body));
+    return { ok: true };
+  });
+  const start = (mode, to) => {
+    const id = "reach-" + mode + "-" + to.split("@")[0];
+    const chat = { id, title: "Fixture", createdAt: 1, updatedAt: 1, projectId: null, model: null, running: false, waiting: null,
+      pinned: false, memoryPaused: true, preview: "", privateSources: [], ...(mode === "chat" ? {} : { scheduledTaskId: "sch_reach" }) };
+    user(LOCAL_USER).chats.push(chat);
+    session = new RunSession(LOCAL_USER, chat, { provider: "fixture", id: "fixture", name: "Fixture" }, buildDirectMailTools("imap-mail"), { unattended: mode === "automatic" });
+    const call = () => session.callTool("send", "imap_mail_send", { to, subject: "Planning", body: "Hello", account: "reader@example.test" }, AbortSignal.timeout(5000));
+    return { id, work: mode === "chat" ? withChatDispatch(id, call) : withScheduledDispatch("sch_reach." + "a".repeat(64), mode === "automatic", call) };
+  };
+  const { settings } = useApp.getState();
+  t.after(() => { useApp.setState({ settings }); session?.stop(); });
+  for (const [mode, to, reach, automatic] of [
+    ["chat", "chat@example.test", "dispatch.interactive", false], ["manual", "task@example.test", "dispatch.everywhere", true],
+  ]) {
+    const { id, work } = start(mode, to);
+    assert.ok(await waitsForApproval(session, work), mode);
+    const card = session.current.parts?.find(p => p.type === "approval");
+    for (const locale of ["en", "pt-BR", "bg"]) {
+      await loadCatalog(locale);
+      useApp.setState({ settings: { ...settings, locale } });
+      const html = renderToStaticMarkup(createElement(ApprovalPermissionChoice, { part: card, label: "Always allow", value: false, onChange: () => {}, disabled: false }));
+      const other = reach === "dispatch.everywhere" ? "dispatch.interactive" : "dispatch.everywhere";
+      assert.deepEqual([html.includes(translate(locale, reach)), html.includes(translate(locale, other)), html.includes(to), html.includes(translate(locale, "dispatch.attachmentsAsk"))],
+        [true, false, true, automatic], mode + " " + locale);
+    }
+    await sendApproval(id, card, { decision: "approve", via: "click", always: true });
+    const sent = await work;
+    assert.equal(sent.isError, false, sent.text);
+    assert.equal((await list()).saved.find(row => row.changes?.list[0]?.sensitive?.target === to)?.reach, automatic ? "everywhere" : undefined, mode);
+    const before = calls.mock.callCount();
+    const next = await start("automatic", to).work;
+    assert.deepEqual([next.isError !== true, calls.mock.callCount() - before], [automatic, automatic ? 1 : 0], mode + ": " + next.text);
+    assert.equal(Boolean(session.stoppedFor), !automatic, mode);
+  }
+  assert.equal(prompts.length, 0, "the broker never asked again");
+});

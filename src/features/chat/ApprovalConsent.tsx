@@ -93,6 +93,7 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
   const inRouter = useInRouterContext();
   const part = "status" in approval ? approval : undefined;
   const offer = part ? deriveRememberOffer(part) : approval.remember;
+  const refused = "refused" in approval ? approval.refused : undefined;
   const target = offer?.kind === "disclosure-trust" ? offer.target : undefined;
   const owner = target?.kind === "plugin" ? target.pluginId : target?.kind === "connection" ? target.app : approval.app;
   const name = useApp(s => s.connections.find(c => c.app === owner)?.name ?? s.plugins.find(p => p.id === owner)?.name);
@@ -110,6 +111,7 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
   const location = chatTyping ? {
     to: "/settings?section=browser", path: [t("nav.settings"), t("browser.site.title"), t("browser.chatTyping.title")],
   } : chatRead ? chatLocation(health, t)
+    : refused ? { to: "/settings?section=privacy", path: [t("nav.settings"), t("settings.nav.privacy"), t("dispatch.title")] }
     : offer && permissionLocation(offer, name || owner || t("parts.approval.thisApp"), approval.account, t);
   const trust = offerTrust(offer);
   const trustLocation = trust && !chatTyping && !chatRead
@@ -133,6 +135,8 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
     }
   } else if (savedSchedule) {
     text = t("parts.permission.saved");
+  } else if (refused) {
+    text = approval.reason ?? "";
   } else if (target?.kind === "plugin") {
     text = isLookupDisclosurePlugin(target.pluginId)
       ? t(lookupTrustLabels(target.pluginId).hint, { name: target.label })
@@ -146,10 +150,10 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
 
   return (
     <div className="min-w-0 text-xs leading-relaxed text-ink-2 [overflow-wrap:anywhere]"
-      data-approval-consent={chatTyping ? "browser-typing-chat" : desktopSession ? "desktop-session" : offer?.kind ?? reason ?? "once"}
+      data-approval-consent={chatTyping ? "browser-typing-chat" : desktopSession ? "desktop-session" : offer?.kind ?? (refused ? "refused" : reason ?? "once")}
       data-approval-owner={chatTyping ? consentControlId("browser-typing-chat")
         : chatRead ? consentControlId(health ? "health-chat" : "account-read-chat") : offer && offerControlId(offer)}>
-      {text && <p>{text}{scheduled && !receipt && !savedSchedule && <> {t("parts.permission.schedule")}</>}</p>}
+      {text && <p>{text}{scheduled && !receipt && !savedSchedule && !refused && <> {t("parts.permission.schedule")}</>}</p>}
       {browserSession?.actions && <p>{t("browser.session.actionsRequested")}</p>}
       {browserSession?.resources && part?.browserSession && <p>{t("browser.session.resourcesRequested", { site: part.browserSession.origin })}</p>}
       {locations.map(({ to, path }) => part?.status !== "pending" && inRouter

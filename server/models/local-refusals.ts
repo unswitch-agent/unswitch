@@ -23,6 +23,7 @@ const REFUSALS: ReadonlyMap<string, LocalRefusal> = new Map([
   ["Unlock the vault to see saved permissions.", "approval_unavailable"],
   ["Remove a saved permission in Settings before adding another.", "approvals_full"],
   ["Remove the credential before sending. Saved trust cannot authorize sharing it.", "secret_blocked"],
+  ["Remove the managed credential before sharing this content.", "secret_blocked"],
   ["Cannot safely inspect the outgoing content. Reduce it before sending.", "content_unchecked"],
   ["Permission scope too large. Split this request.", "content_unchecked"],
 ]);

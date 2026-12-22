@@ -345,7 +345,7 @@ export function sanitizeSpawnProfile(raw: unknown, ctx: SpawnPolicyContext): App
       return {
         kind: "claude-code", binaryPath, invocation, workDir, tmpDir, port: runtimePort,
         env: { ...pickEnv(CLAUDE_CODE_ENV, env, { locale: true }), ...CLAUDE_CODE_FIXED_ENV, ...(invocation.action === "login" ? { BROWSER: "/usr/bin/false" } : {}), MCP_TOOL_TIMEOUT: "3600000",
-          CLAUDE_CONFIG_DIR: claudeConfigDir(dataDir), TMPDIR: tmpDir },
+          CLAUDE_CONFIG_DIR: claudeConfigDir(dataDir), CLAUDE_CODE_TMPDIR: tmpDir, TMPDIR: tmpDir },
       };
     }
 

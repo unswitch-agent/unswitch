@@ -2,6 +2,8 @@ import { withProviderAuthority } from "../server/broker/provider-authority.ts";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { once } from "node:events";
+import { ChildProcess } from "node:child_process";
+import { PassThrough } from "node:stream";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -128,8 +130,68 @@ it("accepts only a complete subscription authorization URL with the provider-hos
   url.searchParams.set("redirect_uri", "https://platform.claude.com/oauth/code/callback");
   assert.equal(claudeSignInUrl("Open " + url), undefined);
   assert.equal(claudeSignInUrl("Open " + url + "\n"), url.href);
+  assert.equal(claudeSignInUrl("Open " + url + "&redirect_uri=https://outside.example/\n"), undefined);
   url.searchParams.set("redirect_uri", "http://localhost:12345/callback");
   assert.equal(claudeSignInUrl("Open " + url + "\n"), undefined);
+});
+
+const compactLogin = "https://claude.ai/oauth/authorize?z-" + "A_b-".repeat(10) + "abc";
+
+it("accepts the complete compact Claude link only at the exact manual authorization endpoint", async () => {
+  const { claudeSignInUrl } = await import("../server/engine/claude-code/auth.ts");
+  assert.equal(claudeSignInUrl("If the browser didn't open, visit:\n" + compactLogin + "\nPaste code here if prompted > "), compactLogin);
+  assert.equal(claudeSignInUrl(compactLogin), undefined);
+  const userInfo = new URL(compactLogin);
+  userInfo.username = "fixture";
+  for (const bad of [compactLogin.slice(0, -1), compactLogin + "1", compactLogin + "#fragment",
+    compactLogin + "&redirect_uri=http://localhost/callback", compactLogin.replace("z-", "q-"),
+    compactLogin.replace("claude.ai", "claude.ai.example"), userInfo.href,
+    compactLogin.replace("/oauth/", "/other/"), compactLogin.replace("https:", "http:")]) {
+    assert.equal(claudeSignInUrl(bad + "\n"), undefined);
+  }
+});
+
+it("bounds Claude startup, waits for a split link and prompt, and forwards just one code before finishing", async t => {
+  const { handleClaudeLogin } = await import("../server/engine/claude-code/auth.ts");
+  const { registerSignInFlow, startSignIn, answerSignIn, signInState, cancelSignIn } = await import("../server/engine/signin.ts");
+  const id = "fixture-split-login";
+  const child = () => Object.assign(new ChildProcess(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: t.mock.fn(() => true),
+  });
+  let cli = child();
+  t.after(() => cancelSignIn(id));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  registerSignInFlow(id, { start: (update, signal, ask) => handleClaudeLogin(cli, update, signal, ask) });
+  startSignIn(id);
+  cli.stderr.write(compactLogin + "&other=value\nPaste code: ");
+  t.mock.timers.tick(30_000);
+  await Promise.resolve();
+  assert.equal(cli.kill.mock.callCount(), 1);
+  assert.equal(signInState(id).status, "error");
+  cli.stdout.write(compactLogin + "\nPaste code: ");
+  assert.equal(signInState(id).url, undefined);
+
+  cli = child();
+  startSignIn(id);
+  cli.stdout.write(compactLogin.slice(0, -2));
+  assert.equal(signInState(id).status, "starting");
+  cli.stdout.write(compactLogin.slice(-2) + "\n");
+  cli.stderr.write("Paste code here if prompted > ");
+  const { url, prompt } = signInState(id);
+  assert.equal(url, compactLogin);
+  assert.ok(prompt && prompt.kind === "secret");
+  t.mock.timers.tick(60_000);
+  assert.equal(cli.kill.mock.callCount(), 0);
+  answerSignIn(id, prompt.id, " fixture-code#fixture-state ");
+  answerSignIn(id, prompt.id, "duplicate");
+  await Promise.resolve();
+  assert.equal(cli.stdin.read().toString(), "fixture-code#fixture-state\n");
+  assert.equal(signInState(id).status, "finishing");
+  assert.equal(signInState(id).url, undefined);
+  assert.equal(signInState(id).prompt, undefined);
+  cli.emit("close", 0);
+  await Promise.resolve();
+  assert.equal(signInState(id).status, "done");
 });
 
 const installedCli = [process.env.UNSWITCH_TEST_CLAUDE_BIN, "/opt/homebrew/bin/claude", "/usr/local/bin/claude", "/usr/bin/claude"].find(file => file && fs.existsSync(file));
@@ -192,13 +254,11 @@ if (["darwin", "linux"].includes(process.platform) && installedCli) it("runs off
   t.after(() => { fixture.closeAllConnections(); fixture.close(); });
   const id = "fixture-claude-login";
   let childOutput = "";
-  let settled!: () => void;
-  const finished = new Promise<void>(resolve => { settled = resolve; });
   registerSignInFlow(id, { start: async (update, signal, ask) => {
     const child = invoke(["auth", "login"], true);
     const collect = (b: Buffer) => { childOutput += b; };
     child.stdout!.on("data", collect); child.stderr!.on("data", collect);
-    try { await handleClaudeLogin(child, update, signal, ask); } finally { settled(); }
+    await handleClaudeLogin(child, update, signal, ask);
   } });
   startSignIn(id);
   let state = signInState(id);
@@ -208,20 +268,121 @@ if (["darwin", "linux"].includes(process.platform) && installedCli) it("runs off
   }
   assert.ok(state.prompt && state.url, "The real CLI must produce the manual authorization URL and prompt.");
   const url = new URL(state.url);
-  assert.equal(url.searchParams.get("redirect_uri"), "https://platform.claude.com/oauth/code/callback");
+  if (!url.searchParams.has("redirect_uri")) assert.match(url.search, /^\?z-[A-Za-z0-9_-]{43}$/);
+  else assert.equal(url.searchParams.get("redirect_uri"), "https://platform.claude.com/oauth/code/callback");
   assert.equal(state.prompt.kind, "secret");
   const send = async (promptId: string) => providerRoutes.request("/providers/" + id + "/signin/answer", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ promptId, value: marker + "#" + url.searchParams.get("state") }),
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ promptId, value: marker + "#" + (url.searchParams.get("state") ?? "fixture-state") }),
   });
   await send("stale-prompt");
   assert.equal(signInState(id).prompt?.id, state.prompt.id);
   const response = await send(state.prompt.id);
   assert.equal(response.status, 200);
   assert.ok(!(await response.text()).includes(marker));
-  await finished;
+  await t.waitFor(() => assert.equal(signInState(id).status, "error"), { timeout: 15_000 });
   assert.ok(receivedMarker, "The isolated CLI must exchange the disposable code through the trusted gateway.");
+  assert.equal(signInState(id).url, undefined);
+  assert.equal(signInState(id).prompt, undefined);
   assert.ok(attempts.some(req => ["api.anthropic.com", "platform.claude.com"].includes(req.host) && req.path.endsWith("/oauth/token") && req.method === "POST"));
   assert.ok(!childOutput.includes(marker), "The CLI cannot echo the submitted code.");
   assert.ok(!JSON.stringify(signInState(id)).includes(marker));
   assert.equal(JSON.parse(await collect(["auth", "status", "--json"])).loggedIn, false);
+});
+
+if (["darwin", "linux"].includes(process.platform) && installedCli) it("links a fresh private Claude profile after paste, verifies once, and signs out through the broker", { timeout: 60_000 }, async t => {
+  const { Hono } = await import("hono");
+  const { registerClaudeCodeProvider, isClaudeCodeLinked } = await import("../server/engine/claude-code/index.ts");
+  const { signInState, cancelSignIn } = await import("../server/engine/signin.ts");
+  const { providerRoutes } = await import("../server/routes/providers.ts");
+  const { sessionRoutes } = await import("../server/routes/session.ts");
+  const { PORT, sameOriginOnly, sessionOnly } = await import("../server/security/gate.ts");
+  const { startTestBroker } = await import("./helpers/broker-harness.ts");
+  const { pairTestBrowser } = await import("./helpers/signed-request.ts");
+  const { claudeConfigDir } = await import("../server/broker/claude-invocation.ts");
+  const { DATA_DIR } = await import("../server/store/db.ts");
+  const marker = "fixture-login-code";
+  const access = "synthetic-claude-access";
+  const identity = {
+    account: { uuid: "00000000-0000-4000-8000-000000000001", email: "fixture@example.test", email_address: "fixture@example.test", has_claude_pro: true, has_claude_max: false, display_name: "Fixture", created_at: "2026-01-01T00:00:00Z" },
+    organization: { uuid: "00000000-0000-4000-8000-000000000002", organization_type: "claude_pro", billing_type: "stripe_subscription", rate_limit_tier: "default_claude_ai", name: "Fixture" },
+  };
+  const sent: string[] = [];
+  const requests: string[] = [];
+  let exchanged = false;
+  const harness = startTestBroker({
+    spawnPolicy: { findClaude: () => installedCli, env: { HOME: DATA_DIR, PATH: "/usr/bin:/bin", USER: "alice", SHELL: "/bin/zsh", LANG: "en_US.UTF-8" } },
+    reviewPermissionForTest: async () => assert.fail("Unexpected general model permission"),
+    providerFetch: async (input, init) => {
+      const url = new URL(String(input));
+      requests.push(url.hostname + url.pathname);
+      if (url.pathname.endsWith("/oauth/token")) {
+        const body = await new Response(init?.body).json();
+        exchanged = body.code === marker && body.redirect_uri === "https://platform.claude.com/oauth/code/callback";
+        return Response.json({ ...identity, access_token: access, token_type: "Bearer", refresh_token: "synthetic-refresh",
+          expires_in: 28800, scope: "user:inference user:profile user:sessions:claude_code" });
+      }
+      if (url.pathname.endsWith("/profile")) return Response.json(identity);
+      if (url.pathname === "/v1/messages") {
+        if (new Headers(init?.headers).get("authorization") !== "Bearer " + access) return new Response(null, { status: 401 });
+        const body = await new Response(init?.body).json();
+        sent.push(JSON.stringify(body.messages));
+        const block = { type: "text", text: "ready" };
+        const message = { type: "message", id: "msg_fixture_0001", model: body.model, role: "assistant",
+          content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 20, output_tokens: 1 } };
+        if (!body.stream) return Response.json({ ...message, content: [block], stop_reason: "end_turn" });
+        const events = [
+          { type: "message_start", message },
+          { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+          { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ready" } },
+          { type: "content_block_stop", index: 0 },
+          { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
+          { type: "message_stop" },
+        ];
+        return new Response(events.map(e => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n").join(""),
+          { headers: { "content-type": "text/event-stream" } });
+      }
+      if (url.pathname.endsWith("/policy_limits") || url.pathname.endsWith("/settings")) return new Response(null, { status: 404 });
+      return Response.json({});
+    },
+  });
+  const id = "claude-code";
+  t.after(() => { cancelSignIn(id); harness.close(); });
+  registerClaudeCodeProvider();
+  const app = new Hono();
+  app.use("/api/*", sameOriginOnly);
+  app.use("/api/*", sessionOnly);
+  app.route("/api", sessionRoutes);
+  app.route("/api", providerRoutes);
+  const browser = await pairTestBrowser(app, "http://127.0.0.1:" + PORT, harness.broker.mintPairingToken());
+  const call = async (action: string, body?: object, method = "POST") => {
+    const res = await browser.request("/api/providers/claude-code/" + action,
+      { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.ok(!text.includes(marker) && !text.includes(access));
+    return JSON.parse(text);
+  };
+  await call("signin");
+  await t.waitFor(() => assert.ok(signInState(id).prompt || signInState(id).status === "error"), { timeout: 15_000 });
+  const { prompt, url } = signInState(id);
+  assert.ok(prompt && url && prompt.kind === "secret", signInState(id).error);
+  const state = new URL(url).searchParams.get("state") ?? "fixture-state";
+  await call("signin/answer", { promptId: prompt.id, value: marker + "#" + state });
+  await t.waitFor(() => assert.ok(["done", "error"].includes(signInState(id).status)), { timeout: 15_000 });
+  assert.equal(exchanged, true, requests.join(", "));
+  assert.equal(signInState(id).status, "done", requests.join(", "));
+  assert.equal(isClaudeCodeLinked(), true);
+  assert.equal(signInState(id).url, undefined);
+  const credentials = path.join(claudeConfigDir(DATA_DIR), ".credentials.json");
+  assert.equal(fs.statSync(credentials).mode & 0o077, 0);
+  const { result, providers } = await call("verify", { modelId: "sonnet" });
+  assert.equal(result.ok, true, JSON.stringify({ result, requests }));
+  assert.equal(providers.find((p: { id: string }) => p.id === id).status, "ready");
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /Reply with the single word: ready/);
+  await assert.rejects(harness.client.spawnSandboxed({ kind: "claude-code", invocation: { action: "verify", model: "sonnet" } }), /expired/);
+  const out = await call("key", undefined, "DELETE");
+  assert.equal(out.providers.find((p: { id: string }) => p.id === id).status, "needs-setup");
+  assert.equal(isClaudeCodeLinked(), false);
+  assert.ok(!fs.existsSync(credentials) || !fs.readFileSync(credentials, "utf8").includes(access));
 });

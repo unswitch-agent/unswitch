@@ -35,7 +35,7 @@ import { closeGuest } from "./guest-session.ts";
 import { codeSession } from "./code-session.ts";
 import { friendlyRunError, WorkerStartupError } from "./errors.ts";
 import { explainSignInError, SignInError } from "./renewal.ts";
-import type { ModelRef, ScheduleApproval } from "../../shared/types.ts";
+import type { ModelRef, ScheduleStop } from "../../shared/types.ts";
 import { canScheduleTool } from "../schedules/connectors.ts";
 import { type RunPhaseSnapshot, RunSession, type RunSessionOptions } from "./session.ts";
 import type { SafeStreamDiagnostics } from "../models/stream-errors.ts";
@@ -55,7 +55,7 @@ export interface RunCompletedInfo {
   chatId: string;
   status: "done" | "error" | "stopped";
   error?: string;
-  stoppedFor?: ScheduleApproval;
+  stoppedFor?: ScheduleStop;
 }
 
 type RunCompletedListener = (info: RunCompletedInfo) => void;
@@ -716,8 +716,8 @@ async function executeTurn(
     const friendly = startupError?.card ?? friendlyRunError(providerName, failure, failureDiagnostics, {
       localOnly: Boolean(ref && isLocalOnlyProvider(ref.provider)),
       locale: state.settings.locale,
-      phase: session.phaseSnapshot(),
-      failedRequest,
+      phase: session.phaseSnapshot(), failedRequest, credentialPlace: session.credentialPlace,
+      task: chat.todayRunId ? "today" : chat.scheduledTaskId ? "schedule" : undefined,
     });
     session.finish("error", friendly);
     notifyRunCompleted({ userId, chatId, status: "error", error: friendly.detail });

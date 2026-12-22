@@ -23,7 +23,7 @@ const message = { role: "user", content: text, timestamp: 1 };
 const tool = { role: "toolResult", content: [{ type: "text", text: "fixture@example.test" }] };
 const fields = [...MODEL_DISCLOSURE_CATEGORIES, "sensitive"] as const;
 
-async function start(t: TestContext) {
+async function start(t: TestContext, realCompletion = false) {
   const prompts: DispatchPermission[] = [];
   const broker = startTestBroker({
     confirmHostPermission: async () => assert.fail("Unexpected native permission"),
@@ -48,8 +48,8 @@ async function start(t: TestContext) {
   const pi = broker.broker["piModels"];
   const deliveries: unknown[] = [];
   const reply = { role: "assistant", content: [{ type: "text", text: "ready" }], stopReason: "stop" };
-  t.mock.method(pi, "completeSimple", async (_model: unknown, context: unknown) => { deliveries.push(context); return reply; });
-  t.mock.method(pi, "streamSimple", (_model: unknown, context: unknown) => {
+  if (!realCompletion) t.mock.method(pi, "completeSimple", async (_model: unknown, context: unknown) => { deliveries.push(context); return reply; });
+  if (!realCompletion) t.mock.method(pi, "streamSimple", (_model: unknown, context: unknown) => {
     deliveries.push(context);
     return { async *[Symbol.asyncIterator]() { yield { type: "text_delta", delta: "ready" }; }, async result() { return reply; } };
   });
@@ -83,6 +83,89 @@ it("signed provider verification sends exactly one fixed probe without asking fo
 
 it("a cancelled verification does not blame the provider", () => {
   assert.match(explainVerifyFailure("OpenRouter", "Fixture", "Request was cancelled.").problem ?? "", /cancelled/i);
+});
+
+it("verifies GPT-6.1 Sol with a saved ChatGPT sign-in, including a slow first response, abort and retry", async t => {
+  resetUser(LOCAL_USER);
+  registerPiProviders();
+  const { broker, prompts, sign } = await start(t, true);
+  t.after(broker.close);
+  const access = "fixture-chatgpt-access";
+  await broker.vault.withEnrollment("openai", () => broker.vault.modify("openai", async () => ({
+    type: "oauth", access, refresh: "fixture-refresh", expires: Date.now() + 3_600_000,
+  })));
+  const modelId = "gpt-6.1-sol";
+  const verify = () => sign("/api/providers/openai/verify", { modelId });
+  const timeout = AbortSignal.timeout;
+  let elapsed = 31_000;
+  const deadlines = new Map<AbortController, number>();
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    if (ms !== 30_000 && ms !== 90_000) return timeout(ms);
+    const controller = new AbortController();
+    deadlines.set(controller, ms);
+    return controller.signal;
+  });
+  const sent: Request[] = [];
+  let outcome = "completed";
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push(new Request(input, init));
+    // Advance the setup deadline with the request in flight, without sleeping or retrying.
+    for (const [controller, ms] of deadlines) {
+      if (elapsed >= ms) controller.abort(new DOMException("Timeout", "TimeoutError"));
+    }
+    deadlines.clear();
+    const item = { id: "msg_fixture_0001", type: "message", role: "assistant", status: "completed",
+      content: [{ type: "output_text", text: "ready", annotations: [] }] };
+    const response = { id: "resp_fixture", object: "response", model: modelId, output: [item] };
+    const events = [
+      { type: "response.created", response: { ...response, status: "in_progress", output: [] } },
+      { type: "response.output_item.done", output_index: 0, item },
+      { type: "response." + outcome, response: { ...response, status: outcome,
+        ...(outcome === "incomplete" ? { incomplete_details: { reason: "max_output_tokens" } } : {}) } },
+    ];
+    return new Response(events.map(e => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n").join(""),
+      { headers: { "content-type": "text/event-stream" } });
+  });
+  const first = await verify();
+  assert.equal(first.result.ok, true, JSON.stringify(first.result));
+  assert.equal(first.result.model.id, modelId);
+  assert.equal(first.providers.find((p: { id: string }) => p.id === "openai").auth, "sign-in");
+  assert.equal(sent.length, 1);
+  const request = sent[0]!;
+  assert.equal(request.url, "https://api.openai.com/v1/responses");
+  assert.equal(request.headers.get("authorization"), "Bearer " + access);
+  const body = await request.json();
+  assert.equal(body.model, modelId);
+  assert.equal(body.stream, true);
+  assert.equal(body.store, false);
+  assert.equal(body.reasoning.effort, "low");
+  assert.equal(body.max_output_tokens, undefined);
+  assert.equal(body.input.length, 1);
+  assert.match(JSON.stringify(body.input), /Reply with the single word: ready/);
+  assert.equal(body.tools, undefined);
+  elapsed = 90_000;
+  const interrupted = await verify();
+  assert.equal(interrupted.result.ok, false);
+  assert.match(interrupted.result.problem, /timed out/);
+  assert.doesNotMatch(JSON.stringify(interrupted), /reason=aborted|OpenAI returned an error|fixture-chatgpt-access/);
+  assert.equal(sent.length, 2);
+  elapsed = 0;
+  const aborted = t.mock.method(broker.broker["piModels"], "completeSimple", async () =>
+    ({ stopReason: "aborted", content: [], errorMessage: "AbortError" }));
+  const cancelled = await verify();
+  aborted.mock.restore();
+  assert.equal(cancelled.result.ok, false);
+  assert.match(cancelled.result.problem, /cancelled/i);
+  assert.equal(cancelled.result.detail, undefined);
+  assert.equal(cancelled.providers.find((p: { id: string }) => p.id === "openai").auth, "sign-in");
+  outcome = "incomplete";
+  assert.equal((await verify()).result.ok, false);
+  outcome = "completed";
+  assert.equal((await verify()).result.ok, true);
+  assert.equal((await sign("/api/providers/openai/verify", { modelId: "unknown-fixture" })).result.ok, false);
+  assert.equal(sent.length, 4);
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(await broker.client.call("permissions.list"), { pending: null, saved: [] });
 });
 
 it("complete signed chat trust covers tool turns across chats and vault restart", async t => {

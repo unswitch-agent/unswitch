@@ -1,30 +1,30 @@
 import { ShieldCheck } from "lucide-react";
 import { useState } from "react";
-import type { ClawCallInboundMode, ClawCallInboundSettings, ClawCallStatus } from "@shared/clawcall";
+import type { TelebeeInboundMode, TelebeeInboundSettings, TelebeeStatus } from "@shared/telebee";
 import { Button, Choices, Switch } from "@/design/ui";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 
-const BASE = "/plugins/clawcall";
+const BASE = "/plugins/telebee";
 
-export function ClawCallInboundPanel({
+export function TelebeeInboundPanel({
   status,
   disabled,
   onStatus,
 }: {
-  status: ClawCallStatus;
+  status: TelebeeStatus;
   disabled: boolean;
-  onStatus: (next: ClawCallStatus) => void;
+  onStatus: (next: TelebeeStatus) => void;
 }) {
   const t = useT();
-  const [draft, setDraft] = useState<ClawCallInboundSettings>(status.inbound);
+  const [draft, setDraft] = useState<TelebeeInboundSettings>(status.inbound);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [saved, setSaved] = useState(false);
 
   const inboundAllowed = status.inboundCapable === true;
 
-  const toggleCalendar = (app: ClawCallStatus["availableCalendars"][number]["app"], accountId: string, connectedAt?: number) => {
+  const toggleCalendar = (app: TelebeeStatus["availableCalendars"][number]["app"], accountId: string, connectedAt?: number) => {
     setSaved(false);
     setDraft((prev) => {
       const exists = prev.calendarAvailability.accounts.some((a) => a.app === app && a.accountId === accountId);
@@ -57,7 +57,7 @@ export function ClawCallInboundPanel({
     setError(undefined);
     setSaved(false);
     try {
-      const next = await apiRequest<ClawCallStatus>("PATCH", `${BASE}/inbound`, draft);
+      const next = await apiRequest<TelebeeStatus>("PATCH", `${BASE}/inbound`, draft);
       onStatus(next);
       setDraft(next.inbound);
       setSaved(true);
@@ -73,33 +73,33 @@ export function ClawCallInboundPanel({
       <div className="flex items-start gap-2">
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
         <div className="space-y-0.5">
-          <h4 className="ui-heading text-ink">{t("clawcall.inbound.title")}</h4>
-          <p className="ui-hint text-ink-2">{t("clawcall.inbound.hint")}</p>
+          <h4 className="ui-heading text-ink">{t("telebee.inbound.title")}</h4>
+          <p className="ui-hint text-ink-2">{t("telebee.inbound.hint")}</p>
         </div>
       </div>
 
       {!inboundAllowed && (
-        <p className="rounded-xl bg-warn-soft px-3 py-2 text-xs text-ink">{t("clawcall.inbound.planRequired")}</p>
+        <p className="rounded-xl bg-warn-soft px-3 py-2 text-xs text-ink">{t("telebee.inbound.planRequired")}</p>
       )}
 
-      <Choices<ClawCallInboundMode>
+      <Choices<TelebeeInboundMode>
         compact
-        label={t("clawcall.inbound.mode")}
+        label={t("telebee.inbound.mode")}
         disabled={disabled || saving || !inboundAllowed}
         value={inboundAllowed ? draft.mode : "off"}
         options={[
-          { value: "off", label: t("clawcall.inbound.modeOff") },
-          { value: "notify-only", label: t("clawcall.inbound.modeNotify") },
-          { value: "live-lookups", label: t("clawcall.inbound.modeLive") },
+          { value: "off", label: t("telebee.inbound.modeOff") },
+          { value: "notify-only", label: t("telebee.inbound.modeNotify") },
+          { value: "live-lookups", label: t("telebee.inbound.modeLive") },
         ]}
         onChange={(mode) => { setSaved(false); setDraft((d) => ({ ...d, mode })); }}
       />
 
       <div className="flex items-center justify-between gap-2">
-        <span className="text-sm text-ink">{t("clawcall.inbound.alerts")}</span>
+        <span className="text-sm text-ink">{t("telebee.inbound.alerts")}</span>
         <Switch
           checked={draft.notifications}
-          label={t("clawcall.inbound.alerts")}
+          label={t("telebee.inbound.alerts")}
           disabled={disabled || saving || !inboundAllowed}
           onChange={() => { setSaved(false); setDraft((d) => ({ ...d, notifications: !d.notifications })); }}
         />
@@ -107,14 +107,14 @@ export function ClawCallInboundPanel({
 
       {inboundAllowed && draft.mode === "live-lookups" && (
         <div className="space-y-3 rounded-xl border border-line bg-sunken/50 p-3">
-          <p className="text-xs text-ink-2">{t("clawcall.inbound.reviewRule")}</p>
+          <p className="text-xs text-ink-2">{t("telebee.inbound.reviewRule")}</p>
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium text-ink">{t("clawcall.inbound.calendar")}</span>
+              <span className="text-sm font-medium text-ink">{t("telebee.inbound.calendar")}</span>
               <Switch
                 checked={draft.calendarAvailability.enabled}
-                label={t("clawcall.inbound.calendar")}
+                label={t("telebee.inbound.calendar")}
                 disabled={disabled || saving || status.availableCalendars.length === 0}
                 onChange={() => {
                   setSaved(false);
@@ -122,7 +122,7 @@ export function ClawCallInboundPanel({
                 }}
               />
             </div>
-            <p className="text-xs text-ink-2">{t("clawcall.inbound.calendarHint")}</p>
+            <p className="text-xs text-ink-2">{t("telebee.inbound.calendarHint")}</p>
             {status.availableCalendars.length > 0 ? (
               <div className="space-y-1 pt-1">
                 {status.availableCalendars.map((cal) => {
@@ -142,7 +142,7 @@ export function ClawCallInboundPanel({
                   );
                 })}
                 <label className="flex items-center gap-2 pt-1 text-xs text-ink-2">
-                  <span>{t("clawcall.inbound.horizon")}</span>
+                  <span>{t("telebee.inbound.horizon")}</span>
                   <input
                     type="number"
                     min={1}
@@ -159,16 +159,16 @@ export function ClawCallInboundPanel({
                 </label>
               </div>
             ) : (
-              <p className="text-xs text-ink-3">{t("clawcall.inbound.noCalendars")}</p>
+              <p className="text-xs text-ink-3">{t("telebee.inbound.noCalendars")}</p>
             )}
           </div>
 
           <div className="space-y-1.5 border-t border-line pt-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium text-ink">{t("clawcall.inbound.notes")}</span>
+              <span className="text-sm font-medium text-ink">{t("telebee.inbound.notes")}</span>
               <Switch
                 checked={draft.notes.enabled}
-                label={t("clawcall.inbound.notes")}
+                label={t("telebee.inbound.notes")}
                 disabled={disabled || saving || status.notesProvider !== "builtin" || status.availableNotePaths.length === 0}
                 onChange={() => {
                   setSaved(false);
@@ -176,11 +176,11 @@ export function ClawCallInboundPanel({
                 }}
               />
             </div>
-            <p className="text-xs text-ink-2">{t("clawcall.inbound.notesHint")}</p>
+            <p className="text-xs text-ink-2">{t("telebee.inbound.notesHint")}</p>
             {status.notesProvider !== "builtin" ? (
-              <p className="text-xs text-ink-3">{t("clawcall.inbound.notesBuiltinOnly")}</p>
+              <p className="text-xs text-ink-3">{t("telebee.inbound.notesBuiltinOnly")}</p>
             ) : status.availableNotePaths.length === 0 ? (
-              <p className="text-xs text-ink-3">{t("clawcall.inbound.noNotes")}</p>
+              <p className="text-xs text-ink-3">{t("telebee.inbound.noNotes")}</p>
             ) : (
               <div className="max-h-36 space-y-1 overflow-y-auto pt-1">
                 {status.availableNotePaths.map((p) => (
@@ -198,13 +198,13 @@ export function ClawCallInboundPanel({
             )}
           </div>
 
-          <p className="border-t border-line pt-2 text-xs text-ink-3">{t("clawcall.inbound.blockedList")}</p>
+          <p className="border-t border-line pt-2 text-xs text-ink-3">{t("telebee.inbound.blockedList")}</p>
         </div>
       )}
 
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={disabled || saving || !inboundAllowed} loading={saving} onClick={() => void save()}>
-          {t("clawcall.inbound.save")}
+          {t("telebee.inbound.save")}
         </Button>
         {saved && <span className="text-xs text-good">{t("common.saved")}</span>}
         {error && <span role="alert" className="text-xs text-bad">{error}</span>}

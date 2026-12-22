@@ -1,18 +1,18 @@
-// Runtime settings, enrollment reconciliation, and inbound narrowing policy owner for ClawCall.
+// Runtime settings, enrollment reconciliation, and inbound narrowing policy owner for Telebee.
 // Existing BrokerGrants and ReadScopes remain the sole authority for model and account reads.
 
 import {
-  CLAWCALL_CALENDAR_APPS,
-  defaultClawCallInboundSettings,
-  defaultClawCallOutboundSettings,
-  normalizeClawCallInboundSettings,
-  normalizeClawCallOutboundSettings,
-  type ClawCallAvailableCalendar,
-  type ClawCallBrokerStatus,
-  type ClawCallInboundSettings,
-  type ClawCallOutboundSettings,
-  type ClawCallStatus,
-} from "../../shared/clawcall.ts";
+  TELEBEE_CALENDAR_APPS,
+  defaultTelebeeInboundSettings,
+  defaultTelebeeOutboundSettings,
+  normalizeTelebeeInboundSettings,
+  normalizeTelebeeOutboundSettings,
+  type TelebeeAvailableCalendar,
+  type TelebeeBrokerStatus,
+  type TelebeeInboundSettings,
+  type TelebeeOutboundSettings,
+  type TelebeeStatus,
+} from "../../shared/telebee.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
 import { matchesReadVersion, pluginReadPolicy, readPolicyVersion, revokePluginReads, setPluginReadPolicy } from "../../server/connectors/plugin-consent.ts";
 import { commitPluginSettings, extensionEnrollment, hasActiveExtension, lookupDisclosureGranted, publishExtensions, setLookupDisclosure } from "../../server/core/plugins.ts";
@@ -22,17 +22,17 @@ import { withdrawCredentialOwner } from "../../server/store/permission-commit.ts
 import { clearScheduledAccess } from "../../server/schedules/connectors.ts";
 import type { NoteTreeNode } from "../../shared/types.ts";
 
-const id = "clawcall";
+const id = "telebee";
 const ENROLLMENT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-let verified: ClawCallBrokerStatus | undefined;
+let verified: TelebeeBrokerStatus | undefined;
 let pending: AbortController | undefined;
 let failed = false;
-let problem: ClawCallStatus["problem"];
+let problem: TelebeeStatus["problem"];
 
 const settings = () => user(uid).pluginSettings[id];
 const enabled = () => !isResetting() && hasActiveExtension(uid, id);
 
-export function setClawCallProblem(next?: ClawCallStatus["problem"]): void {
+export function setTelebeeProblem(next?: TelebeeStatus["problem"]): void {
   problem = next;
 }
 
@@ -43,26 +43,26 @@ export function currentEnrollment(): string | undefined {
     : undefined;
 }
 
-export function currentBrokerStatus(): ClawCallBrokerStatus | undefined {
+export function currentBrokerStatus(): TelebeeBrokerStatus | undefined {
   return currentEnrollment() ? verified : undefined;
 }
 
-export function currentInboundSettings(): ClawCallInboundSettings {
+export function currentInboundSettings(): TelebeeInboundSettings {
   const inboundCapable = currentBrokerStatus()?.inboundCapable === true;
-  return normalizeClawCallInboundSettings(settings()?.inbound, inboundCapable);
+  return normalizeTelebeeInboundSettings(settings()?.inbound, inboundCapable);
 }
 
-export function currentOutboundSettings(): ClawCallOutboundSettings {
-  return normalizeClawCallOutboundSettings(settings()?.outbound);
+export function currentOutboundSettings(): TelebeeOutboundSettings {
+  return normalizeTelebeeOutboundSettings(settings()?.outbound);
 }
 
-export function availableCalendars(): ClawCallAvailableCalendar[] {
+export function availableCalendars(): TelebeeAvailableCalendar[] {
   const state = user(uid);
-  const out: ClawCallAvailableCalendar[] = [];
+  const out: TelebeeAvailableCalendar[] = [];
   for (const conn of state.connections) {
     if (conn.state !== "ready") continue;
-    if (!CLAWCALL_CALENDAR_APPS.some((app) => app === conn.app)) continue;
-    const app = conn.app as ClawCallAvailableCalendar["app"];
+    if (!TELEBEE_CALENDAR_APPS.some((app) => app === conn.app)) continue;
+    const app = conn.app as TelebeeAvailableCalendar["app"];
     const accounts = conn.accounts?.filter((a) => a.status === "active") ?? [];
     for (const acct of accounts) {
       out.push({
@@ -99,7 +99,7 @@ export async function listBuiltInNotePaths(): Promise<string[]> {
   }
 }
 
-export async function status(includeNotePaths = false): Promise<ClawCallStatus> {
+export async function status(includeNotePaths = false): Promise<TelebeeStatus> {
   const live = currentBrokerStatus();
   const connected = Boolean(live?.signedIn);
   const notesCfg = currentNotesConfig(uid);
@@ -117,8 +117,8 @@ export async function status(includeNotePaths = false): Promise<ClawCallStatus> 
     readPolicy: connected ? pluginReadPolicy(uid, id) : "each",
     disclosurePolicy: lookupDisclosureGranted(user(uid), id, currentEnrollment()) ? "trust" : "ask",
     signIn: pending ? "waiting" : failed ? "failed" : "idle",
-    inbound: connected ? currentInboundSettings() : defaultClawCallInboundSettings(false),
-    outbound: connected ? currentOutboundSettings() : defaultClawCallOutboundSettings(),
+    inbound: connected ? currentInboundSettings() : defaultTelebeeInboundSettings(false),
+    outbound: connected ? currentOutboundSettings() : defaultTelebeeOutboundSettings(),
     availableCalendars: availableCalendars(),
     availableNotePaths,
     notesProvider: notesCfg.provider,
@@ -126,8 +126,8 @@ export async function status(includeNotePaths = false): Promise<ClawCallStatus> 
   };
 }
 
-async function fetchBrokerStatus(): Promise<ClawCallBrokerStatus | undefined> {
-  return getBrokerClient().call<ClawCallBrokerStatus>("clawcall.status");
+async function fetchBrokerStatus(): Promise<TelebeeBrokerStatus | undefined> {
+  return getBrokerClient().call<TelebeeBrokerStatus>("telebee.status");
 }
 
 export async function verifyConnection(): Promise<string | undefined> {
@@ -155,13 +155,13 @@ export async function restoreConnection(): Promise<void> {
   }
 }
 
-export function setPolicy(policy: ClawCallStatus["readPolicy"], readVersion: unknown): boolean {
+export function setPolicy(policy: TelebeeStatus["readPolicy"], readVersion: unknown): boolean {
   if (!enabled() || !currentEnrollment() || !matchesReadVersion(uid, id, policy, readVersion)) return false;
   setPluginReadPolicy(uid, id, policy);
   return true;
 }
 
-export async function setDisclosurePolicy(policy: ClawCallStatus["disclosurePolicy"], readVersion?: unknown): Promise<boolean> {
+export async function setDisclosurePolicy(policy: TelebeeStatus["disclosurePolicy"], readVersion?: unknown): Promise<boolean> {
   if (policy === "ask") {
     setLookupDisclosure(uid, id);
     return true;
@@ -173,9 +173,9 @@ export async function setDisclosurePolicy(policy: ClawCallStatus["disclosurePoli
   return true;
 }
 
-export function setInboundSettings(raw: unknown): ClawCallInboundSettings {
+export function setInboundSettings(raw: unknown): TelebeeInboundSettings {
   const live = currentBrokerStatus();
-  const normalized = normalizeClawCallInboundSettings(raw, live?.inboundCapable === true);
+  const normalized = normalizeTelebeeInboundSettings(raw, live?.inboundCapable === true);
   // Verify pinned calendar accounts match live connected accounts.
   const liveCals = availableCalendars();
   const checkedAccounts = normalized.calendarAvailability.accounts.filter((sel) =>
@@ -191,7 +191,7 @@ export function setInboundSettings(raw: unknown): ClawCallInboundSettings {
       // Drop invalid paths silently.
     }
   }
-  const next: ClawCallInboundSettings = {
+  const next: TelebeeInboundSettings = {
     ...normalized,
     calendarAvailability: {
       ...normalized.calendarAvailability,
@@ -207,13 +207,13 @@ export function setInboundSettings(raw: unknown): ClawCallInboundSettings {
   if (next.mode === "live-lookups" && !live?.inboundCapable) {
     next.mode = "off";
   }
-  commitPluginSettings(uid, id, { inbound: next }, { inbound: defaultClawCallInboundSettings(false) });
+  commitPluginSettings(uid, id, { inbound: next }, { inbound: defaultTelebeeInboundSettings(false) });
   return next;
 }
 
-export function setOutboundSettings(raw: unknown): ClawCallOutboundSettings {
-  const next = normalizeClawCallOutboundSettings(raw);
-  commitPluginSettings(uid, id, { outbound: next }, { outbound: defaultClawCallOutboundSettings() });
+export function setOutboundSettings(raw: unknown): TelebeeOutboundSettings {
+  const next = normalizeTelebeeOutboundSettings(raw);
+  commitPluginSettings(uid, id, { outbound: next }, { outbound: defaultTelebeeOutboundSettings() });
   publishExtensions(uid);
   return next;
 }
@@ -224,11 +224,11 @@ export function cancelSignIn(): void {
   failed = false;
 }
 
-function saveNewEnrollment(brokerStatus: ClawCallBrokerStatus): void {
+function saveNewEnrollment(brokerStatus: TelebeeBrokerStatus): void {
   if (!brokerStatus.signedIn || typeof brokerStatus.enrollment !== "string" || !ENROLLMENT_UUID_RE.test(brokerStatus.enrollment)) {
-    throw new Error("ClawCall did not return a valid session.");
+    throw new Error("Telebee did not return a valid session.");
   }
-  const cleanStatus: ClawCallBrokerStatus = {
+  const cleanStatus: TelebeeBrokerStatus = {
     signedIn: true,
     enrollment: brokerStatus.enrollment,
     authMode: brokerStatus.authMode,
@@ -239,7 +239,7 @@ function saveNewEnrollment(brokerStatus: ClawCallBrokerStatus): void {
   };
   verified = cleanStatus;
   problem = undefined;
-  const freshInbound = defaultClawCallInboundSettings(cleanStatus.inboundCapable === true);
+  const freshInbound = defaultTelebeeInboundSettings(cleanStatus.inboundCapable === true);
   const next = {
     enrollment: cleanStatus.enrollment,
     readSince: Date.now(),
@@ -247,7 +247,7 @@ function saveNewEnrollment(brokerStatus: ClawCallBrokerStatus): void {
     disclosurePolicy: undefined,
     disclosureTrustEnrollment: undefined,
     inbound: freshInbound,
-    outbound: defaultClawCallOutboundSettings(),
+    outbound: defaultTelebeeOutboundSettings(),
   };
   commitPluginSettings(uid, id, next, next);
   revokePluginReads(uid, id);
@@ -256,7 +256,7 @@ function saveNewEnrollment(brokerStatus: ClawCallBrokerStatus): void {
 
 export function startSignIn(again = false): Promise<string> {
   const prev = currentEnrollment();
-  if (!enabled() || pending || (prev && !again)) throw new Error("ClawCall cannot start another sign-in.");
+  if (!enabled() || pending || (prev && !again)) throw new Error("Telebee cannot start another sign-in.");
   const owner = (pending = new AbortController());
   failed = false;
   let resolveUrl!: (url: string) => void;
@@ -267,7 +267,7 @@ export function startSignIn(again = false): Promise<string> {
   });
   let shown = false;
   void getBrokerClient()
-    .call<ClawCallBrokerStatus>("clawcall.start", {}, {
+    .call<TelebeeBrokerStatus>("telebee.start", {}, {
       signal: owner.signal,
       onEvent: (raw) => {
         if (pending !== owner || !raw || typeof raw !== "object") return;
@@ -294,13 +294,13 @@ export function startSignIn(again = false): Promise<string> {
   return ready;
 }
 
-export async function saveApiKey(rawKey: string): Promise<ClawCallBrokerStatus> {
-  if (!enabled()) throw new Error("Enable ClawCall first.");
+export async function saveApiKey(rawKey: string): Promise<TelebeeBrokerStatus> {
+  if (!enabled()) throw new Error("Enable Telebee first.");
   cancelSignIn();
-  await getBrokerClient().call("clawcall.saveApiKey", { apiKey: rawKey });
+  await getBrokerClient().call("telebee.saveApiKey", { apiKey: rawKey });
   const brokerStatus = await fetchBrokerStatus();
   if (!brokerStatus?.signedIn || !brokerStatus.enrollment) {
-    throw new Error("ClawCall did not return a valid session.");
+    throw new Error("Telebee did not return a valid session.");
   }
   saveNewEnrollment(brokerStatus);
   return brokerStatus;
@@ -330,7 +330,7 @@ export async function disconnect(): Promise<void> {
   cancelSignIn();
   await withdrawCredentialOwner({
     revokeRuntime,
-    eraseVault: () => getBrokerClient().call("clawcall.disconnect"),
+    eraseVault: () => getBrokerClient().call("telebee.disconnect"),
     cleanup: () => { publishExtensions(uid); },
   });
 }

@@ -357,7 +357,7 @@ const WEB_PERMISSIONS: WebPermission[] = [
   { kind: "query", value: "digest-2" },
 ];
 const PLUGIN_READ_KEYS = [...new Set(Object.values(PLUGIN_READ_POLICIES).flat())];
-const PLUGIN_READERS = ["telegram", "openbudget", "clawcall"] as const satisfies readonly (keyof typeof PLUGIN_READ_POLICIES)[];
+const PLUGIN_READERS = ["telegram", "openbudget", "telebee"] as const satisfies readonly (keyof typeof PLUGIN_READ_POLICIES)[];
 
 const OFFERS: RememberOffer[] = [
   { kind: "standing", app: "gmail" },

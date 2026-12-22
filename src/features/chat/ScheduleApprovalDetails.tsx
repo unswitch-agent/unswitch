@@ -4,6 +4,7 @@ import { acceptDecisionClick } from "@/lib/decisionGuard";
 import { type MessageKey, useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import { offerTrust, scheduledPermissionMode } from "@shared/consent-registry";
+import { stopEvidence } from "@shared/schedule-stop";
 import { sensitiveLabel } from "@shared/sensitive-changes";
 import type { ScheduleApproval } from "@shared/types";
 import { CirclePause, ShieldAlert } from "lucide-react";
@@ -11,6 +12,7 @@ import { useState } from "react";
 import { ApprovalConsent } from "./ApprovalConsent";
 import { rememberLabel, sourceName } from "./approvalCopy";
 import { TrustNote } from "./ApprovalPermissionChoice";
+import { ChangeList, permissionContent, permissionPurpose, permissionRememberLabel } from "./DispatchPermissions";
 
 /** Both views of the stop can save a server-issued permission. Retrying is a separate action. */
 export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, saving, onSaving }: {
@@ -23,7 +25,9 @@ export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, 
 }) {
   const t = useT();
   const locale = useLocale();
-  const { permissionId, remember: offer } = approval;
+  const { permissionId, remember: offer, refused, changeAccess } = approval;
+  // List the exact changes that the click signs.
+  const changes = refused?.changes ?? (changeAccess && { app: changeAccess.app, list: changeAccess.changes });
   const [checked, setChecked] = useState(false);
   const [outcome, setOutcome] = useState<"saved" | "expired">();
   const today = useApp(s => Boolean(s.chats.find(c => c.id === chatId)?.todayRunId));
@@ -33,22 +37,26 @@ export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, 
   const name = useApp(s => s.connections.find(c => c.app === approval.app)?.name ?? s.plugins.find(p => p.id === approval.app)?.name);
   const receipt = outcome === "saved" || approval.savedConsent;
   const Icon = receipt ? CirclePause : ShieldAlert;
-  const hasConsent = Boolean(offer || approval.oneTimeReason);
+  const hasConsent = Boolean(offer || approval.oneTimeReason || refused);
   // Name the service in words. An internal id tells the reader nothing.
   const service = approval.app === "model-provider" ? t("dispatch.conversation")
     : sourceName(approval.app, t) ?? name;
-  const scope = [offer ? undefined : service, approval.account].filter(Boolean).join(" · ");
-  const mode = offer && !approval.oneTimeReason && !today ? scheduledPermissionMode(offer) : "unavailable";
+  // Reads name their account. Anything else says what is sent and where, because the title only names the step.
+  const covers = refused && !refused.accountReads && !refused.model && !refused.changes
+    ? [refused.provider, permissionPurpose(t, refused.purpose), permissionContent(t, refused), approval.account ?? refused.account] : undefined;
+  const scope = (covers ?? [offer ? undefined : service, approval.account]).filter(Boolean).join(" · ");
+  const mode = today || approval.oneTimeReason ? "unavailable" : refused ? (refused.reach === "schedules" ? "scheduled" : "shared")
+    : offer ? scheduledPermissionMode(offer) : "unavailable";
   const scopeHint = mode === "scheduled" ? "parts.permission.scheduledOnly"
     : offer?.kind === "disclosure-trust" && offer.target.kind === "connection" ? "parts.permission.allAccounts"
     : "parts.permission.allRuns";
   const label = !approval.savedConsent && !outcome && chatId && taskId && permissionId && (mode === "shared" || mode === "scheduled")
-    ? rememberLabel(offer, approval, name || approval.app || t("parts.approval.thisApp"), t)
+    ? refused ? permissionRememberLabel(t, refused) : rememberLabel(offer, approval, name || approval.app || t("parts.approval.thisApp"), t)
     : undefined;
   const save = async (button: HTMLElement) => {
     if (!label || !chatId || !taskId || !permissionId || disabled || saving || !checked || !acceptDecisionClick(button, permissionId)) return;
     onSaving(true);
-    const result = await attempt(() => api.saveSchedulePermission(taskId, chatId, permissionId).catch(error => {
+    const result = await attempt(() => api.saveSchedulePermission(taskId, chatId, permissionId, stopEvidence(approval)).catch(error => {
       if (error instanceof ApiError && error.status === 409) setOutcome("expired");
       throw error;
     }));
@@ -86,7 +94,7 @@ export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, 
               <Checkbox checked={checked} disabled={disabled || saving} onChange={setChecked}>
                 <span className="min-w-0 font-medium text-ink">
                   {label}
-                  {offer?.kind === "sensitive" && <span className="block">{offer.scopes.map(s => sensitiveLabel(s, locale)).join(" · ")}</span>}
+                  {changes ? <ChangeList changes={changes} scheduled /> : offer?.kind === "sensitive" && <span className="block">{offer.scopes.map(s => sensitiveLabel(s, locale)).join(" · ")}</span>}
                   {offerTrust(offer) && <TrustNote offer={offer} />}
                   <span className="block text-xs font-normal text-ink-2">{t(scopeHint)}</span>
                 </span>
@@ -99,7 +107,7 @@ export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, 
           </div>
         ) : (
           <p role={receipt ? "status" : undefined}>
-            {t(today && !receipt ? "today.approvalHint" : receipt ? "parts.permission.savedStop" : hasConsent ? "parts.permission.rerun" : fallback)}
+            {t(today && !receipt ? "today.approvalHint" : receipt ? "parts.permission.savedStop" : approval.connect ? "parts.scheduleApproval.connect" : hasConsent ? "parts.permission.rerun" : fallback)}
             {!receipt && mode !== "unavailable" && <> {t("parts.permission.rememberOnRun")}</>}
           </p>
         )}

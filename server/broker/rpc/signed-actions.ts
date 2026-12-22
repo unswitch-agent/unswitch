@@ -384,6 +384,9 @@ export class BrokerSignedActionGate {
             };
           };
         }
+      } else if (/^\/api\/schedules\/[\w-]+\/permission$/.test(pathname)) {
+        const save = grants.stopDecision(signedJson(), liveSession);
+        if (save) deferredAction = () => ({ permissionUpdated: true, readReceipt: save() });
       } else if (/^\/api\/chats\/[a-zA-Z0-9_-]+\/decisions$/.test(pathname)) {
         const digestStr = String(params.digest);
         const rawBody = params.signedBody as string;

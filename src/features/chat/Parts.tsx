@@ -463,18 +463,33 @@ export function MemoryChip({ part }: { part: MemoryPart }) {
 
 // ---------- When a reply fails or needs approval ----------
 
-function ErrorNavButton({ to, label }: { to: string; label: string }) {
+function ErrorNavButton({ to, label, variant = "secondary", onClick }: { to: string; label: string; variant?: "primary" | "secondary"; onClick?: () => void }) {
   const inRouter = useInRouterContext();
-  const className = buttonClass({ variant: "secondary", size: "sm" });
+  const className = buttonClass({ variant, size: "sm" });
   return inRouter ? (
-    <Link to={to} className={className}>
+    <Link to={to} className={className} onClick={onClick}>
       {label}
     </Link>
   ) : (
-    <a href={to} className={className}>
+    <a href={to} className={className} onClick={onClick}>
       {label}
     </a>
   );
+}
+
+/** Opens a new chat with the unsent request in the composer, so the person can edit it before sending. */
+function ContinueInNewChat({ chatId }: { chatId: string }) {
+  const t = useT();
+  const projectId = useApp((s) => s.chats.find((c) => c.id === chatId)?.projectId);
+  const carryRequest = () => {
+    const app = useApp.getState();
+    const request = app.messages[chatId]?.findLast((m) => m.role === "user")?.text ?? "";
+    const key = projectId ? `new:${projectId}` : "new";
+    const draft = app.drafts[key] ?? "";
+    if (!request || draft.includes(request)) return;
+    app.setDraft(key, draft.trim() ? `${draft}\n${request}` : request, app.chats.find((c) => c.id === chatId)?.temporary);
+  };
+  return <ErrorNavButton variant="primary" to={projectId ? `/?project=${projectId}` : "/"} label={t("nav.newChat")} onClick={carryRequest} />;
 }
 
 /** Repeats the run behind a message. A Today run is repeated in a new chat, so open it there. */
@@ -539,7 +554,8 @@ export function ErrorNote({ message }: { message: ChatMessage }) {
             {t("parts.error.checkModel")}
           </Button>
         )}
-        {!message.liveDelegation && <Button
+        {!message.liveDelegation && action === "new-chat" && secondaryAction !== "schedules" && <ContinueInNewChat chatId={message.chatId} />}
+        {!message.liveDelegation && action !== "new-chat" && <Button
           size="sm"
           variant={manualRun || (today && action !== "model-settings") ? "primary" : "secondary"}
           loading={busy}
@@ -551,6 +567,7 @@ export function ErrorNote({ message }: { message: ChatMessage }) {
         </Button>}
         {!today && secondaryAction === "schedules" && <ErrorNavButton to="/schedules" label={t("parts.error.openSchedules")} />}
         {secondaryAction === "connections" && <ErrorNavButton to="/connections" label={t("parts.error.openConnections")} />}
+        {secondaryAction === "memory" && <ErrorNavButton to="/memory" label={t("nav.memory")} />}
         {secondaryAction === "folders" && <ErrorNavButton to="/settings?section=privacy" label={t("parts.error.openFolders")} />}
       </div>
     </div>
@@ -566,7 +583,7 @@ export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
   if (redirect) return redirect;
   if (!approval) return null;
   const isFolderApproval = approval.app === "local-files" || approval.app === "notes";
-  const hasConsent = Boolean(approval.remember || approval.oneTimeReason);
+  const hasConsent = Boolean(approval.remember || approval.oneTimeReason || approval.refused);
   return (
     <section
       role="status"

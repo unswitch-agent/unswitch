@@ -173,5 +173,5 @@ export type ServerEvent =
   | { type: "notes.changed"; path?: string }
   | { type: "schedules"; schedules: ScheduledTask[] }
   | { type: "plugin.event"; pluginId: string; event: string; payload: unknown }
-  | { type: "clawcall.alert"; alertId: string; chatId: string; title: string; body: string }
+  | { type: "telebee.alert"; alertId: string; chatId: string; title: string; body: string }
   | { type: "live.desktop"; event: LiveDesktopStreamEvent };

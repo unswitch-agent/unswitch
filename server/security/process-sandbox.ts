@@ -143,6 +143,9 @@ export function buildClaudeCodeMacProfile(opts: ClaudeCodeSandboxOptions): strin
   const lines: string[] = [
     ...macosAllowDefaultBase(),
     ...executableReadRules(opts.binaryPath, { includeTlsAndResolver: true }),
+    // macOS resolves /etc/localtime and /usr/share/zoneinfo into this system database.
+    // Bun's date formatter can crash or spin on startup if it cannot read the zone.
+    '(allow file-read-data (subpath "/private/var/db/timezone"))',
     ...macosKeychainDenyLines(home, true),
     // It writes only in its own private config, persistent claude-work, and temp folders (opened below).
     ...writeAllowlistLines([]),

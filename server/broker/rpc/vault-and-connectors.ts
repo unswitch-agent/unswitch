@@ -15,7 +15,7 @@ import type { BrokerTelegram } from "../telegram.ts";
 import { BrokerSlackChannel } from "../slack-channel.ts";
 import type { BrokerOpenBudget } from "../openbudget.ts";
 import type { BrokerShop } from "../shop.ts";
-import type { BrokerClawCall } from "../clawcall.ts";
+import type { BrokerTelebee } from "../telebee.ts";
 import { hasExplicitVerifyCredentials, type DirectAccounts } from "../direct-accounts.ts";
 import { isDirectMailApp } from "../direct-mail-transport.ts";
 import type { HostPermissions } from "../host-permissions.ts";
@@ -49,7 +49,7 @@ export interface VaultAndConnectorRpcDeps {
   telegram: BrokerTelegram;
   openBudget: BrokerOpenBudget;
   shop: BrokerShop;
-  clawCall: BrokerClawCall;
+  telebee: BrokerTelebee;
   direct: DirectAccounts;
   hostPermissions: HostPermissions;
   webPolicy: BrokerWebPolicyOwner;
@@ -193,7 +193,7 @@ export async function dispatchVaultAndConnectorsRpc(
         await Promise.all([
           deps.composio.close().catch(() => undefined),
           deps.openBudget.close().catch(() => undefined),
-          deps.clawCall.close().catch(() => undefined),
+          deps.telebee.close().catch(() => undefined),
           ...evicted.map((client) => client.close().catch(() => undefined)),
         ]);
         deps.shop.close();
@@ -318,30 +318,30 @@ export async function dispatchVaultAndConnectorsRpc(
         params.name, params.args as Record<string, unknown>, ctx.abort.signal,
       ) };
 
-    case "clawcall.status":
-      return { handled: true, result: deps.clawCall.status() };
-    case "clawcall.start":
-      return { handled: true, result: await deps.clawCall.start(ctx.emitEvent, ctx.abort.signal) };
-    case "clawcall.saveApiKey":
-      return { handled: true, result: await deps.clawCall.saveApiKey(params.apiKey, ctx.abort.signal) };
-    case "clawcall.disconnect": {
-      const result = await deps.clawCall.disconnect();
-      grants.revoke("ClawCall");
+    case "telebee.status":
+      return { handled: true, result: deps.telebee.status() };
+    case "telebee.start":
+      return { handled: true, result: await deps.telebee.start(ctx.emitEvent, ctx.abort.signal) };
+    case "telebee.saveApiKey":
+      return { handled: true, result: await deps.telebee.saveApiKey(params.apiKey, ctx.abort.signal) };
+    case "telebee.disconnect": {
+      const result = await deps.telebee.disconnect();
+      grants.revoke("Telebee");
       return { handled: true, result };
     }
-    case "clawcall.callTool":
+    case "telebee.callTool":
       if (typeof params.name !== "string" || typeof params.enrollment !== "string" ||
-          !params.args || typeof params.args !== "object" || Array.isArray(params.args)) throw new Error("Invalid ClawCall request.");
-      return { handled: true, result: await deps.clawCall.callTool(
+          !params.args || typeof params.args !== "object" || Array.isArray(params.args)) throw new Error("Invalid Telebee request.");
+      return { handled: true, result: await deps.telebee.callTool(
         params.name, params.args as Record<string, unknown>, ctx.abort.signal, params.enrollment,
       ) };
-    case "clawcall.pollInbound":
-      return { handled: true, result: await deps.clawCall.pollInbound(params.enrollment, ctx.abort.signal) };
-    case "clawcall.trackInbound":
-      return { handled: true, result: await deps.clawCall.trackInbound(params.enrollment, params.callId, ctx.abort.signal) };
-    case "clawcall.replyLookup":
-      if (!ctx.replyReview) throw new Error("Missing ClawCall host review.");
-      return { handled: true, result: await deps.clawCall.replyLookup(
+    case "telebee.pollInbound":
+      return { handled: true, result: await deps.telebee.pollInbound(params.enrollment, ctx.abort.signal) };
+    case "telebee.trackInbound":
+      return { handled: true, result: await deps.telebee.trackInbound(params.enrollment, params.callId, ctx.abort.signal) };
+    case "telebee.replyLookup":
+      if (!ctx.replyReview) throw new Error("Missing Telebee host review.");
+      return { handled: true, result: await deps.telebee.replyLookup(
         params.enrollment, params.ticket, params.text, ctx.abort.signal, ctx.replyReview,
       ) };
 

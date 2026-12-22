@@ -34,18 +34,18 @@ export interface ChatGrantTarget {
 export const PLUGIN_READ_POLICIES = {
   telegram: ["readPolicy"],
   openbudget: ["readPolicy", "investmentReadPolicy"],
-  clawcall: ["readPolicy"],
+  telebee: ["readPolicy"],
 } as const;
 
 export type ReadPolicyPlugin = keyof typeof PLUGIN_READ_POLICIES;
 /** Verified lookup permissions authorize sending read filters only. The
  * evaluated target must still match the enrollment that received consent. */
-export const LOOKUP_DISCLOSURE_PLUGINS = ["telegram", "openbudget", "garmin", "oura", "clawcall"] as const;
+export const LOOKUP_DISCLOSURE_PLUGINS = ["telegram", "openbudget", "garmin", "oura", "telebee"] as const;
 export type LookupDisclosurePlugin = (typeof LOOKUP_DISCLOSURE_PLUGINS)[number];
 export function isLookupDisclosurePlugin(id: string): id is LookupDisclosurePlugin {
   return LOOKUP_DISCLOSURE_PLUGINS.some(plugin => plugin === id);
 }
-export const CHAT_READ_PLUGINS = ["telegram", "clawcall"] as const satisfies readonly ReadPolicyPlugin[];
+export const CHAT_READ_PLUGINS = ["telegram", "telebee"] as const satisfies readonly ReadPolicyPlugin[];
 export type ChatReadPlugin = (typeof CHAT_READ_PLUGINS)[number];
 export type PluginReadPolicyKey = (typeof PLUGIN_READ_POLICIES)[ReadPolicyPlugin][number];
 export function validPluginReadScope(id: ReadPolicyPlugin, key: PluginReadPolicyKey): boolean {
@@ -409,7 +409,7 @@ export const DISCLOSURE_TRUST_OWNERS = {
       openbudget: ["DELETE", "/plugins/openbudget/disclosure"],
       garmin: ["DELETE", "/plugins/garmin/disclosure"],
       oura: ["DELETE", "/plugins/oura/disclosure"],
-      clawcall: ["DELETE", "/plugins/clawcall/disclosure"],
+      telebee: ["DELETE", "/plugins/telebee/disclosure"],
       shop: ["DELETE", "/plugins/shop/disclosure"],
     },
   },

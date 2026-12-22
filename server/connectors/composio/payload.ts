@@ -1,4 +1,4 @@
-import { EmailLinks, htmlText, pickRicherEmailBody } from "../../html-text.ts";
+import { EmailLinks, htmlText, pickRicherEmailBody, redactCredentialUrlsInText } from "../../html-text.ts";
 import { asRecord } from "../../../shared/record.ts";
 import { parseJson } from "../review-card.ts";
 
@@ -127,6 +127,8 @@ function compactFields(obj: Record<string, unknown>, links: EmailLinks, gmail: b
 }
 
 function finishEmail(obj: Record<string, unknown>, links: EmailLinks): Record<string, unknown> {
+  if (typeof obj.snippet === "string") obj.snippet = redactCredentialUrlsInText(obj.snippet, links.reference);
+  if (typeof obj.bodyPreview === "string") obj.bodyPreview = redactCredentialUrlsInText(obj.bodyPreview, links.reference);
   const mt = obj.messageText;
   if (typeof mt !== "string" || !mt.trim()) {
     const key = obj.contentType === "text" ? "content" : DUPLICATE_HTML_KEYS.find(k => typeof obj[k] === "string");

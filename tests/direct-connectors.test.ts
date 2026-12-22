@@ -250,6 +250,100 @@ describe("direct local connectors (iCloud, Proton Mail, Yahoo Mail)", () => {
     await assert.rejects(readMailBodies(batchClient as never, [1], "99"), /Mailbox changed/);
   });
 
+  it("redacts JWT links in direct mail single/batch reads and isolates a sibling containing a raw API key", async (t) => {
+    const { credentialFinding } = await import("../server/disclosure/precheck.ts");
+    const { resolveMailLink } = await import("../server/connectors/mail-links.ts");
+    const { _setBrokerClientForTest } = await import("../server/broker/client.ts");
+    const state = resetUser(LOCAL_USER);
+    const conn = state.connections.find(c => c.app === "icloud-mail")!;
+    conn.readPolicy = "allow";
+    await upsertDirectSecretAsync(LOCAL_USER, {
+      app: "icloud-mail",
+      email: "alex@icloud.test",
+      alias: "Primary",
+      password: "fixture-pw-1",
+    });
+
+    const b64u = (v: string) => Buffer.from(v).toString("base64url");
+    const jwt = [b64u('{"alg":"HS256"}'), b64u('{"sub":"survey_fixture"}'), b64u("A1b2C3d4E5f6G7h8I9j0K1l2")].join(".");
+    const jwtUrl = `https://survey.example.test/invite?loginToken=${jwt}`;
+    const apiKey = ["sk-", "proj-", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"].join("");
+    const msg1 = {
+      from: "research@example.test",
+      to: "alex@icloud.test",
+      subject: "Survey invite",
+      date: "2026-12-22T09:00:00Z",
+      text: `Please open ${jwtUrl}`,
+      html: `<p><a href="${jwtUrl}">Open survey</a></p>`,
+      attachments: [],
+      uidValidity: "3",
+    };
+    const msg2 = {
+      from: "ops@example.test",
+      to: "alex@icloud.test",
+      subject: "Leaked key",
+      date: "2026-12-22T09:01:00Z",
+      text: `Here is ${apiKey}`,
+      html: "",
+      attachments: [],
+      uidValidity: "3",
+    };
+    const msg3 = {
+      from: "team@example.test",
+      to: "alex@icloud.test",
+      subject: "Clean note",
+      date: "2026-12-22T09:02:00Z",
+      text: "Basic PartnerQ/Advisory meeting at 3pm.",
+      html: "",
+      attachments: [],
+      uidValidity: "3",
+    };
+
+    const broker = _setBrokerClientForTest({
+      call: async (method: string, params: Record<string, unknown>) => {
+        assert.equal(method, "direct.mailOp");
+        if (params.op === "read") return msg1;
+        if (params.op === "readBatch") {
+          return [
+            { uid: 1, ok: true, message: msg1 },
+            { uid: 2, ok: true, message: msg2 },
+            { uid: 3, ok: true, message: msg3 },
+          ];
+        }
+        throw new Error(`Unexpected op: ${String(params.op)}`);
+      },
+    } as never);
+    t.after(() => _setBrokerClientForTest(broker));
+
+    const readTool = buildDirectMailTools("icloud-mail").find(tool => tool.name === "icloud_mail_read")!;
+    const runIdentity = {};
+    const ctx = {
+      userId: LOCAL_USER,
+      chatId: "direct-mail-jwt",
+      chatTitle: "Inbox",
+      projectId: null,
+      runIdentity,
+      memoryAllowed: true,
+      privateDataRead: false,
+      externalUntrustedRead: false,
+    };
+
+    const single = await readTool.run({ uid: 1, uid_validity: "3" }, ctx);
+    assert.equal(credentialFinding(single.text), undefined);
+    assert.equal(single.text.includes(jwt), false);
+    const ref = single.text.match(/@mail:[a-f0-9]+/)?.[0];
+    assert.ok(ref);
+    assert.equal(resolveMailLink(ctx, ref), jwtUrl);
+
+    const batch = await readTool.run({ uids: [1, 2, 3], uid_validity: "3" }, ctx);
+    assert.equal(credentialFinding(batch.text), undefined);
+    assert.equal(batch.text.includes(jwt), false);
+    assert.equal(batch.text.includes(apiKey), false);
+    assert.match(batch.text, /Survey invite/);
+    assert.match(batch.text, /Message body withheld because it contains text that looks like a credential or secret/);
+    assert.match(batch.text, /Basic PartnerQ\/Advisory meeting at 3pm\./);
+  });
+
   it("blocks CRLF header injection, RFC 5322 address group smuggling, and builds safe RFC 822 drafts", async () => {
     assert.throws(() => validateMailHeaderValue("Hello\r\nBcc: evil@attacker.test", "subject"), /line breaks/i);
     assert.throws(() => validateMailHeaderValue("Null\0Byte", "subject"), /line breaks|control/i);

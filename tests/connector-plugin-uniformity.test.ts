@@ -176,7 +176,7 @@ it("every plugin has an explicit permission owner and each saved choice is scope
     const plugin = SERVER_PLUGINS[id];
     state.pluginSettings[id] = { enrollment: "fixture", readSince: 10, quality: "hyper" };
     state.enabledExtensions[id] = true;
-    if (id === "garmin" || id === "oura" || id === "openbudget" || id === "telegram" || id === "clawcall") {
+    if (id === "garmin" || id === "oura" || id === "openbudget" || id === "telegram" || id === "telebee") {
       const ctx = { userId: uid, chatId: "first", chatTitle: "Fixture", projectId: null, memoryAllowed: false, scheduled: false };
       if (id === "garmin" || id === "oura") {
         const review = () => reviewHealthRead(id, id, ctx);

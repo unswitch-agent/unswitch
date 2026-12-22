@@ -1,5 +1,13 @@
 # Release Notes
 
+## v0.1.19
+
+- **Signed email links, credential-scan refinements, and Direct Mail batch isolation.** Redacts JWT and token-bearing email URLs into deduplicated `@mail:` handles across Direct Mail, Gmail, and Outlook so emails with signed web-form or tracking links stay readable without sending tokens to cloud models; allows gated one-time Hosted Browser opening of JWT-only `@mail:`/`@prompt:` links with broker confirmation and redacted browser URLs; reduces prose and form-ID false positives in credential checks; isolates per-message credential blocks in Direct Mail batches and clarifies credential-triggered withholding.
+- **Credential-block attribution and Claude Code gateway errors.** Identifies which part of a blocked model request matched a credential (without echoing it), offers the matching recovery step, and separates local Claude Code gateway blocks from Anthropic sign-in expirations.
+- **Scheduled-run stop receipts and one-click permission saving.** Surfaces the exact missing broker permission when an automatic scheduled task pauses and lets a signed click on the stopped run card save that read, model, voice, or account-change permission for later runs without replaying.
+- **Telebee plugin rename (formerly ClawCall).** Renames the ClawCall calling plugin, tools (`telebee_*`), settings, and locales to **Telebee** and switches endpoints to `https://api.telebee.ai` with `telebee_sk_` API keys (keeping legacy `clawcall_sk_` key compatibility and automatically retiring old `clawcall` vault/settings entries on upgrade; reconnect once in **Skills & Plugins → Telebee** if previously connected).
+- **Unswitch Canvas specification drafts.** Adds initial product and engineering proposal documents under `docs/canvas.md` and `docs/canvas/`.
+
 ## v0.1.18
 
 - **ClawCall phone calling & inbound answering plugin.** Connects via OAuth 2.1 (or API key fallback) to place structured phone calls with configurable outbound defaults (assistant name, on behalf of, language, voicemail, live handoff, live check-ins) and synced account preferences (voice, transfer mode, bridged recording, time zone selector), manage inbound contact-group answering rules, receive outbound-polled call alerts, and optionally run strictly isolated read-only live lookups (calendar busy/free windows and selected built-in Markdown notes) honoring existing Connections and Saved permissions. Locked off in scheduled tasks.

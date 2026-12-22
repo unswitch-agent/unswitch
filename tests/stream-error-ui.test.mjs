@@ -482,3 +482,67 @@ it("renders stage/hint ErrorNote links, ScheduleApprovalNote in MessageView, pt-
     { show: true, autoOpen: true },
   );
 });
+
+it("a request stopped by the credential check continues in a new chat with the unsent text to edit", async (t) => {
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { ErrorNote } = await import("../src/features/chat/Parts.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const before = useApp.getState();
+  const root = createRoot(document.querySelector("#root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.setState(before, true);
+    window.close();
+  });
+
+  const request = "Answer the other consulting requests";
+  const show = async (projectId, credentialPlace, extra = {}, task) => {
+    const error = friendlyRunError("OpenRouter", "Remove the credential before sending. Saved trust cannot authorize sharing it.", undefined, { credentialPlace, task });
+    const message = { id: "a1", chatId: "chat-1", role: "assistant", createdAt: 2, status: "error", parts: [], error, ...extra };
+    useApp.setState({
+      chats: [{ id: "chat-1", title: "Consulting", projectId }], drafts: {},
+      messages: { "chat-1": [{ id: "u1", chatId: "chat-1", role: "user", createdAt: 1, text: request }, message] },
+    });
+    await act(async () => root.render(el(ErrorNote, { message })));
+    return {
+      link: [...document.querySelectorAll("a")].find((a) => a.textContent === "New chat"),
+      retry: [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again"),
+    };
+  };
+  const click = (link) => act(async () => {
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    link.click();
+  });
+
+  for (const width of [1280, 375]) {
+    window.innerWidth = width;
+    const { link, retry } = await show(null, "reply");
+    assert.ok(link, "the card offers a new chat");
+    assert.equal(retry, undefined, "the same request would be refused again");
+    assert.equal(link.getAttribute("href"), "/");
+    await click(link);
+    await click(link);
+    assert.equal(useApp.getState().drafts.new, request, "the request is carried over once");
+  }
+
+  const inProject = await show("proj-1", "message");
+  assert.equal(inProject.link.getAttribute("href"), "/?project=proj-1");
+  useApp.getState().setDraft("new:proj-1", "Unfinished note");
+  await click(inProject.link);
+  assert.equal(useApp.getState().drafts["new:proj-1"], "Unfinished note\n" + request, "an existing draft is kept");
+
+  const saved = await show(null, "memory");
+  assert.equal(saved.link, undefined, "a new chat would send the same memory");
+  assert.ok(saved.retry);
+  assert.ok([...document.querySelectorAll("a")].some((a) => a.getAttribute("href") === "/memory"));
+
+  const scheduled = await show(null, "reply", {}, "schedule");
+  assert.equal(scheduled.link, undefined);
+  assert.equal(document.querySelector('[role="alert"] button'), null, "rerunning in place keeps the same chat");
+  assert.ok([...document.querySelectorAll("a")].some((a) => a.getAttribute("href") === "/schedules"));
+
+  const live = await show(null, "reply", { liveDelegation: true });
+  assert.equal(live.link, undefined);
+  assert.equal(live.retry, undefined);
+});

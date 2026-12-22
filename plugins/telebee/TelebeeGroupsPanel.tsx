@@ -1,19 +1,19 @@
 import { useState } from "react";
-import { CLAWCALL_LANGUAGES, CLAWCALL_VOICES, type ClawCallContactGroup, type ClawCallLanguage, type ClawCallVoice } from "@shared/clawcall";
+import { TELEBEE_LANGUAGES, TELEBEE_VOICES, type TelebeeContactGroup, type TelebeeLanguage, type TelebeeVoice } from "@shared/telebee";
 import { Button, Switch } from "@/design/ui";
 import { usePluginStatus } from "@/features/skills/usePluginStatus";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 
-const BASE = "/plugins/clawcall";
+const BASE = "/plugins/telebee";
 const loadGroups = () => apiRequest<unknown>("GET", BASE + "/groups").then(extractGroups);
 
-function extractGroups(raw: unknown): ClawCallContactGroup[] {
-  if (Array.isArray(raw)) return raw as ClawCallContactGroup[];
+function extractGroups(raw: unknown): TelebeeContactGroup[] {
+  if (Array.isArray(raw)) return raw as TelebeeContactGroup[];
   if (raw && typeof raw === "object") {
     const rec = raw as Record<string, unknown>;
-    if (Array.isArray(rec.groups)) return rec.groups as ClawCallContactGroup[];
-    if (Array.isArray(rec.data)) return rec.data as ClawCallContactGroup[];
+    if (Array.isArray(rec.groups)) return rec.groups as TelebeeContactGroup[];
+    if (Array.isArray(rec.data)) return rec.data as TelebeeContactGroup[];
   }
   return [];
 }
@@ -22,7 +22,7 @@ function splitLines(value: string): string[] {
   return value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 8);
 }
 
-export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
+export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
   const t = useT();
   const [selectedId, setSelectedId] = useState<string>("");
   const [assistantName, setAssistantName] = useState("");
@@ -33,14 +33,14 @@ export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
   const [loopInOn, setLoopInOn] = useState(false);
   const [loopInWhenText, setLoopInWhenText] = useState("");
   const [knowledgeBase, setKnowledgeBase] = useState("");
-  const [voice, setVoice] = useState<ClawCallVoice>("sarah");
-  const [language, setLanguage] = useState<ClawCallLanguage>("en");
+  const [voice, setVoice] = useState<TelebeeVoice>("sarah");
+  const [language, setLanguage] = useState<TelebeeLanguage>("en");
   const [lookups, setLookups] = useState(true);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string>();
   const [error, setError] = useState<string>();
 
-  const loadIntoForm = (g: ClawCallContactGroup | undefined) => {
+  const loadIntoForm = (g: TelebeeContactGroup | undefined) => {
     if (!g) return;
     setSelectedId(g.id);
     setAssistantName(g.assistant_name ?? "");
@@ -104,18 +104,18 @@ export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
   return (
     <section className="space-y-3 border-t border-line pt-3">
       <div className="space-y-0.5">
-        <h4 className="ui-heading text-ink">{t("clawcall.groups.title")}</h4>
-        <p className="ui-hint text-ink-2">{t("clawcall.groups.hint")}</p>
+        <h4 className="ui-heading text-ink">{t("telebee.groups.title")}</h4>
+        <p className="ui-hint text-ink-2">{t("telebee.groups.hint")}</p>
       </div>
 
       {fallback ? (
         fallback
       ) : groups.length === 0 ? (
-        <p className="text-xs text-ink-3">{t("clawcall.groups.empty")}</p>
+        <p className="text-xs text-ink-3">{t("telebee.groups.empty")}</p>
       ) : (
         <div className="space-y-2.5">
           <label className="block space-y-1 text-xs font-medium text-ink">
-            <span>{t("clawcall.groups.select")}</span>
+            <span>{t("telebee.groups.select")}</span>
             <select
               value={selectedId}
               onChange={(e) => {
@@ -132,12 +132,12 @@ export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
           </label>
 
           {isPassthrough ? (
-            <p className="rounded-xl bg-sunken/50 px-3 py-2 text-xs text-ink-2">{t("clawcall.groups.passthroughNote")}</p>
+            <p className="rounded-xl bg-sunken/50 px-3 py-2 text-xs text-ink-2">{t("telebee.groups.passthroughNote")}</p>
           ) : (
             <div className="space-y-2">
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <label className="space-y-1 text-xs text-ink">
-                  <span>{t("clawcall.groups.assistantName")}</span>
+                  <span>{t("telebee.groups.assistantName")}</span>
                   <input
                     value={assistantName}
                     maxLength={60}
@@ -146,29 +146,29 @@ export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
                   />
                 </label>
                 <label className="space-y-1 text-xs text-ink">
-                  <span>{t("clawcall.groups.voice")}</span>
+                  <span>{t("telebee.groups.voice")}</span>
                   <select
                     value={voice}
-                    onChange={(e) => setVoice(e.target.value as ClawCallVoice)}
+                    onChange={(e) => setVoice(e.target.value as TelebeeVoice)}
                     className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
                   >
-                    {CLAWCALL_VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
+                    {TELEBEE_VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
                   </select>
                 </label>
                 <label className="space-y-1 text-xs text-ink">
-                  <span>{t("clawcall.groups.language")}</span>
+                  <span>{t("telebee.groups.language")}</span>
                   <select
                     value={language}
-                    onChange={(e) => setLanguage(e.target.value as ClawCallLanguage)}
+                    onChange={(e) => setLanguage(e.target.value as TelebeeLanguage)}
                     className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
                   >
-                    {CLAWCALL_LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
+                    {TELEBEE_LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
                   </select>
                 </label>
               </div>
 
               <label className="block space-y-1 text-xs text-ink">
-                <span>{t("clawcall.groups.greeting")}</span>
+                <span>{t("telebee.groups.greeting")}</span>
                 <input
                   value={greeting}
                   maxLength={500}
@@ -178,7 +178,7 @@ export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
               </label>
 
               <label className="block space-y-1 text-xs text-ink">
-                <span>{t("clawcall.groups.task")}</span>
+                <span>{t("telebee.groups.task")}</span>
                 <textarea
                   rows={3}
                   value={task}
@@ -190,7 +190,7 @@ export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label className="space-y-1 text-xs text-ink">
-                  <span>{t("clawcall.groups.allow")}</span>
+                  <span>{t("telebee.groups.allow")}</span>
                   <textarea
                     rows={2}
                     value={allowText}
@@ -199,7 +199,7 @@ export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
                   />
                 </label>
                 <label className="space-y-1 text-xs text-ink">
-                  <span>{t("clawcall.groups.limits")}</span>
+                  <span>{t("telebee.groups.limits")}</span>
                   <textarea
                     rows={2}
                     value={limitsText}
@@ -212,14 +212,14 @@ export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
               {!isOwner && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink">{t("clawcall.groups.loopIn")}</span>
-                    <Switch checked={loopInOn} label={t("clawcall.groups.loopIn")} disabled={disabled || saving} onChange={() => setLoopInOn((v) => !v)} />
+                    <span className="text-xs font-medium text-ink">{t("telebee.groups.loopIn")}</span>
+                    <Switch checked={loopInOn} label={t("telebee.groups.loopIn")} disabled={disabled || saving} onChange={() => setLoopInOn((v) => !v)} />
                   </div>
                   {loopInOn && (
                     <textarea
                       rows={2}
                       value={loopInWhenText}
-                      placeholder={t("clawcall.groups.loopInWhen")}
+                      placeholder={t("telebee.groups.loopInWhen")}
                       onChange={(e) => setLoopInWhenText(e.target.value)}
                       className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
                     />
@@ -228,7 +228,7 @@ export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
               )}
 
               <label className="block space-y-1 text-xs text-ink">
-                <span>{t("clawcall.groups.knowledgeBase")}</span>
+                <span>{t("telebee.groups.knowledgeBase")}</span>
                 <textarea
                   rows={2}
                   value={knowledgeBase}
@@ -239,13 +239,13 @@ export function ClawCallGroupsPanel({ disabled }: { disabled: boolean }) {
               </label>
 
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-ink">{t("clawcall.groups.lookups")}</span>
-                <Switch checked={lookups} label={t("clawcall.groups.lookups")} disabled={disabled || saving} onChange={() => setLookups((v) => !v)} />
+                <span className="text-xs text-ink">{t("telebee.groups.lookups")}</span>
+                <Switch checked={lookups} label={t("telebee.groups.lookups")} disabled={disabled || saving} onChange={() => setLookups((v) => !v)} />
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button disabled={disabled || saving} loading={saving} onClick={() => void save()}>
-                  {t("clawcall.groups.save")}
+                  {t("telebee.groups.save")}
                 </Button>
                 {msg && <span className="text-xs text-good">{msg}</span>}
               </div>

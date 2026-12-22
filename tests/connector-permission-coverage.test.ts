@@ -25,9 +25,11 @@ import type { ToolSpec } from "../server/core/tools.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { probeSandbox } from "../server/files/sandbox/index.ts";
 import { setScheduledAccess, setScheduledReadChoice } from "../server/schedules/connectors.ts";
+import { saveSchedulePermission } from "../server/schedules/consent.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import type { DispatchPermission } from "../shared/dispatch-permissions.ts";
-import type { AppId, ApprovalPart, Chat } from "../shared/types.ts";
+import { stopEvidence } from "../shared/schedule-stop.ts";
+import type { AppId, ApprovalPart, Chat, ScheduleApproval, ScheduledTask } from "../shared/types.ts";
 import { confirmedBatch } from "./helpers/batch-receipt.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { waitsForApproval } from "./helpers/wait-for-approval.ts";
@@ -40,7 +42,11 @@ type Answer = "once" | "always" | "unsigned" | "deny" | "voice";
 type Mode = "chat" | "manual" | "automatic";
 
 /** `cards` are shown in the chat, `prompts` come from the broker. */
-interface Result { cards: ApprovalPart[]; prompts: DispatchPermission[]; sent: number; error?: string; text: string }
+interface Result {
+  cards: ApprovalPart[]; prompts: DispatchPermission[]; sent: number; error?: string; text: string;
+  /** What an automatic run left behind, and the click that saves it. */
+  stop?: ScheduleApproval; save: () => Promise<boolean>;
+}
 
 function setup(t: TestContext) {
   resetUser(LOCAL_USER);
@@ -74,7 +80,14 @@ function setup(t: TestContext) {
     const id = "coverage-" + ++serial;
     const chat: Chat = { id, title: "Fixture", createdAt: 1, updatedAt: 1, projectId: null, model: null, running: false, waiting: null,
       pinned: false, memoryPaused: true, preview: "", privateSources: [], ...(mode !== "chat" ? { scheduledTaskId: "fixture-task" } : {}) };
-    user(LOCAL_USER).chats.push(chat);
+    const state = user(LOCAL_USER);
+    state.chats.push(chat);
+    const task: ScheduledTask = { id: "fixture-task", name: "Fixture", prompt: "Fixture", model: null, projectId: null, schedule: { kind: "daily", time: "09:00" },
+      enabled: true, createdAt: 1, updatedAt: 1, nextRunAt: null, lastRunAt: 1, lastRunStatus: "running", lastRunChatId: id, runCount: serial };
+    if (mode !== "chat") {
+      state.schedules = [task];
+      state.messages[id] = [{ id: id + "-prompt", chatId: id, role: "user", text: task.prompt, createdAt: 1 }];
+    }
     const before = { prompts: prompts.length, sent: sent.length };
     const dispatch = <T>(work: () => T) => mode !== "chat"
       ? withScheduledDispatch("fixture-task." + "a".repeat(64), mode === "automatic", work) : withChatDispatch(id, work);
@@ -96,7 +109,19 @@ function setup(t: TestContext) {
           assert.ok(accepted, tool + " refused " + answer + " on " + JSON.stringify(card.remember ?? card.oneTimeReason));
         }
         const result = await work;
-        return { cards: cards(), prompts: prompts.slice(before.prompts), sent: sent.length - before.sent, text: result.text, ...(result.isError ? { error: result.text } : {}) };
+        const stop = run.current.stoppedFor;
+        const save = async () => {
+          assert.ok(stop?.permissionId, tool + " cannot be saved: " + JSON.stringify(stop));
+          Object.assign(task, { lastRunStatus: "needs-approval", stoppedFor: stop });
+          state.messages[id]?.push(run.current);
+          const evidence = JSON.parse(JSON.stringify(stopEvidence(stop)));
+          return saveSchedulePermission(LOCAL_USER, { taskId: task.id, chatId: id, permissionId: stop.permissionId, evidence, commitVault: async () => {
+            const commit = broker.broker["transactions"].grants.stopDecision({ ...evidence, via: "click" }, () => true);
+            assert.ok(commit, tool + ": the vault does not know " + JSON.stringify(evidence));
+            return commit();
+          } });
+        };
+        return { stop, save, cards: cards(), prompts: prompts.slice(before.prompts), sent: sent.length - before.sent, text: result.text, ...(result.isError ? { error: result.text } : {}) };
       } finally { run.stop(); await work; }
     });
   }
@@ -145,7 +170,37 @@ async function changeLaw({ call, review, broker }: Fixture, app: AppId, specs: (
   assert.deepEqual([settled.error, settled.cards.length, changeReviews(settled)], [undefined, 0, 1], tool);
   const after = await run();
   assert.deepEqual([after.error, after.cards.length, after.prompts.length, after.sent], [undefined, 0, 0, 1], tool + " is settled");
-  commitConnectionPolicy(connection(app), { standing: [] });
+  await automaticLaw({ call, broker }, app, specs, tool, args);
+}
+/** An automatic run never makes a change that was only saved in a chat. Saving it once on the stopped card is enough for the next run,
+ * whether the runtime or the vault stopped it. */
+async function automaticLaw({ call, broker }: Pick<Fixture, "call" | "broker">, app: AppId, specs: () => ToolSpec[], tool: string, args: () => Promise<Record<string, unknown>> | Record<string, unknown>) {
+  const { grants } = broker.broker["transactions"];
+  const state = user(LOCAL_USER);
+  for (const id of ["composio", app]) setScheduledAccess(state, id, true);
+  const forget = () => { grants.changes.clear(); commitConnectionPolicy(connection(app), { standing: [] }); };
+  for (const stopper of ["runtime", "vault"] as const) {
+    forget();
+    if (stopper === "vault") await call(specs(), tool, await args(), "always");
+    const where = `${tool} ${JSON.stringify(await args())}, stopped by the ${stopper}`;
+    const automatic = async () => call(specs(), tool, await args(), "once", "automatic");
+    const stopped = await automatic();
+    assert.deepEqual([stopped.cards.length, stopped.prompts.length, stopped.sent], [0, 0, 0], where);
+    assert.deepEqual([Boolean(stopped.stop?.remember), Boolean(stopped.stop?.refused), stopped.stop?.oneTimeReason],
+      [stopper === "runtime", stopper === "vault", undefined], `${where}: ${JSON.stringify(stopped.stop)}`);
+    const shown = stopped.stop?.refused?.changes?.list ?? stopped.stop?.changeAccess?.changes;
+    assert.equal(await stopped.save(), true, where);
+    const saved = grants.snapshot().saved.filter(row => row.changes);
+    assert.deepEqual(saved.map(row => row.reach), saved.map(() => "everywhere"), where);
+    assert.deepEqual(saved.flatMap(row => row.changes?.list ?? []), shown, where + " saves what the card lists");
+    const next = await automatic();
+    assert.deepEqual([next.error, next.stop, next.sent], [undefined, undefined, 1], `${where} stopped again after Always allow`);
+    const chat = await call(specs(), tool, await args(), "deny");
+    assert.deepEqual([chat.error, chat.cards.length, chat.sent], [undefined, 0, 1], where + ": chats are covered too");
+  }
+  forget();
+  assert.equal((await call(specs(), tool, await args(), "once", "automatic")).sent, 0, tool + " must stop again once revoked");
+  setScheduledAccess(state, app, false);
 }
 /** Unattended: a saved chat permission never becomes a card, and a change the broker must review stops before it is sent. */
 async function scheduledLaw({ call }: Fixture, app: AppId, specs: () => ToolSpec[], tool: string, args: () => Promise<Record<string, unknown>> | Record<string, unknown>) {
@@ -238,6 +293,10 @@ it("iCloud Drive saves follow the common rule without a second broker review", {
   const scheduled = await save("once", "automatic");
   assert.deepEqual([scheduled.error, scheduled.cards.length, scheduled.prompts.length, scheduled.written], [undefined, 0, 0, true], "a saved permission covers a scheduled save");
   commitConnectionPolicy(connection("icloud-drive"), { standing: [] });
+  const stopped = await save("once", "automatic");
+  assert.deepEqual([stopped.written, stopped.stop?.remember?.kind, await stopped.save()], [false, "standing", true]);
+  assert.equal((await save("once", "automatic")).written, true, "the files worker needs no copy in the vault");
+  commitConnectionPolicy(connection("icloud-drive"), { standing: [] });
   assert.equal((await save("deny")).cards.length, 1);
   // The same folder may also be shared under Folders. The Drive account still owns the choice.
   for (const writePolicy of ["never", "ask"] as const) {
@@ -294,6 +353,25 @@ it("mixed batches: permissions saved one at a time cover every order, and one mi
   commitConnectionPolicy(connection("notion"), { standing: [] });
   assert.deepEqual((await f.call(specs(), BATCH, batch(readMail, label))).cards, []);
   assert.equal((await f.call(specs(), BATCH, batch(...steps), "deny")).cards.length, 1);
+});
+
+it("an automatic run offers no choice that the next one could not use", { timeout: 30000 }, async t => {
+  const f = setup(t);
+  const specs = hosted(t, f);
+  const gmail = connection("gmail");
+  gmail.accounts!.push({ id: "gmail-second", composioId: "ca_fixture_second", label: "second@example.test", connectedAt: 1, status: "active" });
+  for (const id of ["composio", "gmail"]) setScheduledAccess(user(LOCAL_USER), id, true);
+  const mail = step("GMAIL_SEND_EMAIL", "gmail", { recipient_email: "friend@example.test", subject: "Planning", body: "Hello", include_signature: false });
+  for (const change of [label, mail]) {
+    const second = { ...change, account: "second@example.test" };
+    const twoAccounts = batch(change, second);
+    const stopped = await f.call(specs(), BATCH, twoAccounts, "once", "automatic");
+    assert.deepEqual([stopped.sent, stopped.stop?.remember, stopped.stop?.permissionId, stopped.stop?.oneTimeReason], [0, undefined, undefined, "ungrantable-action"], change.tool_slug);
+    // Saved one account at a time, the same batch runs.
+    for (const one of [change, second]) assert.equal(await (await f.call(specs(), BATCH, batch(one), "once", "automatic")).save(), true, change.tool_slug);
+    const both = await f.call(specs(), BATCH, twoAccounts, "once", "automatic");
+    assert.deepEqual([both.error, both.sent], [undefined, 1], change.tool_slug);
+  }
 });
 
 it("scheduled runs: a covered read runs silently and a change stops with a reason, never a waiting card", { timeout: 30000 }, async t => {

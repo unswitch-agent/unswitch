@@ -69,5 +69,9 @@ export async function modelToolResult(session: RunSession, name: string, result:
     : [...new Set([...(ownCategories ?? []), ...chatScopes.flatMap((scope) => scope ?? [])])];
   const blocked = reviewContext ? await reviewContext(outgoing, { categories, unknownCategory })
     : await session.reviewModelDisclosure({ tool: name, ...outgoing }, signal, Boolean(result.images?.length), categories, undefined, unknownCategory, name, result.modelCallId);
-  return blocked ? { isError: true, content: [{ type: "text", text: "The tool result was withheld. Do not retry this request." }] } : outgoing;
+  if (!blocked) return outgoing;
+  const text = credentialFinding(outgoing) === "credential"
+    ? "The tool result was withheld because it contained text that looks like a credential or token. Do not retry this request."
+    : "The tool result was withheld. Do not retry this request.";
+  return { isError: true, content: [{ type: "text", text }] };
 }

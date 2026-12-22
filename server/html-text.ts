@@ -1,4 +1,5 @@
 import { Tokenizer } from "htmlparser2";
+import { credentialFinding, safeUrlDisplay } from "./disclosure/precheck.ts";
 import { assertPublicHostLiteral } from "./security/ssrf.ts";
 
 const hiddenTags = new Set(["head", "script", "style", "noscript", "svg", "iframe", "template", "title"]);
@@ -17,6 +18,59 @@ const MAX_EMAIL_HREF = 8192;
 const MAX_LABEL = 160;
 const BUTTON_CLASS = /(?:^|[-_\s])(?:button|btn|cta)(?:[-_\s]|$)/i;
 const BUTTON_STYLE = /(?:^|;)\s*(?:background(?:-color)?|border-radius|padding)\s*:/i;
+const TEXT_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
+
+function isSafePublicEmailUrl(raw: string): boolean {
+  if (raw.length > MAX_EMAIL_HREF || !/^https?:\/\/[^/]/i.test(raw) || /[\p{C}<>"\\]/u.test(raw) || /\s/.test(raw)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.username || parsed.password) return false;
+    // Literal check only. Reading a message never contacts its links.
+    assertPublicHostLiteral(parsed);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function splitTrailingUrlPunctuation(raw: string): [string, string] {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1]!;
+    if (ch === "." || ch === "," || ch === ";" || ch === ":" || ch === "!" || ch === "?") {
+      end--;
+      continue;
+    }
+    const openCh = ch === ")" ? "(" : ch === "]" ? "[" : ch === "}" ? "{" : "";
+    if (!openCh) break;
+    let opens = 0;
+    let closes = 0;
+    for (let i = 0; i < end; i++) {
+      if (raw[i] === openCh) opens++;
+      else if (raw[i] === ch) closes++;
+    }
+    if (closes > opens) {
+      end--;
+      continue;
+    }
+    break;
+  }
+  return [raw.slice(0, end), raw.slice(end)];
+}
+
+/** Replaces credential-bearing HTTP(S) URLs in plain text with safe displays and optional `@mail:` references. */
+export function redactCredentialUrlsInText(text: string, reference?: EmailLinks["reference"]): string {
+  if (!text || !/https?:\/\//i.test(text)) return text;
+  return text.replace(TEXT_URL_RE, (match) => {
+    const [url, trailing] = splitTrailingUrlPunctuation(match);
+    if (credentialFinding(url) !== "credential") return match;
+    const ref = isSafePublicEmailUrl(url) ? reference?.(url) : undefined;
+    const safe = safeUrlDisplay(url);
+    return (ref ? `[${ref}] ${safe} (signed link hidden; open with ${ref})` : `${safe} (signed link hidden)`) + trailing;
+  });
+}
 
 // Collect visible anchor destinations separately. A richer plain-text alternative or
 // another copy of the same HTML must not erase the destinations of labelled buttons.
@@ -31,14 +85,7 @@ export class EmailLinks {
   add(raw: string, text: string, button = false) {
     const href = raw.trim();
     const label = text.slice(0, MAX_LABEL).replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
-    if (!label || raw.length > MAX_EMAIL_HREF || !/^https?:\/\/[^/]/i.test(href) ||
-        /[\p{C}<>"\\]/u.test(raw) || /\s/.test(href)) return;
-    try {
-      // A literal check only. Reading a message never contacts its links.
-      assertPublicHostLiteral(new URL(href));
-    } catch {
-      return;
-    }
+    if (!label || !isSafePublicEmailUrl(href) || /[\p{C}<>"\\]/u.test(raw)) return;
     // Put buttons first, then descriptive labels ahead of short menu links.
     // Only sort a bounded list, even for a large tracking-heavy newsletter.
     const priority = button ? 2 : label.includes(" ") ? 1 : 0;
@@ -58,17 +105,33 @@ export class EmailLinks {
   withBody(body: string) {
     let lines = "";
     for (const { href, label, priority } of this.entries) {
-      const line = `${label} — ${href}\n`;
+      const sensitive = credentialFinding(href) === "credential";
+      let safeLabel = label;
+      if (credentialFinding(safeLabel) === "credential") {
+        const redactedLabel = redactCredentialUrlsInText(safeLabel);
+        safeLabel = credentialFinding(redactedLabel) === "credential" ? "Link" : redactedLabel;
+      }
+      const safeHref = sensitive ? safeUrlDisplay(href) : href;
+      const estimatedLine = sensitive
+        ? `${safeLabel} — ${safeHref} (signed link hidden; open with @mail:000000000000)\n`
+        : `${safeLabel} — ${href}\n`;
       // Keep long signed links intact. Limit ordinary navigation in newsletters.
       const budget = priority || this.entries.length < 24 ? 10_000 : 1600;
-      if (lines && lines.length + line.length > budget) this.omitted = true;
+      if (lines && lines.length + estimatedLine.length > budget) this.omitted = true;
       else {
         const ref = this.reference?.(href);
-        lines += ref ? `[${ref}] ${line}` : line;
+        if (sensitive) {
+          lines += ref
+            ? `[${ref}] ${safeLabel} — ${safeHref} (signed link hidden; open with ${ref})\n`
+            : `${safeLabel} — ${safeHref} (signed link hidden)\n`;
+        } else {
+          lines += ref ? `[${ref}] ${estimatedLine}` : estimatedLine;
+        }
       }
     }
-    if (!lines && !this.omitted) return body;
-    return `Links in this message\n${lines}${this.omitted ? "[More links omitted]\n" : ""}\n${body}`;
+    const cleanBody = redactCredentialUrlsInText(body, this.reference);
+    if (!lines && !this.omitted) return cleanBody;
+    return `Links in this message\n${lines}${this.omitted ? "[More links omitted]\n" : ""}\n${cleanBody}`;
   }
 }
 

@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { emailBody, htmlText } from "../server/html-text.ts";
+import { emailBody, htmlText, redactCredentialUrlsInText } from "../server/html-text.ts";
+import { credentialFinding } from "../server/disclosure/precheck.ts";
 import { isSafeSandboxPath, parseRemoteEnvelope, REMOTE_READ_PYTHON_CORE, resolveBrokerOffload } from "../server/broker/composio-offload.ts";
 import { cleanRequest } from "../server/connectors/composio/index.ts";
 import {
@@ -335,5 +336,63 @@ describe("Composio local HTML & Gmail MIME cleanup", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("redacts JWT and encoded-token email links into deduplicated handles across HTML, plain text, snippet, and bodyPreview", () => {
+    const b64u = (v: string) => Buffer.from(v).toString("base64url");
+    const jwt = [b64u('{"alg":"HS256"}'), b64u('{"sub":"fixture_0001"}'), b64u("A1b2C3d4E5f6G7h8I9j0K1l2")].join(".");
+    const jwtUrl = `https://survey.example.test/respond?token=${jwt}#section=1`;
+    const trackedUrl = "https://click.example.test/?id=123456%3AAbCdEfGhIjKlMnOpQrStUvWxYz";
+    const issuedRefs = new Map<string, string>();
+    let seq = 0;
+    const reference = (href: string) => {
+      const existing = issuedRefs.get(href);
+      if (existing) return existing;
+      const ref = `@mail:${(++seq).toString(16).padStart(12, "0")}`;
+      issuedRefs.set(href, ref);
+      return ref;
+    };
+
+    const html = `<p><a href="${jwtUrl}">Open survey</a></p><p><a href="${jwtUrl}">${jwtUrl}</a></p><p><a href="${trackedUrl}">Track</a></p>`;
+    const plain = `Open survey here: <${jwtUrl}>.\nFooter: ${trackedUrl}`;
+    const combined = emailBody(plain, html, reference);
+    assert.equal(credentialFinding(combined), undefined);
+    assert.equal(combined.includes(jwt), false);
+    assert.equal(combined.includes("123456%3AAbCdEfGhIjKlMnOpQrStUvWxYz"), false);
+    const jwtRef = issuedRefs.get(jwtUrl)!;
+    const trackedRef = issuedRefs.get(trackedUrl)!;
+    assert.ok(jwtRef && trackedRef && jwtRef !== trackedRef);
+    assert.ok(combined.includes(`open with ${jwtRef}`));
+    assert.ok(combined.includes(`open with ${trackedRef}`));
+    assert.equal(issuedRefs.size, 2, "duplicate HTML and plain-text URLs must share one reference");
+
+    const composio = compactPayloadValue({
+      messageId: "msg_jwt_1",
+      snippet: `Please complete: ${jwtUrl}`,
+      bodyPreview: `Preview: ${trackedUrl}`,
+      messageText: plain,
+      messageHtml: html,
+    }, reference) as Record<string, unknown>;
+    assert.equal(credentialFinding(composio), undefined);
+    assert.equal(JSON.stringify(composio).includes(jwt), false);
+    assert.ok(String(composio.snippet).includes(jwtRef));
+    assert.ok(String(composio.bodyPreview).includes(trackedRef));
+
+    // Scheduled / no-reference reads still redact JWT URLs without minting handles.
+    const noRef = redactCredentialUrlsInText(`Read <${jwtUrl}>.`);
+    assert.equal(credentialFinding(noRef), undefined);
+    assert.equal(noRef.includes(jwt), false);
+    assert.equal(noRef.includes("@mail:"), false);
+    assert.ok(noRef.includes("(signed link hidden)"));
+
+    // Non-public / SSRF JWT URLs are redacted without minting @mail handles.
+    const privateRefCalls: string[] = [];
+    const ssrf = redactCredentialUrlsInText(`Internal: https://127.0.0.1/form?t=${jwt}`, (href) => {
+      privateRefCalls.push(href);
+      return "@mail:000000000099";
+    });
+    assert.equal(credentialFinding(ssrf), undefined);
+    assert.equal(ssrf.includes(jwt), false);
+    assert.deepEqual(privateRefCalls, []);
   });
 });

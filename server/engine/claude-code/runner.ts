@@ -8,6 +8,7 @@ import { brandCopy } from "../../../shared/brand.ts";
 import { messagePlainText } from "../../../shared/chat.ts";
 import { clampEffortForModel, DEFAULT_THINKING_EFFORT, type ChatMessage, type ThinkingEffort } from "../../../shared/types.ts";
 import type { BrokerChildHandle } from "../../broker/client.ts";
+import type { BlockedRequest } from "../../broker/protocol.ts";
 import { getModelProvider, type ModelProviderAdapter, type CompleteOptions, type TurnRequest, type TurnResult, type TurnRunnerContext } from "../../core/providers.ts";
 import { abortableDelay } from "../../core/delay.ts";
 import { attachJsonLineReader } from "../../workers/framing.mjs";
@@ -26,6 +27,12 @@ export interface ClaudeCodeTurn {
   turnContextSections?: readonly SystemPromptSection[];
   modelId: string;
   thinkingEffort?: ThinkingEffort;
+}
+
+/** Unswitch stopped the request itself. The CLI calls that a failed sign-in, so its own words are not used. */
+function stoppedLocally(blocked: BlockedRequest) {
+  return { failure: `${brandCopy().name} stopped this request before it left this computer.`,
+    diagnostics: { reasonCategory: "local_refusal", errorType: blocked.kind } } satisfies TurnResult;
 }
 
 /** One plain question and answer, with no tools and no saved session. Used by the note-taker and plugins. */
@@ -47,6 +54,11 @@ export async function completeClaudeCode(modelId: string, systemPrompt: string, 
   const result = parseJsonObject(trimmedOut) ?? parseJsonObject(trimmedOut.split("\n").pop() ?? "");
   if (run.code === 0 && result && result.is_error !== true && typeof result.result === "string") return result.result;
   if (run.timedOut) throw new Error("Claude Code timed out before answering. Try again.");
+  if (run.blocked) {
+    const { failure, diagnostics } = stoppedLocally(run.blocked);
+    const { title, detail } = friendlyRunError("Claude Code", failure, diagnostics);
+    throw new Error(`${title}: ${detail}`);
+  }
   const detail = tail((typeof result?.result === "string" && result.result) || run.stderr, 400);
   if (detail && classifyFailure(detail) === "refused") throw claudeCodeRefused(detail);
   if (detail) {
@@ -112,6 +124,7 @@ function buildPrompt(session: RunSession, turn: ClaudeCodeTurn): ModelPromptPart
 
 interface Attempt {
   failure?: string;
+  diagnostics?: TurnResult["diagnostics"];
   signedOut?: boolean;
   browserProvider?: ModelProviderAdapter;
 }
@@ -331,6 +344,10 @@ async function runOnce(
           const problem = failure ?? (code !== 0 || !gotResult ? stderr || "Claude Code stopped unexpectedly." : undefined);
           if (!problem && initOk) return done({});
           if (localFailure) return done({ failure: localFailure });
+          if (child?.blocked) {
+            session.credentialPlace = child.blocked.place;
+            return done(stoppedLocally(child.blocked));
+          }
           const everything = `${problem}\n${stderr}`;
           if (classifyFailure(everything) === "refused") return done({ signedOut: true, failure: "Claude Code is not signed in." });
           if (/unknown option.*--effort|unrecognized.*--effort/i.test(everything)) return done({ failure: "Unknown option --effort" });
@@ -420,5 +437,5 @@ export async function runClaudeCodeTurn(ctx: TurnRunnerContext, mode: TurnReques
   }
   if (said.trim()) transcript.push(fauxAssistantMessage(said));
   save();
-  return { failure: result.failure ?? null };
+  return { failure: result.failure ?? null, diagnostics: result.diagnostics };
 }

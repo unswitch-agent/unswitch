@@ -14,7 +14,9 @@ import { setScheduledAccess } from "../server/schedules/connectors.ts";
 import { runScheduledTaskNow } from "../server/schedules/runner.ts";
 import { createSchedule, updateSchedule } from "../server/schedules/store.ts";
 import { _reloadFromDiskForTest, DATA_DIR, flush, LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { stopEvidence } from "../shared/schedule-stop.ts";
 import { confirmedBatch } from "./helpers/batch-receipt.ts";
+import { pairedReadFixture } from "./helpers/paired-read.ts";
 import { rejectReplacement } from "./helpers/storage-failure.ts";
 
 const model = { provider: "scheduled-consent", id: "test", name: "Fixture" };
@@ -195,12 +197,20 @@ test("a failed permission write leaves the stopped lookup untrusted with no save
   assert.equal(slides().disclosurePolicy, "trust");
 });
 
-test("saving a scheduled read is account-specific and leaves the lookup disclosure review independent", async () => {
+test("saving a scheduled read is account-specific and leaves the lookup disclosure review independent", async t => {
+  const { broker, request } = await pairedReadFixture(t);
+  broker.vault.writeBlob("composio:oauth", { brokerEnrollment: "fixture" });
   slides().readPolicy = "each";
   const work = schedule();
   const read = await stopped(work.id);
   assert.deepEqual(work.stoppedFor?.remember, { kind: "account-read-auto", app: "google-slides" });
-  assert.equal((await save(work.id, read)).status, 200);
+  // The vault keeps its own copy of an account read, so an unsigned save or one that omits the account changes nothing.
+  const evidence = stopEvidence(work.stoppedFor);
+  assert.equal((await save(work.id, read)).status, 409);
+  assert.equal((await save(work.id, { ...read, ...evidence })).status, 409);
+  assert.deepEqual(slides().accountReadGrants ?? [], []);
+  assert.equal((await request(`schedules/${work.id}/permission`, { ...read, ...evidence })).status, 200);
+  assert.deepEqual(broker.broker["transactions"].grants.snapshot().saved.map(row => [row.app, row.accountReads, row.reach]), [["google-slides", true, "everywhere"]]);
   assert.deepEqual(slides().accountReadGrants, [{ accountId: "ca_slides_work", connectedAt: 10 }]);
   assert.equal(slides().readPolicy, "each");
   assert.notEqual(slides().disclosurePolicy, "trust");
@@ -215,12 +225,21 @@ test("saving a scheduled read is account-specific and leaves the lookup disclosu
   assert.equal(delivered.length, 1);
 });
 
-test("a stopped edit saves only the offered standing grant and never dispatches the original change", async () => {
+test("a stopped edit saves only the offered standing grant and never dispatches the original change", async t => {
+  const { broker, request } = await pairedReadFixture(t);
+  broker.vault.writeBlob("composio:oauth", { brokerEnrollment: "fixture" });
+  const { grants } = broker.broker["transactions"];
+  grants.changes.clear();
   Object.assign(slides(), { access: "ask", disclosurePolicy: "trust" });
   const work = schedule("Work", "Edit");
   const click = await stopped(work.id);
   assert.deepEqual(work.stoppedFor?.remember, { kind: "standing", app: "google-slides" });
-  assert.equal((await save(work.id, click)).status, 200);
+  // Only a signed click can let an automatic run change an account.
+  const signed = { ...click, ...stopEvidence(work.stoppedFor) };
+  for (const unsigned of [click, signed]) assert.equal((await save(work.id, unsigned)).status, 409);
+  assert.deepEqual([slides().standing ?? [], grants.snapshot().saved.filter(row => row.changes)], [[], []]);
+  assert.equal((await request(`schedules/${work.id}/permission`, signed)).status, 200);
+  assert.deepEqual(grants.snapshot().saved.filter(row => row.changes).map(row => [row.provider, row.reach, row.changes?.list]), [["google-slides", "everywhere", [{ kind: "write" }]]]);
   assert.equal(delivered.length, 0);
   assert.equal(slides().access, "ask");
   assert.deepEqual(slides().standing, [{ kind: "write", accountId: "ca_slides_work", connectedAt: 10 }]);

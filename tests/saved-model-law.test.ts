@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import { connectionRoutes } from "../server/routes/connections.ts";
 import { sessionRoutes } from "../server/routes/session.ts";
 import { ProviderCheckChannel } from "../server/broker/provider-authority.ts";
-import { AUXILIARY_PURPOSES, TASK_PERMISSION_REQUIRED } from "../server/broker/protocol.ts";
+import { AUXILIARY_PURPOSES } from "../server/broker/protocol.ts";
 import { MODEL_DISCLOSURE_CATEGORIES } from "../shared/types.ts";
 import type { DispatchPermission } from "../shared/dispatch-permissions.ts";
 import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
@@ -104,7 +104,7 @@ for (const [kind, provider] of Object.entries(providers)) {
       await f.choose(provider, field, false);
       for (const request of requests) {
         await assert.rejects(send(f.broker, provider, models[0]!, request, places[0]!, [text]), /declined/, field);
-        await assert.rejects(send(f.broker, provider, models[0]!, request, places[3]!, [text]), new RegExp(TASK_PERMISSION_REQUIRED), field);
+        await assert.rejects(send(f.broker, provider, models[0]!, request, places[3]!, [text]), /^Error: Run this task manually/, field);
       }
       await f.choose(provider, field, true);
     }

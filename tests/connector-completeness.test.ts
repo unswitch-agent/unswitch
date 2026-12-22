@@ -691,6 +691,7 @@ it("attaches generated podcasts and documents to Gmail with recipient-scoped sta
     const autoSend = await unattended.callTool("auto-pod", tool.name, delivery);
     assert.equal(autoSend.isError, true);
     assert.match(autoSend.text, /needs your approval/);
+    assert.deepEqual([unattended.stoppedFor?.oneTimeReason, unattended.stoppedFor?.refused], ["ungrantable-action", undefined]);
     assert.equal(delivered.length, 1);
     const attended = new RunSession(LOCAL_USER, scheduledChat, { provider: "test", id: "test", name: "Test" }, [tool]);
     try {
@@ -715,7 +716,8 @@ it("attaches generated podcasts and documents to Gmail with recipient-scoped sta
         body: "Should pause",
       });
       assert.equal(blocked.isError, true);
-      assert.ok(strangerRun.stoppedFor);
+      // The vault reviews each transfer, so saving this recipient could not let the next automatic run send it.
+      assert.deepEqual([strangerRun.stoppedFor?.oneTimeReason, strangerRun.stoppedFor?.remember], ["ungrantable-action", undefined]);
       assert.equal(delivered.length, 2);
     } finally { strangerRun.stop(); }
 

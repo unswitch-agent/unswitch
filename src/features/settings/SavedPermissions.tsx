@@ -72,7 +72,7 @@ function SavedRow({ rows, reload }: { rows: DispatchPermission[]; reload: () => 
   return (
     <SettingRow title={<span className="block min-w-0 [overflow-wrap:anywhere]">
       <bdi className="block">{row.changes && !account ? t("dispatch.change") : title}</bdi>
-      {row.changes ? <ChangeList changes={row.changes} />
+      {row.changes ? <ChangeList changes={row.changes} scheduled={row.reach === "everywhere"} />
         : content !== title && <span className="block text-sm font-normal text-ink-2">{content}</span>}
       <span className="font-normal"><Reach rows={rows} /></span>
     </span>}>

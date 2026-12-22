@@ -22,6 +22,7 @@ export interface ClaudeCodeStatus {
 }
 
 const STATUS_TTL_MS = 15_000;
+const SIGN_IN_PAGE_TIMEOUT_MS = 30_000;
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const VERIFY_TIMEOUT_MS = 90_000;
 
@@ -173,9 +174,13 @@ export async function claudeCodeProviderInfo(): Promise<ProviderInfo> {
 /** Both Mac and Linux use the official CLI's printed, provider-hosted manual-code flow. */
 export function claudeSignInUrl(output: string): string | undefined {
   for (const match of output.matchAll(/https:\/\/[^\s"'<>\x1b]+(?=[\s"'<>\x1b])/g)) {
+    // Recent CLIs print an opaque manual link with no named OAuth parameters.
+    // Match the entire printed form, never an arbitrary query on this origin.
+    if (/^https:\/\/claude\.ai\/oauth\/authorize\?z-[A-Za-z0-9_-]{43}$/.test(match[0])) return match[0];
     try {
       const url = new URL(match[0]);
-      if (url.username || url.password || url.hash || url.searchParams.get("response_type") !== "code" ||
+      if (url.username || url.password || url.hash || url.searchParams.getAll("response_type").length !== 1 ||
+          url.searchParams.get("response_type") !== "code" || url.searchParams.getAll("redirect_uri").length !== 1 ||
           url.searchParams.get("redirect_uri") !== "https://platform.claude.com/oauth/code/callback") continue;
       if ((url.origin === "https://claude.com" && url.pathname === "/cai/oauth/authorize") ||
           (url.origin === "https://claude.ai" && url.pathname === "/oauth/authorize")) return url.href;
@@ -185,18 +190,18 @@ export function claudeSignInUrl(output: string): string | undefined {
 
 export async function startClaudeCodeSignIn(update: (patch: Partial<SignInState>) => void, signal: AbortSignal, ask: SignInPrompter): Promise<void> {
   const status = await claudeCodeStatus(true);
+  signal.throwIfAborted();
   if (!status.installed) throw new Error("Claude Code is not installed on this computer. Install it from Anthropic, then try again.");
   if (status.signedIn) {
-    setClaudeCodeLinked(true);
-    return;
+    return setClaudeCodeLinked(true);
   }
-  if (signal.aborted) throw new Error("Sign-in was cancelled.");
 
   const child = await spawnClaudeCodeAsync({ action: "login" });
   if (signal.aborted) { child.kill(); throw new Error("Sign-in was cancelled."); }
   await handleClaudeLogin(child, update, signal, ask);
   if (!(await claudeCodeStatus(true)).signedIn) throw new Error("Claude Code did not finish signing in.");
-  setClaudeCodeLinked(true);
+  signal.throwIfAborted();
+  await setClaudeCodeLinked(true);
 }
 
 /** Transfer one reviewed browser answer to this login process. Only the trusted URL and prompt leave it. */
@@ -210,10 +215,14 @@ export function handleClaudeLogin(child: ChildProcess | BrokerChildHandle, updat
 
     const cancel = () => child.kill();
     signal.addEventListener("abort", cancel);
-    const timer = setTimeout(() => child.kill(), SIGN_IN_TIMEOUT_MS);
+    const timeout = () => {
+      finish(null);
+      child.kill();
+    };
+    let timer = setTimeout(timeout, SIGN_IN_PAGE_TIMEOUT_MS);
 
     const onOutput = (chunk: Buffer) => {
-      if (askedForCode) return;
+      if (askedForCode || finished || signal.aborted) return;
       output = (output + chunk.toString()).slice(-32_768);
       if (!reportedUrl) {
         const url = claudeSignInUrl(output);
@@ -224,11 +233,16 @@ export function handleClaudeLogin(child: ChildProcess | BrokerChildHandle, updat
       }
       if (reportedUrl && !askedForCode && /paste|enter (the )?code|authorization code/i.test(output)) {
         askedForCode = true;
+        clearTimeout(timer);
+        timer = setTimeout(timeout, SIGN_IN_TIMEOUT_MS);
         output = "";
         void ask({ id: "", kind: "secret", message: "Paste the code from Claude’s sign-in page." }).then(answer => {
           if (finished || signal.aborted) return;
           const code = answer.trim();
           if (!code || code.length > 8192 || /[\x00-\x20\x7f]/.test(code)) { child.kill(); return; }
+          clearTimeout(timer);
+          timer = setTimeout(timeout, VERIFY_TIMEOUT_MS);
+          update({ status: "finishing", url: undefined, instructions: undefined });
           child.stdin?.write(code + "\n");
         }).catch(() => { if (!finished) child.kill(); });
       }
@@ -275,14 +289,12 @@ export async function verifyClaudeCode(modelId: string | undefined): Promise<Ver
   if (!status.installed) return NOT_INSTALLED;
   if (!status.signedIn) return NOT_SIGNED_IN;
   const models = claudeCodeModels();
-  const model = models.find((m) => m.id === modelId) ?? models[0];
-  const run = await exec(
-    { action: "complete", model: model.id, system: "This is a connection test. Answer in one word." },
-    { timeoutMs: VERIFY_TIMEOUT_MS, input: "Reply with the single word: ready" },
-  );
+  const model = models.find((m) => m.id === modelId);
+  if (!model) return { ok: false, problem: "That model could not be found.", hint: "Pick a different model and try again." };
+  const run = await exec({ action: "verify", model: model.id }, { timeoutMs: VERIFY_TIMEOUT_MS });
   const result = parseJsonObject(run.stdout.trim().split("\n").pop() ?? "");
-  if (run.code === 0 && result && result.is_error !== true && typeof result.result === "string") {
-    setClaudeCodeLinked(true);
+  if (run.code === 0 && result && result.is_error !== true && typeof result.result === "string" && result.result.trim()) {
+    await setClaudeCodeLinked(true);
     signInSettled("claude-code");
     return { ok: true, model };
   }
