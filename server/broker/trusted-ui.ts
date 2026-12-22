@@ -18,11 +18,52 @@ const apiHeaders = {
   "Cache-Control": "no-store",
 };
 
+function isEmptyChunk(chunk: unknown): boolean {
+  return (typeof chunk === "string" || chunk instanceof Uint8Array) && chunk.length === 0;
+}
+
+/** Open a fresh AF_UNIX socket per request and skip trailing zero-byte flush writes. */
+function openApiSocket(socketPath: string): net.Socket {
+  const socket = net.createConnection(socketPath);
+  const rawWrite = socket._write.bind(socket);
+  socket._write = (chunk, encoding, callback) => {
+    // OutgoingMessage.end() appends a zero-byte write after Content-Length bodies to trigger
+    // "finish". If the runtime has already replied and closed the Connection: close AF_UNIX
+    // socket, write(fd, "", 0) fails synchronously with EPIPE and tears down the socket before
+    // libuv reads the buffered HTTP response.
+    if (!socket.connecting && !socket.destroyed && isEmptyChunk(chunk)) {
+      callback();
+      return;
+    }
+    rawWrite(chunk, encoding, callback);
+  };
+  if (socket._writev) {
+    const rawWritev = socket._writev.bind(socket);
+    socket._writev = (chunks, callback) => {
+      if (!socket.connecting && !socket.destroyed) {
+        const nonEmpty = chunks.filter((entry) => !isEmptyChunk(entry.chunk));
+        if (nonEmpty.length === 0) {
+          callback();
+          return;
+        }
+        if (nonEmpty.length !== chunks.length) {
+          rawWritev(nonEmpty, callback);
+          return;
+        }
+      }
+      rawWritev(chunks, callback);
+    };
+  }
+  return socket;
+}
+
 /** Forward data streams, never runtime-selected response policies, executable types or redirects. */
 function relay(req: http.IncomingMessage, res: http.ServerResponse, socketPath: string, port: number) {
   const headers: http.OutgoingHttpHeaders = { ...req.headers, connection: "close" };
   for (const name of ["transfer-encoding", "upgrade", "trailer", "expect", "proxy-connection", "keep-alive", "te"]) delete headers[name];
-  const upstream = http.request({ socketPath, path: req.url, method: req.method, headers, agent: false }, reply => {
+  let replied = false;
+  const upstream = http.request({ path: req.url, method: req.method, headers, createConnection: () => openApiSocket(socketPath) }, reply => {
+    replied = true;
     const type = reply.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() ?? "";
     const status = reply.statusCode ?? 502;
     res.statusCode = status >= 200 && status <= 599 && (status < 300 || status >= 400) ? status : 502;
@@ -38,6 +79,7 @@ function relay(req: http.IncomingMessage, res: http.ServerResponse, socketPath: 
       reply.on("error", () => reply.destroy());
       reply.resume();
       res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><main><h1>${title}</h1><p>${note}</p></main></html>`);
+      upstream.destroy();
       return;
     }
     const speak = req.method === "POST" && path === "/api/voice/speak";
@@ -70,15 +112,20 @@ function relay(req: http.IncomingMessage, res: http.ServerResponse, socketPath: 
       value.startsWith(BRAND.cookieName + "_" + port + "=") &&
       /^(?:[0-9a-f]{64})?; Path=\/[^;]*; HttpOnly; SameSite=Strict; Max-Age=\d+(?:; Secure)?$/.test(value.slice(value.indexOf("=") + 1)));
     if (cookies?.length) res.setHeader("Set-Cookie", cookies);
+    res.flushHeaders();
     reply.on("error", () => res.destroy());
     reply.pipe(res);
   });
   upstream.on("error", () => {
-    if (res.headersSent) res.destroy();
+    if (res.writableEnded) return;
+    if (replied || res.headersSent) res.destroy();
     else res.writeHead(502, apiHeaders).end();
   });
+  req.on("aborted", () => upstream.destroy());
   req.on("error", () => upstream.destroy());
-  res.once("close", () => upstream.destroy());
+  res.once("close", () => {
+    if (!res.writableEnded) upstream.destroy();
+  });
   req.pipe(upstream);
 }
 
