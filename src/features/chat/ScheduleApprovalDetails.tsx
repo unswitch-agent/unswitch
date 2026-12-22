@@ -9,7 +9,7 @@ import type { ScheduleApproval } from "@shared/types";
 import { CirclePause, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { ApprovalConsent } from "./ApprovalConsent";
-import { rememberLabel } from "./approvalCopy";
+import { rememberLabel, sourceName } from "./approvalCopy";
 import { TrustNote } from "./ApprovalPermissionChoice";
 
 /** Both views of the stop can save a server-issued permission. Retrying is a separate action. */
@@ -34,7 +34,10 @@ export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, 
   const receipt = outcome === "saved" || approval.savedConsent;
   const Icon = receipt ? CirclePause : ShieldAlert;
   const hasConsent = Boolean(offer || approval.oneTimeReason);
-  const scope = [offer ? undefined : approval.app, approval.account].filter(Boolean).join(" · ");
+  // Name the service in words. An internal id tells the reader nothing.
+  const service = approval.app === "model-provider" ? t("dispatch.conversation")
+    : sourceName(approval.app, t) ?? name;
+  const scope = [offer ? undefined : service, approval.account].filter(Boolean).join(" · ");
   const mode = offer && !approval.oneTimeReason && !today ? scheduledPermissionMode(offer) : "unavailable";
   const scopeHint = mode === "scheduled" ? "parts.permission.scheduledOnly"
     : offer?.kind === "disclosure-trust" && offer.target.kind === "connection" ? "parts.permission.allAccounts"
@@ -61,9 +64,6 @@ export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, 
       <div className="flex flex-wrap items-center gap-2">
         <Icon className="size-4 shrink-0 text-warn" aria-hidden />
         <h4 className="font-semibold text-ink">{t(receipt ? "parts.permission.stopped" : "schedules.status.needsApproval")}</h4>
-        {approval.kind && !hasConsent && (
-          <span className="rounded-full bg-surface/75 px-2 py-0.5 text-xs font-medium text-ink-2">{approval.kind}</span>
-        )}
       </div>
       <p className="mt-1 font-medium text-ink">{approval.title}</p>
       {hasConsent ? <ApprovalConsent approval={receipt ? { ...approval, savedConsent: true } : approval} today={today} />
@@ -99,7 +99,7 @@ export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, 
           </div>
         ) : (
           <p role={receipt ? "status" : undefined}>
-            {t(today ? "today.reviewHint" : receipt ? "parts.permission.savedStop" : hasConsent ? "parts.permission.rerun" : fallback)}
+            {t(today && !receipt ? "today.approvalHint" : receipt ? "parts.permission.savedStop" : hasConsent ? "parts.permission.rerun" : fallback)}
             {!receipt && mode !== "unavailable" && <> {t("parts.permission.rememberOnRun")}</>}
           </p>
         )}

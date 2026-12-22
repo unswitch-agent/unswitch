@@ -20,6 +20,7 @@ const CHARS_PER_TOKEN = 4;
 const TOKENS_PER_IMAGE = 1_200;
 const MASK_MIN_CHARS = 800;
 const TIER1_MAX_TOKENS = 60_000;
+const ARCHIVE_LOOKUP = "search_tool_output";
 const TIER2_RESERVE_TOKENS = 16_384;
 const MAX_SERIALIZED_COMPACTION_CHARS = 48_000;
 export const STALE_TOOL_IMAGE_NOTE = "[Earlier tool screenshot omitted to save context tokens.]";
@@ -238,8 +239,9 @@ export function findSafeCompactionCutIndex(
 
 const MIN_ROLLING_TOOL_CHARS = 12_000;
 const BASE_ROLLING_TOOL_CHARS = 24_000;
-const MAX_ROLLING_TOOL_CHARS = 160_000;
-const NON_ROLLING_MASK_TOOLS = new Set(["load_skill", "search_tool_output"]);
+// Holds several full document reads, and stays well below the vault's limit for one inspected request.
+const MAX_ROLLING_TOOL_CHARS = 320_000;
+const NON_ROLLING_MASK_TOOLS = new Set(["load_skill"]);
 
 /** Scales mid-turn rolling tool-output retention with model context window to avoid context amnesia. */
 export function rollingToolCharBudget(contextWindow = 128_000): number {
@@ -250,8 +252,14 @@ export function rollingToolCharBudget(contextWindow = 128_000): number {
   );
 }
 
-function maskable(text: string): boolean {
-  return text.length >= MASK_MIN_CHARS && !text.includes("search_tool_output(");
+function maskable(text: string, toolName = ""): boolean {
+  return text.length >= MASK_MIN_CHARS && (toolName === ARCHIVE_LOOKUP || !text.includes("search_tool_output("));
+}
+
+/** A lookup came from the archive, so it only needs a pointer back, never a second copy. */
+function lookupPointer(text: string): string | undefined {
+  const found = /^\[(ctx_[A-Za-z0-9]+) · .{1,200} · offset (\d+) of \d+\]$/m.exec(text);
+  return found ? `[Earlier section of archived output removed to save space. Call search_tool_output(id: "${found[1]}", offset: ${found[2]}) to read it again.]` : undefined;
 }
 
 // Use hysteresis so small additions do not continually invalidate cached
@@ -265,7 +273,7 @@ function rollingCut(messages: readonly Message[], contextWindow = 128_000): numb
     if (!msg) continue;
     if (msg.role === "toolResult" && !NON_ROLLING_MASK_TOOLS.has(msg.toolName ?? "")) {
       for (const b of msg.content) {
-        if (b.type === "text" && maskable(b.text)) chars += b.text.length;
+        if (b.type === "text" && maskable(b.text, msg.toolName)) chars += b.text.length;
       }
     }
     if (!cut && chars >= budget / 2 && msg.role === "assistant") cut = i;
@@ -301,10 +309,18 @@ export function maskOldToolResults(
     if (i >= windowCut && NON_ROLLING_MASK_TOOLS.has(msg.toolName ?? "")) continue;
     let changed = false;
     const nextContent = msg.content.map((block) => {
-      if (block.type !== "text" || !maskable(block.text)) {
+      if (block.type !== "text" || !maskable(block.text, msg.toolName)) {
         return block;
       }
       const toolName = msg.toolName || "tool";
+      const pointer = toolName === ARCHIVE_LOOKUP ? lookupPointer(block.text) : undefined;
+      if (pointer) {
+        onMasked?.(toolName, block.text, pointer);
+        changed = true;
+        maskedCount++;
+        savedChars += Math.max(0, block.text.length - pointer.length);
+        return { type: "text" as const, text: pointer };
+      }
       const rawSource = resolveSource ? resolveSource(toolName) : toolName;
       const source = rawSource === "" ? "" : modelCategoriesForSource(rawSource) ? rawSource : "search_tool_output";
       const archived = archiveToolOutput({
@@ -326,6 +342,13 @@ export function maskOldToolResults(
   }
 
   return { messages: out, maskedCount, savedChars };
+}
+
+/** True when the model can see an archive ID, so it needs the tool that reads it. */
+export function mentionsArchive(messages: readonly Message[]): boolean {
+  const hasId = (text: string) => /\bctx_[a-z0-9]{6}/i.test(text);
+  return messages.some(({ content }) => typeof content === "string" ? hasId(content)
+    : content.some(block => block.type === "text" && hasId(block.text)));
 }
 
 function serializeMessagesForCompaction(messages: readonly Message[]): string {
@@ -423,7 +446,7 @@ export async function compactTranscriptIfNeeded(params: CompactTranscriptParams)
   const contextWindow = Math.max(8_192, model.contextWindow || 128_000);
   const { messages: afterImages, evictedCount: evictedImages } = evictStaleToolImages(params.messages, 1);
 
-  const tier1Threshold = Math.max(8_000, Math.min(TIER1_MAX_TOKENS, Math.floor(contextWindow * 0.6)));
+  const tier1Threshold = Math.max(8_000, Math.min(Math.max(TIER1_MAX_TOKENS, Math.floor(contextWindow * 0.12)), Math.floor(contextWindow * 0.6)));
   const reserve = Math.min(TIER2_RESERVE_TOKENS, Math.floor(contextWindow * 0.3));
   const tier2Threshold = Math.max(12_000, Math.min(Math.floor(contextWindow * 0.75), contextWindow - reserve));
 

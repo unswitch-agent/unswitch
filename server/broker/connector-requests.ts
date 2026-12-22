@@ -10,6 +10,7 @@ export function isConnectorRequest(method: string, params: Record<string, unknow
     case "telegram.poll": case "telegram.reply": case "slackChannel.reply": return true;
     case "openbudget.callTool": return true;
     case "shop.callTool": return true;
+    case "clawcall.callTool": case "clawcall.pollInbound": case "clawcall.trackInbound": case "clawcall.replyLookup": return true;
     case "mcpHttp.op": return params.action === "callTool";
     case "http.garmin": return params.action !== "status" && params.action !== "disconnect";
     case "http.oura": return !["status", "disconnect", "clearCredentials", "reset", "saveToken", "test", "startOAuth", "checkState", "completeOAuth"].includes(String(params.action));

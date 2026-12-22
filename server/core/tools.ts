@@ -24,6 +24,8 @@ export interface ToolContext {
   /** Stable across reviewed-target views of this run. */
   readonly runIdentity?: object;
   readonly model?: { provider: string; id: string };
+  /** The largest result the selected model should receive from one file read. */
+  readonly maxReadChars?: number;
   /** One image or scanned page, reviewed interactively before model dispatch. */
   readonly onlineOcr?: (input: {
     name: string; bytes: Buffer; page?: number; current?: () => boolean;
@@ -173,6 +175,8 @@ export interface ToolOutcome {
   httpResponse?: InspectedResponse;
   /** Text returned to the model. */
   text: string;
+  /** The text already fits `maxReadChars` and says where to continue, so it reaches the model whole. */
+  paged?: boolean;
   /** Optional base64-encoded image blocks (e.g. redacted screenshots) returned to vision-capable models. */
   images?: ToolImageBlock[];
   /** Private fields supplied by the provider when a locally formatted receipt also repeats caller input. */

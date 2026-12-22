@@ -98,6 +98,9 @@ export const bg = {
   "connector.openbudget.invalid": "Проверете филтрите на OpenBudget. Използвайте идентификатор от списъка със сметки и дати във формат ГГГГ-ММ-ДД.",
   "connector.openbudget.disclosure": "Тези финансови данни може да се изпратят до избрания от вас модел с ИИ и да се запазят в този чат.",
 
+  "connector.clawcall.setup": "Отворете „Умения и плъгини“ → ClawCall, за да влезете или да добавите API ключ.",
+  "connector.clawcall.disclosure": "Данните и транскрипциите може да се изпратят до избрания модел с ИИ и да се запазят в този чат.",
+
   "connector.shop.searchCatalog": "Търсене в каталога на Shop",
   "connector.shop.lookupCatalog": "Проверка на оферти в Shop",
   "connector.shop.getProduct": "Преглед на подробности за продукт",

@@ -98,6 +98,9 @@ export const ptBR = {
   "connector.openbudget.invalid": "Confira os filtros do OpenBudget. Use um ID da lista de contas e datas no formato AAAA-MM-DD.",
   "connector.openbudget.disclosure": "Esses dados financeiros podem ser enviados ao modelo de IA escolhido e salvos nesta conversa.",
 
+  "connector.clawcall.setup": "Abra Habilidades e plugins → ClawCall para entrar ou adicionar sua chave de API.",
+  "connector.clawcall.disclosure": "Detalhes e transcrições podem ser enviados ao modelo de IA escolhido e salvos nesta conversa.",
+
   "connector.shop.searchCatalog": "Buscar no catálogo Shop",
   "connector.shop.lookupCatalog": "Consultar ofertas no Shop",
   "connector.shop.getProduct": "Ver detalhes do produto",

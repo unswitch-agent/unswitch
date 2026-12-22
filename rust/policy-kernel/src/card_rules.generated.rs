@@ -29,6 +29,7 @@ const PLUGIN_READ_SCOPES: &[(&str, &str)] = &[
     ("telegram", "readPolicy"),
     ("openbudget", "readPolicy"),
     ("openbudget", "investmentReadPolicy"),
+    ("clawcall", "readPolicy"),
 ];
 
 const LOOKUP_DISCLOSURE_PLUGINS: &[&str] = &[
@@ -36,6 +37,7 @@ const LOOKUP_DISCLOSURE_PLUGINS: &[&str] = &[
     "openbudget",
     "garmin",
     "oura",
+    "clawcall",
 ];
 
 // (tool, destination scope, exact scope). A native test holds the decision core to this table.

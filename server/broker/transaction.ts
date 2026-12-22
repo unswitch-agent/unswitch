@@ -4,6 +4,8 @@ import { browserAddress } from "../../shared/browser-navigation.ts";
 import { browserUse, type BrowserElementRef } from "../security/browser-use.ts";
 import { showInvisible } from "../connectors/review-card.ts";
 import { SHOP_READ_OPERATIONS, validateShopRequest } from "../connectors/shop-operations.ts";
+import { clawCallActionLabel, isClawCallReadOperation, validateClawCallRequest } from "../connectors/clawcall-operations.ts";
+import { CLAWCALL_VAULT_KEY } from "../store/vault-paths.ts";
 import { DYNAMIC_CATALOG_SLUGS, VERIFIED_SEARCH_READS_LIST } from "../../shared/connector-policy-tables.mjs";
 import { isCatalogOperation, isCatalogRead, isComposioControlSlug, unsupportedDelivery } from "../connectors/composio/operations.ts";
 import { plannedCalls } from "../connectors/composio/dispatch.ts";
@@ -289,6 +291,24 @@ export class TransactionReview {
       case "openbudget.callTool":
         this.inspect(params);
         return this.grants.budgetRead(params, signal);
+      case "clawcall.callTool": {
+        const request = validateClawCallRequest(params.name, params.args);
+        if (isClawCallReadOperation(request.name)) {
+          this.inspect(request);
+          return this.permit(
+            { provider: "ClawCall", purpose: "Read", category: "Call history and settings" },
+            () => this.vault.readBlob<{ enrollment?: string }>(CLAWCALL_VAULT_KEY)?.enrollment,
+            signal,
+          );
+        }
+        await approve("ClawCall · " + clawCallActionLabel(request.name), request);
+        return;
+      }
+      case "clawcall.replyLookup":
+        return; // The adapter verifies the single-use ticket and calls ctx.replyReview.
+      case "clawcall.pollInbound":
+      case "clawcall.trackInbound":
+        return;
       case "composio.readAttachment":
         this.inspect(params);
         return this.permit({ provider: "Composio", purpose: "Read attachment", category: "Files", account: { app: params.app, id: params.account } },

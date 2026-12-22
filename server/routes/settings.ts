@@ -207,8 +207,8 @@ settingsRoutes.patch("/settings", async (c) => {
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const body = input;
   const state = user(uid);
-  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, theme, textSize, locale, memoryEnabled, showTechnicalDetails, routing, automationBudget } = state.settings;
-  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, theme, textSize, locale, memoryEnabled, showTechnicalDetails, routing, automationBudget };
+  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, routing, automationBudget } = state.settings;
+  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, routing, automationBudget };
   const previousLocale = locale;
 
   if (typeof body.profileName === "string") {
@@ -233,6 +233,11 @@ settingsRoutes.patch("/settings", async (c) => {
     const tier = oneOf(body.backgroundModelTier, BACKGROUND_MODEL_TIERS);
     if (!tier) return c.json({ error: 'Choose "same" or "fast" for background tasks.' }, 400);
     settings.backgroundModelTier = tier;
+  }
+  if ("backgroundModel" in body) {
+    const model = body.backgroundModel === null ? null : knownModel(body.backgroundModel);
+    if (model === undefined) return c.json({ error: "That model is not one this app offers." }, 400);
+    settings.backgroundModel = model;
   }
   settings.theme = oneOf(body.theme, ["system", "light", "dark"] as const) ?? settings.theme;
   settings.textSize = oneOf(body.textSize, ["small", "default", "large"] as const) ?? settings.textSize;
@@ -268,7 +273,7 @@ settingsRoutes.patch("/settings", async (c) => {
     };
   }
 
-  if ("defaultModel" in body || "routing" in body) invalidatePendingSends(state.settings);
+  if ("defaultModel" in body || "backgroundModel" in body || "routing" in body) invalidatePendingSends(state.settings);
   commitPermission(state.settings, settings, settings.memoryEnabled ? {} : { memoryEnabled: false });
   if ("defaultModel" in body && settings.defaultModel?.provider === "local") {
     tryWarmupLocalModel(settings.defaultModel);

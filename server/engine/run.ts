@@ -19,7 +19,7 @@ import type { Attachment, Chat, ChatMessage, DecisionBody, SendMessageBody, Sour
 import { getPlugin, notifyPluginsConnectionReady, notifyPluginsRunEnd } from "../core/plugins.ts";
 import { effectiveChatModel } from "../disclosure/model-transfer.ts";
 import { firstConnectedModel, getModelProvider, isLocalOnlyProvider, modelInfoFor, type TurnRequest, type TurnResult } from "../core/providers.ts";
-import { attachmentFormat } from "../documents/attachment.ts";
+import { attachmentFormat, inlineTextHint } from "../documents/attachment.ts";
 import { extractPdfText, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { reviewExchange } from "../memory/notetaker.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
@@ -203,7 +203,7 @@ function contentFor(text: string, attachments: readonly PreparedAttachment[] | u
       ? "Use read_chat_file for image OCR."
       : "The contents of this file type cannot be read directly.")).replace(/"/g, "'");
     return a.text !== undefined
-      ? `<${tag} name="${a.name}"${fileIdAttr}${pagesAttr}${a.note ? ` note="${noteAttr}"` : ""}>\n${a.text}\n</${tag}>`
+      ? `<${tag} name="${a.name}"${fileIdAttr}${pagesAttr}${a.note ? ` note="${noteAttr}"` : ""}>\n${a.text}${inlineTextHint(a, MAX_ATTACHMENT_CHARS)}\n</${tag}>`
       : `<${tag} name="${a.name}"${fileIdAttr} note="${noteAttr}" />`;
   });
   return text + attachmentIntro(attachments.length) + blocks.join("\n\n");
@@ -580,7 +580,7 @@ async function executeTurn(
     if (ref) {
       const routing = state.settings.routing;
       const auto = routing?.autoRoutingEnabled && !chat.model && !chat.pinnedRoute && !session.scheduled &&
-        !session.liveDelegation && !session.unattended && !session.externalChat && !chat.todayRunId &&
+        !session.liveDelegation && !session.unattended && !session.externalChat && !session.restrictedExternal && !chat.todayRunId &&
         !pendingAttachments?.length && !mode.images?.length && (state.messages[chatId]?.filter(m => m.role === "user").length === 1);
       const candidates = auto ? await raceWithStop(session, routeCandidates(ref, true)) : await routeCandidates(ref, false);
       if (auto && (session.stopped || routing !== state.settings.routing || chat.model || chat.pinnedRoute ||
@@ -609,15 +609,18 @@ async function executeTurn(
       session.recordPromptSource("desktop", true);
     }
     if (session.stopped) throw new Error("Stopped.");
-    if (!session.externalChat && !chat.todayRunId) workspace = await raceWithStop(session, codeSession(session)).catch(() => undefined);
+    if (!session.externalChat && !session.restrictedExternal && !chat.todayRunId) workspace = await raceWithStop(session, codeSession(session)).catch(() => undefined);
     if (session.stopped) throw new Error("Stopped.");
     session.setPhase("loading-tools");
-    if (!session.scheduled && !session.liveDelegation && !chat.todayRunId) {
-      session.toolCatalog = new ToolCatalog(mode.request, {
-        localModel: Boolean(ref && isLocalOnlyProvider(ref.provider)),
-      });
+    if (!session.scheduled && !session.liveDelegation && !session.restrictedExternal && !chat.todayRunId) {
+      session.toolCatalog = new ToolCatalog(mode.request, { localModel: Boolean(ref && isLocalOnlyProvider(ref.provider)) });
     }
     const refreshTools = async () => {
+      if (session.restrictedExternal) {
+        session.specs.clear();
+        for (const spec of session.restrictedExternal.onlyTools) session.specs.set(spec.name, spec);
+        return;
+      }
       const next = await toolsFor(userId, session.liveDelegation ? { ...chat, memoryPaused: true } : chat, { unattended: session.unattended });
       if (workspace && (!session.scheduled || canScheduleTool(state, workspace.tool))) next.push(workspace.tool);
       session.specs.clear();
@@ -648,7 +651,7 @@ async function executeTurn(
       }
       enteredTurn = true;
       const result = await session.runModel(() => adapter.runTurn(
-        { session, setSteer: (fn) => (run.steer = session.externalChat || session.liveDelegation ? undefined : fn), refreshTools },
+        { session, setSteer: (fn) => (run.steer = session.externalChat || session.restrictedExternal || session.liveDelegation ? undefined : fn), refreshTools },
         mode,
         ref!.id,
       ));

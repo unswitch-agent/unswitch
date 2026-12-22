@@ -288,6 +288,27 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.equal(hits.length, 8);
   });
 
+  it("rejects internal ids shown as text, hidden model picks and a third way to open a card", t => {
+    const dir = setupFixtureRepo({
+      "src/features/chat/Fixture.tsx": [
+        'const chip = <span>{approval.kind}</span>;',
+        'const line = [offer ? undefined : approval.app, approval.account].filter(Boolean).join(" · ");',
+        'const guarded = <p>{part.kind && !busy && part.app}</p>;',
+        'const fine = <p>{approval.app === "gmail" ? t("a") : name}</p>;',
+        'const icon = <AppIcon app={approval.app} />;',
+        'const keys = [approval.app, approval.kind];',
+      ].join("\n"),
+      "server/engine/fixture.ts": 'export const pick = (state: S) => state.settings.backgroundModelTier === "fast" ? "fixture/other" : null;',
+      "server/broker/grants.ts": 'class Grants { shortcut() { return this.ask(card); } require() { return this.ask(card); } }',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations;
+    const at = (file: string, rule: string) => hits.filter(v => v.file === file && v.rule === rule).map(v => v.line);
+    assert.deepEqual(at("src/features/chat/Fixture.tsx", "permission-ui-consistency"), [1, 2, 3]);
+    assert.deepEqual(at("server/engine/fixture.ts", "permission-ui-consistency"), [1]);
+    assert.deepEqual(at("server/broker/grants.ts", "no-permission-popup"), [1]);
+  });
+
   it("rejects bypassing the common permission client or broker from a new connector or plugin", t => {
     const dir = setupFixtureRepo({
       "plugins/fixture/client.tsx": 'import { api as client } from "@/lib/api"; client.decideDispatch(target, "once");',

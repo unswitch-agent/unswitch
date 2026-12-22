@@ -1,8 +1,9 @@
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { downloadName } from "../../../shared/connector-files.ts";
 import { asRecord } from "../../../shared/record.ts";
+import { readRoom, startPosition } from "../../core/read-budget.ts";
 import type { ToolContext, ToolSpec } from "../../core/tools.ts";
-import { ocrFallback, onlineOcrParameter, readTemporaryFiles } from "../../documents/attachment.ts";
+import { ocrFallback, onlineOcrParameter, startAtParameter, readTemporaryFiles } from "../../documents/attachment.ts";
 import { MAIL_PROFILES, type DirectMailAppId } from "./mail-rules.ts";
 import { directAccountReads, directSources, resolveDirectAccounts, reviewDirectAction, touchDirectUsed, type DirectAccountSecret } from "./store.ts";
 
@@ -53,7 +54,7 @@ export function directAttachmentReader(app: DirectMailAppId, fetchPart: (account
     name: profile.prefix + "_read_attachments", label: "Read mail attachments", app, live: true,
     description: "Extract text locally without keeping a copy. Select up to ten listed attachments in one folder (PDF, Office, text, JPEG/PNG OCR, up to 20 MiB each).",
     parameters: obj({ account: opt(str()), folder: opt(str()), files: arr(obj({ uid: int(), uid_validity: str(), part: str() })),
-      start_page: opt(int()), end_page: opt(int()), online_ocr: onlineOcrParameter }),
+      start_page: opt(int()), end_page: opt(int()), start_at: startAtParameter, online_ocr: onlineOcrParameter }),
     scheduledScopes: () => [app, "documents"],
     running: () => "Reading mail attachments",
     sources: args => directSources(app, args.account, "single"),
@@ -70,7 +71,7 @@ export function directAttachmentReader(app: DirectMailAppId, fetchPart: (account
       const { account, parts } = plan(args, ctx);
       if (identity(args, ctx) !== ctx.reviewedTarget) throw new Error("The attachment or account changed.");
       const result = await readTemporaryFiles(parts, part => fetchPart(account, part, signal),
-        { startPage: args.start_page, endPage: args.end_page }, signal, ctx.scheduled ? part => key(account, part) : undefined,
+        { startPage: args.start_page, endPage: args.end_page, startAt: startPosition(args.start_at), maxChars: readRoom(ctx) }, signal, ctx.scheduled ? part => key(account, part) : undefined,
         ocrFallback(ctx, args.online_ocr, () => identity(args, ctx) === ctx.reviewedTarget));
       touchDirectUsed(ctx.userId, app);
       return result;

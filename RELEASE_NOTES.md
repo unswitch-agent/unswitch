@@ -1,5 +1,13 @@
 # Release Notes
 
+## v0.1.18
+
+- **ClawCall phone calling & inbound answering plugin.** Connects via OAuth 2.1 (or API key fallback) to place structured phone calls with configurable outbound defaults (assistant name, on behalf of, language, voicemail, live handoff, live check-ins) and synced account preferences (voice, transfer mode, bridged recording, time zone selector), manage inbound contact-group answering rules, receive outbound-polled call alerts, and optionally run strictly isolated read-only live lookups (calendar busy/free windows and selected built-in Markdown notes) honoring existing Connections and Saved permissions. Locked off in scheduled tasks.
+- **Unified scheduled permissions & Saved permissions view.** Consolidated scheduled read permissions, Saved permissions management, and plugin Configure controls.
+- **Consistent saved model permissions & local model reliability.** Enforces uniform saved model consent across chat, background, and scheduled requests with improved local refusal handling, faster background model selection, and clearer stream error recovery.
+- **Long document reading & context windowing.** Full multi-page PDF, Office, and file reading with bounded text windows and context-archive pagination so long documents reach the model intact.
+- **Trusted-UI socket reliability.** Eliminates intermittent 502 responses on AF_UNIX broker-to-runtime requests.
+
 ## v0.1.17
 
 - **Live OpenRouter free models (testing only).** Setup and model pickers now fetch OpenRouter's live weekly ranking to show the top 3 tool-capable `:free` models with a clear non-production / non-ZDR notice, while paid OpenRouter models and `openrouter/auto` keep strict Zero Data Retention routing.

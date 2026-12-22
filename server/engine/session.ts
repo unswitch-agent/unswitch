@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { recordDesktopStepTiming } from "../desktop/telemetry.ts";
 import { STALE_TOOL_IMAGE_NOTE } from "./compaction.ts";
 import { hostedBrowserModel } from "./browser-model.ts";
+import { DEFAULT_READ_CHARS } from "../core/read-budget.ts";
 import { onlineOcrForRun } from "./online-ocr.ts";
 import { assessDisclosure, applyDisclosureReview, type StagedWebReview } from "../disclosure/policy.ts";
 import { resolveSingleUntrustedTarget, restrictDisclosureTrust } from "../disclosure/targets.ts";
@@ -134,6 +135,7 @@ export interface ToolResultInfo {
   isError: boolean;
   localRefusal?: boolean;
   text: string;
+  paged?: boolean;
   images?: ToolImageBlock[];
   didReadPrivate?: boolean;
   details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; notePaths?: string[]; links?: ToolOutcome["links"] };
@@ -247,6 +249,12 @@ export interface RunSessionOptions {
   onPromptWaiting?: LivePromptListener;
   /** Server-owned proposal, with no user intent or prior conversation in the delegated model input. */
   liveDelegation?: { task: string };
+  /** Strictly narrowing isolation for untrusted external triggers (e.g., ClawCall inbound). Can only remove tools and ambient context. */
+  restrictedExternal?: {
+    onlyTools: readonly ToolSpec[];
+    maxToolCalls: number;
+    notice: string;
+  };
 }
 
 /**
@@ -257,6 +265,8 @@ export interface RunSessionOptions {
  */
 export class RunSession {
   toolCatalog?: import("./tool-catalog.ts").ToolCatalog;
+  /** Follows the context window of the model answering this turn. */
+  maxReadChars = DEFAULT_READ_CHARS;
 
   get modelSpecs(): ReadonlyMap<string, ToolSpec> {
     const catalog = this.toolCatalog;
@@ -270,6 +280,8 @@ export class RunSession {
   private readonly adapterCalls = new Map<string, ToolSpec>();
   readonly unattended: boolean;
   readonly externalChat: boolean;
+  readonly restrictedExternal?: RunSessionOptions["restrictedExternal"];
+  private restrictedToolCalls = 0;
   readonly liveDelegation?: { task: string };
   readonly scheduled: boolean;
   private readonly taskId?: string;
@@ -371,6 +383,7 @@ export class RunSession {
     this.historyRevision = permissionRevision(this.list);
     this.specs = new Map(specs.map((s) => [s.name, s]));
     this.externalChat = Boolean(options.deliverReply);
+    this.restrictedExternal = options.restrictedExternal;
     this.liveDelegation = options.liveDelegation;
     if (this.liveDelegation && this.modelDestination !== modelSelectionKey(LIVE_DELEGATE_MODEL)) {
       throw new Error("The Live delegation model changed.");
@@ -476,6 +489,7 @@ export class RunSession {
     };
     Object.defineProperties(ctxBase, {
       model: { enumerable: true, get: () => ({ provider: this.info.provider, id: this.info.id }) },
+      maxReadChars: { enumerable: true, get: () => this.maxReadChars },
       // Looked up each time it is read, so pausing memory mid-answer takes effect on the next step.
       memoryAllowed: { enumerable: true, get: () => !this.liveDelegation && state.settings.memoryEnabled && !chat.memoryPaused && this.allowsScheduledConnector("memory") },
       privateDataRead: { enumerable: true, get: () => this.privateDataRead },
@@ -1231,6 +1245,17 @@ export class RunSession {
     if (this.reviewInProgress.has(callId) || this.callBindings.has(callId)) return "This call is already pending.";
     args = structuredClone(args ?? {});
     const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
+    if (this.restrictedExternal && !this.adapterCalls.has(callId)) {
+      if (!spec || !this.restrictedExternal.onlyTools.some((allowed) => allowed.name === spec.name)) {
+        this.setStep(callId, { status: "blocked", summary: "Not permitted for this inbound request" });
+        return "This tool is not available during restricted inbound lookups.";
+      }
+      if (this.restrictedToolCalls >= this.restrictedExternal.maxToolCalls) {
+        this.setStep(callId, { status: "blocked", summary: "Lookup tool limit reached" });
+        return "The tool call limit for this inbound lookup has been reached.";
+      }
+      this.restrictedToolCalls++;
+    }
     let scheduledPolicy: string | undefined;
     try {
       if (this.scheduled && spec) {
@@ -2925,6 +2950,7 @@ export class RunSession {
           ? { newBrowserSessionActive: out.newBrowserSessionActive } : {}),
         isError: out.isError === true,
         text: out.text,
+        ...(out.paged ? { paged: true } : {}),
         httpResponse: out.httpResponse,
         images: out.images,
         ...(didReadPrivate ? { didReadPrivate: true } : {}),
@@ -3031,6 +3057,7 @@ export class RunSession {
       isError: result.isError,
       ...(result.localRefusal ? { localRefusal: true } : {}),
       ...(result.didReadPrivate ? { didReadPrivate: true } : {}),
+      ...(result.paged ? { paged: true } : {}),
       ...(result.httpResponse ? { httpResponse: result.httpResponse } : {}),
     };
   }

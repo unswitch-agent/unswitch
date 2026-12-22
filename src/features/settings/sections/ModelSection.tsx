@@ -35,18 +35,24 @@ export function ModelSection() {
   const defaultEffort = useApp((s) => s.settings.defaultThinkingEffort ?? DEFAULT_THINKING_EFFORT);
   const promptCacheRetention = useApp((s) => s.settings.promptCacheRetention ?? "short");
   const backgroundModelTier = useApp((s) => s.settings.backgroundModelTier ?? "same");
+  const backgroundModel = useApp((s) => s.settings.backgroundModel);
   const [removing, setRemoving] = useState<ProviderInfo | null>(null);
   const [busy, setBusy] = useState(false);
 
   const current = findModel(providers, defaultModel, providerCatalogs, openrouterFreeModels);
   const currentProvider = current ? providers.find((p) => p.id === current.provider) : undefined;
   const currentReady = Boolean(current && currentProvider?.status === "ready");
+  const model = (ref: ModelRef | null | undefined) => findModel(providers, ref, providerCatalogs, openrouterFreeModels);
+  const ownFaster = backgroundModel?.provider === currentProvider?.id ? model(backgroundModel) : null;
+  const recommended = currentProvider?.fasterModel ? model({ provider: currentProvider.id, id: currentProvider.fasterModel }) : null;
+  const recommendedLabel = recommended ? t("settings.model.backgroundRecommended", { name: recommended.name }) : t("settings.model.backgroundNone");
   const clampedForCurrent = current?.thinkingLevels?.length ? clampEffortForModel(defaultEffort, current.thinkingLevels) : undefined;
 
   const choose = (m: ModelRef) => void useApp.getState().patchSettings({ defaultModel: { provider: m.provider, id: m.id } });
   const chooseEffort = (effort: ThinkingEffort) => void useApp.getState().patchSettings({ defaultThinkingEffort: effort });
   const chooseCacheRetention = (retention: PromptCacheRetention) => void useApp.getState().patchSettings({ promptCacheRetention: retention });
   const chooseBackgroundTier = (tier: BackgroundModelTier) => void useApp.getState().patchSettings({ backgroundModelTier: tier });
+  const chooseFaster = (ref: ModelRef | null) => void useApp.getState().patchSettings({ backgroundModel: ref && { provider: ref.provider, id: ref.id } });
   const openDialog = (id: string) => useApp.getState().set({ modelDialog: true, modelDialogProvider: id });
 
   const removeKey = async () => {
@@ -155,9 +161,22 @@ export function ModelSection() {
               }))}
             />
             {backgroundModelTier === "fast" && currentProvider && (
-              <p className="mt-2 text-xs text-ink-3">
-                {t("settings.model.backgroundNote", { provider: currentProvider.name })}
-              </p>
+              <div className="mt-3 space-y-2">
+                <SearchableModelMenu
+                  providers={[currentProvider]}
+                  selectedRef={ownFaster}
+                  onSelect={chooseFaster}
+                  defaultOption={{ label: recommendedLabel, checked: !ownFaster, onSelect: () => chooseFaster(null) }}
+                  trigger={
+                    <Button className="max-w-full" aria-label={`${t("settings.model.backgroundModel")} · ${ownFaster?.name ?? recommendedLabel}`}>
+                      <ProviderMark id={currentProvider.id} size="xs" />
+                      <span className="min-w-0 truncate">{ownFaster?.name ?? recommendedLabel}</span>
+                      <ChevronDown className="size-4 shrink-0 text-ink-3" aria-hidden />
+                    </Button>
+                  }
+                />
+                <p className="text-xs text-ink-3">{t("settings.model.backgroundNote", { provider: currentProvider.name })}</p>
+              </div>
             )}
           </SettingRow>
         </Card>

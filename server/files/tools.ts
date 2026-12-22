@@ -5,11 +5,12 @@ import path from "node:path";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { OFFICE_MIME, officeFormat } from "../../shared/office.ts";
 import type { Artifact, FolderGrant, SourceId } from "../../shared/types.ts";
-import { attachmentText, matchesAttachmentType, ocrFallback, onlineOcrParameter, readPdfDocument, validateAttachmentCopy } from "../documents/attachment.ts";
-import { MAX_PDF_EXTRACT_BYTES, pdfPaginationHint } from "../documents/pdf.ts";
+import { attachmentText, matchesAttachmentType, ocrFallback, onlineOcrParameter, readPdfDocument, startAtParameter, validateAttachmentCopy } from "../documents/attachment.ts";
+import { MAX_PDF_EXTRACT_BYTES, pdfPaginationHint, textContinuationHint } from "../documents/pdf.ts";
 import { pdfFormTools } from "../tools/pdf-forms.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
 import { formatBytes } from "../../shared/format.ts";
+import { readRoom, startPosition } from "../core/read-budget.ts";
 import { registerToolProvider, type ApprovalRequest, type Review, type ToolContext, type ToolSpec } from "../core/tools.ts";
 import { user } from "../store/db.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
@@ -49,14 +50,15 @@ export function formatFileSearch(
   };
 }
 
-export function formatFileRead(out: { path: string; text: string; size: number; truncated: boolean }, showTruncatedInSummary = true): { text: string; summary: string } {
+export function formatFileRead(out: { path: string; text: string; size: number; truncated: boolean }, showTruncatedInSummary = true): { text: string; summary: string; paged: true } {
   return {
+    paged: true,
     text: wrapUntrusted(
       "file",
-      `${out.path} (${formatBytes(out.size)})${out.truncated ? " [only the beginning is shown]" : ""}\n\n${out.text}`,
+      `${out.path} (${formatBytes(out.size)})${out.truncated ? " [part of the file]" : ""}\n\n${out.text}`,
       "a local file",
     ),
-    summary: `Read ${path.basename(out.path)}${showTruncatedInSummary && out.truncated ? " (beginning only)" : ""}`,
+    summary: `Read ${path.basename(out.path)}${showTruncatedInSummary && out.truncated ? " (part)" : ""}`,
   };
 }
 
@@ -402,9 +404,10 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
       parameters: withAccount({
         path: str({ description: adapter.paramDesc.readPath }),
         online_ocr: onlineOcrParameter,
-        max_bytes: opt(int({ description: "Read at most this many bytes (for text files). Default 200000." })),
+        max_bytes: opt(int({ description: "Read at most this many bytes (for text files). Defaults to what the model can take in one read." })),
         start_page: opt(int({ description: "1-based starting page number for PDF files (default 1)." })),
         end_page: opt(int({ description: "1-based inclusive ending page number for PDF files." })),
+        start_at: startAtParameter,
       }),
       running: adapter.running.read,
       ...(adapter.sources ? { sources: adapter.sources } : {}),
@@ -412,6 +415,8 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
       ...(adapter.reviewRead ? { review: adapter.reviewRead } : {}),
       run: async (a, ctx, signal) => {
         const sched = { scheduled: ctx.scheduled };
+        const [startAt, maxChars] = [startPosition(a.start_at), readRoom(ctx)];
+        const readTool = adapter.prefix === "icloud_drive" ? "icloud_drive_read" as const : "files_read" as const;
         const { path: targetPath, grants } = adapter.resolveRead(ctx.userId, a.path, a, "read", sched);
         const read = (file: Parameters<typeof formatFileRead>[0]) => {
           const result = formatFileRead(file, adapter.showTruncatedInSummary);
@@ -422,13 +427,13 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
           const fallback = ocrFallback(ctx, a.online_ocr,
             () => adapter.resolveRead(ctx.userId, a.path, a, "read", sched).path === targetPath);
           if (path.extname(targetPath).toLowerCase() !== ".pdf") {
-            const text = await attachmentText({ name: canonicalPath }, documentBytes, {}, signal, fallback);
+            const text = await attachmentText({ name: canonicalPath }, documentBytes, { startAt, maxChars }, signal, fallback);
             adapter.afterRun?.(ctx.userId);
             return read({ path: canonicalPath, text, size: totalSize, truncated: false });
           }
           const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
           const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
-          const extracted = await readPdfDocument(canonicalPath, documentBytes, { startPage, endPage, maxChars: 120_000 }, signal, fallback);
+          const extracted = await readPdfDocument(canonicalPath, documentBytes, { startPage, endPage, startAt, maxChars }, signal, fallback);
           adapter.afterRun?.(ctx.userId);
           if (!extracted.ok) {
             return { isError: true, text: `Could not read ${canonicalPath}: ${extracted.error}`, summary: `Could not read ${path.basename(canonicalPath)}` };
@@ -449,28 +454,22 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
               truncated: false,
             }, adapter.showTruncatedInSummary);
           }
-          const readToolName = `${adapter.prefix}_read` === "icloud_drive_read" ? "icloud_drive_read" : "files_read";
-          const hint = pdfPaginationHint(extracted, { tool: readToolName, path: canonicalPath });
-          return read({
-            path: canonicalPath,
-            text: `${extracted.text}${hint}`,
-            size: totalSize,
-            truncated: extracted.truncated,
-          });
+          return read({ path: canonicalPath, size: totalSize, truncated: extracted.truncated,
+            text: extracted.text + pdfPaginationHint(extracted, { tool: readTool, path: canonicalPath }) });
         }
-        const out = await fileRequest<{ path: string; text: string; size: number; truncated: boolean }>(
+        const out = await fileRequest<{ path: string; text: string; size: number; truncated: boolean; next?: number }>(
           grants,
           "read",
           {
             path: targetPath,
-            maxBytes: Math.min(Math.max(Number(a.max_bytes) || 200_000, 1_000), 400_000),
+            maxBytes: Math.min(Math.max(Number(a.max_bytes) || maxChars, 1_000), maxChars),
+            offset: startAt ?? 0,
           },
-          undefined,
-          undefined,
-          sched,
+          undefined, undefined, sched,
         );
         adapter.afterRun?.(ctx.userId);
-        return read(out);
+        return read({ ...out, text: (out.text || (startAt ? "(nothing more in this file)" : "")) +
+          textContinuationHint(out.next, { tool: readTool, path: out.path }) });
       },
     },
     {

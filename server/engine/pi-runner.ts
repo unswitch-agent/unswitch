@@ -12,9 +12,10 @@ import { DEFAULT_THINKING_EFFORT } from "../../shared/types.ts";
 import { hasDesktopFullControlConsent } from "../connectors/health-consent.ts";
 import { notifyPluginsConnectionReady } from "../core/plugins.ts";
 import type { TurnRequest, TurnResult, TurnRunnerContext } from "../core/providers.ts";
+import { resultCharsForContext } from "../core/read-budget.ts";
 import { modelToolResult, resolveArchiveToolSource } from "./model-tool-result.ts";
 import { withBrowserContinuation } from "./browser-continuation.ts";
-import { compactTranscriptIfNeeded, evictMidTurnToolImages, maskOldToolResults } from "./compaction.ts";
+import { compactTranscriptIfNeeded, evictMidTurnToolImages, maskOldToolResults, mentionsArchive } from "./compaction.ts";
 import { recordDesktopModelTiming } from "../desktop/telemetry.ts";
 import { archiveThresholdForContext, archiveToolOutput } from "./context-archive.ts";
 import { turnPrompt } from "./prompt.ts";
@@ -54,6 +55,7 @@ const IDENTICAL_ERROR_HINT_THRESHOLD = 3;
 const MAX_UNDISPATCHED_TOOL_ENDS = 32;
 const IDLE_FRAME_TIMEOUT_MS = 120_000;
 const MAX_LOCAL_LENGTH_CONTINUATIONS = 2;
+const PAGED_ENVELOPE_CHARS = 8_000;
 
 function formatValidationError(toolName: string, err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
@@ -264,6 +266,11 @@ export async function runPiTurn(
   if (compaction.compacted && compaction.modelGenerated && compaction.summaryMessageText) {
     session.recordModelHistoryText("user", compaction.summaryMessageText);
   }
+  session.maxReadChars = resultCharsForContext(model.contextWindow);
+  // An archive note names the tool that reads it. Offer that tool as soon as the model can see one.
+  const revealArchive = () => canUseArchive && mentionsArchive(transcript) && Boolean(session.toolCatalog?.reveal("search_tool_output"));
+  revealArchive();
+  let archiveOffered = session.modelSpecs.has("search_tool_output");
   let reviewedNext: string | undefined;
   // Only the outgoing envelope gets recalled notes, local time, RAM-only live images, and skill hints.
   // Keep the original text-only request for replay, context compaction, storage and export.
@@ -577,6 +584,7 @@ export async function runPiTurn(
               cancel.signal.throwIfAborted();
               if (next) {
                 model = next;
+                session.maxReadChars = resultCharsForContext(next.contextWindow);
                 providerId = next.provider;
                 thinkingLevel = effortFor(next);
                 browserHandoff = call.id;
@@ -605,7 +613,8 @@ export async function runPiTurn(
               call.name !== "search_tool_output" &&
               call.name !== "load_skill" &&
               typeof result.text === "string" &&
-              result.text.length > archiveThreshold
+              // A paged read already fits this model. Allow for its file name and continuation note.
+              result.text.length > (result.paged ? session.maxReadChars + PAGED_ENVELOPE_CHARS : archiveThreshold)
             ) {
               const archived = archiveToolOutput({
                 chatId,
@@ -643,6 +652,10 @@ export async function runPiTurn(
                 reviewedNext = undefined;
               }
             }
+            if (archivedOutput) session.toolCatalog?.reveal("search_tool_output");
+            else revealArchive();
+            const archiveShown = !archiveOffered && session.modelSpecs.has("search_tool_output");
+            archiveOffered ||= archiveShown;
             const base = { role: "toolResult" as const, toolCallId: call.id, toolName: call.name, timestamp: Date.now() };
             let contextReviewed = false;
             const { content, isError } = await modelToolResult(session, call.name, modelInputResult, cancel.signal, async (outgoing, meta) => {
@@ -702,7 +715,7 @@ export async function runPiTurn(
             const toolsAdded = session.syncReadyApps(readyApps, (app) => notifyPluginsConnectionReady(chatId, app));
             if (toolsAdded) await ctx.refreshTools();
             busy = false;
-            send({ op: "reply", value: { content, isError, ...(toolsAdded || call.name === "load_tools" ? { tools: definitions() } : {}) } });
+            send({ op: "reply", value: { content, isError, ...(toolsAdded || archiveShown || call.name === "load_tools" ? { tools: definitions() } : {}) } });
             armIdle();
             return;
           }

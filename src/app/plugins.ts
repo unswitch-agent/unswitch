@@ -8,6 +8,7 @@ import "@plugins/music/client";
 import "@plugins/openbudget/client";
 import "@plugins/telegram/client";
 import "@plugins/slack-channel/client";
+import "@plugins/clawcall/client";
 import "@plugins/oura/client";
 import "@plugins/podcast/client";
 import "@plugins/shop/client";

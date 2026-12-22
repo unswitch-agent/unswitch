@@ -8,7 +8,7 @@ import { scheduledReadChoice } from "../schedules/connectors.ts";
 import { user } from "../store/db.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 
-const labels = { telegram: "Telegram", openbudget: "OpenBudget" } as const satisfies Record<ReadPolicyPlugin, string>;
+const labels = { telegram: "Telegram", openbudget: "OpenBudget", clawcall: "ClawCall" } as const satisfies Record<ReadPolicyPlugin, string>;
 
 // An open Settings panel can outlive the device or account it displayed. Rotate
 // its opaque version on every permission change, account replacement or restart.

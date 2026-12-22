@@ -225,6 +225,22 @@ function readExact(fd, limit, start = 0) {
   return total === limit ? buf : buf.subarray(0, total);
 }
 
+/** Bounds of one part of a longer file: never inside a character, and after a line or word that ends near the limit. */
+function wholeLines(buffer, continued, more) {
+  const inside = at => at < buffer.length && (buffer[at] & 0xc0) === 0x80;
+  let from = 0;
+  while (continued && from < 3 && inside(from)) from++;
+  if (!more) return [from, buffer.length];
+  const line = buffer.lastIndexOf(10) + 1;
+  if (line > buffer.length * 0.55) return [from, line];
+  const word = buffer.lastIndexOf(32) + 1;
+  if (word > from && word > buffer.length - 200) return [from, word];
+  // Step back to the start of the last character. It opens the next part.
+  let to = Math.max(from, buffer.length - 1);
+  while (to > from + 1 && buffer.length - to < 4 && inside(to)) to--;
+  return [from, to > from ? to : buffer.length];
+}
+
 /** Writes the entire `payload` buffer to `fd` in a loop so short writes never leave partial files. */
 function writeAll(fd, payload) {
   let written = 0;
@@ -511,7 +527,7 @@ const ops = {
     return { path: dir, entries: entries.slice(0, 400), truncated: entries.length > 400 };
   },
 
-  read({ path: target, maxBytes = 200_000, failIfTooLarge = false }) {
+  read({ path: target, maxBytes = 200_000, failIfTooLarge = false, offset }) {
     const file = check(target, "read");
     // Opened without waiting and without following symlinks: closes TOCTOU symlink swaps and FIFO hangs.
     const fd = openReadNoFollow(file);
@@ -521,9 +537,16 @@ const ops = {
       if (!st.isFile()) throw new Error("That is not an ordinary file, so it cannot be read.");
       const cap = Math.max(0, Number(maxBytes) || 200_000);
       if (failIfTooLarge && st.size > cap) throw new Error(`Note is larger than ${Math.round(cap / 1024)} KB.`);
-      const limit = Math.min(st.size, cap);
-      const buffer = readExact(fd, limit);
+      const start = Number.isSafeInteger(offset) && offset > 0 ? Math.min(offset, st.size) : 0;
+      const limit = Math.min(st.size - start, cap);
+      const buffer = readExact(fd, limit, start);
       if (looksBinary(buffer)) throw new Error("That file is not plain text, so it cannot be read here.");
+      if (offset !== undefined) {
+        const [from, to] = wholeLines(buffer, start > 0, start + buffer.length < st.size);
+        const next = start + to;
+        return { path: file, text: buffer.toString("utf8", from, to), size: st.size, truncated: next < st.size,
+          ...(next < st.size ? { next } : {}), modified: Math.round(st.mtimeMs) };
+      }
       return { path: file, text: buffer.toString("utf8"), size: st.size, truncated: st.size > limit, modified: Math.round(st.mtimeMs) };
     } finally {
       fs.closeSync(fd);

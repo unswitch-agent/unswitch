@@ -19,12 +19,14 @@ import { THINKING_EFFORTS, type ModelInfo, type ProviderInfo, type ProviderRoute
 import { getBrokerClient } from "../broker/client.ts";
 import { type CompleteOptions, registerModelProvider, type SignInPrompter } from "../core/providers.ts";
 import { explainVerifyFailure, friendlyRunError, sanitizeDiagnosticDetail } from "./errors.ts";
+import { recommendedFasterModel } from "./background-model.ts";
 import { APP_IDENTITY, createPiModels } from "../models/pi-models.ts";
 import {
   fallbackOpenRouterFreePiModel,
   formatOpenRouterFreeNote,
   isOpenRouterFreeModelId,
   isValidOpenRouterFreeModelId,
+  confirmOpenRouterHelium,
   OPENROUTER_HELIUM_ID,
   type OpenRouterLiveFreeModel,
   toOpenRouterFreePiModel,
@@ -334,6 +336,7 @@ async function piProviderInfo(copy: ProviderCopy): Promise<ProviderInfo> {
           signal: AbortSignal.timeout(1_500),
         }).catch(() => null)
       : null;
+    confirmOpenRouterHelium(endpoints?.modelIds);
     if (!endpoints?.modelIds?.includes(OPENROUTER_HELIUM_ID)) {
       available = available.filter(m => m.id !== OPENROUTER_HELIUM_ID);
     }
@@ -347,6 +350,7 @@ async function piProviderInfo(copy: ProviderCopy): Promise<ProviderInfo> {
     auth,
     signInLabel: oauth ? (oauth.loginLabel ?? `Sign in with ${copy.name}`) : undefined,
     keyHint,
+    fasterModel: recommendedFasterModel(copy.id),
     models: available,
   };
 }

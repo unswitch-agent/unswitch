@@ -24,6 +24,7 @@ import { BrokerComposio } from "./composio.ts";
 import { BrokerTelegram } from "./telegram.ts";
 import { BrokerOpenBudget } from "./openbudget.ts";
 import { BrokerShop } from "./shop.ts";
+import { BrokerClawCall } from "./clawcall.ts";
 import { isConnectorRequest } from "./connector-requests.ts";
 import { TransactionReview } from "./transaction.ts";
 import { DesktopAuthority } from "./desktop-authority.ts";
@@ -80,6 +81,8 @@ export interface BrokerServerOptions {
   elevenLabsBaseUrl?: string;
   /** Test-only: fetch implementation for Garmin/Oura/ElevenLabs provider proxies. */
   providerFetch?: typeof fetch;
+  /** Test-only (NODE_ENV=test): fetch implementation for ClawCall broker tests. */
+  clawcallFetch?: typeof fetch;
   /** Test-only (NODE_ENV=test): fetch implementations for manual update checks and Composio attachment staging. */
   updateFetch?: typeof fetch;
   attachmentFetch?: typeof fetch;
@@ -122,6 +125,7 @@ export class BrokerServer {
   private readonly telegram: BrokerTelegram;
   private readonly openBudget: BrokerOpenBudget;
   private readonly shop: BrokerShop;
+  private readonly clawCall: BrokerClawCall;
   private readonly proxies: ProviderProxies;
   private readonly vault: EncryptedVaultStore;
   private readonly piModels: ReturnType<typeof createPiModels>;
@@ -198,26 +202,12 @@ export class BrokerServer {
       }
     }
     const checkModelDestination = (url: URL) => {
-      if (this.webPolicy.webRule({ url: url.href, method: "GET" }) === "deny") {
-        throw new Error("Web Policies blocks this download.");
-      }
+      if (this.webPolicy.webRule({ url: url.href, method: "GET" }) === "deny") throw new Error("Web Policies blocks this download.");
     };
     this.downloads = new ModelDownloads(checkModelDestination, this.dataDir);
-    this.reviewer = new DisclosureReviewer(
-      path.join(this.dataDir, "broker-private"),
-      checkModelDestination,
-      this.dataDir,
-      undefined,
-      opts.classifyDisclosureForTest,
-    );
-    this.localLlm = new LocalLlmService(
-      this.dataDir,
-      checkModelDestination,
-      undefined,
-      process.env.NODE_ENV === "test" && opts.localLlmTestServer
-        ? { testServer: opts.localLlmTestServer }
-        : undefined,
-    );
+    this.reviewer = new DisclosureReviewer(path.join(this.dataDir, "broker-private"), checkModelDestination, this.dataDir, undefined, opts.classifyDisclosureForTest);
+    this.localLlm = new LocalLlmService(this.dataDir, checkModelDestination, undefined,
+      process.env.NODE_ENV === "test" && opts.localLlmTestServer ? { testServer: opts.localLlmTestServer } : undefined);
     sweepStaleChildDirs(this.dataDir);
     this.vault = (opts.vault ?? new EncryptedVaultStore(this.dataDir, {
       stdinKey: opts.stdinMasterKey, stdinSource: this.winHostBridge ? "windows-dpapi" : "headless",
@@ -357,6 +347,7 @@ export class BrokerServer {
     this.telegram = new BrokerTelegram(this.vault, this.dataDir, fixtureFetch);
     this.openBudget = new BrokerOpenBudget(this.vault, this.dataDir);
     this.shop = new BrokerShop(this.dataDir, fixtureFetch);
+    this.clawCall = new BrokerClawCall(this.vault, this.dataDir, process.env.NODE_ENV === "test" ? wrapFetch(opts.clawcallFetch) : undefined);
     this.sessions = new BrowserSessions(
       this.vault, opts.launcherSecret, undefined,
       opts.confirmHostPermission,
@@ -489,7 +480,7 @@ export class BrokerServer {
     this.inFlightAborts.clear();
     this.telegram.close();
     this.shop.close();
-    await Promise.all([this.composio.close(), this.openBudget.close(), this.httpMcp.closeAll()]);
+    await Promise.all([this.composio.close(), this.openBudget.close(), this.clawCall.close(), this.httpMcp.closeAll()]);
     for (const channel of this.channels) channel.destroy();
     this.channels.clear();
     await this.spawner.stopAll();
@@ -558,7 +549,7 @@ export class BrokerServer {
               return;
             }
             const reqParams = frame.params && typeof frame.params === "object" && !Array.isArray(frame.params) ? frame.params : {};
-            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget|shop)\./.test(frame.method) ||
+            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget|shop|clawcall)\./.test(frame.method) ||
               /^telegram\.(start|pair)$/.test(frame.method);
             if (providerRequest && this.activeProviderRequests >= 8) {
               send({ type: "res", id: frame.id, ok: false, error: "Too many active provider requests. Try again after one finishes." });
@@ -666,6 +657,7 @@ export class BrokerServer {
       telegram: this.telegram,
       openBudget: this.openBudget,
       shop: this.shop,
+      clawCall: this.clawCall,
       direct: this.direct,
       hostPermissions: this.hostPermissions,
       webPolicy: this.webPolicy,

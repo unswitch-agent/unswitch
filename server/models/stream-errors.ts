@@ -5,6 +5,7 @@ import { isRecord } from "../../shared/record.ts";
 import { abortableDelay as sharedAbortableDelay } from "../core/delay.ts";
 import { containsAuthHeaderSecret, containsJwtSecret, KNOWN_SECRET_LOG_RE } from "../security/secret-patterns.ts";
 import { classifyFailure } from "./failure-classification.ts";
+import { localRefusal } from "./local-refusals.ts";
 
 export type StreamErrorReasonCategory =
   | "not_configured"
@@ -19,6 +20,7 @@ export type StreamErrorReasonCategory =
   | "vision_unsupported"
   | "local_unavailable"
   | "context_changed"
+  | "local_refusal"
   | "turn_limit"
   | "agent_sandbox"
   | "invalid_request"
@@ -64,6 +66,7 @@ const VALID_REASON_CATEGORIES = new Set<StreamErrorReasonCategory>([
   "vision_unsupported",
   "local_unavailable",
   "context_changed",
+  "local_refusal",
   "turn_limit",
   "agent_sandbox",
   "invalid_request",
@@ -398,6 +401,11 @@ export function createStreamDiagnosticsCollector(): {
 /** Parses only allowlisted safe diagnostic fields and classification out of a raw or formatted error string. */
 export function parseStreamErrorDiagnostics(raw: string, observedCode?: string): ParsedStreamError {
   const status = observedCode && /^[45]\d\d$/.test(observedCode) ? observedCode : undefined;
+  const refusal = status ? undefined : localRefusal(raw);
+  if (refusal) {
+    const reasonCategory = refusal === "permission_changed" ? "context_changed" : "local_refusal";
+    return { errorType: refusal, reasonCategory, truncatedStream: false, providerStoppedError: false };
+  }
   const transport = status ? undefined : transportErrorType(raw);
   if (transport) {
     const reasonCategory = transport === "request_too_large" ? "context_length" : "network";
@@ -610,6 +618,7 @@ const NON_RETRYABLE_CATEGORIES = new Set<StreamErrorReasonCategory>([
   "vision_unsupported",
   "local_unavailable",
   "context_changed",
+  "local_refusal",
   "turn_limit",
   "agent_sandbox",
   "invalid_request",

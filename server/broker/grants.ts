@@ -14,7 +14,7 @@ import { attachmentIntro } from "../store/transcript-privacy.ts";
 import { OPENBUDGET_VAULT_KEY } from "../store/vault-paths.ts";
 import { showInvisible } from "../connectors/review-card.ts";
 import { randomUUID } from "node:crypto";
-import { ModelConsent } from "./model-consent.ts";
+import { ModelConsent, modelIdentity } from "./model-consent.ts";
 import { ReadScopes, digest, type ReadScope, type Scope } from "./read-scopes.ts";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
 import type { HostPermissions } from "./host-permissions.ts";
@@ -339,10 +339,10 @@ export class BrokerGrants {
   // A signed Test click covers one broker-constructed readiness probe, never a general completion.
   verification(provider: string, body: unknown, live: () => boolean) {
     if (!isRecord(body) || body.key || typeof body.modelId !== "string" || !body.modelId) return;
-    const enrolled = this.vault.credentialIdentity(provider);
+    const enrolled = modelIdentity(this.vault, provider);
     const key = digest(["verify", provider, body.modelId, enrolled]);
     return () => {
-      if (!enrolled || !live() || enrolled !== this.vault.credentialIdentity(provider)) return;
+      if (!enrolled || !live() || enrolled !== modelIdentity(this.vault, provider)) return;
       this.once(key, provider, live);
     };
   }
@@ -350,13 +350,13 @@ export class BrokerGrants {
   consumeVerification(provider: string, model: string) {
     const request = this.requests.getStore();
     if (!request || request.method !== "llm.completeSimple" || request.task || request.unattended || request.purpose || request.chatId) return false;
-    const enrolled = this.vault.credentialIdentity(provider);
+    const enrolled = modelIdentity(this.vault, provider);
     const key = digest(["verify", provider, model, enrolled]);
     const probe = this.intents.get(key);
     this.intents.delete(key);
     if (!probe?.valid() || !enrolled) return false;
     request.checks.push(() => {
-      if (!probe.valid() || enrolled !== this.vault.credentialIdentity(provider)) throw new Error("Model verification expired.");
+      if (!probe.valid() || enrolled !== modelIdentity(this.vault, provider)) throw new Error("Model verification expired.");
     });
     return true;
   }
@@ -369,7 +369,7 @@ export class BrokerGrants {
     if (!isRecord(body) || !isRecord(body.destination) || typeof body.text !== "string" || !body.text.trim()) return;
     const { provider, id } = body.destination;
     if (typeof provider !== "string" || !provider || typeof id !== "string" || !id) return;
-    const enrollment = this.vault.credentialIdentity(provider);
+    const enrollment = modelIdentity(this.vault, provider);
     if (!enrollment) return;
     const text = body.text.trim();
     if (body.attachments !== undefined && !Array.isArray(body.attachments)) return;
@@ -380,7 +380,7 @@ export class BrokerGrants {
     if (!attachments) this.once(intentKey, provider, live);
   }
 
-  private imageIntent = (chat: string, provider: string) => digest(["image", chat, provider, this.vault.credentialIdentity(provider)]);
+  private imageIntent = (chat: string, provider: string) => digest(["image", chat, provider, modelIdentity(this.vault, provider)]);
 
   /** One signed approval of one displayed image. Repeat access needs the saved image choice. */
   imageDecision(body: unknown, chat: string, live: () => boolean) {
@@ -389,7 +389,7 @@ export class BrokerGrants {
     const { provider } = body.modelConsent;
     const id = this.imageIntent(chat, provider);
     return () => {
-      if (!live() || this.vault.locked || !this.vault.credentialIdentity(provider) || id !== this.imageIntent(chat, provider)) {
+      if (!live() || this.vault.locked || !modelIdentity(this.vault, provider) || id !== this.imageIntent(chat, provider)) {
         throw new Error("Model permission changed.");
       }
       this.once(id, provider, live);
@@ -398,7 +398,7 @@ export class BrokerGrants {
 
   async modelRequest(scope: Scope, context: unknown, signal: AbortSignal) {
     const request = this.requests.getStore();
-    const enrollment = () => this.vault.credentialIdentity(scope.provider);
+    const enrollment = () => modelIdentity(this.vault, scope.provider);
     let intent: string | undefined;
     if (request?.method === "llm.completeSimple" && request.purpose === "online-ocr" && !request.task && !request.unattended &&
         !this.vault.locked && isOcrRequest(context)) {
@@ -413,6 +413,20 @@ export class BrokerGrants {
       }
       if (request.chatId) intent = this.imageIntent(request.chatId, scope.provider);
     }
+    // Settings choices belong to the provider. They cover every request to it: any of its models, in chats,
+    // Today, goals, schedules and background work. Images for text recognition keep their own choice, and automatic
+    // work that names no task is never allowed.
+    const standing = request && request.purpose !== "online-ocr" && (request.task || !request.unattended) && !this.vault.locked
+      ? this.models.complete(scope.provider) : undefined;
+    if (request && standing) {
+      request.checks.push(() => {
+        signal.throwIfAborted();
+        if (this.vault.locked || this.models.complete(scope.provider) !== standing) throw new Error("The model or sharing permissions changed.");
+      });
+      if (request.chatId) this.intents.delete("message:" + request.chatId);
+      this.check(request);
+      return;
+    }
     if (scope.purpose === "Conversation" && request?.chatId && !request.task && !request.unattended && request.method === "llm.streamSimple") {
       const chat = request.chatId;
       const key = "message:" + chat;
@@ -420,17 +434,6 @@ export class BrokerGrants {
       const messages: unknown[] = isRecord(context) && Array.isArray(context.messages) ? context.messages : [];
       const user = messages.findLast(m => isRecord(m) && m.role === "user");
       const matches = turn && matchesTurn(turn, scope, enrollment(), user);
-      const revision = this.models.complete(scope.provider);
-      if (revision && matches && turn) {
-        this.intents.delete(key);
-        request.checks.push(() => {
-          signal.throwIfAborted();
-          if (!turn.live() || this.turns.get(chat) !== turn || this.models.complete(scope.provider) !== revision)
-            throw new Error("The model or sharing permissions changed.");
-        });
-        this.check(request);
-        return;
-      }
       if (matches && scope.category === "conversation text" && user === messages.at(-1) &&
           isRecord(user) && typeof user.content === "string") intent = key;
       else this.intents.delete(key);
@@ -441,7 +444,7 @@ export class BrokerGrants {
       .filter(category => category !== scope.category && categories.every(item => category.split(", ").includes(item)))
       .map(category => ({ ...scope, category }));
     const whole = wholeModel(scope);
-    await this.require(scope, enrollment, signal, { alternatives: [...supersets, whole], intent, remember: { scope: whole } });
+    await this.require(scope, () => this.vault.credentialIdentity(scope.provider), signal, { alternatives: [...supersets, whole], intent, remember: { scope: whole } });
   }
 
   private budgetEnrollment = () => this.vault.readBlob<{ enrollment?: string }>(OPENBUDGET_VAULT_KEY)?.enrollment;
