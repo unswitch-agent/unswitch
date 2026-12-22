@@ -64,6 +64,7 @@ const PLUGIN_BY_APP: Record<string, { id: string; label: string }> = {
   standup: { id: "standup", label: "Standup" },
   visuals: { id: "visuals", label: "Visuals" },
   telegram: { id: "telegram", label: "Telegram" },
+  clawcall: { id: "clawcall", label: "ClawCall" },
   shop: { id: "shop", label: "Shop" },
 };
 

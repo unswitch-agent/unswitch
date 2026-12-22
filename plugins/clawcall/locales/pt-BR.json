@@ -1,0 +1,16 @@
+{
+  "name": "ClawCall",
+  "category": "Mensagens",
+  "description": "Faça chamadas por telefone, configure o atendimento de chamadas e receba notificações com permissões restritas.",
+  "about": "Conecte via OAuth ou chave de API do ClawCall. Chamadas, alterações e respostas ao vivo exigem aprovação no app.",
+  "does": [
+    "Prepara e faz chamadas telefônicas estruturadas após sua revisão no aplicativo.",
+    "Configura instruções de atendimento por grupo de contatos e notifica chamadas recebidas.",
+    "Permite consultas ao vivo opcionais somente leitura (disponibilidade de agenda e notas selecionadas)."
+  ],
+  "examples": [
+    "Ligue para a clínica de exemplo e pergunte sobre horários disponíveis.",
+    "Configure o ClawCall para atender chamadas recebidas e anotar recados."
+  ],
+  "adds": "Sem portas abertas. Consultas ao vivo ficam desligadas por padrão e respeitam suas permissões salvas."
+}

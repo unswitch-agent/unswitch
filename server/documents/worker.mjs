@@ -5,6 +5,7 @@
 import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
 import { extractPdfTextFromBytes, MAX_PDF_EXTRACT_BYTES, renderPdfPage, renderPdfPreviewFromBytes } from "./pdf-extract.mjs";
 import { renderOffice } from "./renderer.mjs";
+import { textWindow } from "./text-window.mjs";
 
 // Keep stdout exclusively for framed JSON replies; route any library console output to stderr.
 const rawStdoutWrite = process.stdout.write.bind(process.stdout);
@@ -63,6 +64,7 @@ attachJsonLineReader(
           const result = await extractPdfTextFromBytes(bytes, {
             startPage: msg.startPage,
             endPage: msg.endPage,
+            startAt: msg.startAt,
             maxChars: msg.maxChars,
             ocr: msg.ocr === true,
           });
@@ -80,19 +82,21 @@ attachJsonLineReader(
             reply({ ok: true, base64: jpeg.toString("base64") });
             return;
           }
-          const limit = 180_000;
+          const limit = Number.isSafeInteger(msg.maxChars) ? Math.min(Math.max(msg.maxChars, 500), 250_000) : 180_000;
+          const start = Number.isSafeInteger(msg.startAt) && msg.startAt > 0 ? msg.startAt : 0;
           let text;
           let uncertain;
           if (msg.format === "image") {
             const { imageText } = await import("./recognize.mjs");
             const result = await imageText(bytes);
             text = result.text;
-            uncertain = result.uncertain || text.length > limit;
+            uncertain = result.uncertain;
           } else if (["docx", "xlsx", "pptx"].includes(msg.format)) {
             const { officeText } = await import("./office-extract.mjs");
-            text = await officeText(bytes, msg.format, limit);
+            text = await officeText(bytes, msg.format, start + limit);
           } else throw new Error("Unsupported format.");
-          reply({ ok: true, text: text.slice(0, limit), truncated: text.length > limit, uncertain });
+          const part = textWindow(text, start, limit);
+          reply({ ok: true, text: start && !part.text ? "(nothing more in this file)" : part.text, next: part.next, uncertain });
           return;
         }
         if (Buffer.byteLength(line, "utf8") > MAX_RENDER_FRAME_BYTES) {

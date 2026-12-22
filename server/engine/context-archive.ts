@@ -4,6 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { resultCharsForContext } from "../core/read-budget.ts";
 import { DATA_DIR, newId } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { isSealed } from "../store/sealed.ts";
@@ -11,24 +12,17 @@ import { archiveCatalog, archivedRecords, removeArchivedChat, storeArchiveEntry,
 
 export type { ArchivedEntrySummary };
 
-export const ARCHIVE_THRESHOLD_CHARS = 8_000;
-const SMALL_CONTEXT_ARCHIVE_THRESHOLD_CHARS = 6_000;
 const MAX_ARCHIVE_THRESHOLD_CHARS = 32_000;
 const PREVIEW_HEAD_CHARS = 1_400;
 const PREVIEW_TAIL_CHARS = 400;
 const CHUNK_TARGET_CHARS = 1_500;
 const CHUNK_OVERLAP_CHARS = 150;
-const MAX_CHUNKS_PER_ENTRY = 400;
 const MAX_ENTRIES_PER_CHAT = 200;
 const MAX_SEARCH_RETURN_CHARS = 8_000;
 
 /** Scales single-output ingest archiving up with model context window while keeping small models tight. */
 export function archiveThresholdForContext(contextWindow: number): number {
-  if (contextWindow <= 40_000) return SMALL_CONTEXT_ARCHIVE_THRESHOLD_CHARS;
-  return Math.min(
-    MAX_ARCHIVE_THRESHOLD_CHARS,
-    Math.max(ARCHIVE_THRESHOLD_CHARS, Math.floor(contextWindow * 0.16)),
-  );
+  return resultCharsForContext(contextWindow, MAX_ARCHIVE_THRESHOLD_CHARS);
 }
 
 interface SqliteStatement {
@@ -57,6 +51,8 @@ export interface ArchivedSearchMatch {
 export interface ArchivedSearchResult {
   matches: ArchivedSearchMatch[];
   totalEntries: number;
+  /** Set when reading one entry in order and more of it remains. */
+  nextOffset?: number;
 }
 
 interface MemoryEntry {
@@ -200,19 +196,21 @@ function withTransaction(db: SqliteDatabase, work: () => void): void {
 function chunkToolText(text: string): string[] {
   const chunks: string[] = [];
   let pos = 0;
-  while (pos < text.length && chunks.length < MAX_CHUNKS_PER_ENTRY) {
+  const splitsCharacter = (at: number) => /[\uDC00-\uDFFF]/.test(text[at] ?? "") && /[\uD800-\uDBFF]/.test(text[at - 1] ?? "");
+  while (pos < text.length) {
     let end = Math.min(text.length, pos + CHUNK_TARGET_CHARS);
     if (end < text.length) {
       const newline = text.lastIndexOf("\n", end);
       if (newline > pos + Math.floor(CHUNK_TARGET_CHARS * 0.55)) {
         end = newline + 1;
       }
+      if (splitsCharacter(end)) end--;
     }
     const piece = text.slice(pos, end);
     if (piece.length > 0) chunks.push(piece);
     if (end >= text.length) break;
-    const nextPos = Math.max(pos + 1, end - CHUNK_OVERLAP_CHARS);
-    pos = nextPos;
+    pos = Math.max(pos + 1, end - CHUNK_OVERLAP_CHARS);
+    if (splitsCharacter(pos)) pos--;
   }
   return chunks.length ? chunks : [text.slice(0, CHUNK_TARGET_CHARS)];
 }
@@ -220,7 +218,7 @@ function chunkToolText(text: string): string[] {
 export function buildArchivePreview(id: string, toolName: string, text: string): string {
   const head = text.slice(0, PREVIEW_HEAD_CHARS).trimEnd();
   const tail = text.length > PREVIEW_HEAD_CHARS + PREVIEW_TAIL_CHARS ? text.slice(-PREVIEW_TAIL_CHARS).trimStart() : "";
-  const note = `[Archived ${text.length} chars from ${toolName} as ${id}. Call search_tool_output(id: "${id}", query: "...") or search_tool_output(id: "${id}", offset: 0) to inspect specific sections.]`;
+  const note = `[Archived ${text.length} chars from ${toolName} as ${id}. Call search_tool_output(id: "${id}", query: "...") or search_tool_output(id: "${id}", offset: 0) to read it in order.]`;
   return tail ? `${head}\n…\n${note}\n…\n${tail}` : `${head}\n…\n${note}`;
 }
 
@@ -291,6 +289,30 @@ function buildFtsQuery(raw: string): { ftsQuery: string | null; terms: string[] 
   return { ftsQuery, terms: words.map((w) => w.toLowerCase()) };
 }
 
+/** Neighbouring chunks repeat a little text so a search never misses a phrase at the edge. Drop it when reading in order. */
+function withoutOverlap(previous: string, text: string): string {
+  for (const size of [CHUNK_OVERLAP_CHARS, CHUNK_OVERLAP_CHARS + 1]) {
+    if (text.length > size && previous.endsWith(text.slice(0, size))) return text.slice(size);
+  }
+  return text;
+}
+
+/** As many whole chunks as fit, in order, and the offset that continues after them. */
+function readInOrder(rows: ArchivedSearchMatch[], maxChars: number): Pick<ArchivedSearchResult, "matches" | "nextOffset"> {
+  const matches: ArchivedSearchMatch[] = [];
+  let used = 0;
+  let previous = "";
+  for (const row of rows) {
+    const text = matches.length ? withoutOverlap(previous, row.text) : row.text;
+    if (matches.length && used + text.length > maxChars) break;
+    matches.push({ ...row, text });
+    used += text.length;
+    previous = row.text;
+  }
+  const last = matches.at(-1);
+  return { matches, ...(last && last.chunkIndex + 1 < last.chunkCount ? { nextOffset: last.chunkIndex + 1 } : {}) };
+}
+
 function capSearchMatches(matches: ArchivedSearchMatch[]): ArchivedSearchMatch[] {
   const capped: ArchivedSearchMatch[] = [];
   let usedChars = 0;
@@ -310,7 +332,11 @@ export function searchArchivedOutputs(opts: {
   id?: string;
   limit?: number;
   offset?: number;
+  /** How much to return when reading one entry in order. */
+  maxChars?: number;
 }): ArchivedSearchResult {
+  const maxChars = opts.maxChars ?? MAX_SEARCH_RETURN_CHARS;
+  const inOrder = Math.ceil(maxChars / (CHUNK_TARGET_CHARS * 0.4)) + 1;
   const limit = Math.min(Math.max(1, Math.floor(opts.limit ?? 5)), 10);
   const offset = Math.max(0, Math.floor(opts.offset ?? 0));
   const query = typeof opts.query === "string" ? opts.query.trim() : "";
@@ -335,7 +361,7 @@ export function searchArchivedOutputs(opts: {
              ORDER BY CAST(c.chunk_index AS INTEGER) ASC
              LIMIT ?`,
           )
-          .all(opts.chatId, id, offset, limit);
+          .all(opts.chatId, id, offset, opts.limit === undefined ? inOrder : limit);
       } else if (query) {
         const { ftsQuery } = buildFtsQuery(query);
         if (ftsQuery) {
@@ -400,7 +426,7 @@ export function searchArchivedOutputs(opts: {
         chunkCount: Number(r.chunkCount ?? 1),
         text: String(r.text ?? ""),
       }));
-      return { matches: capSearchMatches(matches), totalEntries };
+      return !query && id ? { ...readInOrder(matches, maxChars), totalEntries } : { matches: capSearchMatches(matches), totalEntries };
     } catch (err) {
       console.warn("[context-archive] FTS5 search failed:", scrubLogMessage(err));
     } finally {
@@ -414,7 +440,7 @@ export function searchArchivedOutputs(opts: {
   if (!query && id) {
     const entry = scoped[0];
     if (!entry) return { matches: [], totalEntries };
-    const matches = entry.chunks.slice(offset, offset + limit).map((text, i) => ({
+    const matches = entry.chunks.slice(offset, offset + (opts.limit === undefined ? inOrder : limit)).map((text, i) => ({
       entryId: entry.meta.id,
       toolName: entry.meta.toolName,
       source: entry.meta.source,
@@ -422,7 +448,7 @@ export function searchArchivedOutputs(opts: {
       chunkCount: entry.meta.chunkCount,
       text,
     }));
-    return { matches: capSearchMatches(matches), totalEntries };
+    return { ...readInOrder(matches, maxChars), totalEntries };
   }
   const { terms } = buildFtsQuery(query);
   const scored: { score: number; match: ArchivedSearchMatch }[] = [];

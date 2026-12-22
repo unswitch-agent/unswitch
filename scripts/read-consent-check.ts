@@ -12,7 +12,7 @@ import type { SecurityRuleViolation } from "./security-ast-rules.ts";
 type PrivateReader = "chat-policy" | "split-policy";
 type Family = PrivateReader | "health" | "desktop" | "browser" | "generation" | "channel" | "commerce";
 const pluginFamilies = {
-  telegram: "chat-policy", openbudget: "split-policy",
+  telegram: "chat-policy", openbudget: "split-policy", clawcall: "chat-policy",
   "slack-channel": "channel",
   shop: "commerce",
   garmin: "health", oura: "health",
@@ -71,6 +71,8 @@ const oneTimeOwners: Readonly<Record<string, readonly OneTimeOnlyReason[]>> = {
   "server/tools/web.ts": ["custom-http-request"],
   "plugins/telegram/chat.ts": ["ungrantable-action"],
   "plugins/slack-channel/chat.ts": ["ungrantable-action"],
+  "plugins/clawcall/tools.ts": ["ungrantable-action"],
+  "plugins/clawcall/inbound-chat.ts": ["ungrantable-action"],
   "plugins/shop/server.ts": ["ungrantable-action"],
 
   "plugins/browser/review.ts": ["browser-committing-action", "browser-key", "browser-upload"],
@@ -497,6 +499,8 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
       if (hasPolicy(family)) {
         // The Telegram reply tool only sends a response in an existing owner chat.
         if (file === "plugins/telegram/chat.ts" && tool === "telegram_owner_reply" && isPublic && review) return;
+        if (file === "plugins/clawcall/inbound-chat.ts" && tool === "clawcall_inbound_lookup_reply" && isPublic && review && field(obj, "outboundDisclosure")) return;
+        if (file === "plugins/clawcall/tools.ts" && enclosingFunction(obj) === "makeWriteTool" && isPublic && review && present(field(obj, "targetIdentity"))) return;
         const app = field(obj, "app");
         if (!app || literal(ts.isIdentifier(app) ? declaration(sf, app.text) : app) !== id) fail("Bind ToolSpec.app to its own read policy plugin.");
         const identity = field(obj, "targetIdentity");

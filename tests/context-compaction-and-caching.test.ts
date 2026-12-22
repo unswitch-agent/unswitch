@@ -13,6 +13,7 @@ import { _setBrokerClientForTest, type BrokerClient as BrokerClientType } from "
 import { readReadyExtension } from "../server/core/plugins.ts";
 import { completeOnce, getModelProvider, ModelConsentRequired, registerModelProvider, type CompleteOptions, type ModelProviderAdapter } from "../server/core/providers.ts";
 import { resolveBackgroundModel } from "../server/engine/background-model.ts";
+import { confirmOpenRouterHelium } from "../server/models/openrouter-models.ts";
 import {
   COMPACTION_SUMMARY_PREFIX,
   COMPACTION_SUMMARY_SUFFIX,
@@ -24,7 +25,6 @@ import {
   rollingToolCharBudget,
 } from "../server/engine/compaction.ts";
 import {
-  ARCHIVE_THRESHOLD_CHARS,
   archiveThresholdForContext,
   archiveToolOutput,
   clearContextArchive,
@@ -352,6 +352,18 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     assert.equal(user(LOCAL_USER).settings.promptCacheRetention, "long");
     assert.equal(user(LOCAL_USER).settings.backgroundModelTier, "fast");
 
+    const patchModel = (backgroundModel: unknown) => settingsRoutes.request("/settings", {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ backgroundModel }) });
+    const own = { provider: "google", id: "gemini-4-neon" };
+    assert.equal((await patchModel(own)).status, 200);
+    assert.deepEqual(user(LOCAL_USER).settings.backgroundModel, own);
+    for (const unknown of [{ provider: "google", id: "no-such-model" }, { provider: "nobody", id: "x" }, "gemini-4-neon"]) {
+      assert.equal((await patchModel(unknown)).status, 400);
+      assert.deepEqual(user(LOCAL_USER).settings.backgroundModel, own);
+    }
+    assert.equal((await patchModel(null)).status, 200);
+    assert.equal(user(LOCAL_USER).settings.backgroundModel, null);
+
     // Verify runPiTurn passes cacheRetention ("long" vs "short") and records accumulated MessageUsage.
     const capturedOptions: Array<Record<string, unknown>> = [];
     const runWithCacheSetting = async (retention: "short" | "long", chatId: string) => {
@@ -603,19 +615,17 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     });
 
     state.settings.backgroundModelTier = "fast";
+    confirmOpenRouterHelium(["google/gemini-helium"]);
     for (const [provider, id, expectedId] of [
       ["anthropic", "claude-opus-5-5", "claude-haiku-5-5"],
       ["openai", "gpt-6.1-sol", "gpt-6-astra"],
-      ["google", "gemini-4-neon", "gemini-3.8-flash"],
-      ["openrouter", "~anthropic/claude-sonnet-latest", "google/gemini-4-hydrogen"],
+      ["google", "gemini-4-neon", "gemini-helium"],
+      ["openrouter", "~anthropic/claude-sonnet-latest", "google/gemini-helium"],
       ["local", "qwen3.5-4b", "qwen3.5-4b"],
     ] as const) {
       const resolved = resolveBackgroundModel(state, { provider, id });
       assert.equal(resolved.provider, provider, `background model must never leave ${provider}`);
-      assert.ok(resolved.id.length > 0);
-      if (provider !== "openrouter") {
-        assert.equal(resolved.id, expectedId);
-      }
+      assert.equal(resolved.id, expectedId);
     }
   });
 
@@ -653,7 +663,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
       ...Array.from({ length: 120 }, (_, i) => `Trailing row ${i}: follow-up item ${i * 13} allocation ${(i + 1) * 50}`),
       "Footer line: end of report",
     ].join("\n");
-    assert.ok(longBody.length > ARCHIVE_THRESHOLD_CHARS);
+    assert.ok(longBody.length > archiveThresholdForContext(32_000));
 
     const archived = archiveToolOutput({
       chatId: "chat_archive_a",
@@ -921,144 +931,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     await setImmediate();
   });
 
-  it("archives oversized (>8KB) tool outputs on ingest inside runPiTurn while preserving result provenance", async (t) => {
-    resetUser(LOCAL_USER);
-    clearContextArchive();
-    registerBuiltInPlugins();
-    const state = user(LOCAL_USER);
-    state.settings.modelDisclosure = { tools: "allow", sensitive: "trust" };
-    const gmailConn = state.connections.find((conn) => conn.app === "gmail");
-    if (gmailConn) gmailConn.state = "ready";
-
-    const chat = makeChat("ingest-archive-turn");
-    state.chats.push(chat);
-
-    const fake = createFakeGuestHandle();
-    const prevBroker = _setBrokerClientForTest({
-      call: async (method: string) => (method === "llm.checkAuth" ? { ready: true, auth: "key" } : {}),
-      spawnSandboxed: async () => fake,
-    } as unknown as BrokerClientType);
-    t.after(() => {
-      _setBrokerClientForTest(prevBroker);
-      clearContextArchive();
-    });
-
-    const hugeOutput = [
-      "Email inbox export header",
-      ...Array.from({ length: 240 }, (_, i) => `Message ${i}: topic quarterly plan item ${i * 7}`),
-      "CRITICAL_MIDDLE_TOKEN_5512: wire transfer approved for Project Orion",
-      ...Array.from({ length: 240 }, (_, i) => `Tail message ${i}: status archived`),
-    ].join("\n");
-    assert.ok(hugeOutput.length > ARCHIVE_THRESHOLD_CHARS);
-
-    const specs = TOOLS.filter((tool) => tool.name === "search_tool_output").concat({
-      name: "GMAIL_FETCH_EMAILS",
-      app: "gmail",
-      label: "Read mail",
-      description: "Read mail",
-      readsPrivateData: true,
-      readsUntrustedExternal: true,
-      parameters: {},
-      running: () => "Reading mail",
-      run: () => ({ text: hugeOutput, summary: "Read mail" }),
-    });
-    const session = new RunSession(
-      LOCAL_USER,
-      chat,
-      { provider: "anthropic", id: "claude-sonnet-5-5", name: "Claude Sonnet" },
-      specs,
-      { requestText: "Check my inbox" },
-    );
-    session.begin();
-
-    let expectingToolReply = false;
-    fake.on("hostLine", (line: string) => {
-      if (!line.startsWith("P{")) return;
-      const frame = JSON.parse(line.slice(1)) as { op: string; value?: { stopReason?: string; content?: Array<{ type: string; id?: string }> } };
-      if (frame.op === "start") {
-        fake.sendFrame("P", { op: "user" });
-        fake.sendFrame("P", { op: "generate" });
-      } else if (frame.op === "reply") {
-        if (expectingToolReply) {
-          expectingToolReply = false;
-          fake.sendFrame("P", { op: "toolEnd", id: "tc_huge_1" });
-          fake.sendFrame("P", { op: "generate" });
-          return;
-        }
-        const toolCall = frame.value?.content?.find((b) => b.type === "toolCall");
-        if (toolCall?.id && frame.value?.stopReason === "toolUse") {
-          expectingToolReply = true;
-          fake.sendFrame("P", { op: "tool", id: toolCall.id });
-        } else {
-          fake.sendFrame("P", { op: "done" });
-        }
-      }
-    });
-    fake.sendRaw("UNSWITCH-GUEST/1");
-
-    const model = makeModel();
-    let step = 0;
-    const sentContexts: Array<{ messages: Message[] }> = [];
-    const deps: PiRunnerDeps = {
-      identity: APP_IDENTITY,
-      resolveModel: () => model,
-      checkAuth: async () => true,
-      isOAuth: async () => false,
-      streamFn: (_m, context) => {
-        step++;
-        sentContexts.push({ messages: context.messages });
-        const stream = createAssistantMessageEventStream();
-        const msg: AssistantMessage =
-          step === 1
-            ? {
-                role: "assistant",
-                content: [{ type: "toolCall", id: "tc_huge_1", name: "GMAIL_FETCH_EMAILS", arguments: {} }],
-                api: model.api,
-                provider: model.provider,
-                model: model.id,
-                usage: { input: 200, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 220, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-                stopReason: "toolUse",
-                timestamp: Date.now(),
-              }
-            : {
-                role: "assistant",
-                content: [{ type: "text", text: "Inbox checked." }],
-                api: model.api,
-                provider: model.provider,
-                model: model.id,
-                usage: { input: 400, output: 15, cacheRead: 150, cacheWrite: 0, totalTokens: 565, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-                stopReason: "stop",
-                timestamp: Date.now(),
-              };
-        stream.end(msg);
-        return stream;
-      },
-    };
-
-    const turnRes = await runPiTurn(deps, "anthropic", model.id, {
-      session,
-      setSteer: () => {},
-      refreshTools: async () => {},
-    }, { type: "prompt", content: "Check my inbox", request: "Check my inbox" });
-    session.finish("done");
-
-    assert.equal(turnRes.failure, null);
-    assert.equal(step, 2);
-    const secondCallToolMsg = sentContexts[1]?.messages.find((m) => m.role === "toolResult");
-    const toolText = secondCallToolMsg && secondCallToolMsg.role === "toolResult"
-      ? secondCallToolMsg.content.filter((c): c is { type: "text"; text: string } => c.type === "text").map((c) => c.text).join("\n")
-      : "";
-    assert.ok(toolText.length < 2_500, `expected compact archived preview on wire, got ${toolText.length}`);
-    assert.match(toolText, /search_tool_output\(id: "ctx_/);
-    assert.equal(toolText.includes("CRITICAL_MIDDLE_TOKEN_5512"), false);
-
-    // Search archive retrieves the hidden middle token for this chat.
-    const hits = searchArchivedOutputs({ chatId: chat.id, query: "CRITICAL_MIDDLE_TOKEN_5512" });
-    assert.ok(hits.matches.length >= 1);
-    assert.equal(hits.matches[0].source, "gmail");
-  });
-
-  it("scales rolling tool retention and archive thresholds and exempts search_tool_output from rolling masking", () => {
+  it("scales rolling tool retention and archive thresholds and points old archive lookups back at the original", () => {
     resetUser(LOCAL_USER);
     clearContextArchive();
 
@@ -1070,7 +943,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     assert.equal(rollingToolCharBudget(32_000), 12_000);
     assert.equal(rollingToolCharBudget(128_000), 76_800);
     assert.equal(rollingToolCharBudget(200_000), 120_000);
-    assert.equal(rollingToolCharBudget(1_000_000), 160_000);
+    assert.equal(rollingToolCharBudget(1_000_000), 320_000);
 
     const chat = makeChat("rolling-exempt-chat");
     user(LOCAL_USER).chats.push(chat);
@@ -1080,7 +953,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
       makeAssistantToolCall("s1", "tc_s1", "imap_mail_search"),
       makeToolResult("tc_s1", "imap_mail_search", "M".repeat(20_000)),
       makeAssistantToolCall("s2", "tc_s2", "search_tool_output"),
-      makeToolResult("tc_s2", "search_tool_output", "chunk data ".repeat(1_000)),
+      makeToolResult("tc_s2", "search_tool_output", "[ctx_fixture1 · imap_mail_read · offset 3 of 90]\n" + "chunk data ".repeat(1_000)),
       makeAssistantToolCall("s3", "tc_s3", "imap_mail_read"),
       makeToolResult("tc_s3", "imap_mail_read", "B".repeat(45_000)),
       makeAssistantToolCall("s4", "tc_s4", "imap_mail_read"),
@@ -1091,11 +964,14 @@ describe("Context compaction, prompt caching, and tool archival", () => {
       makeToolResult("tc_s6", "imap_mail_read", "E".repeat(45_000)),
     ];
 
-    // On a 1M-context model, search_tool_output stays unmasked even when earlier large reads are archived.
-    const largeMasked = maskOldToolResults(chat.id, seq, 1_000_000, undefined, undefined, true);
+    // A 1M-context model keeps all of this. A 200K model archives the oldest reads.
+    assert.equal(maskOldToolResults(chat.id, seq, 1_000_000, undefined, undefined, true).maskedCount, 0);
+    const largeMasked = maskOldToolResults(chat.id, seq, 200_000, undefined, undefined, true);
     assert.ok(largeMasked.maskedCount >= 1);
     const searchResAfter = largeMasked.messages[4] as { content: Array<{ text: string }> };
-    assert.equal(searchResAfter.content[0].text.includes("chunk data"), true);
+    // An old lookup counts towards the same budget. It becomes a pointer to the original, never a second copy.
+    assert.match(searchResAfter.content[0].text, /search_tool_output\(id: "ctx_fixture1", offset: 3\)/);
+    assert.equal(listArchivedEntries(chat.id).some(entry => entry.toolName === "search_tool_output"), false);
 
     // The earlier large search output is masked, keeping context bounded.
     const origSearchAfter = largeMasked.messages[2] as { content: Array<{ text: string }> };
@@ -1245,4 +1121,159 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     }
     void t;
   });
+});
+
+// At the top level so a planted fault can select them by name.
+for (const paged of [false, true]) it(paged ? "a file read that already fits reaches a large model whole"
+  : "archives oversized (>8KB) tool outputs on ingest inside runPiTurn while preserving result provenance", async (t) => {
+  resetUser(LOCAL_USER);
+  clearContextArchive();
+  registerBuiltInPlugins();
+  const state = user(LOCAL_USER);
+  state.settings.modelDisclosure = { tools: "allow", sensitive: "trust" };
+  const gmailConn = state.connections.find((conn) => conn.app === "gmail");
+  if (gmailConn) gmailConn.state = "ready";
+
+  const chat = makeChat("ingest-archive-turn");
+  state.chats.push(chat);
+
+  const fake = createFakeGuestHandle();
+  const prevBroker = _setBrokerClientForTest({
+    call: async (method: string) => (method === "llm.checkAuth" ? { ready: true, auth: "key" } : {}),
+    spawnSandboxed: async () => fake,
+  } as unknown as BrokerClientType);
+  t.after(() => {
+    _setBrokerClientForTest(prevBroker);
+    clearContextArchive();
+  });
+
+  const hugeOutput = [
+    "Email inbox export header",
+    ...Array.from({ length: 240 }, (_, i) => `Message ${i}: topic quarterly plan item ${i * 7}`),
+    "CRITICAL_MIDDLE_TOKEN_5512: wire transfer approved for Project Orion",
+    ...Array.from({ length: 240 }, (_, i) => `Tail message ${i}: status archived`),
+  ].join("\n");
+  assert.ok(hugeOutput.length > archiveThresholdForContext(32_000));
+
+  const specs = TOOLS.filter((tool) => tool.name === "search_tool_output").concat({
+    name: "GMAIL_FETCH_EMAILS",
+    app: "gmail",
+    label: "Read mail",
+    description: "Read mail",
+    readsPrivateData: true,
+    readsUntrustedExternal: true,
+    parameters: {},
+    running: () => "Reading mail",
+    run: (_args, ctx) => ({ text: paged ? hugeOutput.padEnd(ctx.maxReadChars ?? 0, ".") : hugeOutput, ...(paged ? { paged } : {}), summary: "Read mail" }),
+  });
+  const session = new RunSession(
+    LOCAL_USER,
+    chat,
+    { provider: "anthropic", id: "claude-sonnet-5-5", name: "Claude Sonnet" },
+    specs,
+    { requestText: "Check my inbox" },
+  );
+  session.toolCatalog = new ToolCatalog("Check my inbox");
+  session.toolCatalog.install(session.specs);
+  session.begin();
+
+  let expectingToolReply = false;
+  let guestTools: string[] = [];
+  fake.on("hostLine", (line: string) => {
+    if (!line.startsWith("P{")) return;
+    const frame = JSON.parse(line.slice(1)) as { op: string; value?: { stopReason?: string; content?: Array<{ type: string; id?: string }> } };
+    if (frame.op === "start") {
+      fake.sendFrame("P", { op: "user" });
+      fake.sendFrame("P", { op: "generate" });
+    } else if (frame.op === "reply") {
+      if (expectingToolReply) {
+        guestTools = (frame.value as { tools?: { name: string }[] }).tools?.map(tool => tool.name) ?? [];
+        expectingToolReply = false;
+        fake.sendFrame("P", { op: "toolEnd", id: "tc_huge_1" });
+        fake.sendFrame("P", { op: "generate" });
+        return;
+      }
+      const toolCall = frame.value?.content?.find((b) => b.type === "toolCall");
+      if (toolCall?.id && frame.value?.stopReason === "toolUse") {
+        expectingToolReply = true;
+        fake.sendFrame("P", { op: "tool", id: toolCall.id });
+      } else {
+        fake.sendFrame("P", { op: "done" });
+      }
+    }
+  });
+  fake.sendRaw("UNSWITCH-GUEST/1");
+
+  const model = makeModel(paged ? { contextWindow: 1_048_576 } : {});
+  let step = 0;
+  const sentContexts: Array<{ messages: Message[]; tools: string[] }> = [];
+  const deps: PiRunnerDeps = {
+    identity: APP_IDENTITY,
+    resolveModel: () => model,
+    checkAuth: async () => true,
+    isOAuth: async () => false,
+    streamFn: (_m, context) => {
+      step++;
+      sentContexts.push({ messages: context.messages, tools: [...JSON.stringify(context.messages[0]).matchAll(/"name":"([a-z_]+)","label"/g)].map(match => match[1]) });
+      const stream = createAssistantMessageEventStream();
+      const msg: AssistantMessage =
+        step === 1
+          ? {
+              role: "assistant",
+              content: [{ type: "toolCall", id: "tc_huge_1", name: "GMAIL_FETCH_EMAILS", arguments: {} }],
+              api: model.api,
+              provider: model.provider,
+              model: model.id,
+              usage: { input: 200, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 220, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+              stopReason: "toolUse",
+              timestamp: Date.now(),
+            }
+          : {
+              role: "assistant",
+              content: [{ type: "text", text: "Inbox checked." }],
+              api: model.api,
+              provider: model.provider,
+              model: model.id,
+              usage: { input: 400, output: 15, cacheRead: 150, cacheWrite: 0, totalTokens: 565, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+              stopReason: "stop",
+              timestamp: Date.now(),
+            };
+      stream.end(msg);
+      return stream;
+    },
+  };
+
+  const turnRes = await runPiTurn(deps, "anthropic", model.id, {
+    session,
+    setSteer: () => {},
+    refreshTools: async () => {},
+  }, { type: "prompt", content: "Check my inbox", request: "Check my inbox" });
+  session.finish("done");
+
+  assert.equal(turnRes.failure, null);
+  assert.equal(step, 2);
+  const secondCallToolMsg = sentContexts[1]?.messages.find((m) => m.role === "toolResult");
+  const toolText = secondCallToolMsg && secondCallToolMsg.role === "toolResult"
+    ? secondCallToolMsg.content.filter((c): c is { type: "text"; text: string } => c.type === "text").map((c) => c.text).join("\n")
+    : "";
+  if (paged) {
+    assert.equal(toolText.length, 120_000, "the runner tells the reader what this model can take, then passes it on whole");
+    assert.equal(toolText.includes("CRITICAL_MIDDLE_TOKEN_5512"), true);
+    assert.deepEqual(listArchivedEntries(chat.id), []);
+    return;
+  }
+  assert.ok(toolText.length < 2_500, `expected compact archived preview on wire, got ${toolText.length}`);
+  assert.match(toolText, /search_tool_output\(id: "ctx_/);
+  assert.equal(toolText.includes("CRITICAL_MIDDLE_TOKEN_5512"), false);
+
+  // The note names a tool, so the model must have it from the very next step.
+  assert.equal(sentContexts[0].tools.includes("search_tool_output"), false);
+  assert.equal(sentContexts[1].tools.includes("search_tool_output"), true);
+  assert.equal(sentContexts[1].tools.includes("search_chats"), false, "only the tool the note names is added");
+  assert.equal(guestTools.includes("search_tool_output"), true, "the agent worker learns about it too");
+
+  // Search archive retrieves the hidden middle token for this chat.
+  const hits = searchArchivedOutputs({ chatId: chat.id, query: "CRITICAL_MIDDLE_TOKEN_5512" });
+  assert.ok(hits.matches.length >= 1);
+  assert.equal(hits.matches[0].source, "gmail");
 });

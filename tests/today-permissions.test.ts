@@ -11,6 +11,7 @@ import { registerDirectConnectors, syncDirectAccountsFromBroker } from "../serve
 import { onRunCompleted } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { setScheduledAccess } from "../server/schedules/connectors.ts";
+import { chatRoutes } from "../server/routes/chats.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
 import { sessionRoutes } from "../server/routes/session.ts";
 import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
@@ -65,10 +66,16 @@ async function setup(t: TestContext, choice: { value: "always" | "once" | "deny"
     accounts.push({ app, accountId: rows[0]!.id, connectedAt: rows[0]!.connectedAt! });
   }
   const results: { text: string; isError?: boolean }[] = [];
+  const turn: { before?: () => Promise<unknown> } = {};
   registerModelProvider({
     id: model.provider, displayName: model.name, localOnly: true, order: -99,
     runTurn: async ({ session }) => {
       assert.ok(session instanceof RunSession);
+      try {
+        await turn.before?.();
+      } catch (error) {
+        return { failure: error instanceof Error ? error.message : "Unexpected failure" };
+      }
       results.push(await session.callTool("mail", "imap_mail_search", { unread_only: true, account: accounts[0]!.accountId }));
       if (!results.at(-1)!.isError) results.push(await session.callTool("calendar", "mac_calendar_list_events", { ...dates, account: accounts[1]!.accountId }));
       if (!results.at(-1)!.isError) await session.callTool("report", "today_report", { items: [] });
@@ -83,7 +90,7 @@ async function setup(t: TestContext, choice: { value: "always" | "once" | "deny"
   const data = state.today!;
   const finished = async (start: () => unknown) => {
     const done = new Promise<void>(resolve => { const off = onRunCompleted(() => { off(); resolve(); }); });
-    start();
+    await start();
     await done;
     return data.runs[0]!;
   };
@@ -92,7 +99,7 @@ async function setup(t: TestContext, choice: { value: "always" | "once" | "deny"
     tickToday(uid);
   });
   const review = (chatId: string) => finished(() => reviewToday(uid, undefined, chatId));
-  return { prompts, mail, calendarReads, results, data, automatic, review };
+  return { prompts, mail, calendarReads, results, data, automatic, review, finished, harness, turn };
 }
 
 test("one Always allow while reviewing Today covers every later automatic run", { timeout: 8_000 }, async t => {
@@ -119,6 +126,57 @@ test("one Always allow while reviewing Today covers every later automatic run", 
   f.data.settings.notes = true;
   assert.equal((await f.automatic()).status, "done", JSON.stringify(f.results.at(-1)));
   assert.equal(f.prompts.length, 2);
+});
+
+test("the button on a stopped Today run starts the review that asks", { timeout: 8_000 }, async t => {
+  const f = await setup(t, { value: "always" });
+  const stopped = await f.automatic();
+  let body: { chatId?: string } = {};
+  const retry = (id: string) => chatRoutes.request("/chats/" + id + "/retry", { method: "POST" });
+  const reviewed = await f.finished(async () => {
+    const response = await retry(stopped.chatId);
+    assert.equal(response.status, 202, "the card can be answered");
+    body = await response.json();
+    assert.notEqual(body.chatId, stopped.chatId, "a review runs in a new chat");
+  });
+  assert.equal(reviewed.status, "done", JSON.stringify(f.results));
+  assert.equal(body.chatId, reviewed.chatId, "the browser is told where the card is");
+  assert.equal(f.prompts.length, 2, "one card for each account, each with Always allow");
+  assert.equal((await f.automatic()).status, "done");
+  assert.equal(f.prompts.length, 2);
+  assert.equal((await retry(reviewed.chatId)).status, 409, "a finished run has nothing to approve");
+});
+
+test("a denied model request in Today says so and can be tried again from its card", { timeout: 8_000 }, async t => {
+  const choice: { value: "always" | "once" | "deny" } = { value: "deny" };
+  const f = await setup(t, choice);
+  await f.harness.vault.writeSecret("openrouter", "synthetic-model-key");
+  const reply = { role: "assistant", content: [{ type: "text", text: "ready" }], stopReason: "stop" };
+  const sent = t.mock.method(f.harness.broker["piModels"], "streamSimple", () => ({
+    async *[Symbol.asyncIterator]() { yield { type: "text_delta", delta: "ready" }; }, async result() { return reply; } }));
+  // The turn asks the real vault process for the model, as an online model does.
+  f.turn.before = () => f.harness.client.call("llm.streamSimple", { providerId: "openrouter", modelId: "google/gemini-4-neon",
+    context: { messages: [{ role: "user", content: "Fixture", timestamp: 1 }] } });
+  const stopped = await f.automatic();
+  assert.equal(stopped.status, "needs-approval");
+  const denied = await f.review(stopped.chatId);
+  assert.equal(denied.status, "error");
+  const card = user(uid).messages[denied.chatId]!.find(m => m.error)!.error!;
+  assert.equal(card.title, "This request was not approved");
+  assert.doesNotMatch(card.title + card.detail, /denied access/);
+  assert.equal(sent.mock.callCount(), 0);
+
+  choice.value = "always";
+  const again = await f.finished(async () => {
+    const response = await chatRoutes.request("/chats/" + denied.chatId + "/retry", { method: "POST" });
+    assert.equal(response.status, 202, "a failed run can be tried again");
+    assert.equal((await chatRoutes.request("/chats/" + denied.chatId + "/retry", { method: "POST" })).status, 409, "one run at a time");
+  });
+  assert.equal(again.status, "done", JSON.stringify(f.results));
+  assert.equal(sent.mock.callCount(), 1);
+  const asked = f.prompts.length;
+  assert.equal((await f.automatic()).status, "done");
+  assert.equal(f.prompts.length, asked, "Always allow covers the next automatic run");
 });
 
 test("allowing Today once does not cover the next automatic run", { timeout: 8_000 }, async t => {

@@ -14,6 +14,7 @@ import { readLearnedProcedure } from "../learning/retrieve.ts";
 import { readReadyExtension, searchReadyExtensionsAsync } from "../core/plugins.ts";
 import { modelCategoriesForSource } from "../store/model-context.ts";
 import { searchArchivedOutputs } from "../engine/context-archive.ts";
+import { readRoom, startPosition } from "../core/read-budget.ts";
 import { registerToolProvider, type ToolContext, type ToolSpec } from "../core/tools.ts";
 import { type Checked, checkNote, isGroundedGraphLabel, NoteRefused } from "../memory/guard.ts";
 import { recallMemories } from "../memory/recall.ts";
@@ -37,8 +38,9 @@ import {
   validateMemoryMapPatch,
 } from "../memory/store.ts";
 import { pdfFormTools } from "./pdf-forms.ts";
-import { attachmentFormat, attachmentText, ocrFallback, onlineOcrParameter, readPdfDocument } from "../documents/attachment.ts";
-import { hasPdfMagic, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
+import { attachmentFormat, attachmentText, ocrFallback, onlineOcrParameter, readPdfDocument, startAtParameter } from "../documents/attachment.ts";
+import { hasPdfMagic, isPdfAttachment, pdfPaginationHint, textContinuationHint } from "../documents/pdf.ts";
+import { textWindow } from "../documents/text-window.mjs";
 import { OFFICE_MIME, officeName, SPREADSHEET_FORMATS, type OfficeFormat, type OfficeSource } from "../../shared/office.ts";
 import { spreadsheetPreview } from "../documents/spreadsheet.mjs";
 import type { EntityType, PresentationMeta, PresentationThemeOverride, Slide } from "../../shared/types.ts";
@@ -337,16 +339,19 @@ export const TOOLS: ToolSpec[] = [
       online_ocr: onlineOcrParameter,
       start_page: opt(int({ description: "1-based starting page number for PDFs (default 1)." })),
       end_page: opt(int({ description: "1-based inclusive ending page number for PDFs." })),
+      start_at: startAtParameter,
     }),
     running: () => "Reading attached file",
     run: async (a, ctx, signal) => {
       const file = chatFile(ctx.userId, ctx.chatId, a.file_id);
       const bytes = readChatFile(file.id);
       const fallback = ocrFallback(ctx, a.online_ocr, () => chatFile(ctx.userId, ctx.chatId, file.id) === file);
+      const startAt = startPosition(a.start_at);
+      const maxChars = readRoom(ctx);
       if (isPdfAttachment(file.title, file.file?.mime) || hasPdfMagic(bytes)) {
         const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
         const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
-        const res = await readPdfDocument(file.title, bytes, { startPage, endPage, maxChars: 120_000 }, signal, fallback);
+        const res = await readPdfDocument(file.title, bytes, { startPage, endPage, startAt, maxChars }, signal, fallback);
         if (!res.ok) {
           return { isError: true, text: `Could not read ${file.title}: ${res.error}`, summary: `Could not read ${file.title}` };
         }
@@ -365,6 +370,7 @@ export const TOOLS: ToolSpec[] = [
         const hint = pdfPaginationHint(res, { tool: "read_chat_file", fileId: file.id });
         const rangeLabel = res.pageCount > 1 ? ` (pages ${res.startPage}–${res.endPage} of ${res.pageCount})` : "";
         return {
+          paged: true,
           text: wrapUntrusted("chat-file", `${file.title}${rangeLabel}\n\n${res.text}${hint}`, "a file attached in this chat"),
           summary: `Read ${file.title}${rangeLabel}`,
         };
@@ -372,8 +378,8 @@ export const TOOLS: ToolSpec[] = [
       const info = { name: file.title, mime: file.file?.mime };
       const format = attachmentFormat(info);
       if (format && format !== "text") {
-        const text = await attachmentText(info, bytes, {}, signal, fallback);
-        return { text: wrapUntrusted("chat-file", file.title + "\n\n" + text, "a file attached in this chat"), summary: "Read attachment" };
+        const text = await attachmentText(info, bytes, { startAt, maxChars }, signal, fallback);
+        return { paged: true, text: wrapUntrusted("chat-file", file.title + "\n\n" + text, "a file attached in this chat"), summary: "Read attachment" };
       }
       const probeLen = Math.min(bytes.length, 8192);
       for (let i = 0; i < probeLen; i++) {
@@ -385,11 +391,11 @@ export const TOOLS: ToolSpec[] = [
           };
         }
       }
-      const cap = 200_000;
-      const truncated = bytes.length > cap;
-      const text = bytes.subarray(0, Math.min(bytes.length, cap)).toString("utf8");
+      const part = textWindow(bytes.toString("utf8"), startAt ?? 0, maxChars);
+      const hint = textContinuationHint(part.next, { tool: "read_chat_file", fileId: file.id });
       return {
-        text: wrapUntrusted("chat-file", `${file.title}${truncated ? " [only the beginning is shown]" : ""}\n\n${text}`, "a file attached in this chat"),
+        paged: true,
+        text: wrapUntrusted("chat-file", `${file.title}\n\n${part.text}${hint}`, "a file attached in this chat"),
         summary: `Read ${file.title}`,
       };
     },
@@ -454,11 +460,11 @@ export const TOOLS: ToolSpec[] = [
       return sources.length ? sources : ["search_tool_output"];
     },
     description:
-      "Search or read sections of large tool outputs archived earlier in this chat (referenced by ctx_... IDs). Scoped strictly to the current chat.",
+      "Read or search large tool outputs archived earlier in this chat (ctx_... IDs). Give id and offset to read one in order, or query to find a passage. Scoped strictly to the current chat.",
     parameters: obj({
       query: opt(str({ description: "Keywords to search within archived tool outputs." })),
-      id: opt(str({ description: "Optional archive ID (ctx_...) to filter or paginate sequentially." })),
-      offset: opt(int({ description: "Chunk offset when paginating by id without query (default 0)." })),
+      id: opt(str({ description: "Archive ID (ctx_...). Without a query, reads that output in order." })),
+      offset: opt(int({ description: "Where to continue when reading by id without a query (default 0). Copy the offset the previous call gave." })),
     }),
     running: (a) => (a.id && !a.query ? `Reading archived output ${String(a.id).slice(0, 24)}` : `Searching archived tool output ${quote(typeof a.query === "string" ? a.query : undefined)}`).trim(),
     run: (a, ctx) => {
@@ -467,6 +473,7 @@ export const TOOLS: ToolSpec[] = [
         query: typeof a.query === "string" ? a.query : undefined,
         id: typeof a.id === "string" ? a.id : undefined,
         offset: typeof a.offset === "number" ? a.offset : undefined,
+        maxChars: readRoom(ctx),
       });
       if (!res.totalEntries) {
         return { text: "No tool outputs have been archived in this chat.", summary: "No archived outputs" };
@@ -474,12 +481,14 @@ export const TOOLS: ToolSpec[] = [
       if (!res.matches.length) {
         return { text: "No matching archived tool output chunks were found in this chat.", summary: "No matches found" };
       }
-      const body = res.matches
-        .map(
-          (m) =>
-            `[${m.entryId} · ${m.toolName} · chunk ${m.chunkIndex + 1}/${m.chunkCount}]\n${m.text}`,
-        )
-        .join("\n\n---\n\n");
+      const first = res.matches[0]!;
+      const label = (m: typeof first) => `[${m.entryId} · ${m.toolName} · offset ${m.chunkIndex} of ${m.chunkCount}]`;
+      const inOrder = typeof a.id === "string" && a.id.trim() && !(typeof a.query === "string" && a.query.trim());
+      const body = inOrder
+        ? `${label(first)}\n${res.matches.map(m => m.text).join("")}\n\n${res.nextOffset === undefined ? "[End of this output.]"
+          : `[There is more. Call this tool again with id="${first.entryId}" and offset=${res.nextOffset} to read on.]`}`
+        : res.matches.map(m => `${label(m)}\n${m.text}`).join("\n\n---\n\n") +
+          "\n\n[To read around a match, call this tool with its id and offset, without a query.]";
       return {
         text: wrapUntrusted("tool-archive", body, "archived tool output from this chat"),
         summary: `Found ${plural(res.matches.length, "archived chunk")}`,
@@ -1159,6 +1168,7 @@ export const TOOLS: ToolSpec[] = [
       file_id: opt(str({ description: "Exact file_id (art_...) from a search result to read its text instead of searching." })),
       start_page: opt(int({ description: "1-based starting page number for PDFs (default 1)." })),
       end_page: opt(int({ description: "1-based inclusive ending page number for PDFs." })),
+      start_at: startAtParameter,
       limit: opt(int({ description: "Max matching files to return (1–20, default 8)." })),
     }),
     running: (a) => (a.file_id ? "Reading a saved file" : `Searching saved files for ${quote(typeof a.query === "string" ? a.query : undefined)}`).trim(),
@@ -1188,12 +1198,17 @@ export const TOOLS: ToolSpec[] = [
         if (!artifact) {
           return { text: "That saved file was not found in the current scope.", summary: "Saved file not found" };
         }
+        const startAt = startPosition(a.start_at);
+        const maxChars = readRoom(ctx);
+        const window = (text: string) => {
+          const part = textWindow(text, startAt ?? 0, maxChars);
+          return `${artifact.title}\n\n${part.text}${textContinuationHint(part.next, { tool: "search_saved_files", fileId: artifact.id })}`;
+        };
         const structured = artifactStructuredText(artifact);
         if (structured) {
-          const cap = 60_000;
-          const truncated = structured.length > cap;
-          const body = `${artifact.title}${truncated ? " [only the beginning is shown]" : ""}\n\n${structured.slice(0, cap)}`;
+          const body = window(structured);
           return {
+            paged: true,
             copiedEvidence: copiedEvidence([excerptFor(artifact.chatId, body)]),
             citationKeys: [artifact.id],
             text: wrapUntrusted("saved-file", body, "a saved file from this scope"),
@@ -1217,7 +1232,7 @@ export const TOOLS: ToolSpec[] = [
           if (isPdfAttachment(artifact.title, artifact.file.mime) || hasPdfMagic(bytes)) {
             const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
             const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
-            const res = await readPdfDocument(artifact.title, bytes, { startPage, endPage, maxChars: 60_000 }, signal);
+            const res = await readPdfDocument(artifact.title, bytes, { startPage, endPage, startAt, maxChars }, signal);
             if (!res.ok) {
               return { isError: true, text: `Could not read ${artifact.title}: ${res.error}`, summary: `Could not read ${artifact.title}` };
             }
@@ -1234,13 +1249,11 @@ export const TOOLS: ToolSpec[] = [
                 summary: `Page out of range for ${artifact.title}`,
               };
             }
-            const nextHint =
-              res.endPage < res.pageCount
-                ? `\n\n[Showing pages ${res.startPage}–${res.endPage} of ${res.pageCount}. Call search_saved_files with file_id="${artifact.id}" and start_page=${res.endPage + 1} to read more.]`
-                : "";
+            const nextHint = pdfPaginationHint(res, { tool: "search_saved_files", fileId: artifact.id });
             const rangeLabel = res.pageCount > 1 ? ` (pages ${res.startPage}–${res.endPage} of ${res.pageCount})` : "";
             const body = `${artifact.title}${rangeLabel}\n\n${res.text}${nextHint}`;
             return {
+              paged: true,
               copiedEvidence: copiedEvidence([excerptFor(artifact.chatId, body)]),
               citationKeys: [artifact.id],
               text: wrapUntrusted("saved-file", body, "a saved file from this scope"),
@@ -1250,9 +1263,10 @@ export const TOOLS: ToolSpec[] = [
           const info = { name: artifact.title, mime: artifact.file.mime };
           const format = attachmentFormat(info);
           if (format && format !== "text") {
-            const text = await attachmentText(info, bytes, {}, signal);
-            const body = `${artifact.title}\n\n${text.slice(0, 60_000)}`;
+            const text = await attachmentText(info, bytes, { startAt, maxChars }, signal);
+            const body = `${artifact.title}\n\n${text}`;
             return {
+              paged: true,
               copiedEvidence: copiedEvidence([excerptFor(artifact.chatId, body)]),
               citationKeys: [artifact.id],
               text: wrapUntrusted("saved-file", body, "a saved file from this scope"),
@@ -1269,11 +1283,9 @@ export const TOOLS: ToolSpec[] = [
               };
             }
           }
-          const cap = 60_000;
-          const truncated = bytes.length > cap;
-          const text = bytes.subarray(0, Math.min(bytes.length, cap)).toString("utf8");
-          const body = `${artifact.title}${truncated ? " [only the beginning is shown]" : ""}\n\n${text}`;
+          const body = window(bytes.toString("utf8"));
           return {
+            paged: true,
             copiedEvidence: copiedEvidence([excerptFor(artifact.chatId, body)]),
             citationKeys: [artifact.id],
             text: wrapUntrusted("saved-file", body, "a saved file from this scope"),

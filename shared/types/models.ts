@@ -78,6 +78,8 @@ export interface ProviderInfo {
   keyUrl?: string;
   keyUrlLabel?: string;
   billingNote?: string;
+  /** The model recommended for background tasks when "Faster model" is on. */
+  fasterModel?: string;
   models: ModelInfo[];
 }
 

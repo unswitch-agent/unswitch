@@ -20,6 +20,10 @@ const matrices = {
   change: "tests/account-change-grants.test.ts",
   widen: "tests/widened-permission.test.ts",
   schedule: "tests/scheduled-permission-law.test.ts",
+  model: "tests/saved-model-law.test.ts",
+  today: "tests/today-permissions.test.ts",
+  documents: "tests/long-documents.test.ts",
+  context: "tests/context-compaction-and-caching.test.ts",
   coverage: "tests/connector-permission-coverage.test.ts",
 };
 const oneModel = "one saved choice per model covers every purpose and kind of content, and no other model";
@@ -27,6 +31,11 @@ const scheduleLaw = "chat and scheduled reads follow one rule for every connecto
 const scheduledRun = "scheduled runs: a covered read runs silently and a change stops with a reason, never a waiting card";
 const interactiveOnly = "a saved read covers schedules for the enrolled account, unless its card said interactive use only";
 const modelTrust = "complete signed chat trust covers tool turns across chats and vault restart";
+const settingsCover = kind => "choices saved in Settings cover every request to a provider signed in with " + kind;
+const deniedModel = "a denied model request in Today says so and can be tried again from its card";
+const sharedText = "a shared-folder text file is read to its last line, with or without line breaks";
+const fasterModel = "background work runs only on the chat's model, the user's pick or the one model Settings recommends";
+const cardCovers = "Always allow on one model card covers every request to that model, signed in with key";
 const mutations = [
   ["change", "scheduled runs and requests outside a chat never use a chat permission", "server/broker/grants.ts",
     "if (!request?.chatId || request.task || request.unattended) return false;", "if (!request) return false;"],
@@ -67,8 +76,44 @@ const mutations = [
     "server/broker/model-consent.ts", 'this.covers(provider, ["images"])', "this.covers(provider, [])"],
   ["trust", modelTrust, "server/broker/model-consent.ts",
     "r.provider === provider && r.enrollment === enrollment", "r.provider === provider"],
+  // Each of these once made an Always allow ask again, or would let it cover too much.
   ["trust", modelTrust, "server/broker/grants.ts",
-    "const revision = this.models.complete(scope.provider);", "const revision = undefined;"],
+    "if (request && standing) {", 'if (request && standing && scope.purpose === "Conversation" && !request.task) {'],
+  ["model", settingsCover("key"), "server/broker/grants.ts",
+    "if (request && standing) {", "if (request && standing && request.purpose === undefined) {"],
+  ["model", settingsCover("key"), "server/broker/grants.ts",
+    "(request.task || !request.unattended) && !this.vault.locked", "!this.vault.locked"],
+  ["model", settingsCover("oauth"), "server/store/credentials.ts",
+    "if (!renewed || !prevGen) (this.payload", "(this.payload"],
+  ["model", settingsCover("oauth"), "server/store/credentials.ts",
+    'const renewed = prev?.type === "oauth" && next.type === "oauth" && this.enrolling.getStore()?.id !== providerId;',
+    'const renewed = prev?.type === "oauth" && next.type === "oauth";'],
+  ["model", settingsCover("external"), "server/broker/model-consent.ts",
+    '?? (provider === "claude-code" && !vault.locked ? "claude-code" : null)', "?? null"],
+  ["model", cardCovers, "server/broker/grants.ts",
+    "alternatives: [...supersets, whole]", "alternatives: supersets"],
+  ["model", fasterModel, "server/engine/background-model.ts",
+    'if (provider === "openrouter" && !openRouterHeliumConfirmed()) return undefined;', ""],
+  ["model", fasterModel, "server/engine/background-model.ts",
+    "backgroundModel?.provider === active.provider", "backgroundModel"],
+  ["documents", "a page longer than one read continues exactly where it stopped", "server/documents/pdf-extract.mjs",
+    "if (part.next !== undefined) nextAt =", "if (false) nextAt ="],
+  ["documents", sharedText, "server/engine/session.ts",
+    "...(result.paged ? { paged: true } : {}),", ""],
+  ["documents", sharedText, "server/files/worker.mjs",
+    "const buffer = readExact(fd, limit, start);", "const buffer = readExact(fd, limit, start + (start ? 90 : 0));"],
+  ["documents", "a very long archived output can be read in order and searched to its last line", "server/engine/context-archive.ts",
+    "while (pos < text.length) {", "while (pos < text.length && chunks.length < 400) {"],
+  ["context", "a file read that already fits reaches a large model whole", "server/engine/pi-runner.ts",
+    "result.paged ? session.maxReadChars + PAGED_ENVELOPE_CHARS : archiveThreshold", "archiveThreshold"],
+  ["context", "archives oversized (>8KB) tool outputs on ingest inside runPiTurn while preserving result provenance", "server/engine/pi-runner.ts",
+    'if (archivedOutput) session.toolCatalog?.reveal("search_tool_output");', "if (archivedOutput) {}"],
+  ["today", deniedModel, "server/models/stream-errors.ts",
+    "const refusal = status ? undefined : localRefusal(raw);", "const refusal = undefined;"],
+  ["today", deniedModel, "server/routes/chats.ts",
+    ' || item.status === "error"', ""],
+  ["today", "the button on a stopped Today run starts the review that asks", "server/routes/chats.ts",
+    'item.status === "needs-approval" || item.status === "error"', "false"],
   ["trust", "signed provider verification sends exactly one fixed probe without asking for general completion access",
     "server/broker/rpc/llm.ts", "if (!apiKeyOverride && !probe) await this.deps.transactions.model",
     "if (!apiKeyOverride) await this.deps.transactions.model"],
@@ -119,7 +164,7 @@ async function run(cwd, name, label, mutated) {
     scheduled: "manual schedule", lifecycle: "provider lifecycle" }[name];
   const title = index < 0 ? label : prefix + " replay " + (index + 5);
   const result = await execute(process.execPath, ["--import", "tsx", "--import", "./tests/setup-env.mjs",
-    "--test", "--test-reporter=tap", "--test-name-pattern=^" + title + "$", runtime],
+    "--test", "--test-reporter=tap", "--test-name-pattern=^" + title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", runtime],
   { cwd, encoding: "utf8", timeout: 60000, maxBuffer: 1 << 26, env: { ...process.env, TSX_DISABLE_CACHE: "1" } })
     .then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }), error => {
       // A test that never started or ran out of time proves nothing.

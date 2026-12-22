@@ -5,8 +5,9 @@ import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../../shared/connector-files.ts";
 import { formatBytes } from "../../../shared/format.ts";
 import { asRecord } from "../../../shared/record.ts";
 import { getBrokerClient } from "../../broker/client.ts";
+import { readRoom, startPosition } from "../../core/read-budget.ts";
 import type { ToolContext, ToolSpec } from "../../core/tools.ts";
-import { attachmentFormat, ocrFallback, onlineOcrParameter, readTemporaryFiles } from "../../documents/attachment.ts";
+import { attachmentFormat, ocrFallback, onlineOcrParameter, startAtParameter, readTemporaryFiles } from "../../documents/attachment.ts";
 import { ensureSignedIn } from "../../engine/renewal.ts";
 import { wrapUntrusted } from "../../security/untrusted-text.ts";
 import { availableFileBytes, storeChatFile } from "../../store/chat-files.ts";
@@ -71,7 +72,7 @@ function hostedFileReader(app: FileApp, selector: AccountSelector,
     const supported = files.filter(file => attachmentFormat(file) && (file.bytes ?? 0) <= MAX_EMAIL_ATTACHMENT_BYTES);
     if (!supported.length) throw new Error("No supported files up to 20 MiB. Open the originals in the provider app. Do not install packages.");
     const range = { startPage: typeof args.start_page === "number" ? args.start_page : undefined,
-      endPage: typeof args.end_page === "number" ? args.end_page : undefined };
+      endPage: typeof args.end_page === "number" ? args.end_page : undefined, startAt: startPosition(args.start_at) };
     // The read planner binds and rechecks storage policy separately. Saving it
     // on this request must not change the identity of the selected files.
     return { account, accountId, connectedAt, label, files, supported, range };
@@ -81,7 +82,7 @@ function hostedFileReader(app: FileApp, selector: AccountSelector,
     app, name, scheduledConnector: "composio", label: drive ? "Read Drive files" : "Read email attachments", live: true,
     description: `Read up to ten files listed by ${listing} in this run, on one account. Composio stores temporary copies for 24 hours. Local PDF, DOCX, XLSX, PPTX, text and PNG/JPEG OCR, 20 MiB per file. No saved file. Never use HTTP or install parsers.`,
     parameters: obj({ account: opt(str()), files: drive ? arr(obj({ file_id: str() })) : arr(obj({ message_id: str(), attachment_id: str() })),
-      start_page: opt(int()), end_page: opt(int()), online_ocr: onlineOcrParameter }),
+      start_page: opt(int()), end_page: opt(int()), start_at: startAtParameter, online_ocr: onlineOcrParameter }),
     readsPrivateData: true, readsUntrustedExternal: true, dismissesDesktopSession: true,
     scheduledScopes: () => ["composio", app, "documents"],
     running: () => "Reading files",
@@ -113,7 +114,7 @@ function hostedFileReader(app: FileApp, selector: AccountSelector,
           { app, account: p.accountId, selector, id: file.id, message: file.message,
             name: file.name, mime: file.mime, bytes: file.bytes }, { signal });
         return Buffer.from(encoded, "base64");
-      }, p.range, signal, ctx.scheduled ? file => JSON.stringify([file.message, file.id]) : undefined,
+      }, { ...p.range, maxChars: readRoom(ctx) }, signal, ctx.scheduled ? file => JSON.stringify([file.message, file.id]) : undefined,
       ocrFallback(ctx, args.online_ocr, () => identity(args, ctx) === ctx.reviewedTarget));
     },
   };

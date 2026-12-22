@@ -9,6 +9,7 @@ import type { ModelInfo, ProviderInfo, SignInState, VerifyResult } from "../../.
 import { getBrokerClient } from "../../broker/client.ts";
 import { isResetting } from "../../store/db.ts";
 import { classifyFailure, registerSignIn, SignInExpired, signInAttention, signInRefused, signInSettled } from "../renewal.ts";
+import { recommendedFasterModel } from "../background-model.ts";
 import { exec, parseJsonObject, spawnClaudeCodeAsync, tail } from "./cli.ts";
 
 const LINKED_BLOB_KEY = "claude-code:linked";
@@ -164,6 +165,7 @@ export async function claudeCodeProviderInfo(): Promise<ProviderInfo> {
     source: ready ? "Signed in to Claude Code" : undefined,
     signInLabel: "Sign in with Claude",
     billingNote: "Usage counts against your Claude plan, the same as using Claude Code yourself.",
+    fasterModel: recommendedFasterModel("claude-code"),
     models: claudeCodeModels(),
   };
 }

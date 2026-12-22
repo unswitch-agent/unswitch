@@ -680,6 +680,65 @@ test("ModelSection (Settings -> Model) highlights Gemini 4 Neon as Recommended, 
   assert.deepEqual(patchedSettings, [{ defaultModel: { provider: "openrouter", id: "qwen/qwen3-coder" } }]);
 });
 
+test("Settings names the recommended faster model, lets the user pick another, and goes back, in every language and width", async (t) => {
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { Tooltip } = await import("radix-ui");
+  const { ModelSection } = await import("../src/features/settings/sections/ModelSection.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const { translate, loadCatalog } = await import("../src/locales/index.ts");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.getState().clearSensitiveState();
+    window.close();
+  });
+  const models = [["google/gemini-4-neon", "Google: Gemini 4 Neon"], ["google/gemini-helium", "Google: Gemini Helium"], ["fixture/quick", "Fixture Quick"]]
+    .map(([id, name]) => ({ provider: "openrouter", id, name }));
+  const provider = { id: "openrouter", name: "OpenRouter", product: "", tagline: "", status: "ready", routes: [], models, fasterModel: "google/gemini-helium" };
+  const patches = [];
+  t.mock.method(api, "providerModels", async () => models);
+  t.mock.method(api, "patchSettings", async patch => {
+    patches.push(patch);
+    return { ...useApp.getState().settings, ...patch };
+  });
+  useApp.getState().clearSensitiveState();
+  const picker = tr => [...document.querySelectorAll("button")].find(b => b.getAttribute("aria-label")?.startsWith(tr("settings.model.backgroundModel") + " · "));
+  const pick = async text => {
+    const row = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(item => item.textContent.includes(text));
+    assert.ok(row, text);
+    await act(async () => row.click());
+  };
+  for (const locale of ["en", "pt-BR", "bg"]) {
+    await loadCatalog(locale);
+    const tr = translate.bind(null, locale);
+    for (const width of [1280, 360]) {
+      window.innerWidth = width;
+      const render = (settings, current = provider) => act(async () => {
+        useApp.setState(s => ({ status: "ready", providers: [current],
+          settings: { ...s.settings, locale, defaultModel: { provider: "openrouter", id: models[0].id }, backgroundModel: undefined, ...settings } }));
+        root.render(el(Tooltip.Provider, {}, el(ModelSection)));
+      });
+      const recommended = tr("settings.model.backgroundRecommended", { name: "Google: Gemini Helium" });
+      await render({ backgroundModelTier: "same" });
+      assert.equal(picker(tr), undefined, "nothing to choose while background work uses the chat model");
+      await render({ backgroundModelTier: "fast" });
+      assert.equal(picker(tr).querySelector(".truncate").textContent, recommended);
+      await openDropdown(window, picker(tr));
+      await pick("Fixture Quick");
+      assert.deepEqual(patches.at(-1), { backgroundModel: { provider: "openrouter", id: "fixture/quick" } });
+      assert.equal(picker(tr).querySelector(".truncate").textContent, "Fixture Quick");
+      await openDropdown(window, picker(tr));
+      await pick(recommended);
+      assert.deepEqual(patches.at(-1), { backgroundModel: null });
+      assert.equal(picker(tr).querySelector(".truncate").textContent, recommended);
+      await render({ backgroundModelTier: "fast" }, { ...provider, fasterModel: undefined });
+      assert.equal(picker(tr).querySelector(".truncate").textContent, tr("settings.model.backgroundNone"));
+    }
+  }
+});
+
 test("ProviderSetup keeps curated Gemini 4 Neon Recommended at top and filters full catalog with search input", async (t) => {
   const window = setupDom();
   const { createRoot } = await import("react-dom/client");

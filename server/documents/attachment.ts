@@ -1,12 +1,14 @@
-import { bool, opt } from "@earendil-works/pi-schema";
+import { bool, int, opt } from "@earendil-works/pi-schema";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import type { ToolContext } from "../core/tools.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
+import { DEFAULT_READ_CHARS } from "../core/read-budget.ts";
 import { runDocumentWorker } from "./client.ts";
-import { extractPdfText, hasPdfMagic, isPdfAttachment, type PdfExtractOptions, type PdfExtractionResult } from "./pdf.ts";
+import { textWindow } from "./text-window.mjs";
+import { extractPdfText, hasPdfMagic, isPdfAttachment, pdfNextPosition, textContinuationHint, type PdfExtractOptions, type PdfExtractionResult } from "./pdf.ts";
 
 interface FileInfo { name: string; mime?: string; bytes?: number }
-interface PageRange { startPage?: number; endPage?: number }
+interface PageRange { startPage?: number; endPage?: number; startAt?: number; maxChars?: number }
 interface OcrFallback {
   read: NonNullable<ToolContext["onlineOcr"]>;
   requested: boolean;
@@ -15,6 +17,10 @@ interface OcrFallback {
 
 export const onlineOcrParameter = opt(bool({
   description: "Omit for offline OCR with automatic review if uncertain. Set true for missing details or a requested visual check. Requires one-time approval per image or scanned page. False keeps OCR offline.",
+}));
+
+export const startAtParameter = opt(int({
+  description: "Position to continue from inside a long page or file. Copy the start_at a previous read gave.",
 }));
 
 export function ocrFallback(ctx: ToolContext, requested?: unknown, current?: () => boolean): OcrFallback | undefined {
@@ -108,30 +114,41 @@ export function attachmentFormat({ name, mime }: FileInfo) {
   return /\.(docx|xlsx|pptx)$/i.exec(name)?.[1]?.toLowerCase() ?? officeTypes.get(type);
 }
 
+/** A text file arrives inline up to a limit. The copy stored in the chat holds the rest. */
+export function inlineTextHint(file: { id: string; text?: string; pagesLabel?: string }, limit: number): string {
+  return !file.pagesLabel && file.text?.length === limit && /^art_[a-f0-9]{16}$/.test(file.id)
+    ? textContinuationHint(limit, { tool: "read_chat_file", fileId: file.id }) : "";
+}
+
+const readOn = (shown: string, position: string) => `\n\n[${shown} To read on, read this file again with ${position}.]`;
+const more = (next: number | undefined) => next === undefined ? "" : readOn("There is more text.", "start_at=" + next);
+
 export async function attachmentText(info: FileInfo, bytes: Buffer, range: PageRange, signal?: AbortSignal, fallback?: OcrFallback) {
+  const { startAt = 0, maxChars = DEFAULT_READ_CHARS } = range;
   const format = attachmentFormat(info);
   if (!bytes.length || bytes.length > MAX_EMAIL_ATTACHMENT_BYTES) throw new Error("Empty or oversized file.");
   if (format === "pdf" || hasPdfMagic(bytes)) {
-    const res = await readPdfDocument(info.name, bytes, { ...range, maxChars: 180_000 }, signal, fallback);
+    const res = await readPdfDocument(info.name, bytes, { ...range, maxChars }, signal, fallback);
     if (res.ocrNotice) throw new NoOcrText(res.ocrNotice);
     if (!res.ok || res.noText || res.startPage > res.pageCount) throw new Error("No readable PDF text.");
-    const hint = res.truncated ? `\n[Partial PDF text, pages ${res.startPage}–${res.endPage} of ${res.pageCount}.]` : "";
-    return res.text + hint;
+    const next = pdfNextPosition(res);
+    return res.text + (next ? readOn(`Pages ${res.startPage}–${res.endPage} of ${res.pageCount}.`, next) : "");
   }
   if (format === "text") {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     if (text.includes("\0") || !text.trim()) throw new Error("Invalid text.");
-    return text;
+    const part = textWindow(text, startAt, maxChars);
+    return (part.text || "(nothing more in this file)") + more(part.next);
   }
   if (!format) throw new Error("Unsupported attachment type.");
   const failure = "The offline document reader could not read this file.";
   const result = await runDocumentWorker<{ text: string; uncertain: boolean }>({
-    payload: { op: "read-file", format, base64: bytes.toString("base64") },
+    payload: { op: "read-file", format, base64: bytes.toString("base64"), startAt, maxChars },
     timeoutMs: 25_000, maxOutputBytes: 2 * 1024 * 1024, signal,
     messages: { cancelled: failure, timedOut: failure, overflow: failure, invalidData: failure, startFailed: failure, stoppedEarly: failure },
-    parseResponse: msg => msg.ok === true && typeof msg.text === "string" && msg.text.length <= 180_000 &&
+    parseResponse: msg => msg.ok === true && typeof msg.text === "string" && msg.text.length <= Math.max(maxChars, 500) &&
         (msg.text.trim() || (format === "image" && msg.uncertain === true))
-      ? { ok: true, value: { text: msg.text + (msg.truncated ? "\n[Partial document text.]" : ""), uncertain: msg.uncertain === true } }
+      ? { ok: true, value: { text: msg.text + more(typeof msg.next === "number" ? msg.next : undefined), uncertain: msg.uncertain === true } }
       : { ok: false, error: failure },
   });
   if (format === "image" && fallback) {
@@ -152,7 +169,8 @@ export async function readTemporaryFiles<T extends FileInfo>(files: T[], fetchFi
   const results: string[] = [];
   const citationKeys = files.map(() => "");
   let completed = 0;
-  const cap = Math.floor(180_000 / files.length);
+  if (range.startAt && files.length > 1) throw new Error("Continue one file at a time when using start_at.");
+  let room = range.maxChars ?? DEFAULT_READ_CHARS;
   for (const [index, file] of files.entries()) {
     signal?.throwIfAborted();
     if (!attachmentFormat(file) || (file.bytes ?? 0) > MAX_EMAIL_ATTACHMENT_BYTES) {
@@ -163,9 +181,12 @@ export async function readTemporaryFiles<T extends FileInfo>(files: T[], fetchFi
     try {
       bytes = await fetchFile(file);
       signal?.throwIfAborted();
-      const text = await attachmentText(file, bytes, range, signal, fallback);
+      // Space a short file leaves unused goes to the files after it.
+      const maxChars = Math.max(500, Math.floor(room / (files.length - index)));
+      const text = await attachmentText(file, bytes, { ...range, maxChars }, signal, fallback);
+      room = Math.max(0, room - text.length);
       if (citationKey) citationKeys[index] = citationKey(file);
-      results.push(file.name + "\n" + (text.length > cap ? text.slice(0, cap) + "\n[Partial text.]" : text));
+      results.push(file.name + "\n" + text);
       completed++;
     } catch (error) {
       signal?.throwIfAborted();
@@ -177,6 +198,7 @@ export async function readTemporaryFiles<T extends FileInfo>(files: T[], fetchFi
   signal?.throwIfAborted();
   return {
     isError: completed === 0,
+    paged: true,
     ...(citationKey ? { citationKeys } : {}),
     summary: `Read ${completed} of ${files.length} files`,
     text: wrapUntrusted("attachment", results.join("\n\n"), "files from a connected account") +

@@ -12,6 +12,12 @@ const key = "policy:model-consent:v1";
 const conversation: readonly Choice[] = [...MODEL_DISCLOSURE_CATEGORIES, "sensitive"];
 const choices: readonly Choice[] = [...conversation, "images"];
 
+/** The sign-in a model choice belongs to. Claude Code keeps its own sign-in outside the vault, and signing in
+ * or out there withdraws its choices, so it needs only a fixed name. */
+export function modelIdentity(vault: EncryptedVaultStore, provider: string): string | null {
+  return vault.credentialIdentity(provider) ?? (provider === "claude-code" && !vault.locked ? "claude-code" : null);
+}
+
 export class ModelConsent {
   constructor(private vault: EncryptedVaultStore) {}
 
@@ -40,7 +46,7 @@ export class ModelConsent {
   }
 
   private covers(provider: string, needed: readonly Choice[]) {
-    const enrollment = this.vault.credentialIdentity(provider);
+    const enrollment = modelIdentity(this.vault, provider);
     const row = enrollment && this.rows().find(r => r.provider === provider && r.enrollment === enrollment);
     return row && needed.every(choice => row.choices.includes(choice)) ? row.revision : undefined;
   }
@@ -60,11 +66,11 @@ export class ModelConsent {
   }
 
   private change(provider: string, fields: readonly Choice[], allow: boolean, live: () => boolean) {
-    const enrollment = this.vault.credentialIdentity(provider);
+    const enrollment = modelIdentity(this.vault, provider);
     const prior = this.rows().find(row => row.provider === provider);
     return () => {
       const rows = this.rows();
-      if (!live() || this.vault.locked || this.vault.credentialIdentity(provider) !== enrollment ||
+      if (!live() || this.vault.locked || modelIdentity(this.vault, provider) !== enrollment ||
           rows.find(row => row.provider === provider)?.revision !== prior?.revision) throw new Error("Model permission changed.");
       if (!enrollment) return;
       const old = prior?.enrollment === enrollment ? prior.choices : [];

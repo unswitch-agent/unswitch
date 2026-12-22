@@ -53,6 +53,25 @@ function safeDiagnosticParenthetical(diag: SafeStreamDiagnostics): string {
 }
 
 type ErrorCard = NonNullable<ChatMessage["error"]>;
+
+/** Unswitch stopped this request itself. The provider never saw it, so nothing here may blame the provider. */
+function refusedLocally(provider: string, kind: string | undefined, locale?: string): Pick<ErrorCard, "title" | "detail"> {
+  const t = translator(locale);
+  switch (kind) {
+    case "approval_declined":
+      return { title: t("modelError.notApprovedTitle"), detail: t("modelError.declined", { provider }) };
+    case "approval_missing":
+      return { title: t("modelError.notApprovedTitle"), detail: t("modelError.unanswered", { provider }) };
+    case "secret_blocked":
+      return { title: t("modelError.secretTitle"), detail: t("modelError.secret", { provider }) };
+    case "content_unchecked":
+      return { title: t("modelError.uncheckedTitle"), detail: t("modelError.unchecked", { provider }) };
+    case "approvals_full":
+      return { title: t("modelError.fullTitle"), detail: t("modelError.full") };
+    default:
+      return { title: t("modelError.uncheckedTitle"), detail: t("modelError.noPermissions", { provider }) };
+  }
+}
 const SERVICE_STATUS = /^(?:408|5\d\d)$/;
 
 /** Renewal groups server failures and connection problems together. For a user, a server
@@ -127,6 +146,10 @@ export function explainVerifyFailure(
 
   if (merged.reasonCategory === "aborted") {
     return { problem: "The connection test was cancelled.", hint: "Try the connection test again." };
+  }
+  if (merged.reasonCategory === "local_refusal") {
+    const { title, detail } = refusedLocally(providerName, merged.errorType);
+    return { problem: title, hint: detail };
   }
   if (signedIn && (kind === "refused" || merged.reasonCategory === "auth")) {
     return { problem: "Your sign-in has expired.", hint: `${providerName} is asking you to sign in again.` };
@@ -297,6 +320,9 @@ export function friendlyRunError(
     };
   }
 
+  if (merged.reasonCategory === "local_refusal") {
+    return { ...refusedLocally(providerName, merged.errorType, opts?.locale), action: "retry" };
+  }
   if (merged.reasonCategory === "billing") {
     return {
       title: "The model account cannot answer right now",

@@ -123,8 +123,10 @@ export interface Settings {
   defaultThinkingEffort?: ThinkingEffort;
   /** Prompt cache lifetime for interactive chats ("short" 5m default, or "long" 1h/24h when supported). */
   promptCacheRetention?: PromptCacheRetention;
-  /** Model tier for background tasks such as memory review, schedule drafting, and compaction on the same provider. */
+  /** Model tier for background tasks such as Today, memory review, schedule drafting, and compaction on the same provider. */
   backgroundModelTier?: BackgroundModelTier;
+  /** The user's own faster model. Absent means the one recommended for the chat's provider. */
+  backgroundModel?: ModelRef | null;
   theme: ThemeChoice;
   textSize: TextSize;
   /** UI & assistant preference locale (e.g. "en", "pt-BR"). */

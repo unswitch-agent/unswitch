@@ -1,7 +1,7 @@
 import { isModelConsent } from "../../shared/model-consent.ts";
 import { isAccountChanges } from "../../shared/account-changes.ts";
 import { browserSessionChoice, isBrowserConsent } from "../../shared/browser-navigation.ts";
-import { translator } from "../../shared/messages.ts";
+import { message, translator } from "../../shared/messages.ts";
 // Chat CRUD, streaming message triggers, retries, stops, and approval decisions.
 
 import { Hono } from "hono";
@@ -13,6 +13,7 @@ import { liveDesktopController } from "../desktop/live-stream.ts";
 import { liveChatReserved } from "../desktop/live-eligibility.ts";
 import { setVoiceDesktopHold } from "../desktop/voice-hold.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
+import { reviewToday } from "../today/runner.ts";
 import { forgetTodayChat } from "../today/store.ts";
 import { scrubLearningForDeletedSource } from "../learning/store.ts";
 import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts";
@@ -313,7 +314,19 @@ chatRoutes.post("/chats/:id/messages", async (c) => {
 });
 
 chatRoutes.post("/chats/:id/retry", (c) => {
-  const result = retry(uid, c.req.param("id"));
+  const id = c.req.param("id");
+  // A Today run is repeated in a new chat, where any permission card can be answered.
+  const runs = user(uid).today?.runs;
+  const run = runs?.find(item => item.chatId === id && (item.status === "needs-approval" || item.status === "error"));
+  if (run) {
+    if (runs?.some(item => item.status === "running")) return c.json({ error: message(user(uid).settings.locale, "today.busy") }, 409);
+    try {
+      return c.json({ ok: true, chatId: reviewToday(uid, run.goalId, id) }, 202);
+    } catch {
+      return c.json({ error: message(user(uid).settings.locale, "today.reviewGone") }, 409);
+    }
+  }
+  const result = retry(uid, id);
   if (!result.ok) return c.json({ error: result.error }, result.status as 400);
   return c.json({ ok: true }, 202);
 });

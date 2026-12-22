@@ -530,7 +530,7 @@ export const api = {
   batchMoveChats: (ids: string[], projectId: string | null) =>
     apiRequest<{ chats: Chat[]; skippedIds: string[] }>("POST", "/chats/batch-move", { ids, projectId }),
   send: (id: string, body: SendMessageBody) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/messages`, body),
-  retry: (id: string) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/retry`),
+  retry: (id: string) => apiRequest<{ ok: boolean; chatId?: string }>("POST", `/chats/${encodeURIComponent(id)}/retry`),
   stop: (id: string) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/stop`),
   decide: (id: string, body: DecisionBody, signal?: AbortSignal) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/decisions`, { ...body, liveOwner: currentLiveOwner() }, signal),
   draftScheduleFromChat: (chatId: string, signal?: AbortSignal) =>

@@ -11,6 +11,13 @@ export const OPENROUTER_FREE_MODELS_URL =
   "https://openrouter.ai/api/v1/models?max_price=0&supported_parameters=tools&sort=top-weekly";
 export const OPENROUTER_TOP_FREE_LIMIT = 3;
 export const OPENROUTER_HELIUM_ID = "google/gemini-helium";
+let heliumConfirmed = false;
+/** OpenRouter offers Helium only while a Zero Data Retention endpoint serves it. */
+export const openRouterHeliumConfirmed = () => heliumConfirmed;
+/** A failed lookup says nothing about the route, so it keeps the last answer. */
+export function confirmOpenRouterHelium(modelIds: readonly string[] | null | undefined) {
+  if (modelIds) heliumConfirmed = modelIds.includes(OPENROUTER_HELIUM_ID);
+}
 export const OPENROUTER_ZDR_ROUTING = Object.freeze({
   zdr: true,
   data_collection: "deny",

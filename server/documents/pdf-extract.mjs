@@ -5,6 +5,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 
+import { textWindow } from "./text-window.mjs";
+
 export const MAX_PDF_EXTRACT_BYTES = 20 * 1024 * 1024;
 export const MAX_PDF_EXTRACT_CHARS = 250_000;
 export const MAX_PDF_PAGES_PER_CALL = 200;
@@ -333,6 +335,8 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
     let usedChars = 0;
     let lastPageIncluded = reqStart - 1;
     let truncated = reqEnd < pageCount;
+    let nextAt;
+    const startAt = Number.isSafeInteger(opts.startAt) && opts.startAt > 0 ? opts.startAt : 0;
     let hasAnyText = false;
     const ocrPages = [];
 
@@ -360,15 +364,18 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
       }
       if (pageText.length > 0) hasAnyText = true;
       const header = pageCount > 1 ? `--- Page ${pageNum} of ${pageCount} ---\n` : "";
+      if (startAt && pageNum === reqStart) pageText = pageText.slice(startAt) || "(nothing more on this page)";
       const section = header + (pageText || "(no selectable text on this page)");
       const separator = sections.length > 0 ? "\n\n" : "";
 
       if (usedChars + separator.length + section.length > maxChars) {
-        const remaining = maxChars - usedChars - separator.length;
-        if (sections.length === 0 && remaining > header.length + 40) {
-          sections.push(section.slice(0, remaining));
+        // A page longer than one read continues from the same page.
+        if (sections.length === 0) {
+          const part = textWindow(pageText, 0, maxChars - header.length);
+          sections.push(header + part.text);
+          if (part.next !== undefined) nextAt = (pageNum === reqStart ? startAt : 0) + part.next;
           lastPageIncluded = pageNum;
-          if (uncertain !== undefined) ocrPages.push({ page: pageNum, uncertain: true });
+          if (uncertain !== undefined) ocrPages.push({ page: pageNum, uncertain });
         }
         truncated = true;
         break;
@@ -387,6 +394,7 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
       endPage: Math.max(reqStart, lastPageIncluded),
       text: hasAnyText ? sections.join("\n\n") : "",
       truncated,
+      ...(nextAt !== undefined ? { nextAt } : {}),
       noText: !hasAnyText,
       scanned: ocrPages.length > 0,
       ...(ocrPages.length ? { ocrPages } : {}),

@@ -98,6 +98,32 @@ function enclosingMethod(node: ts.Node) {
   }
 }
 
+// Work outside the chat may only run on a model Settings shows. One module decides which.
+const backgroundModelOwners: Readonly<Record<string, readonly string[]>> = {
+  backgroundModelTier: ["server/engine/background-model.ts", "server/routes/settings.ts", "server/store/seed.ts", "server/today/tools.ts"],
+  backgroundModel: ["server/engine/background-model.ts", "server/routes/settings.ts"],
+};
+
+/** An internal id such as "model-provider" or "send", printed as if it were words. */
+function printsInternalId(node: ts.Node): boolean {
+  if (!ts.isPropertyAccessExpression(node) || !["app", "kind"].includes(node.name.text) ||
+      !/(?:^|\.)(?:approval|part|permission|request|stoppedFor)$/.test(node.expression.getText().replace(/[?!]$/, ""))) return false;
+  let child: ts.Node = node;
+  let parent = node.parent;
+  while (ts.isParenthesizedExpression(parent) || (ts.isConditionalExpression(parent) && parent.condition !== child) ||
+      (ts.isBinaryExpression(parent) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(parent.operatorToken.kind) &&
+        (parent.right === child || parent.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken))) {
+    child = parent;
+    parent = parent.parent;
+  }
+  if (ts.isJsxExpression(parent)) return ts.isJsxElement(parent.parent) || ts.isJsxFragment(parent.parent);
+  if (!ts.isArrayLiteralExpression(parent)) return false;
+  for (let call: ts.Node = parent.parent; ts.isPropertyAccessExpression(call) || ts.isCallExpression(call); call = call.parent) {
+    if (ts.isPropertyAccessExpression(call) && call.name.text === "join") return true;
+  }
+  return false;
+}
+
 // Inspect references, including renamed imports, destructuring and bracket access.
 // A signed decision may validate and commit, never start another review.
 function promptViolation(node: ts.Node, file: string, committing: boolean): boolean {
@@ -129,6 +155,8 @@ function promptViolation(node: ts.Node, file: string, committing: boolean): bool
   }
   if (file === recovery && name === "confirmOnHostPrompt" && !ts.isImportSpecifier(node) &&
       !ts.isImportSpecifier(node.parent) && !ts.isParameterDeclaration(node.parent)) return true;
+  // Two doors open a card in the vault process: a permission that can be saved, and an exact one-time review.
+  if (file === "server/broker/grants.ts" && member === "ask" && !["require", "reviewOnce"].includes(enclosingMethod(node) ?? "")) return true;
   if (committing && /^(?:confirm.*|ask|prompt|require|reviewOnce|reviewAction|requestConfirmation)$/.test(name)) return true;
   if (name === "showMessageBox" || name === "showMessageBoxSync" || name === "showModal") return true;
   if (!/^(?:alert|confirm|prompt)$/.test(name)) return false;
@@ -165,7 +193,14 @@ export function permissionUiInspector(file: string, sf: ts.SourceFile, violation
       violations.push({ rule: "no-permission-popup", file, line: sf.getLineAndCharacterOfPosition(node.getStart()).line + 1,
         message: "Use a single signed inline review. Never reopen consent while committing a decision." });
     }
+    if (file.startsWith("server/") && (ts.isPropertyAccessExpression(node) || ts.isBindingElement(node))) {
+      const name = ts.isPropertyAccessExpression(node) ? node.name.text : (node.propertyName ?? node.name)?.getText() ?? "";
+      if (Object.hasOwn(backgroundModelOwners, name) && !backgroundModelOwners[name].includes(file)) {
+        report(node, "Use resolveBackgroundModel, so work outside the chat never runs on a model Settings does not show.");
+      }
+    }
     if (!client) return;
+    if (printsInternalId(node)) report(node, "Name the app or action in words. Use sourceName or approvalServiceName for the app.");
     if (ts.isImportSpecifier(node)) {
       if (node.propertyName?.text === "Switch") switches.add(node.name.text);
       if (node.propertyName?.text === "api") clients.add(node.name.text);

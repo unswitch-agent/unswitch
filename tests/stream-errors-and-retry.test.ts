@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
 import { PassThrough } from "node:stream";
 import { describe, it } from "node:test";
 import { createAssistantMessageEventStream, type AssistantMessage, type AssistantMessageEvent } from "@earendil-works/pi-ai";
@@ -1289,6 +1290,36 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
     }
     assert.match(assistantErrMsg?.error?.title ?? "", /blocked this response/);
     assert.match(task.lastError ?? "", /SAFETY|content or safety filter/i);
+  });
+
+  it("never blames the provider for a request the vault process refused, in every language", () => {
+    // Settings sign-in and editing errors, which no model request can raise.
+    const elsewhere = new Set(["Choose one read permission change.", "Unknown model purpose."]);
+    const refusals = new Set<string>();
+    for (const file of ["grants.ts", "model-consent.ts", "transaction.ts", "provider-authority.ts", "protocol.ts"]) {
+      const source = fs.readFileSync(new URL("../server/broker/" + file, import.meta.url), "utf8");
+      for (const match of source.matchAll(/(?:new Error\(|_(?:REQUIRED|DECLINED) = )"([^"]+)"/g)) refusals.add(match[1]!);
+    }
+    assert.ok(refusals.size > 40 && refusals.has("Permission declined or expired."), "the refusals are read from the source");
+    for (const raw of refusals) {
+      if (elsewhere.has(raw)) continue;
+      // The message reaches the card directly, or rewritten into its safe diagnostic form.
+      const wrapped = { stopReason: "error", errorMessage: raw };
+      enrichStreamErrorMessage(wrapped, toSafeStreamDiagnostics(undefined, raw));
+      for (const text of [raw, wrapped.errorMessage]) {
+        for (const locale of ["en", "pt-BR", "bg"]) {
+          const { title, detail } = friendlyRunError("OpenRouter", text, undefined, { locale });
+          assert.doesNotMatch(title + " " + detail, /needs attention|account cannot answer|OpenRouter (?:denied|did not accept|reported)|is unavailable/, raw);
+        }
+      }
+      if (/permission|credential|person/i.test(raw)) assert.equal(isRetryableProviderStreamError(raw), false, "never repeated silently: " + raw);
+    }
+    const declined = friendlyRunError("OpenRouter", "Permission declined or expired.");
+    assert.equal(declined.title, "This request was not approved");
+    assert.equal(declined.action, "retry");
+    // A refusal that does come from the provider keeps its code and still names the provider.
+    assert.match(friendlyRunError("OpenRouter", "403 Forbidden").detail, /OpenRouter denied access \(code 403\)/);
+    assert.match(friendlyRunError("OpenRouter", "403 Permission declined or expired.").detail, /OpenRouter denied access/);
   });
 
   it("classifies harness context-change, turn-limit, and agent-sandbox errors clearly for local and cloud providers", () => {

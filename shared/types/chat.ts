@@ -175,7 +175,7 @@ export interface Attachment {
 
 export interface Chat {
   /** Set only at external conversation creation, independent of its editable title or active run. */
-  externalOrigin?: "telegram" | "signal" | "slack";
+  externalOrigin?: "telegram" | "signal" | "slack" | "clawcall";
   /** Optional temporary chat flag: hard-excluded from learning and automatic memory capture. */
   temporary?: boolean;
   /** Optional explicit pinned model route overriding auto-routing for this chat. */

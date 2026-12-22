@@ -10,6 +10,7 @@ import { musicPlugin } from "./music/server.ts";
 import { ouraPlugin } from "./oura/server.ts";
 import { telegramPlugin } from "./telegram/server.ts";
 import { slackChannelPlugin } from "./slack-channel/server.ts";
+import { clawcallServerPlugin } from "./clawcall/server.ts";
 import { openBudgetPlugin } from "./openbudget/server.ts";
 import { shopPlugin } from "./shop/server.ts";
 import { podcastPlugin } from "./podcast/server.ts";
@@ -27,6 +28,7 @@ export const SERVER_PLUGINS = {
   oura: ouraPlugin,
   telegram: telegramPlugin,
   "slack-channel": slackChannelPlugin,
+  clawcall: clawcallServerPlugin,
   openbudget: openBudgetPlugin,
   shop: shopPlugin,
 } as const satisfies Record<PluginId, BuiltInHarnessPlugin>;

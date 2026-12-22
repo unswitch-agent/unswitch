@@ -35,7 +35,7 @@ it("distinguishes empty OCR from a failed decode and prepares only bounded, meta
     messages: { cancelled: "cancelled", timedOut: "timeout", overflow: "overflow", invalidData: "invalid", startFailed: "start", stoppedEarly: "stop" },
     parseResponse: msg => ({ ok: true, value: msg }),
   });
-  assert.deepEqual(result, { ok: true, text: "", truncated: false, uncertain: true });
+  assert.deepEqual(result, { ok: true, text: "", uncertain: true });
 
   const jpeg = Buffer.from(await prepareOcrImage(blank), "base64");
   assert.ok(jpeg.length <= 4 * 1024 * 1024);

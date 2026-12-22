@@ -22,6 +22,7 @@ tags:
   - oura
   - openbudget
   - telegram
+  - clawcall
   - privacy
   - folders
   - approvals
@@ -113,6 +114,7 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
   - **Change triggers** watch one selected built-in Markdown note for future edits, ignore self-generated changes, debounce rapid updates, and prepare a private local diff summary with zero model calls or external sends.
   - In **Change triggers**, choose **Event moves** or **New replies** for a connected account. Outlook has both choices. Calendar reads establish the first start time, then detect moves of a nonrecurring event. Mail watches detect new messages on authorized Inbox reads. See the watch identifiers in [Permissions and schedules](references/permissions-and-schedules.md). A watch grants no read permission and does not fetch changes on its own. Changes to account enrollment or read permissions pause the watch.
   - **Slack DM (`slack-channel`)** is a separate owner-only outbound Socket Mode channel (vault-held tokens, fresh restricted chat per DM, approvals stay in Unswitch, locked off in scheduled tasks).
+  - **ClawCall (`clawcall`)** connects via OAuth 2.1 (or API key fallback) to place structured phone calls, configure inbound contact-group answering rules, and receive outbound-polled inbound call alerts (zero open ports). Set outbound call defaults (assistant name, on behalf of, language, voicemail, handoff, delegation) and account preferences (voice, transfer mode, post-bridge capture, time zone) in **Skills & Plugins → ClawCall**. All calls, edits, and live lookup replies require one-time in-app review; optional live lookups default off and only narrow to busy/free calendar windows and selected built-in Markdown notes while honoring existing Connections and Saved permissions. Always locked off in scheduled tasks.
   - In Settings under Model, **Automatic model selection** starts off. For new text chats it considers the default and installed local models. Prefer local requires a local option. A switch to a local alternative pins the chat. Explicit choices take precedence. **Compare local models** runs three synthetic weekly drafts per model on two installed models. Scores measure section and text accuracy and median time for this session only.
   - Agent Activity shows the route used and available cost estimates. Pin the model for this chat or select another model to clear the pin. A daily automation run limit counts admitted background turns and local trigger matches. A hard spend limit blocks unpriced remote automation.
 
@@ -122,6 +124,9 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
   - A green check applies to that step. Unswitch may need another model reply to continue. Check the error card for the model and completed steps.
   - A server error means the service answered. For HTTP 502, 503 or 504, wait a moment and try again or switch models. For a DNS error, check the network on the computer running Unswitch. A generic connection error alone cannot identify which side failed.
   - Expand **Technical details** before retrying to see any available error code, provider reference, time and attempt count. A retry clears the error card. Check the result of any action that might already have taken effect before repeating it.
+- **A long document was only partly read**
+  - Unswitch reads PDF, Word, Excel, PowerPoint and text files in parts sized for the selected model, then continues where it stopped. Models with a larger context window need fewer parts.
+  - If an answer covers only the beginning, ask it to read the file to the end, or name the pages. For very long files choose a model with a larger context window under **Settings → Model**.
 - **Offline OCR missed dates, names or other details in an image or scanned PDF**
   - Unswitch tries offline OCR first for JPEGs, PNGs and scanned PDF pages. It can miss large or stylized numbers even when nearby text looks correct.
   - In an interactive chat, if details are missing or uncertain, or the user asks the model to read the image, use the same file reader with `online_ocr=true`. For a chat attachment, use `read_chat_file` with its original `file_id`. For a scan, limit `start_page` and `end_page` to the pages needed.

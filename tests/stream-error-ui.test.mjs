@@ -212,6 +212,65 @@ it("lets chat and voice users expand diagnostics, honors the display preference,
   }
 });
 
+it("a stopped Today run can be answered from its own card and names the service in words", async t => {
+  const window = setupDom();
+  const { Tooltip } = await import("radix-ui");
+  const { MemoryRouter, useLocation } = await import("react-router");
+  const { createRoot } = await import("react-dom/client");
+  const { api } = await import("../src/lib/api.ts");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { ErrorNote, ScheduleApprovalNote } = await import("../src/features/chat/Parts.tsx");
+  const { translate, loadCatalog } = await import("../src/locales/index.ts");
+  const previous = useApp.getState();
+  const root = createRoot(document.querySelector("#root"));
+  const retries = t.mock.method(api, "retry", async () => ({ ok: true, chatId: "chat-review" }));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.setState(previous);
+    window.close();
+  });
+  let path;
+  const Path = () => { path = useLocation().pathname; return null; };
+  const message = { id: "m", chatId: "chat-today", role: "assistant", createdAt: 1, status: "stopped", parts: [],
+    stoppedFor: { title: "Fixture: Model One", app: "model-provider", kind: "send", fields: [] } };
+  for (const locale of ["en", "pt-BR", "bg"]) {
+    await loadCatalog(locale);
+    const tr = translate.bind(null, locale);
+    for (const width of [1280, 360]) {
+      window.innerWidth = width;
+      await act(async () => {
+        useApp.setState({ settings: { ...previous.settings, locale }, schedules: [], chats: [{ id: "chat-today", todayRunId: "run" }] });
+        root.render(el(Tooltip.Provider, null, el(MemoryRouter, { key: locale + width, initialEntries: ["/chat/chat-today"] },
+          el(ScheduleApprovalNote, { message }), el(Path))));
+      });
+      const words = document.body.textContent;
+      assert.equal(document.querySelector('a[href="/today"]'), null, "a bare Today button does not say what it does");
+      assert.ok(words.includes(tr("disclosure.manageModelPermissions")));
+      assert.doesNotMatch(words, /model-provider|\bsend\b/);
+      assert.ok(words.includes(tr("dispatch.conversation")));
+      assert.ok(words.includes(tr("today.approvalHint")), words);
+      const review = [...document.querySelectorAll("button")].find(b => b.textContent === tr("parts.permission.review"));
+      assert.ok(review, "the card can be answered where it is shown");
+      await act(async () => review.click());
+      assert.deepEqual(retries.mock.calls.at(-1).arguments, ["chat-today"]);
+      assert.equal(path, "/chat/chat-review", "the review opens where its permission card appears");
+
+      // A failed Today run is repeated from its own card, whatever went wrong.
+      for (const action of ["retry", "model-settings", "run-manual"]) {
+        const failed = { ...message, status: "error", stoppedFor: undefined, error: { title: "Fixture", detail: "Fixture", action } };
+        await act(async () => root.render(el(Tooltip.Provider, null, el(MemoryRouter, { key: locale + width + action, initialEntries: ["/chat/chat-today"] },
+          el(ErrorNote, { message: failed }), el(Path)))));
+        assert.equal(document.querySelector('a[href="/today"]'), null);
+        const buttons = [...document.querySelectorAll("button")].map(b => b.textContent);
+        assert.deepEqual(buttons, [...(action === "model-settings" ? [tr("parts.error.checkModel")] : []), tr("common.tryAgain")]);
+        await act(async () => [...document.querySelectorAll("button")].at(-1).click());
+        assert.deepEqual(retries.mock.calls.at(-1).arguments, ["chat-today"]);
+        assert.equal(path, "/chat/chat-review");
+      }
+    }
+  }
+});
+
 it("renders stage/hint ErrorNote links, ScheduleApprovalNote in MessageView, pt-BR manual run, and voiceReplyDetails stoppedFor autoOpen", async (t) => {
   const window = setupDom();
   const { Tooltip } = await import("radix-ui");

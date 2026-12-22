@@ -300,7 +300,9 @@ export class EncryptedVaultStore implements CredentialStore {
       checkWriter();
       if (next !== undefined) {
         this.payload.credentials[providerId] = next;
-        (this.payload.generations ??= {})[providerId] = randomUUID();
+        // Saved permissions belong to a sign-in. Renewing its token is the same sign-in, so it keeps the same identity.
+        const renewed = prev?.type === "oauth" && next.type === "oauth" && this.enrolling.getStore()?.id !== providerId;
+        if (!renewed || !prevGen) (this.payload.generations ??= {})[providerId] = randomUUID();
         try {
           this.persist();
         } catch (error) {

@@ -14,6 +14,8 @@ export const VAULT_DIR_NAME = "broker-private";
 export const TELEGRAM_VAULT_KEY = "telegram:bot";
 export const SLACK_CHANNEL_VAULT_KEY = "slack-channel:bot";
 export const OPENBUDGET_VAULT_KEY = "openbudget:oauth";
+export const CLAWCALL_VAULT_KEY = "clawcall:auth";
+export const CLAWCALL_INBOUND_STATE_KEY = "clawcall:inbound-state";
 /** Signed "Always allow" choices for account changes. */
 export const CHANGE_GRANTS_KEY = "policy:changes:v1";
 export const VAULT_FILES = ["vault.enc", "vault.key", "vault.key.dpapi", "pending-removals.json"] as const;
@@ -39,6 +41,8 @@ export const KEEP_KEYS_RESET_BLOBS = [
   OPENBUDGET_VAULT_KEY,
   TELEGRAM_VAULT_KEY,
   SLACK_CHANNEL_VAULT_KEY,
+  CLAWCALL_VAULT_KEY,
+  CLAWCALL_INBOUND_STATE_KEY,
   ...RETIRED_PLUGIN_BLOBS,
   "direct:accounts",
   "policy:web-rules:v1",

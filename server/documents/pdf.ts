@@ -39,6 +39,8 @@ export type PdfExtractionResult =
       endPage: number;
       text: string;
       truncated: boolean;
+      /** Set when `endPage` was too long for one read. It continues from this position. */
+      nextAt?: number;
       scanned?: boolean;
       ocrPages?: { page: number; uncertain: boolean }[];
       noText: boolean;
@@ -52,6 +54,7 @@ export type PdfExtractionResult =
 export interface PdfExtractOptions {
   startPage?: number;
   endPage?: number;
+  startAt?: number;
   maxChars?: number;
   ocr?: boolean;
 }
@@ -134,6 +137,7 @@ export async function extractPdfText(
         base64: bytes.toString("base64"),
         ...(opts.startPage !== undefined ? { startPage: opts.startPage } : {}),
         ...(opts.endPage !== undefined ? { endPage: opts.endPage } : {}),
+        ...(opts.startAt !== undefined ? { startAt: opts.startAt } : {}),
         ...(opts.maxChars !== undefined ? { maxChars: opts.maxChars } : {}),
       },
       timeoutMs: EXTRACT_TIMEOUT_MS,
@@ -276,15 +280,25 @@ export async function renderPdfPreview(
   }
 }
 
+type ReadAgain = { tool: "read_chat_file" | "search_saved_files"; fileId: string } | { tool: "files_read" | "icloud_drive_read"; path: string };
+
+function readAgain(opts: ReadAgain): string {
+  return `Call ${opts.tool} with ${"fileId" in opts ? `file_id="${opts.fileId}"` : `path="${opts.path}"`} and `;
+}
+
+/** Where the next read of this PDF starts, or nothing when the last page was reached. */
+export function pdfNextPosition(res: Extract<PdfExtractionResult, { ok: true }>): string | undefined {
+  if (res.nextAt !== undefined) return `start_page=${res.endPage} start_at=${res.nextAt}`;
+  return res.truncated && res.endPage < res.pageCount ? `start_page=${res.endPage + 1}` : undefined;
+}
+
 /** Formats a pagination hint when extracted PDF text was truncated before the final page. */
-export function pdfPaginationHint(
-  res: Extract<PdfExtractionResult, { ok: true }>,
-  opts: { tool: "read_chat_file"; fileId: string } | { tool: "files_read" | "icloud_drive_read"; path: string },
-): string {
-  if (!res.truncated) return "";
-  const nextPage = Math.min(res.pageCount, res.endPage + 1);
-  if (opts.tool === "read_chat_file") {
-    return `\n\n[Showing pages ${res.startPage}–${res.endPage} of ${res.pageCount}. Call read_chat_file with file_id="${opts.fileId}" and start_page=${nextPage} to read more.]`;
-  }
-  return `\n\n[Showing pages ${res.startPage}–${res.endPage} of ${res.pageCount}. Call ${opts.tool} with path="${opts.path}" and start_page=${nextPage} to read more.]`;
+export function pdfPaginationHint(res: Extract<PdfExtractionResult, { ok: true }>, opts: ReadAgain): string {
+  const next = pdfNextPosition(res);
+  return next ? `\n\n[Showing pages ${res.startPage}–${res.endPage} of ${res.pageCount}. ${readAgain(opts)}${next} to read more.]` : "";
+}
+
+/** The same hint for text, which has no pages. */
+export function textContinuationHint(next: number | undefined, opts: ReadAgain): string {
+  return next === undefined ? "" : `\n\n[There is more text. ${readAgain(opts)}start_at=${next} to read on.]`;
 }

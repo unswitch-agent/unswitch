@@ -283,6 +283,23 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
     case "learning":
       set({ learning: event.learning });
       return;
+    case "clawcall.alert": {
+      if (typeof Notification === "undefined" || !window.isSecureContext || Notification.permission !== "granted") return;
+      if (window.matchMedia("(pointer: coarse)").matches) return;
+      try {
+        const alert = new Notification(event.title, { body: event.body, tag: `clawcall:${event.chatId}` });
+        alert.onclick = () => {
+          alert.close();
+          window.focus();
+          window.location.hash = "";
+          window.history.pushState({}, "", `/chat/${encodeURIComponent(event.chatId)}`);
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        };
+      } catch {
+        // Browser policies may block runtime notifications; the isolated chat remains visible in the sidebar.
+      }
+      return;
+    }
   }
 }
 

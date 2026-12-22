@@ -127,7 +127,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       .sort();
     assert.deepEqual(
       listenerFiles,
-      ["claude-egress.ts", "composio.ts", "google-calendar.ts", "lan-https.ts", "listeners.ts", "microsoft-mail.ts", "openbudget.ts", "trusted-ui.ts"],
+      ["claude-egress.ts", "clawcall.ts", "composio.ts", "google-calendar.ts", "lan-https.ts", "listeners.ts", "microsoft-mail.ts", "openbudget.ts", "trusted-ui.ts"],
       `Unexpected broker listener module list (${listenerFiles.join(", ")}) — update SECURITY.md and this invariant test`,
     );
     assert.ok(security.includes("server/broker/trusted-ui.ts"), "Document the production browser origin and private socket");
@@ -136,6 +136,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
     assert.ok(security.includes("server/broker/google-calendar.ts"), "Document the Google Calendar callback listener");
     assert.ok(security.includes("server/broker/microsoft-mail.ts"), "Document the Microsoft mail callback listener");
     assert.ok(security.includes("server/broker/openbudget.ts"), "SECURITY.md must document transient OpenBudget OAuth callback listener");
+    assert.ok(security.includes("server/broker/clawcall.ts"), "SECURITY.md must document transient ClawCall OAuth callback listener");
     assert.ok(security.includes("server/broker/lan-https.ts"), "SECURITY.md must document broker LAN HTTPS proxy listener");
     assert.ok(security.includes("127.0.0.1:1455"), "SECURITY.md must document transient OpenAI ChatGPT OAuth loopback callback");
     assert.ok(security.includes("127.0.0.1") && security.includes("::1"), "SECURITY.md must document dual-stack loopback listeners");
@@ -148,6 +149,8 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
     assert.ok(KEEP_KEYS_RESET_BLOBS.includes("composio:oauth"));
     assert.ok(KEEP_KEYS_RESET_BLOBS.includes("openbudget:oauth"));
     assert.ok(KEEP_KEYS_RESET_BLOBS.includes("telegram:bot"));
+    assert.ok(KEEP_KEYS_RESET_BLOBS.includes("clawcall:auth"));
+    assert.ok(KEEP_KEYS_RESET_BLOBS.includes("clawcall:inbound-state"));
     assert.ok(KEEP_KEYS_RESET_BLOBS.includes("direct:accounts"));
     assert.ok(KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES.includes("mcp:"));
     assert.ok(KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES.includes("mcp_endpoint:"));
@@ -241,6 +244,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       openbudget: /OpenBudget/,
       telegram: /Telegram/,
       "slack-channel": /Slack DM/,
+      clawcall: /ClawCall/,
       shop: /Shop/,
     };
     for (const pluginId of PLUGIN_IDS) {
@@ -273,6 +277,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       openbudget: /OpenBudget/,
       telegram: /Telegram/,
       "slack-channel": /Slack DM/,
+      clawcall: /ClawCall/,
       shop: /Shop/,
       podcast: /Podcast/i,
       standup: /Standup Comedy/i,

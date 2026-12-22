@@ -34,6 +34,7 @@ const LOCAL_GROUPS: readonly ToolGroup[] = [
 
 export class ToolCatalog {
   private readonly loaded = new Set<string>();
+  private readonly revealed = new Set<string>();
   private readonly groups: readonly ToolGroup[];
 
   constructor(request: string, opts?: { localModel?: boolean }) {
@@ -45,6 +46,13 @@ export class ToolCatalog {
     return this.groups.find(([, pattern]) => pattern.test(name))?.[0];
   }
 
+  /** Shows one tool without the rest of its group. True when it was hidden until now. */
+  reveal(name: string): boolean {
+    if (this.visible(name)) return false;
+    this.revealed.add(name);
+    return true;
+  }
+
   // Rebuild from the already filtered registry on refresh. Never retain a
   // provider's tool object across account, plugin or permission changes.
   install(specs: Map<string, ToolSpec>) {
@@ -52,7 +60,7 @@ export class ToolCatalog {
     const available = new Map<string, string[]>();
     for (const name of specs.keys()) {
       const group = this.groupForTool(name);
-      if (!group || this.loaded.has(group)) continue;
+      if (!group || this.visible(name)) continue;
       const names = available.get(group) ?? [];
       names.push(name);
       available.set(group, names);
@@ -77,7 +85,7 @@ export class ToolCatalog {
 
   visible(name: string) {
     const group = this.groupForTool(name);
-    return !group || this.loaded.has(group);
+    return !group || this.loaded.has(group) || this.revealed.has(name);
   }
 
   stats(allNames: Iterable<string>) {
