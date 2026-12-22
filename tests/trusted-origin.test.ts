@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openTrustedUI } from "../server/broker/trusted-ui.ts";
@@ -75,4 +77,69 @@ it("only the broker serves production pages and executable content, including af
   assert.equal(result.headers.get("content-type"), "application/json");
   assert.equal(await result.text(), '{"ok":true}');
   assert.equal((await fetch(origin, { headers: { "x-unswitch-https-host": "bad.example" } })).status, 403);
+});
+
+it("POST bodies do not fail with 502 when the runtime replies and closes before OutgoingMessage.end flushes", { skip: process.platform === "win32" }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "trusted-epipe-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  writeFileSync(join(dir, "index.html"), "<title>Broker</title>");
+  const ui = await openTrustedUI(0, dir, () => null);
+  t.after(ui.shutdown);
+  const child = spawn(process.execPath, ["-e", `
+    require("node:http").createServer((req, res) => {
+      if (req.url === "/api/sse") {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.flushHeaders();
+        setTimeout(() => res.end("data: ok\\n\\n"), 40);
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      req.pipe(res);
+    }).listen({ fd: 4 }, () => console.log("ready"));
+  `], { stdio: ["ignore", "pipe", "inherit", "ignore", ui.ipv4] });
+  t.after(() => { child.kill(); });
+  ui.close();
+  await Promise.race([once(child.stdout!, "data"), once(child, "exit").then(() => assert.fail("Private API failed"))]);
+  const origin = "http://127.0.0.1:" + ui.port;
+
+  const origWritev = net.Socket.prototype._writev;
+  assert.equal(typeof origWritev, "function");
+  net.Socket.prototype._writev = function (chunks, callback) {
+    const isJsonPost = chunks.some(entry => String(entry.chunk).startsWith("POST /api/json "));
+    return origWritev!.call(this, chunks, (err) => {
+      if (isJsonPost) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+      callback(err);
+    });
+  };
+  try {
+    for (let i = 0; i < 5; i++) {
+      const result = await fetch(origin + "/api/json", { method: "POST", body: '{"ok":true}' });
+      assert.equal(result.status, 200);
+      assert.equal(result.headers.get("content-type"), "application/json");
+      assert.equal(await result.text(), '{"ok":true}');
+    }
+    const chunkedBody = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const req = http.request(origin + "/api/json", { method: "POST", headers: { "Content-Type": "application/json" } }, res => {
+        const parts: Buffer[] = [];
+        res.on("data", chunk => parts.push(Buffer.from(chunk)));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString("utf8") }));
+      });
+      req.on("error", reject);
+      req.write('{"chunked":');
+      setTimeout(() => req.end("true}"), 10);
+    });
+    assert.equal(chunkedBody.status, 200);
+    assert.equal(chunkedBody.text, '{"chunked":true}');
+    const sse = await fetch(origin + "/api/sse");
+    assert.equal(sse.status, 200);
+    assert.equal(sse.headers.get("content-type"), "text/event-stream; charset=utf-8");
+    assert.equal(await sse.text(), "data: ok\n\n");
+  } finally {
+    net.Socket.prototype._writev = origWritev;
+  }
+
+  child.kill();
+  await once(child, "exit");
+  const dead = await fetch(origin + "/api/json", { method: "POST", body: '{"ok":true}' });
+  assert.equal(dead.status, 502);
 });
