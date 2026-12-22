@@ -10,12 +10,12 @@ import { isComposioDisclosureTrusted, setComposioDisclosurePolicies } from "../c
 import { commitConnectionPolicy } from "../connectors/connection-permissions.ts";
 import { effectiveHealthReadPolicy, setHealthReadPolicies } from "../connectors/health-consent.ts";
 import { isMcpDisclosureTrusted, parseMcpTargetCredential, setMcpDisclosureTrust } from "../connectors/mcp.ts";
-import { pluginReadPolicy, setPluginReadPolicy } from "../connectors/plugin-consent.ts";
+import { effectivePluginRead, setPluginReadPolicy } from "../connectors/plugin-consent.ts";
 import { accountConsentSaved, saveAccountConsent, saveOtherAppChatGrant, type ReadReview } from "../connectors/read-policy.ts";
 import { getPlugin, hasActiveExtension, lookupDisclosureGranted, setLookupDisclosure } from "../core/plugins.ts";
 import type { ApprovalRequest } from "../core/tools.ts";
 import { folderWriteAllowed, rememberFolderWrite } from "../files/grants.ts";
-import { canScheduleConnector } from "../schedules/connectors.ts";
+import { canScheduleConnector, setScheduledReadChoice } from "../schedules/connectors.ts";
 import { sameWebPermission } from "../security/web-policy-ops.ts";
 import { browserSiteGranted, changeBrowserSite } from "../store/browser-sites.ts";
 import { emit, user, type UserState } from "../store/db.ts";
@@ -163,13 +163,14 @@ const grantsConsent: SavedConsent<Offers["standing"] | Offers["sensitive"]> = {
 };
 
 const accountConsent: SavedConsent<Offers["account-read-auto"] | Offers["attachment-storage"]> = {
-  commit: (uid, offer, { account, save }) => {
+  commit: (uid, offer, { account, save, scheduled }) => {
     const { connections } = user(uid);
     const conn = connections.find(c => c.app === offer.app);
     if (!conn || !account) return false;
     if (save) save();
     else {
       saveAccountConsent(conn, account);
+      if (scheduled && offer.kind === "account-read-auto") setScheduledReadChoice(user(uid), conn.app, "inherit", false);
       emit(uid, { type: "connections", connections });
     }
     return true;
@@ -191,11 +192,12 @@ export const SAVED_CONSENTS: { readonly [Kind in keyof Offers]: SavedConsent<Off
     isCovered: (uid, { target }, evidence) => disclosureTrusted(user(uid), target, evidence.target, evidence.scheduled),
   },
   "plugin-read-auto": {
-    commit: (uid, { target }) => {
+    commit: (uid, { target }, { scheduled }) => {
       setPluginReadPolicy(uid, target.pluginId, "allow", target.policyKey);
+      if (scheduled) setScheduledReadChoice(user(uid), target.pluginId, "inherit", false);
       return true;
     },
-    isCovered: (uid, { target }) => pluginReadPolicy(uid, target.pluginId, target.policyKey) === "allow",
+    isCovered: (uid, { target }, { scheduled }) => effectivePluginRead(uid, target.pluginId, target.policyKey, scheduled) === "allow",
   },
   "health-read-auto": {
     commit: (uid, { target }) => {

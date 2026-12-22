@@ -257,13 +257,24 @@ export class BrokerSignedActionGate {
         return this.deps.webPolicy.editWebPolicy(methodStr, pathname, rawBody) ?? {};
       };
     } else if (params.method === "PATCH" && (connection || health)) {
-      const update = grants.readSettings(connection ?? health!, signedJson(), liveSession);
-      if (update || changeEdit) deferredAction = () => { update?.(); changeEdit?.(); return { permissionUpdated: true }; };
+      const body = signedJson();
+      const update = grants.readSettings(connection ?? health!, body, liveSession);
+      const scheduled = health && isRecord(body) && body.scheduledReadPolicy
+        ? grants.scheduledSettings(health, body.scheduledReadPolicy === "chat" ? "ask" : body.scheduledReadPolicy, undefined, liveSession) : undefined;
+      if (update || scheduled || changeEdit) deferredAction = () => { update?.(); scheduled?.(); changeEdit?.(); return { permissionUpdated: true }; };
     } else if (changeEdit) {
       deferredAction = () => { changeEdit(); return { permissionUpdated: true }; };
-    } else if (params.method === "DELETE" && health && new URL(target, "http://localhost").searchParams.get("scope") !== "scheduled") {
-      const update = grants.readSettings(health, { readPolicy: "chat" }, liveSession);
-      if (update) deferredAction = () => { update(); return { permissionUpdated: true }; };
+    } else if (params.method === "PATCH" && pathname === "/api/settings/scheduled-connectors") {
+      const body = signedJson();
+      // Turning a connector off also withdraws the choice that only schedules use.
+      const change = isRecord(body) && typeof body.id === "string" && (body.enabled === false || body.policy !== undefined)
+        ? grants.scheduledSettings(body.id, body.enabled === false ? "inherit" : body.policy, body.readAccounts, liveSession) : undefined;
+      if (change) deferredAction = () => { change(); return { permissionUpdated: true }; };
+    } else if (params.method === "DELETE" && health) {
+      const scope = new URL(target, "http://localhost").searchParams.get("scope");
+      const chat = scope === "scheduled" ? undefined : grants.readSettings(health, { readPolicy: "chat" }, liveSession);
+      const scheduled = scope === "chat" ? undefined : grants.scheduledSettings(health, "ask", undefined, liveSession);
+      if (chat || scheduled) deferredAction = () => { chat?.(); scheduled?.(); return { permissionUpdated: true }; };
     } else if (params.method === "DELETE" && (healthChat || pathname === "/api/connections/chat-reads")) {
       const body = signedJson();
       const chat = healthChat?.[2] ?? (isRecord(body) && body.kind === "connector" ? body.chatId : undefined);

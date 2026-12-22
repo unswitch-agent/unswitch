@@ -101,6 +101,8 @@ export interface ComposioDisclosureSettings {
 
 export interface Settings {
   scheduledConnectors: Record<string, boolean>;
+  /** Read choices that differ from chat, for the connectors listed as "reads" in SCHEDULED_PERMISSIONS. */
+  scheduledReads?: Record<string, "ask" | "allow">;
   browserSitePermissions?: import("../browser-navigation.ts").BrowserSitePermission[];
   webPermissions?: WebPermission[];
   /** Per-tool sensitive-data check policy for built-in web tools ("ask" | "trust", default "ask"). Broker-authoritative. */

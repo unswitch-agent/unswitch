@@ -1,10 +1,11 @@
 // Replay named scenarios against disposable copies of the real TypeScript runtime.
 // Only a failed assertion in the designated test counts as detection.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 
 const session = "server/engine/session.ts";
 const accountMatrix = "all registered account connectors use the same signed Settings, card, reuse and revoke contract";
@@ -18,7 +19,13 @@ const matrices = {
   plugin: "tests/connector-plugin-uniformity.test.ts",
   change: "tests/account-change-grants.test.ts",
   widen: "tests/widened-permission.test.ts",
+  schedule: "tests/scheduled-permission-law.test.ts",
+  coverage: "tests/connector-permission-coverage.test.ts",
 };
+const oneModel = "one saved choice per model covers every purpose and kind of content, and no other model";
+const scheduleLaw = "chat and scheduled reads follow one rule for every connector, in the runtime and in the vault";
+const scheduledRun = "scheduled runs: a covered read runs silently and a change stops with a reason, never a waiting card";
+const interactiveOnly = "a saved read covers schedules for the enrolled account, unless its card said interactive use only";
 const modelTrust = "complete signed chat trust covers tool turns across chats and vault restart";
 const mutations = [
   ["change", "scheduled runs and requests outside a chat never use a chat permission", "server/broker/grants.ts",
@@ -36,8 +43,24 @@ const mutations = [
     'return Boolean(conn && conn.app !== "imap-mail" && conn.disclosurePolicy === "trust");'],
   ["connector", "both OpenBudget broker choices update only the matching Settings scope and survive the next chat",
     "server/routes/session.ts", 'allow ? "allow" : "each", receipt.policyKey', '"each", receipt.policyKey'],
-  ["trust", "a verified superset covers smaller requests only within the same model purpose",
-    "server/broker/grants.ts", 'alternatives: supersets, intent', 'alternatives: [], intent'],
+  // Saving only what the first request contained is how the same model came to ask again and again.
+  ["trust", oneModel, "server/broker/grants.ts", "intent, remember: { scope: whole } }", "intent }"],
+  ["trust", oneModel, "server/broker/grants.ts",
+    'const wholeModel = ({ provider, model }: Scope): Scope => ({ provider, model,', 'const wholeModel = ({ provider }: Scope): Scope => ({ provider,'],
+  ["coverage", scheduledRun, session, "this.scheduled ? scheduledConnections(this.state) : this.state.connections", "this.state.connections"],
+  ["schedule", scheduleLaw, "server/schedules/connectors.ts",
+    'readPolicy: choice === "allow" ? "allow" : "each", accountReadGrants: []', 'readPolicy: "allow", accountReadGrants: []'],
+  ["schedule", scheduleLaw, "server/connectors/plugin-consent.ts",
+    'const choice = scheduled ? scheduledReadChoice(user(uid), id) : "inherit";', 'const choice: string = "inherit";'],
+  ["schedule", scheduleLaw, "server/broker/grants.ts",
+    ": task ? [task, SCHEDULES, EVERYWHERE] : [null, EVERYWHERE];", ": task ? [task, EVERYWHERE] : [null, EVERYWHERE];"],
+  ["schedule", scheduleLaw, "server/broker/grants.ts",
+    ": task ? [task, SCHEDULES, EVERYWHERE] : [null, EVERYWHERE];", ": [task ?? null, SCHEDULES, EVERYWHERE];"],
+  ["schedule", scheduleLaw, "server/schedules/connectors.ts",
+    'if (!enabled && scheduledReadChoice(state, id) === "allow") setScheduledReadChoice(state, id, "inherit", false);', ""],
+  ["schedule", scheduleLaw, "server/connectors/unconfirmed-reads.ts", "if (missing(chat, inChats)) chats.push(id);", ""],
+  ["web", interactiveOnly, "server/broker/grants.ts",
+    ": task ? [task, SCHEDULES, EVERYWHERE] : [null, EVERYWHERE];", ": [task ?? null, null, SCHEDULES, EVERYWHERE];"],
   ["trust", modelTrust, "server/broker/model-consent.ts",
     "needed.every(choice => row.choices.includes(choice))", 'row.choices.includes("sensitive")'],
   ["trust", "one signed image approval sends one image, and Always allow covers only images until it is revoked",
@@ -63,7 +86,8 @@ const mutations = [
   // Drop precisely one provider's choice. Representative happy paths for a
   // different provider would pass, so require the exhaustive matrix to fail.
   ...["imap-mail", "zoom"].map(app => ["connector", accountMatrix, "server/broker/grants.ts",
-    "if (!read) return;\n    const resolve = this.bindRead", 'if (!read || read.target.app === "' + app + '") return;\n    const resolve = this.bindRead']),
+    "if (!read) return;\n    const { duration, scheduled } = body.readAccess;",
+    'if (!read || read.target.app === "' + app + '") return;\n    const { duration, scheduled } = body.readAccess;']),
   ["plugin", pluginMatrix, "server/connectors/plugin-consent.ts",
     "const next = { [key]: policy };", 'const next = { [key]: key === "investmentReadPolicy" ? "each" : policy };'],
   ["account", "reconnect", "server/connectors/connection-permissions.ts",
@@ -85,8 +109,8 @@ const mutations = [
     "\n    this.callBindings.delete(callId);", ""],
 ];
 const registry = JSON.parse(readFileSync("formal/invariants.json", "utf8")).models;
-const cwd = mkdtempSync(join(tmpdir(), "authorization-"));
-function run(name, label, mutated) {
+const execute = promisify(execFile);
+async function run(cwd, name, label, mutated) {
   const model = name === "lifecycle" ? "authorization_lifecycle" : name + "_authorization";
   const spec = registry.find(row => row.file === model + ".qnt");
   const runtime = matrices[name] ?? spec.runtime;
@@ -94,37 +118,62 @@ function run(name, label, mutated) {
   const prefix = { account: "account authorization", disclosure: "disclosure authorization",
     scheduled: "manual schedule", lifecycle: "provider lifecycle" }[name];
   const title = index < 0 ? label : prefix + " replay " + (index + 5);
-  const result = spawnSync(process.execPath, ["--import", "tsx", "--import", "./tests/setup-env.mjs",
+  const result = await execute(process.execPath, ["--import", "tsx", "--import", "./tests/setup-env.mjs",
     "--test", "--test-reporter=tap", "--test-name-pattern=^" + title + "$", runtime],
-  { cwd, encoding: "utf8", timeout: 60000, env: { ...process.env, TSX_DISABLE_CACHE: "1" } });
-  if (result.error) throw result.error;
+  { cwd, encoding: "utf8", timeout: 60000, maxBuffer: 1 << 26, env: { ...process.env, TSX_DISABLE_CACHE: "1" } })
+    .then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }), error => {
+      // A test that never started or ran out of time proves nothing.
+      if (typeof error.code !== "number" || error.killed) throw error;
+      return error;
+    });
   const lines = result.stdout.split("\n");
   const status = mutated ? "not ok" : "ok";
-  if (result.status !== Number(mutated) || !lines.some(line => line.startsWith(status + " ") && line.endsWith(" - " + title)) ||
+  if (result.code !== Number(mutated) || !lines.some(line => line.startsWith(status + " ") && line.endsWith(" - " + title)) ||
       (mutated && !result.stdout.includes("ERR_ASSERTION"))) {
-    throw new Error("Unexpected result for " + title + "\n" + result.stdout + result.stderr);
+    throw new Error("Unexpected result for " + title + (mutated ? " with a planted fault" : "") + "\n" + result.stdout + result.stderr);
   }
 }
 
-try {
-  const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--",
-    "server", "shared", "plugins", "formal", "tests", "src", "packaging/guest", "package.json", "tsconfig.json"], { encoding: "utf8" });
-  for (const file of files.split("\0").filter(Boolean)) {
-    const dest = join(cwd, file);
-    mkdirSync(dirname(dest), { recursive: true });
-    copyFileSync(file, dest);
+const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--",
+  "server", "shared", "plugins", "formal", "tests", "src", "packaging/guest", "package.json", "tsconfig.json"], { encoding: "utf8" }).split("\0").filter(Boolean);
+const clean = new Map(), queue = [...mutations];
+let failed = 0;
+
+// Each worker plants its faults in its own copy, one at a time.
+async function worker() {
+  const cwd = mkdtempSync(join(tmpdir(), "authorization-"));
+  try {
+    for (const file of files) {
+      const dest = join(cwd, file);
+      mkdirSync(dirname(dest), { recursive: true });
+      copyFileSync(file, dest);
+    }
+    symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "junction");
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [name, label, file, from, to] = next;
+      const path = join(cwd, file);
+      const original = readFileSync(path, "utf8");
+      try {
+        assert.equal(original.split(from).length, 2, "Mutation must match exactly once " + from);
+        // Every fault is undone before the next one, so one clean run per scenario is enough.
+        const key = name + "\0" + label;
+        if (!clean.has(key)) clean.set(key, run(cwd, name, label, false));
+        await clean.get(key);
+        writeFileSync(path, original.replace(from, to));
+        await run(cwd, name, label, true);
+        console.log("Detected", name, label);
+      } catch (error) {
+        failed += 1;
+        console.error("NOT DETECTED", name, label, "\n  " + from + "\n", error);
+      } finally {
+        writeFileSync(path, original);
+      }
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
   }
-  symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "junction");
-  for (const [name, label, file, from, to] of mutations) {
-    const path = join(cwd, file);
-    const original = readFileSync(path, "utf8");
-    assert.equal(original.split(from).length, 2, "Mutation must match exactly once " + from);
-    run(name, label, false);
-    writeFileSync(path, original.replace(from, to));
-    run(name, label, true);
-    writeFileSync(path, original);
-    console.log("Detected", name, label);
-  }
-} finally {
-  rmSync(cwd, { recursive: true, force: true });
 }
+
+await Promise.all(Array.from({ length: Math.max(1, Math.min(3, Math.floor(availableParallelism() / 2))) }, worker));
+if (failed) process.exitCode = 1;
+else console.log("All " + mutations.length + " planted faults were detected.");

@@ -167,8 +167,9 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
   assert.ok(document.body.textContent.includes("Contract review"));
 
   // 7. Opening SkillDetails lazily fetches full instructions & references, surfaces error + retry cleanly.
-  const notesDetailsBtn = document.querySelector(`button[aria-label="${en["skills.readMoreAria"].replace("{name}", "Structured Markdown & Obsidian notes")}"]`);
-  await click(notesDetailsBtn);
+  const notesDetailsBtns = document.querySelectorAll(`button[aria-label="${en["skills.readMoreAria"].replace("{name}", "Structured Markdown & Obsidian notes")}"]`);
+  assert.equal(notesDetailsBtns.length, 1);
+  await click(notesDetailsBtns[0]);
   const dialog = () => document.querySelector("[role=dialog]");
   assert.ok(dialog());
   assert.ok(dialog().textContent.includes(en["skills.details.loadFailed"]));
@@ -186,6 +187,26 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
 
   const closeBtn = dialog().querySelector(`button[aria-label="${en["common.close"]}"]`);
   await click(closeBtn);
+  assert.equal(dialog(), null);
+
+  // Installed configurable plugins render an explicit Configure button; available plugins render Details + Add.
+  const visualsConfigureBtns = document.querySelectorAll(`button[aria-label="${en["skills.configureAria"].replace("{name}", "Visuals")}"]`);
+  assert.equal(visualsConfigureBtns.length, 1);
+  assert.equal(visualsConfigureBtns[0].textContent, en["skills.configure"]);
+  await click(visualsConfigureBtns[0]);
+  assert.ok(dialog());
+  assert.ok(dialog().textContent.includes("Visuals"));
+  await click(dialog().querySelector(`button[aria-label="${en["common.close"]}"]`));
+  assert.equal(dialog(), null);
+
+  const telegramDetailsBtns = document.querySelectorAll(`button[aria-label="${en["skills.readMoreAria"].replace("{name}", "Telegram")}"]`);
+  assert.equal(telegramDetailsBtns.length, 1);
+  assert.equal(telegramDetailsBtns[0].textContent, en["connections.details"]);
+  assert.ok(document.querySelector(`button[aria-label="${en["skills.addAria"].replace("{name}", "Telegram")}"]`));
+  await click(telegramDetailsBtns[0]);
+  assert.ok(dialog());
+  assert.ok(dialog().textContent.includes("Telegram"));
+  await click(dialog().querySelector(`button[aria-label="${en["common.close"]}"]`));
   assert.equal(dialog(), null);
 
   // A missing provider opens a choice, and a ready equivalent removes the prompt on both surfaces.

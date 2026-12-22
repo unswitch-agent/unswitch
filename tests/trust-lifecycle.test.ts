@@ -185,7 +185,7 @@ it("all 128 signed permission transitions agree with runtime disclosure and actu
   t.diagnostic("16 states, 128 signed edits, 128 source subsets, 256 broker requests");
 });
 
-it("a verified superset covers smaller requests only within the same model purpose", async t => {
+it("one saved choice per model covers every purpose and kind of content, and no other model", async t => {
   const { AUXILIARY_PURPOSES } = await import("../server/broker/protocol.ts");
   const { ProviderCheckChannel } = await import("../server/broker/provider-authority.ts");
   const prompts: DispatchPermission[] = [];
@@ -196,14 +196,18 @@ it("a verified superset covers smaller requests only within the same model purpo
   const signal = AbortSignal.timeout(10000);
   await broker.vault.writeSecret(destination.provider, "synthetic-model-key");
   const image = { type: "image", data: "fixture" };
-  for (const purpose of [...AUXILIARY_PURPOSES, undefined]) {
-    const count = prompts.length;
-    for (const messages of [[message, tool, image], [message, tool], [message, image], [message]]) {
-      await transactions.grants.run({ type: "req", id: 1, method: "llm.completeSimple", purpose }, channel, signal,
-        () => transactions.model(destination.provider, destination.id, { messages }, signal, "completion"));
-      assert.equal(prompts.length - count, 1, purpose ?? "general");
+  // The narrowest request comes first, which is how a chat normally grows.
+  for (const [index, model] of [destination.id, "google/other-model"].entries()) {
+    for (const purpose of [undefined, ...AUXILIARY_PURPOSES]) {
+      for (const messages of [[message], [message, image], [message, tool], [message, tool, image]]) {
+        await transactions.grants.run({ type: "req", id: 1, method: "llm.completeSimple", purpose }, channel, signal,
+          () => transactions.model(destination.provider, model, { messages }, signal, "completion"));
+        assert.equal(prompts.length, index + 1, purpose ?? "general");
+      }
     }
   }
+  assert.deepEqual(transactions.grants.snapshot().saved.map(row => [row.model, row.purpose, row.reach]),
+    [[destination.id, "Model", "everywhere"], ["google/other-model", "Model", "everywhere"]]);
 });
 
 it("a local verification deadline reports a timeout without a general permission request", async t => {

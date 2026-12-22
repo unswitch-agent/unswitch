@@ -18,6 +18,15 @@ export async function disclosureDecision(part: ApprovalPart) {
 export async function sendApproval(chatId: string, part: ApprovalPart, body: Omit<DecisionBody, "partId">) {
   const offer = deriveRememberOffer(part);
   const request: DecisionBody = { ...body, partId: part.id, ...(body.decision === "approve" ? await disclosureDecision(part) : {}) };
+  // A single approval on a scheduled run covers that call only. Always allow reaches the vault from any card.
+  const always = body.always === true && body.via === "click";
+  if (body.decision === "approve" && (!part.scheduled || always)) {
+    if (offer?.kind === "account-read-auto" && offer.app === part.app && part.readAccess?.app === part.app) {
+      request.readAccess = part.readAccess;
+    } else if (offer?.kind === "health-read-auto" && offer.target.provider === part.app) {
+      request.readAccess = { app: offer.target.provider, duration: "chat", ...(offer.target.scheduled ? { scheduled: true } : {}) };
+    }
+  }
   if (body.decision === "approve" && !part.scheduled) {
     if (part.app === "model-provider" && offer?.kind === "model-disclosure" && part.modelDisclosureProvider &&
         (offer.scope === "images" || body.always && body.via === "click")) {
@@ -26,13 +35,8 @@ export async function sendApproval(chatId: string, part: ApprovalPart, body: Omi
     if (part.changeAccess && body.always && body.via === "click" && (offer?.kind === "sensitive" || offer?.kind === "standing")) {
       request.changeAccess = part.changeAccess;
     }
-    if (offer?.kind === "account-read-auto" && offer.app === part.app && part.readAccess?.app === part.app) {
-      request.readAccess = part.readAccess;
-    } else if (offer?.kind === "health-read-auto" && !offer.target.scheduled && offer.target.provider === part.app) {
-      request.readAccess = { app: offer.target.provider, duration: "chat" };
-    }
   }
-  if (body.decision === "approve" && part.app === "openbudget" && part.kind === "read" && !part.scheduled &&
+  if (body.decision === "approve" && part.app === "openbudget" && part.kind === "read" && (!part.scheduled || always) &&
       offer?.kind === "plugin-read-auto" && offer.target.pluginId === "openbudget" && part.details) {
     let details: unknown;
     try { details = JSON.parse(part.details); } catch { throw new Error(t("dispatch.failed")); }

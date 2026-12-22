@@ -67,6 +67,7 @@ export const PERMISSION_OWNERS: Readonly<Record<string, Readonly<Record<string, 
   },
   Settings: {
     scheduledConnectors: ["server/schedules/connectors.ts"],
+    scheduledReads: ["server/schedules/connectors.ts"],
     modelDisclosure: ["server/store/model-context.ts"],
     modelDisclosureProvider: ["server/store/model-context.ts"],
     otherModelPermissions: ["server/store/model-context.ts"],

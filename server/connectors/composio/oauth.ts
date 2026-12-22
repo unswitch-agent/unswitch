@@ -22,7 +22,8 @@ let brokerComposioCache: { signedIn: boolean; expiresAt?: number | null } = {
 export async function syncComposioStatusFromBroker(): Promise<void> {
   const status = await getBrokerClient()
     .call<{ signedIn: boolean; expiresAt?: number | null }>("composio.status")
-    .catch((): { signedIn: boolean; expiresAt?: number | null } => ({ signedIn: false }));
+    // A failed lookup is not a sign-out. Keep the last confirmed status.
+    .catch(() => brokerComposioCache);
   brokerComposioCache = { signedIn: Boolean(status.signedIn), expiresAt: status.expiresAt };
 }
 

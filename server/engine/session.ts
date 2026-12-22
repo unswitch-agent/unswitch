@@ -39,7 +39,7 @@ import { changeAccess, commitConsent, disclosureTrusted, type ConsentEvidence } 
 import { offerSchedulePermission } from "../schedules/consent.ts";
 import { extractUrlsFromText } from "../security/prompt-urls.ts";
 import { unwrapUntrustedForDisplay } from "../security/untrusted-text.ts";
-import { isScheduledRun, scheduledAccessSignal, scheduledAccessBinding, canScheduleTool, canScheduleConnector } from "../schedules/connectors.ts";
+import { isScheduledRun, scheduledConnections, setScheduledReadChoice, scheduledAccessSignal, scheduledAccessBinding, canScheduleTool, canScheduleConnector } from "../schedules/connectors.ts";
 import { todayAccessBinding, todayCall, todayConnector } from "../today/access.ts";
 import { validNotePath } from "../../shared/today-source.ts";
 import { beginTodayAction, liveTodayScope, settleTodayAction } from "../today/store.ts";
@@ -1343,6 +1343,8 @@ export class RunSession {
               throw new Error("Read permissions or accounts changed.");
             }
             saveAccountConsent(conn, consent);
+            // Always allow on a scheduled run replaces an earlier Ask first for schedules.
+            if (this.scheduled && consent.offer.kind === "account-read-auto") setScheduledReadChoice(this.state, conn.app, "inherit", false);
             // Only the synchronous, verified opt-in can advance this call's binding.
             readBinding = this.accountReadPlan(spec, args).binding;
             emit(this.userId, { type: "connections", connections: this.state.connections });
@@ -1734,7 +1736,7 @@ export class RunSession {
   }
 
   private accountReadPlan(spec: ToolSpec, args: unknown) {
-    return planAccountReads(spec.accountReads?.(args ?? {}, this.ctx) ?? [], this.state.connections, this.chat, this.state.settings.locale);
+    return planAccountReads(spec.accountReads?.(args ?? {}, this.ctx) ?? [], this.scheduled ? scheduledConnections(this.state) : this.state.connections, this.chat, this.state.settings.locale);
   }
 
   /** Check exact returned fields under their original account. All other copies keep full provenance. */
@@ -2246,7 +2248,7 @@ export class RunSession {
     const card: ApprovalPart = {
       type: "approval",
       ...(changes ? { changeAccess: changes } : {}),
-      ...(!this.scheduled && readGrant && readDuration && rememberOffer?.kind === "account-read-auto" ? {
+      ...(readGrant && readDuration && rememberOffer?.kind === "account-read-auto" ? {
         readAccess: {
           app: rememberOffer.app, duration: readDuration, connectedAt: readGrant.connectedAt,
           fingerprint: createHash("sha256").update(JSON.stringify(readGrant.accountId)).digest("hex"),

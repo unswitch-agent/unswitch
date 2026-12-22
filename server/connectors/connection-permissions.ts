@@ -1,5 +1,6 @@
 import { defaultAppReadPolicy } from "../store/seed.ts";
-import { savePermissions, type UserState } from "../store/db.ts";
+import { emit, LOCAL_USER, savePermissions, user, type UserState } from "../store/db.ts";
+import { scheduledReadChoice, setScheduledReadChoice } from "../schedules/connectors.ts";
 import type { AppId, ConnectedAccount, Connection, ConnectionState } from "../../shared/types.ts";
 import { liveAttachmentStorage, sameStorage } from "../../shared/attachment-storage.ts";
 import { liveAccountReadGrants, sameAccountRead, sameStandingGrant } from "../../shared/standing-grants.ts";
@@ -222,6 +223,12 @@ export function commitConnectionWithdrawal(conn: Connection, reason: "uninstall"
     readPolicyRevision: draft.readPolicyRevision,
   };
   commitPermission(conn, patch, patch);
+  // The scheduled read choice was made for this account. The next one starts by following chat.
+  const state = user(LOCAL_USER);
+  if (state.connections.includes(conn) && scheduledReadChoice(state, conn.app) !== "inherit") {
+    setScheduledReadChoice(state, conn.app, "inherit");
+    emit(LOCAL_USER, { type: "settings", settings: state.settings });
+  }
 }
 
 /** Persists a batch of discovered connection state/account changes made via `connection-permissions.ts` helpers. */

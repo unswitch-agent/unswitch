@@ -5,6 +5,7 @@ import { browserAddress, type BrowserSiteUse } from "../../shared/browser-naviga
 import { isBrowserSiteUse, type BrowserUse } from "../security/browser-use.ts";
 import { isOcrRequest } from "../../shared/online-ocr.ts";
 import { isRecord } from "../../shared/record.ts";
+import { appForSlug } from "../connectors/composio/toolkits.ts";
 import type { AccountChanges } from "../../shared/account-changes.ts";
 import { ChangeGrants } from "./change-grants.ts";
 import type { DispatchPermission, DispatchPermissions, DispatchChoice, ReadReceipt } from "../../shared/dispatch-permissions.ts";
@@ -22,11 +23,16 @@ import { authorizeProviderSend, type ProviderCheckChannel, withProviderAuthority
 
 const key = "policy:dispatch:v2";
 const legacy = "policy:dispatch:v1";
+/** Where a saved row applies. Rows saved before this existed cover chats only, as their card said. */
+const EVERYWHERE = "everywhere", SCHEDULES = "schedules";
+type Reach = typeof EVERYWHERE | typeof SCHEDULES;
 type Entry = { target?: ReadReceipt; digest: string; scopeId: string; permission: DispatchPermission };
 type Resolution = DispatchChoice | "covered";
-type Review = { digest: string; target?: ReadReceipt; permission: DispatchPermission; finish: (choice: Resolution) => void; done: Promise<void> };
+type Review = { digest: string; accepted?: ReadonlySet<string>; target?: ReadReceipt; permission: DispatchPermission; finish: (choice: Resolution) => void; done: Promise<void> };
 export type PermissionUI = { changed: (permission: DispatchPermission | null) => void; reviewForTest?: (p: DispatchPermission) => Promise<DispatchChoice> };
-type GrantOptions = { alternatives?: Scope[]; intent?: string; target?: ReadReceipt; description?: string; detail?: () => string };
+type GrantOptions = { alternatives?: Scope[]; intent?: string; target?: ReadReceipt; description?: string; detail?: () => string;
+  /** What Always allow saves. The default is this scope, everywhere the person lets the connector run. */
+  remember?: { scope?: Scope; reach?: Reach } };
 type SitePage = { scopeId: string; sessionActions: boolean };
 type Request = { method: string; chatId?: string; task?: string; purpose?: AuxiliaryPurpose; unattended: boolean; revision: number; checks: (() => void)[]; offer?: AccountChanges };
 type SignedTurn = { provider: string; hash: string; length: number; attachments: number; live: () => boolean };
@@ -72,6 +78,11 @@ function visibleScope(scope: Scope, task?: string, operation?: string): Dispatch
   if (JSON.stringify(permission).length > 3000) throw new Error("Permission scope too large. Split this request.");
   return permission;
 }
+
+const MODEL_CONTENT = "conversation text, tools and results, attachments";
+/** One choice per model. It covers every kind of content and purpose, so the same model never asks twice. */
+const wholeModel = ({ provider, model }: Scope): Scope => ({ provider, model, purpose: "Model", category: MODEL_CONTENT });
+const taskRow = (row: Entry) => !!row.permission.task || row.permission.reach === SCHEDULES;
 
 const SITE_ENROLLMENT = "hosted-browser";
 const siteScope = (origin: string, use: BrowserSiteUse) => ({ provider: origin, purpose: "Website", category: use });
@@ -134,7 +145,12 @@ export class BrokerGrants {
 
   snapshot(): DispatchPermissions {
     if (this.vault.locked) throw new Error("Unlock the vault to see saved permissions.");
-    return { pending: this.review?.permission ?? null, saved: [...this.entries().map(row => row.permission), ...this.savedChanges()] };
+    return { pending: this.review?.permission ?? null, saved: [
+      ...this.entries().map(({ permission, target }) => {
+        // Hosted rows name Composio as their provider. The list groups them under the app they belong to.
+        const app = target?.app ?? (permission.provider === "Composio" ? appForSlug(permission.account?.split(" · ")[0] ?? "") : undefined);
+        return app ? { ...permission, app } : permission;
+      }), ...this.savedChanges()] };
   }
 
   private savedChanges(): DispatchPermission[] {
@@ -142,20 +158,24 @@ export class BrokerGrants {
       ...(row.account === "*" ? {} : { account: "#" + row.account.slice(0, 10) }), changes: { app: row.app, list: [row.change] } }));
   }
 
-  private readReceipt(entry: Pick<Entry, "permission" | "digest" | "target">): ReadReceipt | undefined {
-    if (entry.permission.task) return;
+  private readReceipt(entry: Pick<Review, "permission" | "digest" | "target" | "accepted">): ReadReceipt | undefined {
+    if (entry.permission.task && !entry.accepted) return;
+    if (entry.permission.reach === SCHEDULES) return;
     if (entry.permission.provider !== "OpenBudget") return entry.target;
     const enrollment = this.budgetEnrollment();
     if (!enrollment) return;
     for (const policyKey of ["readPolicy", "investmentReadPolicy"] as const) {
-      if (entry.digest === digest([budgetScope(policyKey), null, enrollment])) return { app: "openbudget", policyKey, enrollment };
+      const rows = [null, EVERYWHERE].map(reach => digest([budgetScope(policyKey), reach, enrollment]));
+      if (rows.some(id => id === entry.digest || entry.accepted?.has(id))) return { app: "openbudget", policyKey, enrollment };
     }
   }
 
   // Executed only by the signed-action gate. A stale card, changed scope or repeated decision has no effect.
   async decide(body: unknown): Promise<{ permissionUpdated: boolean; readReceipt?: ReadReceipt }> {
     if (this.vault.locked || !isRecord(body)) return { permissionUpdated: false };
-    const { action, permission } = body;
+    const { action } = body;
+    // The app and account name are added for display. Every stored field must match.
+    const { app: _app, accountName: _name, ...permission } = isRecord(body.permission) ? body.permission : {};
     if (action === "revoke") {
       const change = this.savedChanges().find(row => isDeepStrictEqual(row, permission));
       if (change) {
@@ -166,7 +186,7 @@ export class BrokerGrants {
       const entries = this.entries();
       const entry = entries.find(row => isDeepStrictEqual(row.permission, permission));
       if (!entry) return { permissionUpdated: false };
-      if (entry.permission.purpose === "Conversation" && !entry.permission.task) this.models.clear(entry.permission.provider);
+      if (entry.permission.model && !entry.permission.task) this.models.clear(entry.permission.provider);
       for (const [id, intent] of this.intents) if (intent.provider === entry.permission.provider) this.intents.delete(id);
       for (const [id, chat] of this.chatReads) if (chat.scopeId === entry.scopeId) this.chatReads.delete(id);
       this.remove(entries.filter(row => row !== entry));
@@ -180,7 +200,7 @@ export class BrokerGrants {
     return { permissionUpdated: true, readReceipt: action === "always" ? this.readReceipt(active) : undefined };
   }
 
-  private ask(permission: DispatchPermission, signal: AbortSignal, done: Promise<void>, id: string, target?: ReadReceipt): Promise<Resolution> {
+  private ask(permission: DispatchPermission, signal: AbortSignal, done: Promise<void>, id: string, target?: ReadReceipt, accepted?: ReadonlySet<string>): Promise<Resolution> {
     if (this.ui.reviewForTest) return this.ui.reviewForTest(permission);
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]);
     deadline.throwIfAborted();
@@ -192,7 +212,7 @@ export class BrokerGrants {
         resolve(choice);
         this.ui.changed(null);
       };
-      this.review = { permission, finish, done, digest: id, target };
+      this.review = { permission, finish, done, digest: id, target, accepted };
       deadline.addEventListener("abort", cancel, { once: true });
       this.ui.changed(permission);
     });
@@ -300,8 +320,12 @@ export class BrokerGrants {
   }
 
   private save(scope: Scope, id: string, permission: DispatchPermission, target?: ReadReceipt) {
-    const saved = { digest: id, scopeId: digest([scope, permission.task ?? null]), permission, target };
-    this.saveEntries([saved]);
+    const reach = permission.reach === SCHEDULES ? SCHEDULES : null;
+    const saved = { digest: id, scopeId: digest([scope, reach]), permission, target };
+    // A wider choice replaces the narrower ones it covers. Revoking it must not bring them back.
+    this.saveEntries([saved], row => scope.model
+      ? row.permission.provider === permission.provider && row.permission.model === permission.model
+      : reach === null && !!row.permission.task && row.scopeId === digest([scope, row.permission.task]));
     return saved;
   }
 
@@ -416,7 +440,8 @@ export class BrokerGrants {
     const supersets = ["conversation text, tools and results", "conversation text, attachments", "conversation text, tools and results, attachments"]
       .filter(category => category !== scope.category && categories.every(item => category.split(", ").includes(item)))
       .map(category => ({ ...scope, category }));
-    await this.require(scope, enrollment, signal, { alternatives: supersets, intent });
+    const whole = wholeModel(scope);
+    await this.require(scope, enrollment, signal, { alternatives: [...supersets, whole], intent, remember: { scope: whole } });
   }
 
   private budgetEnrollment = () => this.vault.readBlob<{ enrollment?: string }>(OPENBUDGET_VAULT_KEY)?.enrollment;
@@ -459,8 +484,8 @@ export class BrokerGrants {
         this.revokeBudgetScope(policy);
         return;
       }
-      const id = digest([scope, null, enrolled]);
-      if (!this.entries().some(entry => entry.digest === id)) this.save(scope, id, visibleScope(scope));
+      const id = digest([scope, EVERYWHERE, enrolled]);
+      if (!this.entries().some(entry => entry.digest === id)) this.save(scope, id, { ...visibleScope(scope), reach: EVERYWHERE });
     };
   }
 
@@ -469,7 +494,7 @@ export class BrokerGrants {
     this.providerRevisions.set(scope.provider, (this.providerRevisions.get(scope.provider) ?? 0) + 1);
     for (const [id, intent] of this.intents) if (intent.provider === scope.provider) this.intents.delete(id);
     if (this.review?.permission.provider === scope.provider) this.review.finish("deny");
-    this.remove(this.entries().filter(({ permission }) => permission.provider !== scope.provider ||
+    this.remove(this.entries().filter(({ permission }) => permission.provider !== scope.provider || permission.reach === SCHEDULES ||
       (permission.category !== scope.category && !(permission.category === "Financial records" &&
         OPENBUDGET_READS.some(read => permission.purpose === read && openBudgetPolicyKey(read) === policy)))));
   }
@@ -487,23 +512,24 @@ export class BrokerGrants {
 
   // Only the paired browser can opt in. Resolve the signed target against the
   // vault at verification and again at commit, before the runtime resumes.
-  private bindRead(read: ReadScope, live: () => boolean): () => Entry {
+  private bindRead(read: Pick<ReadScope, "scope" | "enrollment"> & { target?: ReadReceipt }, live: () => boolean, reach: Reach = EVERYWHERE): () => Entry {
     const { target, scope, enrollment } = read;
     const revision = this.revision;
     const generation = this.providerRevisions.get(scope.provider);
-    const id = digest([scope, null, enrollment()]);
+    const id = digest([scope, reach, enrollment()]);
     return () => {
       if (!live() || this.vault.locked || revision !== this.revision || generation !== this.providerRevisions.get(scope.provider) ||
-          !enrollment() || id !== digest([scope, null, enrollment()])) throw new Error("Read permission changed.");
-      return { target, digest: id, scopeId: digest([scope, null]), permission: { ...visibleScope(scope), accountReads: true } };
+          !enrollment() || id !== digest([scope, reach, enrollment()])) throw new Error("Read permission changed.");
+      return { target, digest: id, scopeId: digest([scope, reach === SCHEDULES ? reach : null]), permission: { ...visibleScope(scope), accountReads: true, reach } };
     };
   }
 
-  private saveEntries(entries: Entry[]) {
+  private saveEntries(entries: Entry[], covers: (row: Entry) => boolean = () => false) {
     // Retire covered operation-level choices. They must not reappear as
     // fallback authorizations when the account-wide grant is later revoked.
-    const scopes = entries.flatMap(entry => entry.target && !entry.permission.task ? this.reads.card(entry.target)?.scope ?? [] : []);
-    const retained = this.entries().filter(entry => entry.target || entry.permission.task ||
+    const scopes = entries.flatMap(entry => entry.target && !taskRow(entry) ? this.reads.card(entry.target)?.scope ?? [] : []);
+    const forTask = ({ scopeId, permission: { task } }: Entry) => !!task && scopes.some(scope => scopeId === digest([scope, task]));
+    const retained = this.entries().filter(entry => !covers(entry) && !forTask(entry)).filter(entry => entry.target || taskRow(entry) ||
       !scopes.some(scope => scope.provider === entry.permission.provider && entry.permission.purpose === "Read" &&
         entry.scopeId === digest([{ ...scope, category: entry.permission.category }, null])));
     const merged = new Map(retained.map(entry => [entry.scopeId, entry]));
@@ -513,7 +539,7 @@ export class BrokerGrants {
     if (merged.size > 512) throw new Error("Remove a saved permission in Settings before adding another.");
     this.vault.commitPolicyBlobs({ [key]: [...merged.values()], [legacy]: [] }, {});
     const pending = this.review;
-    if (pending && entries.some(e => e.digest === pending.digest)) pending.finish("covered");
+    if (pending && entries.some(e => e.digest === pending.digest || pending.accepted?.has(e.digest))) pending.finish("covered");
     else this.ui.changed(pending?.permission ?? null);
   }
 
@@ -522,11 +548,12 @@ export class BrokerGrants {
         (body.always === true && body.via !== "click")) return;
     const read = this.reads.card(body.readAccess);
     if (!read) return;
-    const resolve = this.bindRead(read, live);
-    const duration = body.readAccess.duration;
+    const { duration, scheduled } = body.readAccess;
+    if (scheduled === true && body.always !== true) return;
+    const resolve = this.bindRead(read, live, scheduled === true ? SCHEDULES : EVERYWHERE);
     return () => {
       const entry = resolve();
-      const id = digest([chat, entry.digest]);
+      const id = digest([chat, digest([read.scope, null, read.enrollment()])]);
       if (body.always === true) {
         this.chatReads.delete(id);
         this.saveEntries([entry]);
@@ -565,7 +592,7 @@ export class BrokerGrants {
     const scopeId = target && digest([target.scope, null]);
     return () => {
       if (!live()) throw new Error("Read permission changed.");
-      const matches = (entry: Entry) => !entry.permission.task && (scopeId ? entry.scopeId === scopeId :
+      const matches = (entry: Entry) => !taskRow(entry) && (scopeId ? entry.scopeId === scopeId :
         (entry.target?.app === app || (entry.permission.purpose === "Read" &&
           (entry.permission.provider === app || entry.permission.provider === "http." + app))));
       const pending = this.review;
@@ -578,8 +605,27 @@ export class BrokerGrants {
     };
   }
 
+  /** A signed choice under Scheduled task access. It never changes what chats may do. */
+  scheduledSettings(app: string, policy: unknown, accounts: unknown, live: () => boolean) {
+    if (!["allow", "ask", "inherit"].includes(String(policy))) return;
+    const budget = app === "openbudget";
+    const reads = policy !== "allow" ? [] : !budget ? this.reads.settings(app, accounts) : !this.budgetEnrollment() ? []
+      : (["readPolicy", "investmentReadPolicy"] as const).map(key => ({ scope: budgetScope(key), enrollment: this.budgetEnrollment }));
+    const bindings = reads.map(read => this.bindRead(read, live, SCHEDULES));
+    return () => {
+      if (!live()) throw new Error("Read permission changed.");
+      if (bindings.length) return this.saveEntries(bindings.map(resolve => resolve()));
+      const current = this.entries();
+      const retained = current.filter(({ permission, target }) => permission.reach !== SCHEDULES ||
+        (budget ? permission.provider !== "OpenBudget" : target?.app !== app));
+      if (retained.length !== current.length) this.remove(retained);
+    };
+  }
+
   accountRead(read: ReadScope, signal: AbortSignal, alternatives: Scope[] = [], operation?: string) {
-    return this.require(read.scope, read.enrollment, signal, { alternatives, target: read.target, description: operation });
+    return this.require(read.scope, read.enrollment, signal, { alternatives, target: read.target, description: operation,
+      // Garmin and Oura keep separate choices for chats and schedules.
+      ...(this.reads.health(read.target.app) && this.requests.getStore()?.task ? { remember: { reach: SCHEDULES } } : {}) });
   }
 
   /** Bind a signed browser card to the exact site it named. Sensitive controls are reviewed one by one and never reach this. */
@@ -704,7 +750,11 @@ export class BrokerGrants {
         return;
       }
     }
-    const accepted = new Set([id, ...alternatives.map(alt => digest([alt, task ?? null, enrollment()]))]);
+    const website = target?.app === "browser";
+    const reach = website ? undefined : options.remember?.reach ?? EVERYWHERE;
+    const kept = options.remember?.scope ?? scope;
+    const reaches = website ? [task ?? null] : task ? [task, SCHEDULES, EVERYWHERE] : [null, EVERYWHERE];
+    const accepted = new Set([scope, ...alternatives].flatMap(item => reaches.map(kind => digest([item, kind, enrollment()]))));
     const lookup = () => this.entries().find(row => accepted.has(row.digest));
     let saved = lookup();
     if (!saved) {
@@ -716,8 +766,9 @@ export class BrokerGrants {
         if (saved) return;
         const permission = visibleScope(scope, task, description);
         if (target && target.app !== "browser") permission.accountReads = true;
+        if (reach) permission.reach = reach;
         const card = { ...permission, ...(options.detail ? { detail: options.detail() } : {}), ...(request.chatId ? { chatId: request.chatId } : {}) };
-        const choice = await this.ask(card, signal, operation, id, target);
+        const choice = await this.ask(card, signal, operation, id, target, accepted);
         if (choice === "deny") throw new Error(PERMISSION_DECLINED);
         await authorizeProviderSend();
         verify();
@@ -728,7 +779,9 @@ export class BrokerGrants {
           return;
         }
         if (choice !== "always") throw new Error("Invalid permission decision.");
-        saved = lookup() ?? this.save(scope, id, permission, target);
+        const { id: rowId, accountReads } = permission;
+        const row = { ...visibleScope(kept), id: rowId, ...(accountReads ? { accountReads } : {}), ...(reach ? { reach } : {}) };
+        saved = lookup() ?? this.save(kept, digest([kept, reach ?? null, enrollment()]), row, target);
       });
       this.pending = operation.catch(() => undefined);
       await operation;

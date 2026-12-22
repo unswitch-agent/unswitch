@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { withScheduledDispatch } from "../server/broker/client.ts";
 import { pairedReadFixture as fixture } from "./helpers/paired-read.ts";
+import { setScheduledAccess } from "../server/schedules/connectors.ts";
 import { user, LOCAL_USER } from "../server/store/db.ts";
 
 it("signed IMAP Always allow in Connections covers search, read and batch reads across chats", { timeout: 10000 }, async t => {
@@ -11,7 +12,7 @@ it("signed IMAP Always allow in Connections covers search, read and batch reads 
   assert.equal(prompts.length, 0);
   assert.equal(calls.mock.callCount(), 4);
   assert.equal((await list()).saved.length, 2);
-  await assert.rejects(withScheduledDispatch("job." + "1".repeat(64), true, () => read()), /manually/);
+  await withScheduledDispatch("job." + "1".repeat(64), true, () => read());
   const replacement = await enroll("reader@example.test");
   await assert.rejects(read("search", "first", replacement), /declined/);
   await read("read", "first", other);
@@ -150,7 +151,7 @@ it("all registered account connectors use the same signed Settings, card, reuse 
   assert.deepEqual([...covered], [...APP_IDS]);
 });
 
-it("all health providers share their signed choices across endpoints, keep tasks separate and revoke at source", async t => {
+it("all health providers share their signed choices across endpoints and schedules, and revoke at source", async t => {
   const { broker, sign, list, prompts } = await fixture(t);
   const { HEALTH_PROVIDERS } = await import("../shared/types/connections.ts");
   const { registerHealthConnectionProbe } = await import("../server/connectors/health-consent.ts");
@@ -184,9 +185,16 @@ it("all health providers share their signed choices across endpoints, keep tasks
     await Promise.all([read("/sleep?day=1"), read("/activity"), read("/sleep?day=2")]);
     assert.equal(prompts.length, before, app);
     assert.equal((await list()).saved.length, 1, app);
-    await assert.rejects(read("/sleep", "first", true), /manually/, app);
+    await read("/sleep", "first", true);
     await sign(route, { readPolicy: "chat" }, "PATCH");
     await assert.rejects(read("/activity"), /declined/, app);
+    // A choice for schedules only never opens chats, and removing it stops automatic runs.
+    setScheduledAccess(state, app, true);
+    await sign(route, { scheduledReadPolicy: "allow" }, "PATCH");
+    await read("/activity", "first", true);
+    await assert.rejects(read("/activity"), /declined/, app);
+    await sign(route, { scheduledReadPolicy: "inherit" }, "PATCH");
+    await assert.rejects(read("/activity", "first", true), /manually/, app);
     await sign(route, { readPolicy: "allow" }, "PATCH");
     await read("/activity");
     enroll("replacement-enrollment");

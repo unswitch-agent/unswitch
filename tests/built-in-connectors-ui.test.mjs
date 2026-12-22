@@ -529,7 +529,8 @@ test("inline permissions reuse the displayed choice, reset between scopes and su
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const { createRoot } = await import("react-dom/client");
-  const { PendingPermission, SavedPermissions } = await import("../src/features/chat/DispatchPermissions.tsx");
+  const { PendingPermission } = await import("../src/features/chat/DispatchPermissions.tsx");
+  const { SavedPermissions } = await import("../src/features/settings/SavedPermissions.tsx");
   const { api } = await import("../src/lib/api.ts");
   const { useApp } = await import("../src/lib/store.ts");
   const { loadCatalog } = await import("../src/locales/index.ts");

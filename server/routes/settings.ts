@@ -3,7 +3,10 @@ import { isScheduledCapabilityLocked } from "../../shared/capabilities.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { clearPairingTokens, commitSignedBrokerAction, discardSignedBrokerAction, hasPendingSignedBrokerAction, revokeOtherSessionsAsync, SignedActionExpired, verifiedBody } from "../security/gate.ts";
-import { setScheduledAccess, validScheduledConnector } from "../schedules/connectors.ts";
+import type { UserState } from "../store/db.ts";
+import { SCHEDULED_READ_CHOICES } from "../../shared/scheduled-connectors.ts";
+import { connectionIsOff } from "../connectors/connection-permissions.ts";
+import { canScheduleConnector, scheduledReadChoice, setScheduledAccess, setScheduledReadChoice, validScheduledConnector } from "../schedules/connectors.ts";
 import { scheduledComposioDisclosurePolicy, setComposioDisclosurePolicies } from "../connectors/composio/policy.ts";
 import { scheduledHealthReadPolicy, setHealthReadPolicies } from "../connectors/health-consent.ts";
 import { refreshAccountLabels } from "../connectors/composio/account-labels.ts";
@@ -18,7 +21,7 @@ import { installedWebConnectors } from "../../shared/web-policy.ts";
 
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { BRAND, SUPPORTED_LOCALES, type Locale } from "../../shared/brand.ts";
 import {
   BACKGROUND_MODEL_TIERS,
@@ -35,7 +38,7 @@ import { DataTransferError, exportUserDataZip, importUserDataZip } from "../stor
 import { clearConnections, signOutConnect } from "../connectors/composio/index.ts";
 import { clearAllDirectSecretsAsync, clearCalDavCaches, clearMacCalendarCaches } from "../connectors/direct/index.ts";
 import { disconnectAllMcp } from "../connectors/mcp.ts";
-import { notifyPluginsLocaleChanged, notifyPluginsReset, publishExtensions } from "../core/plugins.ts";
+import { hasActiveExtension, notifyPluginsLocaleChanged, notifyPluginsReset, publishExtensions } from "../core/plugins.ts";
 import { knownModel, providerIds } from "../core/providers.ts";
 import { clearRunFiles, forgetAllClaudeSessions, unlinkClaudeCode } from "../engine/claude-code/index.ts";
 import { clearContextArchive } from "../engine/context-archive.ts";
@@ -160,14 +163,34 @@ settingsRoutes.patch("/setup", async (c) => {
   return c.json(state.setup);
 });
 
+/** Ask first and Always allow differ from chat only in scheduled runs. The broker saves the signed choice first. */
+async function setScheduledReads(c: Context, state: UserState, id: unknown, value: unknown) {
+  const policy = SCHEDULED_READ_CHOICES.find(choice => choice === value);
+  const conn = state.connections.find(row => row.app === id);
+  const ready = () => conn ? conn.state === "ready" && !connectionIsOff(conn)
+    : hasActiveExtension(uid, "openbudget", { scheduled: true }) && Boolean(state.pluginSettings.openbudget?.enrollment);
+  if (typeof id !== "string" || !policy || (!conn && id !== "openbudget")) return c.json({ error: "This scheduled permission cannot be changed." }, 400);
+  // Following chat can also widen access, when chat already allows these reads.
+  const widens = policy === "allow" || (policy === "inherit" && scheduledReadChoice(state, id) === "ask");
+  const allowed = () => !widens || (canScheduleConnector(state, id) && ready());
+  if (!allowed()) return c.json({ error: "Connect this app and turn on its scheduled access first." }, 409);
+  await commitSignedBrokerAction(c);
+  if (!allowed()) return c.json({ error: "The connection changed. Check it and try again." }, 409);
+  setScheduledReadChoice(state, id, policy);
+  emit(uid, { type: "settings", settings: state.settings });
+  return c.json(state.settings);
+}
+
 settingsRoutes.patch("/settings/scheduled-connectors", async c => {
   const input = await parseJsonObject(c);
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const { id, enabled } = input;
   const state = user(uid);
+  if (input.policy !== undefined) return setScheduledReads(c, state, id, input.policy);
   if (typeof id !== "string" || typeof enabled !== "boolean" || !validScheduledConnector(state, id) || isScheduledCapabilityLocked(id)) {
     return c.json({ error: "This scheduled connector setting cannot be changed." }, 400);
   }
+  if (!enabled) await commitSignedBrokerAction(c);
   setScheduledAccess(state, id, enabled);
   if (!enabled && (id === "garmin" || id === "oura") && scheduledHealthReadPolicy(uid, id) === "allow") {
     setHealthReadPolicies(uid, id, { scheduledReadPolicy: "inherit" });
