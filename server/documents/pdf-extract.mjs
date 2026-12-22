@@ -15,8 +15,8 @@ const MAX_PDF_PREVIEW_PIXELS = 4_000_000;
 
 const require = createRequire(import.meta.url);
 const pdfjsRoot = path.dirname(require.resolve("pdfjs-dist/package.json"));
-const CMAP_DIR = path.join(pdfjsRoot, "cmaps") + path.sep;
-const STANDARD_FONT_DIR = path.join(pdfjsRoot, "standard_fonts") + path.sep;
+const CMAP_DIR = path.join(pdfjsRoot, "cmaps").replaceAll("\\", "/") + "/";
+const STANDARD_FONT_DIR = path.join(pdfjsRoot, "standard_fonts").replaceAll("\\", "/") + "/";
 
 /** Checks whether the first 1024 bytes contain the `%PDF-` file header per ISO 32000. */
 export function hasPdfHeader(bytes) {
