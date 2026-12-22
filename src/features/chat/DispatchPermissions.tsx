@@ -6,20 +6,21 @@ import { api } from "@/lib/api";
 import { useLocale, useT } from "@/lib/i18n";
 import { accountChangeLabel } from "@/features/connections/shared";
 import { useApp } from "@/lib/store";
-import { RememberPermission } from "./ApprovalPermissionChoice";
+import { AttachmentNote, RememberPermission } from "./ApprovalPermissionChoice";
 
 const isSiteUse = (value: string): value is BrowserSiteUse => BROWSER_SITE_USES.some(use => use === value);
 
 type Translate = ReturnType<typeof useT>;
 
-export function ChangeList({ changes }: { changes: NonNullable<DispatchPermission["changes"]> }) {
+/** `scheduled` is for a choice that automatic runs can use too. */
+export function ChangeList({ changes, scheduled = false }: { changes: NonNullable<DispatchPermission["changes"]>; scheduled?: boolean }) {
   const locale = useLocale();
   const conn = useApp(s => s.connections.find(c => c.app === changes.app));
   if (!conn) return null;
   return <>{changes.list.map(change => {
     const label = accountChangeLabel(conn, change, locale);
     return <bdi key={label} className="block text-xs text-ink-2">{label}</bdi>;
-  })}</>;
+  })}{scheduled && <AttachmentNote changes={changes.list} />}</>;
 }
 
 /** What the request sends or reads, in the words both the card and the saved list use. */
@@ -42,9 +43,10 @@ export function permissionPurpose(t: Translate, purpose: string): string {
     : purpose === "Speech synthesis" ? t("dispatch.speech") : purpose;
 }
 
-function rememberLabel(t: Translate, { changes, purpose, provider, model, accountReads, reach }: DispatchPermission): string {
+/** What Always allow saves. A live card and a stopped run use the same words for the same permission. */
+export function permissionRememberLabel(t: Translate, { changes, purpose, provider, model, accountReads, reach }: DispatchPermission): string {
   if (purpose === "Website") return t("dispatch.rememberSite", { site: provider });
-  if (changes) return t("dispatch.rememberChanges");
+  if (changes) return t(reach === "everywhere" ? "dispatch.rememberChangesEverywhere" : "dispatch.rememberChanges");
   if (model) return t("dispatch.rememberModel");
   if (reach === "schedules") return t("dispatch.rememberScheduledReads");
   return t(accountReads ? "dispatch.rememberReads" : "dispatch.remember");
@@ -64,7 +66,7 @@ function PermissionScope({ permission }: { permission: DispatchPermission }) {
       <span className="block text-sm text-ink-2">{t("dispatch.change")}</span>
       <ChangeList changes={permission.changes} />
       {account && <bdi className="block text-sm">{account}</bdi>}
-      <span className="block text-xs text-ink-3">{t("dispatch.interactive")}</span>
+      <span className="block text-xs text-ink-3">{t(permission.reach === "everywhere" ? "dispatch.everywhere" : "dispatch.interactive")}</span>
     </span>
   );
   return (
@@ -113,8 +115,8 @@ function PermissionReview({ permission }: { permission: DispatchPermission }) {
         </div>
         <div className="flex shrink-0 flex-wrap gap-2 border-t border-line bg-sunken/50 px-4 py-2">
           {(!permission.onceOnly || permission.changes) && <div className="w-full">
-            <RememberPermission label={rememberLabel(t, permission)}
-              note={permission.changes && <ChangeList changes={permission.changes} />} checked={always} onChange={setAlways} disabled={busy} />
+            <RememberPermission label={permissionRememberLabel(t, permission)}
+              note={permission.changes && <ChangeList changes={permission.changes} scheduled={permission.reach === "everywhere"} />} checked={always} onChange={setAlways} disabled={busy} />
           </div>}
           <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" disabled={busy} onClick={() => void decide(always ? "always" : "once")}>
             {t(always ? "disclosure.policy.allow" : "web.permissions.once")}

@@ -1,11 +1,11 @@
 import { Hono } from "hono";
 import { getBrokerClient, withProviderDispatch } from "../../server/broker/client.ts";
-import { validateClawCallRequest } from "../../server/connectors/clawcall-operations.ts";
+import { validateTelebeeRequest } from "../../server/connectors/telebee-operations.ts";
 import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
 import { optionalJsonObject, parseJsonObject } from "../../server/routes/validation.ts";
 import { LOCAL_USER as uid } from "../../server/store/db.ts";
-import { ClawCallInboundMonitor } from "./inbound-chat.ts";
-import { CLAWCALL_MANIFEST, clawcallInstructions } from "./manifest.ts";
+import { TelebeeInboundMonitor } from "./inbound-chat.ts";
+import { TELEBEE_MANIFEST, telebeeInstructions } from "./manifest.ts";
 import {
   cancelSignIn,
   currentBrokerStatus,
@@ -23,31 +23,31 @@ import {
   syncEntitlementFromSettings,
   verifyConnection,
 } from "./settings.ts";
-import { buildClawCallTools } from "./tools.ts";
+import { buildTelebeeTools } from "./tools.ts";
 
-const monitor = new ClawCallInboundMonitor(uid);
+const monitor = new TelebeeInboundMonitor(uid);
 
 async function runSettingsBrokerCall(name: string, args: Record<string, unknown>): Promise<unknown> {
   const enrollment = await verifyConnection();
-  if (!enrollment) throw new Error("Connect ClawCall first.");
-  const req = validateClawCallRequest(name, args);
+  if (!enrollment) throw new Error("Connect Telebee first.");
+  const req = validateTelebeeRequest(name, args);
   return withProviderDispatch(
-    () => { if (currentEnrollment() !== enrollment) throw new Error("ClawCall disconnected."); },
+    () => { if (currentEnrollment() !== enrollment) throw new Error("Telebee disconnected."); },
     undefined,
-    () => getBrokerClient().call<unknown>("clawcall.callTool", { ...req, enrollment }),
+    () => getBrokerClient().call<unknown>("telebee.callTool", { ...req, enrollment }),
   );
 }
 
-export const clawcallServerPlugin: BuiltInHarnessPlugin = {
-  manifest: CLAWCALL_MANIFEST,
+export const telebeeServerPlugin: BuiltInHarnessPlugin = {
+  manifest: TELEBEE_MANIFEST,
   needsSetup: () => !currentEnrollment(),
   instructions: () =>
-    clawcallInstructions(
+    telebeeInstructions(
       Boolean(currentEnrollment()),
       currentBrokerStatus()?.inboundCapable === true,
       currentEnrollment() ? currentOutboundSettings() : undefined,
     ),
-  tools: (ctx) => buildClawCallTools(ctx.locale),
+  tools: (ctx) => buildTelebeeTools(ctx.locale),
   onBrokerReady: async () => {
     monitor.stop();
     await restoreConnection();
@@ -82,7 +82,7 @@ export const clawcallServerPlugin: BuiltInHarnessPlugin = {
         c.header("Cache-Control", "no-store");
         return c.json({ authorizeUrl });
       } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : "ClawCall sign-in could not start." }, 409);
+        return c.json({ error: err instanceof Error ? err.message : "Telebee sign-in could not start." }, 409);
       }
     });
 
@@ -94,13 +94,13 @@ export const clawcallServerPlugin: BuiltInHarnessPlugin = {
     router.post("/api-key", async (c) => {
       const body = await parseJsonObject(c);
       const apiKey = typeof body?.apiKey === "string" ? body.apiKey : "";
-      if (!apiKey.trim()) return c.json({ error: "Enter a ClawCall API key." }, 400);
+      if (!apiKey.trim()) return c.json({ error: "Enter a Telebee API key." }, 400);
       try {
         await saveApiKey(apiKey);
         monitor.start();
         return c.json(await status(true));
       } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : "Could not verify the ClawCall API key." }, 400);
+        return c.json({ error: err instanceof Error ? err.message : "Could not verify the Telebee API key." }, 400);
       }
     });
 
@@ -115,15 +115,15 @@ export const clawcallServerPlugin: BuiltInHarnessPlugin = {
       const { readVersion, readPolicy, disclosurePolicy } = body ?? {};
       if (disclosurePolicy === "ask" || disclosurePolicy === "trust") {
         if (!await setDisclosurePolicy(disclosurePolicy, readVersion)) {
-          return c.json({ error: "Refresh ClawCall and try again." }, 409);
+          return c.json({ error: "Refresh Telebee and try again." }, 409);
         }
         return c.json(await status(true));
       }
       if (readPolicy !== "each" && readPolicy !== "chat" && readPolicy !== "allow") {
-        return c.json({ error: "Choose a valid ClawCall read permission." }, 400);
+        return c.json({ error: "Choose a valid Telebee read permission." }, 400);
       }
       if (!setPolicy(readPolicy, readVersion)) {
-        return c.json({ error: "Refresh ClawCall and try again." }, 409);
+        return c.json({ error: "Refresh Telebee and try again." }, 409);
       }
       return c.json(await status(true));
     });
@@ -131,7 +131,7 @@ export const clawcallServerPlugin: BuiltInHarnessPlugin = {
     router.patch("/inbound", async (c) => {
       const body = await parseJsonObject(c);
       if (!body) return c.json({ error: "Invalid inbound settings." }, 400);
-      if (!currentEnrollment()) return c.json({ error: "Connect ClawCall first." }, 409);
+      if (!currentEnrollment()) return c.json({ error: "Connect Telebee first." }, 409);
       setInboundSettings(body);
       monitor.start();
       return c.json(await status(true));
@@ -140,7 +140,7 @@ export const clawcallServerPlugin: BuiltInHarnessPlugin = {
     router.patch("/outbound", async (c) => {
       const body = await parseJsonObject(c);
       if (!body) return c.json({ error: "Invalid outbound settings." }, 400);
-      if (!currentEnrollment()) return c.json({ error: "Connect ClawCall first." }, 409);
+      if (!currentEnrollment()) return c.json({ error: "Connect Telebee first." }, 409);
       setOutboundSettings(body);
       return c.json(await status(true));
     });
@@ -151,7 +151,7 @@ export const clawcallServerPlugin: BuiltInHarnessPlugin = {
         syncEntitlementFromSettings(prefs);
         return c.json(prefs);
       } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : "Could not load ClawCall preferences." }, 400);
+        return c.json({ error: err instanceof Error ? err.message : "Could not load Telebee preferences." }, 400);
       }
     });
 
@@ -162,7 +162,7 @@ export const clawcallServerPlugin: BuiltInHarnessPlugin = {
         const prefs = await runSettingsBrokerCall("update_call_settings", body);
         return c.json(prefs);
       } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : "Could not update ClawCall preferences." }, 400);
+        return c.json({ error: err instanceof Error ? err.message : "Could not update Telebee preferences." }, 400);
       }
     });
 

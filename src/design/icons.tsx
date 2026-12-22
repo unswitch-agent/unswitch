@@ -25,7 +25,7 @@ const APP: Record<SourceId, { icon: typeof Mail; hue: string }> = {
   zoom: { icon: Video, hue: "#2868ec" },
   telegram: { icon: Send, hue: "#168cc9" },
   "slack-channel": { icon: Hash, hue: "#4a154b" },
-  clawcall: { icon: Phone, hue: "#0f766e" },
+  telebee: { icon: Phone, hue: "#0f766e" },
   shop: { icon: ShoppingBag, hue: "#5a31f4" },
   slack: { icon: Hash, hue: "#7b3f86" },
   notion: { icon: NotebookText, hue: "#5d574e" },

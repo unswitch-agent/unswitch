@@ -26,6 +26,7 @@ export {
 import { emailBody } from "../../html-text.ts";
 import { mailLinkWriter } from "../mail-links.ts";
 import { downloadDestinationHint } from "../download-guidance.ts";
+import { credentialFinding } from "../../disclosure/precheck.ts";
 // Direct local IMAP/SMTP connector for hosted mailboxes and the local Proton Mail Bridge.
 // All live IMAP/SMTP network calls and credential injection run exclusively inside
 // the outside Vault Broker (`server/broker/direct-accounts.ts` and `server/broker/direct-mail-transport.ts`).
@@ -376,12 +377,21 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
           if (!entry.ok) return `Folder: ${folder} | UID: ${entry.uid}\n[Could not read message: ${entry.error}]`;
           okCount++;
           if (entry.message.uidValidity) citationKeys.push(JSON.stringify([folder, entry.message.uidValidity, entry.uid]));
-          return formatReadMessage(
+          const formatted = formatReadMessage(
             entry.uid,
             entry.message,
             4_000,
             `[Message truncated at 4,000 characters in batch read. Call ${p}_read with uid=${entry.uid} for the full message.]`,
           );
+          if (credentialFinding(formatted) === "credential") {
+            const safeHeaderLines = formatted
+              .split("\n")
+              .slice(0, 8)
+              .filter((line) => /^(?:Account|Folder|UID|From|Date|Subject): /.test(line) && !credentialFinding(line));
+            const header = safeHeaderLines.length ? safeHeaderLines.join("\n") : `Folder: ${folder} | UID: ${entry.uid}`;
+            return `${header}\n\n[Message body withheld because it contains text that looks like a credential or secret.]`;
+          }
+          return formatted;
         });
         touchDirectUsed(ctx.userId, app);
         return {

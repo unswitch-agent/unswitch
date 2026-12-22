@@ -6,6 +6,7 @@ import { BRAND } from "../../../shared/brand.ts";
 import { type ClaudeInvocation } from "../../broker/claude-invocation.ts";
 export { findBinary } from "../../broker/claude-invocation.ts";
 import { type BrokerChildHandle, getBrokerClient } from "../../broker/client.ts";
+import type { BlockedRequest } from "../../broker/protocol.ts";
 import { MAX_STANDARD_BODY_BYTES } from "../../security/http-gateway.ts";
 import { DATA_DIR } from "../../store/data-dir.ts";
 
@@ -27,6 +28,7 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  blocked?: BlockedRequest;
 }
 
 export function spawnClaudeCodeAsync(invocation: ClaudeInvocation): Promise<BrokerChildHandle> {
@@ -68,7 +70,7 @@ export function exec(
         });
         events.on("close", (code: number | null) => {
           cleanup();
-          resolve({ code, stdout, stderr, timedOut });
+          resolve({ code, stdout, stderr, timedOut, blocked: child.blocked });
         });
         child.stdin?.on("error", () => undefined);
         if (options.signal?.aborted) { cancel(); return; }

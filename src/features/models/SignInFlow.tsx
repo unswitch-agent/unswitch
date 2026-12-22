@@ -73,6 +73,14 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
     void attempt(() => api.signInCancel(id)).then((next) => next && put(next));
   };
 
+  const submit = (value: string) => {
+    if (!state.prompt) return;
+    void api.signInAnswer(id, state.prompt.id, value).then((next) => {
+      // The live stream can already have advanced past the POST's waiting snapshot.
+      if (next.providerId === id && useApp.getState().signIns[id] === state) put(next);
+    }, () => undefined);
+  };
+
   if (state.status === "idle" || state.status === "done") {
     return (
       <Button variant="primary" size="lg" block icon={<LogIn className="size-4.5" />} onClick={start}>
@@ -85,7 +93,7 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
     return (
       <div>
         <Notice tone="bad" icon={<CircleAlert className="size-4" />} title={t("models.signInFailed")} className="mb-3">
-          {invalidAddress ? t("connectDialog.badUrl") : state.error}
+          {invalidAddress ? t("connectDialog.badUrl") : viaApp ? t("models.claudeSignInRetry") : state.error}
         </Notice>
         <Button variant="primary" size="lg" block onClick={start}>
           {t("common.tryAgain")}
@@ -100,9 +108,11 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
         <Spinner className="text-accent" />
         {state.status === "starting" ? t("models.gettingSignInPage") : state.status === "finishing" ? t("models.finishingUp") : t("models.waitingSignIn")}
       </p>
-      <p className="mt-1.5 text-sm text-ink-2">
-        {state.progress ?? (viaApp ? t("models.signInViaAppHint") : t("models.signInTabHint"))}
-      </p>
+      {(!viaApp || target || state.progress) && (
+        <p className="mt-1.5 text-sm text-ink-2">
+          {state.progress ?? (viaApp ? t("models.signInViaAppHint") : t("models.signInTabHint"))}
+        </p>
+      )}
 
       {state.code && (
         <p className="mt-3 text-sm text-ink-2">
@@ -114,7 +124,7 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
         <div className="mt-3 grid gap-2">
           <p className="text-sm font-medium text-ink">{state.prompt.message}</p>
           {state.prompt.options?.map((o) => (
-            <Button key={o.id} onClick={() => void api.signInAnswer(id, state.prompt!.id, o.id).then(put, () => undefined)}>
+            <Button key={o.id} onClick={() => submit(o.id)}>
               {o.label}
             </Button>
           ))}
@@ -129,7 +139,7 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
             const value = answer.trim();
             if (value) {
               setAnswer("");
-              void api.signInAnswer(id, state.prompt!.id, value).then(put, () => undefined);
+              submit(value);
             }
           }}
         >
@@ -155,9 +165,9 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         {target && (
-          <LinkButton size="sm" href={target} target="_blank" rel="noreferrer noopener" className="h-9">
-            <ExternalLink className="size-3.5" aria-hidden />
-            {t("models.openSignInPage")}
+          <LinkButton size="sm" href={target} target="_blank" rel="noreferrer noopener" className="h-auto! min-h-9 max-w-full py-1.5">
+            <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+            <span className="text-center whitespace-normal">{t("models.openSignInPage")}</span>
           </LinkButton>
         )}
         <Button size="sm" variant="ghost" onClick={cancel}>

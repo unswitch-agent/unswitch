@@ -27,7 +27,8 @@ import { DEFAULT_READ_CHARS } from "../core/read-budget.ts";
 import { onlineOcrForRun } from "./online-ocr.ts";
 import { assessDisclosure, applyDisclosureReview, type StagedWebReview } from "../disclosure/policy.ts";
 import { resolveSingleUntrustedTarget, restrictDisclosureTrust } from "../disclosure/targets.ts";
-import { credentialFinding, deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
+import { type CredentialPlace, locateCredential } from "../disclosure/credential-place.ts";
+import { credentialFinding, deterministicDisclosureCheck, extractHighSignalTokens, isJwtOnlyUrlFinding } from "../disclosure/precheck.ts";
 import {
   modelDisclosureBinding,
   modelDisclosureRules,
@@ -37,7 +38,8 @@ import {
 } from "../store/model-context.ts";
 import { isMcpDisclosureTrusted, parseMcpTargetCredential } from "../connectors/mcp.ts";
 import { changeAccess, commitConsent, disclosureTrusted, type ConsentEvidence } from "./remember.ts";
-import { offerSchedulePermission } from "../schedules/consent.ts";
+import { offerRefusedPermission, offerSchedulePermission } from "../schedules/consent.ts";
+import { permissionAccountName } from "../connectors/unconfirmed-reads.ts";
 import { extractUrlsFromText } from "../security/prompt-urls.ts";
 import { unwrapUntrustedForDisplay } from "../security/untrusted-text.ts";
 import { isScheduledRun, scheduledConnections, setScheduledReadChoice, scheduledAccessSignal, scheduledAccessBinding, canScheduleTool, canScheduleConnector } from "../schedules/connectors.ts";
@@ -45,7 +47,7 @@ import { todayAccessBinding, todayCall, todayConnector } from "../today/access.t
 import { validNotePath } from "../../shared/today-source.ts";
 import { beginTodayAction, liveTodayScope, settleTodayAction } from "../today/store.ts";
 import { recordTodaySource } from "../today/sources.ts";
-import type { ScheduleApproval } from "../../shared/types/schedules.ts";
+import type { ScheduleStop } from "../../shared/types/schedules.ts";
 import { resolveCardConsent } from "../security/card-consent.ts";
 import { isLookupDisclosurePlugin, canAllowBrowserChatTyping, canRememberBrowserResources, DISCLOSURE_TRUST_OWNERS, type RememberOffer } from "../../shared/consent-registry.ts";
 import { isBuiltInConnector, ownsWebPermission } from "../../shared/types.ts";
@@ -249,7 +251,7 @@ export interface RunSessionOptions {
   onPromptWaiting?: LivePromptListener;
   /** Server-owned proposal, with no user intent or prior conversation in the delegated model input. */
   liveDelegation?: { task: string };
-  /** Strictly narrowing isolation for untrusted external triggers (e.g., ClawCall inbound). Can only remove tools and ambient context. */
+  /** Strictly narrowing isolation for untrusted external triggers (e.g., Telebee inbound). Can only remove tools and ambient context. */
   restrictedExternal?: {
     onlyTools: readonly ToolSpec[];
     maxToolCalls: number;
@@ -287,7 +289,7 @@ export class RunSession {
   private readonly taskId?: string;
   private readonly task?: UserState["schedules"][number];
   private readonly taskRevision?: number;
-  stoppedFor?: ScheduleApproval;
+  stoppedFor?: ScheduleStop;
   current: ChatMessage;
   stopped = false;
   stopError?: ChatMessage["error"];
@@ -323,6 +325,8 @@ export class RunSession {
   private sentTurnMessages = new Map<string, string>();
   private desktopResults = new Map<string, { digest: string; grant: string }>();
   private usedDesktopGrant?: string;
+  /** Where the latest model request held text that looks like a credential. */
+  credentialPlace?: CredentialPlace;
   private reviewedModelEnvelope?: string;
   private incompleteDesktopGrant?: string;
   private evidenceOverflow = false;
@@ -1316,7 +1320,7 @@ export class RunSession {
       const t = translator(this.state.settings.locale);
       if (this.unattended) {
         const title = t("chat.connect", { name: conn.name });
-        return this.stopForApproval(callId, { title, app: conn.app, account: conn.account, fields: [] });
+        return this.stopForApproval(callId, { title, app: conn.app, account: conn.account, fields: [], connect: true });
       }
       if (++this.cardsShown > MAX_CARDS_PER_TURN) {
         this.setStep(callId, { status: "blocked", summary: t("chat.tooManyReviews") });
@@ -1486,8 +1490,15 @@ export class RunSession {
     const requiresEffectReview = () =>
       Boolean(declaredEffect && (trustedDisclosure ? credentialFinding(declaredEffect.outgoing) || declaredEffect.opaque
         : this.requiresOneTimeConsent(declaredEffect.outgoing, this.trackedPrivateTokens)));
+    const rawOpenUrl = args && typeof args === "object" && "url" in args ? args.url : undefined;
+    const allowJwtBrowserLink =
+      Boolean(declaredEffect) &&
+      spec.name === "browser_open" &&
+      typeof rawOpenUrl === "string" &&
+      /^@(?:mail:[a-f0-9]+|prompt:[1-9]\d{0,3})$/.test(rawOpenUrl) &&
+      isJwtOnlyUrlFinding(declaredEffect?.outgoing);
     if (transfers.some(transfer => credentialFinding(transfer.outgoing) === "credential") ||
-        (declaredEffect && credentialFinding(declaredEffect.outgoing) === "credential")) {
+        (declaredEffect && credentialFinding(declaredEffect.outgoing) === "credential" && !allowJwtBrowserLink)) {
       return runtimeMessage(this.state.settings.locale, "disclosure.credentialsBlocked");
     }
     const mandatory = transfers.filter(requiresReview);
@@ -2023,7 +2034,16 @@ export class RunSession {
     if (isLocalOnlyProvider(this.info.provider)) {
       return contextChanged() ? changedMessage : null;
     }
-    if (credentialFinding(outgoing) === "credential") return t("disclosure.credentialsBlocked");
+    this.credentialPlace = undefined;
+    if (credentialFinding(outgoing) === "credential") {
+      this.credentialPlace = locateCredential(outgoing, {
+        request: this.userText,
+        sections: [...this.systemSections, ...[...this.turnContextBlocks.values()].flat()],
+        contexts: this.turnContextBlocks.keys(),
+        parts: promptParts,
+      });
+      return t("disclosure.credentialsBlocked");
+    }
     const destination = this.info.provider + " / " + this.info.id;
     const obj = outgoing && typeof outgoing === "object" ? outgoing as Record<string, unknown> : undefined;
     const toolName = toolNameOverride ?? (typeof obj?.tool === "string" ? obj.tool : undefined);
@@ -2152,7 +2172,7 @@ export class RunSession {
     return prepared;
   }
 
-  private stopForApproval(callId: string, approval: ScheduleApproval): string {
+  private stopForApproval(callId: string, approval: ScheduleStop): string {
     const message = runtimeMessage(this.state.settings.locale, "schedule.stopped", { title: approval.title });
     this.stoppedFor = approval;
     this.current.stoppedFor = approval;
@@ -2181,11 +2201,15 @@ export class RunSession {
     const healthReadTarget = !request.noAlways && "healthReadTarget" in request ? request.healthReadTarget : undefined;
     const actionGrants = sensitiveGrants?.length ? sensitiveGrants : grant ? [grant] : [];
     const canRememberAction = request.kind !== "read" && !highRiskKind && Boolean(grant || request.folderPermission);
+    const task = Boolean(chat.scheduledTaskId && !chat.todayRunId);
+    const changes = !this.scheduled || task ? changeAccess(actionGrants, task) : undefined;
+    // The vault reviews every file transfer. A task's card must not offer a choice that would stop the next run again.
+    const unsavable = task && "fileTransfer" in review && review.fileTransfer === true;
     const resolvedApp = request.app ?? spec.app ?? "local-files";
     const browserPolicy = browserToolPolicy(spec.name, spec, resolvedApp);
     const rememberOffer = ((): RememberOffer | undefined => {
       if (modelGrant) return { kind: "model-disclosure", scope: modelGrant };
-      if (request.noAlways) return undefined;
+      if (request.noAlways || unsavable) return undefined;
       if ("accountConsent" in review && review.accountConsent && spec.onAlways && resolvedApp === review.accountConsent.offer.app) {
         return review.accountConsent.offer;
       }
@@ -2234,7 +2258,9 @@ export class RunSession {
     })();
     // Resolve after all disclosure, identity and scheduling restrictions. An
     // unclassified request must never reach a live card or a schedule receipt.
-    const consent = resolveCardConsent(rememberOffer, !modelGrant && request.noAlways ? request.oneTimeReason : undefined, {
+    const oneTimeReason = !modelGrant && request.noAlways ? request.oneTimeReason
+      : unsavable ? "ungrantable-action" : undefined;
+    const consent = resolveCardConsent(rememberOffer, oneTimeReason, {
       app: resolvedApp, kind: request.kind, reason: request.reason, tool: spec.name,
       destinationOnly: staged?.destinationOnly, privateOrigin: staged?.privateOrigin,
       unverifiedLookup: spec.app === "composio" && "transfers" in review &&
@@ -2242,7 +2268,7 @@ export class RunSession {
       multipleDestinations: "transfers" in review && new Set(review.transfers?.map(t => t.destination)).size > 1,
       verifiedRead: Boolean("accountConsent" in review && review.accountConsent || request.healthReadTarget ||
         (request.kind === "read" && request.pluginReadTarget)),
-      hasReusableTarget: Boolean(request.disclosureTrustTarget || request.webPermission || request.chatGrantTarget || grant || sensitiveGrants?.length),
+      hasReusableTarget: !unsavable && Boolean(request.disclosureTrustTarget || request.webPermission || request.chatGrantTarget || grant || sensitiveGrants?.length),
     });
     const browserSession = !this.scheduled && acceptBrowserGrant &&
       (browserPolicy === "open" || isBrowserPageAction(browserPolicy)) ? request.browserSession : undefined;
@@ -2269,10 +2295,9 @@ export class RunSession {
     }
     const readGrant = rememberOffer?.kind === "account-read-auto" && "accountConsent" in review
       ? review.accountConsent?.grant : undefined;
-    const changes = !this.scheduled && (rememberOffer?.kind === "sensitive" || rememberOffer?.kind === "standing") ? changeAccess(actionGrants) : undefined;
     const card: ApprovalPart = {
       type: "approval",
-      ...(changes ? { changeAccess: changes } : {}),
+      ...(changes && (rememberOffer?.kind === "sensitive" || rememberOffer?.kind === "standing") ? { changeAccess: changes } : {}),
       ...(readGrant && readDuration && rememberOffer?.kind === "account-read-auto" ? {
         readAccess: {
           app: rememberOffer.app, duration: readDuration, connectedAt: readGrant.connectedAt,
@@ -2339,13 +2364,15 @@ export class RunSession {
                     : card.kind === "delete"
                       ? t("approval.delete")
                       : t("approval.write");
-      const stop: ScheduleApproval = {
+      const stop: ScheduleStop = {
         title: card.title,
         app: card.app,
         account: card.account,
         kind: card.kind,
         reason: stopReason,
-        ...(card.remember ? { remember: card.remember } : { oneTimeReason: card.oneTimeReason }),
+        ...(consent.canAlways ? { remember: consent.remember } : { oneTimeReason: consent.oneTimeReason }),
+        ...(card.readAccess ? { readAccess: card.readAccess } : {}),
+        ...(card.changeAccess ? { changeAccess: card.changeAccess } : {}),
         ...(card.readDuration ? { readDuration: card.readDuration } : {}),
         ...(card.temporaryStorage ? { temporaryStorage: true } : {}),
         fields: card.fields.map(({ label, value }) => ({ label, value })),
@@ -2981,13 +3008,20 @@ export class RunSession {
 
   /** The whole cycle for one call: show the step, run the checks, run the tool, record the result. */
   /** An automatic run stops at the first permission the broker cannot find for this task. */
-  private async stopIfRefused<T>(callId: string, title: string, app: string | undefined, kind: "read" | "send", work: () => Promise<T>) {
+  private async stopIfRefused<T>(callId: string, { title, app, kind, access }: { title: string; app: string | undefined; kind: "read" | "send"; access?: () => AbortSignal }, work: () => Promise<T>) {
     if (!this.unattended) return { value: await work() };
     const { result, refused } = await trackTaskRefusal(work);
     if (refused && !this.stopped) {
       const t = translator(this.state.settings.locale);
-      return { stopped: this.stopForApproval(callId, { title, app, ...(refused === "permission" ? { kind } : {}),
-        reason: t(refused === "permission" ? "approval.taskPermission" : "approval.person"), fields: [] }) };
+      const permission = refused.by === "permission" ? refused.permission : undefined;
+      if (!permission) {
+        return { stopped: this.stopForApproval(callId, { title, app, reason: t("approval.person"), fields: [],
+          oneTimeReason: refused.by === "person" ? "ungrantable-action" : "unverified-scope" }) };
+      }
+      const account = permissionAccountName(this.userId, permission);
+      const stop: ScheduleStop = { title, app, kind: permission.changes?.list[0]?.kind ?? kind, ...(account ? { account } : {}), reason: t("approval.taskPermission"), fields: [], refused: permission };
+      offerRefusedPermission(this.userId, this.chat, stop, access?.());
+      return { stopped: this.stopForApproval(callId, stop) };
     }
     if (result.status === "rejected") throw result.reason;
     return { value: result.value };
@@ -2995,14 +3029,15 @@ export class RunSession {
 
   /** Runs the model turn. A missing task permission for the model stops the run for review. */
   async runModel<T>(work: () => Promise<T>): Promise<T | undefined> {
-    return (await this.stopIfRefused("", this.info.name, "model-provider", "send", work)).value;
+    return (await this.stopIfRefused("", { title: this.info.name, app: "model-provider", kind: "send" }, work)).value;
   }
 
   async callTool(...call: Parameters<RunSession["performTool"]>): Promise<ToolResultInfo> {
-    const [callId, toolName] = call;
+    const [callId, toolName, args] = call;
     const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
     const title = this.connection(spec?.app)?.name ?? spec?.label ?? toolName;
-    const { value, stopped } = await this.stopIfRefused(callId, title, spec?.app, "read", () => this.performTool(...call));
+    const access = spec && (() => scheduledAccessSignal(this.state, spec, args));
+    const { value, stopped } = await this.stopIfRefused(callId, { title, app: spec?.app, kind: "read", access }, () => this.performTool(...call));
     return value ?? { isError: true, localRefusal: true, text: stopped ?? "Stopped." };
   }
 

@@ -283,11 +283,11 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
     case "learning":
       set({ learning: event.learning });
       return;
-    case "clawcall.alert": {
+    case "telebee.alert": {
       if (typeof Notification === "undefined" || !window.isSecureContext || Notification.permission !== "granted") return;
       if (window.matchMedia("(pointer: coarse)").matches) return;
       try {
-        const alert = new Notification(event.title, { body: event.body, tag: `clawcall:${event.chatId}` });
+        const alert = new Notification(event.title, { body: event.body, tag: `telebee:${event.chatId}` });
         alert.onclick = () => {
           alert.close();
           window.focus();

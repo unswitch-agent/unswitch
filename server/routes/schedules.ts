@@ -2,7 +2,9 @@
 
 import { Hono } from "hono";
 import { message } from "../../shared/messages.ts";
+import type { ReadReceipt } from "../../shared/dispatch-permissions.ts";
 import { saveSchedulePermission } from "../schedules/consent.ts";
+import { commitSignedBrokerAction, discardSignedBrokerAction } from "../security/gate.ts";
 import { PermissionSaveError } from "../store/permission-commit.ts";
 import type { ModelRef, ScheduledTaskInput } from "../../shared/types.ts";
 import { findChat, LOCAL_USER, user } from "../store/db.ts";
@@ -13,7 +15,7 @@ import { parseJsonObject, plainError } from "./validation.ts";
 
 const uid = LOCAL_USER;
 
-export const scheduleRoutes = new Hono();
+export const scheduleRoutes = new Hono<{ Variables: { readReceipt?: ReadReceipt } }>();
 
 scheduleRoutes.post("/schedules", async (c) => {
   const input = await parseJsonObject(c);
@@ -87,16 +89,24 @@ scheduleRoutes.delete("/schedules/:id", (c) => {
 
 scheduleRoutes.post("/schedules/:id/permission", async c => {
   const body = await parseJsonObject(c);
-  if (!body || body.via !== "click" || typeof body.chatId !== "string" || typeof body.permissionId !== "string" ||
-      Object.keys(body).some(k => !["chatId", "permissionId", "via"].includes(k))) {
+  const { chatId, permissionId, via, ...evidence } = body ?? {};
+  if (via !== "click" || typeof chatId !== "string" || typeof permissionId !== "string" ||
+      Object.keys(evidence).some(k => !["refused", "readAccess", "changeAccess", "budgetRead"].includes(k))) {
+    await discardSignedBrokerAction(c);
     return c.json({ error: "Select a permission on the current scheduled task." }, 400);
   }
   const locale = user(uid).settings.locale;
   try {
-    if (await saveSchedulePermission(uid, c.req.param("id"), body.chatId, body.permissionId)) return c.json({ ok: true });
+    const commitVault = async () => {
+      await commitSignedBrokerAction(c, true);
+      return c.get("readReceipt");
+    };
+    if (await saveSchedulePermission(uid, { taskId: c.req.param("id"), chatId, permissionId, evidence, commitVault })) return c.json({ ok: true });
   } catch (error) {
     if (error instanceof PermissionSaveError) return c.json({ error: message(locale, "approval.saveFailed") }, 500);
     // An identity or scope that can no longer be verified needs fresh review.
+  } finally {
+    await discardSignedBrokerAction(c);
   }
   return c.json({ error: message(locale, "approval.invalidConfirmation") }, 409);
 });

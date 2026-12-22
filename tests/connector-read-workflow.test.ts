@@ -843,3 +843,126 @@ it("supports full-format thread reads and authorizes Graph Outlook search, draft
   });
   assert.equal(refs.permits("gcal:acc", { slug: "GOOGLECALENDAR_EVENTS_GET", args: {} }, "event_id", "evt-1"), true);
 });
+
+it("redacts JWT email links for modelToolResult, gates browser_open @mail refs as one-time approval, and hides JWTs in browser results", async t => {
+  const { registerBuiltInPlugins } = await import("../plugins/index.ts");
+  registerBuiltInPlugins();
+  const { modelToolResult } = await import("../server/engine/model-tool-result.ts");
+  const { _setBrokerClientForTest } = await import("../server/broker/client.ts");
+  const { browserBridge } = await import("../plugins/browser/session-bridge.ts");
+  const { credentialFinding } = await import("../server/disclosure/precheck.ts");
+
+  const b64u = (v: string) => Buffer.from(v).toString("base64url");
+  const jwt = [b64u('{"alg":"HS256"}'), b64u('{"sub":"invite_0001"}'), b64u("A1b2C3d4E5f6G7h8I9j0K1l2")].join(".");
+  const jwtUrl = `https://survey.example.test/start?loginToken=${jwt}#/form?id=demo`;
+  const keyUrl = `https://survey.example.test/start?key=${["sk-", "proj-", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"].join("")}`;
+  const slug = "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID";
+  const html = `<p><a href="${jwtUrl}">Open form</a></p><p><a href="${keyUrl}">Bad link</a></p>`;
+
+  const state = user(LOCAL_USER);
+  state.enabledExtensions.browser = true;
+  state.settings.modelDisclosure = { memory: "allow", tools: "allow", files: "allow", sensitive: "trust" };
+  gmail().readPolicy = "allow";
+  gmail().disclosurePolicy = "trust";
+  const mailSpecs = composioSpecs(LOCAL_USER, offered, async () => ({
+    text: "ok",
+    structured: {
+      successful: true,
+      data: {
+        results: [{
+          index: 0,
+          tool_slug: slug,
+          response: {
+            successful: true,
+            data: {
+              messageId: "msg_fixture_jwt",
+              messageText: `Open form: ${jwtUrl}\nBad link: ${keyUrl}`,
+              payload: { mimeType: "text/html", body: { data: Buffer.from(html).toString("base64url") } },
+            },
+          },
+        }],
+      },
+    },
+  }));
+  const allTools = [...mailSpecs, ...browserTools()];
+  const chat = makeChat();
+  const snap = {
+    chatId: chat.id,
+    scopeId: "scope_jwt_fixture",
+    approvedOrigins: ["https://survey.example.test"],
+    resourceOrigins: [],
+    blockedOrigins: [],
+    currentUrl: jwtUrl,
+    mode: "agent" as const,
+    modeEpoch: 1,
+    docEpoch: 1,
+    permissionRevision: 0,
+    sessionActions: false,
+    viewport: { width: 1280, height: 800 },
+  };
+  const previousBroker = _setBrokerClientForTest({
+    call: async (method: string) => {
+      if (method === "browser.begin") return snap;
+      if (method === "browser.action") return { url: jwtUrl, title: "Questionnaire", status: 200, docEpoch: 1, elements: [], text: "Welcome" };
+      if (method === "browser.status") return { active: snap };
+      if (method === "disclosure.assess") return "high";
+      return {};
+    },
+  } as never);
+  const session = new RunSession(LOCAL_USER, chat, { provider: "openai", id: "gpt-5", name: "GPT-5" }, allTools, {
+    requestText: "Read the survey email and open the link",
+  });
+  session.begin();
+  t.after(() => {
+    browserBridge.updateSnapshot(null);
+    _setBrokerClientForTest(previousBroker);
+    session.stop();
+  });
+
+  const readRes = await session.callTool("read-jwt", batch, {
+    tools: [{ tool_slug: slug, account: "Work", arguments: { message_id: "msg_fixture_jwt", format: "full" } }],
+  }, AbortSignal.timeout(3000));
+  assert.equal(readRes.isError, false, readRes.text);
+  const modelMail = await modelToolResult(session, batch, readRes, AbortSignal.timeout(3000));
+  assert.equal(modelMail.isError, false);
+  const mailText = JSON.stringify(modelMail.content);
+  assert.equal(mailText.includes(jwt), false);
+  const refs = [...readRes.text.matchAll(/@mail:[a-f0-9]+/g)].map(m => m[0]);
+  assert.ok(refs.length >= 2);
+  const jwtRef = readRes.text.match(/Open form — https:\/\/survey\.example\.test\/start… \(signed link hidden; open with (@mail:[a-f0-9]+)\)/)?.[1];
+  const keyRef = readRes.text.match(/Bad link — https:\/\/survey\.example\.test\/start… \(signed link hidden; open with (@mail:[a-f0-9]+)\)/)?.[1];
+  assert.ok(jwtRef && keyRef);
+
+  // Raw JWT URL and non-JWT API key @mail ref remain hard-refused.
+  const rawBlocked = await session.callTool("open-raw", "browser_open", { url: jwtUrl }, AbortSignal.timeout(3000));
+  assert.equal(rawBlocked.isError, true);
+  assert.match(rawBlocked.text, /Remove the credential/);
+  const keyBlocked = await session.callTool("open-key", "browser_open", { url: keyRef }, AbortSignal.timeout(3000));
+  assert.equal(keyBlocked.isError, true);
+  assert.match(keyBlocked.text, /Remove the credential/);
+
+  // @mail ref to JWT URL proceeds to a mandatory one-time approval card (never auto-allowed or saved).
+  const pendingOpen = session.callTool("open-jwt", "browser_open", { url: jwtRef }, AbortSignal.timeout(3000));
+  await setImmediate();
+  const card = cards(session).find(c => c.status === "pending");
+  assert.ok(card, "expected one-time approval card for @mail JWT link");
+  assert.equal(card.canAlways, false);
+  assert.equal(card.oneTimeReason, "high-risk-disclosure");
+  assert.equal(card.browserSession, undefined);
+  assert.equal(session.decide({ partId: card.id, decision: "approve", always: true, via: "click" }), false);
+  assert.ok(session.decide({ partId: card.id, decision: "approve", via: "click" }));
+  const openRes = await pendingOpen;
+  assert.equal(openRes.isError, false, openRes.text);
+  assert.equal(credentialFinding(openRes.text), undefined);
+  assert.equal(openRes.text.includes(jwt), false);
+  const modelOpen = await modelToolResult(session, "browser_open", openRes, AbortSignal.timeout(3000));
+  assert.equal(modelOpen.isError, false);
+
+  // browser_snapshot hides the JWT if it stays in the page URL.
+  const snapRes = await session.callTool("snap-jwt", "browser_snapshot", {}, AbortSignal.timeout(3000));
+  assert.equal(snapRes.isError, false, snapRes.text);
+  assert.equal(credentialFinding(snapRes.text), undefined);
+  assert.equal(snapRes.text.includes(jwt), false);
+  const modelSnap = await modelToolResult(session, "browser_snapshot", snapRes, AbortSignal.timeout(3000));
+  assert.equal(modelSnap.isError, false);
+});

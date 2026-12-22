@@ -64,6 +64,7 @@ it("shows the subscription notice and edits standing permissions for the selecte
   const sendAction = account => reviewFor(LOCAL_USER, { tools: [{ tool_slug: "OUTLOOK_SEND_EMAIL", account, arguments: {} }] }).outcome;
   for (const [locale, width] of [["en", 1280], ["en", 375], ["pt-BR", 1280], ["pt-BR", 375]]) {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: width < 400 ? 360 : 800 });
     outlook.standing = [];
     outlook.access = "ask";
     const tr = key => translate(locale, key);
@@ -156,7 +157,7 @@ it("shows the subscription notice and edits standing permissions for the selecte
     assert.equal(writeAction("Work"), "refuse");
 
     const login = "fixture-" + locale + width;
-    const expected = "disposable-fixture-code", url = "https://claude.com/cai/oauth/authorize";
+    const expected = "disposable-fixture-code", url = "https://claude.ai/oauth/authorize?z-" + "A".repeat(43);
     const delivered = [];
     registerSignInFlow(login, { start: async (update, _signal, ask) => {
       update({ status: "waiting", url });
@@ -165,6 +166,7 @@ it("shows the subscription notice and edits standing permissions for the selecte
     await act(async () => render(el(SignInFlow, { id: login, label: "Start login", viaApp: true })));
     await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent.includes("Start login")).click());
     assert.deepEqual(openedTab, [url, "_blank", "noopener,noreferrer"]);
+    assert.equal(document.querySelector("a[target='_blank']")?.href, url, "a blocked popup leaves a usable link");
     const input = document.querySelector('input[type="password"]');
     assert.ok(input?.closest("label").textContent.includes(locale === "en" ? "Claude’s sign-in page" : "login do Claude"));
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
@@ -172,11 +174,26 @@ it("shows the subscription notice and edits standing permissions for the selecte
       setter.call(input, expected);
       input.dispatchEvent(new window.Event("input", { bubbles: true }));
     });
+    const publish = (status, extra = {}) => useApp.setState(s => ({
+      signIns: { ...s.signIns, [login]: { providerId: login, status, ...extra } },
+    }));
+    const delayed = t.mock.method(api, "signInAnswer", async (id, promptId, value) => {
+      const snapshot = await signin(id, "/answer", { promptId, value });
+      publish("finishing");
+      return snapshot;
+    });
     await act(async () => document.querySelector('button[type="submit"]').click());
+    delayed.mock.restore();
     assert.deepEqual(delivered, [expected]);
-    assert.equal(input.value, "");
+    assert.ok(document.body.textContent.includes(tr("models.finishingUp")));
+    assert.equal(document.querySelector("a, input"), null);
     assert.ok(!JSON.stringify(useApp.getState().signIns[login]).includes(expected));
-
+    await act(async () => publish("error", { error: "Sign-in did not finish. Try again from Connections." }));
+    assert.ok(document.body.textContent.includes(tr("models.claudeSignInRetry")));
+    assert.ok(!document.body.textContent.includes("Try again from Connections."));
+    await act(async () => publish("starting"));
+    assert.ok(document.body.textContent.includes(tr("models.gettingSignInPage")));
+    assert.ok(!document.body.textContent.includes(tr("models.signInViaAppHint")));
   }
 
   // Reproduce the direct mail settings with an account-wide draft exception and disclosure trust.

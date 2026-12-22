@@ -1,4 +1,4 @@
-// Vault Broker adapter for ClawCall (`https://api.clawcall.dev`).
+// Vault Broker adapter for Telebee (`https://api.telebee.ai`).
 // Supports OAuth 2.1 + PKCE S256 + DCR over MCP (primary) and REST API key fallback (`X-Api-Key`).
 // All network calls use pinned HTTPS origin with `redirect: "error"`.
 // Outbound calls, edits, and live inbound lookup replies always route through `TransactionReview` / `ctx.replyReview`.
@@ -18,26 +18,26 @@ import {
 } from "@earendil-works/pi-mcp/oauth";
 import { BRAND, brandCopy } from "../../shared/brand.ts";
 import type {
-  ClawCallBrokerStatus,
-  ClawCallInboundLookupEvent,
-  ClawCallInboundPollBatch,
-} from "../../shared/clawcall.ts";
+  TelebeeBrokerStatus,
+  TelebeeInboundLookupEvent,
+  TelebeeInboundPollBatch,
+} from "../../shared/telebee.ts";
 import { asRecord } from "../../shared/record.ts";
 import {
-  CLAWCALL_DEFAULT_GUIDE_REVISION,
-  validateClawCallRequest,
-  type ClawCallOperation,
-} from "../connectors/clawcall-operations.ts";
+  TELEBEE_DEFAULT_GUIDE_REVISION,
+  validateTelebeeRequest,
+  type TelebeeOperation,
+} from "../connectors/telebee-operations.ts";
 import { createAsyncQueue } from "../core/async-lock.ts";
 import { buildSafeMcpFetch } from "../security/mcp-http.ts";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
-import { CLAWCALL_INBOUND_STATE_KEY, CLAWCALL_VAULT_KEY } from "../store/vault-paths.ts";
+import { TELEBEE_INBOUND_STATE_KEY, TELEBEE_VAULT_KEY } from "../store/vault-paths.ts";
 import { APP_VERSION } from "../version.ts";
 import {
-  CLAWCALL_GUIDE_INDEX_URL,
-  CLAWCALL_MCP_URL,
-  CLAWCALL_ORIGIN,
-  CLAWCALL_SCOPES,
+  TELEBEE_GUIDE_INDEX_URL,
+  TELEBEE_MCP_URL,
+  TELEBEE_ORIGIN,
+  TELEBEE_SCOPES,
   extractInboundEntitlement,
   extractMcpPayload,
   isGuideRevisionMismatch,
@@ -45,25 +45,25 @@ import {
   parseCallList,
   parseGuideRevision,
   readRestJson,
-  throwClawCallHttpError,
+  throwTelebeeHttpError,
   toMcpToolCall,
   toRestRoute,
-} from "./clawcall-transport.ts";
+} from "./telebee-transport.ts";
 import { authorizeProviderSend, providerAuthority, withCredentialCheck } from "./provider-authority.ts";
 
-const OAUTH_ISSUER = CLAWCALL_ORIGIN + "/";
+const OAUTH_ISSUER = TELEBEE_ORIGIN + "/";
 const OAUTH_METADATA: AuthorizationServerMetadata = {
   issuer: OAUTH_ISSUER,
-  authorization_endpoint: CLAWCALL_ORIGIN + "/authorize",
-  token_endpoint: CLAWCALL_ORIGIN + "/token",
-  registration_endpoint: CLAWCALL_ORIGIN + "/register",
-  revocation_endpoint: CLAWCALL_ORIGIN + "/revoke",
+  authorization_endpoint: TELEBEE_ORIGIN + "/authorize",
+  token_endpoint: TELEBEE_ORIGIN + "/token",
+  registration_endpoint: TELEBEE_ORIGIN + "/register",
+  revocation_endpoint: TELEBEE_ORIGIN + "/revoke",
   token_endpoint_auth_methods_supported: ["none"],
   code_challenge_methods_supported: ["S256"],
   response_types_supported: ["code"],
 };
 
-const API_KEY_RE = /^clawcall_sk_[A-Za-z0-9_-]{8,200}$/;
+const API_KEY_RE = /^(?:telebee|clawcall)_sk_[A-Za-z0-9_-]{8,200}$/;
 const MAX_SEEN_CALL_IDS = 2000;
 const MAX_TICKETS = 64;
 const TICKET_TTL_MS = 150_000;
@@ -118,14 +118,14 @@ function readOAuthGrant(
   enrollment: string,
   entitlement: { inboundCapable: boolean; reservedNumber?: string; answeringNumbers?: string[] } = { inboundCapable: false },
 ): StoredOAuthGrant {
-  const scope = tokens.scope ?? CLAWCALL_SCOPES;
+  const scope = tokens.scope ?? TELEBEE_SCOPES;
   if (
     tokens.token_type.toLowerCase() !== "bearer" ||
     !hasValidScopes(scope) ||
     !tokens.access_token.trim() ||
     (tokens.expires_in !== undefined && tokens.expires_in <= 0)
   ) {
-    throw new Error("ClawCall did not issue a valid access token.");
+    throw new Error("Telebee did not issue a valid access token.");
   }
   return {
     mode: "oauth",
@@ -139,14 +139,14 @@ function readOAuthGrant(
   };
 }
 
-const reconnect = () => new Error("Reconnect ClawCall in Skills & Plugins and try again.");
+const reconnect = () => new Error("Reconnect Telebee in Skills & Plugins and try again.");
 
-export class BrokerClawCall {
+export class BrokerTelebee {
   private readonly send: typeof fetch;
   private readonly runRefresh = createAsyncQueue();
   private readonly tickets = new Map<string, LookupTicket>();
-  private guideRevision = CLAWCALL_DEFAULT_GUIDE_REVISION;
-  private pending?: { controller: AbortController; done: Promise<ClawCallBrokerStatus> };
+  private guideRevision = TELEBEE_DEFAULT_GUIDE_REVISION;
+  private pending?: { controller: AbortController; done: Promise<TelebeeBrokerStatus> };
   private lifetime = new AbortController();
 
   constructor(
@@ -154,12 +154,12 @@ export class BrokerClawCall {
     dataDir?: string,
     fetchOverride?: typeof fetch,
   ) {
-    this.send = fetchOverride ?? buildSafeMcpFetch(CLAWCALL_ORIGIN, dataDir);
+    this.send = fetchOverride ?? buildSafeMcpFetch(TELEBEE_ORIGIN, dataDir);
   }
 
   private load(): StoredGrant | undefined {
     if (this.vault.locked) return undefined;
-    const raw = this.vault.readBlob<StoredGrant>(CLAWCALL_VAULT_KEY);
+    const raw = this.vault.readBlob<StoredGrant>(TELEBEE_VAULT_KEY);
     if (!raw || typeof raw !== "object" || typeof raw.enrollment !== "string" || !raw.enrollment) return undefined;
     if (raw.mode === "api-key") {
       if (typeof raw.apiKey !== "string" || !API_KEY_RE.test(raw.apiKey)) return undefined;
@@ -180,7 +180,7 @@ export class BrokerClawCall {
     return undefined;
   }
 
-  status(): ClawCallBrokerStatus {
+  status(): TelebeeBrokerStatus {
     if (this.vault.locked) throw new Error("The credential vault is locked.");
     const grant = this.load();
     if (!grant) return { signedIn: false };
@@ -213,7 +213,7 @@ export class BrokerClawCall {
       );
   }
 
-  async start(emitEvent: (event: unknown) => void, signal: AbortSignal): Promise<ClawCallBrokerStatus> {
+  async start(emitEvent: (event: unknown) => void, signal: AbortSignal): Promise<TelebeeBrokerStatus> {
     this.pending?.controller.abort();
     const controller = new AbortController();
     const deadline = AbortSignal.any([signal, this.lifetime.signal, controller.signal, AbortSignal.timeout(5 * 60_000)]);
@@ -222,14 +222,14 @@ export class BrokerClawCall {
     try {
       return await done;
     } catch {
-      throw new Error(deadline.aborted ? "ClawCall sign-in was cancelled." : "ClawCall sign-in failed. Please try again.");
+      throw new Error(deadline.aborted ? "Telebee sign-in was cancelled." : "Telebee sign-in failed. Please try again.");
     } finally {
       if (this.pending?.controller === controller) this.pending = undefined;
     }
   }
 
-  private async signInOAuth(emitEvent: (event: unknown) => void, signal: AbortSignal): Promise<ClawCallBrokerStatus> {
-    const enrolled = this.vault.bindBlobEnrollment(CLAWCALL_VAULT_KEY);
+  private async signInOAuth(emitEvent: (event: unknown) => void, signal: AbortSignal): Promise<TelebeeBrokerStatus> {
+    const enrolled = this.vault.bindBlobEnrollment(TELEBEE_VAULT_KEY);
     const check = () => {
       signal.throwIfAborted();
       enrolled();
@@ -240,17 +240,17 @@ export class BrokerClawCall {
     const name = brandCopy().name;
     const callback = await OAuthCallbackServer.listen({
       host: "127.0.0.1",
-      path: "/clawcall/callback",
+      path: "/telebee/callback",
       renderPage: (page) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-        <title>ClawCall · ${name}</title><body style="font:1rem/1.5 system-ui;display:grid;place-items:center;min-height:90vh">
-        <main><h1>ClawCall</h1><p>${page.ok ? `You can close this tab and return to ${name}.` :
+        <title>Telebee · ${name}</title><body style="font:1rem/1.5 system-ui;display:grid;place-items:center;min-height:90vh">
+        <main><h1>Telebee</h1><p>${page.ok ? `You can close this tab and return to ${name}.` :
           `Sign-in failed. Return to ${name} and try again.`}</p></main></body>`,
     });
     try {
       const redirectUrl = callback.redirectUrl;
-      const registered = await registerClient(CLAWCALL_ORIGIN, {
+      const registered = await registerClient(TELEBEE_ORIGIN, {
         metadata: OAUTH_METADATA,
-        scope: CLAWCALL_SCOPES,
+        scope: TELEBEE_SCOPES,
         fetch: send,
         signal,
         clientMetadata: {
@@ -270,31 +270,31 @@ export class BrokerClawCall {
       }
       const clientInformation = { client_id: registered.client_id };
       const state = randomBytes(32).toString("base64url");
-      const { authorizationUrl, codeVerifier } = await startAuthorization(CLAWCALL_ORIGIN, {
+      const { authorizationUrl, codeVerifier } = await startAuthorization(TELEBEE_ORIGIN, {
         metadata: OAUTH_METADATA,
         clientInformation,
         redirectUrl,
-        resource: CLAWCALL_MCP_URL,
+        resource: TELEBEE_MCP_URL,
         state,
-        scope: CLAWCALL_SCOPES,
+        scope: TELEBEE_SCOPES,
       });
       check();
       emitEvent({ status: "waiting", url: authorizationUrl.href });
       const response = await waitForLoopbackSignIn({
         callback,
         signal,
-        authorization: { kind: "redirect", authorizationUrl: authorizationUrl.href, state, redirectUrl, scope: CLAWCALL_SCOPES },
+        authorization: { kind: "redirect", authorizationUrl: authorizationUrl.href, state, redirectUrl, scope: TELEBEE_SCOPES },
       });
       check();
       if (response.state !== state || (response.iss !== undefined && response.iss !== OAUTH_ISSUER)) {
         throw reconnect();
       }
       emitEvent({ status: "finishing" });
-      const tokens = await exchangeAuthorizationCode(CLAWCALL_ORIGIN, {
+      const tokens = await exchangeAuthorizationCode(TELEBEE_ORIGIN, {
         metadata: OAUTH_METADATA,
         clientInformation,
         redirectUrl,
-        resource: CLAWCALL_MCP_URL,
+        resource: TELEBEE_MCP_URL,
         code: response.code,
         codeVerifier,
         fetch: send,
@@ -303,9 +303,9 @@ export class BrokerClawCall {
       check();
       const enrollment = randomUUID();
       const draft = readOAuthGrant(tokens, registered.client_id, enrollment);
-      this.vault.writeBlob(CLAWCALL_VAULT_KEY, draft);
-      this.vault.eraseBlobs([CLAWCALL_INBOUND_STATE_KEY]);
-      this.vault.invalidateBlobEnrollment(CLAWCALL_VAULT_KEY);
+      this.vault.writeBlob(TELEBEE_VAULT_KEY, draft);
+      this.vault.eraseBlobs([TELEBEE_INBOUND_STATE_KEY]);
+      this.vault.invalidateBlobEnrollment(TELEBEE_VAULT_KEY);
       this.tickets.clear();
       // Best-effort probe of inbound entitlement after saving the token.
       try {
@@ -315,7 +315,7 @@ export class BrokerClawCall {
         });
         const ent = extractInboundEntitlement(settings);
         if (this.load()?.enrollment === enrollment) {
-          this.vault.writeBlob(CLAWCALL_VAULT_KEY, { ...draft, ...ent });
+          this.vault.writeBlob(TELEBEE_VAULT_KEY, { ...draft, ...ent });
         }
       } catch {
         // Keep sign-in usable if preferences lookup fails temporarily.
@@ -326,11 +326,11 @@ export class BrokerClawCall {
     }
   }
 
-  async saveApiKey(rawKey: unknown, signal: AbortSignal): Promise<ClawCallBrokerStatus> {
+  async saveApiKey(rawKey: unknown, signal: AbortSignal): Promise<TelebeeBrokerStatus> {
     if (this.vault.locked) throw new Error("The credential vault is locked.");
     const apiKey = typeof rawKey === "string" ? rawKey.trim() : "";
     if (!API_KEY_RE.test(apiKey)) {
-      throw new Error("Enter a valid ClawCall API key starting with clawcall_sk_.");
+      throw new Error("Enter a valid Telebee API key starting with telebee_sk_.");
     }
     const deadline = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(30_000)]);
     await authorizeProviderSend();
@@ -338,16 +338,16 @@ export class BrokerClawCall {
       deadline.throwIfAborted();
       if (this.vault.locked) throw new Error("The credential vault is locked.");
     }, deadline);
-    const meRes = await send(CLAWCALL_ORIGIN + "/me", {
+    const meRes = await send(TELEBEE_ORIGIN + "/me", {
       method: "GET",
       headers: { "X-Api-Key": apiKey },
     });
     const me = await readRestJson(meRes);
-    if (!me.ok) throwClawCallHttpError(me.status, me.body);
+    if (!me.ok) throwTelebeeHttpError(me.status, me.body);
 
     let entitlement: { inboundCapable: boolean; reservedNumber?: string; answeringNumbers?: string[] } = { inboundCapable: false };
     try {
-      const prefRes = await send(CLAWCALL_ORIGIN + "/me/call-preferences", {
+      const prefRes = await send(TELEBEE_ORIGIN + "/me/call-preferences", {
         method: "GET",
         headers: { "X-Api-Key": apiKey },
       });
@@ -364,9 +364,9 @@ export class BrokerClawCall {
       keyPrefix: `${apiKey.slice(0, 16)}…`,
       ...entitlement,
     };
-    this.vault.writeBlob(CLAWCALL_VAULT_KEY, stored);
-    this.vault.eraseBlobs([CLAWCALL_INBOUND_STATE_KEY]);
-    this.vault.invalidateBlobEnrollment(CLAWCALL_VAULT_KEY);
+    this.vault.writeBlob(TELEBEE_VAULT_KEY, stored);
+    this.vault.eraseBlobs([TELEBEE_INBOUND_STATE_KEY]);
+    this.vault.invalidateBlobEnrollment(TELEBEE_VAULT_KEY);
     this.tickets.clear();
     return this.status();
   }
@@ -381,7 +381,7 @@ export class BrokerClawCall {
           token_type_hint: "refresh_token",
           client_id: existing.clientId,
         });
-        await this.send(CLAWCALL_ORIGIN + "/revoke", {
+        await this.send(TELEBEE_ORIGIN + "/revoke", {
           method: "POST",
           redirect: "error",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -390,7 +390,7 @@ export class BrokerClawCall {
         }).catch(() => undefined);
       }
       if (!this.vault.locked) {
-        this.vault.eraseBlobs([CLAWCALL_VAULT_KEY, CLAWCALL_INBOUND_STATE_KEY]);
+        this.vault.eraseBlobs([TELEBEE_VAULT_KEY, TELEBEE_INBOUND_STATE_KEY]);
       }
     } finally {
       await closing;
@@ -404,12 +404,12 @@ export class BrokerClawCall {
         const grant = load();
         if (grant.accessToken !== rejectedToken) return grant.accessToken;
         if (!grant.refreshToken) {
-          this.vault.eraseBlobs([CLAWCALL_VAULT_KEY]);
+          this.vault.eraseBlobs([TELEBEE_VAULT_KEY]);
           throw reconnect();
         }
-        const tokens = await refreshAuthorization(CLAWCALL_ORIGIN, {
+        const tokens = await refreshAuthorization(TELEBEE_ORIGIN, {
           metadata: OAUTH_METADATA,
-          resource: CLAWCALL_MCP_URL,
+          resource: TELEBEE_MCP_URL,
           clientInformation: { client_id: grant.clientId },
           refreshToken: grant.refreshToken,
           fetch: send,
@@ -417,7 +417,7 @@ export class BrokerClawCall {
         }).catch((err) => {
           load();
           if (err instanceof OAuthError && err.code === "invalid_grant") {
-            this.vault.eraseBlobs([CLAWCALL_VAULT_KEY]);
+            this.vault.eraseBlobs([TELEBEE_VAULT_KEY]);
           }
           throw reconnect();
         });
@@ -427,7 +427,7 @@ export class BrokerClawCall {
           ...(grant.reservedNumber ? { reservedNumber: grant.reservedNumber } : {}),
           ...(grant.answeringNumbers ? { answeringNumbers: grant.answeringNumbers } : {}),
         });
-        this.vault.writeBlob(CLAWCALL_VAULT_KEY, next);
+        this.vault.writeBlob(TELEBEE_VAULT_KEY, next);
         return next.accessToken;
       });
     return {
@@ -447,7 +447,7 @@ export class BrokerClawCall {
 
   private async invokeMcp(
     grant: StoredOAuthGrant,
-    op: ClawCallOperation,
+    op: TelebeeOperation,
     args: Record<string, unknown>,
     signal: AbortSignal,
     check: () => void,
@@ -464,7 +464,7 @@ export class BrokerClawCall {
     const wire = toMcpToolCall(op, args);
     try {
       await client.connect(
-        new StreamableHttpTransport({ url: CLAWCALL_MCP_URL, authProvider, fetch: send, openGetStream: false }),
+        new StreamableHttpTransport({ url: TELEBEE_MCP_URL, authProvider, fetch: send, openGetStream: false }),
       );
       await authorizeProviderSend();
       loadOAuth();
@@ -477,7 +477,7 @@ export class BrokerClawCall {
 
   private async refreshGuideRevision(signal: AbortSignal): Promise<boolean> {
     try {
-      const res = await this.send(CLAWCALL_GUIDE_INDEX_URL, {
+      const res = await this.send(TELEBEE_GUIDE_INDEX_URL, {
         method: "GET",
         redirect: "error",
         signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
@@ -494,7 +494,7 @@ export class BrokerClawCall {
 
   private async invokeRest(
     grant: StoredApiKeyGrant,
-    op: ClawCallOperation,
+    op: TelebeeOperation,
     args: Record<string, unknown>,
     signal: AbortSignal,
     check: () => void,
@@ -504,10 +504,11 @@ export class BrokerClawCall {
     const send = this.enrolledFetch(check, signal);
     const headers: Record<string, string> = { "X-Api-Key": grant.apiKey };
     if (route.body !== undefined) headers["Content-Type"] = "application/json";
+    // Telebee REST guide v1 retains the upstream X-ClawCall-Guide-Revision header name.
     if (route.needsGuideRevision) headers["X-ClawCall-Guide-Revision"] = this.guideRevision;
     await authorizeProviderSend();
     check();
-    const res = await send(CLAWCALL_ORIGIN + route.path, {
+    const res = await send(TELEBEE_ORIGIN + route.path, {
       method: route.method,
       headers,
       ...(route.body !== undefined ? { body: JSON.stringify(route.body) } : {}),
@@ -518,19 +519,19 @@ export class BrokerClawCall {
         const refreshed = await this.refreshGuideRevision(signal);
         if (refreshed) return this.invokeRest(grant, op, args, signal, check, true);
       }
-      throwClawCallHttpError(parsed.status, parsed.body);
+      throwTelebeeHttpError(parsed.status, parsed.body);
     }
     return parsed.body;
   }
 
   private async execute(
     enrollment: unknown,
-    op: ClawCallOperation,
+    op: TelebeeOperation,
     args: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<unknown> {
-    if (!providerAuthority()) throw new Error("ClawCall requires provider permission.");
-    const enrolled = this.vault.bindBlobEnrollment(CLAWCALL_VAULT_KEY);
+    if (!providerAuthority()) throw new Error("Telebee requires provider permission.");
+    const enrolled = this.vault.bindBlobEnrollment(TELEBEE_VAULT_KEY);
     const deadline = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(90_000)]);
     const check = () => {
       deadline.throwIfAborted();
@@ -549,23 +550,23 @@ export class BrokerClawCall {
   }
 
   async callTool(name: string, args: Record<string, unknown>, signal: AbortSignal, enrollment: string): Promise<unknown> {
-    const request = validateClawCallRequest(name, args);
+    const request = validateTelebeeRequest(name, args);
     const result = await this.execute(enrollment, request.name, request.args, signal);
     if (request.name === "get_call_settings") {
       const live = this.load();
       if (live && live.enrollment === enrollment) {
         const ent = extractInboundEntitlement(result);
-        this.vault.writeBlob(CLAWCALL_VAULT_KEY, { ...live, ...ent });
+        this.vault.writeBlob(TELEBEE_VAULT_KEY, { ...live, ...ent });
       }
     }
     return result;
   }
 
-  async pollInbound(enrollment: unknown, signal: AbortSignal): Promise<ClawCallInboundPollBatch> {
+  async pollInbound(enrollment: unknown, signal: AbortSignal): Promise<TelebeeInboundPollBatch> {
     const grant = this.load();
     if (!grant || grant.enrollment !== enrollment) return { calls: [], problem: "auth" };
     if (!grant.inboundCapable) return { calls: [], problem: "entitlement" };
-    const state = this.vault.readBlob<InboundCursorState>(CLAWCALL_INBOUND_STATE_KEY);
+    const state = this.vault.readBlob<InboundCursorState>(TELEBEE_INBOUND_STATE_KEY);
     const seen = new Set(Array.isArray(state?.seenCallIds) ? state.seenCallIds : []);
     const cursorMs = state?.lastCursorIso ? Date.parse(state.lastCursorIso) : NaN;
     const sinceIso = Number.isFinite(cursorMs)
@@ -590,7 +591,7 @@ export class BrokerClawCall {
       if (!nextCursor && all.length > 0) nextCursor = new Date().toISOString();
       const kept = [...seen].slice(-MAX_SEEN_CALL_IDS);
       if (this.load()?.enrollment === enrollment) {
-        this.vault.writeBlob(CLAWCALL_INBOUND_STATE_KEY, {
+        this.vault.writeBlob(TELEBEE_INBOUND_STATE_KEY, {
           ...(nextCursor ? { lastCursorIso: nextCursor } : {}),
           seenCallIds: kept,
         });
@@ -605,7 +606,7 @@ export class BrokerClawCall {
     enrollment: unknown,
     callId: unknown,
     signal: AbortSignal,
-  ): Promise<ClawCallInboundLookupEvent> {
+  ): Promise<TelebeeInboundLookupEvent> {
     const grant = this.load();
     if (!grant || grant.enrollment !== enrollment || !grant.inboundCapable) {
       return { event: "idle", activeCallIds: [] };
@@ -624,7 +625,7 @@ export class BrokerClawCall {
     const raw = await this.execute(enrollment, "track_call", { call_id: cleanId }, signal);
     const normalized = normalizeLookupEvent(cleanId, raw);
     if (normalized.event === "request" && normalized.requestId) {
-      const ticket = `cct_${randomBytes(12).toString("hex")}`;
+      const ticket = `tbt_${randomBytes(12).toString("hex")}`;
       const now = Date.now();
       for (const [tok, entry] of this.tickets) {
         if (entry.expiresAt <= now) this.tickets.delete(tok);
@@ -657,7 +658,7 @@ export class BrokerClawCall {
     const tok = typeof ticket === "string" ? ticket : "";
     const entry = this.tickets.get(tok);
     if (!entry || entry.enrollment !== grant.enrollment || entry.expiresAt <= Date.now()) {
-      throw new Error("ClawCall lookup reply ticket is invalid or expired.");
+      throw new Error("Telebee lookup reply ticket is invalid or expired.");
     }
     this.tickets.delete(tok);
     const cleanText = typeof text === "string" ? text.trim().slice(0, MAX_REPLY_CHARS) : "";
@@ -665,7 +666,7 @@ export class BrokerClawCall {
     await review({ callId: entry.callId, requestId: entry.requestId }, cleanText);
     const current = this.load();
     if (!current || current.enrollment !== grant.enrollment || Date.now() >= entry.expiresAt) {
-      throw new Error("ClawCall reply authorization expired.");
+      throw new Error("Telebee reply authorization expired.");
     }
     const raw = await this.execute(
       grant.enrollment,
@@ -674,7 +675,7 @@ export class BrokerClawCall {
       signal,
     );
     const rec = asRecord(raw);
-    if (rec?.error) throw new Error("ClawCall rejected the live reply.");
+    if (rec?.error) throw new Error("Telebee rejected the live reply.");
     return { ok: true };
   }
 }

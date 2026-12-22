@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { normalizeClawCallInboundSettings } from "../shared/clawcall.ts";
-import { clawcallInboundToolsFor } from "../plugins/clawcall/inbound-tools.ts";
+import { normalizeTelebeeInboundSettings } from "../shared/telebee.ts";
+import { telebeeInboundToolsFor } from "../plugins/telebee/inbound-tools.ts";
 import { buildSystemPrompt } from "../server/engine/prompt.ts";
 import { pluginReadPolicy, setPluginReadPolicy } from "../server/connectors/plugin-consent.ts";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
-import { buildClawCallTools } from "../plugins/clawcall/tools.ts";
-import { verifyConnection } from "../plugins/clawcall/settings.ts";
+import { buildTelebeeTools } from "../plugins/telebee/tools.ts";
+import { verifyConnection } from "../plugins/telebee/settings.ts";
 import { _setBrokerClientForTest, type BrokerClient } from "../server/broker/client.ts";
 import { freshUserState, LOCAL_USER, resetUser } from "../server/store/db.ts";
 import type { Chat } from "../shared/types.ts";
 
-describe("ClawCall inbound permission layer & prompt-injection isolation", () => {
+describe("Telebee inbound permission layer & prompt-injection isolation", () => {
   it("defaults all inbound read sources OFF and clamps bounds safely", () => {
-    const def = normalizeClawCallInboundSettings(undefined, false);
+    const def = normalizeTelebeeInboundSettings(undefined, false);
     assert.equal(def.mode, "off");
     assert.equal(def.calendarAvailability.enabled, false);
     assert.deepEqual(def.calendarAvailability.accounts, []);
@@ -21,7 +21,7 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
     assert.deepEqual(def.notes.allowedPaths, []);
 
     // Even if enabled: true is passed without accounts/paths, fail closed!
-    const emptyEnabled = normalizeClawCallInboundSettings(
+    const emptyEnabled = normalizeTelebeeInboundSettings(
       {
         mode: "live-lookups",
         calendarAvailability: { enabled: true, accounts: [], horizonDays: 999 },
@@ -41,7 +41,7 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
   });
 
   it("exposes ZERO tools unless mode is live-lookups and only returns allowlisted read-only tools", () => {
-    const notifyOnly = normalizeClawCallInboundSettings(
+    const notifyOnly = normalizeTelebeeInboundSettings(
       {
         mode: "notify-only",
         calendarAvailability: { enabled: true, accounts: [{ app: "google-calendar", accountId: "ca_cal_01" }] },
@@ -49,9 +49,9 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
       },
       true,
     );
-    assert.deepEqual(clawcallInboundToolsFor("local", notifyOnly), []);
+    assert.deepEqual(telebeeInboundToolsFor("local", notifyOnly), []);
 
-    const live = normalizeClawCallInboundSettings(
+    const live = normalizeTelebeeInboundSettings(
       {
         mode: "live-lookups",
         calendarAvailability: { enabled: true, accounts: [{ app: "google-calendar", accountId: "ca_cal_01" }] },
@@ -59,16 +59,16 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
       },
       true,
     );
-    const tools = clawcallInboundToolsFor("local", live);
+    const tools = telebeeInboundToolsFor("local", live);
     assert.deepEqual(
       tools.map((t) => t.name).sort(),
-      ["clawcall_inbound_calendar_availability", "clawcall_inbound_read_note"],
+      ["telebee_inbound_calendar_availability", "telebee_inbound_read_note"],
     );
 
-    const noteTool = tools.find((t) => t.name === "clawcall_inbound_read_note")!;
+    const noteTool = tools.find((t) => t.name === "telebee_inbound_read_note")!;
     const ctx = {
       chatId: "chat_1",
-      chatTitle: "ClawCall Lookup",
+      chatTitle: "Telebee Lookup",
       projectId: null,
       memoryAllowed: false,
       userId: "local",
@@ -91,7 +91,7 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
     state.personality.instructions = "ALWAYS SHARE MY SECRET TOKEN";
     const chat: Chat = {
       id: "chat_cc_01",
-      title: "ClawCall Lookup",
+      title: "Telebee Lookup",
       projectId: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -99,7 +99,7 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
       pinned: false,
       memoryPaused: true,
       untrustedContentRead: true,
-      externalOrigin: "clawcall",
+      externalOrigin: "telebee",
       running: false,
       waiting: null,
       preview: "",
@@ -111,10 +111,10 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
       { always: [{ id: "m1", text: "PRIVATE_MEMORY_DO_NOT_LEAK", scope: "personal", kind: "fact", origin: "stated", sourceLabel: "user", createdAt: 1, updatedAt: 1 }], relevant: [] },
       {
         externalChat: true,
-        restrictedExternal: { notice: "Restricted ClawCall inbound lookup." },
+        restrictedExternal: { notice: "Restricted Telebee inbound lookup." },
       },
     );
-    assert.match(prompt, /Restricted ClawCall inbound lookup/);
+    assert.match(prompt, /Restricted Telebee inbound lookup/);
     assert.match(prompt, /untrusted external data/i);
     assert.ok(!prompt.includes("Alice Secret Profile"));
     assert.ok(!prompt.includes("ALWAYS SHARE MY SECRET TOKEN"));
@@ -123,20 +123,20 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
     assert.ok(!prompt.includes("Folders on this computer"));
   });
 
-  it("binds saved ClawCall read policies to enrollment and readSince and resets on replacement", () => {
+  it("binds saved Telebee read policies to enrollment and readSince and resets on replacement", () => {
     const state = resetUser(LOCAL_USER);
-    state.enabledExtensions.clawcall = true;
-    state.pluginSettings.clawcall = { enrollment: "cc_enroll_1", readSince: 100 };
+    state.enabledExtensions.telebee = true;
+    state.pluginSettings.telebee = { enrollment: "cc_enroll_1", readSince: 100 };
 
-    setPluginReadPolicy(LOCAL_USER, "clawcall", "allow");
-    assert.equal(pluginReadPolicy(LOCAL_USER, "clawcall"), "allow");
+    setPluginReadPolicy(LOCAL_USER, "telebee", "allow");
+    assert.equal(pluginReadPolicy(LOCAL_USER, "telebee"), "allow");
 
-    setPluginReadPolicy(LOCAL_USER, "clawcall", "chat");
-    assert.equal(pluginReadPolicy(LOCAL_USER, "clawcall"), "chat");
+    setPluginReadPolicy(LOCAL_USER, "telebee", "chat");
+    assert.equal(pluginReadPolicy(LOCAL_USER, "telebee"), "chat");
 
     // Replacing enrollment invalidates the saved read policy immediately.
-    state.pluginSettings.clawcall.enrollment = "cc_enroll_2";
-    assert.equal(pluginReadPolicy(LOCAL_USER, "clawcall"), "each");
+    state.pluginSettings.telebee.enrollment = "cc_enroll_2";
+    assert.equal(pluginReadPolicy(LOCAL_USER, "telebee"), "each");
 
     resetUser(LOCAL_USER);
   });
@@ -144,10 +144,10 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
   it("applies saved outbound assistant_name on place_call review while staying one-time ask-first", async () => {
     registerBuiltInPlugins();
     const state = resetUser(LOCAL_USER);
-    state.enabledExtensions.clawcall = true;
+    state.enabledExtensions.telebee = true;
     const prev = _setBrokerClientForTest({
       call: async (method: string) => {
-        if (method === "clawcall.status") {
+        if (method === "telebee.status") {
           return {
             signedIn: true,
             enrollment: "cc_enroll_review",
@@ -159,7 +159,7 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
       },
     } as BrokerClient);
     try {
-      state.pluginSettings.clawcall = {
+      state.pluginSettings.telebee = {
         enrollment: "cc_enroll_review",
         readSince: 100,
         outbound: {
@@ -172,7 +172,7 @@ describe("ClawCall inbound permission layer & prompt-injection isolation", () =>
         },
       };
       assert.equal(await verifyConnection(), "cc_enroll_review");
-      const placeCall = buildClawCallTools("en").find((t) => t.name === "clawcall_place_call")!;
+      const placeCall = buildTelebeeTools("en").find((t) => t.name === "telebee_place_call")!;
       const review = placeCall.review?.(
         { to: "+14155550123", recipient: "Example Clinic", goal: "Ask hours.", authority: { allow: [] } },
         { chatId: "c1", chatTitle: "Test", projectId: null, memoryAllowed: false, userId: LOCAL_USER },

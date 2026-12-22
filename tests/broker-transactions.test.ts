@@ -7,7 +7,7 @@ import { FILE_CHUNK_BYTES } from "../server/connectors/composio/file-stage.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { BrokerComposio } from "../server/broker/composio.ts";
 import { withChatDispatch, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
-import { checkApplicationData, transactionPreview } from "../server/broker/transaction.ts";
+import { checkApplicationData, transactionPreview, TransactionReview } from "../server/broker/transaction.ts";
 import { credentialFinding } from "../server/disclosure/precheck.ts";
 import { digest } from "../server/broker/read-scopes.ts";
 
@@ -657,4 +657,57 @@ it("exhaustive trust graph for signed web access and disclosure", async t => {
   assert.equal(edges, 96);
   assert.deepEqual(prompts, []);
   t.diagnostic("2 web tools, 8 states each, 96 signed edits, 192 staged requests");
+});
+
+it("broker browser open asks once with a redacted preview for JWT-only URLs and hard-refuses non-JWT or vault secrets", async t => {
+  const b64u = (v: string) => Buffer.from(v).toString("base64url");
+  const jwt = [b64u('{"alg":"HS256"}'), b64u('{"sub":"fixture_0001"}'), b64u("A1b2C3d4E5f6G7h8I9j0K1l2")].join(".");
+  const jwtUrl = `https://survey.example.test/respond?token=${jwt}#form`;
+  const apiKey = ["sk-", "proj-", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"].join("");
+  const broker = startTestBroker();
+  t.after(broker.close);
+
+  const previews: string[] = [];
+  const review = new TransactionReview(
+    {
+      revision: 0,
+      confirmTransaction: async (message) => {
+        previews.push(message);
+      },
+    },
+    broker.vault,
+    { changed() {} },
+  );
+  const page = { scopeId: "scope_fixture", sessionActions: false, refs: new Map() };
+  const signal = AbortSignal.timeout(2000);
+
+  await review.browser(jwtUrl, { op: "open", url: jwtUrl }, signal, page);
+  assert.equal(previews.length, 1);
+  assert.match(previews[0]!, /Open signed link in browser/);
+  assert.match(previews[0]!, /https:\/\/survey\.example\.test\/respond/);
+  assert.match(previews[0]!, /JWT redacted/);
+  assert.equal(previews[0]!.includes(jwt), false);
+
+  const { ProviderCheckChannel } = await import("../server/broker/provider-authority.ts");
+  const channel = new ProviderCheckChannel(() => assert.fail("Unexpected network access"));
+  await assert.rejects(
+    review.grants.run(
+      { type: "req", id: 2, chatId: "review", method: "connector.dispatch", unattended: true },
+      channel,
+      signal,
+      () => review.browser(jwtUrl, { op: "open", url: jwtUrl }, signal, page),
+    ),
+    /person/i,
+  );
+
+  await assert.rejects(
+    review.browser("https://survey.example.test", { op: "open", url: `https://survey.example.test/?key=${apiKey}` }, signal, page),
+    /Remove the credential/,
+  );
+  await broker.vault.writeSecret("openai", apiKey);
+  await assert.rejects(
+    review.browser(jwtUrl, { op: "open", url: `${jwtUrl}&k=${apiKey}` }, signal, page),
+    /credential/i,
+  );
+  assert.equal(previews.length, 1);
 });

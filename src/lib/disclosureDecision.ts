@@ -32,9 +32,9 @@ export async function sendApproval(chatId: string, part: ApprovalPart, body: Omi
         (offer.scope === "images" || body.always && body.via === "click")) {
       request.modelConsent = { provider: part.modelDisclosureProvider, scope: offer.scope };
     }
-    if (part.changeAccess && body.always && body.via === "click" && (offer?.kind === "sensitive" || offer?.kind === "standing")) {
-      request.changeAccess = part.changeAccess;
-    }
+  }
+  if (body.decision === "approve" && always && part.changeAccess && (offer?.kind === "sensitive" || offer?.kind === "standing")) {
+    request.changeAccess = part.changeAccess;
   }
   if (body.decision === "approve" && part.app === "openbudget" && part.kind === "read" && (!part.scheduled || always) &&
       offer?.kind === "plugin-read-auto" && offer.target.pluginId === "openbudget" && part.details) {

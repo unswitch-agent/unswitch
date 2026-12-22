@@ -329,6 +329,7 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
       pathname === "/api/plugins/browser/session-permission" ||
       pathname === "/api/session/pair" ||
       /^\/api\/chats\/[a-zA-Z0-9_-]+\/live-desktop\/(start|heartbeat)$/.test(pathname) ||
+      /^\/api\/schedules\/[\w-]+\/permission$/.test(pathname) ||
       /^\/api\/chats\/[a-zA-Z0-9_-]+\/decisions$/.test(pathname)
     );
   }

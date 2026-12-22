@@ -1,15 +1,15 @@
-// Outbound-polling inbound call monitor for ClawCall (zero open ports).
-// - Finalized inbound calls create a fresh isolated `externalOrigin: "clawcall"` summary chat + quiet-hours-aware browser alert (no LLM turn).
+// Outbound-polling inbound call monitor for Telebee (zero open ports).
+// - Finalized inbound calls create a fresh isolated `externalOrigin: "telebee"` summary chat + quiet-hours-aware browser alert (no LLM turn).
 // - Opt-in live mid-call lookups run inside `restrictedExternal` with ONLY the narrowed read-only lookup tools,
 //   and deliver replies via `session.callAdapter` + `ctx.replyReview` (identical to Telegram / Slack DM).
 
 import { setTimeout as delay } from "node:timers/promises";
 import { obj, str } from "@earendil-works/pi-schema";
 import type {
-  ClawCallInboundCallSummary,
-  ClawCallInboundLookupEvent,
-  ClawCallInboundPollBatch,
-} from "../../shared/clawcall.ts";
+  TelebeeInboundCallSummary,
+  TelebeeInboundLookupEvent,
+  TelebeeInboundPollBatch,
+} from "../../shared/telebee.ts";
 import { shouldSuppressNotification } from "../../shared/notification-dedup.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 import type { Chat } from "../../shared/types.ts";
@@ -19,14 +19,14 @@ import type { ToolSpec } from "../../server/core/tools.ts";
 import { onRunCompleted, sendMessage, stopRun } from "../../server/engine/run.ts";
 import { wrapUntrusted } from "../../server/security/untrusted-text.ts";
 import { emit, newId, save, user } from "../../server/store/db.ts";
-import { clawcallInboundToolsFor } from "./inbound-tools.ts";
-import { currentBrokerStatus, currentEnrollment, currentInboundSettings, setClawCallProblem } from "./settings.ts";
+import { telebeeInboundToolsFor } from "./inbound-tools.ts";
+import { currentBrokerStatus, currentEnrollment, currentInboundSettings, setTelebeeProblem } from "./settings.ts";
 
 const FINALIZED_POLL_MS = 30_000;
 const LIVE_DISCOVER_MS = 4_000;
 const LOOKUP_TIMEOUT_MS = 120_000;
 
-function formatSummaryMessage(call: ClawCallInboundCallSummary): string {
+function formatSummaryMessage(call: TelebeeInboundCallSummary): string {
   const lines = [
     `**Inbound call received**`,
     call.caller ? `- Caller: ${call.caller}` : call.from ? `- From: ${call.from}` : "",
@@ -37,7 +37,7 @@ function formatSummaryMessage(call: ClawCallInboundCallSummary): string {
     `- Call ID: \`${call.id}\``,
   ].filter(Boolean);
   if (call.summary) {
-    lines.push("", wrapUntrusted("clawcall", call.summary, "Caller summary"));
+    lines.push("", wrapUntrusted("telebee", call.summary, "Caller summary"));
   }
   return lines.join("\n");
 }
@@ -49,7 +49,7 @@ function shouldNotify(userId: string): boolean {
   return !shouldSuppressNotification({ now: Date.now(), quietHours });
 }
 
-export class ClawCallInboundMonitor {
+export class TelebeeInboundMonitor {
   private controller?: AbortController;
   private readonly serialize = createAsyncQueue();
   private activeChatId: string | null = null;
@@ -94,7 +94,7 @@ export class ClawCallInboundMonitor {
       pinned: false,
       memoryPaused: true,
       untrustedContentRead: true,
-      externalOrigin: "clawcall",
+      externalOrigin: "telebee",
       privateSources: [],
       readGrants: [],
       running: false,
@@ -112,7 +112,7 @@ export class ClawCallInboundMonitor {
   private emitAlert(chatId: string, title: string, body: string): void {
     if (!shouldNotify(this.userId)) return;
     emit(this.userId, {
-      type: "clawcall.alert",
+      type: "telebee.alert",
       alertId: newId("alert"),
       chatId,
       title: title.slice(0, 100),
@@ -120,9 +120,9 @@ export class ClawCallInboundMonitor {
     });
   }
 
-  recordFinalizedCall(call: ClawCallInboundCallSummary): Chat {
+  recordFinalizedCall(call: TelebeeInboundCallSummary): Chat {
     const who = call.caller || call.from || call.id;
-    const chat = this.createIsolatedChat(`ClawCall · ${who}`, call.summary || call.outcome || "Inbound call received");
+    const chat = this.createIsolatedChat(`Telebee · ${who}`, call.summary || call.outcome || "Inbound call received");
     const text = formatSummaryMessage(call);
     user(this.userId).messages[chat.id] = [{
       id: newId("msg"),
@@ -140,7 +140,7 @@ export class ClawCallInboundMonitor {
     });
     this.emitAlert(
       chat.id,
-      `ClawCall · ${who}`,
+      `Telebee · ${who}`,
       call.outcome ? `Inbound call (${call.outcome}). Open chat for details.` : "Inbound call received. Open chat for details.",
     );
     return chat;
@@ -153,27 +153,27 @@ export class ClawCallInboundMonitor {
       if (inbound.mode === "off") break;
       try {
         const batch = await withProviderDispatch(
-          () => { if (!this.isActive(ctrl, enrollment)) throw new Error("ClawCall stopped."); },
+          () => { if (!this.isActive(ctrl, enrollment)) throw new Error("Telebee stopped."); },
           ctrl.signal,
-          () => getBrokerClient().call<ClawCallInboundPollBatch>("clawcall.pollInbound", { enrollment }, { signal: ctrl.signal }),
+          () => getBrokerClient().call<TelebeeInboundPollBatch>("telebee.pollInbound", { enrollment }, { signal: ctrl.signal }),
         );
         if (!this.isActive(ctrl, enrollment)) break;
         if (batch.problem === "auth") {
-          setClawCallProblem("auth");
+          setTelebeeProblem("auth");
           break;
         }
         if (batch.problem === "entitlement") break;
         if (batch.problem === "poll") {
-          setClawCallProblem("poll");
+          setTelebeeProblem("poll");
           backoff = Math.min(120_000, backoff * 2);
         } else {
-          setClawCallProblem(undefined);
+          setTelebeeProblem(undefined);
           backoff = FINALIZED_POLL_MS;
           for (const call of batch.calls) this.recordFinalizedCall(call);
         }
       } catch {
         if (!this.isActive(ctrl, enrollment)) break;
-        setClawCallProblem("poll");
+        setTelebeeProblem("poll");
         backoff = Math.min(120_000, backoff * 2);
       }
       await delay(backoff, undefined, { signal: ctrl.signal }).catch(() => undefined);
@@ -189,9 +189,9 @@ export class ClawCallInboundMonitor {
       }
       try {
         const discovery = await withProviderDispatch(
-          () => { if (!this.isActive(ctrl, enrollment)) throw new Error("ClawCall stopped."); },
+          () => { if (!this.isActive(ctrl, enrollment)) throw new Error("Telebee stopped."); },
           ctrl.signal,
-          () => getBrokerClient().call<ClawCallInboundLookupEvent>("clawcall.trackInbound", { enrollment }, { signal: ctrl.signal }),
+          () => getBrokerClient().call<TelebeeInboundLookupEvent>("telebee.trackInbound", { enrollment }, { signal: ctrl.signal }),
         );
         if (!this.isActive(ctrl, enrollment)) break;
         const callIds = discovery.activeCallIds ?? [];
@@ -209,9 +209,9 @@ export class ClawCallInboundMonitor {
   private async trackOneCall(ctrl: AbortController, enrollment: string, callId: string): Promise<void> {
     while (this.isActive(ctrl, enrollment) && currentInboundSettings().mode === "live-lookups") {
       const event = await withProviderDispatch(
-        () => { if (!this.isActive(ctrl, enrollment)) throw new Error("ClawCall stopped."); },
+        () => { if (!this.isActive(ctrl, enrollment)) throw new Error("Telebee stopped."); },
         ctrl.signal,
-        () => getBrokerClient().call<ClawCallInboundLookupEvent>("clawcall.trackInbound", { enrollment, callId }, { signal: ctrl.signal }),
+        () => getBrokerClient().call<TelebeeInboundLookupEvent>("telebee.trackInbound", { enrollment, callId }, { signal: ctrl.signal }),
       );
       if (event.event === "ended" || event.event === "taken_over" || event.event === "superseded") {
         this.lookupsPerCall.delete(callId);
@@ -231,13 +231,13 @@ export class ClawCallInboundMonitor {
   // Fixed reply adapter, never advertised to the model. Consumes the single-use ticket once
   // and always routes through outbound disclosure review with noAlways + ungrantable-action.
   private replySpec(enrollment: string, callId: string, requestId: string, ticket: string, text: string): ToolSpec {
-    const label = "Send ClawCall live reply";
-    const destination = `clawcall:${callId}`;
+    const label = "Send Telebee live reply";
+    const destination = `telebee:${callId}`;
     return {
-      name: "clawcall_inbound_lookup_reply",
-      app: "clawcall",
-      pluginId: "clawcall",
-      scheduledConnector: "clawcall",
+      name: "telebee_inbound_lookup_reply",
+      app: "telebee",
+      pluginId: "telebee",
+      scheduledConnector: "telebee",
       label,
       description: label,
       parameters: obj({ text: str() }),
@@ -276,16 +276,16 @@ export class ClawCallInboundMonitor {
       }),
       run: async (_args, _ctx, signal) => {
         await getBrokerClient().call(
-          "clawcall.replyLookup",
+          "telebee.replyLookup",
           { enrollment, ticket, text },
           { signal },
         );
-        return { text: "Live lookup reply sent to ClawCall.", summary: label, confirmedAction: true };
+        return { text: "Live lookup reply sent to Telebee.", summary: label, confirmedAction: true };
       },
     };
   }
 
-  private async handleLookup(ctrl: AbortController, enrollment: string, event: ClawCallInboundLookupEvent): Promise<void> {
+  private async handleLookup(ctrl: AbortController, enrollment: string, event: TelebeeInboundLookupEvent): Promise<void> {
     const inbound = currentInboundSettings();
     if (!this.isActive(ctrl, enrollment) || inbound.mode !== "live-lookups" || !event.callId || !event.requestId || !event.ticket || !event.prompt) {
       return;
@@ -294,16 +294,16 @@ export class ClawCallInboundMonitor {
     const requestId = event.requestId;
     const ticket = event.ticket;
     const who = event.caller || callId;
-    const chat = this.createIsolatedChat(`ClawCall Lookup · ${who}`, event.prompt);
-    this.emitAlert(chat.id, `ClawCall live lookup · ${who}`, "Review and approve before answering the caller.");
+    const chat = this.createIsolatedChat(`Telebee Lookup · ${who}`, event.prompt);
+    this.emitAlert(chat.id, `Telebee live lookup · ${who}`, "Review and approve before answering the caller.");
 
-    const onlyTools = clawcallInboundToolsFor(this.userId, inbound);
+    const onlyTools = telebeeInboundToolsFor(this.userId, inbound);
     const notice = onlyTools.length
-      ? `You are answering a live read-only lookup for an inbound ClawCall call (${callId}). Keep the answer concise (<= ${inbound.limits.maxReplyChars} chars).`
-      : `No lookup sources are shared for inbound ClawCall calls. Briefly state you do not have that information available right now.`;
+      ? `You are answering a live read-only lookup for an inbound Telebee call (${callId}). Keep the answer concise (<= ${inbound.limits.maxReplyChars} chars).`
+      : `No lookup sources are shared for inbound Telebee calls. Briefly state you do not have that information available right now.`;
     const framed = [
-      wrapUntrusted("clawcall", event.prompt, "Inbound caller lookup question"),
-      ...(event.conversationState ? [wrapUntrusted("clawcall", event.conversationState, "Call context")] : []),
+      wrapUntrusted("telebee", event.prompt, "Inbound caller lookup question"),
+      ...(event.conversationState ? [wrapUntrusted("telebee", event.conversationState, "Call context")] : []),
     ].join("\n\n");
 
     this.activeChatId = chat.id;
@@ -335,7 +335,7 @@ export class ClawCallInboundMonitor {
       );
       if (res.ok) await completion;
     } catch {
-      setClawCallProblem("delivery");
+      setTelebeeProblem("delivery");
     } finally {
       clearTimeout(timer);
       unsubscribe?.();

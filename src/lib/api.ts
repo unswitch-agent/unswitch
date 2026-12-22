@@ -2,6 +2,7 @@ import type { ScheduledReadChoice } from "../../shared/scheduled-connectors.ts";
 import type { DispatchChoice, DispatchPermission, DispatchPermissions } from "../../shared/dispatch-permissions.ts";
 import type { SensitiveChange } from "../../shared/sensitive-changes.ts";
 import type { ChatReadPlugin } from "../../shared/consent-registry.ts";
+import type { StopEvidence } from "../../shared/schedule-stop.ts";
 import type { LocalLlmStatus } from "../../shared/local-llm.ts";
 // Typed HTTP client for the local runtime API.
 // Also exports `apiRequest` so frontend plugin panels can call their `/api/plugins/<id>/*` routes.
@@ -689,8 +690,8 @@ export const api = {
   deleteSchedule: (id: string) => apiRequest<{ ok: boolean }>("DELETE", `/schedules/${encodeURIComponent(id)}`),
   runScheduleNow: (id: string) =>
     apiRequest<{ task: ScheduledTask; chat: Chat }>("POST", `/schedules/${encodeURIComponent(id)}/run`),
-  saveSchedulePermission: (id: string, chatId: string, permissionId: string) =>
-    apiRequest<{ ok: true }>("POST", `/schedules/${encodeURIComponent(id)}/permission`, { chatId, permissionId, via: "click" }),
+  saveSchedulePermission: (id: string, chatId: string, permissionId: string, evidence: StopEvidence) =>
+    apiRequest<{ ok: true }>("POST", `/schedules/${encodeURIComponent(id)}/permission`, { chatId, permissionId, via: "click", ...evidence }),
 
   autostart: () => apiRequest<AutostartStatus>("GET", "/system/autostart"),
   checkUpdate: () => apiRequest<UpdateCheckResult>("POST", "/system/check-update", {}),

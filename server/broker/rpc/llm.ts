@@ -1,7 +1,7 @@
 // Broker-hosted LLM provider & local-LLM RPC handlers (hosted inside the outside broker
 // so API keys, OAuth tokens, and model-call transports never enter the sandboxed runtime).
 
-import { type AuthEvent, type AuthPrompt, getIdentityHeaders } from "@earendil-works/pi-ai";
+import { type AuthEvent, type AuthPrompt, clampThinkingLevel, getIdentityHeaders } from "@earendil-works/pi-ai";
 import { BRAND, brandCopy } from "../../../shared/brand.ts";
 import type { LocalLlmService } from "../../local-llm/service.ts";
 import {
@@ -309,7 +309,10 @@ export class BrokerLlmHandlers {
           messages: [{ role: "user", content: "Reply with the single word: ready", timestamp: Date.now() }],
         } as Parameters<typeof this.deps.piModels.completeSimple>[1])
       : (params.context as Parameters<typeof this.deps.piModels.completeSimple>[1]);
-    const opts = apiKeyOverride || probe ? { maxTokens: 512, maxRetries: 0 } : allowedLlmOptions(params.options);
+    const opts = apiKeyOverride || probe ? {
+      maxTokens: 512, maxRetries: 0,
+      ...(probe && providerId === "openai" && model.reasoning ? { reasoning: clampThinkingLevel(model, "off") } : {}),
+    } : allowedLlmOptions(params.options);
     checkApplicationData({ modelId, context, opts });
     const zdrOption = enforceZdr
       ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }

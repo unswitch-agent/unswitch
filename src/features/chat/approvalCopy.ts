@@ -14,7 +14,7 @@ type ReadLabels = { title: MessageKey; always: MessageKey };
 // Every new private read policy needs its own matching settings and approval copy.
 const PLUGIN_READ_LABELS: Record<ReadPolicyPlugin, Record<string, ReadLabels>> = {
   telegram: { readPolicy: { title: "messaging.reads", always: "messaging.remember" } },
-  clawcall: { readPolicy: { title: "messaging.reads", always: "messaging.remember" } },
+  telebee: { readPolicy: { title: "messaging.reads", always: "messaging.remember" } },
   openbudget: {
     readPolicy: { title: "openbudget.bankReads", always: "openbudget.rememberBank" },
     investmentReadPolicy: { title: "openbudget.investmentReads", always: "openbudget.rememberInvestments" },
@@ -44,7 +44,7 @@ const NON_CONNECTION_SERVICE_KEYS = {
   openbudget: "schedules.connector.openbudget",
   telegram: "schedules.connector.telegram",
   "slack-channel": "schedules.connector.slack-channel",
-  clawcall: "schedules.connector.clawcall",
+  telebee: "schedules.connector.telebee",
   shop: "schedules.connector.shop",
   oura: "schedules.connector.oura",
   podcast: "schedules.connector.podcast",

@@ -11,6 +11,7 @@ import type { DispatchPermission } from "../shared/dispatch-permissions.ts";
 import { pairedReadFixture } from "./helpers/paired-read.ts";
 
 const friend = "friend@example.test";
+const inTask = (unattended: boolean, id = "task") => (work: () => Promise<unknown>) => withScheduledDispatch(id + "." + "a".repeat(64), unattended, work);
 const send = (to = friend): AccountChange => ({ kind: "send", sensitive: { effect: "sendMail", target: to } });
 
 async function fixture(t: TestContext) {
@@ -64,13 +65,47 @@ it("a signed Always allow covers later changes in any chat, and nothing it did n
 it("scheduled runs and requests outside a chat never use a chat permission", { timeout: 20000 }, async t => {
   const f = await fixture(t);
   await f.card();
-  const automatic = await f.change("always", { run: work => withScheduledDispatch("task." + "a".repeat(64), true, work) });
+  const automatic = await f.change("always", { run: inTask(true) });
   assert.deepEqual([automatic.cards.length, Boolean(automatic.error)], [0, true]);
-  for (const run of [(work: () => Promise<unknown>) => withScheduledDispatch("task." + "a".repeat(64), false, work), (work: () => Promise<unknown>) => work()]) {
+  const manual = await f.change("once", { run: inTask(false) });
+  assert.deepEqual([manual.cards.length, manual.cards[0]?.changes?.list, manual.cards[0]?.reach], [1, [send()], "everywhere"],
+    "a person running the task is asked, and told that saving covers schedules");
+  for (const run of [inTask(false, "today"), (work: () => Promise<unknown>) => work()]) {
     const result = await f.change("once", { run });
     assert.equal(result.cards.length, 1);
-    assert.equal(result.cards[0]?.changes, undefined, "nothing to save outside a chat");
+    assert.equal(result.cards[0]?.changes, undefined, "nothing to save outside a chat or a scheduled task");
   }
+});
+
+it("an automatic run makes only the changes saved for scheduled tasks", { timeout: 20000 }, async t => {
+  const f = await fixture(t);
+  const reaches = async () => (await f.list()).saved.map(row => row.reach);
+  const automatic = (options = {}) => f.quiet({ run: inTask(true), ...options });
+  await f.card();
+  assert.deepEqual([await reaches(), await automatic()], [[undefined], false], "a chat's choice stays in chats");
+  await f.card({ changeAccess: { ...f.access(), schedules: true } });
+  assert.deepEqual([await reaches(), await automatic(), await f.quiet()], [["everywhere"], true, true], "the wider choice replaces the other");
+  await f.card();
+  assert.deepEqual([await reaches(), await automatic()], [["everywhere"], true], "a chat's choice does not narrow it");
+  assert.equal(await automatic({ to: "stranger@example.test" }), false, "another recipient");
+  assert.equal(await automatic({ to: friend + ", stranger@example.test" }), false, "a recipient added to an allowed one");
+  assert.equal(await automatic({ account: f.other }), false, "another account");
+  assert.equal(await automatic({ run: inTask(true, "today") }), false, "Today keeps its confirmed goals");
+  const [row] = (await f.list()).saved;
+  await f.sign("permissions/dispatch", { action: "revoke", permission: row });
+  assert.deepEqual([await reaches(), await automatic(), await f.quiet()], [[], false, false], "revoking ends both");
+});
+
+it("a manual run can save the change for the automatic ones", { timeout: 20000 }, async t => {
+  const f = await fixture(t);
+  assert.equal((await f.change("always", { run: inTask(false) })).error, undefined);
+  assert.deepEqual([await f.quiet({ run: inTask(true) }), await f.quiet()], [true, true]);
+});
+
+it("Settings allows a change in chats only", { timeout: 20000 }, async t => {
+  const f = await fixture(t);
+  await f.sign("connections/imap-mail", { standingDecision: { ...f.grant(), allow: true } }, "PATCH");
+  assert.deepEqual([await f.quiet(), await f.quiet({ run: inTask(true) })], [true, false]);
 });
 
 it("a decision without a click, approval or exact changes saves nothing", { timeout: 20000 }, async t => {
@@ -78,7 +113,7 @@ it("a decision without a click, approval or exact changes saves nothing", { time
   for (const over of [
     { via: "voice" }, { via: undefined }, { always: false }, { decision: "deny" }, { changeAccess: undefined },
     { changeAccess: { ...f.access(), fingerprint: "0".repeat(64) } }, { changeAccess: { ...f.access(), connectedAt: 1 } },
-    { changeAccess: { ...f.access(), app: "gmail" } }, { changeAccess: { ...f.access(), extra: true } },
+    { changeAccess: { ...f.access(), app: "gmail" } }, { changeAccess: { ...f.access(), extra: true } }, { changeAccess: { ...f.access(), schedules: false } },
     { changeAccess: f.access(f.account, [{ kind: "write", sensitive: { effect: "sendMail", target: friend } }]) },
     { changeAccess: f.access(f.account, [{ kind: "send", sensitive: { effect: "sendMail", target: null } }]) },
     { changeAccess: f.access(f.account, [{ kind: "send" }]) },

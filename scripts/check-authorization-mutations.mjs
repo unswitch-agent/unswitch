@@ -38,9 +38,11 @@ const fasterModel = "background work runs only on the chat's model, the user's p
 const cardCovers = "Always allow on one model card covers every request to that model, signed in with key";
 const mutations = [
   ["change", "scheduled runs and requests outside a chat never use a chat permission", "server/broker/grants.ts",
-    "if (!request?.chatId || request.task || request.unattended) return false;", "if (!request) return false;"],
+    "!request.chatId || request.unattended)) return false;", "false)) return false;"],
+  ["change", "an automatic run makes only the changes saved for scheduled tasks", "server/broker/change-grants.ts",
+    "(!schedules || row.schedules === true)", "true"],
   ["change", "a signed Always allow covers later changes in any chat, and nothing it did not name", "server/broker/change-grants.ts",
-    "n.changes.every(change => this.covering(n, change))", "n.changes.some(change => this.covering(n, change))"],
+    "n.changes.every(change => this.covering(n, change, schedules))", "n.changes.some(change => this.covering(n, change, schedules))"],
   ["change", "a decision without a click, approval or exact changes saves nothing", "server/broker/change-grants.ts",
     'body.via !== "click" || !isAccountChanges', "!isAccountChanges"],
   ["change", "read only withdraws the broker's copy", "server/broker/change-grants.ts",
@@ -51,7 +53,7 @@ const mutations = [
     'return Boolean(conn && conn.disclosurePolicy === "trust");',
     'return Boolean(conn && conn.app !== "imap-mail" && conn.disclosurePolicy === "trust");'],
   ["connector", "both OpenBudget broker choices update only the matching Settings scope and survive the next chat",
-    "server/routes/session.ts", 'allow ? "allow" : "each", receipt.policyKey', '"each", receipt.policyKey'],
+    "server/connectors/permission-receipt.ts", 'allow ? "allow" : "each", receipt.policyKey', '"each", receipt.policyKey'],
   // Saving only what the first request contained is how the same model came to ask again and again.
   ["trust", oneModel, "server/broker/grants.ts", "intent, remember: { scope: whole } }", "intent }"],
   ["trust", oneModel, "server/broker/grants.ts",

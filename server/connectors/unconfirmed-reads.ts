@@ -2,6 +2,7 @@
 // setting can allow a read the vault never confirmed, which shows up as another card. This names those gaps.
 import { createHash } from "node:crypto";
 import type { DispatchPermission, DispatchPermissions } from "../../shared/dispatch-permissions.ts";
+import { formatAccountLabel } from "../../shared/format.ts";
 import { scheduledConnectorEnabled, SCHEDULED_PERMISSIONS, scheduledPermission } from "../../shared/scheduled-connectors.ts";
 import type { Connection } from "../../shared/types/connections.ts";
 import { scheduledReadChoice } from "../schedules/connectors.ts";
@@ -17,6 +18,16 @@ export function rowAccount(row: DispatchPermission): { id?: string; ownMailbox: 
   const parts = row.account?.split(" · ") ?? [];
   const at = parts.findIndex(part => /^#[0-9a-f]{10}$/.test(part));
   return { id: parts[at], ownMailbox: at < 0 || parts.slice(at + 1).every(part => part === "me") };
+}
+
+/** The vault names hosted accounts by a shortened digest. Finds the label of one that is still connected. */
+export function permissionAccountName(uid: string, row: DispatchPermission): string | undefined {
+  // Hosted rows name Composio as their provider. Their account starts with the app.
+  const app = row.app ?? row.changes?.app ?? (row.provider === "Composio" ? row.account?.split(" · ")[0] : row.provider);
+  const { id } = rowAccount(row);
+  const account = id && user(uid).connections.find(conn => conn.app === app)?.accounts
+    ?.find(a => [a.id, a.composioId].some(value => value && shortId(value) === id));
+  return account ? formatAccountLabel(account) : undefined;
 }
 
 type Match = (row: DispatchPermission) => boolean;

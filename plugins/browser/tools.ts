@@ -6,21 +6,14 @@ import type { BrowserLayoutItem, BrowserPopupScroll } from "../../server/broker/
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/broker/browser-authority.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
 import { showInvisible } from "../../server/connectors/review-card.ts";
+import { credentialFinding, safeUrlDisplay } from "../../server/disclosure/precheck.ts";
 import type { ToolContext, ToolSpec } from "../../server/core/tools.ts";
 import { wrapUntrusted } from "../../server/security/untrusted-text.ts";
 import { permissionRevision } from "../../server/security/permission-revision.ts";
 import { user } from "../../server/store/db.ts";
 import {
-  allowedForSession,
-  browserLinkSite,
-  browserTypingOptions,
-  reviewBrowserClick,
-  reviewBrowserOpen,
-  reviewBrowserPointer,
-  reviewBrowserPress,
-  reviewBrowserType,
-  sessionOffer,
-  validateBrowserOpenUrl,
+  allowedForSession, browserLinkSite, browserTypingOptions, reviewBrowserClick, reviewBrowserOpen,
+  reviewBrowserPointer, reviewBrowserPress, reviewBrowserType, sessionOffer, validateBrowserOpenUrl,
 } from "./review.ts";
 import { browserChatTyping, changeBrowserSite, savedBrowserOrigins } from "../../server/store/browser-sites.ts";
 import { browserUpload } from "./upload.ts";
@@ -29,6 +22,9 @@ import { browserBridge, forgetsCrashedSession } from "./session-bridge.ts";
 function hostLabel(rawUrl: string): string {
   try { return new URL(rawUrl).hostname.replace(/^www\./, ""); } catch { return "web page"; }
 }
+
+const modelSafeUrl = (url: string) =>
+  credentialFinding(url) === "credential" ? `${safeUrlDisplay(url)} (signed URL token hidden)` : url;
 
 // Use only the broker's state for this result. A previous page's blocked
 // requests or another approved site's resource permission can be misleading.
@@ -121,7 +117,7 @@ async function pageAction(ctx: ToolContext, snap: BrowserSessionSnapshot, action
 // Avoid sending the same private invitation or sign-in URL back to the model
 // on every interaction. A real navigation still goes through result review.
 function navigationNotice(snap: BrowserSessionSnapshot, result: Record<string, unknown>) {
-  return typeof result.url === "string" && result.url !== snap.currentUrl ? ` Current URL: ${result.url}` : "";
+  return typeof result.url === "string" && result.url !== snap.currentUrl ? ` Current URL: ${modelSafeUrl(result.url)}` : "";
 }
 
 const snapshotParameters = obj({
@@ -179,7 +175,7 @@ function formatSnapshotForModel(result: Record<string, unknown>, permissions: st
   })();
   const lines = [
     ...(result.dialogText ? ["Dialog text:", String(result.dialogText), ""] : []),
-    `URL: ${url}${permissions}`,
+    `URL: ${modelSafeUrl(url)}${permissions}`,
     ...(title ? [`Title: ${title}`] : []),
     ...(includeLayout && vp?.width && vp?.height ? [`Viewport: ${vp.width}x${vp.height}`] : []),
     ...(result.hasCaptchaSignal ? ["Notice: Possible CAPTCHA or anti-bot challenge detected. Call browser_request_takeover instead of attempting to bypass it."] : []),
@@ -319,7 +315,7 @@ export function browserTools(): ToolSpec[] {
               return active?.chatId === ctx.chatId && active.scopeId === snap.scopeId;
             },
           } : {}),
-          text: wrapUntrusted("web-page", `Opened ${finalUrl}${title ? `\nTitle: ${title}` : ""}${permissions}\nCall browser_snapshot to inspect controls.`),
+          text: wrapUntrusted("web-page", `Opened ${modelSafeUrl(finalUrl)}${title ? `\nTitle: ${title}` : ""}${permissions}\nCall browser_snapshot to inspect controls.`),
           summary: `Opened ${hostLabel(finalUrl)}`,
         };
       },
@@ -715,7 +711,7 @@ export function browserTools(): ToolSpec[] {
         const finalUrl = String(result.url ?? snap.currentUrl);
         const permissions = permissionNote(snap, refreshed, result);
         return navigationFailure(result.status, finalUrl, permissions) ?? {
-          text: wrapUntrusted("web-page", `Navigated ${direction}. Current URL: ${finalUrl}${permissions}`),
+          text: wrapUntrusted("web-page", `Navigated ${direction}. Current URL: ${modelSafeUrl(finalUrl)}${permissions}`),
           summary: `Navigated ${direction}`,
         };
       },
@@ -769,7 +765,7 @@ export function browserTools(): ToolSpec[] {
           return { text: "The user ended or cancelled browser takeover.", summary: "Takeover cancelled" };
         }
         return {
-          text: wrapUntrusted("web-page", `User handed browser control back. Current URL: ${outcome.url || snap.currentUrl}. Call browser_snapshot before acting.`),
+          text: wrapUntrusted("web-page", `User handed browser control back. Current URL: ${modelSafeUrl(outcome.url || snap.currentUrl)}. Call browser_snapshot before acting.`),
           summary: "Control returned",
         };
       },

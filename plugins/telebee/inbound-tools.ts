@@ -1,4 +1,4 @@
-// Strictly read-only, data-minimizing narrowing tools for ClawCall inbound live lookups.
+// Strictly read-only, data-minimizing narrowing tools for Telebee inbound live lookups.
 // Zero bypasses:
 // - Calendar availability invokes existing direct/Composio calendar read tools so ReadScopes,
 //   Connections revocations, and TransactionReview apply verbatim, then strips 100% of titles,
@@ -7,7 +7,7 @@
 //   existing OS-sandboxed notesFileRequest (never Obsidian vaults or shared host folders).
 
 import { obj, opt, str } from "@earendil-works/pi-schema";
-import type { ClawCallInboundCalendarAccount, ClawCallInboundSettings } from "../../shared/clawcall.ts";
+import type { TelebeeInboundCalendarAccount, TelebeeInboundSettings } from "../../shared/telebee.ts";
 import { asRecord } from "../../shared/record.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 import { getBrokerClient, withProviderDispatch } from "../../server/broker/client.ts";
@@ -109,7 +109,7 @@ function extractBusyFromComposioEvents(raw: unknown): BusyInterval[] {
   return out;
 }
 
-function isCalendarAccountLive(userId: string, acct: ClawCallInboundCalendarAccount): boolean {
+function isCalendarAccountLive(userId: string, acct: TelebeeInboundCalendarAccount): boolean {
   const conn = user(userId).connections.find((c) => c.app === acct.app && c.state === "ready");
   if (!conn) return false;
   return Boolean(
@@ -122,7 +122,7 @@ function isCalendarAccountLive(userId: string, acct: ClawCallInboundCalendarAcco
   );
 }
 
-function buildDirectListTool(app: ClawCallInboundCalendarAccount["app"]): ToolSpec | undefined {
+function buildDirectListTool(app: TelebeeInboundCalendarAccount["app"]): ToolSpec | undefined {
   if (app === "mac-calendar") return buildMacCalendarTools().find((t) => t.name === "mac_calendar_list_events");
   if (app === "icloud-calendar") return buildICloudCalendarTools().find((t) => t.name === "icloud_calendar_list_events");
   if (app === "caldav-calendar") return buildCalDavCalendarTools().find((t) => t.name === "caldav_calendar_list_events");
@@ -131,17 +131,17 @@ function buildDirectListTool(app: ClawCallInboundCalendarAccount["app"]): ToolSp
 
 function buildCalendarAvailabilityTool(
   userId: string,
-  settings: ClawCallInboundSettings,
+  settings: TelebeeInboundSettings,
 ): ToolSpec {
   const accounts = settings.calendarAvailability.accounts;
   const horizonDays = settings.calendarAvailability.horizonDays;
   return {
-    name: "clawcall_inbound_calendar_availability",
+    name: "telebee_inbound_calendar_availability",
     label: "Check busy/free calendar availability",
     description: "Check busy/free time windows only on approved calendars. Returns start and end times with no event titles, descriptions, locations, or attendees.",
-    app: "clawcall",
-    pluginId: "clawcall",
-    scheduledConnector: "clawcall",
+    app: "telebee",
+    pluginId: "telebee",
+    scheduledConnector: "telebee",
     live: true,
     readsPrivateData: true,
     readsUntrustedExternal: true,
@@ -165,7 +165,7 @@ function buildCalendarAvailabilityTool(
     running: () => "Checking busy/free availability",
     targetIdentity: async () => {
       const enrollment = await verifyConnection();
-      if (!enrollment) throw new Error("Connect ClawCall first.");
+      if (!enrollment) throw new Error("Connect Telebee first.");
       return enrollment;
     },
     review: (_raw, ctx) => {
@@ -173,8 +173,8 @@ function buildCalendarAvailabilityTool(
       if (!live.length) {
         return { outcome: "refuse", reason: "No approved calendar accounts are currently connected." };
       }
-      return reviewPluginRead(ctx, "clawcall", {
-        title: "Allow ClawCall busy/free calendar lookup?",
+      return reviewPluginRead(ctx, "telebee", {
+        title: "Allow Telebee busy/free calendar lookup?",
         account: live.map((a) => a.accountId).join(", "),
         fields: [{ label: "Action", value: "Check busy/free calendar availability", source: "server" }],
         ...jsonDetails({ accounts: live.map((a) => a.app), horizonDays }),
@@ -250,16 +250,16 @@ function buildCalendarAvailabilityTool(
   };
 }
 
-function buildReadNoteTool(settings: ClawCallInboundSettings): ToolSpec {
+function buildReadNoteTool(settings: TelebeeInboundSettings): ToolSpec {
   const allowed = new Set(settings.notes.allowedPaths);
   const maxBytes = settings.notes.maxBytesPerNote;
   return {
-    name: "clawcall_inbound_read_note",
+    name: "telebee_inbound_read_note",
     label: "Read approved built-in note",
     description: `Read one approved built-in Markdown note. Allowed paths: ${[...allowed].join(", ")}.`,
-    app: "clawcall",
-    pluginId: "clawcall",
-    scheduledConnector: "clawcall",
+    app: "telebee",
+    pluginId: "telebee",
+    scheduledConnector: "telebee",
     live: true,
     readsPrivateData: true,
     readsUntrustedExternal: true,
@@ -270,7 +270,7 @@ function buildReadNoteTool(settings: ClawCallInboundSettings): ToolSpec {
     running: () => "Reading approved note",
     targetIdentity: async () => {
       const enrollment = await verifyConnection();
-      if (!enrollment) throw new Error("Connect ClawCall first.");
+      if (!enrollment) throw new Error("Connect Telebee first.");
       return enrollment;
     },
     review: (raw, ctx) => {
@@ -285,8 +285,8 @@ function buildReadNoteTool(settings: ClawCallInboundSettings): ToolSpec {
       } catch {
         return { outcome: "refuse", reason: "That note is not shared for inbound call lookups." };
       }
-      return reviewPluginRead(ctx, "clawcall", {
-        title: "Allow ClawCall built-in note lookup?",
+      return reviewPluginRead(ctx, "telebee", {
+        title: "Allow Telebee built-in note lookup?",
         account: clean,
         fields: [{ label: "Note", value: clean, source: "argument" }],
         ...jsonDetails({ path: clean }),
@@ -313,12 +313,12 @@ function buildReadNoteTool(settings: ClawCallInboundSettings): ToolSpec {
 }
 
 /**
- * Returns the strictly narrowed read-only lookup tools enabled for an inbound ClawCall call.
+ * Returns the strictly narrowed read-only lookup tools enabled for an inbound Telebee call.
  * Always returns `[]` unless `settings.mode === "live-lookups"` and the source is explicitly opted in.
  */
-export function clawcallInboundToolsFor(
+export function telebeeInboundToolsFor(
   userId: string,
-  settings: ClawCallInboundSettings,
+  settings: TelebeeInboundSettings,
 ): ToolSpec[] {
   if (settings.mode !== "live-lookups") return [];
   const tools: ToolSpec[] = [];

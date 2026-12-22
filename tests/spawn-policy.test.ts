@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { realTarget } from "../server/files/paths.ts";
+import { claudeMacPath } from "../server/broker/spawner.ts";
+import { claudeCommand } from "../server/broker/claude-invocation.ts";
 import { sanitizeSpawnProfile, SpawnRefusedError, type SpawnPolicyContext } from "../server/broker/spawn-policy.ts";
 
 const root = realTarget(fs.mkdtempSync(path.join(os.tmpdir(), "usw-spawn-policy-")));
@@ -58,12 +60,36 @@ describe("broker spawn policy", () => {
     assert.equal("args" in out, false);
     assert.equal(out.env.PATH, "/usr/bin:/bin", "the request cannot replace PATH");
     assert.equal(out.env.MCP_TOOL_TIMEOUT, "3600000");
+    assert.equal(out.env.CLAUDE_CODE_TMPDIR, path.join(dataDir, "child-work", "claude-tmp"));
     noSecrets(out.env);
     assert.equal("sandboxed" in out, false);
 
     refused({ kind: "claude-code", args: ["--version"] }, /operation/);
     refused({ kind: "claude-code", invocation: { action: "turn", model: "sonnet", system: "", session: "bad" } }, /session/);
     assert.throws(() => sanitizeSpawnProfile({ kind: "claude-code", args: [] }, { ...ctx, findClaude: () => undefined }), SpawnRefusedError);
+  });
+
+  it("keeps the private Claude profile on file storage without reading or writing the Mac Keychain", () => {
+    const turn = fs.mkdtempSync(path.join(dataDir, "turn-"));
+    const command = path.join(turn, "security");
+    assert.equal(claudeMacPath(turn, "/usr/bin"), turn + path.delimiter + "/usr/bin");
+    assert.equal(fs.readFileSync(command, "utf8"), "#!/bin/sh\nexit 44\n");
+    if (process.platform !== "win32") assert.equal(fs.statSync(command).mode & 0o777, 0o500);
+    assert.throws(() => claudeMacPath(turn), /EEXIST/);
+    assert.throws(() => claudeMacPath(turn + path.delimiter + "other"), /directory/);
+  });
+
+  it("limits Claude setup to a fixed prompt and the selected model without tools or a session", () => {
+    const invocation = { action: "verify", model: "sonnet", system: "untrusted", tools: ["untrusted"], session: "untrusted" };
+    const profile = sanitizeSpawnProfile({ kind: "claude-code", invocation }, ctx);
+    assert.equal(profile.kind, "claude-code");
+    assert.deepEqual(profile.invocation, { action: "verify", model: "sonnet" });
+    const { args, mcp } = claudeCommand(profile.invocation, root, 8787);
+    assert.equal(args.at(-1), "Reply with the single word: ready");
+    assert.ok(args.includes("--no-session-persistence"));
+    assert.equal(args[args.indexOf("--tools") + 1], "");
+    assert.equal(mcp, '{"mcpServers":{}}');
+    refused({ kind: "claude-code", invocation: { ...invocation, model: "other" } }, /model/);
   });
 
   it("opens to the file helper only folders that could be shared, with its own worker and deny list", () => {

@@ -20,11 +20,13 @@ import {
   BROKER_CHANNEL_FD,
   BROKER_ROLE_ENV,
   type AuxiliaryPurpose,
+  type BlockedRequest,
   type BrokerFrame,
   MAX_BROKER_FRAME_BYTES,
-  PERSON_REQUIRED,
-  TASK_PERMISSION_REQUIRED,
   type SandboxSpawnRequest,
+  type TaskRefusal,
+  taskRefusal,
+  TaskPermissionRequired,
 } from "./protocol.ts";
 
 /** Scoped checks compose when a provider adapter runs inside an authorized tool. */
@@ -51,7 +53,6 @@ export function withScheduledDispatch<T>(task: string, unattended: boolean, work
 }
 // A provider adapter can replace the broker's error with its own wording. Record
 // a missing task permission here, so a run never reports it as a failed request.
-type TaskRefusal = "permission" | "person";
 const taskRefusals = new AsyncLocalStorage<{ refused?: TaskRefusal }>();
 export async function trackTaskRefusal<T>(work: () => Promise<T>): Promise<{ result: PromiseSettledResult<T>; refused?: TaskRefusal }> {
   const seen: { refused?: TaskRefusal } = {};
@@ -102,6 +103,8 @@ export class BrokerChildHandle extends EventEmitter {
   killed = false;
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
+  /** Set at exit when the vault process stopped the child's last model request. The child cannot set it. */
+  blocked?: BlockedRequest;
   private exited = false;
 
   constructor(
@@ -135,9 +138,10 @@ export class BrokerChildHandle extends EventEmitter {
   }
 
   /** @internal */
-  _handleExit(code: number | null, signal: string | null, error?: string): void {
+  _handleExit(code: number | null, signal: string | null, error?: string, blocked?: BlockedRequest): void {
     if (this.exited) return;
     this.exited = true;
+    this.blocked = blocked;
     this.exitCode = code;
     this.signalCode = (signal as NodeJS.Signals | null) ?? null;
     this.stdout.end();
@@ -257,7 +261,7 @@ export class BrokerClient {
         }
         this.pending.delete(frame.id);
         if (frame.ok) entry.resolve(frame.result);
-        else entry.reject(new Error(frame.error));
+        else entry.reject(frame.refused ? new TaskPermissionRequired(frame.refused) : new Error(frame.error));
         return;
       }
       case "child_data": {
@@ -268,7 +272,7 @@ export class BrokerClient {
         const handle = this.children.get(frame.childId);
         if (handle) {
           this.children.delete(frame.childId);
-          setImmediate(() => handle._handleExit(frame.code, frame.signal, frame.error));
+          setImmediate(() => handle._handleExit(frame.code, frame.signal, frame.error, frame.blocked));
         }
         return;
       }
@@ -386,8 +390,10 @@ export class BrokerClient {
         reject: (err) => {
           opts.signal?.removeEventListener("abort", onAbort);
           if (refusals && err instanceof Error) {
-            if (err.message === PERSON_REQUIRED) refusals.refused = "person";
-            else if (err.message === TASK_PERMISSION_REQUIRED) refusals.refused ??= "permission";
+            // One step that needs a person outranks any choice that could be saved.
+            const refusal = taskRefusal(err);
+            if (refusal?.by === "person") refusals.refused = refusal;
+            else refusals.refused ??= refusal;
           }
           reject(err);
         },

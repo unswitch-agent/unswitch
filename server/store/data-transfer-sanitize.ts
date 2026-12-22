@@ -364,7 +364,7 @@ export function planChatImports(
     const chat: Chat = {
       id,
       title: safeCleanLine(rec.title, 80, "Imported chat"),
-      ...(rec.externalOrigin === "telegram" || rec.externalOrigin === "signal" || rec.externalOrigin === "slack" || rec.externalOrigin === "clawcall" ? { externalOrigin: rec.externalOrigin } : {}),
+      ...(rec.externalOrigin === "telegram" || rec.externalOrigin === "signal" || rec.externalOrigin === "slack" || rec.externalOrigin === "telebee" || rec.externalOrigin === "clawcall" ? { externalOrigin: rec.externalOrigin } : {}),
       projectId,
       createdAt,
       updatedAt,

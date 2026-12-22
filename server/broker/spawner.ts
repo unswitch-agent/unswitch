@@ -71,6 +71,16 @@ export function observerFeaturesForAction(
   };
 }
 
+/** The private profile has no Keychain. Claude interprets Seatbelt's EPERM as an
+ * unreadable existing login and refuses its own .credentials.json fallback.
+ * Report errSecItemNotFound from the broker's read-only turn directory. Never
+ * open the host Keychain, read input, or report a successful write. */
+export function claudeMacPath(turnDir: string, searchPath?: string): string {
+  if (turnDir.includes(path.delimiter)) throw new Error("Invalid Claude Code work directory.");
+  fs.writeFileSync(path.join(turnDir, "security"), "#!/bin/sh\nexit 44\n", { mode: 0o500, flag: "wx" });
+  return turnDir + path.delimiter + (searchPath || "/usr/bin:/bin");
+}
+
 function stopChildren(list: Iterable<ChildProcess>): Promise<void> {
   return Promise.all(
     [...list].map(
@@ -101,6 +111,7 @@ export interface BrokerSpawnerDeps {
   dataDir: string;
   vault: EncryptedVaultStore;
   spawnPolicy: Partial<SpawnPolicyContext>;
+  claudeProviderFixture?: typeof fetch;
   getHostPermissions: () => HostPermissions;
   getTransactions: () => import("./transaction.ts").TransactionReview;
   getDesktopAuthority: () => DesktopAuthority;
@@ -624,15 +635,19 @@ export class BrokerSpawner {
         if (profile.env.CLAUDE_CONFIG_DIR) brokerDirectory(profile.env.CLAUDE_CONFIG_DIR);
         const call = profile.invocation;
         const transactions = this.deps.getTransactions();
-        if (call.action === "turn" || call.action === "complete") {
+        if (call.action === "verify") {
+          if (!transactions.grants.consumeVerification("claude-code", call.model)) throw new Error("Model verification expired.");
+        } else if (call.action === "turn" || call.action === "complete") {
           await transactions.model("claude-code", call.model, { system: call.system, tools: "tools" in call ? call.tools : undefined }, signal, call.action === "turn" ? "chat" : "completion");
         } else if (call.action === "login" || call.action === "logout") transactions.grants.revoke("claude-code");
         turnSnapshot = fs.mkdtempSync(path.join(path.dirname(cwd), "turn-"));
         try {
-          egress = await openClaudeEgress(this.deps.dataDir, turnSnapshot, call, profile.port, undefined, data => transactions.inspect(data));
+          egress = await openClaudeEgress(this.deps.dataDir, turnSnapshot, call, profile.port, this.deps.claudeProviderFixture, data => transactions.inspect(data));
+          if (process.platform === "darwin") profile.env.PATH = claudeMacPath(turnSnapshot, profile.env.PATH);
           const { args: cliArgs, mcp } = claudeCommand(call, turnSnapshot, egress.port);
-          if (turnSnapshot && mcp && "system" in call) {
-            fs.writeFileSync(path.join(turnSnapshot, "system.txt"), call.system, { mode: 0o600, flag: "wx" });
+          if (mcp && (call.action === "verify" || "system" in call)) {
+            const system = call.action === "verify" ? "This is a connection test. Answer in one word." : call.system;
+            fs.writeFileSync(path.join(turnSnapshot, "system.txt"), system, { mode: 0o600, flag: "wx" });
             fs.writeFileSync(path.join(turnSnapshot, "mcp.json"), mcp, { mode: 0o600, flag: "wx" });
           }
           const wrapped = wrapClaudeCodeCommand(cliArgs, { ...profile.env, ...egress.env }, {
@@ -928,12 +943,14 @@ export class BrokerSpawner {
       } else {
         // Spawn Claude CLI detached on POSIX so it gets its own session with no controlling terminal (`F80`).
         const detachClaude = profile.kind === "claude-code" && process.platform !== "win32";
+        // The fixed verification prompt is in argv. Never expose a writable pipe for it.
+        const verify = profile.kind === "claude-code" && profile.invocation.action === "verify";
         child = spawnWrapped(
           { command: command!, args: args!, env: env!, engine },
           {
             cwd,
             detached: detachClaude,
-            stdio: completion ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
+            stdio: completion ? ["pipe", "pipe", "pipe", "pipe"] : [verify ? "ignore" : "pipe", "pipe", "pipe"],
           },
         );
         if (completion) {
@@ -1094,7 +1111,7 @@ export class BrokerSpawner {
       this.desktopChildren.delete(child);
       ownedChildren.delete(childId);
       cleanTurn();
-      send({ type: "child_exit", childId, code, signal: signalName, error });
+      send({ type: "child_exit", childId, code, signal: signalName, error, blocked: egress?.outcome.blocked });
     };
     let spawnError: string | undefined;
     child.on("error", (err) => {

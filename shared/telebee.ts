@@ -1,14 +1,14 @@
-// Shared ClawCall constants, DTOs, and pure inbound narrowing settings validator.
+// Shared Telebee constants, DTOs, and pure inbound narrowing settings validator.
 
-export const CLAWCALL_VOICES = ["eric", "jessica", "sarah", "chris"] as const;
-export type ClawCallVoice = (typeof CLAWCALL_VOICES)[number];
+export const TELEBEE_VOICES = ["eric", "jessica", "sarah", "chris"] as const;
+export type TelebeeVoice = (typeof TELEBEE_VOICES)[number];
 
-export const CLAWCALL_HANDOFF_MODES = ["warm", "direct", "three_way"] as const;
-export type ClawCallHandoffMode = (typeof CLAWCALL_HANDOFF_MODES)[number];
+export const TELEBEE_HANDOFF_MODES = ["warm", "direct", "three_way"] as const;
+export type TelebeeHandoffMode = (typeof TELEBEE_HANDOFF_MODES)[number];
 
-export type ClawCallVoicemailMode = "leave_message" | "end";
+export type TelebeeVoicemailMode = "leave_message" | "end";
 
-export const CLAWCALL_SLEEVES = [
+export const TELEBEE_SLEEVES = [
   "bill_negotiation",
   "price_quote",
   "booking",
@@ -19,63 +19,63 @@ export const CLAWCALL_SLEEVES = [
   "reschedule",
   "refund",
 ] as const;
-export type ClawCallSleeve = (typeof CLAWCALL_SLEEVES)[number];
+export type TelebeeSleeve = (typeof TELEBEE_SLEEVES)[number];
 
-export const CLAWCALL_LANGUAGES = [
+export const TELEBEE_LANGUAGES = [
   "ar", "bg", "bn", "cs", "da", "de", "el", "en", "es", "fi", "fr", "gu",
   "he", "hi", "hr", "hu", "id", "it", "ja", "kn", "ko", "ml", "mr", "ms",
   "nl", "no", "pa", "pl", "pt", "ro", "ru", "sk", "sv", "ta", "te", "th",
   "tl", "tr", "uk", "ur", "vi", "zh",
 ] as const;
-export type ClawCallLanguage = (typeof CLAWCALL_LANGUAGES)[number];
+export type TelebeeLanguage = (typeof TELEBEE_LANGUAGES)[number];
 
-export const CLAWCALL_CALENDAR_APPS = [
+export const TELEBEE_CALENDAR_APPS = [
   "google-calendar",
   "outlook",
   "icloud-calendar",
   "caldav-calendar",
   "mac-calendar",
 ] as const;
-export type ClawCallCalendarApp = (typeof CLAWCALL_CALENDAR_APPS)[number];
+export type TelebeeCalendarApp = (typeof TELEBEE_CALENDAR_APPS)[number];
 
-export type ClawCallAuthMode = "oauth" | "api-key";
-export type ClawCallInboundMode = "off" | "notify-only" | "live-lookups";
+export type TelebeeAuthMode = "oauth" | "api-key";
+export type TelebeeInboundMode = "off" | "notify-only" | "live-lookups";
 
-export interface ClawCallInboundCalendarAccount {
-  app: ClawCallCalendarApp;
+export interface TelebeeInboundCalendarAccount {
+  app: TelebeeCalendarApp;
   accountId: string;
   connectedAt?: number;
 }
 
-export interface ClawCallOutboundSettings {
+export interface TelebeeOutboundSettings {
   assistantName?: string;
   onBehalfOf?: string;
-  language: ClawCallLanguage;
+  language: TelebeeLanguage;
   handoffEnabled: boolean;
   delegationEnabled: boolean;
-  voicemailMode: ClawCallVoicemailMode;
+  voicemailMode: TelebeeVoicemailMode;
 }
 
-export interface ClawCallAccountPreferences {
-  voice?: ClawCallVoice | null;
-  handoff_mode?: ClawCallHandoffMode | null;
+export interface TelebeeAccountPreferences {
+  voice?: TelebeeVoice | null;
+  handoff_mode?: TelebeeHandoffMode | null;
   warm_greeting?: boolean;
   post_bridge_capture?: boolean;
   time_zone?: string | null;
 }
 
-export interface ClawCallInboundLimits {
+export interface TelebeeInboundLimits {
   maxLookupsPerCall: number;
   maxReplyChars: number;
   maxToolCallsPerLookup: number;
 }
 
-export interface ClawCallInboundSettings {
-  mode: ClawCallInboundMode;
+export interface TelebeeInboundSettings {
+  mode: TelebeeInboundMode;
   notifications: boolean;
   calendarAvailability: {
     enabled: boolean;
-    accounts: ClawCallInboundCalendarAccount[];
+    accounts: TelebeeInboundCalendarAccount[];
     horizonDays: number;
   };
   notes: {
@@ -83,15 +83,15 @@ export interface ClawCallInboundSettings {
     allowedPaths: string[];
     maxBytesPerNote: number;
   };
-  limits: ClawCallInboundLimits;
+  limits: TelebeeInboundLimits;
 }
 
-export interface ClawCallLoopIn {
+export interface TelebeeLoopIn {
   incoming_calls: boolean;
   when?: string[];
 }
 
-export interface ClawCallContactGroup {
+export interface TelebeeContactGroup {
   id: string;
   name: string;
   built_in?: boolean;
@@ -102,17 +102,17 @@ export interface ClawCallContactGroup {
   task?: string | null;
   allow?: string[] | null;
   limits?: string[] | null;
-  loop_in?: ClawCallLoopIn | null;
+  loop_in?: TelebeeLoopIn | null;
   knowledge_base?: string | null;
-  voice?: ClawCallVoice | null;
-  language?: ClawCallLanguage | null;
+  voice?: TelebeeVoice | null;
+  language?: TelebeeLanguage | null;
   lookups?: boolean | null;
   ring_first_seconds?: number | null;
   ring_first_contacts?: string[] | null;
   instructions?: string | null;
 }
 
-export interface ClawCallInboundCallSummary {
+export interface TelebeeInboundCallSummary {
   id: string;
   from?: string;
   to?: string;
@@ -125,12 +125,12 @@ export interface ClawCallInboundCallSummary {
   groupName?: string;
 }
 
-export interface ClawCallInboundPollBatch {
-  calls: ClawCallInboundCallSummary[];
+export interface TelebeeInboundPollBatch {
+  calls: TelebeeInboundCallSummary[];
   problem?: "auth" | "poll" | "entitlement";
 }
 
-export interface ClawCallInboundLookupEvent {
+export interface TelebeeInboundLookupEvent {
   event: "request" | "loop_in" | "waiting" | "superseded" | "taken_over" | "ended" | "idle";
   callId?: string;
   requestId?: string;
@@ -141,27 +141,27 @@ export interface ClawCallInboundLookupEvent {
   activeCallIds?: string[];
 }
 
-export interface ClawCallBrokerStatus {
+export interface TelebeeBrokerStatus {
   signedIn: boolean;
   enrollment?: string;
-  authMode?: ClawCallAuthMode;
+  authMode?: TelebeeAuthMode;
   keyPrefix?: string;
   inboundCapable?: boolean;
   reservedNumber?: string;
   answeringNumbers?: string[];
 }
 
-export interface ClawCallAvailableCalendar {
-  app: ClawCallCalendarApp;
+export interface TelebeeAvailableCalendar {
+  app: TelebeeCalendarApp;
   appName: string;
   accountId: string;
   label: string;
   connectedAt?: number;
 }
 
-export interface ClawCallStatus {
+export interface TelebeeStatus {
   connected: boolean;
-  authMode?: ClawCallAuthMode;
+  authMode?: TelebeeAuthMode;
   keyPrefix?: string;
   inboundCapable?: boolean;
   reservedNumber?: string;
@@ -170,21 +170,21 @@ export interface ClawCallStatus {
   readVersion?: string;
   disclosurePolicy: "ask" | "trust";
   signIn: "idle" | "waiting" | "failed";
-  inbound: ClawCallInboundSettings;
-  outbound: ClawCallOutboundSettings;
-  availableCalendars: ClawCallAvailableCalendar[];
+  inbound: TelebeeInboundSettings;
+  outbound: TelebeeOutboundSettings;
+  availableCalendars: TelebeeAvailableCalendar[];
   availableNotePaths: string[];
   notesProvider: "builtin" | "obsidian" | "notion";
   problem?: "poll" | "delivery" | "auth";
 }
 
-export const DEFAULT_CLAWCALL_INBOUND_LIMITS: ClawCallInboundLimits = {
+export const DEFAULT_TELEBEE_INBOUND_LIMITS: TelebeeInboundLimits = {
   maxLookupsPerCall: 5,
   maxReplyChars: 500,
   maxToolCallsPerLookup: 4,
 };
 
-export function defaultClawCallInboundSettings(inboundCapable = false): ClawCallInboundSettings {
+export function defaultTelebeeInboundSettings(inboundCapable = false): TelebeeInboundSettings {
   return {
     mode: inboundCapable ? "notify-only" : "off",
     notifications: inboundCapable,
@@ -198,7 +198,7 @@ export function defaultClawCallInboundSettings(inboundCapable = false): ClawCall
       allowedPaths: [],
       maxBytesPerNote: 16_384,
     },
-    limits: { ...DEFAULT_CLAWCALL_INBOUND_LIMITS },
+    limits: { ...DEFAULT_TELEBEE_INBOUND_LIMITS },
   };
 }
 
@@ -207,24 +207,24 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-function isCalendarApp(value: unknown): value is ClawCallCalendarApp {
-  return typeof value === "string" && CLAWCALL_CALENDAR_APPS.some((app) => app === value);
+function isCalendarApp(value: unknown): value is TelebeeCalendarApp {
+  return typeof value === "string" && TELEBEE_CALENDAR_APPS.some((app) => app === value);
 }
 
 /**
- * Normalizes untrusted/persisted ClawCall inbound narrowing settings with fail-closed defaults.
+ * Normalizes untrusted/persisted Telebee inbound narrowing settings with fail-closed defaults.
  * Calendar and Built-in Notes access always default OFF and are bounded to strict limits.
  */
-export function normalizeClawCallInboundSettings(
+export function normalizeTelebeeInboundSettings(
   raw: unknown,
   inboundCapable = false,
-): ClawCallInboundSettings {
-  const base = defaultClawCallInboundSettings(inboundCapable);
+): TelebeeInboundSettings {
+  const base = defaultTelebeeInboundSettings(inboundCapable);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
   const obj = raw as Record<string, unknown>;
 
   const modeRaw = obj.mode;
-  const mode: ClawCallInboundMode =
+  const mode: TelebeeInboundMode =
     modeRaw === "off" || modeRaw === "notify-only" || modeRaw === "live-lookups"
       ? modeRaw
       : base.mode;
@@ -233,7 +233,7 @@ export function normalizeClawCallInboundSettings(
   const calRaw = obj.calendarAvailability && typeof obj.calendarAvailability === "object" && !Array.isArray(obj.calendarAvailability)
     ? (obj.calendarAvailability as Record<string, unknown>)
     : {};
-  const accounts: ClawCallInboundCalendarAccount[] = [];
+  const accounts: TelebeeInboundCalendarAccount[] = [];
   if (Array.isArray(calRaw.accounts)) {
     const seen = new Set<string>();
     for (const item of calRaw.accounts) {
@@ -292,14 +292,14 @@ export function normalizeClawCallInboundSettings(
       maxBytesPerNote: clampInt(notesRaw.maxBytesPerNote, 1024, 32_768, 16_384),
     },
     limits: {
-      maxLookupsPerCall: clampInt(limitsRaw.maxLookupsPerCall, 1, 10, DEFAULT_CLAWCALL_INBOUND_LIMITS.maxLookupsPerCall),
-      maxReplyChars: clampInt(limitsRaw.maxReplyChars, 100, 1000, DEFAULT_CLAWCALL_INBOUND_LIMITS.maxReplyChars),
-      maxToolCallsPerLookup: clampInt(limitsRaw.maxToolCallsPerLookup, 1, 6, DEFAULT_CLAWCALL_INBOUND_LIMITS.maxToolCallsPerLookup),
+      maxLookupsPerCall: clampInt(limitsRaw.maxLookupsPerCall, 1, 10, DEFAULT_TELEBEE_INBOUND_LIMITS.maxLookupsPerCall),
+      maxReplyChars: clampInt(limitsRaw.maxReplyChars, 100, 1000, DEFAULT_TELEBEE_INBOUND_LIMITS.maxReplyChars),
+      maxToolCallsPerLookup: clampInt(limitsRaw.maxToolCallsPerLookup, 1, 6, DEFAULT_TELEBEE_INBOUND_LIMITS.maxToolCallsPerLookup),
     },
   };
 }
 
-export function defaultClawCallOutboundSettings(): ClawCallOutboundSettings {
+export function defaultTelebeeOutboundSettings(): TelebeeOutboundSettings {
   return {
     language: "en",
     handoffEnabled: false,
@@ -315,19 +315,19 @@ function cleanSingleLine(value: unknown, maxLen: number): string | undefined {
   return cleaned.slice(0, maxLen);
 }
 
-export function normalizeClawCallOutboundSettings(raw: unknown): ClawCallOutboundSettings {
-  const base = defaultClawCallOutboundSettings();
+export function normalizeTelebeeOutboundSettings(raw: unknown): TelebeeOutboundSettings {
+  const base = defaultTelebeeOutboundSettings();
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
   const obj = raw as Record<string, unknown>;
   const assistantName = cleanSingleLine(obj.assistantName, 60);
   const onBehalfOf = cleanSingleLine(obj.onBehalfOf, 120);
-  const language: ClawCallLanguage =
-    typeof obj.language === "string" && CLAWCALL_LANGUAGES.some((code) => code === obj.language)
-      ? (obj.language as ClawCallLanguage)
+  const language: TelebeeLanguage =
+    typeof obj.language === "string" && TELEBEE_LANGUAGES.some((code) => code === obj.language)
+      ? (obj.language as TelebeeLanguage)
       : base.language;
   const handoffEnabled = typeof obj.handoffEnabled === "boolean" ? obj.handoffEnabled : base.handoffEnabled;
   const delegationEnabled = typeof obj.delegationEnabled === "boolean" ? obj.delegationEnabled : base.delegationEnabled;
-  const voicemailMode: ClawCallVoicemailMode =
+  const voicemailMode: TelebeeVoicemailMode =
     obj.voicemailMode === "end" || obj.voicemailMode === "leave_message"
       ? obj.voicemailMode
       : base.voicemailMode;
@@ -345,10 +345,10 @@ export function normalizeClawCallOutboundSettings(raw: unknown): ClawCallOutboun
  * Applies saved non-commitment outbound defaults to a `place_call` argument object without
  * overriding explicit per-call values. Never injects `authority.allow` or empty voicemail messages.
  */
-export function applyClawCallOutboundDefaults(
+export function applyTelebeeOutboundDefaults(
   raw: Record<string, unknown>,
-  defaults: ClawCallOutboundSettings,
-  authMode?: ClawCallAuthMode,
+  defaults: TelebeeOutboundSettings,
+  authMode?: TelebeeAuthMode,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = { ...raw };
   const blank = (v: unknown) => typeof v !== "string" || !v.trim();

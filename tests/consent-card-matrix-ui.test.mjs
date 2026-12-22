@@ -323,7 +323,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
     },
     ...[
       ["telegram", "Telegram", "readPolicy", "once", "messaging.remember"],
-      ["clawcall", "ClawCall", "readPolicy", "once", "messaging.remember"],
+      ["telebee", "Telebee", "readPolicy", "once", "messaging.remember"],
       ["openbudget", "OpenBudget", "readPolicy", "once", "openbudget.rememberBank"],
       ["openbudget", "OpenBudget", "investmentReadPolicy", "once", "openbudget.rememberInvestments"],
     ].map(([app, name, policyKey, readDuration, rememberLabel]) => ({

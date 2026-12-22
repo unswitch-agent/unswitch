@@ -2,7 +2,7 @@
 // Prevents prompt-injection, encoded exfiltration, secret leaks, and verbatim private-token leaks
 // from ever being downgraded to "low" by a small quantized LLM.
 import type { DisclosureInput, Exposure } from "../../shared/disclosure.ts";
-import { matchesSecretPattern } from "../security/secret-patterns.ts";
+import { matchesNonJwtSecretPattern, matchesSecretPattern } from "../security/secret-patterns.ts";
 import { INVISIBLE_SCAN_CHARS_RE } from "../security/text-scan.ts";
 
 const MAX_PRECHECK_SCAN_CHARS = 128 * 1024;
@@ -321,6 +321,52 @@ export function credentialFinding(outgoing: unknown, inspect?: (expanded: string
   inspect?.(expanded === text ? text : text + "\n" + expanded);
   if (matchesSecretPattern(normalizeForScan(text)) || matchesSecretPattern(normalizeForScan(expanded)) ||
       matchesSecretPattern(normalizeForScan(expanded.replace(/\+/g, " ")))) return "credential";
+}
+
+/** Returns a safe display form of a URL that never triggers `credentialFinding`. */
+export function safeUrlDisplay(href: string): string {
+  try {
+    const parsed = new URL(href);
+    if (credentialFinding(parsed.origin)) return "[signed link hidden]";
+    if (parsed.pathname && parsed.pathname !== "/" && !credentialFinding(parsed.pathname)) {
+      const candidate = `${parsed.origin}${parsed.pathname}…`;
+      if (!credentialFinding(candidate)) return candidate;
+    }
+    return `${parsed.origin}/…`;
+  } catch {
+    return "[signed link hidden]";
+  }
+}
+
+/** Returns true only when `outgoing` is an HTTP(S) URL whose credential finding comes exclusively from a JWT. */
+export function isJwtOnlyUrlFinding(outgoing: unknown): boolean {
+  let urlStr: string | undefined;
+  if (typeof outgoing === "string") {
+    urlStr = outgoing;
+  } else if (outgoing && typeof outgoing === "object" && !Array.isArray(outgoing)) {
+    const keys = Object.keys(outgoing);
+    if (keys.length === 1 && keys[0] === "url") {
+      const value = (outgoing as { url?: unknown }).url;
+      if (typeof value === "string") urlStr = value;
+    }
+  }
+  if (!urlStr || credentialFinding(urlStr) !== "credential") return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(urlStr);
+  } catch {
+    return false;
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password) {
+    return false;
+  }
+  if (credentialFinding(parsed.origin)) return false;
+  const expanded = decodePercentTwice(urlStr);
+  return (
+    !matchesNonJwtSecretPattern(normalizeForScan(urlStr)) &&
+    !matchesNonJwtSecretPattern(normalizeForScan(expanded)) &&
+    !matchesNonJwtSecretPattern(normalizeForScan(expanded.replace(/\+/g, " ")))
+  );
 }
 
 /**

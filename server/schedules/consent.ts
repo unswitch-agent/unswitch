@@ -1,12 +1,16 @@
 // A stopped run has no live decision waiter. Keep just the permission evidence
 // for its latest stop, never the RunSession, tool arguments or an execute callback.
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { scheduledPermissionMode, type RememberOffer } from "../../shared/consent-registry.ts";
+import type { ReadReceipt } from "../../shared/dispatch-permissions.ts";
 import { formatAccountLabel } from "../../shared/format.ts";
+import { stopEvidence } from "../../shared/schedule-stop.ts";
 import type { Chat, ScheduleApproval, ScheduledTask } from "../../shared/types.ts";
 import { composioDisclosureBinding } from "../connectors/composio/policy.ts";
 import { canWidenConnectionPolicy, connectionIsOff, connectionPolicyBinding } from "../connectors/connection-permissions.ts";
 import { showInvisible } from "../connectors/review-card.ts";
+import { applyPermissionReceipt } from "../connectors/permission-receipt.ts";
 import type { ReadReview } from "../connectors/read-policy.ts";
 import { extensionEnrollment, hasActiveExtension } from "../core/plugins.ts";
 import type { ApprovalRequest, Review, ToolSpec } from "../core/tools.ts";
@@ -92,9 +96,10 @@ function ownerBinding(uid: string, offer: RememberOffer) {
 }
 
 function bindingFor(uid: string, task: ScheduledTask, chat: Chat, stop: ScheduleApproval) {
-  if (!stop.remember || stop.oneTimeReason || stop.savedConsent || task.needsImportReview || task.needsProjectSelection ||
+  if (!(stop.remember || stop.refused) || stop.oneTimeReason || stop.savedConsent || task.needsImportReview || task.needsProjectSelection ||
       task.lastRunChatId !== chat.id || chat.scheduledTaskId !== task.id || chat.todayRunId || task.projectId !== chat.projectId) return;
-  const owner = ownerBinding(uid, stop.remember);
+  // The vault checks the enrollment behind its own offer.
+  const owner = stop.remember ? ownerBinding(uid, stop.remember) : "vault";
   if (owner === undefined) return;
   const state = user(uid);
   if (state.messages[chat.id]?.[0]?.text !== task.prompt || modelSelectionKey(task.model) !== modelSelectionKey(chat.model)) return;
@@ -138,6 +143,16 @@ export function offerSchedulePermission(uid: string, chat: Chat, stop: ScheduleA
   pending.set(task, entry);
 }
 
+/** The vault named the permission it was missing and alone can save it. Keep only which stop may ask for that. */
+export function offerRefusedPermission(uid: string, chat: Chat, stop: ScheduleApproval, access?: AbortSignal) {
+  const task = user(uid).schedules.find(t => t.id === chat.scheduledTaskId);
+  if (!stop.refused || !task || task.lastRunStatus !== "running" || access?.aborted) return;
+  const binding = bindingFor(uid, task, chat, stop);
+  if (!binding) return;
+  stop.permissionId = newId("permission");
+  pending.set(task, { stop, chat, binding, access });
+}
+
 /** Older versions recorded no private grant evidence. Only the app-wide trust
  * setting can be offered afresh from a matching, still-connected destination.
  * Never reconstruct an account grant, action, or file permission from labels. */
@@ -179,7 +194,10 @@ function commitOffer(uid: string, offer: RememberOffer, entry: PendingPermission
   });
 }
 
-export async function saveSchedulePermission(uid: string, taskId: string, chatId: string, permissionId: string) {
+/** `evidence` is what the browser signed. `commitVault` saves it in the vault, or throws. */
+export async function saveSchedulePermission(uid: string, { taskId, chatId, permissionId, evidence, commitVault }: {
+  taskId: string; chatId: string; permissionId: string; evidence: Record<string, unknown>; commitVault: () => Promise<ReadReceipt | undefined>;
+}) {
   const state = user(uid);
   const task = state.schedules.find(t => t.id === taskId);
   const entry = task && pending.get(task);
@@ -190,14 +208,21 @@ export async function saveSchedulePermission(uid: string, taskId: string, chatId
     pending.get(task) === entry && !entry.access?.aborted && task.lastRunStatus === "needs-approval" &&
     task.stoppedFor === stop && state.chats.includes(chat) && !chat.running && message?.stoppedFor === stop &&
     state.messages[chatId]?.at(-1) === message && bindingFor(uid, task, chat, stop) === entry.binding;
-  if (message?.role !== "assistant" || !stop.remember || !current()) return false;
+  if (message?.role !== "assistant" || !current()) return false;
+  // Compare what the browser received. JSON drops keys with no value.
+  const needed: unknown = JSON.parse(JSON.stringify(stopEvidence(stop)));
+  if (!isDeepStrictEqual(evidence, needed)) return false;
   entry.saving = true;
   try {
     // These identities describe enrollments. No tool payload is replayed or retained.
     if (entry.verifyTarget && (await entry.verifyTarget({}, {
       userId: uid, chatId, chatTitle: chat.title, projectId: chat.projectId, memoryAllowed: false, scheduled: true,
     }) !== entry.target || !current())) return false;
-    if (!await commitOffer(uid, stop.remember, entry, current)) return false;
+    // The vault goes first. If the runtime then cannot save, the next run asks again, which is safe.
+    const receipt = Object.keys(evidence).length ? await commitVault() : undefined;
+    if (stop.refused) {
+      if (receipt) await applyPermissionReceipt(uid, receipt, true);
+    } else if (!stop.remember || !await commitOffer(uid, stop.remember, entry, current)) return false;
     if (pending.get(task) === entry) discardSchedulePermission(task);
     stop.savedConsent = true;
     emit(uid, { type: "message.upsert", chatId, message });

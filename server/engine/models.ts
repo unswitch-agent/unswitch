@@ -191,10 +191,6 @@ function allPiModels(providerId: string): ModelInfo[] {
   return [...curated, ...rest];
 }
 
-function usableModels(providerId: string): ModelInfo[] {
-  return curatedModels(providerId);
-}
-
 const route = (kind: ProviderRoute["kind"], label: string, detail: string, available: boolean): ProviderRoute => ({
   kind,
   label,
@@ -360,19 +356,22 @@ async function verifyPiProvider(providerId: string, modelId: string | undefined,
   if (providerId === "openrouter" && modelId && isOpenRouterFreeModelId(modelId) && !resolvePiModel(providerId, modelId)) {
     await fetchOpenRouterFreeModels().catch(() => []);
   }
-  const curated = key?.trim() ? curatedModels(providerId) : usableModels(providerId);
-  const first = curated[0];
-  const model =
-    (modelId && resolvePiModel(providerId, modelId, true)) ||
-    (first ? resolvePiModel(first.provider, first.id) : undefined);
+  const trimmed = key?.trim() || undefined;
+  // A saved sign-in's one-use approval names the exact model in the signed setup request.
+  // Falling back to another model here would wait for general completion approval.
+  const selected = modelId || (trimmed ? curatedModels(providerId)[0]?.id : undefined);
+  const model = selected && resolvePiModel(providerId, selected, true);
   if (!provider || !model) {
     return { ok: false, problem: "That model could not be found.", hint: "Pick a different model and try again." };
   }
-  const trimmed = key?.trim() || undefined;
   const signedIn =
     !trimmed &&
     (await getBrokerClient().call<{ auth?: string }>("llm.checkAuth", { providerId }).catch(() => ({ auth: undefined }))).auth === "sign-in";
-  const deadline = AbortSignal.timeout(30_000);
+  // ChatGPT streams reasoning and the answer under the same deadline. Allow a slow
+  // first reply without issuing a second, potentially billable request.
+  const chatGPT = providerId === "openai" && signedIn;
+  const timeoutSeconds = chatGPT ? 90 : 30;
+  const deadline = AbortSignal.timeout(timeoutSeconds * 1000);
   try {
     if (!trimmed) await ensureSignedIn(providerId);
     const reply = await getBrokerClient().call<AssistantMessage>(
@@ -380,16 +379,18 @@ async function verifyPiProvider(providerId: string, modelId: string | undefined,
       {
         providerId,
         modelId: model.id,
-        context: { messages: [{ role: "user", content: "Reply with the single word: ready", timestamp: Date.now() }] },
-        options: { maxTokens: 512, maxRetries: 0, cacheRetention: "none" },
         apiKeyOverride: trimmed,
         saveIfOk: Boolean(trimmed),
-        verifyOnly: !trimmed && modelId === model.id,
+        verifyOnly: !trimmed,
       },
       { signal: deadline },
     );
-    if (reply.stopReason === "error" || reply.stopReason === "aborted") {
-      const rawDetail = reply.errorMessage || (reply.stopReason === "aborted" ? "Request was cancelled." : "The request did not complete.");
+    deadline.throwIfAborted();
+    if (reply.stopReason === "aborted") {
+      return { ok: false, ...explainVerifyFailure(provider.name, model.name, "Request was cancelled.", signedIn) };
+    }
+    if (reply.stopReason === "error") {
+      const rawDetail = reply.errorMessage || "The request did not complete.";
       const replyDiag = (reply as { streamDiagnostics?: SafeStreamDiagnostics }).streamDiagnostics;
       const safeDiag = toSafeStreamDiagnostics(replyDiag, rawDetail, model.id);
       const safeDetail = sanitizeDiagnosticDetail(rawDetail, safeDiag);
@@ -402,12 +403,15 @@ async function verifyPiProvider(providerId: string, modelId: string | undefined,
         ...(safeDetail ? { detail: safeDetail } : {}),
       };
     }
+    if (chatGPT && (reply.stopReason !== "stop" || !reply.content.some(block => block.type === "text" && block.text.trim()))) {
+      return { ok: false, problem: "The connection test ended without a complete reply.", hint: "Try again, or pick a different model." };
+    }
     if (!trimmed) signInSettled(providerId);
     return { ok: true, model: toInfo(model) };
   } catch (err) {
     if (deadline.aborted) return {
       ok: false, problem: "The connection test timed out.",
-      hint: "Unswitch stopped the test after 30 seconds. Check the connection and try again.",
+      hint: `Unswitch stopped the test after ${timeoutSeconds} seconds. Check the connection and try again.`,
     };
     const rawDetail = err instanceof SignInError ? err.raw : err instanceof Error ? err.message : String(err);
     const safeDiag = toSafeStreamDiagnostics(undefined, rawDetail, model.id);

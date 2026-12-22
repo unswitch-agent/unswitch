@@ -224,6 +224,7 @@ export function fileTransfer(
             outcome: "ask",
             sendsContent: true,
             opaqueContent,
+            fileTransfer: true,
             sensitiveGrants: decision.missing.length ? decision.missing.map(g => ({ ...g, app: "gmail" as const })) : undefined,
             request: {
               ...card,
@@ -241,6 +242,7 @@ export function fileTransfer(
           outcome: "ask",
           sendsContent: true,
           opaqueContent,
+          fileTransfer: true,
           sensitiveGrants: offered.length ? offered : undefined,
           request: {
             ...card,

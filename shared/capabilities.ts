@@ -2,7 +2,7 @@ import { APP_IDS } from "./types/policy-primitives.ts";
 import { BUILT_IN_CONNECTOR_IDS, type BuiltInConnectorId, type ModelDisclosureCategory } from "./types/settings.ts";
 
 /** Canonical registry of built-in code-backed plugin IDs. */
-export const PLUGIN_IDS = ["podcast", "standup", "music", "visuals", "fastforward", "browser", "garmin", "oura", "openbudget", "telegram", "slack-channel", "clawcall", "shop"] as const;
+export const PLUGIN_IDS = ["podcast", "standup", "music", "visuals", "fastforward", "browser", "garmin", "oura", "openbudget", "telegram", "slack-channel", "telebee", "shop"] as const;
 export type PluginId = (typeof PLUGIN_IDS)[number];
 
 /** Ordered built-in capability toggles shown under Scheduled access (after `BUILT_IN_CONNECTOR_IDS`). */
@@ -20,7 +20,7 @@ export const BUILT_IN_SCHEDULE_IDS = [
   "openbudget",
   "telegram",
   "slack-channel",
-  "clawcall",
+  "telebee",
   "shop",
   "podcast",
   "standup",
@@ -121,8 +121,8 @@ export const PLUGIN_CAPABILITY_META = {
     modelDisclosureCategory: "tools",
     externalDestination: true,
   },
-  clawcall: {
-    scheduledId: "clawcall",
+  telebee: {
+    scheduledId: "telebee",
     defaultScheduled: false,
     lockedOffScheduled: true,
     modelDisclosureCategory: "tools",
@@ -173,9 +173,9 @@ export const SCHEDULED_CAPABILITY_META = {
     defaultEnabled: PLUGIN_CAPABILITY_META["slack-channel"].defaultScheduled,
     lockedOff: PLUGIN_CAPABILITY_META["slack-channel"].lockedOffScheduled,
   },
-  clawcall: {
-    defaultEnabled: PLUGIN_CAPABILITY_META.clawcall.defaultScheduled,
-    lockedOff: PLUGIN_CAPABILITY_META.clawcall.lockedOffScheduled,
+  telebee: {
+    defaultEnabled: PLUGIN_CAPABILITY_META.telebee.defaultScheduled,
+    lockedOff: PLUGIN_CAPABILITY_META.telebee.lockedOffScheduled,
   },
   shop: {
     defaultEnabled: PLUGIN_CAPABILITY_META.shop.defaultScheduled,

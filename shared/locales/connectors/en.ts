@@ -95,8 +95,8 @@ export const en = {
   "connector.openbudget.invalid": "Check the OpenBudget filters. Use an account ID from the account list and dates in YYYY-MM-DD format.",
   "connector.openbudget.disclosure": "These financial details may be sent to your selected AI model and saved in this chat.",
 
-  "connector.clawcall.setup": "Open Skills & Plugins → ClawCall to sign in or add your API key.",
-  "connector.clawcall.disclosure": "Call details and transcripts may be sent to your selected AI model and saved in this chat.",
+  "connector.telebee.setup": "Open Skills & Plugins → Telebee to sign in or add your API key.",
+  "connector.telebee.disclosure": "Call details and transcripts may be sent to your selected AI model and saved in this chat.",
 
   "connector.shop.searchCatalog": "Search Shop catalog",
   "connector.shop.lookupCatalog": "Look up Shop offers",

@@ -3,11 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { BrokerClawCall } from "../server/broker/clawcall.ts";
+import { BrokerTelebee } from "../server/broker/telebee.ts";
 import { TransactionReview } from "../server/broker/transaction.ts";
 import { withProviderAuthority } from "../server/broker/provider-authority.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
-import { CLAWCALL_INBOUND_STATE_KEY, CLAWCALL_VAULT_KEY } from "../server/store/vault-paths.ts";
+import { TELEBEE_INBOUND_STATE_KEY, TELEBEE_VAULT_KEY } from "../server/store/vault-paths.ts";
 
 function tempVault() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-cc-broker-"));
@@ -15,7 +15,7 @@ function tempVault() {
   return { dir, vault, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-describe("BrokerClawCall & TransactionReview integration", () => {
+describe("BrokerTelebee & TransactionReview integration", () => {
   it("validates API key, persists masked prefix, polls finalized calls with dedup, and disconnects cleanly", async () => {
     const { dir, vault, cleanup } = tempVault();
     try {
@@ -25,10 +25,10 @@ describe("BrokerClawCall & TransactionReview integration", () => {
         const url = String(input);
         seenUrls.push(url);
         assert.equal(init?.redirect, "error");
-        if (url === "https://api.clawcall.dev/me") {
+        if (url === "https://api.telebee.ai/me") {
           return new Response(JSON.stringify({ id: "usr_fixture_01" }), { status: 200 });
         }
-        if (url === "https://api.clawcall.dev/me/call-preferences") {
+        if (url === "https://api.telebee.ai/me/call-preferences") {
           return new Response(
             JSON.stringify({
               voice: "sarah",
@@ -37,7 +37,7 @@ describe("BrokerClawCall & TransactionReview integration", () => {
             { status: 200 },
           );
         }
-        if (url.startsWith("https://api.clawcall.dev/me/calls")) {
+        if (url.startsWith("https://api.telebee.ai/me/calls")) {
           callCount++;
           return new Response(
             JSON.stringify({
@@ -59,8 +59,8 @@ describe("BrokerClawCall & TransactionReview integration", () => {
         return new Response("not found", { status: 404 });
       };
 
-      const broker = new BrokerClawCall(vault, dir, fakeFetch);
-      const saved = await broker.saveApiKey("clawcall_sk_fixture_token_12345", AbortSignal.timeout(5000));
+      const broker = new BrokerTelebee(vault, dir, fakeFetch);
+      const saved = await broker.saveApiKey("telebee_sk_fixture_token_12345", AbortSignal.timeout(5000));
       assert.equal(saved.signedIn, true);
       assert.equal(saved.authMode, "api-key");
       assert.equal(saved.inboundCapable, true);
@@ -80,12 +80,16 @@ describe("BrokerClawCall & TransactionReview integration", () => {
       assert.equal(second.calls.length, 0);
       assert.equal(callCount, 2);
 
+      const legacy = await broker.saveApiKey("clawcall_sk_fixture_legacy_12345", AbortSignal.timeout(5000));
+      assert.equal(legacy.signedIn, true);
+      assert.equal(legacy.authMode, "api-key");
+
       // Disconnect erases both vault blobs.
       await broker.disconnect();
       assert.equal(broker.status().signedIn, false);
-      assert.equal(vault.readBlob(CLAWCALL_VAULT_KEY), undefined);
-      assert.equal(vault.readBlob(CLAWCALL_INBOUND_STATE_KEY), undefined);
-      assert.ok(seenUrls.every((u) => u.startsWith("https://api.clawcall.dev/")));
+      assert.equal(vault.readBlob(TELEBEE_VAULT_KEY), undefined);
+      assert.equal(vault.readBlob(TELEBEE_INBOUND_STATE_KEY), undefined);
+      assert.ok(seenUrls.every((u) => u.startsWith("https://api.telebee.ai/")));
     } finally {
       cleanup();
     }
@@ -98,12 +102,12 @@ describe("BrokerClawCall & TransactionReview integration", () => {
       const newRev = "a".repeat(64);
       const fakeFetch: typeof fetch = async (input, init) => {
         const url = String(input);
-        if (url === "https://api.clawcall.dev/me") return new Response(JSON.stringify({ id: "u1" }), { status: 200 });
-        if (url === "https://api.clawcall.dev/me/call-preferences") return new Response(JSON.stringify({ inbound: null }), { status: 200 });
-        if (url === "https://api.clawcall.dev/guides/v1/index.md") {
+        if (url === "https://api.telebee.ai/me") return new Response(JSON.stringify({ id: "u1" }), { status: 200 });
+        if (url === "https://api.telebee.ai/me/call-preferences") return new Response(JSON.stringify({ inbound: null }), { status: 200 });
+        if (url === "https://api.telebee.ai/guides/v1/index.md") {
           return new Response(`Guide revision: \`${newRev}\`.`, { status: 200 });
         }
-        if (url === "https://api.clawcall.dev/call") {
+        if (url === "https://api.telebee.ai/call") {
           const headers = init?.headers as Record<string, string>;
           const rev = headers["X-ClawCall-Guide-Revision"] ?? "";
           sentRevs.push(rev);
@@ -118,8 +122,8 @@ describe("BrokerClawCall & TransactionReview integration", () => {
         return new Response("not found", { status: 404 });
       };
 
-      const broker = new BrokerClawCall(vault, dir, fakeFetch);
-      const status = await broker.saveApiKey("clawcall_sk_fixture_rev_99999", AbortSignal.timeout(5000));
+      const broker = new BrokerTelebee(vault, dir, fakeFetch);
+      const status = await broker.saveApiKey("telebee_sk_fixture_rev_99999", AbortSignal.timeout(5000));
       const res = await withProviderAuthority(async () => undefined, () =>
         broker.callTool(
           "place_call",
@@ -149,11 +153,11 @@ describe("BrokerClawCall & TransactionReview integration", () => {
       let sentReply = "";
       const fakeFetch: typeof fetch = async (input, init) => {
         const url = String(input);
-        if (url === "https://api.clawcall.dev/me") return new Response(JSON.stringify({ id: "u1" }), { status: 200 });
-        if (url === "https://api.clawcall.dev/me/call-preferences") {
+        if (url === "https://api.telebee.ai/me") return new Response(JSON.stringify({ id: "u1" }), { status: 200 });
+        if (url === "https://api.telebee.ai/me/call-preferences") {
           return new Response(JSON.stringify({ inbound: { enabled: true } }), { status: 200 });
         }
-        if (url === "https://api.clawcall.dev/call/call_live_01/track") {
+        if (url === "https://api.telebee.ai/call/call_live_01/track") {
           const parsed = JSON.parse(String(init?.body ?? "{}")) as { reply?: { text?: string } };
           if (parsed.reply?.text) {
             sentReply = parsed.reply.text;
@@ -171,8 +175,8 @@ describe("BrokerClawCall & TransactionReview integration", () => {
         return new Response("not found", { status: 404 });
       };
 
-      const broker = new BrokerClawCall(vault, dir, fakeFetch);
-      const status = await broker.saveApiKey("clawcall_sk_fixture_live_12345", AbortSignal.timeout(5000));
+      const broker = new BrokerTelebee(vault, dir, fakeFetch);
+      const status = await broker.saveApiKey("telebee_sk_fixture_live_12345", AbortSignal.timeout(5000));
       const event = await withProviderAuthority(async () => undefined, () =>
         broker.trackInbound(status.enrollment, "call_live_01", AbortSignal.timeout(5000)),
       );
@@ -208,7 +212,7 @@ describe("BrokerClawCall & TransactionReview integration", () => {
     }
   });
 
-  it("refuses unattended ClawCall writes inside TransactionReview", async () => {
+  it("refuses unattended Telebee writes inside TransactionReview", async () => {
     const { vault, cleanup } = tempVault();
     try {
       let confirmed = false;
@@ -220,7 +224,7 @@ describe("BrokerClawCall & TransactionReview integration", () => {
       await assert.rejects(
         () =>
           txn.connector(
-            "clawcall.callTool",
+            "telebee.callTool",
             {
               name: "place_call",
               args: {

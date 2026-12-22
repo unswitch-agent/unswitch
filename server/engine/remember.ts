@@ -36,12 +36,14 @@ export function saveStandingGrants(userId: string, offered: (StandingGrant & { a
   return true;
 }
 
-/** The changes a card can save, in the form the broker checks. One card always names one account. */
-export function changeAccess(grants: readonly (StandingGrant & { app: AppId })[]): AccountChanges | undefined {
+/** The changes a card can save, in the form the broker checks. One card always names one account.
+ * `schedules` is for the card of a scheduled task, which says that the choice covers those too. */
+export function changeAccess(grants: readonly (StandingGrant & { app: AppId })[], schedules = false): AccountChanges | undefined {
   const [first] = grants;
   if (!first || !grants.every(g => g.app === first.app && g.accountId === first.accountId && g.connectedAt === first.connectedAt)) return;
   return { app: first.app, fingerprint: accountFingerprint(first.accountId), connectedAt: first.connectedAt,
-    changes: grants.map(({ kind, sensitive }) => ({ kind, ...(sensitive ? { sensitive: { effect: sensitive.effect, target: sensitive.target } } : {}) })) };
+    changes: grants.map(({ kind, sensitive }) => ({ kind, ...(sensitive ? { sensitive: { effect: sensitive.effect, target: sensitive.target } } : {}) })),
+    ...(schedules ? { schedules } : {}) };
 }
 
 const accountFingerprint = (id: string) => createHash("sha256").update(JSON.stringify(id)).digest("hex");

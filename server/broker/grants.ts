@@ -12,13 +12,14 @@ import type { DispatchPermission, DispatchPermissions, DispatchChoice, ReadRecei
 import { OPENBUDGET_READS, openBudgetPolicyKey, validateOpenBudgetRequest } from "../connectors/openbudget-operations.ts";
 import { attachmentIntro } from "../store/transcript-privacy.ts";
 import { OPENBUDGET_VAULT_KEY } from "../store/vault-paths.ts";
-import { showInvisible } from "../connectors/review-card.ts";
 import { randomUUID } from "node:crypto";
 import { ModelConsent, modelIdentity } from "./model-consent.ts";
 import { ReadScopes, digest, type ReadScope, type Scope } from "./read-scopes.ts";
+import { RefusedPermissions } from "./refused-permissions.ts";
+import { visibleScope } from "./visible-scope.ts";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
 import type { HostPermissions } from "./host-permissions.ts";
-import { AUXILIARY_PURPOSES, PERMISSION_DECLINED, PERSON_REQUIRED, TASK_PERMISSION_REQUIRED, type AuxiliaryPurpose, type BrokerFrame } from "./protocol.ts";
+import { AUXILIARY_PURPOSES, PERMISSION_DECLINED, PERSON_REQUIRED, TaskPermissionRequired, type AuxiliaryPurpose, type BrokerFrame } from "./protocol.ts";
 import { authorizeProviderSend, type ProviderCheckChannel, withProviderAuthority } from "./provider-authority.ts";
 
 const key = "policy:dispatch:v2";
@@ -54,31 +55,6 @@ type BudgetKey = ReturnType<typeof openBudgetPolicyKey>;
 const budgetScope = (key: BudgetKey) => ({
   provider: "OpenBudget", purpose: "Read", category: key === "readPolicy" ? "Bank records" : "Investment records",
 });
-// Keep authentication handles out of the public API and distinguish accounts of the same provider.
-function accountLabel(account: unknown): string {
-  if (Array.isArray(account)) return account.map(accountLabel).join(", ");
-  if (!isRecord(account)) return "";
-  if (typeof account.fingerprint === "string") {
-    return [account.app, "#" + account.fingerprint.slice(0, 10), account.selector].filter(Boolean).join(" · ");
-  }
-  const label = account.owner ?? account.operation ?? account.app;
-  const id = account.account ?? account.id;
-  return [label, id === "Provider default" ? id : id && "#" + digest(id).slice(0, 10), account.selector].filter(Boolean).join(" · ");
-}
-
-function visibleScope(scope: Scope, task?: string, operation?: string): DispatchPermission {
-  const visible = (s: string) => showInvisible(s).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
-    ch => "⟨U+" + ch.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0") + "⟩");
-  const account = [accountLabel(scope.account), operation].filter(Boolean).join(" · ");
-  const permission = {
-    id: randomUUID(), provider: visible(scope.provider), category: visible(scope.category), purpose: visible(scope.purpose),
-    ...(scope.model ? { model: visible(scope.model) } : {}), ...(account ? { account: visible(account) } : {}),
-    ...(task ? { task: task.split(".")[0] } : {}),
-  };
-  if (JSON.stringify(permission).length > 3000) throw new Error("Permission scope too large. Split this request.");
-  return permission;
-}
-
 const MODEL_CONTENT = "conversation text, tools and results, attachments";
 /** One choice per model. It covers every kind of content and purpose, so the same model never asks twice. */
 const wholeModel = ({ provider, model }: Scope): Scope => ({ provider, model, purpose: "Model", category: MODEL_CONTENT });
@@ -114,6 +90,7 @@ export class BrokerGrants {
   private sessions = new Set<string>();
   private openingSessions = new Set<string>();
   private chatTyping = new Set<string>();
+  private refused = new RefusedPermissions<ReadReceipt | undefined>();
   constructor(private vault: EncryptedVaultStore, private host: Pick<HostPermissions, "revision">, private ui: PermissionUI) {
     this.reads = new ReadScopes(vault);
     this.models = new ModelConsent(vault);
@@ -150,12 +127,7 @@ export class BrokerGrants {
         // Hosted rows name Composio as their provider. The list groups them under the app they belong to.
         const app = target?.app ?? (permission.provider === "Composio" ? appForSlug(permission.account?.split(" · ")[0] ?? "") : undefined);
         return app ? { ...permission, app } : permission;
-      }), ...this.savedChanges()] };
-  }
-
-  private savedChanges(): DispatchPermission[] {
-    return this.changes.saved().map(row => ({ id: row.id, provider: row.app, purpose: "Change", category: "Account changes",
-      ...(row.account === "*" ? {} : { account: "#" + row.account.slice(0, 10) }), changes: { app: row.app, list: [row.change] } }));
+      }), ...this.changes.list()] };
   }
 
   private readReceipt(entry: Pick<Review, "permission" | "digest" | "target" | "accepted">): ReadReceipt | undefined {
@@ -177,12 +149,8 @@ export class BrokerGrants {
     // The app and account name are added for display. Every stored field must match.
     const { app: _app, accountName: _name, ...permission } = isRecord(body.permission) ? body.permission : {};
     if (action === "revoke") {
-      const change = this.savedChanges().find(row => isDeepStrictEqual(row, permission));
-      if (change) {
-        const row = this.changes.saved().find(saved => saved.id === change.id);
-        this.changes.remove(saved => saved.id === change.id);
-        return { permissionUpdated: true, ...(row && row.account !== "*" ? { readReceipt: { app: row.app, fingerprint: row.account, connectedAt: row.connectedAt, changes: [row.change] } } : {}) };
-      }
+      const change = this.changes.revoke(permission);
+      if (change) return { permissionUpdated: true, readReceipt: change.receipt };
       const entries = this.entries();
       const entry = entries.find(row => isDeepStrictEqual(row.permission, permission));
       if (!entry) return { permissionUpdated: false };
@@ -218,14 +186,24 @@ export class BrokerGrants {
     });
   }
 
-  /** True once saved choices cover every change in this request. Only a chat that a person is present for can use them. */
+  /** True once saved choices cover every change in this request. A scheduled task uses only the ones saved for schedules.
+   * Today keeps its own confirmed goals, and anything else outside a chat is reviewed each time. */
   coversChange(needed: AccountChanges[] | undefined) {
     const request = this.requests.getStore();
-    if (!request?.chatId || request.task || request.unattended) return false;
-    const check = this.changes.covered(needed);
+    if (!request || (request.task ? request.task.startsWith("today.") : !request.chatId || request.unattended)) return false;
+    const schedules = request.task !== undefined;
+    const check = this.changes.covered(needed, schedules);
     if (check) request.checks.push(check);
-    else request.offer = this.changes.offer(needed);
+    else request.offer = this.changes.offer(needed, schedules);
     return !!check;
+  }
+
+  /** An automatic run stops with the choice a live card would offer. Without one, a person has to review the change. */
+  refuseChange(): never {
+    const request = this.requests.getStore();
+    if (!request?.offer) throw new Error(PERSON_REQUIRED);
+    const refusal = this.changes.refusal(request.offer, () => request.revision === this.revision, () => this.ui.changed(this.review?.permission ?? null));
+    throw new TaskPermissionRequired(this.refused.add(digest(["change", request.offer]), refusal));
   }
 
   // Exact actions share the signed inline queue. Only a change the broker classified itself can offer to be remembered.
@@ -235,7 +213,7 @@ export class BrokerGrants {
     const { offer } = request;
     delete request.offer;
     const card: DispatchPermission = {
-      ...(offer ? { changes: { app: offer.app, list: offer.changes } } : {}),
+      ...(offer ? { changes: { app: offer.app, list: offer.changes }, ...(offer.schedules ? { reach: EVERYWHERE } : {}) } : {}),
       id: randomUUID(), onceOnly: true, provider: "Unswitch", purpose: "Review", category: message,
       ...(request.chatId ? { chatId: request.chatId } : {}),
       ...(request.task ? { task: request.task.split(".")[0] } : {}),
@@ -274,6 +252,7 @@ export class BrokerGrants {
     this.sessions.clear();
     this.openingSessions.clear();
     this.chatTyping.clear();
+    this.refused.clear();
     this.revision++;
     this.review?.finish("deny");
   }
@@ -341,23 +320,22 @@ export class BrokerGrants {
     if (!isRecord(body) || body.key || typeof body.modelId !== "string" || !body.modelId) return;
     const enrolled = modelIdentity(this.vault, provider);
     const key = digest(["verify", provider, body.modelId, enrolled]);
-    return () => {
-      if (!enrolled || !live() || enrolled !== modelIdentity(this.vault, provider)) return;
-      this.once(key, provider, live);
-    };
+    // A private Claude profile keeps the same identity across login/logout.
+    const generation = this.providerRevisions.get(provider);
+    const current = () => generation === this.providerRevisions.get(provider) && live() && enrolled === modelIdentity(this.vault, provider);
+    return () => { if (enrolled && current()) this.once(key, provider, current); };
   }
 
   consumeVerification(provider: string, model: string) {
     const request = this.requests.getStore();
-    if (!request || request.method !== "llm.completeSimple" || request.task || request.unattended || request.purpose || request.chatId) return false;
+    const method = provider === "claude-code" ? "spawn.start" : "llm.completeSimple";
+    if (!request || request.method !== method || request.task || request.unattended || request.purpose || request.chatId) return false;
     const enrolled = modelIdentity(this.vault, provider);
     const key = digest(["verify", provider, model, enrolled]);
     const probe = this.intents.get(key);
     this.intents.delete(key);
     if (!probe?.valid() || !enrolled) return false;
-    request.checks.push(() => {
-      if (!probe.valid() || enrolled !== modelIdentity(this.vault, provider)) throw new Error("Model verification expired.");
-    });
+    request.checks.push(() => { if (!probe.valid()) throw new Error("Model verification expired."); });
     return true;
   }
 
@@ -473,11 +451,16 @@ export class BrokerGrants {
       policy = name;
       choice = action;
     }
+    return this.bindBudget(policy, choice, live, intent);
+  }
+
+  private bindBudget(policy: BudgetKey, choice: "allow" | "each" | "once", live: () => boolean, intent?: string) {
     const scope = budgetScope(policy);
+    const enrolled = this.budgetEnrollment();
     const version = this.providerRevisions.get(scope.provider);
     const revision = this.revision;
     return () => {
-      if (!live() || this.vault.locked || enrolled !== this.budgetEnrollment() || revision !== this.revision ||
+      if (!live() || this.vault.locked || !enrolled || enrolled !== this.budgetEnrollment() || revision !== this.revision ||
           version !== this.providerRevisions.get(scope.provider)) throw new Error("OpenBudget permission changed.");
       if (choice === "once" && intent) {
         this.once(intent, scope.provider, live);
@@ -565,6 +548,16 @@ export class BrokerGrants {
         this.chatReads.set(id, { app: read.target.app, scopeId: entry.scopeId, provider: read.scope.provider });
       } else this.once(id, read.scope.provider, live);
     };
+  }
+
+  /** Save permission on a stopped automatic run. The signed body names exactly what that card showed. */
+  stopDecision(body: unknown, live: () => boolean): (() => ReadReceipt | undefined) | undefined {
+    if (!isRecord(body) || body.via !== "click") return;
+    if (body.refused !== undefined) return this.refused.choice(body.refused, live);
+    const save = body.changeAccess !== undefined ? this.changes.card({ decision: "approve", always: true, via: "click", changeAccess: body.changeAccess }, live)
+      : body.budgetRead === "readPolicy" || body.budgetRead === "investmentReadPolicy" ? this.bindBudget(body.budgetRead, "allow", live)
+      : this.readDecision({ decision: "approve", always: true, via: "click", readAccess: body.readAccess }, "", live);
+    return save && (() => { save(); return undefined; });
   }
 
   revokeChatRead(chat: string, health?: string, grantKey?: unknown) {
@@ -761,15 +754,24 @@ export class BrokerGrants {
     const lookup = () => this.entries().find(row => accepted.has(row.digest));
     let saved = lookup();
     if (!saved) {
-      if (unattended) throw new Error(TASK_PERMISSION_REQUIRED);
+      // A site needs a person watching, so no saved choice could let an automatic run use it.
+      if (unattended && website) throw new Error(PERSON_REQUIRED);
+      const permission: DispatchPermission = { ...visibleScope(scope, task, description),
+        ...(target && !website ? { accountReads: true } : {}), ...(reach ? { reach } : {}) };
+      const keep = () => {
+        const { id: rowId, accountReads } = permission;
+        const row = { ...visibleScope(kept), id: rowId, ...(accountReads ? { accountReads } : {}), ...(reach ? { reach } : {}) };
+        return lookup() ?? this.save(kept, digest([kept, reach ?? null, enrollment()]), row, target);
+      };
+      // An automatic run stops with the same offer a live card would make.
+      if (unattended) throw new TaskPermissionRequired(this.refused.add(digest([id, description]), { permission,
+        current: () => !this.vault.locked && request.revision === this.revision && providerRevision === this.providerRevisions.get(scope.provider) && id === current(),
+        save: () => { keep(); return this.readReceipt({ permission, digest: id, target, accepted }); } }));
       // Concurrent calls may reuse a committed grant, never another request's one-time decision.
       const operation: Promise<void> = this.pending.then(async () => {
         verify();
         saved = lookup();
         if (saved) return;
-        const permission = visibleScope(scope, task, description);
-        if (target && target.app !== "browser") permission.accountReads = true;
-        if (reach) permission.reach = reach;
         const card = { ...permission, ...(options.detail ? { detail: options.detail() } : {}), ...(request.chatId ? { chatId: request.chatId } : {}) };
         const choice = await this.ask(card, signal, operation, id, target, accepted);
         if (choice === "deny") throw new Error(PERMISSION_DECLINED);
@@ -782,9 +784,7 @@ export class BrokerGrants {
           return;
         }
         if (choice !== "always") throw new Error("Invalid permission decision.");
-        const { id: rowId, accountReads } = permission;
-        const row = { ...visibleScope(kept), id: rowId, ...(accountReads ? { accountReads } : {}), ...(reach ? { reach } : {}) };
-        saved = lookup() ?? this.save(kept, digest([kept, reach ?? null, enrollment()]), row, target);
+        saved = keep();
       });
       this.pending = operation.catch(() => undefined);
       await operation;

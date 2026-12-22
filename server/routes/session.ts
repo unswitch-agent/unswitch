@@ -1,9 +1,7 @@
 // Health, session cookie exchange, bootstrap payload, and SSE event stream routes.
 
 import type { DispatchPermission, DispatchPermissions, ReadReceipt } from "../../shared/dispatch-permissions.ts";
-import { applyChangeReceipt } from "../engine/remember.ts";
-import { createHash } from "node:crypto";
-import { formatAccountLabel } from "../../shared/format.ts";
+import { applyPermissionReceipt } from "../connectors/permission-receipt.ts";
 import { PI_AI_VERSION } from "@earendil-works/pi-ai";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -11,11 +9,7 @@ import { brandCopy, envName } from "../../shared/brand.ts";
 import type { Bootstrap, RuntimeStatus, ServerEvent } from "../../shared/types.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import type { TailscalePrepareResult, TailscaleStatusSummary } from "../broker/tailscale.ts";
-import { rowAccount, unconfirmedReads } from "../connectors/unconfirmed-reads.ts";
-import { applyReadReceipt } from "../connectors/read-policy.ts";
-import { widenPermission } from "../security/permission-revision.ts";
-import { setHealthReadPolicies } from "../connectors/health-consent.ts";
-import { setPluginReadPolicy } from "../connectors/plugin-consent.ts";
+import { permissionAccountName, unconfirmedReads } from "../connectors/unconfirmed-reads.ts";
 import { connectSignedIn } from "../connectors/composio/oauth.ts";
 import { getObservedOtherAppStatuses } from "../connectors/composio/status.ts";
 import { listExtensions } from "../core/plugins.ts";
@@ -52,7 +46,6 @@ import {
 } from "../security/gate.ts";
 import { processIsolation } from "../security/isolation.ts";
 import { credentials, keyringStatus } from "../store/credentials.ts";
-import { changeBrowserSite } from "../store/browser-sites.ts";
 import { DATA_DIR, emit, LOCAL_USER, subscribe, user } from "../store/db.ts";
 import { todaySummary } from "../today/store.ts";
 import { APP_VERSION } from "../version.ts";
@@ -125,20 +118,10 @@ export async function bootstrap(): Promise<Bootstrap> {
 
 export const sessionRoutes = new Hono<{ Variables: { permissionUpdated?: boolean; readReceipt?: ReadReceipt; pairingInvitation?: string; pairingOrigin?: string } }>();
 
-/** The vault lists hosted accounts by a shortened digest. Name the ones that are still connected. */
-function accountName(row: DispatchPermission): string | undefined {
-  const app = row.app ?? row.changes?.app;
-  const id = rowAccount(row).id?.slice(1);
-  const accounts = user(uid).connections.find(conn => conn.app === app)?.accounts;
-  const account = id && accounts?.find(a => [a.id, a.composioId].some(value => value &&
-    createHash("sha256").update(JSON.stringify(value)).digest("hex").startsWith(id)));
-  return account ? formatAccountLabel(account) : undefined;
-}
-
 sessionRoutes.get("/permissions/dispatch", async c => {
   const { pending, saved } = await getBrokerClient().call<DispatchPermissions>("permissions.list", {});
   return c.json({ pending, saved: saved.map(row => {
-    const name = accountName(row);
+    const name = permissionAccountName(uid, row);
     return name ? { ...row, accountName: name } : row;
   }), unconfirmed: unconfirmedReads(uid, saved) } satisfies DispatchPermissions);
 });
@@ -148,23 +131,7 @@ sessionRoutes.post("/permissions/dispatch", async c => {
   const body = await parseJsonObject(c);
   const receipt = c.get("readReceipt");
   if (receipt && (body?.action === "always" || body?.action === "revoke")) {
-    const allow = body.action === "always";
-    const apply = <T>(save: () => T) => allow ? widenPermission(save) : save();
-    if ("changes" in receipt) {
-      apply(() => applyChangeReceipt(uid, receipt, allow));
-    } else if ("fingerprint" in receipt) {
-      const state = user(uid);
-      const conn = state.connections.find(c => c.app === receipt.app);
-      if (conn && apply(() => applyReadReceipt(conn, receipt, allow))) emit(uid, { type: "connections", connections: state.connections });
-    } else if (receipt.app === "browser") {
-      await apply(() => changeBrowserSite(uid, { origin: receipt.origin, permission: receipt.permission }, allow));
-    } else if (receipt.app === "openbudget") {
-      if (user(uid).pluginSettings.openbudget?.enrollment === receipt.enrollment)
-        apply(() => setPluginReadPolicy(uid, "openbudget", allow ? "allow" : "each", receipt.policyKey));
-    } else if (user(uid).pluginSettings[receipt.app]) {
-      const { app } = receipt;
-      apply(() => setHealthReadPolicies(uid, app, { readPolicy: allow ? "allow" : "chat" }));
-    }
+    await applyPermissionReceipt(uid, receipt, body.action === "always");
   }
   return c.json({ ok: true });
 });

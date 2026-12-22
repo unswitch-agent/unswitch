@@ -65,7 +65,7 @@ const DISCLOSURE_PRECHECK_ALLOWED_IMPORTS = new Set([
 ]);
 
 const DIRECT_ERASE_HELPER_NAMES = new Set(["eraseCredentials", "eraseBlobs", "eraseDirectAccounts"]);
-const RESTRICTED_BROKER_VAULT_DELETE_RPCS = new Set(["vault.deleteSecret", "composio.signOut", "openbudget.disconnect", "telegram.disconnect", "clawcall.disconnect"]);
+const RESTRICTED_BROKER_VAULT_DELETE_RPCS = new Set(["vault.deleteSecret", "composio.signOut", "openbudget.disconnect", "telegram.disconnect", "telebee.disconnect"]);
 const ALLOWED_RAW_VAULT_DELETE_FILES = new Set(["server/index.ts"]);
 
 const PROTECTED_REVIEW_CAST_TYPES: Readonly<Record<string, string>> = {

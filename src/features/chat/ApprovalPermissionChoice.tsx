@@ -4,6 +4,7 @@ import { canRememberBrowserResources, deriveRememberOffer, offerTrust, type Reme
 import { sensitiveLabel } from "../../../shared/sensitive-changes.ts";
 import { useLocale, useT } from "@/lib/i18n";
 import { webApprovalWords, type RememberChoice } from "@/lib/webApproval";
+import type { AccountChange } from "@shared/account-changes";
 import type { ApprovalPart } from "@shared/types";
 import { extractVerifiedWebRequest } from "./ApprovalCardBody";
 
@@ -12,6 +13,12 @@ export function TrustNote({ offer }: { offer: RememberOffer | undefined }) {
   const t = useT();
   const trust = offerTrust(offer);
   return trust ? <span className="block">{t("parts.permission.alsoTrust", { name: trust.label })}</span> : null;
+}
+
+/** The vault reviews every file transfer, so a saved send never covers attachments in an automatic run. */
+export function AttachmentNote({ changes }: { changes: readonly AccountChange[] }) {
+  const t = useT();
+  return changes.some(change => change.sensitive?.effect === "sendMail") ? <span className="block text-xs text-ink-2">{t("dispatch.attachmentsAsk")}</span> : null;
 }
 
 /** Only the server can supply scopes and destinations. Browser session choices are independent of saved access. */
@@ -71,12 +78,18 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
   }
   if (!offer) return null;
   if (offer.kind === "model-disclosure") return null;
+  // A change saved in a chat never covers automatic runs, so the card says which of the two this is.
+  const reach = part.changeAccess && <>
+    <span className="block text-xs text-ink-2">{t(part.changeAccess.schedules ? "dispatch.everywhere" : "dispatch.interactive")}</span>
+    {part.changeAccess.schedules && <AttachmentNote changes={part.changeAccess.changes} />}
+  </>;
   if (offer.kind === "sensitive") {
     return (
       <div className="text-sm text-ink-2">
         <span className="min-w-0 [overflow-wrap:anywhere]">
           {label}
           <span className="block">{offer.scopes.map((scope) => sensitiveLabel(scope, locale)).join(" · ")}</span>
+          {reach}
           <TrustNote offer={offer} />
         </span>
       </div>
@@ -110,7 +123,7 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
     );
   }
   if (!label) return null;
-  return <RememberPermission label={label} note={<TrustNote offer={offer} />} checked={value === true} disabled={disabled} onChange={onChange} />;
+  return <RememberPermission label={label} note={<>{reach}<TrustNote offer={offer} /></>} checked={value === true} disabled={disabled} onChange={onChange} />;
 }
 
 export function RememberPermission({ label, note, checked, disabled, onChange }: {

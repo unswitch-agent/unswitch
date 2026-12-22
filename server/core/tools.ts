@@ -141,6 +141,8 @@ export type Review = (
       optionalChatGrant?: { key: string; revision: number };
       sensitiveGrants?: (SensitiveGrant & { app: AppId })[];
       grant?: StandingGrant & { app: AppId };
+      /** The vault reviews every transfer, so a choice saved for a scheduled task could not cover the next one. */
+      fileTransfer?: true;
     }
 ) & { transfers?: ConnectorTransfer[]; sendsContent?: boolean; opaqueContent?: boolean; directEffect?: ActionKind | "read" };
 

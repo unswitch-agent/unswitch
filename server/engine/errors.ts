@@ -5,6 +5,7 @@ import { translator } from "../../shared/messages.ts";
 import type { ChatMessage, VerifyResult } from "../../shared/types.ts";
 import { WORK_VOLUME_UNAVAILABLE } from "../broker/protocol.ts";
 import type { TurnResult } from "../core/providers.ts";
+import type { CredentialPlace } from "../disclosure/credential-place.ts";
 import { isOpenRouterFreeModelId } from "../models/openrouter-models.ts";
 import type { RunPhaseSnapshot } from "./session.ts";
 import { classifyFailure } from "./renewal.ts";
@@ -63,13 +64,37 @@ function refusedLocally(provider: string, kind: string | undefined, locale?: str
     case "approval_missing":
       return { title: t("modelError.notApprovedTitle"), detail: t("modelError.unanswered", { provider }) };
     case "secret_blocked":
-      return { title: t("modelError.secretTitle"), detail: t("modelError.secret", { provider }) };
+      return { title: t("modelError.secretTitle"), detail: t("modelError.secretChat", { provider }) };
     case "content_unchecked":
       return { title: t("modelError.uncheckedTitle"), detail: t("modelError.unchecked", { provider }) };
     case "approvals_full":
       return { title: t("modelError.fullTitle"), detail: t("modelError.full") };
     default:
       return { title: t("modelError.uncheckedTitle"), detail: t("modelError.noPermissions", { provider }) };
+  }
+}
+
+/** Names the part that stopped the request, with a step that can clear it. The same request would fail again. */
+function credentialCard(provider: string, place: CredentialPlace | undefined, task: "schedule" | "today" | undefined, locale?: string): ErrorCard {
+  const t = translator(locale);
+  const card = (key: Parameters<typeof t>[0], next: Pick<ErrorCard, "action" | "secondaryAction">): ErrorCard =>
+    ({ title: t("modelError.secretTitle"), detail: t(key, { provider }), ...next });
+  switch (place) {
+    case "memory": return card("modelError.secretMemory", { action: "retry", secondaryAction: "memory" });
+    case "instructions": return card("modelError.secretInstructions", { action: "retry" });
+    case "tools": return card("modelError.secretTools", { action: "retry", secondaryAction: "connections" });
+  }
+  // Retrying a scheduled run keeps its chat and this text. Only a run started from Scheduled tasks gets a new chat.
+  if (task === "schedule") return card(place === "message" ? "modelError.secretTask" : "modelError.secretRun", { action: "new-chat", secondaryAction: "schedules" });
+  // Trying a Today run again already opens a new chat.
+  if (task === "today") return card("modelError.secretRun", { action: "retry" });
+  switch (place) {
+    case "message": return card("modelError.secretMessage", { action: "new-chat" });
+    case "attachment": return card("modelError.secretAttachment", { action: "new-chat" });
+    case "earlier": return card("modelError.secretEarlier", { action: "new-chat" });
+    case "reply": return card("modelError.secretReply", { action: "new-chat" });
+    case "result": return card("modelError.secretResult", { action: "new-chat" });
+    default: return card("modelError.secretChat", { action: "new-chat" });
   }
 }
 const SERVICE_STATUS = /^(?:408|5\d\d)$/;
@@ -278,7 +303,8 @@ export function friendlyRunError(
   providerName: string,
   raw: string,
   diag?: SafeStreamDiagnostics,
-  opts?: { localOnly?: boolean; locale?: string; phase?: RunPhaseSnapshot; failedRequest?: TurnResult["failedRequest"] },
+  opts?: { localOnly?: boolean; locale?: string; phase?: RunPhaseSnapshot; failedRequest?: TurnResult["failedRequest"];
+    credentialPlace?: CredentialPlace; task?: "schedule" | "today" },
 ): ErrorCard {
   const localOnly = opts?.localOnly === true || providerName === "Local LLM";
   const merged = toSafeStreamDiagnostics(diag, raw);
@@ -320,6 +346,10 @@ export function friendlyRunError(
     };
   }
 
+  // The runtime words this refusal in the person's language. The broker always answers in English.
+  if (merged.errorType === "secret_blocked" || raw === t("disclosure.credentialsBlocked")) {
+    return credentialCard(providerName, opts?.credentialPlace, opts?.task, opts?.locale);
+  }
   if (merged.reasonCategory === "local_refusal") {
     return { ...refusedLocally(providerName, merged.errorType, opts?.locale), action: "retry" };
   }

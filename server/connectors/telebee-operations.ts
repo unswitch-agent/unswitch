@@ -1,17 +1,17 @@
-// Pure ClawCall operation allowlist, request/sleeve/group validators, error mapping, and untrusted formatters.
+// Pure Telebee operation allowlist, request/sleeve/group validators, error mapping, and untrusted formatters.
 // Contains zero network or filesystem I/O so both the runtime plugin and the Vault Broker enforce identical rules.
-// `connect_webhook` / `PUT /me/webhook` is intentionally excluded so prompts cannot redirect ClawCall webhooks.
+// `connect_webhook` / `PUT /me/webhook` is intentionally excluded so prompts cannot redirect Telebee webhooks.
 
 import {
-  CLAWCALL_LANGUAGES,
-  CLAWCALL_SLEEVES,
-  CLAWCALL_VOICES,
-  type ClawCallSleeve,
-} from "../../shared/clawcall.ts";
+  TELEBEE_LANGUAGES,
+  TELEBEE_SLEEVES,
+  TELEBEE_VOICES,
+  type TelebeeSleeve,
+} from "../../shared/telebee.ts";
 import { asRecord, isRecord } from "../../shared/record.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 
-export const CLAWCALL_READ_OPERATIONS = [
+export const TELEBEE_READ_OPERATIONS = [
   "get_balance",
   "get_call_settings",
   "list_calls",
@@ -24,7 +24,7 @@ export const CLAWCALL_READ_OPERATIONS = [
   "track_call",
 ] as const;
 
-export const CLAWCALL_WRITE_OPERATIONS = [
+export const TELEBEE_WRITE_OPERATIONS = [
   "place_call",
   "reply_live_call",
   "hangup_call",
@@ -35,20 +35,20 @@ export const CLAWCALL_WRITE_OPERATIONS = [
   "delete_contact",
 ] as const;
 
-export const CLAWCALL_OPERATIONS = [...CLAWCALL_READ_OPERATIONS, ...CLAWCALL_WRITE_OPERATIONS] as const;
+export const TELEBEE_OPERATIONS = [...TELEBEE_READ_OPERATIONS, ...TELEBEE_WRITE_OPERATIONS] as const;
 
-export type ClawCallReadOperation = (typeof CLAWCALL_READ_OPERATIONS)[number];
-export type ClawCallWriteOperation = (typeof CLAWCALL_WRITE_OPERATIONS)[number];
-export type ClawCallOperation = (typeof CLAWCALL_OPERATIONS)[number];
+export type TelebeeReadOperation = (typeof TELEBEE_READ_OPERATIONS)[number];
+export type TelebeeWriteOperation = (typeof TELEBEE_WRITE_OPERATIONS)[number];
+export type TelebeeOperation = (typeof TELEBEE_OPERATIONS)[number];
 
-export const CLAWCALL_DEFAULT_GUIDE_REVISION =
-  "feec5fce4d02f5cee4ddc90ffc1aa71b19e7a0de739358e1900b0b49e30af52e";
+export const TELEBEE_DEFAULT_GUIDE_REVISION =
+  "6bc07c1a25915ae037a4d730ac5ccc7f0da42f4e210105c077845b685cc78ae4";
 
-const READ_SET = new Set<string>(CLAWCALL_READ_OPERATIONS);
-const WRITE_SET = new Set<string>(CLAWCALL_WRITE_OPERATIONS);
-const VOICE_SET = new Set<string>(CLAWCALL_VOICES);
-const LANG_SET = new Set<string>(CLAWCALL_LANGUAGES);
-const SLEEVE_SET = new Set<string>(CLAWCALL_SLEEVES);
+const READ_SET = new Set<string>(TELEBEE_READ_OPERATIONS);
+const WRITE_SET = new Set<string>(TELEBEE_WRITE_OPERATIONS);
+const VOICE_SET = new Set<string>(TELEBEE_VOICES);
+const LANG_SET = new Set<string>(TELEBEE_LANGUAGES);
+const SLEEVE_SET = new Set<string>(TELEBEE_SLEEVES);
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_REQUEST_BYTES = 96 * 1024;
 const MAX_OUTPUT_CHARS = 150_000;
@@ -60,15 +60,15 @@ const SECRET_LABEL_RE =
 const SSN_VALUE_RE = /\b\d{3}-\d{2}-\d{4}\b/;
 const CARD_CANDIDATE_RE = /\b(?:\d[ -]*?){13,19}\b/g;
 
-export function isClawCallReadOperation(name: string): name is ClawCallReadOperation {
+export function isTelebeeReadOperation(name: string): name is TelebeeReadOperation {
   return READ_SET.has(name);
 }
 
-export function isClawCallWriteOperation(name: string): name is ClawCallWriteOperation {
+export function isTelebeeWriteOperation(name: string): name is TelebeeWriteOperation {
   return WRITE_SET.has(name);
 }
 
-const ACTION_LABELS: Record<ClawCallOperation, string> = {
+const ACTION_LABELS: Record<TelebeeOperation, string> = {
   get_balance: "Check balance",
   get_call_settings: "Read call settings",
   list_calls: "List calls",
@@ -89,7 +89,7 @@ const ACTION_LABELS: Record<ClawCallOperation, string> = {
   delete_contact: "Delete contact",
 };
 
-export function clawCallActionLabel(name: ClawCallOperation): string {
+export function telebeeActionLabel(name: TelebeeOperation): string {
   return ACTION_LABELS[name];
 }
 
@@ -100,7 +100,7 @@ function rejectForbiddenKeys(value: unknown, depth = 0): void {
     return;
   }
   for (const key of Object.keys(value as Record<string, unknown>)) {
-    if (FORBIDDEN_KEYS.has(key)) throw new Error("Invalid field name in ClawCall request.");
+    if (FORBIDDEN_KEYS.has(key)) throw new Error("Invalid field name in Telebee request.");
     rejectForbiddenKeys((value as Record<string, unknown>)[key], depth + 1);
   }
 }
@@ -191,7 +191,7 @@ interface SleeveRule {
   requireVoicemail?: boolean;
 }
 
-const SLEEVE_RULES: Record<ClawCallSleeve, SleeveRule> = {
+const SLEEVE_RULES: Record<TelebeeSleeve, SleeveRule> = {
   bill_negotiation: {
     required: ["current_price"],
     forbidden: ["accept_offer", "cancel_service", "cancellation_authorization"],
@@ -360,10 +360,10 @@ function validatePlaceCall(raw: Record<string, unknown>): Record<string, unknown
   }
 
   const sleeveRaw = optNonEmptyString(raw.sleeve, "sleeve", 40);
-  let sleeve: ClawCallSleeve | undefined;
+  let sleeve: TelebeeSleeve | undefined;
   if (sleeveRaw) {
     if (!SLEEVE_SET.has(sleeveRaw)) throw new Error(`Unsupported call sleeve: ${sleeveRaw}.`);
-    sleeve = sleeveRaw as ClawCallSleeve;
+    sleeve = sleeveRaw as TelebeeSleeve;
     const rule = SLEEVE_RULES[sleeve];
     for (const reqLabel of rule.required) {
       if (!factLabels.has(reqLabel)) {
@@ -526,19 +526,19 @@ function requireCallId(value: unknown): string {
   return id;
 }
 
-export function validateClawCallRequest(
+export function validateTelebeeRequest(
   name: unknown,
   args: unknown,
-): { name: ClawCallOperation; args: Record<string, unknown> } {
+): { name: TelebeeOperation; args: Record<string, unknown> } {
   if (typeof name !== "string" || (!READ_SET.has(name) && !WRITE_SET.has(name))) {
-    throw new Error("Unsupported ClawCall operation.");
+    throw new Error("Unsupported Telebee operation.");
   }
-  if (!isRecord(args)) throw new Error("ClawCall arguments must be a JSON object.");
+  if (!isRecord(args)) throw new Error("Telebee arguments must be a JSON object.");
   rejectForbiddenKeys(args);
   if (Buffer.byteLength(JSON.stringify(args), "utf8") > MAX_REQUEST_BYTES) {
-    throw new Error("ClawCall request exceeds the 96 KB limit.");
+    throw new Error("Telebee request exceeds the 96 KB limit.");
   }
-  const op = name as ClawCallOperation;
+  const op = name as TelebeeOperation;
   switch (op) {
     case "get_balance":
     case "get_call_settings":
@@ -591,7 +591,7 @@ export function validateClawCallRequest(
       return { name: op, args: validatePlaceCall(args) };
     case "update_call_settings": {
       if (Object.hasOwn(args, "inbound")) {
-        throw new Error("Configure inbound answering per contact group using clawcall_save_group, not update_call_settings.");
+        throw new Error("Configure inbound answering per contact group using telebee_save_group, not update_call_settings.");
       }
       assertAllowedKeys(args, ["voice", "handoff_mode", "warm_greeting", "post_bridge_capture", "time_zone"], op);
       if (args.handoff_mode !== undefined && args.warm_greeting !== undefined) {
@@ -656,12 +656,12 @@ export function validateClawCallRequest(
   }
 }
 
-function safeClawCallUrl(raw: unknown): string | undefined {
+function safeTelebeeUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== "https:") return undefined;
-    if (parsed.hostname === "clawcall.dev" || parsed.hostname.endsWith(".clawcall.dev")) {
+    if (parsed.hostname === "telebee.ai" || parsed.hostname.endsWith(".telebee.ai") || parsed.hostname === "clawcall.dev" || parsed.hostname.endsWith(".clawcall.dev")) {
       return parsed.href;
     }
   } catch {
@@ -672,43 +672,43 @@ function safeClawCallUrl(raw: unknown): string | undefined {
 
 const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   invalid_phone: "Use a valid US or Canadian +1XXXXXXXXXX phone number.",
-  unsupported_destination: "ClawCall currently supports US and Canadian phone numbers by default.",
+  unsupported_destination: "Telebee currently supports US and Canadian phone numbers by default.",
   missing_fields: "Supply to, recipient, on_behalf_of, goal, and authority.allow for a structured call.",
-  invalid_call_request: "The call request fields were rejected by ClawCall. Check the reported field.",
-  auth_required: "ClawCall sign-in is required. Connect your account in Skills & Plugins.",
-  invalid_api_key: "Your ClawCall API key was rejected. Reconnect in Skills & Plugins.",
-  quota_exceeded: "Your ClawCall calling quota has been reached.",
-  trial_exhausted: "Your ClawCall trial allowance has been used.",
-  plan_required: "A ClawCall plan is required for this operation.",
-  balance_depleted: "Your ClawCall balance is depleted.",
-  balance_empty: "Your prepaid ClawCall balance is empty.",
+  invalid_call_request: "The call request fields were rejected by Telebee. Check the reported field.",
+  auth_required: "Telebee sign-in is required. Connect your account in Skills & Plugins.",
+  invalid_api_key: "Your Telebee API key was rejected. Reconnect in Skills & Plugins.",
+  quota_exceeded: "Your Telebee calling quota has been reached.",
+  trial_exhausted: "Your Telebee trial allowance has been used.",
+  plan_required: "A Telebee plan is required for this operation.",
+  balance_depleted: "Your Telebee balance is depleted.",
+  balance_empty: "Your prepaid Telebee balance is empty.",
   reserved_number_required: "Inbound answering requires Unlimited Reserve Plus with an active reserved number.",
   inbound_plan_required: "Inbound answering requires Unlimited Reserve Plus or a connected Twilio number.",
   inbound_contact_groups_required: "Configure inbound answering per contact group, not in global call preferences.",
   invalid_contact_group: "Contact group fields were rejected. Check Passthrough, Owner, and loop_in rules.",
   notes_conflict: "Contact notes changed since you last read them. Fetch the latest contact and retry.",
-  concurrent_call_limit: "Another ClawCall call is still active. Wait for it to finalize before placing the next call.",
+  concurrent_call_limit: "Another Telebee call is still active. Wait for it to finalize before placing the next call.",
   reserved_number_busy: "Your reserved number is already handling a call. Wait until it finishes.",
-  call_rate_limited: "ClawCall fair-use rate limit reached. Wait before placing another call.",
+  call_rate_limited: "Telebee fair-use rate limit reached. Wait before placing another call.",
   idempotency_key_reused: "That idempotency_key was already used for a different call.",
   leg_stop_pending: "Carrier hang-up is still finishing. Retry hang-up for the same call ID shortly.",
-  delegation_unavailable: "Live delegation requires OAuth sign-in to ClawCall MCP. Place the call without delegation or switch to OAuth.",
-  guide_revision_mismatch: "ClawCall updated its API contract before this request started. Retry after refreshing.",
-  account_phone_unavailable: "Verify your primary phone in ClawCall before enabling handoff, or set handoff.enabled to false.",
+  delegation_unavailable: "Live delegation requires OAuth sign-in to Telebee MCP. Place the call without delegation or switch to OAuth.",
+  guide_revision_mismatch: "Telebee updated its API contract before this request started. Retry after refreshing.",
+  account_phone_unavailable: "Verify your primary phone in Telebee before enabling handoff, or set handoff.enabled to false.",
 };
 
-export function formatClawCallError(code: string | undefined, status: number, body: unknown): string {
+export function formatTelebeeError(code: string | undefined, status: number, body: unknown): string {
   const rec = asRecord(body);
   const errObj = asRecord(rec?.error);
   const resolvedCode = code ?? (typeof errObj?.code === "string" ? errObj.code : typeof rec?.code === "string" ? rec.code : undefined);
   const actionObj = asRecord(rec?.action) ?? asRecord(errObj?.action);
-  const link = safeClawCallUrl(actionObj?.sign_in_url) ?? safeClawCallUrl(actionObj?.url);
+  const link = safeTelebeeUrl(actionObj?.sign_in_url) ?? safeTelebeeUrl(actionObj?.url);
   const base = (resolvedCode && ERROR_MESSAGES[resolvedCode]) ||
-    (typeof errObj?.message === "string" && errObj.message.trim() ? errObj.message.trim().slice(0, 300) : `ClawCall request failed (HTTP ${status}).`);
+    (typeof errObj?.message === "string" && errObj.message.trim() ? errObj.message.trim().slice(0, 300) : `Telebee request failed (HTTP ${status}).`);
   return link ? `${base} (${link})` : base;
 }
 
-const UNTRUSTED_OPS = new Set<ClawCallOperation>([
+const UNTRUSTED_OPS = new Set<TelebeeOperation>([
   "list_calls",
   "get_call",
   "get_call_transcript",
@@ -718,7 +718,7 @@ const UNTRUSTED_OPS = new Set<ClawCallOperation>([
   "list_groups",
 ]);
 
-export function formatClawCallResult(name: ClawCallOperation, result: unknown): string {
+export function formatTelebeeResult(name: TelebeeOperation, result: unknown): string {
   let serialized: string;
   if (typeof result === "string") {
     serialized = result;
@@ -729,7 +729,7 @@ export function formatClawCallResult(name: ClawCallOperation, result: unknown): 
     serialized = serialized.slice(0, MAX_OUTPUT_CHARS) + "\n… [truncated]";
   }
   if (UNTRUSTED_OPS.has(name)) {
-    return wrapUntrusted("clawcall", serialized, "ClawCall");
+    return wrapUntrusted("telebee", serialized, "Telebee");
   }
   return serialized;
 }

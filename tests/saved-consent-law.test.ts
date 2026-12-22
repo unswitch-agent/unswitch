@@ -63,7 +63,7 @@ function reset() {
   for (const id of Object.keys(SERVER_PLUGINS)) state.enabledExtensions[id] = true;
   state.pluginSettings.telegram = { enrollment: "fixture-telegram", readSince: 10 };
   state.pluginSettings.openbudget = { enrollment: "fixture-openbudget" };
-  state.pluginSettings.clawcall = { enrollment: "fixture-clawcall", readSince: 10 };
+  state.pluginSettings.telebee = { enrollment: "fixture-telebee", readSince: 10 };
   for (const id of ["music", "podcast", "standup"]) state.pluginSettings[id] = { quality: "hyper" };
   for (const id of ["garmin", "oura"]) {
     state.pluginSettings[id] = { consentGeneration: "fixture-" + id };
