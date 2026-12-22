@@ -2,7 +2,7 @@
 // Only a failed assertion in the designated test counts as detection.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -194,6 +194,11 @@ async function worker() {
       copyFileSync(file, dest);
     }
     symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "junction");
+    const fileFilter = "server/files/build/file-filter.node";
+    if (existsSync(fileFilter)) {
+      mkdirSync(dirname(join(cwd, fileFilter)), { recursive: true });
+      copyFileSync(fileFilter, join(cwd, fileFilter));
+    }
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [name, label, file, from, to] = next;
       const path = join(cwd, file);

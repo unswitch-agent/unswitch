@@ -23,6 +23,7 @@ import { clearScheduledAccess } from "../../server/schedules/connectors.ts";
 import type { NoteTreeNode } from "../../shared/types.ts";
 
 const id = "clawcall";
+const ENROLLMENT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let verified: ClawCallBrokerStatus | undefined;
 let pending: AbortController | undefined;
 let failed = false;
@@ -224,14 +225,23 @@ export function cancelSignIn(): void {
 }
 
 function saveNewEnrollment(brokerStatus: ClawCallBrokerStatus): void {
-  if (!brokerStatus.signedIn || !brokerStatus.enrollment) {
+  if (!brokerStatus.signedIn || typeof brokerStatus.enrollment !== "string" || !ENROLLMENT_UUID_RE.test(brokerStatus.enrollment)) {
     throw new Error("ClawCall did not return a valid session.");
   }
-  verified = brokerStatus;
-  problem = undefined;
-  const freshInbound = defaultClawCallInboundSettings(brokerStatus.inboundCapable === true);
-  const next = {
+  const cleanStatus: ClawCallBrokerStatus = {
+    signedIn: true,
     enrollment: brokerStatus.enrollment,
+    authMode: brokerStatus.authMode,
+    ...(brokerStatus.keyPrefix ? { keyPrefix: brokerStatus.keyPrefix } : {}),
+    inboundCapable: brokerStatus.inboundCapable === true,
+    ...(brokerStatus.reservedNumber ? { reservedNumber: brokerStatus.reservedNumber } : {}),
+    ...(brokerStatus.answeringNumbers ? { answeringNumbers: brokerStatus.answeringNumbers } : {}),
+  };
+  verified = cleanStatus;
+  problem = undefined;
+  const freshInbound = defaultClawCallInboundSettings(cleanStatus.inboundCapable === true);
+  const next = {
+    enrollment: cleanStatus.enrollment,
     readSince: Date.now(),
     readPolicy: undefined,
     disclosurePolicy: undefined,
@@ -287,7 +297,11 @@ export function startSignIn(again = false): Promise<string> {
 export async function saveApiKey(rawKey: string): Promise<ClawCallBrokerStatus> {
   if (!enabled()) throw new Error("Enable ClawCall first.");
   cancelSignIn();
-  const brokerStatus = await getBrokerClient().call<ClawCallBrokerStatus>("clawcall.saveApiKey", { apiKey: rawKey });
+  await getBrokerClient().call("clawcall.saveApiKey", { apiKey: rawKey });
+  const brokerStatus = await fetchBrokerStatus();
+  if (!brokerStatus?.signedIn || !brokerStatus.enrollment) {
+    throw new Error("ClawCall did not return a valid session.");
+  }
   saveNewEnrollment(brokerStatus);
   return brokerStatus;
 }

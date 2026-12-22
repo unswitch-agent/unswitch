@@ -68,6 +68,19 @@ jobs:
       - run: npm run check
       - name: Check rendered typography in Chrome
         run: UNSWITCH_TEST_CHROME=1 npm run check:typography
+      - name: Install bubblewrap for document sandbox mutation checks
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y bubblewrap
+          if test -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns && test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1; then
+            sudo apparmor_parser -r <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          fi
       - name: Require runtime approval regressions to fail their replay assertions
         run: npm run check:authorization-mutations
       - name: Files the app starts from are committed
