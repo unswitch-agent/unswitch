@@ -480,6 +480,11 @@ describe("an open dock", () => {
     assert.match(text(), /Review needed/);
   });
 
+  it("is off until someone turns it on", async () => {
+    const { createFreshSensitiveState } = await import("../src/lib/storeDefaults.ts");
+    assert.notEqual(createFreshSensitiveState().settings.canvas, true);
+  });
+
   it("lists docks, and explains itself when Canvas is off", async t => {
     make();
     await page(t, "/canvas", () => document.querySelector("h2")?.textContent === "Lisbon");

@@ -274,8 +274,6 @@ test("Canvas is off until someone turns it on", async () => {
   resetUser(LOCAL_USER);
   assert.notEqual(user().settings.canvas, true);
   assert.deepEqual(await dockTools({ id: "chat" }), []);
-  const { createFreshSensitiveState } = await import("../src/lib/storeDefaults.ts");
-  assert.notEqual(createFreshSensitiveState().settings.canvas, true);
 });
 
 test("the tools exist only in attended chats with Canvas on", async () => {
