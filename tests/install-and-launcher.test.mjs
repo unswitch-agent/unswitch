@@ -1057,6 +1057,14 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.equal(installHome("linux", {}, "/home/alex", (p) => p === "/opt/unswitch/app/current/package.json"), "/opt/unswitch/app");
   });
 
+  it("installers never prune node_modules, which drops the native PDF canvas under the pinned npm", () => {
+    for (const name of ["install.sh", "install.ps1"]) {
+      const commands = fs.readFileSync(path.join(REPO_ROOT, name), "utf8").split(/\r?\n/).filter(line => !/^\s*#/.test(line));
+      assert.deepEqual(commands.filter(line => /\bnpm(?:_BIN)?"?\s+prune\b/i.test(line)), [], name);
+      assert.ok(commands.some(line => /\bnpm(?:_BIN)?"?\s+ci --omit=dev --prefer-offline\b/i.test(line)), name);
+    }
+  });
+
   it("rejects an incomplete WSL guest when the installer invokes the verifier through the current symlink", (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-wsl-verify-"));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -1786,7 +1794,10 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       }
       assert.match(fs.readFileSync(zigLog, "utf8"), /install-zig 0\.17\.0/);
       assert.equal(fs.existsSync(path.join(archZigRoot, "0.17.0/x86_64-linux/zig")), true);
-      assert.match(fs.readFileSync(npmLog, "utf8"), /npm run build:guest/);
+      const npmCalls = fs.readFileSync(npmLog, "utf8").trim().split("\n");
+      assert.ok(npmCalls.includes("npm run build:guest"));
+      // The published tree must come from a clean production install (see the npm prune test above).
+      assert.match(npmCalls.at(-1), /^npm ci --omit=dev /);
 
       // Case 3: Arch with `rustup` already present must NOT pass `rust` to pacman (avoids Arch package conflict).
       const rustupBin = path.join(tmp, "rustup-bin");
