@@ -176,8 +176,11 @@ export class BrokerSignedActionGate {
     const isMcpEnroll =
       (params.method === "POST" && pathname === "/api/mcp/servers") ||
       (params.method === "PATCH" && /^\/api\/mcp\/servers\/[A-Za-z0-9_-]{1,80}$/.test(pathname));
+    const isTelebeeGroupWrite =
+      (params.method === "POST" && pathname === "/api/plugins/telebee/groups") ||
+      (params.method === "PATCH" && /^\/api\/plugins\/telebee\/groups\/[^/]+$/.test(pathname));
     const chatSend = params.method === "POST" && /^\/api\/chats\/([\w-]+)\/messages$/.exec(pathname);
-    const maxSignedBytes = chatSend ? MAX_STANDARD_BODY_BYTES : isMcpEnroll ? 65_536 : 16_384;
+    const maxSignedBytes = chatSend ? MAX_STANDARD_BODY_BYTES : isMcpEnroll || isTelebeeGroupWrite ? 65_536 : 16_384;
     const hasVerifiedBody =
       typeof params.signedBody === "string" &&
       Buffer.byteLength(params.signedBody) <= maxSignedBytes &&
@@ -451,6 +454,17 @@ export class BrokerSignedActionGate {
         this.deps.reviewer.prepare(true);
         return {};
       };
+    }
+
+    if (!deferredAction && params.deferCommit === true && session) {
+      const telebeeSettings = this.deps.transactions.authorizeTelebeeSettings(
+        String(params.method),
+        pathname,
+        signedJson(),
+        params.digest === EMPTY_BODY_HASH,
+        liveSession,
+      );
+      if (telebeeSettings) deferredAction = () => { telebeeSettings(); return {}; };
     }
 
     if (!deferredAction) return verifiedPublic;

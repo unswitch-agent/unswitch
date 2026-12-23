@@ -1,5 +1,5 @@
 import { PhoneCall } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   TELEBEE_LANGUAGES,
   TELEBEE_VOICES,
@@ -92,6 +92,8 @@ export function TelebeeOutboundPanel({
   const [remoteLoaded, setRemoteLoaded] = useState(false);
   const [remoteSnap, setRemoteSnap] = useState(() => normalizeRemotePrefs(undefined));
   const [remoteDraft, setRemoteDraft] = useState(() => normalizeRemotePrefs(undefined));
+  const remoteLoadedRef = useRef(false);
+  const remoteSnapRef = useRef(remoteSnap);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [saved, setSaved] = useState(false);
@@ -101,9 +103,21 @@ export function TelebeeOutboundPanel({
     [BASE, status.connected],
     (prefs) => {
       const normalized = normalizeRemotePrefs(prefs);
+      const wasLoaded = remoteLoadedRef.current;
+      const prevSnap = remoteSnapRef.current;
+      remoteLoadedRef.current = true;
+      remoteSnapRef.current = normalized;
       setRemoteSnap(normalized);
-      setRemoteDraft(normalized);
       setRemoteLoaded(true);
+      setRemoteDraft((prev) => {
+        if (!wasLoaded) return normalized;
+        const dirty =
+          prev.voice !== prevSnap.voice ||
+          prev.handoff_mode !== prevSnap.handoff_mode ||
+          prev.post_bridge_capture !== prevSnap.post_bridge_capture ||
+          prev.time_zone !== prevSnap.time_zone;
+        return dirty ? prev : normalized;
+      });
     },
     t("telebee.outbound.prefsUnavailable"),
   );
@@ -139,6 +153,7 @@ export function TelebeeOutboundPanel({
         if (Object.keys(patch).length > 0) {
           const updated = await apiRequest<TelebeeAccountPreferences>("PATCH", BASE + "/preferences", patch);
           const normalized = normalizeRemotePrefs({ ...remoteDraft, ...updated });
+          remoteSnapRef.current = normalized;
           setRemoteSnap(normalized);
           setRemoteDraft(normalized);
         }

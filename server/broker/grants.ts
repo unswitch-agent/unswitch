@@ -241,9 +241,9 @@ export class BrokerGrants {
     this.vault.commitPolicyBlobs(next, next);
     this.ui.changed(this.review?.permission ?? null);
   }
-
   get purpose() { return this.requests.getStore()?.purpose; }
   get unattended() { return this.requests.getStore()?.unattended === true; }
+  get settingsContext() { const r = this.requests.getStore(); return Boolean(r && r.method === "connector.dispatch" && !r.chatId && !r.task && !r.unattended); }
 
   invalidate() {
     this.intents.clear();
