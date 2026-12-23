@@ -5,11 +5,45 @@ import { checkedBrokerPath, GARMIN_ALLOWED_PREFIXES, PINNED_ORIGINS } from "../.
 // the outside Vault Broker (`server/broker/provider-proxies.ts`).
 
 import { normalizeCredential } from "../../shared/format.ts";
-import { resolveIsoDateRange, todayIsoDate, validateIsoDate } from "../../shared/health-dates.ts";
+import { resolveIsoDateRange, splitIsoDateRange, todayIsoDate, validateIsoDate } from "../../shared/health-dates.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
 import type { GarminRegion } from "./types.ts";
 
-export { todayIsoDate, validateIsoDate };
+export { splitIsoDateRange, todayIsoDate, validateIsoDate };
+
+/** Safe per-request window cap within Garmin's 28-day steps/stress and 31-day sleep/Body Battery/hydration limits. */
+export const GARMIN_MAX_RANGE_CHUNK_DAYS = 28;
+
+const MAX_REMOTE_ERROR_CHARS = 200;
+
+/** Makes remote-supplied error text safe to quote in an error message: no control/format characters, one line, short. */
+export function sanitizeGarminErrorText(text: string): string {
+  const clean = text.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim();
+  if (clean.length <= MAX_REMOTE_ERROR_CHARS) return clean;
+  return `${clean.slice(0, MAX_REMOTE_ERROR_CHARS).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
+}
+
+function parseGarminError(body: string, status: number): string {
+  let detail: string | undefined;
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>;
+    const errObj = parsed.error && typeof parsed.error === "object" && !Array.isArray(parsed.error)
+      ? (parsed.error as Record<string, unknown>)
+      : undefined;
+    detail = [
+      errObj?.message,
+      parsed.errorMessage,
+      parsed.message,
+      parsed.detail,
+      parsed.error_description,
+      typeof parsed.error === "string" ? parsed.error : undefined,
+    ].find((v): v is string => typeof v === "string" && v.trim().length > 0);
+  } catch {
+    // Non-JSON error body
+  }
+  const clean = detail ? sanitizeGarminErrorText(detail) : "";
+  return clean ? `Garmin Connect returned HTTP ${status}: ${clean}` : `Garmin Connect returned HTTP ${status}.`;
+}
 
 export const GARMIN_API_BASES: Record<GarminRegion, string> = {
   global: PINNED_ORIGINS["garmin-global"][0],
@@ -100,7 +134,7 @@ export async function garminGet<T = unknown>(
     if (brokerRes.status === 429) {
       throw new GarminApiError("Garmin rate-limited this request. Wait a moment and try again.", 429);
     }
-    throw new GarminApiError(`Garmin Connect returned HTTP ${brokerRes.status}.`, brokerRes.status);
+    throw new GarminApiError(parseGarminError(brokerRes.body, brokerRes.status), brokerRes.status);
   }
   if (!brokerRes.body.trim()) return null as T;
   try {

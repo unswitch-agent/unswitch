@@ -25,6 +25,7 @@ import {
   disconnectOura,
   hasOuraConnection,
   ouraGet,
+  ouraGetAllPages,
   ouraRedirectUri,
   ouraStatusAsync,
   saveOuraManualToken,
@@ -55,13 +56,6 @@ function oauthCallbackPage(ok: boolean, title: string, message: string): string 
 <div style="max-width:24rem;padding:2rem;text-align:center;background:#fff;border:1px solid #d8e1ee;border-radius:24px;box-shadow:0 12px 30px -18px rgba(15,23,42,.18)">
 <h1 style="font-size:1.35rem;letter-spacing:-.02em;margin:0 0 .5rem;color:${ok ? "#0f5132" : "#991b1b"}">${escapeHtml(title)}</h1>
 <p style="margin:0;color:#5c6a82;line-height:1.5;font-size:.9375rem">${escapeHtml(message)}</p></div></body>`;
-}
-
-function unwrapOuraCollection(val: unknown): unknown {
-  if (val && typeof val === "object" && !Array.isArray(val) && "data" in (val as Record<string, unknown>)) {
-    return (val as Record<string, unknown>).data;
-  }
-  return val;
 }
 
 function ouraSoftErrorNote(err: unknown): string | undefined {
@@ -98,11 +92,52 @@ function summarizeNumericSeries(series: unknown): Record<string, unknown> | unde
   return { intervalSeconds: rec.interval, samples: items.length, min, max, avg };
 }
 
+function stripOuraNoise(raw: unknown, extraOmit: readonly string[] = []): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const omit = new Set(["id", "timestamp", ...extraOmit]);
+  return Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).filter(([k, v]) => !omit.has(k) && v !== undefined && v !== null),
+  );
+}
+
+function compactOuraDailyRecord(raw: unknown): unknown {
+  return stripOuraNoise(raw);
+}
+
+function compactOuraDailyActivity(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const rec = raw as Record<string, unknown>;
+  const out = stripOuraNoise(raw, ["class_5_min", "met"]) as Record<string, unknown>;
+  const metSummary = summarizeNumericSeries(rec.met);
+  if (metSummary) out.met_summary = metSummary;
+  return out;
+}
+
+function compactOuraSession(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const rec = raw as Record<string, unknown>;
+  const out = stripOuraNoise(raw, ["heart_rate", "heart_rate_variability", "motion_count"]) as Record<string, unknown>;
+  const hrSummary = summarizeNumericSeries(rec.heart_rate);
+  const hrvSummary = summarizeNumericSeries(rec.heart_rate_variability);
+  const motionSummary = summarizeNumericSeries(rec.motion_count);
+  if (hrSummary) out.heart_rate_summary = hrSummary;
+  if (hrvSummary) out.hrv_summary = hrvSummary;
+  if (motionSummary) out.motion_summary = motionSummary;
+  return out;
+}
+
+function compactOuraWorkout(raw: unknown): unknown {
+  return stripOuraNoise(raw);
+}
+
+function compactOuraTag(raw: unknown): unknown {
+  return stripOuraNoise(raw);
+}
+
 function compactSleepPeriod(raw: unknown, includeSeries: boolean): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const s = raw as Record<string, unknown>;
   const out: Record<string, unknown> = {
-    id: s.id,
     day: s.day,
     type: s.type,
     bedtime_start: s.bedtime_start,
@@ -209,20 +244,37 @@ export const ouraPlugin: BuiltInHarnessPlugin = {
         const wantReadiness = include === "all" || include === "readiness";
         const wantSleep = include === "all" || include === "sleep";
         const wantActivity = include === "all" || include === "activity";
-        const tasks: (readonly ["readiness" | "sleep" | "activity", Promise<unknown>])[] = [];
-        if (wantReadiness) tasks.push(["readiness", ouraGet("/v2/usercollection/daily_readiness", query, signal)]);
-        if (wantSleep) tasks.push(["sleep", ouraGet("/v2/usercollection/daily_sleep", query, signal)]);
-        if (wantActivity) tasks.push(["activity", ouraGet("/v2/usercollection/daily_activity", query, signal)]);
+        const tasks: (readonly ["readiness" | "sleep" | "activity", Promise<{ data: unknown[]; truncated?: boolean }>])[] = [];
+        if (wantReadiness) tasks.push(["readiness", ouraGetAllPages("/v2/usercollection/daily_readiness", query, signal)]);
+        if (wantSleep) tasks.push(["sleep", ouraGetAllPages("/v2/usercollection/daily_sleep", query, signal)]);
+        if (wantActivity) tasks.push(["activity", ouraGetAllPages("/v2/usercollection/daily_activity", query, signal)]);
         const settled = await settleHealthEndpoints(tasks, {
           signal,
           softErrorNote: ouraSoftErrorNote,
-          unwrap: unwrapOuraCollection,
         });
 
+        const readPage = (entry: { data?: unknown; truncated?: boolean; note?: string }) => {
+          const page = entry.data as { data: unknown[]; truncated?: boolean } | undefined;
+          return page;
+        };
         const out: Record<string, unknown> = { range };
-        if (wantReadiness) out.dailyReadiness = settled.readiness.data ?? { note: settled.readiness.note };
-        if (wantSleep) out.dailySleep = settled.sleep.data ?? { note: settled.sleep.note };
-        if (wantActivity) out.dailyActivity = settled.activity.data ?? { note: settled.activity.note };
+        let truncated = false;
+        if (wantReadiness) {
+          const page = readPage(settled.readiness);
+          if (page?.truncated) truncated = true;
+          out.dailyReadiness = page ? page.data.map(compactOuraDailyRecord) : { note: settled.readiness.note };
+        }
+        if (wantSleep) {
+          const page = readPage(settled.sleep);
+          if (page?.truncated) truncated = true;
+          out.dailySleep = page ? page.data.map(compactOuraDailyRecord) : { note: settled.sleep.note };
+        }
+        if (wantActivity) {
+          const page = readPage(settled.activity);
+          if (page?.truncated) truncated = true;
+          out.dailyActivity = page ? page.data.map(compactOuraDailyActivity) : { note: settled.activity.note };
+        }
+        if (truncated) out.truncated = true;
 
         return {
           text: capJson(out),
@@ -235,7 +287,7 @@ export const ouraPlugin: BuiltInHarnessPlugin = {
       label: "Oura sleep periods",
       live: true,
       description:
-        "Fetch detailed Oura sleep periods (deep/light/REM durations, efficiency, latency, lowest heart rate, average HRV, bedtime timestamps) over a YYYY-MM-DD date or range (default: last 7 days).",
+        "Fetch detailed Oura sleep periods (deep/light/REM durations, efficiency, latency, lowest heart rate, average HRV, bedtime timestamps) over a YYYY-MM-DD date or range (default: last 7 days, max 90 days).",
       parameters: obj({
         date: opt(str({ description: "Single calendar date (YYYY-MM-DD)." })),
         startDate: opt(str({ description: "Range start date (YYYY-MM-DD). Defaults to 6 days before endDate." })),
@@ -245,16 +297,16 @@ export const ouraPlugin: BuiltInHarnessPlugin = {
       running: () => "Checking Oura sleep periods",
       run: async (a, _ctx, signal) => {
         requireOuraConnection();
-        const range = resolveOuraDateRange(a, 7, 60);
+        const range = resolveOuraDateRange(a, 7, 90);
         const includeSeries = a.includeSeries === true;
-        const raw = await ouraGet<{ data?: unknown[] }>(
+        const page = await ouraGetAllPages(
           "/v2/usercollection/sleep",
           { start_date: range.startDate, end_date: range.endDate },
           signal,
         );
-        const periods = Array.isArray(raw?.data) ? raw.data.map((item) => compactSleepPeriod(item, includeSeries)) : [];
+        const periods = page.data.map((item) => compactSleepPeriod(item, includeSeries));
         return {
-          text: capJson({ range, count: periods.length, sleepPeriods: periods }),
+          text: capJson({ range, count: periods.length, sleepPeriods: periods, ...(page.truncated ? { truncated: true } : {}) }),
           summary: `Loaded ${periods.length} Oura sleep ${periods.length === 1 ? "period" : "periods"}`,
         };
       },
@@ -277,23 +329,28 @@ export const ouraPlugin: BuiltInHarnessPlugin = {
         const includeSessions = a.includeSessions === true;
         const query = { start_date: range.startDate, end_date: range.endDate };
 
-        const tasks: (readonly ["workouts" | "sessions", Promise<unknown>])[] = [
-          ["workouts", ouraGet("/v2/usercollection/workout", query, signal)],
+        const tasks: (readonly ["workouts" | "sessions", Promise<{ data: unknown[]; truncated?: boolean }>])[] = [
+          ["workouts", ouraGetAllPages("/v2/usercollection/workout", query, signal)],
         ];
-        if (includeSessions) tasks.push(["sessions", ouraGet("/v2/usercollection/session", query, signal)]);
+        if (includeSessions) tasks.push(["sessions", ouraGetAllPages("/v2/usercollection/session", query, signal)]);
         const settled = await settleHealthEndpoints(tasks, {
           signal,
           softErrorNote: ouraSoftErrorNote,
-          unwrap: unwrapOuraCollection,
         });
 
-        const workouts = settled.workouts;
-        const out: Record<string, unknown> = { range, workouts: workouts.data ?? { note: workouts.note } };
+        const workoutPage = settled.workouts.data as { data: unknown[]; truncated?: boolean } | undefined;
+        let truncated = Boolean(workoutPage?.truncated);
+        const out: Record<string, unknown> = {
+          range,
+          workouts: workoutPage ? workoutPage.data.map(compactOuraWorkout) : { note: settled.workouts.note },
+        };
         if (includeSessions) {
-          const sessions = settled.sessions;
-          out.sessions = sessions.data ?? { note: sessions.note };
+          const sessionPage = settled.sessions.data as { data: unknown[]; truncated?: boolean } | undefined;
+          if (sessionPage?.truncated) truncated = true;
+          out.sessions = sessionPage ? sessionPage.data.map(compactOuraSession) : { note: settled.sessions.note };
         }
-        const count = Array.isArray(workouts.data) ? workouts.data.length : 0;
+        if (truncated) out.truncated = true;
+        const count = workoutPage ? workoutPage.data.length : 0;
         return {
           text: capJson(out),
           summary: count ? `Loaded ${count} Oura ${count === 1 ? "workout" : "workouts"}` : `Oura workouts (${range.startDate} to ${range.endDate})`,
@@ -315,14 +372,14 @@ export const ouraPlugin: BuiltInHarnessPlugin = {
       run: async (a, _ctx, signal) => {
         requireOuraConnection();
         const range = resolveOuraDatetimeRange(a, 7);
-        const raw = await ouraGet<{ data?: unknown[] }>(
+        const page = await ouraGetAllPages(
           "/v2/usercollection/heartrate",
           { start_datetime: range.startDatetime, end_datetime: range.endDatetime },
           signal,
         );
-        const points = Array.isArray(raw?.data) ? raw.data : [];
+        const points = page.data;
         return {
-          text: capJson({ range, ...summarizeHeartRatePoints(points) }),
+          text: capJson({ range, ...summarizeHeartRatePoints(points), ...(page.truncated ? { truncated: true } : {}) }),
           summary: `Loaded ${points.length} Oura heart rate readings`,
         };
       },
@@ -336,33 +393,66 @@ export const ouraPlugin: BuiltInHarnessPlugin = {
       parameters: obj({
         startDate: opt(str({ description: "Range start date (YYYY-MM-DD). Defaults to 13 days before endDate." })),
         endDate: opt(str({ description: "Range end date (YYYY-MM-DD). Defaults to today." })),
+        include: opt(
+          oneOf(["all", "stress", "resilience", "spo2", "cardiovascular_age", "vo2_max"], {
+            description: 'Which metrics to fetch: "all" (default), "stress", "resilience", "spo2", "cardiovascular_age", or "vo2_max".',
+          }),
+        ),
       }),
       running: () => "Checking Oura stress, resilience & cardio health",
       run: async (a, _ctx, signal) => {
         requireOuraConnection();
         const range = resolveOuraDateRange(a, 14, 90);
+        const include = a.include === undefined ? "all" : a.include;
+        if (
+          include !== "all" &&
+          include !== "stress" &&
+          include !== "resilience" &&
+          include !== "spo2" &&
+          include !== "cardiovascular_age" &&
+          include !== "vo2_max"
+        ) {
+          throw new Error('Choose "all", "stress", "resilience", "spo2", "cardiovascular_age", or "vo2_max" for include.');
+        }
         const query = { start_date: range.startDate, end_date: range.endDate };
 
-        const { stress, resilience, spo2, cardiovascularAge, vo2Max } = await settleHealthEndpoints(
-          [
-            ["stress", ouraGet("/v2/usercollection/daily_stress", query, signal)],
-            ["resilience", ouraGet("/v2/usercollection/daily_resilience", query, signal)],
-            ["spo2", ouraGet("/v2/usercollection/daily_spo2", query, signal)],
-            ["cardiovascularAge", ouraGet("/v2/usercollection/daily_cardiovascular_age", query, signal)],
-            ["vo2Max", ouraGet("/v2/usercollection/vO2_max", query, signal)],
-          ] as const,
-          { signal, softErrorNote: ouraSoftErrorNote, unwrap: unwrapOuraCollection },
-        );
+        const wantStress = include === "all" || include === "stress";
+        const wantResilience = include === "all" || include === "resilience";
+        const wantSpo2 = include === "all" || include === "spo2";
+        const wantCardio = include === "all" || include === "cardiovascular_age";
+        const wantVo2 = include === "all" || include === "vo2_max";
+
+        const tasks: (readonly [
+          "stress" | "resilience" | "spo2" | "cardiovascularAge" | "vo2Max",
+          Promise<{ data: unknown[]; truncated?: boolean }>,
+        ])[] = [];
+        if (wantStress) tasks.push(["stress", ouraGetAllPages("/v2/usercollection/daily_stress", query, signal)]);
+        if (wantResilience) tasks.push(["resilience", ouraGetAllPages("/v2/usercollection/daily_resilience", query, signal)]);
+        if (wantSpo2) tasks.push(["spo2", ouraGetAllPages("/v2/usercollection/daily_spo2", query, signal)]);
+        if (wantCardio) tasks.push(["cardiovascularAge", ouraGetAllPages("/v2/usercollection/daily_cardiovascular_age", query, signal)]);
+        if (wantVo2) tasks.push(["vo2Max", ouraGetAllPages("/v2/usercollection/vO2_max", query, signal)]);
+
+        const settled = await settleHealthEndpoints(tasks, { signal, softErrorNote: ouraSoftErrorNote });
+
+        const out: Record<string, unknown> = { range };
+        let truncated = false;
+        const assignSection = (
+          outKey: string,
+          entry: { data?: unknown; note?: string },
+        ) => {
+          const page = entry.data as { data: unknown[]; truncated?: boolean } | undefined;
+          if (page?.truncated) truncated = true;
+          out[outKey] = page ? page.data.map(compactOuraDailyRecord) : { note: entry.note };
+        };
+        if (wantStress) assignSection("dailyStress", settled.stress);
+        if (wantResilience) assignSection("dailyResilience", settled.resilience);
+        if (wantSpo2) assignSection("dailySpo2", settled.spo2);
+        if (wantCardio) assignSection("cardiovascularAge", settled.cardiovascularAge);
+        if (wantVo2) assignSection("vo2Max", settled.vo2Max);
+        if (truncated) out.truncated = true;
 
         return {
-          text: capJson({
-            range,
-            dailyStress: stress.data ?? { note: stress.note },
-            dailyResilience: resilience.data ?? { note: resilience.note },
-            dailySpo2: spo2.data ?? { note: spo2.note },
-            cardiovascularAge: cardiovascularAge.data ?? { note: cardiovascularAge.note },
-            vo2Max: vo2Max.data ?? { note: vo2Max.note },
-          }),
+          text: capJson(out),
           summary: `Oura stress & cardio (${range.startDate} to ${range.endDate})`,
         };
       },
@@ -384,15 +474,17 @@ export const ouraPlugin: BuiltInHarnessPlugin = {
         const { profile, tags } = await settleHealthEndpoints(
           [
             ["profile", ouraGet("/v2/usercollection/personal_info", {}, signal)],
-            ["tags", ouraGet("/v2/usercollection/enhanced_tag", { start_date: range.startDate, end_date: range.endDate }, signal)],
+            ["tags", ouraGetAllPages("/v2/usercollection/enhanced_tag", { start_date: range.startDate, end_date: range.endDate }, signal)],
           ] as const,
-          { signal, softErrorNote: ouraSoftErrorNote, unwrap: unwrapOuraCollection },
+          { signal, softErrorNote: ouraSoftErrorNote },
         );
+        const tagPage = tags.data as { data: unknown[]; truncated?: boolean } | undefined;
         return {
           text: capJson({
             profile: profile.data ?? { note: profile.note },
             tagRange: range,
-            tags: tags.data ?? { note: tags.note },
+            tags: tagPage ? tagPage.data.map(compactOuraTag) : { note: tags.note },
+            ...(tagPage?.truncated ? { truncated: true } : {}),
           }),
           summary: "Loaded Oura profile & tags",
         };

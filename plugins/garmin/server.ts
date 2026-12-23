@@ -1,7 +1,7 @@
 // Garmin Connect plugin entrypoint: registers six read-only Garmin Personal API tools,
 // `/api/plugins/garmin/*` settings/verification routes, dynamic setup instructions, and cleanup hooks.
 
-import { int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { Hono } from "hono";
 import type { BuiltInHarnessPlugin, PluginContext } from "../../server/core/plugins.ts";
 import { optionalJsonObject } from "../../server/routes/validation.ts";
@@ -14,7 +14,33 @@ import {
 } from "../../server/connectors/health-consent.ts";
 import { LOCAL_USER } from "../../server/store/db.ts";
 import { withdrawCredentialOwner } from "../../server/store/permission-commit.ts";
-import { GARMIN_DAILY_STAT_METRICS, GarminApiError, garminDailyStatsPath, garminGet, resolveDateRange, todayIsoDate, validateIsoDate } from "./api.ts";
+import {
+  GARMIN_DAILY_STAT_METRICS,
+  GarminApiError,
+  garminDailyStatsPath,
+  garminGet,
+  resolveDateRange,
+  todayIsoDate,
+  validateIsoDate,
+} from "./api.ts";
+import {
+  asPlainObject,
+  compactGarminActivityDetail,
+  compactGarminBodyBattery,
+  compactGarminDailySleep,
+  compactGarminDailyStat,
+  compactGarminDailySummary,
+  compactGarminHrvItem,
+  compactGarminMaxMet,
+  compactGarminSingleHrv,
+  compactGarminSleepSummary,
+  compactGarminWeightPayload,
+  dedupeByDate,
+  extractList,
+  fetchGarminDateChunks,
+  mergeGarminChunkedList,
+  pickActivitySummary,
+} from "./compact.ts";
 import { GARMIN_MANIFEST, garminInstructions } from "./manifest.ts";
 import {
   clearGarminStatus,
@@ -47,41 +73,6 @@ function requireGarminRegion(ctx: PluginContext): GarminRegion {
 }
 
 const capJson = (data: unknown) => capHealthJson("Garmin", data);
-
-function pickActivitySummary(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-  const a = raw as Record<string, unknown>;
-  const typeObj = a.activityType && typeof a.activityType === "object" ? (a.activityType as Record<string, unknown>) : undefined;
-  const summary: Record<string, unknown> = {
-    activityId: a.activityId,
-    activityName: a.activityName,
-    activityType: typeObj?.typeKey ?? a.activityType,
-    startTimeLocal: a.startTimeLocal,
-    startTimeGMT: a.startTimeGMT,
-    distanceMeters: a.distance,
-    durationSeconds: a.duration,
-    movingDurationSeconds: a.movingDuration,
-    elapsedDurationSeconds: a.elapsedDuration,
-    elevationGainMeters: a.elevationGain,
-    elevationLossMeters: a.elevationLoss,
-    averageSpeedMps: a.averageSpeed,
-    maxSpeedMps: a.maxSpeed,
-    calories: a.calories,
-    averageHR: a.averageHR,
-    maxHR: a.maxHR,
-    averageRunningCadenceSpm: a.averageRunningCadenceInStepsPerMinute,
-    averageBikeCadenceRpm: a.averageBikingCadenceInRevPerMinute,
-    avgPowerWatts: a.avgPower,
-    normPowerWatts: a.normPower,
-    aerobicTrainingEffect: a.aerobicTrainingEffect,
-    anaerobicTrainingEffect: a.anaerobicTrainingEffect,
-    trainingLoad: a.activityTrainingLoad,
-    vO2MaxValue: a.vO2MaxValue,
-    locationName: a.locationName,
-    description: a.description,
-  };
-  return Object.fromEntries(Object.entries(summary).filter(([, v]) => v !== undefined && v !== null));
-}
 
 function garminSoftErrorNote(err: unknown): string | undefined {
   if (err instanceof GarminApiError && err.status === 404) return "No data recorded for this date range.";
@@ -150,7 +141,7 @@ export const garminPlugin: BuiltInHarnessPlugin = {
         }
         const detail = await garminGet<unknown>(region, `/activity-service/activity/${id}`, {}, signal);
         return {
-          text: capJson(detail),
+          text: capJson(compactGarminActivityDetail(detail)),
           summary: `Loaded Garmin activity ${id}`,
         };
       },
@@ -184,25 +175,33 @@ export const garminPlugin: BuiltInHarnessPlugin = {
           throw new GarminApiError(`Unsupported Garmin daily stat. Use one of: none, all, ${GARMIN_DAILY_STAT_METRICS.join(", ")}.`);
         }
         const wanted = rawInclude === "all" ? [...GARMIN_DAILY_STAT_METRICS] : rawInclude !== "none" ? [rawInclude] : [];
-        // Built by the API layer, which refuses any metric outside its fixed set before a request is sent.
-        const statPaths = wanted.map((metric) => garminDailyStatsPath(metric, range.startDate, range.endDate));
+        // Validate each requested metric name in the API layer before sending any requests.
+        for (const metric of wanted) garminDailyStatsPath(metric, range.startDate, range.endDate);
 
         let summaries: unknown;
         try {
-          summaries = await garminGet<unknown>(
-            region,
-            "/usersummary-service/v2/dailysummaries",
-            { startDate: range.startDate, endDate: range.endDate },
+          const chunks = await fetchGarminDateChunks(
+            range.startDate,
+            range.endDate,
+            (chunk) =>
+              garminGet<unknown>(
+                region,
+                "/usersummary-service/v2/dailysummaries",
+                { startDate: chunk.startDate, endDate: chunk.endDate },
+                signal,
+              ),
             signal,
           );
+          summaries = mergeGarminChunkedList(chunks, ["data", "dailySummaries"], ["calendarDate", "date"], compactGarminDailySummary);
         } catch (err) {
           if (range.singleDate && err instanceof GarminApiError && err.status === 404) {
-            summaries = await garminGet<unknown>(
+            const single = await garminGet<unknown>(
               region,
               "/usersummary-service/usersummary/daily",
               { calendarDate: range.singleDate },
               signal,
             );
+            summaries = compactGarminDailySummary(single);
           } else {
             throw err;
           }
@@ -211,7 +210,15 @@ export const garminPlugin: BuiltInHarnessPlugin = {
         const extra: Record<string, unknown> = {};
         if (wanted.length) {
           const settled = await settleHealthEndpoints(
-            wanted.map((metric, idx) => [metric, garminGet<unknown>(region, statPaths[idx], {}, signal)] as const),
+            wanted.map((metric) => [
+              metric,
+              fetchGarminDateChunks(
+                range.startDate,
+                range.endDate,
+                (chunk) => garminGet<unknown>(region, garminDailyStatsPath(metric, chunk.startDate, chunk.endDate), {}, signal),
+                signal,
+              ).then((chunks) => mergeGarminChunkedList(chunks, ["data", "stats"], ["calendarDate", "date"], compactGarminDailyStat)),
+            ] as const),
             { signal, softErrorNote: garminSoftErrorNote, requireAnySuccess: false },
           );
           for (const metric of wanted) {
@@ -231,11 +238,12 @@ export const garminPlugin: BuiltInHarnessPlugin = {
       label: "Garmin sleep",
       live: true,
       description:
-        "Fetch Garmin sleep data: detailed single-night sleep stages and scores when `date` is given (or by default for today), or multi-day sleep summaries for `startDate`..`endDate`.",
+        "Fetch Garmin sleep data: detailed single-night sleep stages and scores when `date` is given (or by default for today), or multi-day sleep summaries for `startDate`..`endDate` (max 90 days).",
       parameters: obj({
         date: opt(str({ description: "Single night date (YYYY-MM-DD) for detailed sleep stages, scores, and timestamps." })),
         startDate: opt(str({ description: "Range start date (YYYY-MM-DD) for multi-day sleep summaries." })),
         endDate: opt(str({ description: "Range end date (YYYY-MM-DD) for multi-day sleep summaries." })),
+        includeSeries: opt(bool({ description: "Set true to include raw intraday epoch arrays on single-night sleep (default false for compact summaries)." })),
       }),
       running: () => "Checking Garmin sleep",
       run: async (a, _ctx, signal) => {
@@ -243,12 +251,19 @@ export const garminPlugin: BuiltInHarnessPlugin = {
         const wantsRange = Boolean(!a.date && (a.startDate || a.endDate));
         if (wantsRange) {
           const range = resolveDateRange(a, 7, 90);
-          const summaries = await garminGet<unknown>(
-            region,
-            "/sleep-service/sleep/dailySleepSummariesByDate",
-            { startDate: range.startDate, endDate: range.endDate },
+          const chunks = await fetchGarminDateChunks(
+            range.startDate,
+            range.endDate,
+            (chunk) =>
+              garminGet<unknown>(
+                region,
+                "/sleep-service/sleep/dailySleepSummariesByDate",
+                { startDate: chunk.startDate, endDate: chunk.endDate },
+                signal,
+              ),
             signal,
           );
+          const summaries = mergeGarminChunkedList(chunks, ["data", "sleepSummaries"], ["calendarDate", "date"], compactGarminSleepSummary);
           return {
             text: capJson({ range: { startDate: range.startDate, endDate: range.endDate }, sleepSummaries: summaries }),
             summary: `Garmin sleep (${range.startDate} to ${range.endDate})`,
@@ -257,7 +272,7 @@ export const garminPlugin: BuiltInHarnessPlugin = {
         const date = a.date ? validateIsoDate(a.date, "date") : todayIsoDate();
         const sleep = await garminGet<unknown>(region, "/sleep-service/sleep/dailySleep", { date }, signal);
         return {
-          text: capJson({ date, sleep }),
+          text: capJson({ date, sleep: compactGarminDailySleep(sleep, a.includeSeries === true) }),
           summary: `Garmin sleep for ${date}`,
         };
       },
@@ -272,27 +287,65 @@ export const garminPlugin: BuiltInHarnessPlugin = {
         date: opt(str({ description: "Single calendar date (YYYY-MM-DD)." })),
         startDate: opt(str({ description: "Range start date (YYYY-MM-DD). Defaults to 6 days before endDate." })),
         endDate: opt(str({ description: "Range end date (YYYY-MM-DD). Defaults to today." })),
+        includeSeries: opt(bool({ description: "Set true to include raw intraday Body Battery / HRV sample arrays (default false for compact summaries)." })),
       }),
       running: () => "Checking Garmin HRV & Body Battery",
       run: async (a, _ctx, signal) => {
         const region = requireGarminRegion(pluginCtx);
         const range = resolveDateRange(a, 7, 90);
-        const hrvPath = range.singleDate
-          ? `/hrv-service/hrv/${range.singleDate}`
-          : `/hrv-service/hrv/daily/${range.startDate}/${range.endDate}`;
+        const includeSeries = a.includeSeries === true;
+
+        const hrvPromise = range.singleDate
+          ? garminGet<unknown>(region, `/hrv-service/hrv/${range.singleDate}`, {}, signal).then((raw) =>
+              compactGarminSingleHrv(raw, includeSeries),
+            )
+          : fetchGarminDateChunks(
+              range.startDate,
+              range.endDate,
+              (chunk) => garminGet<unknown>(region, `/hrv-service/hrv/daily/${chunk.startDate}/${chunk.endDate}`, {}, signal),
+              signal,
+            ).then((chunks) => {
+              const merged: unknown[] = [];
+              let sawList = false;
+              for (const chunk of chunks) {
+                const list = extractList(chunk, ["hrvSummaries", "data"]);
+                if (list) {
+                  sawList = true;
+                  merged.push(...list);
+                }
+              }
+              if (sawList) {
+                return { hrvSummaries: dedupeByDate(merged, ["calendarDate", "date"]).map(compactGarminHrvItem) };
+              }
+              if (chunks.length === 1) {
+                const single = asPlainObject(chunks[0]);
+                if (single && "hrvSummary" in single) {
+                  return compactGarminSingleHrv(single, includeSeries);
+                }
+                return compactGarminHrvItem(chunks[0]);
+              }
+              return chunks.map((chunk) => compactGarminSingleHrv(chunk, includeSeries));
+            });
+
+        const bodyBatteryPromise = fetchGarminDateChunks(
+          range.startDate,
+          range.endDate,
+          (chunk) =>
+            garminGet<unknown>(
+              region,
+              "/wellness-service/wellness/bodyBattery/reports/daily",
+              { startDate: chunk.startDate, endDate: chunk.endDate },
+              signal,
+            ),
+          signal,
+        ).then((chunks) =>
+          mergeGarminChunkedList(chunks, ["data"], ["date", "calendarDate"], (item) => compactGarminBodyBattery(item, includeSeries)),
+        );
 
         const { hrv, bodyBattery } = await settleHealthEndpoints(
           [
-            ["hrv", garminGet<unknown>(region, hrvPath, {}, signal)],
-            [
-              "bodyBattery",
-              garminGet<unknown>(
-                region,
-                "/wellness-service/wellness/bodyBattery/reports/daily",
-                { startDate: range.startDate, endDate: range.endDate },
-                signal,
-              ),
-            ],
+            ["hrv", hrvPromise],
+            ["bodyBattery", bodyBatteryPromise],
           ] as const,
           { signal, softErrorNote: garminSoftErrorNote },
         );
@@ -326,21 +379,35 @@ export const garminPlugin: BuiltInHarnessPlugin = {
           throw new Error('Choose "all", "vo2max", or "weight" for metric.');
         }
 
-        const fetchWeight = async (): Promise<unknown> => {
-          try {
-            return await garminGet<unknown>(region, `/weight-service/weight/range/${range.startDate}/${range.endDate}`, {}, signal);
-          } catch (err) {
-            if (err instanceof GarminApiError && err.status === 404) {
-              return garminGet<unknown>(region, `/weight-service/weight/all/${range.startDate}/${range.endDate}`, {}, signal);
-            }
-            throw err;
-          }
-        };
+        const fetchVo2 = () =>
+          fetchGarminDateChunks(
+            range.startDate,
+            range.endDate,
+            (chunk) => garminGet<unknown>(region, `/metrics-service/metrics/maxmet/daily/${chunk.startDate}/${chunk.endDate}`, {}, signal),
+            signal,
+          ).then((chunks) => mergeGarminChunkedList(chunks, ["data"], ["calendarDate", "date"], compactGarminMaxMet));
+
+        const fetchWeight = () =>
+          fetchGarminDateChunks(
+            range.startDate,
+            range.endDate,
+            async (chunk) => {
+              try {
+                return await garminGet<unknown>(region, `/weight-service/weight/range/${chunk.startDate}/${chunk.endDate}`, {}, signal);
+              } catch (err) {
+                if (err instanceof GarminApiError && err.status === 404) {
+                  return garminGet<unknown>(region, `/weight-service/weight/all/${chunk.startDate}/${chunk.endDate}`, {}, signal);
+                }
+                throw err;
+              }
+            },
+            signal,
+          ).then(compactGarminWeightPayload);
 
         const wantVo2 = metric === "all" || metric === "vo2max";
         const wantWeight = metric === "all" || metric === "weight";
         const tasks: (readonly ["vo2" | "weight", Promise<unknown>])[] = [];
-        if (wantVo2) tasks.push(["vo2", garminGet<unknown>(region, `/metrics-service/metrics/maxmet/daily/${range.startDate}/${range.endDate}`, {}, signal)]);
+        if (wantVo2) tasks.push(["vo2", fetchVo2()]);
         if (wantWeight) tasks.push(["weight", fetchWeight()]);
         const settled = await settleHealthEndpoints(tasks, { signal, softErrorNote: garminSoftErrorNote });
 

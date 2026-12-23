@@ -22,6 +22,18 @@ let refreshCount = 0;
 let expireNextV1Call = false;
 let vo2Returns403 = false;
 let lastTokenCodeVerifier = "";
+let ouraContractMode = false;
+let ouraLoopTokenOnce = false;
+const contractPageRequests: string[] = [];
+
+function ouraDatesBetween(start: string, end: string): string[] {
+  const out: string[] = [];
+  const endMs = Date.parse(`${end}T00:00:00Z`);
+  for (let ms = Date.parse(`${start}T00:00:00Z`); ms <= endMs; ms += 86_400_000) {
+    out.push(new Date(ms).toISOString().slice(0, 10));
+  }
+  return out;
+}
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const OVERSIZED_BODY = "x".repeat(MAX_RESPONSE_BYTES + 1);
@@ -158,6 +170,173 @@ describe("Oura Ring Cloud API v2 OAuth plugin", () => {
           },
         });
         return new Response(endless, { status: 200, headers: { "content-type": "application/json" } });
+      }
+
+      if (ouraLoopTokenOnce && url.pathname === "/v2/usercollection/daily_readiness") {
+        return Response.json({ data: [{ id: "loop_1", day: "2026-11-24", score: 82 }], next_token: "same_token_forever" });
+      }
+
+      if (ouraContractMode) {
+        const start = url.searchParams.get("start_date") ?? "2026-09-01";
+        const end = url.searchParams.get("end_date") ?? "2026-11-28";
+        const nextToken = url.searchParams.get("next_token");
+        if (nextToken) contractPageRequests.push(url.href);
+        const allDays = ouraDatesBetween(start, end);
+        const half = Math.ceil(allDays.length / 2);
+        const slice = nextToken === "p2" ? allDays.slice(half) : allDays.slice(0, half);
+        const outToken = nextToken === "p2" ? null : half < allDays.length ? "p2" : null;
+
+        if (url.pathname === "/v2/usercollection/daily_readiness") {
+          return Response.json({
+            data: slice.map((day) => ({
+              id: `r-${day}`,
+              day,
+              timestamp: `${day}T00:00:00+00:00`,
+              score: 84,
+              temperature_deviation: -0.1,
+              contributors: { hrv_balance: 82, recovery_index: 80, resting_heart_rate: 88 },
+            })),
+            next_token: outToken,
+          });
+        }
+        if (url.pathname === "/v2/usercollection/daily_sleep") {
+          return Response.json({
+            data: slice.map((day) => ({
+              id: `ds-${day}`,
+              day,
+              timestamp: `${day}T00:00:00+00:00`,
+              score: 81,
+              contributors: { deep_sleep: 79, rem_sleep: 85, efficiency: 90 },
+            })),
+            next_token: outToken,
+          });
+        }
+        if (url.pathname === "/v2/usercollection/daily_activity") {
+          return Response.json({
+            data: slice.map((day) => ({
+              id: `da-${day}`,
+              day,
+              timestamp: `${day}T04:00:00+00:00`,
+              score: 88,
+              steps: 9800,
+              active_calories: 540,
+              class_5_min: "1".repeat(288),
+              met: { interval: 60.0, items: Array.from({ length: 1440 }, (_, i) => (i % 10 === 0 ? 3.5 : 1.0)), timestamp: `${day}T04:00:00Z` },
+              contributors: { stay_active: 85, move_every_hour: 90 },
+            })),
+            next_token: outToken,
+          });
+        }
+        if (url.pathname === "/v2/usercollection/sleep") {
+          return Response.json({
+            data: slice.map((day) => ({
+              id: `sl-${day}`,
+              day,
+              type: "long_sleep",
+              total_sleep_duration: 27000,
+              deep_sleep_duration: 5800,
+              rem_sleep_duration: 6400,
+              light_sleep_duration: 14800,
+              efficiency: 91,
+              average_hrv: 66,
+              heart_rate: { interval: 300, items: [52, 49, 47, 50] },
+              hrv: { interval: 300, items: [62, 68, 70, 64] },
+            })),
+            next_token: outToken,
+          });
+        }
+        if (url.pathname === "/v2/usercollection/daily_stress") {
+          return Response.json({
+            data: slice.map((day) => ({
+              id: `st-${day}`,
+              day,
+              timestamp: `${day}T00:00:00+00:00`,
+              stress_high: 1800,
+              recovery_high: 5400,
+              day_summary: "restored",
+            })),
+            next_token: outToken,
+          });
+        }
+        if (url.pathname === "/v2/usercollection/daily_resilience") {
+          return Response.json({
+            data: slice.map((day) => ({
+              id: `res-${day}`,
+              day,
+              timestamp: `${day}T00:00:00+00:00`,
+              level: "strong",
+              contributors: { sleep_recovery: 82, daytime_recovery: 78, stress: 75 },
+            })),
+            next_token: outToken,
+          });
+        }
+        if (url.pathname === "/v2/usercollection/daily_spo2") {
+          return Response.json({
+            data: slice.map((day) => ({
+              id: `spo2-${day}`,
+              day,
+              timestamp: `${day}T00:00:00+00:00`,
+              spo2_percentage: { average: 98.2 },
+            })),
+            next_token: outToken,
+          });
+        }
+        if (url.pathname === "/v2/usercollection/daily_cardiovascular_age") {
+          return Response.json({
+            data: slice.map((day) => ({
+              id: `cv-${day}`,
+              day,
+              timestamp: `${day}T00:00:00+00:00`,
+              vascular_age: 29,
+            })),
+            next_token: outToken,
+          });
+        }
+        if (url.pathname === "/v2/usercollection/vO2_max") {
+          return Response.json({
+            data: slice.map((day) => ({
+              id: `vo2-${day}`,
+              day,
+              timestamp: `${day}T00:00:00+00:00`,
+              vo2_max: 53,
+            })),
+            next_token: outToken,
+          });
+        }
+        if (url.pathname === "/v2/usercollection/heartrate") {
+          if (nextToken === "hr_p2") {
+            return Response.json({
+              data: [
+                { bpm: 60, source: "awake", timestamp: "2026-11-24T12:00:00Z" },
+                { bpm: 145, source: "workout", timestamp: "2026-11-24T13:00:00Z" },
+              ],
+              next_token: null,
+            });
+          }
+          return Response.json({
+            data: [
+              { bpm: 48, source: "sleep", timestamp: "2026-11-24T04:00:00Z" },
+              { bpm: 54, source: "rest", timestamp: "2026-11-24T08:00:00Z" },
+            ],
+            next_token: "hr_p2",
+          });
+        }
+        if (url.pathname === "/v2/usercollection/session") {
+          return Response.json({
+            data: [
+              {
+                id: "sess_1",
+                day: "2026-11-24",
+                type: "breathing",
+                mood: "good",
+                heart_rate: { interval: 5, items: [60, 58, 56, 54] },
+                heart_rate_variability: { interval: 5, items: [50, 56, 62, 68] },
+                motion_count: { interval: 5, items: [0, 1, 0, 0] },
+              },
+            ],
+            next_token: null,
+          });
+        }
       }
 
       if (url.pathname === "/v2/usercollection/personal_info") {
@@ -354,12 +533,12 @@ describe("Oura Ring Cloud API v2 OAuth plugin", () => {
     expireNextV1Call = true;
     const daily = await byName.get("oura_get_daily_summary")!.run({ startDate: "2026-11-18", endDate: "2026-11-24" }, toolCtx);
     assert.equal(refreshCount, 1, "Should rotate refresh token once on 401");
-    assert.match(daily.text, /"score": 87/);
-    assert.match(daily.text, /"steps": 10420/);
+    assert.match(daily.text, /"score":87/);
+    assert.match(daily.text, /"steps":10420/);
 
     // 2. Sleep periods compact raw 5-min series by default into summary stats
     const sleep = await byName.get("oura_get_sleep_periods")!.run({ date: "2026-11-24" }, toolCtx);
-    assert.match(sleep.text, /"deep_sleep_duration": 6200/);
+    assert.match(sleep.text, /"deep_sleep_duration":6200/);
     assert.match(sleep.text, /"heart_rate_summary"/);
     assert.equal(sleep.text.includes("sleep_phase_5_min"), false);
 
@@ -368,27 +547,141 @@ describe("Oura Ring Cloud API v2 OAuth plugin", () => {
       { startDate: "2026-11-10", endDate: "2026-11-24", includeSessions: true },
       toolCtx,
     );
-    assert.match(workouts.text, /"activity": "running"/);
-    assert.match(workouts.text, /"type": "breathing"/);
+    assert.match(workouts.text, /"activity":"running"/);
+    assert.match(workouts.text, /"type":"breathing"/);
 
     // 4. Heart rate (ISO-8601 datetime query + grouped summary)
     const hr = await byName.get("oura_get_heart_rate")!.run({ date: "2026-11-24" }, toolCtx);
-    assert.match(hr.text, /"totalReadings": 4/);
+    assert.match(hr.text, /"totalReadings":4/);
     assert.match(hr.text, /"unknown":/);
-    assert.match(hr.text, /"maxBpm": 142/);
+    assert.match(hr.text, /"maxBpm":142/);
 
     // 5. Stress, resilience, SpO2, cardio age, VO2 max (403 on vO2_max does not fail other metrics)
     vo2Returns403 = true;
     const stress = await byName.get("oura_get_stress_and_resilience")!.run({ startDate: "2026-11-10", endDate: "2026-11-24" }, toolCtx);
     vo2Returns403 = false;
-    assert.match(stress.text, /"day_summary": "restored"/);
-    assert.match(stress.text, /"vascular_age": 29/);
+    assert.match(stress.text, /"day_summary":"restored"/);
+    assert.match(stress.text, /"vascular_age":29/);
     assert.match(stress.text, /Not authorized for this scope/);
 
     // 6. Profile & tags
     const prof = await byName.get("oura_get_profile_and_tags")!.run({ startDate: "2026-11-10", endDate: "2026-11-24" }, toolCtx);
     assert.match(prof.text, /athlete@example\.com/);
     assert.match(prof.text, /tag_generic_caffeine/);
+
+    // 7. 89-day + pagination + compaction provider-contract tests
+    const { unwrapUntrustedForDisplay } = await import("../server/security/untrusted-text.ts");
+    ouraContractMode = true;
+    contractPageRequests.length = 0;
+    try {
+      const start89 = "2026-09-01";
+      const end89 = "2026-11-28";
+
+      // 7a. oura_get_daily_summary with include="all" compacts 1,440-item met + class_5_min and follows next_token
+      const daily89 = await byName.get("oura_get_daily_summary")!.run(
+        { startDate: start89, endDate: end89, include: "all" },
+        toolCtx,
+      );
+      assert.equal(daily89.text.includes("truncated"), false);
+      assert.equal(daily89.text.includes("class_5_min"), false);
+      assert.equal(daily89.text.includes('"met":'), false);
+      const daily89Parsed = JSON.parse(unwrapUntrustedForDisplay(daily89.text)) as {
+        dailyReadiness: Record<string, unknown>[];
+        dailySleep: Record<string, unknown>[];
+        dailyActivity: Record<string, unknown>[];
+      };
+      assert.equal(daily89Parsed.dailyReadiness.length, 89);
+      assert.equal(daily89Parsed.dailySleep.length, 89);
+      assert.equal(daily89Parsed.dailyActivity.length, 89);
+      assert.equal(daily89Parsed.dailyReadiness[0].id, undefined);
+      assert.equal(daily89Parsed.dailyReadiness[0].timestamp, undefined);
+      assert.ok(daily89Parsed.dailyActivity[0].met_summary);
+      assert.ok(contractPageRequests.length >= 3, "Expected next_token follow-up calls for daily summary");
+      for (const reqUrl of contractPageRequests) {
+        const parsedUrl = new URL(reqUrl);
+        assert.equal(parsedUrl.searchParams.get("start_date"), start89, "next_token requests must preserve start_date");
+        assert.equal(parsedUrl.searchParams.get("end_date"), end89, "next_token requests must preserve end_date");
+        assert.equal(parsedUrl.searchParams.get("next_token"), "p2");
+      }
+
+      // 7b. oura_get_sleep_periods accepts up to 90 days (still rejects > 90) and paginates all 89 days
+      await assert.rejects(
+        async () => byName.get("oura_get_sleep_periods")!.run({ startDate: "2026-08-01", endDate: "2026-11-28" }, toolCtx),
+        /cannot exceed 90 days/,
+      );
+      const sleep89 = await byName.get("oura_get_sleep_periods")!.run({ startDate: start89, endDate: end89 }, toolCtx);
+      assert.equal(sleep89.text.includes("truncated"), false);
+      const sleep89Parsed = JSON.parse(unwrapUntrustedForDisplay(sleep89.text)) as { count: number; sleepPeriods: Record<string, unknown>[] };
+      assert.equal(sleep89Parsed.count, 89);
+      assert.equal(sleep89Parsed.sleepPeriods[0].id, undefined);
+
+      // 7c. oura_get_stress_and_resilience returns ALL 5 sections over 89 days intact and under 32k chars
+      const stress89 = await byName.get("oura_get_stress_and_resilience")!.run({ startDate: start89, endDate: end89 }, toolCtx);
+      assert.equal(stress89.text.includes("truncated"), false);
+      assert.ok(stress89.text.length < 32_000, `Expected 89-day stress/resilience/cardio < 32k chars, got ${stress89.text.length}`);
+      const stress89Parsed = JSON.parse(unwrapUntrustedForDisplay(stress89.text)) as {
+        dailyStress: Record<string, unknown>[];
+        dailyResilience: Record<string, unknown>[];
+        dailySpo2: Record<string, unknown>[];
+        cardiovascularAge: Record<string, unknown>[];
+        vo2Max: Record<string, unknown>[];
+      };
+      assert.equal(stress89Parsed.dailyStress.length, 89);
+      assert.equal(stress89Parsed.dailyResilience.length, 89);
+      assert.equal(stress89Parsed.dailySpo2.length, 89);
+      assert.equal(stress89Parsed.cardiovascularAge.length, 89);
+      assert.equal(stress89Parsed.vo2Max.length, 89);
+      assert.equal(stress89Parsed.dailyResilience[0].id, undefined);
+      assert.equal(stress89Parsed.dailyResilience[0].timestamp, undefined);
+
+      // 7d. oura_get_stress_and_resilience include filter returns only requested metric
+      const vo2Only = await byName.get("oura_get_stress_and_resilience")!.run(
+        { startDate: start89, endDate: end89, include: "vo2_max" },
+        toolCtx,
+      );
+      const vo2OnlyParsed = JSON.parse(unwrapUntrustedForDisplay(vo2Only.text)) as Record<string, unknown>;
+      assert.ok(Array.isArray(vo2OnlyParsed.vo2Max));
+      assert.equal(vo2OnlyParsed.dailyStress, undefined);
+      assert.equal(vo2OnlyParsed.dailyResilience, undefined);
+      assert.equal(vo2OnlyParsed.dailySpo2, undefined);
+      assert.equal(vo2OnlyParsed.cardiovascularAge, undefined);
+
+      // 7e. oura_get_heart_rate merges multiple next_token pages
+      const hrPaged = await byName.get("oura_get_heart_rate")!.run({ date: "2026-11-24" }, toolCtx);
+      const hrPagedParsed = JSON.parse(unwrapUntrustedForDisplay(hrPaged.text)) as {
+        totalReadings: number;
+        bySource: Record<string, unknown>;
+      };
+      assert.equal(hrPagedParsed.totalReadings, 4);
+      assert.ok(hrPagedParsed.bySource.sleep);
+      assert.ok(hrPagedParsed.bySource.rest);
+      assert.ok(hrPagedParsed.bySource.awake);
+      assert.ok(hrPagedParsed.bySource.workout);
+
+      // 7f. oura_get_workouts compacts session time-series arrays into summaries
+      const sessCompact = await byName.get("oura_get_workouts")!.run(
+        { startDate: "2026-11-20", endDate: "2026-11-24", includeSessions: true },
+        toolCtx,
+      );
+      const sessParsed = JSON.parse(unwrapUntrustedForDisplay(sessCompact.text)) as { sessions: Record<string, unknown>[] };
+      assert.equal(sessParsed.sessions[0].heart_rate, undefined);
+      assert.equal(sessParsed.sessions[0].heart_rate_variability, undefined);
+      assert.equal(sessParsed.sessions[0].motion_count, undefined);
+      assert.ok(sessParsed.sessions[0].heart_rate_summary);
+      assert.ok(sessParsed.sessions[0].hrv_summary);
+      assert.ok(sessParsed.sessions[0].motion_summary);
+
+      // 7g. ouraGetAllPages loop guard stops on repeated next_token and marks truncated: true
+      ouraLoopTokenOnce = true;
+      const looped = await settingsMod.ouraGetAllPages("/v2/usercollection/daily_readiness", { start_date: "2026-11-24", end_date: "2026-11-24" });
+      ouraLoopTokenOnce = false;
+      assert.equal(looped.truncated, true);
+      assert.equal(looped.data.length, 2);
+    } finally {
+      ouraContractMode = false;
+      ouraLoopTokenOnce = false;
+      contractPageRequests.length = 0;
+    }
 
     // Manual token fallback + test + disconnect
     const tokRes = await app.request("/api/plugins/oura/token", {

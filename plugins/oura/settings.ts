@@ -230,6 +230,56 @@ export async function ouraGet<T = unknown>(
   }
 }
 
+const MAX_OURA_PAGES = 20;
+
+/** Fetches all pages from an Oura Cloud API v2 collection endpoint following `next_token`. */
+export async function ouraGetAllPages<T = unknown>(
+  path: string,
+  query: Record<string, string | number | undefined> = {},
+  signal?: AbortSignal,
+): Promise<{ data: T[]; truncated?: boolean }> {
+  const items: T[] = [];
+  const seenTokens = new Set<string>();
+  let nextToken: string | undefined;
+
+  for (let i = 0; i < MAX_OURA_PAGES; i++) {
+    if (signal?.aborted) {
+      throw signal.reason ?? new Error("Request aborted.");
+    }
+    const page = await ouraGet<unknown>(
+      path,
+      nextToken ? { ...query, next_token: nextToken } : query,
+      signal,
+    );
+    if (page === null || page === undefined) {
+      return { data: items };
+    }
+    if (Array.isArray(page)) {
+      items.push(...(page as T[]));
+      return { data: items };
+    }
+    if (typeof page === "object") {
+      const rec = page as Record<string, unknown>;
+      if (Array.isArray(rec.data)) {
+        items.push(...(rec.data as T[]));
+      }
+      const rawNext = typeof rec.next_token === "string" ? rec.next_token.trim() : "";
+      if (!rawNext) {
+        return { data: items };
+      }
+      if (seenTokens.has(rawNext)) {
+        return { data: items, truncated: true };
+      }
+      seenTokens.add(rawNext);
+      nextToken = rawNext;
+      continue;
+    }
+    return { data: items };
+  }
+
+  return { data: items, truncated: true };
+}
+
 export async function testOuraConnection(
   ctx: PluginContext,
 ): Promise<{ ok: true; status: OuraStatus } | { ok: false; problem: string }> {
