@@ -13,6 +13,7 @@ import { composioDisclosureBinding, isComposioDisclosureTrusted } from "../conne
 import { connectionIsOff, connectionPolicyBinding } from "../connectors/connection-permissions.ts";
 import { directAuthorization } from "../connectors/direct/authorization.ts";
 import { commitPermission, PermissionSaveError } from "../store/permission-commit.ts";
+import { SAVED_FILES } from "../files/saved-scope.ts";
 import { reviewedFolder } from "../files/grants.ts";
 import { isMemoryExpired } from "../memory/store.ts";
 import { permissionRevision, whileWaiting } from "../security/permission-revision.ts";
@@ -79,6 +80,7 @@ import { extensionEnrollment, getPlugin, hasActiveExtension, lookupDisclosureGra
 import type { ApprovalRequest, ConnectorTransfer, DesktopCommitApprovalInput, ReadDisclosureRequest, InspectedResponse, Review, ToolContext, ToolImageBlock, ToolOutcome, ToolSpec } from "../core/tools.ts";
 import { clearReviewPayload, emit, findChat, generation, isResetting, newId, save, touchChat, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
+import { noteAppendSpec, type NoteAppend } from "../docks/note-append.ts";
 
 /** Preserve live permission getters and their enumerability for connector option spreads. */
 function withReviewedTarget(ctx: ToolContext, target: string): ToolContext {
@@ -96,6 +98,7 @@ function formatPrivateSources(sources: ReadonlySet<string>, locale: string): str
     personalization: "disclosure.source.personalization",
     "local-files": "disclosure.source.local-files",
     notes: "disclosure.source.notes",
+    canvas: "disclosure.source.canvas",
     attachment: "disclosure.source.attachment",
     read_chat_file: "disclosure.source.attachment",
     search_tool_output: "disclosure.source.search_tool_output",
@@ -140,7 +143,7 @@ export interface ToolResultInfo {
   paged?: boolean;
   images?: ToolImageBlock[];
   didReadPrivate?: boolean;
-  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; notePaths?: string[]; links?: ToolOutcome["links"] };
+  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; notePaths?: string[]; dockId?: string; panel?: ToolOutcome["panel"]; links?: ToolOutcome["links"] };
   durationMs?: number;
 }
 
@@ -243,6 +246,8 @@ export interface RunSessionOptions {
   requestText?: string;
   unattended?: boolean;
   attachmentEvidence?: { text?: string; opaque: boolean };
+  /** Text written by a card from another conversation, from `cardExcerpt`. */
+  cardEvidence?: { text: string; opaque: boolean };
   /** True when the caller is about to extract current-turn PDF attachments asynchronously before the turn runs. */
   deferredAttachments?: boolean;
   /** Server-internal prompt content override (used by voice barge-in redirection to pass completed-step context while displaying clean spoken text). */
@@ -441,6 +446,7 @@ export class RunSession {
     }
     // A fresh conversation can later acquire private source labels without adding an identifier.
     if (!retained && !chatModelSources(chat).length) this.persistEvidence();
+    if (options.cardEvidence) this.recordPromptSource(SAVED_FILES, true, options.cardEvidence.text, options.cardEvidence.opaque);
     if (options.attachmentEvidence) {
       this.recordPromptSource("attachment", true, options.attachmentEvidence.text, options.attachmentEvidence.opaque);
     } else if (options.deferredAttachments) {
@@ -489,6 +495,11 @@ export class RunSession {
       },
       recordPrivate: (source: string, evidence?: string) => {
         this.recordPromptSource(source, false, evidence);
+      },
+      appendToNote: this.scheduled || this.unattended || this.liveDelegation ? undefined : async (note: NoteAppend, signal?: AbortSignal) => {
+        const notesWrite = this.specs.get("notes_write");
+        if (!notesWrite) return { isError: true, text: "Notes cannot be changed from this conversation." };
+        return this.callAdapter(noteAppendSpec(notesWrite, note.source), { path: note.path, content: note.content, mode: "append" }, signal ?? this.stopSignal);
       },
     };
     Object.defineProperties(ctxBase, {
@@ -2580,6 +2591,7 @@ export class RunSession {
       part.status = "done";
       if (!this.liveDelegation) part.summary = result.details?.summary;
       if (result.details?.notePaths?.length) part.notePaths = result.details.notePaths;
+      if (result.details?.dockId) part.dockId = result.details.dockId;
       if (spec?.app) {
         const conn = this.connection(spec.app);
         if (conn) conn.lastUsedAt = Date.now();
@@ -2601,7 +2613,8 @@ export class RunSession {
                 : artifact.kind === "visual"
                   ? artifact.visual?.subtitle || "Visual"
                   : "Document";
-        this.addPart(message, { type: "artifact", id: newId("part"), artifactId: artifact.id, kind: artifact.kind, title: artifact.title, subtitle });
+        this.addPart(message, { type: "artifact", id: newId("part"), artifactId: artifact.id, kind: artifact.kind, title: artifact.title, subtitle,
+          ...(details.panel ? { panel: details.panel } : {}) });
       }
     }
     for (const link of details?.links ?? []) {
@@ -2987,6 +3000,8 @@ export class RunSession {
           memoryId: out.memoryId,
           suggestionId: out.suggestionId,
           ...(out.notePaths?.length ? { notePaths: out.notePaths.filter(validNotePath).slice(0, 12) } : {}),
+          ...(out.dockId ? { dockId: out.dockId } : {}),
+          ...(out.panel ? { panel: out.panel } : {}),
           links: out.links,
         },
         durationMs: performance.now() - started,

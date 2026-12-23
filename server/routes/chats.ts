@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { THINKING_EFFORTS, WEB_PERMISSION_KINDS, type Chat, type DecisionBody, type SendMessageBody } from "../../shared/types.ts";
 import { notifyPluginsChatDeleted } from "../core/plugins.ts";
 import { knownModel } from "../core/providers.ts";
+import { isRecord } from "../../shared/record.ts";
 import { redirectRun, reserveDecision, retry, sendMessage, stopRun } from "../engine/run.ts";
 import { liveDesktopController } from "../desktop/live-stream.ts";
 import { liveChatReserved } from "../desktop/live-eligibility.ts";
@@ -306,6 +307,9 @@ chatRoutes.post("/chats/:id/messages", async (c) => {
     text,
     ...(Array.isArray(raw.attachments) ? { attachments: raw.attachments as SendMessageBody["attachments"] } : {}),
     ...(typeof raw.viaVoice === "boolean" ? { viaVoice: raw.viaVoice } : {}),
+    ...(isRecord(raw.dock) && typeof raw.dock.dockId === "string"
+      ? { dock: { dockId: raw.dock.dockId, ...(typeof raw.dock.panelId === "string" ? { panelId: raw.dock.panelId } : {}) } } : {}),
+    ...(raw.card === undefined ? {} : { card: String(raw.card) }),
   };
   await commitSignedBrokerAction(c);
   const result = sendMessage(uid, c.req.param("id"), body);

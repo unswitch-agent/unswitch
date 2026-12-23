@@ -244,6 +244,8 @@ export interface ActivityPart {
   startedAt?: number;
   completedAt?: number;
   notePaths?: string[];
+  /** The Canvas dock this step created or found, for an Open dock button. */
+  dockId?: string;
   trace?: { args: unknown; result?: string; sharedWithModel?: boolean; durationMs?: number };
 }
 
@@ -335,6 +337,8 @@ export interface ArtifactPart {
   kind: ArtifactKind;
   title: string;
   subtitle: string;
+  /** Set when this version went into a Canvas panel, which shows it in place of the one before. */
+  panel?: { dockId: string; panelId: string };
 }
 
 export interface MemoryPart {
@@ -467,6 +471,10 @@ export interface SendMessageBody {
   text: string;
   attachments?: Attachment[];
   viaVoice?: boolean;
+  /** The Canvas panel in front when this was sent. */
+  dock?: import("../docks.ts").DockFocus;
+  /** The saved chart whose card wrote this text, when the person pressed its button instead of typing. */
+  card?: string;
 }
 
 export interface DecisionBody {

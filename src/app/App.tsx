@@ -28,6 +28,8 @@ const FilesPage = lazyImport(() => import("@/features/files/FilesPage"), (m) => 
 const ProjectPage = lazyImport(() => import("@/features/projects/ProjectPage"), (m) => m.ProjectPage);
 const MemoryPage = lazyImport(() => import("@/features/memory/MemoryPage"), (m) => m.MemoryPage);
 const NotesPage = lazyImport(() => import("@/features/notes/NotesPage"), (m) => m.NotesPage);
+const CanvasPage = lazyImport(() => import("@/features/canvas/CanvasPage"), (m) => m.CanvasPage);
+const DockPage = lazyImport(() => import("@/features/canvas/DockPage"), (m) => m.DockPage);
 const SchedulesPage = lazyImport(() => import("@/features/schedules/SchedulesPage"), (m) => m.SchedulesPage);
 const TodayPage = lazyImport(() => import("@/features/today/TodayPage"), (m) => m.TodayPage);
 const SettingsPage = lazyImport(() => import("@/features/settings/SettingsPage"), (m) => m.SettingsPage);
@@ -167,6 +169,7 @@ export function App() {
   const status = useApp((s) => s.status);
   const pairingError = useApp((s) => s.pairingError);
   const hasData = useApp((s) => s.runtime !== null);
+  const canvas = useApp((s) => s.settings.canvas === true);
   const completed = useApp((s) => s.setup.completed);
   const plugins = useApp((s) => s.plugins);
   const connectApp = useApp((s) => s.connectApp);
@@ -262,6 +265,8 @@ export function App() {
                 </Suspense>
               }
             />
+            <Route path="canvas" element={<Suspense fallback={<PageFallback />}><CanvasPage /></Suspense>} />
+            <Route path="canvas/:dockId" element={canvas ? <Suspense fallback={<PageFallback />}><DockPage /></Suspense> : <Navigate to="/canvas" replace />} />
             <Route
               path="schedules"
               element={

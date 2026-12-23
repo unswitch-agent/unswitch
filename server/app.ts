@@ -21,6 +21,7 @@ import { liveDesktopRoutes } from "./routes/live-desktop.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { memoryRoutes } from "./routes/memory.ts";
 import { notesRoutes } from "./routes/notes.ts";
+import { dockRoutes } from "./routes/docks.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { todayRoutes } from "./routes/today.ts";
@@ -139,6 +140,7 @@ export function createRuntimeApp(): Hono {
   app.route("/api", skillRoutes);
   app.route("/api", memoryRoutes);
   app.route("/api", notesRoutes);
+  app.route("/api", dockRoutes);
   app.route("/api", scheduleRoutes);
   app.route("/api", todayRoutes);
   app.route("/api", triggerRoutes);

@@ -22,6 +22,7 @@ import { firstConnectedModel, getModelProvider, isLocalOnlyProvider, modelInfoFo
 import { attachmentFormat, inlineTextHint } from "../documents/attachment.ts";
 import { extractPdfText, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { reviewExchange } from "../memory/notetaker.ts";
+import { cardExcerpt, SAVED_FILES } from "../files/saved-scope.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
 import { emit, findChat, isResetting, newId, save, touchChat, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
@@ -407,7 +408,9 @@ export function sendMessage(
   const content = opts.promptContentOverride ?? contentFor(text, attachments);
   const deferPdf = needsPdfExtraction(attachments);
   const attEvidence = attachments.length ? attachmentEvidence(attachments) : undefined;
+  const cardEvidence = body.card === undefined ? undefined : cardExcerpt(state, chatId, body.card, text);
   if (active?.steer) {
+    if (cardEvidence) active.session.recordPromptSource(SAVED_FILES, true, cardEvidence.text, cardEvidence.opaque);
     if (deferPdf) {
       active.session.recordUserRequest(text);
       active.session.queuedSteers++;
@@ -438,12 +441,12 @@ export function sendMessage(
   void execute(
     userId,
     chat,
-    { type: "prompt", content, request: text, voice: body.viaVoice === true },
-    deferPdf
-      ? { ...opts, deferredAttachments: true }
-      : attEvidence
-        ? { ...opts, attachmentEvidence: attEvidence }
-        : opts,
+    { type: "prompt", content, request: text, voice: body.viaVoice === true, ...(body.dock ? { dock: body.dock } : {}) },
+    {
+      ...opts,
+      ...(deferPdf ? { deferredAttachments: true } : attEvidence ? { attachmentEvidence: attEvidence } : {}),
+      ...(cardEvidence ? { cardEvidence } : {}),
+    },
     deferPdf ? attachments : undefined,
   );
   return { ok: true };
@@ -629,6 +632,8 @@ async function executeTurn(
           spec.scheduledConnector === "memory" || spec.name === "run_code" || spec.name === "read_chat_file")) continue;
         if ((session.externalChat || session.liveDelegation) &&
             (spec.app === "desktop" || (spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant))) continue;
+        // Canvas needs the person in this app, looking at the dock.
+        if (spec.app === "canvas" && (session.externalChat || session.liveDelegation || chat.externalOrigin)) continue;
         // A handoff is a single task. It cannot read old conversations, write memories or schedule future work.
         if (session.liveDelegation && (spec.scheduledConnector === "memory" || spec.name.startsWith("schedules_") ||
             spec.name === "search_tool_output" || spec.name === "read_chat_file")) continue;

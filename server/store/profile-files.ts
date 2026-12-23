@@ -29,7 +29,7 @@ export const PRIVATE_RECORDS = [
   "broker-private/tailscale-tls.json",
   "broker-private/pending-removals.json",
 ];
-export const BLOB_DIRS = ["chat-files", "audio"];
+export const BLOB_DIRS = ["chat-files", "audio", "docks"];
 export const DATA_TREES = ["notes", "context-archive", ...BLOB_DIRS];
 export const ROLLBACK = [".rollback", ".rollback.retired", ""];
 export const ACTIVE = [

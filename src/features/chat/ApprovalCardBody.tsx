@@ -109,11 +109,11 @@ export function ApprovalCardBody({
         <ApprovalConsent approval={part} />
       </div>
       {verified && (
-        <div className={cn(marginX, "mt-3 rounded-xl border border-accent/30 bg-accent-soft/30 px-3 py-2.5 text-sm")}>
+        <div className={cn(marginX, "@container mt-3 rounded-xl border border-accent/30 bg-accent-soft/30 px-3 py-2.5 text-sm")}>
           <p className="mb-1.5 text-xs font-semibold tracking-wide text-accent uppercase">
             {t("parts.approval.verifiedRequestHeading")}
           </p>
-          <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
+          <dl className="grid grid-cols-1 gap-x-4 gap-y-1 @md:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
             {verified.method && (
               <div className="contents">
                 <dt className="text-ink-3">{t("parts.approval.verifiedMethod")}</dt>
@@ -151,27 +151,30 @@ export function ApprovalCardBody({
       )}
 
       {part.fields.length > 0 && (
-        <dl className={cn("mt-3 grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] sm:gap-y-1.5 text-sm", padX)}>
-          {part.fields.map((f, i) => {
-            const isArg = f.source === "argument";
-            return (
-              // Two actions on one card can share a label, so the position is part of the key.
-              <div key={`${i}:${f.label}`} className="contents">
-                <dt className={cn("min-w-0 [overflow-wrap:anywhere]", isArg ? "flex flex-wrap items-center gap-1.5 text-ink-2" : "text-ink-3")}>
-                  <span>{f.label}</span>
-                  {isArg && (
-                    <span className="rounded bg-sunken px-1.5 py-0.5 font-mono text-[0.625rem] font-medium text-ink-3">
-                      {t("parts.approval.argumentBadge")}
-                    </span>
-                  )}
-                </dt>
-                <dd className={cn("mb-1.5 min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-ink sm:mb-0", isArg && "rounded-md bg-sunken/60 px-2 py-0.5")}>
-                  {f.value}
-                </dd>
-              </div>
-            );
-          })}
-        </dl>
+        // The card can be narrow on a wide screen, so its own width decides whether names and values share a line.
+        <div className="@container">
+          <dl className={cn("mt-3 grid grid-cols-1 gap-x-4 gap-y-1 @md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] @md:gap-y-1.5 text-sm", padX)}>
+            {part.fields.map((f, i) => {
+              const isArg = f.source === "argument";
+              return (
+                // Two actions on one card can share a label, so the position is part of the key.
+                <div key={`${i}:${f.label}`} className="contents">
+                  <dt className={cn("min-w-0 [overflow-wrap:anywhere]", isArg ? "flex flex-wrap items-center gap-1.5 text-ink-2" : "text-ink-3")}>
+                    <span>{f.label}</span>
+                    {isArg && (
+                      <span className="rounded bg-sunken px-1.5 py-0.5 font-mono text-[0.625rem] font-medium text-ink-3">
+                        {t("parts.approval.argumentBadge")}
+                      </span>
+                    )}
+                  </dt>
+                  <dd className={cn("mb-1.5 min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-ink @md:mb-0", isArg && "rounded-md bg-sunken/60 px-2 py-0.5")}>
+                    {f.value}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </div>
       )}
 
       {part.body && (

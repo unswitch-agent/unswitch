@@ -6,6 +6,7 @@ import { user } from "../store/db.ts";
 import { liveTodayScope } from "../today/store.ts";
 import { todayConnector, todayTool, todayToolAvailable } from "../today/access.ts";
 import { todayReportTool } from "../today/tools.ts";
+import { withPanels } from "../docks/tools.ts";
 // Ensure core built-in, web, and local-file providers are registered.
 import "./index.ts";
 import "./web.ts";
@@ -29,7 +30,7 @@ export async function toolsFor(
   const connectorSignal = scheduled ? (id: string) => scheduledAccessSignal(state, { scheduledConnector: id }, undefined) : undefined;
   const memoryOn = state.settings.memoryEnabled && !chat?.memoryPaused && connectorAllowed?.("memory") !== false;
   const specs = await collectTools({ userId, memoryOn, scheduled, connectorAllowed, connectorSignal });
-  if (!scheduled) return specs;
+  if (!scheduled) return withPanels(userId, chat?.id, specs);
   if (!runChat) return specs.filter(spec => canScheduleTool(state, spec));
   const active = liveTodayScope(state, runChat);
   if (!active) return [];

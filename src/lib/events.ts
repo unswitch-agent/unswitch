@@ -65,6 +65,7 @@ export interface EventSlice {
   jobs?: JobInboxSummary;
   learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
   notesVersion: number;
+  dockRevisions: Record<string, number>;
 }
 
 function upsertMessage(list: ChatMessage[] | undefined, message: ChatMessage): ChatMessage[] {
@@ -270,6 +271,9 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
     }
     case "notes.changed":
       set((s) => ({ notesVersion: s.notesVersion + 1 }));
+      return;
+    case "dock.changed":
+      set((s) => ({ dockRevisions: { ...s.dockRevisions, [event.dockId]: event.revision } }));
       return;
     case "schedules":
       set({ schedules: event.schedules });

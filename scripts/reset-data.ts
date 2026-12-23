@@ -84,6 +84,7 @@ const OWNED_ENTRIES = new Set([
   "artifacts",
   "audio",
   "chat-files",
+  "docks",
   "child-work",
   "mcp-home",
   "skills",

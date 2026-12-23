@@ -36,6 +36,8 @@ export interface TurnRequest {
   images?: CompleteImageBlock[];
   /** Server-only status recap when continuing a CLI browser task without its private tool transcript. */
   browserProgress?: Pick<ActivityPart, "tool" | "status">[];
+  /** The Canvas panel in front when the person sent this. A hint only: it is checked before use. */
+  dock?: import("../../shared/docks.ts").DockFocus;
 }
 
 export interface TurnRunnerContext {

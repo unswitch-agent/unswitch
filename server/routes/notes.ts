@@ -10,8 +10,10 @@ import {
   currentNotesConfig,
   deleteNoteEntryAsync,
   getNotesWorkspaceAsync,
+  NoteChangedError,
   readNoteAsync,
   renameNoteEntryAsync,
+  saveNoteAsync,
   writeNoteAsync,
 } from "../notes/store.ts";
 import { checkNotesChangesAndReindex, clearNotesSearchCache, scheduleNotesIndexSync } from "../notes/search.ts";
@@ -49,12 +51,13 @@ notesRoutes.put("/notes/file", async (c) => {
   const rel = typeof body.path === "string" ? body.path : "";
   const content = typeof body.content === "string" ? body.content : "";
   try {
-    const doc = await writeNoteAsync(uid, rel, content);
+    const doc = typeof body.version === "string" ? await saveNoteAsync(uid, rel, content, body.version) : await writeNoteAsync(uid, rel, content);
     emit(uid, { type: "notes.changed", path: doc.path });
     scheduleNotesIndexSync(uid);
     void pollTriggers(uid);
     return c.json({ note: doc, workspace: await getNotesWorkspaceAsync(uid) });
   } catch (err) {
+    if (err instanceof NoteChangedError) return c.json({ error: err.message, code: "note-changed", note: err.current }, 409);
     return c.json({ error: plainError(err) }, 400);
   }
 });

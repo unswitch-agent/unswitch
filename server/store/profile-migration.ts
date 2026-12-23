@@ -65,6 +65,7 @@ export function inspectLegacy(dir: string, key?: Buffer) {
         name.startsWith("state.json.") ||
         name.startsWith("chat-files") ||
         name.startsWith("audio") ||
+        name === "docks" ||
         name === "context-archive",
     )
   ) {

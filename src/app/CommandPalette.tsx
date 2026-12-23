@@ -2,7 +2,7 @@ import { cn, useDialogFocus, Kbd } from "@/design/ui";
 import { relativeTime, sortChats } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { Brain, CalendarClock, Files, FolderClosed, MessageSquare, Moon, NotebookPen, Plug, Search, Settings, Sparkles, SquarePen, Sun, Wand } from "lucide-react";
+import { Brain, CalendarClock, Files, FolderClosed, MessageSquare, Moon, NotebookPen, PanelsTopLeft, Plug, Search, Settings, Sparkles, SquarePen, Sun, Wand } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
@@ -25,6 +25,7 @@ export function CommandPalette() {
   const chats = useApp((s) => s.chats);
   const projects = useApp((s) => s.projects);
   const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
+  const canvas = useApp((s) => s.settings.canvas === true);
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -50,6 +51,7 @@ export function CommandPalette() {
       { id: "projects", label: t("nav.projects"), icon: <FolderClosed className="size-4" />, group: goToGroup, run: go("/projects") },
       { id: "schedules", label: t("nav.schedules"), icon: <CalendarClock className="size-4" />, group: goToGroup, run: go("/schedules") },
       { id: "memory", label: t("nav.memory"), icon: <Brain className="size-4" />, group: goToGroup, run: go("/memory") },
+      ...(canvas ? [{ id: "canvas", label: t("nav.canvas"), icon: <PanelsTopLeft className="size-4" />, group: goToGroup, run: go("/canvas") }] : []),
       { id: "files", label: t("nav.files"), icon: <Files className="size-4" />, group: goToGroup, run: go("/files") },
       ...(!notesDisabled
         ? [{ id: "notes", label: t("nav.notes"), icon: <NotebookPen className="size-4" />, group: goToGroup, run: go("/notes") }]
@@ -84,7 +86,7 @@ export function CommandPalette() {
       ...chatItems.filter((c) => match(c.label) || match(c.preview ?? "") || match(c.hint ?? "")),
       ...actions.filter((a) => match(a.label)),
     ];
-  }, [chats, projects, notesDisabled, query, navigate, locale, t]);
+  }, [chats, projects, notesDisabled, canvas, query, navigate, locale, t]);
 
   useEffect(() => {
     setActive(0);

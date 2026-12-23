@@ -27,6 +27,7 @@ These examples pair the code that makes a decision with tests that exercise it. 
 | What does the user see before approval? | [Review card builder](server/connectors/review-card.ts) | [Recipient and field handling](tests/audit-connectors.test.ts), [rendered cards](tests/consent-card-matrix-ui.test.mjs) |
 | Which host files can change? | [File rules](server/files/rules.mjs), [host write decision](rust/policy-kernel/src/host_write.rs) | [Folder grants](tests/host-permissions.test.ts), [documented file types](tests/audit-round6-regressions.test.ts) |
 | What limits desktop control? | [Host settings](server/broker/host-permissions.ts), [action gate](server/broker/desktop-authority.ts), [Live ownership](server/broker/live-owner-leases.ts) | [Fresh enrollment](tests/desktop-phases-0-2.test.ts), [batch limits](tests/desktop-phase-3.test.ts), [signed Live sessions](tests/desktop-phase-6-live-stream.test.ts) |
+| What can the assistant do in a Canvas dock? | [Dock tools](server/docks/tools.ts), [dock changes](server/docks/store.ts) | [Sharing, names, approvals and typing](tests/docks.test.ts) |
 | Where do model and voice requests go? | [Local inference](server/local-llm/service.ts), [Claude gateway](server/broker/claude-egress.ts), [voice client](src/features/voice/useVoiceSession.ts) | [Unix socket](tests/local-llm-execution.test.ts), [gateway routing](tests/audit-claude-egress.test.ts), [voice routes](tests/voice-and-schedules.test.ts) |
 
 ## Data recovery and deletion
@@ -205,6 +206,19 @@ The broker keeps the pending request and checks for cancellation, expiration, a 
 - [Shared-folder grants](#3-local-folders-and-notes) apply only to permitted host operations. Even an automatic grant can require fresh review after reading untrusted content.
 - For public web requests, `assertSafePublicUrlWithPin` checks addresses against restricted IPv4 and IPv6 ranges, including local, private, link-local, mapped and transition addresses. The broker opens a numeric IP socket with `connectPinned`. The isolated HTTP worker uses the original hostname for TLS and the Host header.
 - Following a link in a reply sends its address to the destination. Saved memories can enter the prompt without a tool call when memory is enabled.
+
+#### Experimental Canvas docks
+
+Canvas is off by default. A dock shows one conversation beside notes, saved files and calculators. It stores references and grants no access. Its records use the encrypted storage in section 4.
+
+- The dock tools work only in an attended chat in the app and only on the dock linked to that chat. Scheduled, Today, delegated and outside-channel runs don't get them. Turning off **Assistant can use this panel** hides a panel from these tools only.
+- Every result from a dock tool marks the chat as having read outside content, because names, titles and labels can hold other people's words.
+- A file made in another conversation follows the rules of saved-file search. Its title and contents stay out when memory is off or paused on either side, or when the file is in another project. Otherwise it counts as saved files, which need all three model sharing categories. Names of other docks follow the rules of earlier-chat search.
+- Pressing a reply button in a chart from another conversation marks the receiving chat as having read outside content and saved files. The page reports which chart the reply came from.
+- Closing or rewriting a calculator needs individual review, because no other copy exists. Moving its slider, choosing an option, and arranging or closing other panels don't. Adding a result to a note uses the Notes review.
+- The assistant can't rearrange a dock while a note there has unsaved text or a calculator value is being chosen. This doesn't cover text typed in the chat box or a pointer about to click.
+- Notes and calculators keep no record of where their text and figures came from. Both count as local files and notes, even in a copied dock.
+- The readable export doesn't include docks.
 
 #### Review cards and standing grants
 

@@ -21,6 +21,7 @@ import {
   KeyRound,
   NotebookPen,
   PanelLeft,
+  PanelsTopLeft,
   PanelLeftClose,
   Plug,
   Plus,
@@ -483,6 +484,7 @@ function ProjectsNav() {
 }
 
 function Sidebar({ drawer }: { drawer?: boolean }) {
+  const canvas = useApp((s) => s.settings.canvas === true);
   const t = useT();
   const connections = useApp((s) => s.connections);
   const schedules = useApp((s) => s.schedules);
@@ -596,6 +598,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
                 ) : undefined
               }
             />
+            {canvas && <NavItem to="/canvas" icon={<PanelsTopLeft className="size-4" />} label={t("nav.canvas")} />}
             <NavItem to="/files" icon={<Files className="size-4" />} label={t("nav.files")} />
             <NavItem
               to="/notes"
@@ -649,6 +652,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
 }
 
 export function Shell() {
+  const canvas = useApp((s) => s.settings.canvas === true);
   const focus = useDialogFocus();
   useTodayAlerts();
   const t = useT();
@@ -661,7 +665,8 @@ export function Shell() {
   const enabledPluginIds = new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id));
   const location = useLocation();
   const navigate = useNavigate();
-  const isChat = location.pathname === "/" || location.pathname.startsWith("/chat/");
+  // A dock has its own header and shows its own conversation, as a chat does.
+  const isChat = location.pathname === "/" || location.pathname.startsWith("/chat/") || (canvas && location.pathname.startsWith("/canvas/"));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -8,6 +8,8 @@ import { validNotePath } from "@shared/today-source";
 import { ThinkingPill } from "@unswitch/cards/chrome";
 import { Check, Copy, Mic, Paperclip } from "lucide-react";
 import { memo, useState } from "react";
+import { openedDocks } from "@/features/canvas/opened-dock";
+import { OpenDockLinks } from "@/features/canvas/OpenDockLinks";
 import { NoteChip } from "@/features/notes/NoteChip";
 import { LiveDesktopHistory } from "../voice/LiveDesktopHistory";
 import { mainChatText, partitionMessageParts } from "./activityModel";
@@ -165,6 +167,8 @@ export function AssistantMessage({ message, inVoice = false, permission }: { mes
           ))}
         </div>
       )}
+
+      {!inVoice && !streaming && <OpenDockLinks ids={openedDocks(message)} />}
 
       {showCompletedFooter && (
         <div className={cn("mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-3", text.trim() && "-ml-2")}>

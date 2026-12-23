@@ -1,6 +1,6 @@
 import { BRAND, brandCopy, type Locale } from "@shared/brand";
 import type { ArtifactKind, SourceId } from "@shared/types";
-import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Phone, Plug, Presentation, Send, Server, Shield, ShoppingBag, Sun, Table, UsersRound, Video } from "lucide-react";
+import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, LayoutDashboard, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Phone, Plug, Presentation, Send, Server, Shield, ShoppingBag, Sun, Table, UsersRound, Video } from "lucide-react";
 import type { CSSProperties } from "react";
 import { type MessageKey, t, useLocale } from "@/lib/i18n";
 import { cn } from "./ui";
@@ -41,6 +41,7 @@ const APP: Record<SourceId, { icon: typeof Mail; hue: string }> = {
   "mac-calendar": { icon: CalendarClock, hue: "#d1433b" },
   "local-files": { icon: FolderOpen, hue: "#8a6a1f" },
   notes: { icon: NotebookPen, hue: "#2a7a4c" },
+  canvas: { icon: LayoutDashboard, hue: "#3b6ea5" },
   schedules: { icon: CalendarClock, hue: "#7c3aed" },
   today: { icon: Sun, hue: "#b06a12" },
   desktop: { icon: Monitor, hue: "#3b6ea5" },

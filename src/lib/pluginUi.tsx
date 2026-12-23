@@ -1,7 +1,7 @@
-import { Button, IconButton, Notice } from "@/design/ui";
+import { lazyImport } from "@/design/ErrorBoundary";
+import { Button, IconButton, Notice, Spinner } from "@/design/ui";
 import { OfficeDownloads, OfficePreview, VoiceOffice } from "@/features/chat/OfficeArtifact";
 import { disclosureTrustControlId } from "@/features/connections/consentControls";
-import { SavedFilePreview } from "@/features/files/SavedFilePreview";
 import { DISCLOSURE_TRUST_OWNERS, isLookupDisclosurePlugin, type LookupDisclosurePlugin } from "@shared/consent-registry";
 import { downloadName } from "@shared/connector-files";
 import { Download } from "lucide-react";
@@ -14,7 +14,7 @@ import { useT } from "./i18n";
 // UI components importing any plugin directly.
 
 import type { Artifact, ArtifactKind, ArtifactPart, Attachment } from "@shared/types";
-import { type ComponentType, useState } from "react";
+import { type ComponentType, Suspense, useState } from "react";
 
 const panels = new Map<string, ComponentType>();
 const onInstallHandlers = new Map<string, () => void>();
@@ -168,6 +168,8 @@ export interface ArtifactInlineProps {
   artifact: Artifact;
   part: ArtifactPart;
   open: boolean;
+  /** Replaces the button's words where opening does something else, as in a Canvas dock. */
+  action?: string;
   onExpand: () => void;
 }
 
@@ -230,6 +232,17 @@ function FileDownload({ artifact }: ArtifactPanelProps) {
     </IconButton>
   );
 }
+
+const FilePreview = lazyImport(() => import("@/features/files/SavedFilePreview"), (m) => m.SavedFilePreview);
+/** Loads the viewers when a file is first opened. */
+function SavedFile({ artifact }: ArtifactPanelProps) {
+  const t = useT();
+  return (
+    <Suspense fallback={<p role="status" className="flex items-center justify-center gap-2 p-8 text-sm text-ink-2"><Spinner className="size-4" />{t("files.previewLoading")}</p>}>
+      <FilePreview artifact={artifact} />
+    </Suspense>
+  );
+}
 registerArtifactRenderer("file", {
   Voice: ({ artifact, expanded }) => (
     <div className={expanded ? "flex h-full flex-col" : "flex max-h-[50dvh] flex-col"}>
@@ -237,11 +250,11 @@ registerArtifactRenderer("file", {
         <FileDownload artifact={artifact} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <SavedFilePreview artifact={artifact} />
+        <SavedFile artifact={artifact} />
       </div>
     </div>
   ),
-  Panel: SavedFilePreview,
+  Panel: SavedFile,
   HeaderActions: FileDownload,
 });
 

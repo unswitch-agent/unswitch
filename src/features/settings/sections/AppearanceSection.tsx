@@ -1,7 +1,7 @@
 import { SUPPORTED_LOCALES, type Locale } from "@shared/brand";
 import type { TextSize, ThemeChoice } from "@shared/types";
 import { useEffect, useState } from "react";
-import { Card, Segmented, Select, SettingRow, TextInput } from "@/design/ui";
+import { Card, Segmented, Select, SettingRow, Switch, TextInput } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { Section } from "./SectionFrame";
@@ -11,6 +11,7 @@ export function AppearanceSection() {
   const locale = useApp(state => state.settings.locale);
   const theme = useApp((s) => s.settings.theme);
   const textSize = useApp((s) => s.settings.textSize);
+  const canvas = useApp((s) => s.settings.canvas === true);
   const profileName = useApp((s) => s.settings.profileName);
   const [name, setName] = useState(profileName);
 
@@ -64,6 +65,9 @@ export function AppearanceSection() {
               { value: "large", label: t("settings.appearance.sizeLarge") },
             ]}
           />
+        </SettingRow>
+        <SettingRow title={t("settings.appearance.canvas")} description={t("settings.appearance.canvasDesc")}>
+          <Switch checked={canvas} onChange={(on) => void useApp.getState().patchSettings({ canvas: on })} label={t("settings.appearance.canvas")} />
         </SettingRow>
         <SettingRow title={t("settings.appearance.name")} description={t("settings.appearance.nameDesc")}>
           <TextInput

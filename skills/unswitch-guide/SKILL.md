@@ -99,6 +99,21 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Voice approvals are always single-action:** Spoken **Yes** / **No** (**Sim** / **Não** in Portuguese, **Да** / **Не** in Bulgarian) decides only the current request and never saves a standing grant. Reusable permissions require clicking on screen or configuring **Connections** / **Settings**.
 - **Keep secrets in the vault:** Never ask the user to save API keys, passwords, or tokens in **Memory** or plain notes; credentials belong only in **Settings** or **Connections**.
 
+## Canvas docks
+
+- Canvas is experimental and off by default. Turn it on in **Settings → Appearance → Canvas (experimental)** (*Aparência → Canvas (experimental)*). A dock (*espaço*) shows one conversation beside notes, saved files, charts, recordings, videos and cost calculators, up to 8 panels.
+- **Start one:** choose **Canvas → New dock**, choose **Open in Canvas** (*Abrir no Canvas*) in a chat's **···** menu, or ask in chat, for example "Set up a dock with my trip note and a cost calculator."
+- **Keep a result open:** in a dock's chat, choose **Add to dock** (*Adicionar aqui*) on a chart, document, spreadsheet, presentation, recording or file, or ask "put that chart in the dock." Its button then says **Show** (*Mostrar*). Outside a dock, open the result and choose **Open in Canvas** at the top. **Add panel → File, chart or recording** finds earlier ones.
+- **Change what a panel shows:** ask in the dock's chat, such as "make the chart in the dock green" or "add a day to the itinerary." A chart, document, spreadsheet or presentation changes in its own panel, and the chat gets one line about it. **Show what was here before** (*Mostrar o que estava aqui antes*) at the top of the panel goes back, and **Show this version** (*Mostrar esta versão*) in the chat brings back any earlier one. Each version is also kept in **Files**. Calculator values change directly. Closing or rewriting a calculator asks first, because it can't be undone, and notes change after the usual approval. Uploaded files, pictures and recordings can only be swapped for another file.
+- **What "this" means:** the assistant goes by what was last discussed in the chat, not by the panel beside it, and asks when it could be either. Naming the panel, such as "the Todo note," is always clear.
+- **Arrange it:** drag a tab, or use the panel's **Move** menu with a mouse or keyboard. **Undo layout** reverses the last rearrangement, including the assistant's. **Maximize** fills the dock with one panel. A phone shows one panel at a time.
+- **Permissions are unchanged.** Writing to a note still shows the usual approval card. When the chat is out of view, the bar at the bottom shows **Review needed** and **Review**.
+- **Assistant can use this panel** in a panel's menu controls Canvas tools only. Turning it off does not change what the assistant can read through Notes or Files.
+- **Files from other conversations** follow the same rules as searching saved files. The assistant may ask before sharing one with the model. With memory off or paused, in this chat or the one the file came from, it can't see the file's title or contents, and it lists no docks from other chats.
+- **While you type in a note or drag a slider,** the assistant can't rearrange the dock. Ask again when you finish.
+- **A change made elsewhere is never overwritten silently.** Choose **Reload** to take the other version, or **Save as copy** (*Salvar como cópia*) to keep both.
+- Deleting a dock deletes its layout and calculators. The conversation, notes and files stay. Scheduled tasks can't use docks.
+
 ## Today and ongoing goals
 
 - When a weekly draft needs review, open **Today → Needs you → Review weekly draft**. **View exact text** shows the original. **Keep private draft** saves it privately. Email delivery requires a separate setup and review. Pending local jobs remain accessible when Today is off.

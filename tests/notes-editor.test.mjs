@@ -426,6 +426,97 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
     await new Promise((r) => setTimeout(r, 25));
   });
 
+  it("keeps both versions until the person chooses when a note changes during an edit", async (t) => {
+    const window = setupDom(t);
+    const { act, createElement: el } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { api, ApiError } = await import("../src/lib/api.ts");
+    const { useApp } = await import("../src/lib/store.ts");
+    const { useNote } = await import("../src/features/notes/useNote.ts");
+
+    // Behaves like the notes route: a save names the version it started from, or is refused.
+    const disk = new Map([["a.md", "one"], ["b.md", "other"]]);
+    const doc = (path) => ({ path, name: path, content: disk.get(path), updatedAt: 1, version: `v:${disk.get(path)}` });
+    const refuse = (path) => { throw new ApiError("changed", 409, "note-changed", { note: disk.has(path) ? doc(path) : null }); };
+    t.mock.method(api, "readNote", async (path) => { if (!disk.has(path)) throw new ApiError("missing", 404); return doc(path); });
+    const writes = t.mock.method(api, "writeNote", async (path, content, version) => {
+      if (version !== undefined && disk.get(path) !== content && (!disk.has(path) || version !== `v:${disk.get(path)}`)) refuse(path);
+      disk.set(path, content);
+      return { note: doc(path), workspace: null };
+    });
+
+    let note;
+    const Probe = ({ path }) => { note = useNote(path); return null; };
+    const root = createRoot(document.querySelector("#root"));
+    const settle = (ms = 10) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+    const open = async (path) => { await act(async () => root.render(el(Probe, { path }))); await settle(); };
+    const type = async (text) => { await act(async () => note.edit(text)); };
+    const elsewhere = async (path, text) => {
+      if (text === null) disk.delete(path); else disk.set(path, text);
+      await act(async () => useApp.setState((s) => ({ notesVersion: s.notesVersion + 1 })));
+      await settle();
+    };
+
+    await open("a.md");
+    assert.deepEqual([note.status, note.content, note.save], ["ready", "one", "saved"]);
+
+    // An untouched note follows changes made elsewhere.
+    await elsewhere("a.md", "two");
+    assert.deepEqual([note.content, note.save], ["two", "saved"]);
+
+    // Two saves in a row do not conflict with each other.
+    await type("two mine");
+    await act(async () => { void note.saveNow(); note.edit("two mine more"); await note.saveNow(); });
+    assert.deepEqual([disk.get("a.md"), note.save], ["two mine more", "saved"]);
+
+    // Someone else changes the note while this edit is unsaved.
+    await type("my draft");
+    await elsewhere("a.md", "their text");
+    await settle(650);
+    assert.deepEqual([disk.get("a.md"), note.content, note.save], ["their text", "my draft", "conflict"]);
+
+    // Typing on does not save over it, and neither does leaving the note.
+    const refused = writes.mock.callCount();
+    await type("my draft, longer");
+    await settle(650);
+    await open("b.md");
+    assert.equal(note.content, "other");
+    assert.deepEqual([writes.mock.callCount(), disk.get("a.md")], [refused, "their text"]);
+    await open("a.md");
+    assert.deepEqual([note.content, note.save], ["my draft, longer", "conflict"]);
+
+    // If it changes again before the person answers, they are asked again.
+    disk.set("a.md", "their newer text");
+    await act(async () => note.resolve("mine"));
+    await settle();
+    assert.deepEqual([disk.get("a.md"), note.save], ["their newer text", "conflict"]);
+    await act(async () => note.resolve("mine"));
+    await settle();
+    assert.deepEqual([disk.get("a.md"), note.save], ["my draft, longer", "saved"]);
+
+    await type("not wanted");
+    await elsewhere("a.md", "theirs again");
+    await act(async () => { await note.saveNow(); });
+    await act(async () => note.resolve("theirs"));
+    assert.deepEqual([disk.get("a.md"), note.content, note.save], ["theirs again", "theirs again", "saved"]);
+
+    // A note deleted elsewhere stays deleted until the person asks for their text back.
+    await type("still writing");
+    await elsewhere("a.md", null);
+    await act(async () => { await note.saveNow(); });
+    assert.deepEqual([disk.has("a.md"), note.save, note.gone], [false, "conflict", true]);
+    await act(async () => note.resolve("mine"));
+    await settle();
+    assert.deepEqual([disk.get("a.md"), note.save], ["still writing", "saved"]);
+
+    // Leaving with an unsaved edit saves it.
+    await type("last words");
+    await open("b.md");
+    assert.equal(disk.get("a.md"), "last words");
+    await act(async () => root.unmount());
+    window.document.querySelector("#root").innerHTML = "";
+  });
+
   it("handles checklist Enter and Backspace without flashing, `&nbsp;`, or indenting items below (Bugs #2 & #3)", async (t) => {
     const window = setupDom(t);
     const { createNoteEditorExtensions: buildExtensions } = await import("../src/features/notes/noteEditorExtensions.ts");

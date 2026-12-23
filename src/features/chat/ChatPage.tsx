@@ -4,7 +4,7 @@ import { ChatMenu } from "@/app/ChatMenu";
 import { NavToggle } from "@/app/Shell";
 import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, cn, Dot, EmptyState, IconButton, Spinner, Tip } from "@/design/ui";
-import { MoveChatToProjectModal } from "@/features/projects/MoveChatModals";
+import { useOpenedDock } from "@/features/canvas/opened-dock";
 import { api } from "@/lib/api";
 import { greeting } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
@@ -16,9 +16,11 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { PendingPermission } from "./DispatchPermissions";
 import { Composer } from "./Composer";
 import { MessageView } from "./MessageView";
+import { onReviewChat } from "./review-chat";
 import { ModelPicker } from "./ModelPicker";
 import { useChatScroll } from "./useChatScroll";
 
+const MoveChatToProjectModal = lazyImport(() => import("@/features/projects/MoveChatModals"), (m) => m.MoveChatToProjectModal);
 const AgentActivityPanel = lazyImport(() => import("./AgentActivityPanel"), (m) => m.AgentActivityPanel);
 const ChatToScheduleModal = lazyImport(() => import("@/features/schedules/ScheduleTaskModal"), (m) => m.ChatToScheduleModal);
 
@@ -163,7 +165,8 @@ function NewChat() {
 
 // ---------- An existing conversation ----------
 
-function Conversation({ chatId }: { chatId: string }) {
+/** `docked` is the compact form shown beside other panels in Canvas. */
+export function Conversation({ chatId, docked = false }: { chatId: string; docked?: boolean }) {
   const t = useT();
   const chat = useApp((s) => s.chats.find((c) => c.id === chatId));
   const messages = useApp((s) => s.messages[chatId] ?? EMPTY);
@@ -178,7 +181,13 @@ function Conversation({ chatId }: { chatId: string }) {
   const [missing, setMissing] = useState(false);
   const [movingProject, setMovingProject] = useState(false);
   const [scheduling, setScheduling] = useState(false);
-  const { scroller, atBottom, onScroll, jumpToLatest, followOnSend } = useChatScroll(chatId, loaded, pending ?? messages);
+  const { scroller, atBottom, onScroll, jumpToLatest, followOnSend, readFrom } = useChatScroll(chatId, loaded, pending ?? messages);
+
+  useEffect(() => onReviewChat(chatId, () => {
+    const cards = scroller.current?.querySelectorAll<HTMLElement>("[data-pending-permission], article, [role=article]");
+    const card = cards?.[cards.length - 1];
+    if (card) readFrom(card);
+  }), [chatId, readFrom, scroller]);
 
   useEffect(() => {
     let cancelled = false;
@@ -191,12 +200,16 @@ function Conversation({ chatId }: { chatId: string }) {
     };
   }, [chatId]);
 
+  useOpenedDock(chatId, messages, loaded, docked);
+
   if (missing) {
     return (
       <div data-decision-view className="flex h-full flex-col">
-        <header className="flex h-14 shrink-0 items-center px-3">
-          <NavToggle />
-        </header>
+        {!docked && (
+          <header className="flex h-14 shrink-0 items-center px-3">
+            <NavToggle />
+          </header>
+        )}
         <div className="mx-auto w-full max-w-md px-6 pt-[18vh]">
           <EmptyState
             icon={<MessageSquareDashed className="size-5" />}
@@ -227,11 +240,11 @@ function Conversation({ chatId }: { chatId: string }) {
   return (
     <div data-decision-view className="flex h-full min-w-0">
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-3">
-          <NavToggle />
+        <header className={cn("flex shrink-0 items-center gap-1 border-b border-line", docked ? "h-11 px-1" : "h-14 px-3")}>
+          {!docked && <NavToggle />}
           <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2">
             <h1 className="truncate text-[0.9375rem] font-medium text-ink">{chat?.title ?? t("chat.defaultTitle")}</h1>
-            {project && (
+            {project && !docked && (
               <Link to={`/projects/${project.id}`} className="hidden shrink-0 items-center gap-1.5 rounded-full bg-sunken px-2.5 py-1 text-xs text-ink-2 hover:text-ink sm:inline-flex">
                 <FolderClosed className="size-3" aria-hidden />
                 <span className="max-w-40 truncate">{project.name}</span>
@@ -262,7 +275,7 @@ function Conversation({ chatId }: { chatId: string }) {
               <ArrowDown aria-hidden className="size-4.5" />
             </IconButton>
           )}
-          {chat && !chat.todayRunId && messages.length > 0 && (
+          {!docked && chat && !chat.todayRunId && messages.length > 0 && (
             <IconButton
               label={t("chatMenu.turnIntoSchedule")}
               className={reviewing && !atBottom ? "hidden sm:inline-flex" : undefined}
@@ -273,7 +286,7 @@ function Conversation({ chatId }: { chatId: string }) {
               <CalendarClock className="size-4.5" />
             </IconButton>
           )}
-          {chat && !chat.todayRunId && (
+          {!docked && chat && !chat.todayRunId && (
             <IconButton
               label={project ? t("chatMenu.changeProject") : t("chatMenu.moveToProject")}
               size="md"
@@ -334,7 +347,7 @@ function Conversation({ chatId }: { chatId: string }) {
               </div>
             ) : <Composer
               draftKey={chatId}
-              autoFocus
+              autoFocus={!docked}
               running={running}
               placeholder={t("chat.placeholderReply")}
               onSend={send}
@@ -352,10 +365,15 @@ function Conversation({ chatId }: { chatId: string }) {
             messages={messages}
             open={activityShown}
             onClose={() => useApp.getState().closeActivityPanel()}
+            overlay={docked}
           />
         </Suspense>
       )}
-      {chat && movingProject && <MoveChatToProjectModal chat={chat} onClose={() => setMovingProject(false)} />}
+      {chat && movingProject && (
+        <Suspense fallback={null}>
+          <MoveChatToProjectModal chat={chat} onClose={() => setMovingProject(false)} />
+        </Suspense>
+      )}
       {chat && scheduling && (
         <Suspense fallback={null}>
           <ChatToScheduleModal chat={chat} onClose={() => setScheduling(false)} />

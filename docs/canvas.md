@@ -1,16 +1,16 @@
 # Unswitch Canvas
 
-**Product and engineering specification · Draft for review · Revision 2**
+**Product and engineering specification · Revision 2**
 
-This proposal targets Unswitch v0.1.18 at `1646273`. It describes a future feature. The [security model](../SECURITY.md) and [runtime architecture](architecture.md) govern every release.
+An early version of this design ships as an experiment. It is off by default, under **Settings → Appearance → Canvas (experimental)**. Some of what follows is still a plan, such as showing a panel inside Voice Mode. The [security model](../SECURITY.md) and [runtime architecture](architecture.md) govern every release.
 
 **Recommendation.** Build a small workspace where a person and the assistant share a chat, notes, a file and a cost calculator. Prove that people come back to it before adding anything else. Reuse the current tools, approval cards and views. Add no code execution, no new network access and no new permission type.
 
-**Decision requested.** Approve the [feasibility prototype](#feasibility-prototype) and the [groundwork](#groundwork). Approve the first release only after the prototype passes. Each later capability has its own draft and its own decision.
+**Decision still open.** Whether Canvas becomes a regular feature. That depends on the [feasibility prototype](#feasibility-prototype) and the demand test below. Each later capability has its own draft and its own decision.
 
 | Later capability | Draft |
 | --- | --- |
-| Hosted Browser, charts, calendar and live links between panels | [Connected panels](canvas/connected-panels.md) |
+| Hosted Browser, live charts, calendar and live links between panels | [Connected panels](canvas/connected-panels.md) |
 | Declarative recipes, templates and a public component repository | [Component library](canvas/component-library.md) |
 | Apps the assistant writes and runs in isolation | [Generated apps](canvas/generated-apps.md) |
 | Interactive views supplied by MCP servers | [MCP Apps](canvas/mcp-apps.md) |
@@ -51,7 +51,7 @@ The dock opens with the note, the calculator and the current conversation. The p
 - Floating or pop-out windows, pinned panels and drag between browser windows.
 - Templates, recipes, custom components or imports.
 - Live links between panels. Values are copied once, on request.
-- Hosted Browser, chart, calendar and mail panels. Their current views keep working outside Canvas.
+- Hosted Browser, calendar and mail panels, and charts that update themselves. Their current views keep working outside Canvas.
 - Assistant-written apps, MCP Apps, dock sharing and any background or scheduled use.
 
 Existing Chat, Voice, Notes, Files and Today views stay as they are. With Canvas turned off, nothing else changes.
@@ -73,7 +73,16 @@ One panel shows one note in the existing [rich editor](../src/features/notes/Ric
 
 ### File Viewer
 
-One panel shows one saved entry from Files, using the existing [file preview](../src/features/files/SavedFilePreview.tsx) and [Office preview](../src/features/chat/OfficeArtifact.tsx). Current size and format limits apply. The panel is read-only and remembers the page number. Unsupported files keep today's download option.
+One panel shows one saved entry from Files, using the existing [file preview](../src/features/files/SavedFilePreview.tsx) and [Office preview](../src/features/chat/OfficeArtifact.tsx). Charts and other visuals, recordings, pictures and videos are saved entries too, so they use the same panel and the viewer they already have.
+
+- In a docked chat, each result offers **Add to dock**, then **Show** once it is there. Notes opened from that chat also become panels. The side preview is only for something the dock can't hold: a file from another project, or a ninth panel.
+- Outside a dock, the side preview offers **Open in Canvas**, which uses the conversation's dock or makes one.
+- A new panel gets its own space while there is room for it, then shares tabs with the panel last used. It never covers the chat.
+- The assistant adds a result as a panel only when asked.
+- The assistant changes a chart, document, spreadsheet or presentation in its panel. Saved files never change, because approvals, search and exports rely on that. The tool saves a new version, the panel moves on to it in the same place, and the chat gets one line instead of a second copy. **Show what was here before** goes back.
+- Pictures, audio and video are shown by type from a fixed list, never the type a sender claimed. Playing one pauses the others, and Voice Mode pauses them all.
+
+Current size and format limits apply. The panel is read-only and remembers the page number. Unsupported files keep today's download option.
 
 ### Cost calculator
 
@@ -179,20 +188,23 @@ A record holds an ID, owner, project, name, schema version, conversation ID, lay
 
 ## 6. What the assistant can do
 
-Four new tools. All need a person present in an ordinary chat.
+Five new tools. All need a person present in an ordinary chat.
 
 | Tool | What it does | Effect |
 | --- | --- | --- |
 | `dock_open` | List docks in the current project or Personal scope, or open, create or copy one. Works from any attended chat. | Local. Creates a dock record at most. |
 | `dock_read` | List the panels in the conversation's dock, or return one panel's state. | Read only |
-| `dock_update` | Apply an ordered batch of changes: rename, open, move, focus or close panels, and set calculator fields. | Local. The layout part can be undone. |
+| `dock_update` | Apply an ordered batch of changes: rename, open, move, focus or close panels, put another note or file in a panel, and set a calculator's quantity or option. | Local. The layout part can be undone. |
+| `dock_calculator` | Replace or close a calculator. | Local, and always asks first |
 | `dock_insert` | Append a calculator result to a note in the same dock. | Runs `notes_write` with its own review |
+
+In a conversation with a dock, `show_visual`, `create_document`, `create_spreadsheet` and `create_presentation` also take a `panel_id`. The result then replaces what that panel shows. It must be a visible panel of the same kind in the conversation's own dock. If the panel is closed or changed meanwhile, the result stays in the chat.
 
 There is no general “act on any panel” tool. Unswitch sets policy for each tool by name in the [tool policy manifest](../formal/tool-policy-manifest.json), and one tool covering many effects would weaken that. Reading or editing a note, searching a file and every other real effect keeps using its existing tool, permission and card.
 
 ### Opening a dock from chat
 
-The other three tools act only on the dock linked to the conversation. This keeps “the current dock” unambiguous when several windows are open.
+The other tools act only on the dock linked to the conversation. This keeps “the current dock” unambiguous when several windows are open.
 
 - **New dock, from a chat without one.** Link the conversation. The window that sent the request goes to the dock and the conversation continues in its Chat panel.
 - **A copy, or a dock that has its own conversation.** Stay where the person is and show **Open dock** in the reply.
@@ -203,9 +215,11 @@ Other paired devices only see the dock in their list.
 ### Reading state
 
 - `dock_read` returns panel IDs, types, titles, revisions, the focused panel and calculator values. For notes and files it returns the reference that the existing read tools accept, never the contents.
-- Titles, paths and amounts can be private. Mark the results as private data and send them through the existing model-input review as **Local files & notes**.
-- Don't add dock contents to the prompt automatically. Tell the model only that a dock is open, with its ID and the ID and type of the focused panel.
-- Each message carries the dock and focused panel from the window that sent it, so “this” means what that person was looking at. Treat that as a hint and check it. Ask when it is unclear.
+- Each panel names the tool that changes it. Reading one panel also returns the full source of a chart, document, spreadsheet or presentation, so a change starts from what is on screen. This follows the rules of `search_saved_files`, including paused memory in the conversation it came from. A file that can't be read from here keeps its title too.
+- Titles, paths and amounts can be private. Mark the results as private data and send them through the existing model-input review as **Local files & notes**. A file from another conversation may hold anything read there, so it counts as saved files and needs every category.
+- `dock_open` lists other docks only where `search_chats` could name their chats, because a dock is often named after its chat.
+- Don't add dock contents to the prompt automatically. Tell the model only that a dock is open, its ID, the types of its visible panels, and the panel the person used since their last message.
+- “This” and “the data above” mean what the conversation was last about, not a panel that happens to be open. A panel used since the last message is a second candidate. When both fit, ask one short question that names them before doing anything.
 
 ### Putting a result in a note
 
@@ -220,13 +234,14 @@ Built-in notes always show the card. An Obsidian vault follows its folder settin
 
 ### Hiding a panel
 
-Each panel has an **Assistant can use this panel** switch, on by default. Turning it off removes the panel from `dock_read`, `dock_update` and `dock_insert`. Only the person can turn it back on. `dock_read` reports how many panels are hidden, without their titles or types, so the assistant can explain what it can't use. The label must also say that this doesn't change what the assistant can read through Notes or Files permissions.
+Each panel has an **Assistant can use this panel** switch, on by default. Turning it off removes the panel from all of these tools. Only the person can turn it back on. `dock_read` reports how many panels are hidden, without their titles or types, so the assistant can explain what it can't use. The label must also say that this doesn't change what the assistant can read through Notes or Files permissions.
 
 ### Working at the same time
 
 - `dock_update` checks revisions for the whole batch before changing anything.
 - While someone is dragging or typing in a calculator field, return `busy` for that field.
-- The assistant can't close a panel with unsaved changes or move focus out of an active text field.
+- The assistant can't rearrange the dock, or open or close panels, while a note has unsaved text or a calculator value is being chosen. Moving panels then could put an approval where the person is about to click.
+- A calculator has no other copy, so `dock_calculator` shows a card with its current and new totals. If it changes while the card is open, nothing happens.
 - Return `ok`, `needs-review`, `denied`, `stale`, `busy` or `unavailable`. A repeated request ID returns the first result.
 
 ### Voice
@@ -239,10 +254,11 @@ Voice Mode is a dialog that covers the page, so a dock would be hidden while som
 | --- | --- |
 | A dock becomes a way around permissions | A dock stores references, never access. Every read and write is checked by its owner at the time of use. Opening a dock link still needs a paired browser. |
 | Private data reaches a model | Showing a panel never sends it to a model. Results of `dock_read` pass the same checks as other private tool results. |
-| Text in a file or note gives instructions | Existing external-read tracking stays on and still affects note writes. Text in panel titles and labels is data. |
+| Text in a file or note gives instructions | Existing external-read tracking stays on and still affects note writes. Text in panel titles and labels is data. All of these tools mark the chat as having read outside content. |
+| A chart from another chat speaks for the person | A reply sent with its button names the chart. The receiving chat is then marked as having read outside content and saved files. |
 | Another device sees private content | Send `dock.changed` with only a dock ID and revision numbers. Each window then fetches what it may see. The current event stream reaches every paired client, so it must never carry dock contents. |
 | Stored layout runs code | Panel types come from a fixed list in the app. A saved dock can't name a component, URL, script or style. |
-| Unattended use | Keep the four tools out of scheduled, Today, inbound and delegated runs, and test each one. |
+| Unattended use | Keep these tools out of scheduled, Today, inbound and delegated runs, and test each one. |
 
 No new listener, outbound connection, host access or standing consent is needed. Register the tools in the policy manifest and the generator that builds it.
 
@@ -299,6 +315,8 @@ Put server code in `server/docks/`, interface code in `src/features/canvas/` and
 | C7 | Load a corrupt layout, an unknown panel type, an oversized record and a panel title that contains instructions. | Each is refused or shown as plain text. Other docks still open. |
 | C8 | Use only a keyboard and screen reader, then only touch, at 320, 390, 768, 1,024 and 1,440 px in all three languages. | Every action is reachable and no card is clipped. |
 | C9 | Turn Canvas off. | Current views work as before and saved docks are kept. |
+| C10 | Dock a file from a chat that read mail, share only files with the model, then ask about it. Repeat with memory paused in that chat. | A sharing question first. Then neither its title nor its contents. |
+| C11 | Ask the assistant to close a calculator, and to rearrange the dock while a note has unsaved text. | A card with the totals. The arrangement stays as it is. |
 
 Use synthetic fixtures only. Cover macOS, Linux and Windows hosts, and paired iOS and Android browsers.
 

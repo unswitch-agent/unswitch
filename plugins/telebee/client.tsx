@@ -1,16 +1,18 @@
 import { ExternalLink, Phone } from "lucide-react";
-import { useId, useState } from "react";
+import { Suspense, useId, useState } from "react";
 import type { TelebeeStatus } from "@shared/telebee";
-import { Button, SecretInput } from "@/design/ui";
+import { lazyImport } from "@/design/ErrorBoundary";
+import { Button, SecretInput, Spinner } from "@/design/ui";
 import { PluginReadPermissionsControl } from "@/features/connections/PluginReadPermissionsControl";
 import { revealPluginStatus, usePluginStatus } from "@/features/skills/usePluginStatus";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { registerPluginSettings } from "@/lib/pluginUi";
 import { useApp } from "@/lib/store";
-import { TelebeeGroupsPanel } from "./TelebeeGroupsPanel";
-import { TelebeeInboundPanel } from "./TelebeeInboundPanel";
-import { TelebeeOutboundPanel } from "./TelebeeOutboundPanel";
+
+const TelebeeGroupsPanel = lazyImport(() => import("./TelebeeGroupsPanel"), (m) => m.TelebeeGroupsPanel);
+const TelebeeInboundPanel = lazyImport(() => import("./TelebeeInboundPanel"), (m) => m.TelebeeInboundPanel);
+const TelebeeOutboundPanel = lazyImport(() => import("./TelebeeOutboundPanel"), (m) => m.TelebeeOutboundPanel);
 
 const BASE = "/plugins/telebee";
 const load = () => apiRequest<TelebeeStatus>("GET", `${BASE}/status`);
@@ -160,9 +162,11 @@ function TelebeeSettings() {
             </div>
           )}
 
-          <TelebeeOutboundPanel status={status} disabled={busy || !ready} onStatus={setStatus} />
-          <TelebeeInboundPanel status={status} disabled={busy || !ready} onStatus={setStatus} />
-          {status.inboundCapable && <TelebeeGroupsPanel disabled={busy || !ready} />}
+          <Suspense fallback={<Spinner />}>
+            <TelebeeOutboundPanel status={status} disabled={busy || !ready} onStatus={setStatus} />
+            <TelebeeInboundPanel status={status} disabled={busy || !ready} onStatus={setStatus} />
+            {status.inboundCapable && <TelebeeGroupsPanel disabled={busy || !ready} />}
+          </Suspense>
         </>
       ) : !ready ? (
         <p>{t("telebee.enableFirst")}</p>

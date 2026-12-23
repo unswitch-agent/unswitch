@@ -1,14 +1,17 @@
+import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, cn, Dot, Tip } from "@/design/ui";
-import { DeleteChatsModal, MoveChatsToProjectModal } from "@/features/projects/BulkChatModals";
 import { sortChats } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
 import { useApp } from "@/lib/store";
 import type { Chat } from "@shared/types";
 import { Check, ChevronRight, FolderInput, Pin, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { ChatMenu } from "./ChatMenu";
+
+const MoveChatsToProjectModal = lazyImport(() => import("@/features/projects/BulkChatModals"), (m) => m.MoveChatsToProjectModal);
+const DeleteChatsModal = lazyImport(() => import("@/features/projects/BulkChatModals"), (m) => m.DeleteChatsModal);
 
 function ChatRow({
   chat,
@@ -285,26 +288,28 @@ export function SidebarConversations({
         </div>
       )}
 
-      {dialog === "move" && selectedChats.length > 0 && (
-        <MoveChatsToProjectModal
-          chats={selectedChats}
-          onClose={() => setDialog(null)}
-          onMoved={() => exitSelection()}
-        />
-      )}
+      <Suspense fallback={null}>
+        {dialog === "move" && selectedChats.length > 0 && (
+          <MoveChatsToProjectModal
+            chats={selectedChats}
+            onClose={() => setDialog(null)}
+            onMoved={() => exitSelection()}
+          />
+        )}
 
-      {dialog === "delete" && selectedChats.length > 0 && (
-        <DeleteChatsModal
-          chats={selectedChats}
-          onClose={() => setDialog(null)}
-          onDeleted={(deletedIds) => {
-            exitSelection();
-            if (deletedIds.some((id) => location.pathname === `/chat/${id}`)) {
-              navigate("/");
-            }
-          }}
-        />
-      )}
+        {dialog === "delete" && selectedChats.length > 0 && (
+          <DeleteChatsModal
+            chats={selectedChats}
+            onClose={() => setDialog(null)}
+            onDeleted={(deletedIds) => {
+              exitSelection();
+              if (deletedIds.some((id) => location.pathname === `/chat/${id}`)) {
+                navigate("/");
+              }
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

@@ -1,14 +1,15 @@
 import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, Field, IconButton, Menu, MenuItem, MenuSeparator, Modal, TextInput } from "@/design/ui";
-import { MoveChatToProjectModal } from "@/features/projects/MoveChatModals";
 import { api } from "@/lib/api";
+import { canHaveDock } from "@/lib/dock-link";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import type { Chat } from "@shared/types";
-import { BrainCircuit, CalendarClock, Ellipsis, FolderInput, FolderMinus, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { BrainCircuit, CalendarClock, Ellipsis, FolderInput, FolderMinus, PanelsTopLeft, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
 import { Suspense, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
+const MoveChatToProjectModal = lazyImport(() => import("@/features/projects/MoveChatModals"), (m) => m.MoveChatToProjectModal);
 const ChatToScheduleModal = lazyImport(() => import("@/features/schedules/ScheduleTaskModal"), (m) => m.ChatToScheduleModal);
 
 export function ChatMenu({
@@ -28,7 +29,15 @@ export function ChatMenu({
   const [title, setTitle] = useState(chat.title);
   const [deleting, setDeleting] = useState(false);
   const navigate = useNavigate();
-  const { chatId } = useParams();
+  const { chatId, dockId } = useParams();
+  const canvas = useApp((s) => s.settings.canvas === true);
+
+  // A conversation belongs to at most one dock, so this goes to the one it has or makes it.
+  const openInCanvas = async () => {
+    const dock = await attempt(async () => (await api.listDocks()).docks.find((d) => d.chatId === chat.id) ??
+      await api.createDock({ name: chat.title.trim().slice(0, 80) || t("canvas.untitled"), projectId: chat.projectId, chatId: chat.id }));
+    if (dock) navigate(`/canvas/${dock.id}`);
+  };
 
   const rename = async () => {
     const next = title.trim();
@@ -99,6 +108,11 @@ export function ChatMenu({
           {t("chatMenu.turnIntoSchedule")}
         </MenuItem>
         <MenuSeparator />
+        {canvas && !dockId && canHaveDock(chat) && (
+          <MenuItem icon={<PanelsTopLeft className="size-4" />} onSelect={() => void openInCanvas()}>
+            {t("chatMenu.openInCanvas")}
+          </MenuItem>
+        )}
         <MenuItem icon={<FolderInput className="size-4" />} onSelect={() => setDialog("move")}>
           {chat.projectId ? t("chatMenu.changeProject") : t("chatMenu.moveToProject")}
         </MenuItem>
@@ -134,7 +148,11 @@ export function ChatMenu({
         </Field>
       </Modal>
 
-      {dialog === "move" && <MoveChatToProjectModal chat={chat} onClose={() => setDialog(null)} />}
+      {dialog === "move" && (
+        <Suspense fallback={null}>
+          <MoveChatToProjectModal chat={chat} onClose={() => setDialog(null)} />
+        </Suspense>
+      )}
 
       {dialog === "schedule" && (
         <Suspense fallback={null}>

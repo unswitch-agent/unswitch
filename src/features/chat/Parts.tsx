@@ -8,6 +8,7 @@ import { AppIcon, ArtifactIcon } from "@/design/icons";
 import { Button, buttonClass, cn, Segmented, StatusPill } from "@/design/ui";
 import { rememberApproval, type RememberChoice } from "@/lib/webApproval";
 import { api } from "@/lib/api";
+import { useDockHere } from "@/lib/dock-link";
 import { useT } from "@/lib/i18n";
 import { hasArtifactRenderer, PluginArtifactInline } from "@/lib/pluginUi";
 import { safeExternalUrl } from "@/lib/safeUrl";
@@ -21,6 +22,7 @@ import { ApprovalCardBody } from "./ApprovalCardBody";
 import { ApprovalConsent } from "./ApprovalConsent";
 import { ApprovalPermissionChoice } from "./ApprovalPermissionChoice";
 import { ScheduleApprovalDetails } from "./ScheduleApprovalDetails";
+import { AudioPlayer } from "./AudioPlayer";
 import { useAudioUrl } from "./useAudioUrl";
 
 // ---------- Review before acting ----------
@@ -240,10 +242,20 @@ export function LinkCard({ part, inVoice, onDismiss }: { part: LinkPart; inVoice
 
 // ---------- Files and memory ----------
 
+/** Whether a result is open, and what its button does when this chat is in a dock. */
+function useOpenState({ artifactId: id, panel }: ArtifactPart) {
+  const t = useT();
+  const beside = useApp((s) => s.artifactId === id);
+  const files = useDockHere((s) => s.dock?.files);
+  const docked = !!files && [...files.values()].includes(id);
+  const label = docked ? "canvas.show" : panel && files?.has(panel.panelId) ? "canvas.showVersion" : "canvas.addHere";
+  return { open: beside || docked, action: files && t(label) };
+}
+
 /** A recording: played right here in the chat, with the words one tap away. */
 function AudioCard({ part }: { part: ArtifactPart }) {
   const t = useT();
-  const open = useApp((s) => s.artifactId === part.artifactId);
+  const { open, action } = useOpenState(part);
   const exists = useApp((s) => s.artifacts.some((a) => a.id === part.artifactId));
   const { src, refresh } = useAudioUrl(part.artifactId, exists);
   return (
@@ -257,16 +269,16 @@ function AudioCard({ part }: { part: ArtifactPart }) {
         {exists && (
           <button
             type="button"
-            onClick={() => useApp.getState().set({ artifactId: part.artifactId })}
+            onClick={() => useApp.getState().openArtifact(part.artifactId)}
             className="rounded-lg px-2 py-1.5 text-sm font-medium text-ink-2 hover:bg-hover hover:text-ink"
           >
-            {open ? t("common.open") : t("parts.audio.transcript")}
+            {action ?? (open ? t("common.open") : t("parts.audio.transcript"))}
           </button>
         )}
       </div>
       {exists ? (
         // Loaded only when played, so a long chat does not fetch every recording.
-        <audio controls preload="none" src={src} onError={refresh} className="mt-3 h-10 w-full" aria-label={t("artifact.playAudio", { title: part.title })} />
+        <AudioPlayer preload="none" src={src} onExpired={refresh} className="mt-3 h-10 w-full" aria-label={t("artifact.playAudio", { title: part.title })} />
       ) : (
         <p className="mt-2.5 text-[0.8125rem] text-ink-3">{t("parts.audio.missing")}</p>
       )}
@@ -276,17 +288,19 @@ function AudioCard({ part }: { part: ArtifactPart }) {
 
 export function ArtifactCard({ part }: { part: ArtifactPart }) {
   const t = useT();
-  const open = useApp((s) => s.artifactId === part.artifactId);
+  const { open, action } = useOpenState(part);
   const artifact = useApp((s) => s.artifacts.find((a) => a.id === part.artifactId));
   if (part.kind === "audio") return <AudioCard part={part} />;
-  if (artifact && hasArtifactRenderer(part.kind, "Inline")) {
+  // What went into a dock panel is shown there, so the chat only says so.
+  if (artifact && !part.panel && hasArtifactRenderer(part.kind, "Inline")) {
     return (
       <ErrorBoundary compact resetKey={artifact.id}>
         <PluginArtifactInline
           artifact={artifact}
           part={part}
           open={open}
-          onExpand={() => useApp.getState().set({ artifactId: part.artifactId })}
+          action={action}
+          onExpand={() => useApp.getState().openArtifact(part.artifactId)}
         />
       </ErrorBoundary>
     );
@@ -294,7 +308,7 @@ export function ArtifactCard({ part }: { part: ArtifactPart }) {
   return (
     <button
       type="button"
-      onClick={() => useApp.getState().set({ artifactId: part.artifactId })}
+      onClick={() => useApp.getState().openArtifact(part.artifactId, part.panel?.panelId)}
       className={cn(
         "group my-2 flex w-full max-w-md items-center gap-3.5 rounded-2xl border bg-surface p-3 text-left transition-colors hover:bg-hover",
         open ? "border-accent" : "border-line-strong",
@@ -303,9 +317,9 @@ export function ArtifactCard({ part }: { part: ArtifactPart }) {
       <ArtifactIcon kind={part.kind} />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium text-ink">{part.title}</span>
-        <span className="block text-[0.8125rem] text-ink-3">{part.subtitle}</span>
+        <span className="block text-[0.8125rem] text-ink-3">{part.panel ? t("canvas.changedHere") : part.subtitle}</span>
       </span>
-      <span className="pr-1 text-sm font-medium text-ink-2 group-hover:text-ink">{open ? t("common.open") : t("common.view")}</span>
+      <span className="pr-1 text-sm font-medium text-ink-2 group-hover:text-ink">{action ?? (open ? t("common.open") : t("common.view"))}</span>
     </button>
   );
 }

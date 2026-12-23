@@ -49,6 +49,8 @@ export interface ChatScrollControls {
   jumpToLatest: () => void;
   /** Marks the user as sticking to the bottom when they send a new message. */
   followOnSend: () => void;
+  /** Stops following and puts the top of this element in view, so a review is read from its start. */
+  readFrom: (element: HTMLElement) => void;
 }
 
 /**
@@ -181,8 +183,14 @@ export function useChatScroll(chatId: string, loaded: boolean, contentKey: unkno
   useEffect(() => {
     const el = scroller.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    let height = el.clientHeight;
     const observer = new ResizeObserver(() => {
-      if (stickRef.current) startGlide("stream");
+      // When the view itself changes size, as a Canvas panel does, the newest message just stays in sight.
+      const resized = el.clientHeight !== height;
+      height = el.clientHeight;
+      if (!stickRef.current) return;
+      if (resized) snapToEnd();
+      else startGlide("stream");
     });
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
@@ -190,7 +198,7 @@ export function useChatScroll(chatId: string, loaded: boolean, contentKey: unkno
       observer.disconnect();
       stopGlide();
     };
-  }, [startGlide, stopGlide, loaded]);
+  }, [snapToEnd, startGlide, stopGlide, loaded]);
 
   // Detect active upward scroll intent immediately across wheel, touch, and keyboard.
   useEffect(() => {
@@ -261,5 +269,14 @@ export function useChatScroll(chatId: string, loaded: boolean, contentKey: unkno
     startGlide("jump");
   }, [startGlide]);
 
-  return { scroller, atBottom, onScroll, jumpToLatest, followOnSend };
+  const readFrom = useCallback((element: HTMLElement) => {
+    const el = scroller.current;
+    if (!el) return;
+    stopGlide();
+    el.scrollTop += element.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    stickRef.current = false;
+    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_THRESHOLD_PX);
+  }, [stopGlide]);
+
+  return { scroller, atBottom, onScroll, jumpToLatest, followOnSend, readFrom };
 }
