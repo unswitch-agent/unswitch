@@ -38,6 +38,8 @@ registerBuiltInPlugins();
 
 const NOTE = "Lisbon plan.md";
 const START = "# Lisbon plan\n";
+/** On Windows the runtime runs inside WSL2, so native Windows has no sandbox for the notes and document workers. */
+const needsWorker = { skip: process.platform === "win32" ? "Requires OS file-worker sandbox (macOS Seatbelt or Linux bwrap)" : false };
 const root = join(DATA_DIR, "docks");
 const VENUES: CostCalculator = {
   title: "Venue cost", currency: "EUR", quantity: { label: "Guests", min: 6, max: 36, step: 1, value: 18 }, budgetMinor: 120_000, selected: "garden",
@@ -50,7 +52,7 @@ const VENUES: CostCalculator = {
 beforeEach(async () => {
   removeAllDocks();
   resetUser(LOCAL_USER).settings.canvas = true;
-  await writeNoteAsync(LOCAL_USER, NOTE, START);
+  if (!needsWorker.skip) await writeNoteAsync(LOCAL_USER, NOTE, START);
 });
 
 function addChat(id: string, extra: Partial<Chat> = {}): Chat {
@@ -309,7 +311,7 @@ async function assistant(t: { after: (work: () => void) => void }, options: Cons
 const calculatorArg = { ...VENUES };
 const note = async () => (await readNoteAsync(LOCAL_USER, NOTE)).content;
 
-test("the Lisbon story: set up a dock, move the slider, put the total in the note once", async t => {
+test("the Lisbon story: set up a dock, move the slider, put the total in the note once", needsWorker, async t => {
   const { chat, session, call, card } = await assistant(t);
   const made = await call("dock_open", { action: "create", name: "Lisbon", panels: [{ type: "note", path: NOTE }, { type: "calculator", calculator: calculatorArg }] });
   assert.equal(made.isError, false, made.text);
@@ -333,7 +335,7 @@ test("the Lisbon story: set up a dock, move the slider, put the total in the not
   assert.doesNotMatch(await note(), /€1,260/);
 });
 
-test("Claude Code gets the same tools and the same review through its own endpoint", async t => {
+test("Claude Code gets the same tools and the same review through its own endpoint", needsWorker, async t => {
   // Sharing tool results with an online model has its own question, which other tests cover.
   user().settings.modelDisclosure = { memory: "allow", files: "allow", tools: "allow", sensitive: "trust" };
   const { session, card } = await assistant(t, { requestText: "Set up a dock with my Lisbon note and a cost calculator." });
@@ -370,7 +372,7 @@ test("Claude Code gets the same tools and the same review through its own endpoi
   assert.match(await note(), /€1,104/);
 });
 
-test("moving the slider, even there and back, or editing the note while the card is open writes nothing", async t => {
+test("moving the slider, even there and back, or editing the note while the card is open writes nothing", needsWorker, async t => {
   const { chat, session, call, card } = await assistant(t);
   const dock = lisbon(chat.id);
   const insert = () => {
@@ -520,7 +522,7 @@ test("the assistant changes a chart in its panel, starting from what is there, a
   assert.equal(chat.id, readDock(LOCAL_USER, dock.id).chatId);
 });
 
-test("documents keep their format, and a version whose panel was taken away stays in the chat", async t => {
+test("documents keep their format, and a version whose panel was taken away stays in the chat", needsWorker, async t => {
   const { session, call } = await assistant(t, {}, chat => lisbon(chat.id));
   const dock = listDocks(LOCAL_USER)[0]!;
   await call("create_document", { title: "Itinerary", markdown: "Day one: Alfama", format: "pdf" });
@@ -569,7 +571,7 @@ test("a panel only takes its own kind, never one that is hidden or in another do
   assert.deepEqual(await offered(chat), []);
 });
 
-test("the assistant can put another note or file in an open panel, but not over unsaved typing", async t => {
+test("the assistant can put another note or file in an open panel, but not over unsaved typing", needsWorker, async t => {
   const { chat, call } = await assistant(t);
   const dock = lisbon(chat.id);
   await writeNoteAsync(LOCAL_USER, "Porto plan.md", "# Porto");
