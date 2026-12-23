@@ -4,7 +4,7 @@
 
 import type { OneTimeOnlyReason, PluginReadTarget } from "../../shared/consent-registry.ts";
 import type { SensitiveScope } from "../../shared/sensitive-changes.ts";
-import type { ApprovalPreview, GmailMessageCitation, NoteSourceCitation } from "../../shared/types.ts";
+import type { ApprovalPreview, ArtifactPart, GmailMessageCitation, NoteSourceCitation } from "../../shared/types.ts";
 import type { ActionKind, AppId, Artifact, ChatGrantTarget, DisclosureTrustTarget, HealthReadTarget, SensitiveGrant, StandingGrant, SourceId, WebPermission } from "../../shared/types.ts";
 import { emit, newId, save, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
@@ -58,6 +58,8 @@ export interface ToolContext {
   /** Records a dynamic private source (e.g. user-authored custom skill instructions under "personalization"). */
   readonly recordWorkflow?: (receipt: import("../../shared/types/learning.ts").LearnedProcedureUsageReceipt) => boolean;
   readonly recordPrivate?: (source: string, evidence?: string) => void;
+  /** Appends text to one note through notes_write, with its own review. Absent when this run cannot change notes. */
+  readonly appendToNote?: (note: import("../docks/note-append.ts").NoteAppend, signal?: AbortSignal) => Promise<{ isError: boolean; text: string }>;
   /** True on `onApprove` only when the user explicitly clicked the desktop session auto-approve checkbox. */
   readonly desktopSessionApproved?: boolean;
   /** Host-supplied approval prompt for broker commit-gate pauses during Full Control desktop steps. */
@@ -170,6 +172,10 @@ export interface ToolOutcome {
   noteCitations?: ReadonlyMap<number, NoteSourceCitation>;
   /** Verified Markdown note paths touched by this tool call (for clickable chips). */
   notePaths?: string[];
+  /** A Canvas dock the person can open from the reply. */
+  dockId?: string;
+  /** The dock panel that now shows `artifactId`. The chat then gives it one line. */
+  panel?: ArtifactPart["panel"];
   /** Set only by adapters that positively verified the requested side effect. */
   confirmedAction?: boolean;
   isError?: boolean;

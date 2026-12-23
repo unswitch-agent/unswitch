@@ -5,7 +5,7 @@ import type { ArtifactInlineProps, ArtifactPanelProps, ArtifactVoiceProps } from
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { useApp } from "@/lib/store";
 import { JSONUIProvider, Renderer } from "@json-render/react";
-import type { VisualSpec } from "@shared/types";
+import type { Artifact, VisualSpec } from "@shared/types";
 import { AgentCardsProvider, type CardIntent, type CardSurface } from "@unswitch/cards";
 import { Maximize2 } from "lucide-react";
 import { useCallback, useMemo } from "react";
@@ -25,14 +25,14 @@ function formatDraftReply(intent: Extract<CardIntent, { kind: "submit_draft" }>)
 }
 
 function VisualCanvas({
+  artifact: { id, chatId },
   spec,
-  chatId,
   surface,
   framelessSingle = false,
   className,
 }: {
+  artifact: Pick<Artifact, "id" | "chatId">;
   spec: VisualSpec;
-  chatId?: string;
   surface: CardSurface;
   framelessSingle?: boolean;
   className?: string;
@@ -67,10 +67,11 @@ function VisualCanvas({
           return;
         }
         // Always routes through a normal user chat turn so any real external write still passes Unswitch's signed ApprovalCard gate.
-        void app.send(chatId, text);
+        // In a Canvas dock the chart can come from another chat, and then the runtime treats its words as read there.
+        void app.send(chatId, text, { card: id });
       }
     },
-    [chatId, t],
+    [chatId, id, t],
   );
 
   const cardStrings = useMemo(
@@ -103,7 +104,7 @@ function VisualCanvas({
   );
 }
 
-export function VisualInline({ artifact, open, onExpand }: ArtifactInlineProps) {
+export function VisualInline({ artifact, open, action, onExpand }: ArtifactInlineProps) {
   const t = useT();
   const spec = artifact.visual;
   if (!spec) return null;
@@ -113,7 +114,7 @@ export function VisualInline({ artifact, open, onExpand }: ArtifactInlineProps) 
     <section
       aria-label={spec.title}
       className={cn(
-        "my-3 w-full animate-rise overflow-hidden rounded-2xl border bg-surface shadow-soft transition-colors",
+        "@container my-3 w-full animate-rise overflow-hidden rounded-2xl border bg-surface shadow-soft transition-colors",
         open ? "border-accent" : "border-line-strong",
       )}
     >
@@ -129,14 +130,14 @@ export function VisualInline({ artifact, open, onExpand }: ArtifactInlineProps) 
           type="button"
           onClick={onExpand}
           className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-          aria-label={t("visual.expand")}
+          aria-label={action ?? t("visual.expand")}
         >
           <Maximize2 className="size-3.5" aria-hidden />
-          <span>{open ? t("common.open") : t("visual.expand")}</span>
+          <span>{action ?? (open ? t("common.open") : t("visual.expand"))}</span>
         </button>
       </header>
       <div className="p-3.5 sm:p-4">
-        <VisualCanvas spec={spec} chatId={artifact.chatId} surface="inline" framelessSingle />
+        <VisualCanvas artifact={artifact} spec={spec} surface="inline" framelessSingle />
       </div>
     </section>
   );
@@ -160,7 +161,7 @@ export function VisualPanel({ artifact }: ArtifactPanelProps) {
             {spec.spokenSummary && <p className={cn("text-sm leading-relaxed text-ink", spec.subtitle && "mt-1")}>{spec.spokenSummary}</p>}
           </div>
         )}
-        <VisualCanvas spec={spec} chatId={artifact.chatId} surface="panel" />
+        <VisualCanvas artifact={artifact} spec={spec} surface="panel" />
       </div>
     </div>
   );
@@ -178,7 +179,7 @@ export function VisualVoice({ artifact, expanded }: ArtifactVoiceProps) {
   return (
     <div className={cn("min-w-0", expanded ? "mx-auto max-w-[48rem] px-4 py-5 sm:px-7 sm:py-6" : "p-3.5 sm:p-4")}>
       {spec.subtitle && <p className="mb-3 text-xs font-medium text-ink-3">{spec.subtitle}</p>}
-      <VisualCanvas spec={spec} chatId={artifact.chatId} surface="voice" framelessSingle />
+      <VisualCanvas artifact={artifact} spec={spec} surface="voice" framelessSingle />
     </div>
   );
 }

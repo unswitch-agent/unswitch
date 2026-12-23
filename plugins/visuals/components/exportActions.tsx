@@ -141,7 +141,7 @@ export function VisualExportMenu({ spec, compact = false }: { spec: VisualSpec; 
             className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
           >
             <Download className="size-3.5" aria-hidden />
-            <span className="hidden sm:inline">{t("common.save")}</span>
+            <span className="hidden @md:inline">{t("common.save")}</span>
           </button>
         ) : (
           <IconButton label={t("visual.save")}>

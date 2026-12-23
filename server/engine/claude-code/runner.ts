@@ -414,7 +414,7 @@ export async function runClaudeCodeTurn(ctx: TurnRunnerContext, mode: TurnReques
   const supported = claudeCodeModels().find((m) => m.id === modelId)?.thinkingLevels;
   const thinkingEffort = clampEffortForModel(desiredEffort, supported);
 
-  const bundled = await turnPrompt(session, mode.request, mode.voice);
+  const bundled = await turnPrompt(session, mode.request, mode.voice, undefined, mode.dock);
   const originalReply = session.current;
   const result = await runClaudeCode(session, {
     prompt: mode.content,

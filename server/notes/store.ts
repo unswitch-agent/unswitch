@@ -4,6 +4,7 @@ import { translator } from "../../shared/messages.ts";
 // OS-sandboxed file-worker (`notesFileRequest` / `fileRequest`) and share the single host-write
 // policy in `server/files/rules.mjs`.
 
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, extname, join, posix, relative, resolve, sep } from "node:path";
 import { brandCopy } from "../../shared/brand.ts";
@@ -387,7 +388,7 @@ export async function readNoteAsync(userId: string, relPath: string): Promise<No
     maxBytes: MAX_NOTE_BYTES,
     failIfTooLarge: true,
   });
-  return { path: rel, name: basename(rel).replace(/\.md$/i, ""), content: out.text, updatedAt: out.modified ?? Date.now() };
+  return { path: rel, name: basename(rel).replace(/\.md$/i, ""), content: out.text, updatedAt: out.modified ?? Date.now(), version: noteVersion(out.text) };
 }
 
 export async function writeNoteAsync(userId: string, relPath: string, content: string, expected?: string): Promise<NoteDocument> {
@@ -403,7 +404,38 @@ export async function writeNoteAsync(userId: string, relPath: string, content: s
     maxBytes: MAX_NOTE_BYTES,
     ...(expected !== undefined ? { expected } : {}),
   });
-  return { path: rel, name: basename(rel).replace(/\.md$/i, ""), content, updatedAt: out.modified ?? Date.now() };
+  return { path: rel, name: basename(rel).replace(/\.md$/i, ""), content, updatedAt: out.modified ?? Date.now(), version: noteVersion(content) };
+}
+
+const noteVersion = (content: string) => createHash("sha256").update(content).digest("hex");
+
+/** The note is not the one an edit started from. `current` is what it says now, or null when it is gone. */
+export class NoteChangedError extends Error {
+  constructor(readonly current: NoteDocument | null) {
+    super(current ? "This note was changed somewhere else." : "This note was moved or deleted somewhere else.");
+  }
+}
+
+/** Saves what someone typed, unless the note changed after they opened it. `base` is the version they started from. */
+export async function saveNoteAsync(userId: string, relPath: string, content: string, base: string): Promise<NoteDocument> {
+  const ctx = resolveNotesWorker(userId, "write");
+  const { full } = resolveLexicalNotePath(ctx.root, relPath, { requireMarkdown: true });
+  // Taken before the text is compared, so the write also refuses a change that lands in between.
+  const seen = await ctx.request<{ exists?: boolean }>("inspect", { path: full });
+  const compare = async () => {
+    const current = await readNoteAsync(userId, relPath);
+    if (current.version !== base && current.content !== content) throw new NoteChangedError(current);
+    return current;
+  };
+  if (!seen.exists) throw new NoteChangedError(null);
+  const current = await compare();
+  if (current.content === content) return current;
+  try {
+    return await writeNoteAsync(userId, relPath, content, JSON.stringify(seen));
+  } catch (err) {
+    await compare();
+    throw err;
+  }
 }
 
 export async function createNoteFolderAsync(userId: string, relPath: string): Promise<string> {

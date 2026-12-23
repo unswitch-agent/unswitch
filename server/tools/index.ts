@@ -46,6 +46,7 @@ import { spreadsheetPreview } from "../documents/spreadsheet.mjs";
 import type { EntityType, PresentationMeta, PresentationThemeOverride, Slide } from "../../shared/types.ts";
 import { artifactStructuredText, chatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
 import { extractVisualText, searchArtifacts } from "../files/artifact-search.ts";
+import { savedExcerpt, savedFileInScope } from "../files/saved-scope.ts";
 import { emit, save, user } from "../store/db.ts";
 
 export type { ToolSpec } from "../core/tools.ts";
@@ -1179,18 +1180,10 @@ export const TOOLS: ToolSpec[] = [
       const state = user(ctx.userId);
       const currentProject = ctx.projectId ?? null;
       const chatById = new Map(state.chats.map((c) => [c.id, c]));
-      const eligible = state.artifacts.filter((art) => {
-        if ((art.projectId ?? null) !== currentProject) return false;
-        if (art.chatId === ctx.chatId) return true;
-        const sourceChat = chatById.get(art.chatId);
-        return !sourceChat || (!sourceChat.memoryPaused && !sourceChat.todayRunId);
-      });
+      const eligible = state.artifacts.filter((art) => savedFileInScope(state, ctx, art));
       const eligibleIds = new Set(eligible.map((art) => art.id));
       const day = (at: number) => new Date(at).toISOString().slice(0, 10);
-      const excerptFor = (chatId: string, text: string) => {
-        const sourceChat = chatById.get(chatId);
-        return sourceChat ? chatExcerpt(state, sourceChat, text) : { text, incomplete: true };
-      };
+      const excerptFor = (chatId: string, text: string) => savedExcerpt(state, chatId, text);
 
       if (typeof a.file_id === "string" && a.file_id.trim()) {
         const targetId = a.file_id.trim();

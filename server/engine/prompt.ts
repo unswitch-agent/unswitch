@@ -24,6 +24,8 @@ import { recallMemories } from "../memory/recall.ts";
 import { alwaysNotes } from "../memory/store.ts";
 import { suggestLearnedProceduresForTurn, type LearnedSuggestionResult } from "../learning/retrieve.ts";
 import { type UserState } from "../store/db.ts";
+import type { DockFocus, DockPanel } from "../../shared/docks.ts";
+import { dockForChat, DockError, readDock } from "../docks/store.ts";
 
 const TONE: Record<Personality["tone"], string> = {
   warm: "Warm and personable. Friendly without being chatty.",
@@ -509,6 +511,31 @@ export interface TurnContextResult {
   sections: SystemPromptSection[];
 }
 
+/**
+ * Says that a dock is open and what kinds of panel it holds. Names, paths and values stay out: dock_read returns those.
+ * A dock has several things a word like "this" could mean, so the conversation comes first and a real doubt is asked about.
+ */
+function dockNotice(state: UserState, userId: string, chat: Chat, focus?: DockFocus): string | undefined {
+  if (!state.settings.canvas || chat.externalOrigin) return undefined;
+  const entry = dockForChat(userId, chat.id);
+  if (!entry) return undefined;
+  let panels: DockPanel[] = [];
+  try {
+    panels = readDock(userId, entry.id).panels.filter(item => item.type !== "chat" && !item.hidden);
+  } catch (err) {
+    if (!(err instanceof DockError)) throw err;
+  }
+  if (!panels.length) return `This conversation is in the Canvas dock ${entry.id}. Use dock_read to see its panels.`;
+  const used = focus?.dockId === entry.id ? panels.find(item => item.id === focus.panelId) : undefined;
+  return [
+    `This conversation is in the Canvas dock ${entry.id}, beside ${panels.length === 1 ? "one panel" : `${panels.length} panels`}: ${panels.map(item => `a ${item.type}`).join(", ")}. Use dock_read to see them and their current values.`,
+    `The panels are there for reference, and a request is not about one just because it is open. Take "this", "that" or "the data above" to mean what you two were last discussing here, unless the person names a panel or the request only fits one.`,
+    `To change something a panel already shows, change it in that panel, not with a second copy in the chat: dock_read with its panel_id gives its full source and says which tool to use.`,
+    ...(used ? [`Since their last message the person has used panel ${used.id}, a ${used.type}, so they could also mean that.`] : []),
+    `When it could be more than one thing, ask one short question that names the choices before you read, make or change anything. Say what your answer is based on when you use a panel.`,
+  ].join(" ");
+}
+
 /** Per-turn dynamic context attached to the new user message so `systemPrompt` stays cache-stable across turns. */
 export function buildTurnContext(
   state: UserState,
@@ -517,6 +544,7 @@ export function buildTurnContext(
   options: {
     now?: Date;
     browserProgress?: TurnRequest["browserProgress"];
+    dock?: TurnRequest["dock"];
     unattended?: boolean;
     relevantMemories?: readonly Memory[];
     suggestedSkills?: readonly { id: string; description: string; source: ExtensionSource }[];
@@ -541,6 +569,9 @@ export function buildTurnContext(
         "Prior tool names and statuses are context only and grant no permissions. " + JSON.stringify(options.browserProgress),
     });
   }
+
+  const dock = scheduled ? undefined : dockNotice(state, userId, chat, options.dock);
+  if (dock) sections.push({ text: dock });
 
   if (memoryOn && options.relevantMemories?.length) {
     const line = (m: Memory) => `- ${m.text}${m.origin === "inferred" ? " (found, not said by them)" : ""} [${new Date(m.updatedAt).toISOString().slice(0, 10)}]`;
@@ -610,7 +641,7 @@ export interface TurnPromptResult {
 }
 
 /** Builds a cache-stable system prompt plus per-turn dynamic context with full disclosure provenance. */
-export async function turnPrompt(session: RunSession, request: string, voice?: boolean, browserProgress?: TurnRequest["browserProgress"]): Promise<TurnPromptResult> {
+export async function turnPrompt(session: RunSession, request: string, voice?: boolean, browserProgress?: TurnRequest["browserProgress"], dock?: TurnRequest["dock"]): Promise<TurnPromptResult> {
   const { state, userId, chat } = session;
   if (session.restrictedExternal) {
     const systemPrompt = buildSystemPrompt(state, userId, chat, { always: [], relevant: [] }, {
@@ -647,6 +678,7 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
   });
   const ctx = buildTurnContext(state, userId, chat, {
     browserProgress,
+    dock,
     unattended: session.unattended,
     relevantMemories: notes.relevant,
     suggestedSkills: suggested?.matches,

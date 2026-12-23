@@ -4,6 +4,7 @@ import { Link, useInRouterContext } from "react-router";
 import { Button, buttonClass, IconButton, Notice, Spinner } from "@/design/ui";
 import { Markdown } from "@/features/chat/Markdown";
 import { useT } from "@/lib/i18n";
+import { NoteConflict } from "./NoteConflict";
 import { useNoteDrawer } from "./useNoteDrawer";
 
 const RichNoteEditor = lazy(() =>
@@ -26,11 +27,11 @@ export function NoteSideDrawer() {
   const title = noteTitleFromPath(path);
   const notesHref = `/notes?path=${encodeURIComponent(path)}`;
   const saveLabel =
-    drawer.saveState === "saving"
+    drawer.save === "saving"
       ? t("notes.saving")
-      : drawer.saveState === "unsaved"
-        ? t("notes.unsaved")
-        : t("common.saved");
+      : drawer.save === "saved"
+        ? t("common.saved")
+        : t("notes.unsaved");
 
   return (
     <>
@@ -58,7 +59,7 @@ export function NoteSideDrawer() {
               {drawer.editing && <> · {saveLabel}</>}
             </p>
           </div>
-          {!drawer.isNotion && !drawer.loading && !drawer.error && (
+          {!drawer.isNotion && drawer.status === "ready" && (
             <Button
               size="sm"
               variant={drawer.editing ? "soft" : "ghost"}
@@ -73,15 +74,16 @@ export function NoteSideDrawer() {
           </IconButton>
         </header>
 
+        {drawer.save === "conflict" && <NoteConflict gone={drawer.gone} onResolve={drawer.resolve} />}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
           {drawer.isNotion ? (
             <Notice>{t("notes.drawer.notionNotice")}</Notice>
-          ) : drawer.loading ? (
+          ) : drawer.status === "loading" ? (
             <div className="flex items-center gap-2 text-sm text-ink-3">
               <Spinner />
               {t("common.loading")}
             </div>
-          ) : drawer.error ? (
+          ) : drawer.status === "failed" ? (
             <Notice
               tone="bad"
               action={
@@ -104,12 +106,12 @@ export function NoteSideDrawer() {
               <RichNoteEditor
                 noteKey={path}
                 value={drawer.content}
-                externalRevision={drawer.externalRevision}
+                externalRevision={drawer.revision}
                 placeholder={t("notes.editorPlaceholder")}
                 ariaLabel={title}
-                onChange={drawer.scheduleSave}
-                onSaveNow={drawer.flushSave}
-                onBlurSave={drawer.flushSave}
+                onChange={drawer.edit}
+                onSaveNow={() => void drawer.saveNow()}
+                onBlurSave={() => void drawer.saveNow()}
               />
             </Suspense>
           ) : (

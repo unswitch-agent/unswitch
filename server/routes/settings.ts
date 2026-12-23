@@ -12,6 +12,7 @@ import { scheduledHealthReadPolicy, setHealthReadPolicies } from "../connectors/
 import { refreshAccountLabels } from "../connectors/composio/account-labels.ts";
 import { isSealed } from "../store/sealed.ts";
 import { removeChatFiles } from "../store/chat-files.ts";
+import { removeAllDocks } from "../docks/store.ts";
 import { browserSiteGrants, changeBrowserChatTyping, changeBrowserSite } from "../store/browser-sites.ts";
 import { isBrowserSitePermissionKind } from "../../shared/browser-navigation.ts";
 import { applyWebCommit } from "../store/web-permissions.ts";
@@ -207,8 +208,8 @@ settingsRoutes.patch("/settings", async (c) => {
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const body = input;
   const state = user(uid);
-  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, routing, automationBudget } = state.settings;
-  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, routing, automationBudget };
+  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, routing, automationBudget } = state.settings;
+  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, routing, automationBudget };
   const previousLocale = locale;
 
   if (typeof body.profileName === "string") {
@@ -245,6 +246,7 @@ settingsRoutes.patch("/settings", async (c) => {
   if (nextLocale) settings.locale = nextLocale;
   if (typeof body.memoryEnabled === "boolean") settings.memoryEnabled = body.memoryEnabled;
   if (typeof body.showTechnicalDetails === "boolean") settings.showTechnicalDetails = body.showTechnicalDetails;
+  if (typeof body.canvas === "boolean") settings.canvas = body.canvas;
   if (body.routing && typeof body.routing === "object" && !Array.isArray(body.routing)) {
     const r = body.routing as Record<string, unknown>;
     const pref = oneOf(r.preference, ["private", "balanced", "best-quality"] as readonly RoutingPreference[]);
@@ -448,6 +450,7 @@ settingsRoutes.post("/reset", async (c) => {
     await forgetAllClaudeSessions(forgetKeys);
     await clean("notes", clearBuiltInNotesDirAsync);
     await clean("files", removeChatFiles);
+    await clean("files", removeAllDocks);
     const fresh = resetUser(uid);
     const authoritativeWeb = await getBrokerClient().call<WebPolicyState>("web.initialize", {
       apps: installedWebConnectors(user(uid).connections).map(c => c.app),

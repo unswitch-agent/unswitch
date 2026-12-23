@@ -29,6 +29,7 @@ Use **Настройки → Облик → Език → Български** to
 | Notes | Бележки | Privacy and security | Поверителност и сигурност |
 | Connections | Връзки | Help | Помощ |
 | Skills & Plugins | Умения и плъгини | Advanced | Разширени |
+| Canvas (when turned on) | Canvas | | |
 | Settings | Настройки | | |
 
 In **Връзки**, distinguish **Първо питане** (Ask first) from **Винаги с доверие** (Always trust). A spoken **Да** or **Не** decides only the current request. Local Bulgarian playback needs a Bulgarian voice installed on the device. Without one, read the prompt and the full review on screen.
@@ -47,8 +48,9 @@ In **Връзки**, distinguish **Първо питане** (Ask first) from **
 - **Memory** (`Memória`)
   - Global **Remember things between chats** toggle, **Suggested to remember** (`Sugestões para lembrar`) review queue (with 1-click **Save**, **Edit**, scope selection between **Personal** and a **Project**, and **Dismiss**; project-specific suggestions also appear under **Projects → `<Project>` → Memory** and inline in chat), search, **What I remember** / **Map** tabs (entities map automatically and can be adjusted in chat), **Add a memory**, **Find notes by meaning** local search (covers both saved memories and Markdown workspace notes), and per-memory expiration or forget actions.
   - Individual chats can pause memory via `...` → **Don't remember this chat** (`Não lembrar desta conversa`).
-- **Files** (`Arquivos`) — All uploaded, received, and assistant-created files saved locally on this computer (filterable by **General** / `Geral` or by project). Search saved files by keyword or encrypted on-device semantic meaning (reusing the shared multilingual embedding model; also searchable by the assistant across chats in the current scope), and click **Select** (`Selecionar` / `Избор`) to delete multiple files at once.
-- **Notes** (`Notas`) — Built-in Markdown Notes or connected Obsidian vault workspace (disabled while **Notion** is selected as the main notes app).
+- **Files** (`Arquivos`) — All uploaded, received, and assistant-created files saved locally on this computer (filterable by **General** / `Geral` or by project). Pictures, audio and video play here; other types without a preview can be saved. Search saved files by keyword or encrypted on-device semantic meaning (reusing the shared multilingual embedding model; also searchable by the assistant across chats in the current scope), and click **Select** (`Selecionar` / `Избор`) to delete multiple files at once.
+- **Notes** (`Notas`) — Built-in Markdown Notes or connected Obsidian vault workspace (disabled while **Notion** is selected as the main notes app). If a note changes somewhere else while you are editing it, your text is not saved until you choose **Keep my version** (`Manter a minha versão`) or **Use the other version** (`Usar a outra versão`).
+- **Canvas** — Docks that keep a chat, notes, files, charts, recordings and cost calculators on one screen. Shown only when **Settings → Appearance → Canvas (experimental)** is on.
 
 ### Capabilities (`Recursos`)
 - **Connections** (`Conexões`)
@@ -121,6 +123,7 @@ On phones, use the section picker at the top of Settings. On desktop, choose a s
    - **Spoken language** follows the interface by default. The local Kokoro voices and standard podcast voices support English and Brazilian Portuguese. For other languages, local playback uses a matching offline device voice when available. Otherwise read the text on screen.
 5. **Appearance** (`Aparência`)
    - **Theme** (System / Light / Dark), **Text size** (Small / Default / Large), **Language** (`Idioma`), and display name. Choose the interface language here or during Setup. It also sets the default language for replies, skills and plugins.
+   - **Canvas (experimental)** adds **Canvas** to the sidebar. It is off by default. Turning it off hides docks and removes the assistant's Canvas tools. Saved docks return when it is turned on again.
 6. **Startup** (`Inicialização`)
    - **Start Unswitch when you log in** (macOS app).
 7. **Browser** (`Navegador`)

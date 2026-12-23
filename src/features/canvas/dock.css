@@ -1,0 +1,31 @@
+
+.canvas-dock {
+  --dv-background-color: var(--bg);
+  --dv-group-view-background-color: var(--surface);
+  --dv-tabs-and-actions-container-background-color: var(--sunken);
+  --dv-tabs-and-actions-container-height: 2.5rem;
+  --dv-tabs-and-actions-container-font-size: 0.8125rem;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--surface);
+  --dv-activegroup-visiblepanel-tab-color: var(--ink);
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-activegroup-hiddenpanel-tab-color: var(--ink-2);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--ink-2);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--ink-2);
+  --dv-separator-border: var(--line);
+  --dv-paneview-active-outline-color: var(--accent);
+  --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: var(--accent);
+  --dv-active-sash-transition-duration: 0.1s;
+  --dv-active-sash-transition-delay: 0.1s;
+}
+
+[data-dragging] .canvas-panels, [data-dragging] .canvas-panels > * { pointer-events: none; }
+[data-dragging] .canvas-dock {
+  position: relative;
+  z-index: 1;
+  --dv-background-color: transparent;
+  --dv-group-view-background-color: transparent;
+}

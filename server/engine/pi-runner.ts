@@ -231,7 +231,7 @@ export async function runPiTurn(
       "Do not infer authorization or invent missing recipients. If the goal is unclear, ask the user to clarify in Unswitch.",
     ].join("\n"),
     turnContext: "",
-  } : await turnPrompt(session, mode.request, mode.voice, mode.browserProgress);
+  } : await turnPrompt(session, mode.request, mode.voice, mode.browserProgress, mode.dock);
   const desiredEffort = session.liveDelegation ? LIVE_DELEGATE_EFFORT : chat.thinkingEffort ?? state.settings.defaultThinkingEffort ?? DEFAULT_THINKING_EFFORT;
   const effortFor = (m: Model<Api>) => m.reasoning ? clampThinkingLevel(m, desiredEffort) : "off";
   let thinkingLevel = effortFor(model);
@@ -590,7 +590,7 @@ export async function runPiTurn(
                 browserHandoff = call.id;
                 reviewedNext = undefined;
                 // Rebuild the provider-specific instructions (including online OCR) and their disclosure evidence.
-                ({ systemPrompt, turnContext } = await turnPrompt(session, mode.request, mode.voice));
+                ({ systemPrompt, turnContext } = await turnPrompt(session, mode.request, mode.voice, undefined, mode.dock));
               }
             }
             let modelInputResult = result;

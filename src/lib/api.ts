@@ -7,6 +7,7 @@ import type { LocalLlmStatus } from "../../shared/local-llm.ts";
 // Typed HTTP client for the local runtime API.
 // Also exports `apiRequest` so frontend plugin panels can call their `/api/plugins/<id>/*` routes.
 
+import type { Dock, DockChange, DockSummary } from "../../shared/docks.ts";
 import type { WebRule } from "../../shared/web-policy.ts";
 import { browserRequestText, browserWrapText, listenerProofText, REQUEST_KEY_HEADER } from "../../shared/brand.ts";
 import type {
@@ -650,10 +651,20 @@ export const api = {
   patchFolder: (id: string, patch: Partial<Pick<FolderGrant, "mode" | "writePolicy" | "scheduledPolicy">>) => apiRequest<FolderGrant[]>("PATCH", `/folders/${encodeURIComponent(id)}`, patch),
   removeFolder: (id: string) => apiRequest<FolderGrant[]>("DELETE", `/folders/${encodeURIComponent(id)}`),
 
+  listDocks: () => apiRequest<{ docks: DockSummary[] }>("GET", "/docks"),
+  createDock: (body: { name: string; projectId: string | null; chatId?: string }) => apiRequest<Dock>("POST", "/docks", body),
+  readDock: (id: string) => apiRequest<Dock>("GET", `/docks/${encodeURIComponent(id)}`),
+  changeDock: (id: string, body: { changes: DockChange[]; layoutRevision?: number }) => apiRequest<Dock>("PATCH", `/docks/${encodeURIComponent(id)}`, body),
+  copyDock: (id: string, body: { name: string; keepLinks: boolean; projectId: string | null }) => apiRequest<Dock>("POST", `/docks/${encodeURIComponent(id)}/copy`, body),
+  deleteDock: (id: string) => apiRequest<{ ok: boolean }>("DELETE", `/docks/${encodeURIComponent(id)}`),
+  setDockEditing: (id: string, body: { panelId: string; windowId: string; active: boolean }) =>
+    apiRequest<{ ok: boolean }>("PUT", `/docks/${encodeURIComponent(id)}/editing`, body),
+
   getNotes: () => apiRequest<{ config: NotesConfig; workspace: NotesWorkspace }>("GET", "/notes"),
   readNote: (path: string) => apiRequest<NoteDocument>("GET", `/notes/file?path=${encodeURIComponent(path)}`),
-  writeNote: (path: string, content: string) =>
-    apiRequest<{ note: NoteDocument; workspace: NotesWorkspace }>("PUT", "/notes/file", { path, content }),
+  /** `version` is the one the edit started from. The save is refused if the note has changed since. */
+  writeNote: (path: string, content: string, version?: string) =>
+    apiRequest<{ note: NoteDocument; workspace: NotesWorkspace }>("PUT", "/notes/file", { path, content, version }),
   createNoteFolder: (path: string) =>
     apiRequest<{ path: string; workspace: NotesWorkspace }>("POST", "/notes/folder", { path }),
   renameNoteEntry: (from: string, to: string) =>

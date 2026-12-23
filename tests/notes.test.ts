@@ -514,6 +514,45 @@ describe("hierarchical Markdown notes store, security confinement, and memory sy
     await configureNotesPreferenceAsync(LOCAL_USER, { provider: "builtin" });
   });
 
+  it("never overwrites a note that changed after the editor opened it", async () => {
+    const { configureNotesPreferenceAsync } = await import("../server/notes/store.ts");
+    const { LOCAL_USER } = await import("../server/store/db.ts");
+    const put = (body: object) => browser.request("/api/notes/file", {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "Shared.md", ...body }),
+    });
+    const read = async () => (await (await browser.request("/api/notes/file?path=Shared.md")).json()) as { content: string; version: string };
+    for (const provider of ["builtin", "obsidian"] as const) {
+      if (provider === "obsidian") await configureNotesPreferenceAsync(LOCAL_USER, { provider, path: obsidianVaultDir });
+      await put({ content: "one\n" });
+      const opened = await read();
+      assert.match(opened.version, /^[a-f0-9]{64}$/);
+
+      const laptop = await put({ content: "one\ntwo\n", version: opened.version });
+      assert.equal(laptop.status, 200);
+      const saved = ((await laptop.json()) as { note: { version: string } }).note;
+
+      // The phone still has the first version. Its save is refused and it is told what the note says now.
+      const phone = await put({ content: "one\nphone\n", version: opened.version });
+      assert.equal(phone.status, 409);
+      const refused = (await phone.json()) as { code: string; note: { content: string; version: string } };
+      assert.deepEqual([refused.code, refused.note.content, refused.note.version], ["note-changed", "one\ntwo\n", saved.version]);
+      assert.equal((await read()).content, "one\ntwo\n");
+
+      // Saving the text that is already there is not a conflict, whichever version it came from.
+      assert.equal((await put({ content: "one\ntwo\n", version: opened.version })).status, 200);
+      assert.equal((await put({ content: "one\nphone\n", version: refused.note.version })).status, 200);
+
+      // A deleted note does not come back by itself.
+      const last = await read();
+      await browser.request("/api/notes/entry?path=Shared.md", { method: "DELETE" });
+      const gone = await put({ content: "late edit\n", version: last.version });
+      assert.equal(gone.status, 409);
+      assert.equal(((await gone.json()) as { note: null }).note, null);
+      assert.equal((await browser.request("/api/notes/file?path=Shared.md")).status, 404);
+    }
+    await configureNotesPreferenceAsync(LOCAL_USER, { provider: "builtin" });
+  });
+
   it("serves full /api/notes CRUD and /api/notes/config HTTP routes", async () => {
     const getRes = await browser.request("/api/notes");
     assert.equal(getRes.status, 200);

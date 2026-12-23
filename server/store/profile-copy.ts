@@ -114,7 +114,7 @@ export function convertProfile(from: string, to: string, legacyKey: Buffer | und
     if (!present(folder)) continue;
     makeFolder(join(to, name));
     for (const item of readdirSync(folder)) {
-      if (!(name === "audio" ? /^[a-z0-9_]+\.(wav|mp3)$/i : /^art_[0-9a-f]{16}$/).test(item))
+      if (!(name === "audio" ? /^[a-z0-9_]+\.(wav|mp3)$/i : name === "docks" ? /^dock_[0-9a-f]{16}$/ : /^art_[0-9a-f]{16}$/).test(item))
         throw new Error("Unrecognized attachment. No data was removed.");
       const id = name + "/" + item;
       const raw = readOwned(join(from, id));
@@ -146,10 +146,13 @@ export function verifyProfile(dir: string, key: Buffer, thorough = false) {
   const db = JSON.parse(bytes.toString()) as {
     users: Record<
       string,
-      { artifacts?: { id: string; file?: { sha256?: string; bytes: number }; audio?: { bytes: number } }[] }
+      { artifacts?: { id: string; file?: { sha256?: string; bytes: number }; audio?: { bytes: number } }[]; docks?: { id: string }[] }
     >;
   };
   for (const user of Object.values(db.users)) {
+    for (const { id } of user.docks ?? []) {
+      if (!/^dock_[0-9a-f]{16}$/.test(id) || !present(join(dir, "docks", id))) throw new Error("Dock verification failed.");
+    }
     for (const item of user.artifacts ?? []) {
       if (!/^[a-z0-9_-]+$/i.test(item.id)) throw new Error("Invalid artifact identifier.");
       if (item.file) {

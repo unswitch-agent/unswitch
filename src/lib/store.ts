@@ -43,6 +43,7 @@ import { proofMarker } from "./browserProof";
 import { openBrowserData, redeemLaunchKey, takeLaunchKeyFromHash } from "./browserSession";
 import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachments";
 import { ConversationCache } from "./conversationCache";
+import { askedHere, dockFocus, useDockHere } from "./dock-link";
 import { connectEvents, disconnectEvents, getChatEventSeq } from "./events";
 import { bindLocaleSource, t } from "./i18n";
 import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS } from "./storage";
@@ -90,6 +91,8 @@ interface State {
   jobs: Bootstrap["jobs"];
   learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
   notesVersion: number;
+  /** The last change announced for each Canvas dock. 0 means it was deleted. */
+  dockRevisions: Record<string, number>;
   runtime: RuntimeStatus | null;
   signIns: Record<string, SignInState>;
 
@@ -122,6 +125,8 @@ interface State {
   clearSensitiveState: (opts?: { keepPairingError?: boolean }) => void;
   applyBootstrap: (b: Bootstrap) => void;
   set: (patch: Partial<State>) => void;
+  /** Shows a saved result as a panel of the dock on this page, or beside the page when there is none. */
+  openArtifact: (id: string, panelId?: string) => void;
   openNoteDrawer: (path: string) => void;
   closeNoteDrawer: () => void;
   openActivityPanel: (focus?: ActivityFocus) => void;
@@ -146,6 +151,7 @@ interface State {
       signal?: AbortSignal;
       model?: ModelRef | null;
       thinkingEffort?: ThinkingEffort | null;
+      card?: string;
     },
   ) => Promise<string | null>;
   patchSettings: (patch: Partial<Settings>) => Promise<void>;
@@ -225,7 +231,7 @@ export const useApp = create<State>((set, get) => {
       }
       get().applyBootstrap(boot);
       const loaded = Object.keys(get().loaded);
-      set({ loaded: {} });
+      set({ loaded: {}, dockRevisions: {} });
       // Bound chat reload concurrency so resync never saturates the broker's per-cookie challenge window (`F134`).
       let cursor = 0;
       const workers = Array.from({ length: Math.min(4, loaded.length) }, async () => {
@@ -378,7 +384,13 @@ export const useApp = create<State>((set, get) => {
     },
 
     set: (patch) => set(patch.artifactId ? { ...patch, noteDrawerPath: null } : patch),
-    openNoteDrawer: (path) => set({ noteDrawerPath: path, artifactId: null, activityPanelOpen: false }),
+    openArtifact: (id, panelId) => {
+      // Voice Mode covers the dock, so there a result opens inside Voice Mode.
+      if (get().voiceFor || !useDockHere.getState().dock?.show({ type: "file", artifactId: id }, panelId)) get().set({ artifactId: id });
+    },
+    openNoteDrawer: (path) => {
+      if (!useDockHere.getState().dock?.show({ type: "note", path })) set({ noteDrawerPath: path, artifactId: null, activityPanelOpen: false });
+    },
     closeNoteDrawer: () => set({ noteDrawerPath: null }),
     openActivityPanel: (focus) => set({ activityPanelOpen: true, artifactId: null, noteDrawerPath: null, ...(focus ? { activityFocus: focus } : {}) }),
     closeActivityPanel: () => set({ activityPanelOpen: false }),
@@ -512,8 +524,10 @@ export const useApp = create<State>((set, get) => {
         }
         const chat = chatId ? get().chats.find(c => c.id === chatId) : undefined;
         const destination = (chatId ? chat?.pinnedRoute ?? chat?.model : opts.model) ?? get().settings.defaultModel;
-        return await sendDraft(chatId, text, opts, {
+        const dock = chatId ? await dockFocus(chatId) : undefined;
+        const sent = await sendDraft(chatId, text, opts, {
           destination,
+          dock,
           current, chatGuard: id => cache.guard(id),
           findEmpty: id => get().loaded[id] && !get().messages[id]?.length ? get().chats.find(c => c.id === id && !c.running) : undefined,
           created: chat => set((s) => ({
@@ -523,6 +537,8 @@ export const useApp = create<State>((set, get) => {
           })),
           retained: () => get().toast(t("errors.attachmentsRetained")),
         });
+        if (sent) askedHere.add(sent);
+        return sent;
       } catch (err) {
         if (current() && !opts.signal?.aborted) get().toast(err instanceof Error ? err.message : t("errors.sendFailed"), "bad");
         return null;

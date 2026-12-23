@@ -176,7 +176,7 @@ it("note polling distinguishes later revisions and discards undone pending edits
     minChangedChars:1, debounceMs:10,cooldownMs:0,baselineContent:a});
   assert.ok(watch.ok);
   const poll = (content:string, updatedAt:number, now:number) => pollTriggers(LOCAL_USER,now,
-    async () => ({path,name:"Revision",content,updatedAt}));
+    async () => ({path,name:"Revision",content,updatedAt,version:content}));
   assert.equal(await poll(b,1,1),0);
   assert.equal(await poll(a,2,20),0);
   for (const [index,content] of [b,a,b].entries()) {

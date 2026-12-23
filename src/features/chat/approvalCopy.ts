@@ -33,6 +33,7 @@ const NON_CONNECTION_SERVICE_KEYS = {
   "model-provider": "disclosure.modelPermissions",
   "local-files": "parts.approval.thisFolder",
   notes: "nav.notes",
+  canvas: "nav.canvas",
   schedules: "nav.schedules",
   today: "nav.today",
   desktop: "fastforward.desktopSource",
@@ -61,7 +62,7 @@ export function sourceName(app: string | undefined, t: Translate): string | unde
 
 export function isLocalComputerApproval(part: ApprovalPart): boolean {
   if (part.reason === "desktop-inference") return false;
-  return part.app === "local-files" || part.app === "desktop" || part.app === "notes" || part.app === "schedules" || part.app === "today";
+  return part.app === "local-files" || part.app === "desktop" || part.app === "notes" || part.app === "canvas" || part.app === "schedules" || part.app === "today";
 }
 
 export function approvalAccountLabel(part: ApprovalPart, t: Translate): string | undefined {

@@ -68,6 +68,7 @@ export interface FreshSensitiveState {
   jobs: Bootstrap["jobs"];
   learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
   notesVersion: number;
+  dockRevisions: Record<string, number>;
   runtime: RuntimeStatus | null;
   signIns: Record<string, SignInState>;
   messages: Record<string, ChatMessage[]>;
@@ -138,6 +139,7 @@ export function createFreshSensitiveState(): FreshSensitiveState {
     jobs: undefined,
     learning: undefined,
     notesVersion: 0,
+    dockRevisions: {},
     runtime: null,
     signIns: {},
     messages: {},

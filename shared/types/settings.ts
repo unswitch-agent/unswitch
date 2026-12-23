@@ -135,6 +135,8 @@ export interface Settings {
   /** Find notes by meaning as well as by matching words (a local model; see MemorySearchStatus). */
   memorySearch: boolean;
   showTechnicalDetails: boolean;
+  /** Canvas docks in the sidebar and in chat. Off unless the person turns it on. */
+  canvas?: boolean;
   /** User's chosen notes & to-do manager (Built-in Notes, Obsidian vault, or Notion). */
   notes?: NotesConfig;
   /** Continuous learning opt-in preferences (both default to false). */

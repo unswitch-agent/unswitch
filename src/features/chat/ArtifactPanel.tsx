@@ -1,17 +1,19 @@
 import { ArtifactIcon, artifactLabel } from "@/design/icons";
 import { ErrorBoundary, OverlayErrorBoundary } from "@/design/ErrorBoundary";
 import { IconButton } from "@/design/ui";
-import { downloadFromApi } from "@/lib/api";
+import { api, downloadFromApi } from "@/lib/api";
+import { canHaveDock } from "@/lib/dock-link";
 import { safeFilename } from "@/lib/download";
 import { fileSize, relativeTimeMidSentence } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { hasArtifactRenderer, PluginArtifactHeaderActions, PluginArtifactPanel } from "@/lib/pluginUi";
 import { attempt, useApp } from "@/lib/store";
 import type { Artifact } from "@shared/types";
-import { Download, X } from "lucide-react";
-import { useEffect } from "react";
+import { Download, PanelsTopLeft, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useInRouterContext, useLocation, useNavigate } from "react-router";
+import { AudioPlayer } from "./AudioPlayer";
 import { useAudioUrl } from "./useAudioUrl";
-
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds) % 60).padStart(2, "0")}`;
 
@@ -23,7 +25,7 @@ function Recording({ artifact }: { artifact: Artifact }) {
   return (
     <div className="relative h-full overflow-y-auto">
       <div className="mx-auto max-w-[40rem] px-6 py-8 sm:px-10 sm:py-10">
-        <audio controls preload="metadata" src={src} onError={refresh} className="w-full" aria-label={t("artifact.playAudio", { title: artifact.title })} />
+        <AudioPlayer preload="metadata" src={src} onExpired={refresh} className="w-full" aria-label={t("artifact.playAudio", { title: artifact.title })} />
         {audio && (
           <p className="mt-2.5 text-[0.8125rem] text-ink-3">
             {clock(audio.seconds)} · {fileSize(audio.bytes)} · {audio.voice === "elevenlabs" ? t("artifact.recordedElevenLabs") : t("artifact.recordedLocal")}
@@ -54,12 +56,63 @@ function Recording({ artifact }: { artifact: Artifact }) {
   );
 }
 
+/** A saved file without the panel around it. */
+export function ArtifactBody({ artifact }: { artifact: Artifact }) {
+  if (hasArtifactRenderer(artifact.kind, "Panel")) return <PluginArtifactPanel artifact={artifact} />;
+  return artifact.kind === "audio" ? <Recording artifact={artifact} /> : null;
+}
+
+/** Ways to save a copy, which depend on what it is. */
+export function ArtifactSave({ artifact }: { artifact: Artifact }) {
+  const t = useT();
+  if (hasArtifactRenderer(artifact.kind, "HeaderActions")) return (
+    <OverlayErrorBoundary resetKey={artifact.id}>
+      <PluginArtifactHeaderActions key={artifact.id} artifact={artifact} />
+    </OverlayErrorBoundary>
+  );
+  return artifact.kind === "audio" ? (
+    <IconButton
+      label={t("artifact.saveCopy")}
+      onClick={() => {
+        const ext = artifact.audio?.format === "mp3" ? "mp3" : "wav";
+        const safeName = safeFilename(artifact.title, "recording");
+        void attempt(() => downloadFromApi(`/artifacts/${encodeURIComponent(artifact.id)}/audio?download`, `${safeName}.${ext}`, "GET"));
+      }}
+    >
+      <Download className="size-4.5" />
+    </IconButton>
+  ) : null;
+}
+
+/** Takes a result to its conversation's dock, or to a new one, where it stays open beside the chat. */
+function OpenInCanvas({ artifact }: { artifact: Artifact }) {
+  const t = useT();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [busy, setBusy] = useState(false);
+  if (pathname.startsWith("/canvas/")) return null;
+  const open = async () => {
+    setBusy(true);
+    const projectId = artifact.projectId ?? null;
+    const chat = useApp.getState().chats.find((c) => c.id === artifact.chatId && c.projectId === projectId && canHaveDock(c));
+    const dock = await attempt(async () => (chat && (await api.listDocks()).docks.find((d) => d.chatId === chat.id)) ??
+      await api.createDock({ name: (chat?.title ?? artifact.title).trim().slice(0, 80) || t("canvas.untitled"), projectId, ...(chat ? { chatId: chat.id } : {}) }));
+    setBusy(false);
+    if (!dock) return;
+    useApp.getState().set({ artifactId: null });
+    navigate(`/canvas/${dock.id}`, { state: { artifactId: artifact.id } });
+  };
+  return <IconButton label={t("chatMenu.openInCanvas")} disabled={busy} onClick={() => void open()}><PanelsTopLeft className="size-4.5" /></IconButton>;
+}
+
 /** Preview of a file the assistant created. A side panel on wide screens, a full-screen sheet otherwise. */
 export function ArtifactPanel({ overlay = false }: { overlay?: boolean } = {}) {
   const t = useT();
   const locale = useLocale();
   const artifactId = useApp((s) => s.artifactId);
   const artifact = useApp((s) => s.artifacts.find((a) => a.id === artifactId));
+  const canvas = useApp((s) => s.settings.canvas === true);
+  const routed = useInRouterContext();
   const close = () => useApp.getState().set({ artifactId: null });
 
   useEffect(() => {
@@ -90,33 +143,15 @@ export function ArtifactPanel({ overlay = false }: { overlay?: boolean } = {}) {
           <h2 className="truncate text-[0.9375rem] font-medium text-ink">{artifact.title}</h2>
           <p className="truncate text-xs text-ink-3">{t("artifact.createdTime", { kind: kindLabel, when: relativeTimeMidSentence(artifact.createdAt, locale) })}</p>
         </div>
-        {hasArtifactRenderer(artifact.kind, "HeaderActions") ? (
-          <OverlayErrorBoundary resetKey={artifact.id}>
-            <PluginArtifactHeaderActions key={artifact.id} artifact={artifact} />
-          </OverlayErrorBoundary>
-        ) : artifact.kind === "audio" && (
-          <IconButton
-            label={t("artifact.saveCopy")}
-            onClick={() => {
-              const ext = artifact.audio?.format === "mp3" ? "mp3" : "wav";
-              const safeName = safeFilename(artifact.title, "recording");
-              void attempt(() => downloadFromApi(`/artifacts/${encodeURIComponent(artifact.id)}/audio?download`, `${safeName}.${ext}`, "GET"));
-            }}
-          >
-            <Download className="size-4.5" />
-          </IconButton>
-        )}
+        {canvas && routed && !overlay && <OpenInCanvas artifact={artifact} />}
+        <ArtifactSave artifact={artifact} />
         <IconButton label={t("artifact.closePreview")} onClick={close}>
           <X className="size-5" />
         </IconButton>
       </header>
       <div className="min-h-0 flex-1 [container-type:inline-size]">
         <ErrorBoundary compact resetKey={artifact.id}>
-          {hasArtifactRenderer(artifact.kind, "Panel") ? (
-            <PluginArtifactPanel artifact={artifact} />
-          ) : (
-            artifact.kind === "audio" && <Recording artifact={artifact} />
-          )}
+          <ArtifactBody artifact={artifact} />
         </ErrorBoundary>
       </div>
     </aside>

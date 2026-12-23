@@ -4,6 +4,8 @@ import type { Artifact } from "@shared/types";
 import { Button, IconButton, Spinner } from "@/design/ui";
 import { apiFetch } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { MediaPreview } from "./MediaPreview";
+import { mediaType } from "./media-file";
 
 const MAX_TEXT_PREVIEW_BYTES = 200_000;
 const MAX_PDF_PREVIEW_BYTES = 20 * 1024 * 1024;
@@ -16,6 +18,11 @@ function isPdfFile(artifact: Artifact): boolean {
 }
 
 export function SavedFilePreview({ artifact }: { artifact: Artifact }) {
+  const media = mediaType(artifact);
+  return media ? <MediaPreview key={artifact.id} artifact={artifact} type={media} /> : <PageOrTextPreview artifact={artifact} />;
+}
+
+function PageOrTextPreview({ artifact }: { artifact: Artifact }) {
   const t = useT();
   const file = artifact.file;
   const isPdf = !!file && file.bytes <= MAX_PDF_PREVIEW_BYTES && isPdfFile(artifact);

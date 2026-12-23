@@ -6,12 +6,13 @@ import {
   Menu,
   MenuItem,
   MenuSeparator,
+  Notice,
   Segmented,
   Spinner,
 } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { attempt, useApp } from "@/lib/store";
+import { useApp } from "@/lib/store";
 import type { NoteTreeNode, NotesWorkspace } from "@shared/types";
 import {
   Check,
@@ -32,15 +33,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { NoteActionModals } from "./NoteActionModals";
+import { NoteConflict } from "./NoteConflict";
 import { RichNoteEditor } from "./RichNoteEditor";
+import { useNote } from "./useNote";
 import { vaultIssueHints } from "./vaultStatus";
 
 type ViewMode = "rich" | "markdown";
-type SaveState = "saved" | "saving" | "unsaved";
-
-function normalizeLineEndings(text: string): string {
-  return text.replace(/\r\n/g, "\n");
-}
 
 function displayLabel(node: NoteTreeNode): string {
   if (node.kind === "note" && node.name.toLowerCase().endsWith(".md")) {
@@ -257,10 +255,8 @@ function NotesEditorPage() {
   const [workspace, setWorkspace] = useState<NotesWorkspace | null>(null);
   const [loadingTree, setLoadingTree] = useState(true);
   const [activePath, setActivePath] = useState<string | null>(null);
-  const [content, setContent] = useState("");
-  const [loadingNote, setLoadingNote] = useState(false);
-  const [saveState, setSaveState] = useState<SaveState>("saved");
-  const [externalRevision, setExternalRevision] = useState(0);
+  const note = useNote(activePath);
+  const { content } = note;
   const [viewMode, setViewMode] = useState<ViewMode>("rich");
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -274,82 +270,23 @@ function NotesEditorPage() {
   const [draftInput, setDraftInput] = useState("");
   const [modalBusy, setModalBusy] = useState(false);
 
-  const saveTimerRef = useRef<number | null>(null);
-  const dirtyRef = useRef(false);
   const activePathRef = useRef<string | null>(null);
-  const contentRef = useRef("");
-  const lastSavedBodyRef = useRef<{ path: string; body: string } | null>(null);
-
+  const noteRef = useRef(note);
   activePathRef.current = activePath;
-  contentRef.current = content;
+  noteRef.current = note;
 
-  const flushSave = useCallback(async (targetPath?: string | null, text?: string) => {
-    const pathToSave = targetPath ?? activePathRef.current;
-    const body = text ?? contentRef.current;
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    if (!pathToSave || !dirtyRef.current) return;
-    setSaveState("saving");
-    const res = await attempt(() => api.writeNote(pathToSave, body), t("notes.saveError"));
-    if (res) {
-      lastSavedBodyRef.current = { path: pathToSave, body: normalizeLineEndings(body) };
-      if (activePathRef.current === pathToSave && contentRef.current === body) {
-        dirtyRef.current = false;
-        setSaveState("saved");
-      }
-      setWorkspace(res.workspace);
-    } else {
-      setSaveState("unsaved");
-    }
-  }, [t]);
+  // Leaving a note saves it. An edit that can't be saved is kept until the note is opened again.
+  const openNote = useCallback((relPath: string) => {
+    setActivePath(relPath);
+    setMobileShowList(false);
+    setExpanded((prev) => {
+      const ancestors = ancestorFolders(relPath);
+      if (ancestors.every((a) => prev.has(a))) return prev;
+      return new Set([...prev, ...ancestors]);
+    });
+  }, []);
 
-  const loadSeqRef = useRef(0);
-
-  const loadNote = useCallback(async (relPath: string) => {
-    const seq = ++loadSeqRef.current;
-    setLoadingNote(true);
-    try {
-      const doc = await api.readNote(relPath);
-      if (seq !== loadSeqRef.current) return;
-      setActivePath(doc.path);
-      setContent(doc.content);
-      contentRef.current = doc.content;
-      setExternalRevision((r) => r + 1);
-      dirtyRef.current = false;
-      setSaveState("saved");
-      setMobileShowList(false);
-      setExpanded((prev) => {
-        const ancestors = ancestorFolders(doc.path);
-        if (ancestors.every((a) => prev.has(a))) return prev;
-        const next = new Set(prev);
-        for (const a of ancestors) next.add(a);
-        return next;
-      });
-    } catch (err) {
-      if (seq !== loadSeqRef.current) return;
-      useApp.getState().toast(err instanceof Error ? err.message : t("notes.loadError"), "bad");
-    } finally {
-      if (seq === loadSeqRef.current) setLoadingNote(false);
-    }
-  }, [t]);
-
-  const openNote = useCallback(
-    async (relPath: string) => {
-      if (relPath === activePathRef.current) {
-        setMobileShowList(false);
-        return;
-      }
-      if (dirtyRef.current) await flushSave();
-      await loadNote(relPath);
-    },
-    [flushSave, loadNote],
-  );
-
-  const loadNoteRef = useRef(loadNote);
   const tRef = useRef(t);
-  loadNoteRef.current = loadNote;
   tRef.current = t;
 
   // Initial load & live refresh when assistant modifies notes (SSE notes.changed)
@@ -357,42 +294,20 @@ function NotesEditorPage() {
     let alive = true;
     void api
       .getNotes()
-      .then(async (res) => {
+      .then((res) => {
         if (!alive) return;
         setWorkspace(res.workspace);
         setLoadingTree(false);
         if (res.workspace.vaultIssue) return;
         const cur = activePathRef.current;
         const wanted = requestedPathRef.current;
-        if (wanted && containsNote(res.workspace.tree, wanted) && wanted !== cur) {
+        if (wanted && containsNote(res.workspace.tree, wanted)) {
           requestedPathRef.current = null;
-          await loadNoteRef.current(wanted);
-        } else if (!cur) {
+          openNote(wanted);
+        } else if (!cur || (!containsNote(res.workspace.tree, cur) && noteRef.current.save === "saved")) {
           const first = firstNotePath(res.workspace.tree);
-          if (first) await loadNoteRef.current(first);
-        } else if (!containsNote(res.workspace.tree, cur)) {
-          const first = firstNotePath(res.workspace.tree);
-          if (first) {
-            await loadNoteRef.current(first);
-          } else {
-            setActivePath(null);
-            setContent("");
-            dirtyRef.current = false;
-          }
-        } else if (!dirtyRef.current) {
-          const doc = await api.readNote(cur).catch(() => null);
-          if (alive && doc && !dirtyRef.current && activePathRef.current === cur) {
-            const diskNormalized = normalizeLineEndings(doc.content);
-            const currentNormalized = normalizeLineEndings(contentRef.current);
-            const isSelfSaveEcho =
-              lastSavedBodyRef.current?.path === cur && lastSavedBodyRef.current.body === diskNormalized;
-            if (diskNormalized !== currentNormalized && !isSelfSaveEcho) {
-              setContent(doc.content);
-              contentRef.current = doc.content;
-              setExternalRevision((r) => r + 1);
-            }
-            setSaveState("saved");
-          }
+          if (first) openNote(first);
+          else setActivePath(null);
         }
       })
       .catch((err) => {
@@ -403,58 +318,7 @@ function NotesEditorPage() {
     return () => {
       alive = false;
     };
-  }, [notesVersion, requestedPath]);
-
-  // Flush pending edits when leaving the page or backgrounding the tab.
-  useEffect(() => {
-    const flushPending = () => {
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      const pathToSave = activePathRef.current;
-      const body = contentRef.current;
-      if (!pathToSave || !dirtyRef.current) return;
-      void api
-        .writeNote(pathToSave, body)
-        .then((res) => {
-          lastSavedBodyRef.current = { path: pathToSave, body: normalizeLineEndings(body) };
-          if (activePathRef.current === pathToSave && contentRef.current === body) {
-            dirtyRef.current = false;
-            setSaveState("saved");
-          }
-          setWorkspace(res.workspace);
-        })
-        .catch(() => {
-          if (activePathRef.current === pathToSave) setSaveState("unsaved");
-        });
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") flushPending();
-    };
-    window.addEventListener("pagehide", flushPending);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("pagehide", flushPending);
-      document.removeEventListener("visibilitychange", onVisibility);
-      flushPending();
-    };
-  }, []);
-
-  const scheduleSave = useCallback(
-    (nextText: string) => {
-      setContent(nextText);
-      contentRef.current = nextText;
-      dirtyRef.current = true;
-      setSaveState("unsaved");
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => {
-        saveTimerRef.current = null;
-        void flushSave();
-      }, 600);
-    },
-    [flushSave],
-  );
+  }, [notesVersion, requestedPath, openNote]);
 
   const toggleFolder = useCallback((path: string) => {
     setExpanded((prev) => {
@@ -483,21 +347,9 @@ function NotesEditorPage() {
     const withExt = combined.toLowerCase().endsWith(".md") ? combined : `${combined}.md`;
     setModalBusy(true);
     try {
-      if (dirtyRef.current) await flushSave();
       const res = await api.writeNote(withExt, starterNoteContent(withExt));
       setWorkspace(res.workspace);
-      setActivePath(res.note.path);
-      setContent(res.note.content);
-      contentRef.current = res.note.content;
-      setExternalRevision((r) => r + 1);
-      dirtyRef.current = false;
-      setSaveState("saved");
-      setMobileShowList(false);
-      setExpanded((prev) => {
-        const next = new Set(prev);
-        for (const a of ancestorFolders(res.note.path)) next.add(a);
-        return next;
-      });
+      openNote(res.note.path);
       setCreateNoteModal(null);
     } catch (err) {
       useApp.getState().toast(err instanceof Error ? err.message : t("notes.createError"), "bad");
@@ -539,7 +391,11 @@ function NotesEditorPage() {
     const nextPath = renameTarget.kind === "note" && !raw.toLowerCase().endsWith(".md") ? `${raw}.md` : raw;
     setModalBusy(true);
     try {
-      if (dirtyRef.current) await flushSave();
+      // A conflict has to be settled first, or the edit would stay behind under the old name.
+      if (!await note.saveNow()) {
+        setRenameTarget(null);
+        return;
+      }
       const res = await api.renameNoteEntry(renameTarget.path, nextPath);
       setWorkspace(res.workspace);
       const cur = activePathRef.current;
@@ -574,17 +430,10 @@ function NotesEditorPage() {
       const cur = activePathRef.current;
       const wasAffected = cur === target.path || (target.kind === "folder" && cur?.startsWith(`${target.path}/`));
       if (wasAffected) {
-        dirtyRef.current = false;
+        note.discard();
         const nextNote = firstNotePath(res.workspace.tree);
-        if (nextNote) {
-          await loadNote(nextNote);
-        } else {
-          setActivePath(null);
-          setContent("");
-          contentRef.current = "";
-          setExternalRevision((r) => r + 1);
-          setSaveState("saved");
-        }
+        if (nextNote) openNote(nextNote);
+        else setActivePath(null);
       }
     } catch (err) {
       useApp.getState().toast(err instanceof Error ? err.message : t("notes.deleteError"), "bad");
@@ -689,7 +538,7 @@ function NotesEditorPage() {
                   expanded={expanded}
                   forceExpand={query.trim().length > 0}
                   onToggleFolder={toggleFolder}
-                  onOpenNote={(p) => void openNote(p)}
+                  onOpenNote={openNote}
                   onCreateNoteIn={(f) => openCreateNote(f)}
                   onCreateFolderIn={(f) => openCreateFolder(f)}
                   onRename={(n) => {
@@ -761,12 +610,12 @@ function NotesEditorPage() {
                   })}
                 </div>
                 <span className="hidden items-center gap-1 rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-medium text-ink-3 sm:inline-flex">
-                  {saveState === "saving" ? (
+                  {note.save === "saving" ? (
                     <>
                       <Spinner className="size-3" />
                       {t("notes.saving")}
                     </>
-                  ) : saveState === "unsaved" ? (
+                  ) : note.save !== "saved" ? (
                     t("notes.unsaved")
                   ) : (
                     <>
@@ -809,41 +658,42 @@ function NotesEditorPage() {
               </div>
             </header>
 
-            {loadingNote ? (
+            {note.save === "conflict" && <NoteConflict gone={note.gone} onResolve={note.resolve} />}
+            {note.status === "loading" ? (
               <div className="grid flex-1 place-items-center">
                 <Spinner />
+              </div>
+            ) : note.status === "failed" ? (
+              <div className="grid flex-1 place-items-center p-6">
+                <Notice tone="bad" action={<Button size="sm" onClick={note.reload}>{t("common.tryAgain")}</Button>}>{t("notes.drawer.loadError")}</Notice>
               </div>
             ) : viewMode === "rich" ? (
               <RichNoteEditor
                 noteKey={activePath}
                 value={content}
-                externalRevision={externalRevision}
+                externalRevision={note.revision}
                 placeholder={t("notes.richPlaceholder")}
                 ariaLabel={t("notes.editorAria")}
-                onChange={scheduleSave}
-                onSaveNow={() => void flushSave()}
-                onBlurSave={() => {
-                  if (dirtyRef.current) void flushSave();
-                }}
+                onChange={note.edit}
+                onSaveNow={() => void note.saveNow()}
+                onBlurSave={() => void note.saveNow()}
               />
             ) : (
               <textarea
                 value={content}
-                onChange={(e) => scheduleSave(e.target.value)}
-                onBlur={() => {
-                  if (dirtyRef.current) void flushSave();
-                }}
+                onChange={(e) => note.edit(e.target.value)}
+                onBlur={() => void note.saveNow()}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
                     e.preventDefault();
-                    void flushSave();
+                    void note.saveNow();
                   } else if (e.key === "Tab") {
                     e.preventDefault();
                     const el = e.currentTarget;
                     const s = el.selectionStart;
                     const end = el.selectionEnd;
                     const next = `${content.slice(0, s)}  ${content.slice(end)}`;
-                    scheduleSave(next);
+                    note.edit(next);
                     window.requestAnimationFrame(() => el.setSelectionRange(s + 2, s + 2));
                   }
                 }}

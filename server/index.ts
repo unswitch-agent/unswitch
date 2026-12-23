@@ -50,6 +50,7 @@ import { checkNotesChangesAndReindex } from "./notes/search.ts";
 import { adoptDefaultModel } from "./routes/providers.ts";
 import { announcePermission, runtimeStatus } from "./routes/session.ts";
 import { recoverToday } from "./today/store.ts";
+import { sweepDocks } from "./docks/store.ts";
 import { runPrivateDraft } from "./jobs/private-draft.ts";
 import { recoverDelivery } from "./jobs/delivery.ts";
 import { registerJobExecutor, recoverJobsOnStartup, tickJobs } from "./jobs/runner.ts";
@@ -153,6 +154,11 @@ await getBrokerClient().call("runtime.storageReady");
 tryWarmupLocalModel(user(uid).settings.defaultModel);
 notifyPluginsStart(uid);
 recoverToday(uid);
+try {
+  sweepDocks(uid);
+} catch (err) {
+  console.warn("[docks] could not remove unlisted files:", scrubLogMessage(err));
+}
 registerJobExecutor("chat", runPrivateDraft);
 recoverJobsOnStartup(uid);
 for (const run of user(uid).jobs?.occurrences ?? []) {

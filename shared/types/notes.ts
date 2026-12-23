@@ -27,6 +27,8 @@ export interface NoteDocument {
   name: string;
   content: string;
   updatedAt: number;
+  /** Changes whenever the text does. An editor sends back the one it started from. */
+  version: string;
 }
 
 export interface NotesWorkspace {

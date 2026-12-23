@@ -106,6 +106,8 @@ export interface UserState {
   folders: FolderGrant[];
   /** Recurring or one-shot scheduled assistant tasks. */
   schedules: ScheduledTask[];
+  /** Canvas docks. Their panels are stored in separate files, see server/docks/store.ts. */
+  docks?: import("../../shared/docks.ts").DockSummary[];
 }
 
 interface DbFile {

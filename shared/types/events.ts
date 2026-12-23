@@ -171,6 +171,8 @@ export type ServerEvent =
   | { type: "artifact"; artifact: Artifact }
   | { type: "artifact.removed"; id: string }
   | { type: "notes.changed"; path?: string }
+  /** Every paired browser receives this, so it never says what a dock contains. */
+  | { type: "dock.changed"; dockId: string; revision: number; layoutRevision: number }
   | { type: "schedules"; schedules: ScheduledTask[] }
   | { type: "plugin.event"; pluginId: string; event: string; payload: unknown }
   | { type: "telebee.alert"; alertId: string; chatId: string; title: string; body: string }

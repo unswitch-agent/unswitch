@@ -69,7 +69,7 @@ function SystemLinkChips({ links, onNavigate }: { links: readonly SystemLink[]; 
             <button
               key={link.id}
               type="button"
-              onClick={() => useApp.getState().set({ artifactId })}
+              onClick={() => useApp.getState().openArtifact(artifactId)}
               className={chipClass}
             >
               <Icon className="size-3 shrink-0" aria-hidden />
