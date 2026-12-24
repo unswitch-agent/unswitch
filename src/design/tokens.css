@@ -516,6 +516,44 @@
   text-decoration: line-through;
   text-decoration-color: var(--line-strong);
 }
+/* A state from another app, such as [/], shows its own symbol on the unticked box. */
+.notes-editor .tiptap ul[data-type="taskList"] li[data-state] {
+  position: relative;
+}
+.notes-editor .tiptap ul[data-type="taskList"] li[data-state]::before {
+  content: attr(data-state);
+  position: absolute;
+  top: 0.32em;
+  left: 0;
+  width: 1.05rem;
+  line-height: 1.05rem;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--accent);
+  pointer-events: none;
+}
+/* Markdown the editor keeps as written: note properties, HTML, comments, link definitions. */
+.notes-editor .tiptap pre[data-note-front-matter],
+.notes-editor .tiptap pre[data-note-source-block] {
+  margin: 0.7em 0;
+  padding: 0.35em 0 0.35em 0.9em;
+  border: 0;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0;
+  background: none;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+}
+.notes-editor .tiptap pre[data-note-front-matter] {
+  margin-top: 0;
+}
+.notes-editor .tiptap span[data-note-source="source"] {
+  color: var(--accent);
+}
 .notes-editor .tiptap .tableWrapper {
   max-width: 100%;
   overflow-x: auto;

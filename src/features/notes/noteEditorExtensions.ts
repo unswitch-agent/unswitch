@@ -1,24 +1,25 @@
 import { isOutsideLink as isSafeNoteLink } from "../../lib/outside-link";
-import { Extension, InputRule, type Editor, parseIndentedBlocks } from "@tiptap/core";
-import { ListItem, listHelpers } from "@tiptap/extension-list";
+import { Extension, InputRule, type Editor, parseIndentedBlocks, renderNestedMarkdownContent } from "@tiptap/core";
+import { ListItem, listHelpers, OrderedList } from "@tiptap/extension-list";
 import Paragraph from "@tiptap/extension-paragraph";
 import Placeholder from "@tiptap/extension-placeholder";
 import { TableKit } from "@tiptap/extension-table";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
-import { Markdown } from "@tiptap/markdown";
 import { Fragment, type Node as PMNode, type ResolvedPos } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { canJoin } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
+import { noteSourceExtensions } from "./noteSource";
 
 const LIST_ITEM_NAMES = new Set(["taskItem", "listItem"]);
 const LIST_WRAPPER_NAMES = new Set(["taskList", "bulletList", "orderedList"]);
 
-// Allow `[ ]` / `[x]` at end-of-line without a trailing space (common in saved Markdown tasks).
-const TASK_LIST_START_RE = /^\s*[-+*]\s+\[([ xX])\](?:\s|$)/;
-const TASK_LIST_LINE_RE = /^(\s*)([-+*])\s+\[([ xX])\](?:[ \t]+(.*)|())$/;
+// Allow `[ ]` / `[x]` at end-of-line without a trailing space (common in saved Markdown tasks), and the
+// symbols Obsidian uses for other states, such as `[/]`. Letters and digits stay text, as in `[1]`.
+const TASK_LIST_START_RE = /^\s*[-+*]\s+\[([ xX]|[^\][\s\p{L}\p{N}])\](?:\s|$)/u;
+const TASK_LIST_LINE_RE = /^(\s*)([-+*])\s+\[([ xX]|[^\][\s\p{L}\p{N}])\](?:[ \t]+(.*)|())$/u;
 const BULLET_TO_TASK_INPUT_RE = /^\[([ xX])?\]\s$/;
 
 interface EnclosingListItem {
@@ -253,6 +254,8 @@ export const NoteTaskList = TaskList.extend({
               indentLevel: match[1].length,
               mainContent: match[4] ?? "",
               checked: match[3].toLowerCase() === "x",
+              // `[ ]` and `[x]` need no memory. Anything else is written back as it was.
+              state: match[3] === " " || match[3] === "x" ? null : match[3],
             }),
             createToken: (data, nestedTokens) => ({
               type: "taskItem",
@@ -260,6 +263,7 @@ export const NoteTaskList = TaskList.extend({
               mainContent: data.mainContent,
               indentLevel: data.indentLevel,
               checked: data.checked,
+              state: data.state,
               text: data.mainContent,
               tokens: lexer.inlineTokens(data.mainContent),
               nestedTokens,
@@ -372,6 +376,14 @@ function handleListItemEnter(editor: Editor, itemTypeName: string): boolean {
 
 /** ListItem with non-disruptive nested Enter handling matching NoteTaskItem. */
 export const NoteListItem = ListItem.extend({
+  renderMarkdown(node, h, ctx) {
+    const number = ctx.parentType === "orderedList" ? String((ctx.meta?.parentAttrs?.start ?? 1) + (ctx.index ?? 0)).length + 1 : 1;
+    // `renderChildren` writes the item's own text. Its wrapped lines belong under it, not at the margin.
+    const renderChildren: typeof h.renderChildren = (nodes, separator) =>
+      h.renderChildren(nodes, separator).replace(/\n(?=.)/g, `\n${" ".repeat(number + 1)}`);
+    return this.parent?.(node, { ...h, renderChildren }, ctx) ?? "";
+  },
+
   addKeyboardShortcuts() {
     return {
       ...this.parent?.(),
@@ -380,8 +392,46 @@ export const NoteListItem = ListItem.extend({
   },
 });
 
+const letteredLists = OrderedList.config.markdownTokenizer;
+
+/** Numbered list read by Marked. TipTap's own reader leaves wrapped lines and code in items indented by a space. */
+export const NoteOrderedList = OrderedList.extend({
+  markdownTokenizer: {
+    name: "orderedList",
+    level: "block",
+    start: () => -1,
+    tokenize: (src, tokens, lexer) => (/^ *\d/.test(src) ? undefined : letteredLists?.tokenize(src, tokens, lexer)),
+  },
+});
+
 /** TaskItem with non-disruptive nested Enter handling and `- [ ] ` bullet-to-task input rule. */
 export const NoteTaskItem = TaskItem.configure({ nested: true }).extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      /** The character in the file's checkbox when it isn't a space or `x`, such as `/` for in progress. */
+      state: {
+        default: null,
+        keepOnSplit: false,
+        parseHTML: (element: HTMLElement) => element.getAttribute("data-state"),
+        renderHTML: ({ state, checked }: { state?: string | null; checked?: boolean }) => (state && !checked ? { "data-state": state } : {}),
+      },
+    };
+  },
+
+  parseMarkdown(token, h) {
+    const item = this.parent?.(token, h);
+    return item && "type" in item && token.state ? { ...item, attrs: { ...item.attrs, state: token.state } } : item ?? [];
+  },
+
+  renderMarkdown(node, h) {
+    const checked = Boolean(node.attrs?.checked);
+    const state = String(node.attrs?.state ?? " ");
+    // Ticking a box replaces its state. Clearing it brings the state back.
+    const box = checked === (state === "X") ? state : checked ? "x" : " ";
+    return renderNestedMarkdownContent(node, h, `- [${box}] `, undefined, { indentMainContent: true });
+  },
+
   addKeyboardShortcuts() {
     const typeName = this.name;
     return {
@@ -869,11 +919,16 @@ export const NotePointerSelection = Extension.create({
 /** Builds the configured TipTap extension stack for RichNoteEditor and unit tests. */
 export function createNoteEditorExtensions(placeholder = "") {
   return [
+    ...noteSourceExtensions(),
     StarterKit.configure({
+      code: false,
+      document: false,
       paragraph: false,
       listItem: false,
       listKeymap: false,
+      orderedList: false,
       trailingNode: {
+        node: "paragraph",
         notAfter: ["heading", "taskList", "bulletList", "orderedList", "blockquote"],
       },
       link: {
@@ -886,14 +941,12 @@ export function createNoteEditorExtensions(placeholder = "") {
     }),
     NoteParagraph,
     NoteListItem,
+    NoteOrderedList,
     NoteTaskList,
     NoteTaskItem,
     NoteListKeymap,
     NotePointerSelection,
     TableKit,
     Placeholder.configure({ placeholder }),
-    Markdown.configure({
-      markedOptions: { gfm: true },
-    }),
   ];
 }

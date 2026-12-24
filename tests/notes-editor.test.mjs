@@ -1261,4 +1261,304 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
       directContainer?.remove();
     }
   });
+
+  // A note as another app might write it. Each part is something the editor has no formatting button for.
+  const FOREIGN_NOTE = [
+    "---",
+    "open: panorama",
+    "tile: wide",
+    "---",
+    "# Launch plan",
+    "Read [[launch]] first, then [[road_map|the road map]] and ![[diagram.png]].",
+    "",
+    "<!-- tile: wide -->",
+    "",
+    "- [ ] one",
+    "- [/] two",
+    "- [x] three",
+    "",
+    "````markdown",
+    "```chart line months",
+    "Jan 4",
+    "```",
+    "````",
+    "",
+    "```chart line months",
+    "Feb 6",
+    "```",
+    "",
+    "Keep \\[\\[these\\]\\] literal, and [these] and snake_case & 2 * 3 too.",
+    "",
+    "Last line.",
+    "",
+  ].join("\n");
+
+  function openInEditor(createNoteEditorExtensions, markdown) {
+    return new Editor({
+      element: document.querySelector("#ed"),
+      extensions: createNoteEditorExtensions("Write..."),
+      content: markdown,
+      contentType: "markdown",
+    });
+  }
+
+  function typeAfter(view, needle, text) {
+    const { to } = findTextRange(view.state.doc, needle);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, to)));
+    typeText({ view, get state() { return view.state; } }, text);
+  }
+
+  it("autosaves one typed character without rewriting Markdown from other apps", async (t) => {
+    setupDom(t);
+    const { act, createElement: el } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { Tooltip } = await import("radix-ui");
+    const { MemoryRouter } = await import("react-router");
+    const { api } = await import("../src/lib/api.ts");
+    const { useApp } = await import("../src/lib/store.ts");
+    const { NotesPage } = await import("../src/features/notes/NotesPage.tsx");
+    const prevSettings = useApp.getState().settings;
+
+    let disk = FOREIGN_NOTE;
+    const workspace = { provider: "obsidian", rootPath: "/tmp/notes", tree: [{ kind: "note", name: "plan.md", path: "plan.md", updatedAt: 1 }] };
+    t.mock.method(api, "getNotes", async () => ({ config: { provider: "obsidian" }, workspace }));
+    t.mock.method(api, "readNote", async (path) => ({ path, name: "plan", content: disk, updatedAt: 1 }));
+    const writes = t.mock.method(api, "writeNote", async (path, content) => {
+      disk = content;
+      return { note: { path, name: "plan", content, updatedAt: 2 }, workspace };
+    });
+
+    // Two rounds of open, type, wait for autosave, close.
+    let expected = FOREIGN_NOTE;
+    for (const [round, line] of ["Last line.", "Last line.!"].entries()) {
+      const root = createRoot(document.querySelector("#root"));
+      await act(async () => {
+        useApp.setState({ settings: { ...prevSettings, locale: "en" } });
+        root.render(el(Tooltip.Provider, null, el(MemoryRouter, null, el(NotesPage))));
+      });
+      await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+      const view = document.querySelector(".notes-editor .tiptap")?.editor?.view;
+      assert.ok(view, "the note opens in the rich editor");
+      assert.equal(writes.mock.callCount(), round, "opening a note must not save it");
+      await act(async () => {
+        typeAfter(view, line, "!");
+        await new Promise((r) => setTimeout(r, 700));
+      });
+      expected = expected.replace(line, `${line}!`);
+      assert.equal(writes.mock.callCount(), round + 1);
+      assert.equal(disk, expected, `round ${round + 1} changes only the typed character`);
+      await act(async () => root.unmount());
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    useApp.setState({ settings: prevSettings });
+  });
+
+  it("keeps wikilinks, task states, comments, fences and front matter through edits beside and inside them", async (t) => {
+    setupDom(t);
+    const { createNoteEditorExtensions } = await import("../src/features/notes/noteEditorExtensions.ts");
+
+    const edits = [
+      // [type after this, this text, what the line says before, and after]
+      ["Launch plan", "!", "# Launch plan", "# Launch plan!"],
+      [" first, then ", "x", " then [[road_map", " then x[[road_map"],
+      ["[[laun", "!", "[[launch]]", "[[laun!ch]]"],
+      ["one", "!", "- [ ] one", "- [ ] one!"],
+      ["two", "!", "- [/] two", "- [/] two!"],
+      ["Jan 4", "!", "Jan 4", "Jan 4!"],
+      ["Feb 6", "!", "Feb 6", "Feb 6!"],
+      ["panorama", "!", "open: panorama", "open: panorama!"],
+      ["<!-- tile", "!", "<!-- tile: wide -->", "<!-- tile!: wide -->"],
+      [" literal, and ", "x", "literal, and [these]", "literal, and x[these]"],
+      [" too.", "!", " too.", " too.!"],
+    ];
+    for (const [needle, typed, before, after] of edits) {
+      const markdown = FOREIGN_NOTE.replace(before, after);
+      const ed = openInEditor(createNoteEditorExtensions, FOREIGN_NOTE);
+      typeAfter(ed.view, needle, typed);
+      assert.equal(ed.getMarkdown(), markdown, `typing after "${needle}"`);
+      ed.destroy();
+      const again = openInEditor(createNoteEditorExtensions, markdown);
+      assert.equal(again.getMarkdown(), markdown, `reopening after typing "${needle}"`);
+      typeAfter(again.view, "Last line.", "?");
+      assert.equal(again.getMarkdown(), markdown.replace("Last line.", "Last line.?"));
+      again.destroy();
+    }
+  });
+
+  it("reads back every kind of Markdown as it was written, and keeps it when a line below changes", async (t) => {
+    setupDom(t);
+    const { createNoteEditorExtensions } = await import("../src/features/notes/noteEditorExtensions.ts");
+    const kept = [
+      // Text and marks
+      "Escaped \\[\\[launch\\]\\], \\*stars\\*, \\# hash and 1\\. dot",
+      "snake_case, 2 * 3 < 7 & AT&amp;T, [draft], a footnote[^1] and #tag",
+      "_under_ __strong__ *star* **strong** ~~gone~~ `` a ` b ``",
+      "[`code`](https://example.com) and **`bold code`** and **[bold link](https://example.org)**",
+      "<https://example.com> https://example.org/a_b_c [ref][1] ![alt](https://example.com/a.png \"t\")",
+      "Wrapped\nline, hard  \nbreak and slash\\\nbreak",
+      "Inline <kbd>K</kbd> %%hidden%% ==marked== $x_1$",
+      // Blocks
+      "[1]: https://example.com \"Title\"",
+      "[^1]: The footnote",
+      "<details>\n<summary>More</summary>\nText\n</details>",
+      "> [!note] Callout\n> with [[link]]",
+      "***",
+      "Setext\n===",
+      "    indented code",
+      "~~~js\nlet a;\n~~~",
+      "| a | b |\n|:--|--:|\n| [[x]] | `y` |",
+      // Lists
+      "* star\n* [ ] task\n    * four spaces\n\t* tab",
+      "+ [>] moved\n+ [-] dropped\n+ [X] done",
+      "1) paren\n2) two\n   wrapped",
+      "1. one\n\n   ```js\n   let a;\n   ```\n1. one again",
+      "- loose\n\n- list\n\n  second paragraph",
+    ];
+    for (const markdown of kept) {
+      for (const eol of ["\n", "\r\n"]) {
+        const note = `${markdown}\n\nLast line.\n`.replace(/\n/g, eol);
+        const ed = openInEditor(createNoteEditorExtensions, note);
+        assert.equal(ed.getMarkdown(), note);
+        typeAfter(ed.view, "Last line.", "!");
+        assert.equal(ed.getMarkdown(), note.replace("Last line.", "Last line.!"));
+        ed.destroy();
+      }
+    }
+  });
+
+  it("keeps what the text means when an edit lands inside a block with unusual Markdown", async (t) => {
+    setupDom(t);
+    const { createNoteEditorExtensions } = await import("../src/features/notes/noteEditorExtensions.ts");
+    const cases = [
+      // [note, type after this, this text, the note afterwards]
+      ["Keep \\[\\[these\\]\\] and \\& too", "too", "!", "Keep \\[\\[these\\]\\] and \\& too!"],
+      ["See [`code`](https://example.com) now", "now", "!", "See [`code`](https://example.com) now!"],
+      ["Wrapped\nline  \nbreak", "break", "!", "Wrapped\nline  \nbreak!"],
+      ["1. one\n   wrapped\n2. two\n\n   ```js\n   let a;\n   ```", "two", "!", "1. one\n   wrapped\n2. two!\n   ```js\n   let a;\n   ```"],
+      ["- one\n  wrapped [[x]]\n- two", "two", "!", "- one\n  wrapped [[x]]\n- two!"],
+      ["| a | b |\n| --- | --- |\n| [[x]] | y |", "y", "!", /\| \[\[x\]\] +\| y! +\|/],
+      ["> quote [[x]]\n> <kbd>K</kbd>", "quote ", "x", "> quote x[[x]]\n> <kbd>K</kbd>"],
+      // Typed as text, so it must not turn the wikilink into an embed.
+      ["Wow [[x]]", "Wow ", "!", "Wow \\![[x]]"],
+      // Text typed beside a bracket from the file must not turn it into a link.
+      ["Pick [this] now", "[this]", "(https://example.com)", "Pick \\[this\\](https://example.com) now"],
+      // A comment turned into text must not run into the line below it.
+      ["<!-- a -->\n# Next", "<!-- a --", "x", "<!-- a --x>\n\n# Next"],
+    ];
+    for (const [note, needle, typed, expected] of cases) {
+      const ed = openInEditor(createNoteEditorExtensions, note);
+      const { to } = needle === "[this]" ? { to: 12 } : findTextRange(ed.state.doc, needle);
+      ed.commands.setTextSelection(to);
+      typeText(ed, typed);
+      if (expected instanceof RegExp) assert.match(ed.getMarkdown(), expected);
+      else assert.equal(ed.getMarkdown(), expected);
+      ed.destroy();
+    }
+  });
+
+  it("ticks, clears and splits tasks that have a state from another app", async (t) => {
+    const window = setupDom(t);
+    const { createNoteEditorExtensions } = await import("../src/features/notes/noteEditorExtensions.ts");
+    const ed = openInEditor(createNoteEditorExtensions, "- [/] two\n- [X] three");
+    const [two, three] = document.querySelectorAll("#ed li");
+    assert.equal(two.dataset.state, "/");
+    const tick = (item) => {
+      const box = item.querySelector("input");
+      box.checked = !box.checked;
+      box.dispatchEvent(new window.Event("change", { bubbles: true }));
+    };
+    tick(two);
+    assert.equal(ed.getMarkdown(), "- [x] two\n- [X] three");
+    assert.equal(two.dataset.state, undefined);
+    tick(two);
+    tick(three);
+    assert.equal(ed.getMarkdown(), "- [/] two\n- [ ] three");
+    ed.commands.setTextSelection(findTextRange(ed.state.doc, "two").to);
+    pressKey(ed, window, "Enter");
+    typeText(ed, "new");
+    assert.equal(ed.getMarkdown(), "- [/] two\n- [ ] new\n- [ ] three");
+    ed.destroy();
+  });
+
+  it("saves a typed or pasted wikilink as a wikilink", async (t) => {
+    const window = setupDom(t);
+    const { createNoteEditorExtensions } = await import("../src/features/notes/noteEditorExtensions.ts");
+    const ed = openInEditor(createNoteEditorExtensions, "");
+    typeText(ed, "See ![[done!.png]], [[road_map|the map]] and [draft]");
+    assert.equal(ed.getMarkdown(), "See ![[done!.png]], [[road_map|the map]] and \\[draft\\]");
+    ed.view.pasteText(" then [[pasted_note]]", new window.Event("paste"));
+    assert.match(ed.getMarkdown(), /then \[\[pasted_note\]\]$/);
+    // Dictation and autocomplete put in several characters at once.
+    ed.view.dispatch(ed.state.tr.insertText(" or [[said_note]] here"));
+    assert.match(ed.getMarkdown(), / or \[\[said_note\]\] here$/);
+    ed.destroy();
+
+    // Saved and reopened halfway through typing the link.
+    const half = openInEditor(createNoteEditorExtensions, "Go \\[\\[road");
+    half.commands.setTextSelection(half.state.doc.content.size - 1);
+    typeText(half, "_map]]");
+    assert.equal(half.getMarkdown(), "Go [[road_map]]");
+    half.destroy();
+    const literal = openInEditor(createNoteEditorExtensions, "Keep \\[\\[these\\]\\]");
+    typeAfter(literal.view, "the", "x");
+    assert.equal(literal.getMarkdown(), "Keep \\[\\[thexse\\]\\]");
+    literal.destroy();
+
+    // Copied inside the editor, escaped brackets stay escaped and code stays code.
+    const copied = openInEditor(createNoteEditorExtensions, "\\[\\[these\\]\\] and `[[code]]` ");
+    const { dom } = copied.view.serializeForClipboard(copied.state.doc.slice(0, copied.state.doc.content.size));
+    copied.commands.setContent("");
+    copied.view.pasteHTML(dom.innerHTML, new window.Event("paste"));
+    assert.equal(copied.getMarkdown().trim(), "\\[\\[these\\]\\] and `[[code]]`");
+    copied.destroy();
+  });
+
+  it("types below front matter in a note that has nothing else, and removes emptied source text", async (t) => {
+    const window = setupDom(t);
+    const { createNoteEditorExtensions } = await import("../src/features/notes/noteEditorExtensions.ts");
+    for (const end of ["", "\n"]) {
+      const note = `---\nopen: panorama\n---${end}`;
+      const ed = openInEditor(createNoteEditorExtensions, note);
+      assert.equal(ed.getMarkdown(), note);
+      ed.commands.setTextSelection(ed.state.doc.content.size - 1);
+      typeText(ed, "Hi");
+      assert.equal(ed.getMarkdown(), `---\nopen: panorama\n---\n\nHi${end}`);
+      ed.destroy();
+    }
+    const ed = openInEditor(createNoteEditorExtensions, "---\na: b\n---\nOne\n\n<!-- x -->\n\nTwo");
+    for (const needle of ["<!-- x -->", "a: b"]) {
+      const { from, to } = findTextRange(ed.state.doc, needle);
+      ed.commands.deleteRange({ from, to });
+      pressKey(ed, window, "Backspace");
+    }
+    assert.equal(ed.state.doc.child(0).type.name, "paragraph");
+    assert.ok(!ed.getMarkdown().includes("---") && !ed.getMarkdown().includes("<!--"));
+    ed.destroy();
+  });
+
+  it("doesn't report a change when a click only adds an empty line to type in", async (t) => {
+    setupDom(t);
+    const { act, createElement: el } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { Tooltip } = await import("radix-ui");
+    const { RichNoteEditor } = await import("../src/features/notes/RichNoteEditor.tsx");
+    const changes = [];
+    const root = createRoot(document.querySelector("#root"));
+    await act(async () => {
+      root.render(el(Tooltip.Provider, null, el(RichNoteEditor, {
+        noteKey: "a.md", value: "Text\n\n```js\nlet a;\n```\n", placeholder: "", ariaLabel: "Note",
+        onChange: (markdown) => changes.push(markdown), onSaveNow() {}, onBlurSave() {},
+      })));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    const ed = document.querySelector(".notes-editor .tiptap").editor;
+    const before = ed.state.doc.childCount;
+    await act(async () => { ed.commands.setTextSelection(2); });
+    assert.equal(ed.state.doc.childCount, before + 1, "the editor adds a line below the code block");
+    assert.deepEqual(changes, []);
+    await act(async () => { typeText(ed, "!"); });
+    assert.deepEqual(changes, ["T!ext\n\n```js\nlet a;\n```\n"]);
+    await act(async () => root.unmount());
+    await new Promise((r) => setTimeout(r, 50));
+  });
 });
