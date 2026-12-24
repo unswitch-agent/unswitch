@@ -326,6 +326,7 @@ export async function dispatchVaultAndConnectorsRpc(
       return { handled: true, result: await deps.telebee.saveApiKey(params.apiKey, ctx.abort.signal) };
     case "telebee.disconnect": {
       const result = await deps.telebee.disconnect();
+      deps.transactions.clearTelebeeSettings();
       grants.revoke("Telebee");
       return { handled: true, result };
     }

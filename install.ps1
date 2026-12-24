@@ -1580,7 +1580,8 @@ if [ -d src ]; then
   /usr/bin/npm run build
 fi
 if [ -f package-lock.json ]; then
-  ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm prune --omit=dev --no-audit --no-fund
+  # Reinstall instead of `npm prune`: npm 10 prunes the native @napi-rs/canvas package that renders PDFs.
+  ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --omit=dev --prefer-offline --no-audit --no-fund
 fi
 check_storage reader "$src"
 /usr/bin/node -e '
@@ -1663,7 +1664,8 @@ fi
 if [ "$installMode" = "local-repo" ] && [ -f package-lock.json ] && [ -d src ]; then
   ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --prefer-offline --no-audit --no-fund
   /usr/bin/npm run build
-  ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm prune --omit=dev --no-audit --no-fund
+  # Reinstall instead of `npm prune`: npm 10 prunes the native @napi-rs/canvas package that renders PDFs.
+  ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --omit=dev --prefer-offline --no-audit --no-fund
 elif [ -f package-lock.json ]; then
   ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --omit=dev --no-audit --no-fund
 fi

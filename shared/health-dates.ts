@@ -54,3 +54,30 @@ export function resolveIsoDateRange(
   }
   return { startDate, endDate, singleDate: startDate === endDate ? startDate : undefined };
 }
+
+export function splitIsoDateRange(
+  startDate: string,
+  endDate: string,
+  maxChunkDays: number,
+): { startDate: string; endDate: string }[] {
+  const start = validateIsoDate(startDate, "startDate");
+  const end = validateIsoDate(endDate, "endDate");
+  if (!Number.isSafeInteger(maxChunkDays) || maxChunkDays < 1) {
+    throw new Error("maxChunkDays must be a positive integer.");
+  }
+  const startMs = Date.parse(`${start}T00:00:00Z`);
+  const endMs = Date.parse(`${end}T00:00:00Z`);
+  if (startMs > endMs) {
+    throw new Error(`startDate (${start}) cannot be after endDate (${end}).`);
+  }
+  const chunks: { startDate: string; endDate: string }[] = [];
+  let cursor = start;
+  while (true) {
+    const candidateEnd = shiftIsoDate(cursor, maxChunkDays - 1);
+    const chunkEnd = candidateEnd > end ? end : candidateEnd;
+    chunks.push({ startDate: cursor, endDate: chunkEnd });
+    if (chunkEnd === end) break;
+    cursor = shiftIsoDate(chunkEnd, 1);
+  }
+  return chunks;
+}

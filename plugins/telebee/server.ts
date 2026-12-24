@@ -1,8 +1,9 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { getBrokerClient, withProviderDispatch } from "../../server/broker/client.ts";
 import { validateTelebeeRequest } from "../../server/connectors/telebee-operations.ts";
 import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
 import { optionalJsonObject, parseJsonObject } from "../../server/routes/validation.ts";
+import { commitSignedBrokerAction, discardSignedBrokerAction } from "../../server/security/gate.ts";
 import { LOCAL_USER as uid } from "../../server/store/db.ts";
 import { TelebeeInboundMonitor } from "./inbound-chat.ts";
 import { TELEBEE_MANIFEST, telebeeInstructions } from "./manifest.ts";
@@ -27,15 +28,21 @@ import { buildTelebeeTools } from "./tools.ts";
 
 const monitor = new TelebeeInboundMonitor(uid);
 
-async function runSettingsBrokerCall(name: string, args: Record<string, unknown>): Promise<unknown> {
-  const enrollment = await verifyConnection();
-  if (!enrollment) throw new Error("Connect Telebee first.");
-  const req = validateTelebeeRequest(name, args);
-  return withProviderDispatch(
-    () => { if (currentEnrollment() !== enrollment) throw new Error("Telebee disconnected."); },
-    undefined,
-    () => getBrokerClient().call<unknown>("telebee.callTool", { ...req, enrollment }),
-  );
+async function runSettingsBrokerCall(c: Context, name: string, args: Record<string, unknown>): Promise<unknown> {
+  const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(25_000)]);
+  try {
+    const enrollment = await verifyConnection();
+    if (!enrollment) throw new Error("Connect Telebee first.");
+    const req = validateTelebeeRequest(name, args);
+    await commitSignedBrokerAction(c);
+    return await withProviderDispatch(
+      () => { if (currentEnrollment() !== enrollment) throw new Error("Telebee disconnected."); },
+      signal,
+      () => getBrokerClient().call<unknown>("telebee.callTool", { ...req, enrollment }, { signal }),
+    );
+  } finally {
+    await discardSignedBrokerAction(c);
+  }
 }
 
 export const telebeeServerPlugin: BuiltInHarnessPlugin = {
@@ -147,7 +154,7 @@ export const telebeeServerPlugin: BuiltInHarnessPlugin = {
 
     router.get("/preferences", async (c) => {
       try {
-        const prefs = await runSettingsBrokerCall("get_call_settings", {});
+        const prefs = await runSettingsBrokerCall(c, "get_call_settings", {});
         syncEntitlementFromSettings(prefs);
         return c.json(prefs);
       } catch (err) {
@@ -159,7 +166,7 @@ export const telebeeServerPlugin: BuiltInHarnessPlugin = {
       const body = await parseJsonObject(c);
       if (!body) return c.json({ error: "Invalid preferences payload." }, 400);
       try {
-        const prefs = await runSettingsBrokerCall("update_call_settings", body);
+        const prefs = await runSettingsBrokerCall(c, "update_call_settings", body);
         return c.json(prefs);
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : "Could not update Telebee preferences." }, 400);
@@ -168,7 +175,7 @@ export const telebeeServerPlugin: BuiltInHarnessPlugin = {
 
     router.get("/groups", async (c) => {
       try {
-        const groups = await runSettingsBrokerCall("list_groups", {});
+        const groups = await runSettingsBrokerCall(c, "list_groups", {});
         return c.json(groups);
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : "Could not load contact groups." }, 400);
@@ -179,7 +186,7 @@ export const telebeeServerPlugin: BuiltInHarnessPlugin = {
       const body = await parseJsonObject(c);
       if (!body) return c.json({ error: "Invalid contact group payload." }, 400);
       try {
-        const saved = await runSettingsBrokerCall("save_group", body);
+        const saved = await runSettingsBrokerCall(c, "save_group", body);
         return c.json(saved);
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : "Could not save contact group." }, 400);
@@ -190,7 +197,7 @@ export const telebeeServerPlugin: BuiltInHarnessPlugin = {
       const body = await parseJsonObject(c);
       if (!body) return c.json({ error: "Invalid contact group payload." }, 400);
       try {
-        const saved = await runSettingsBrokerCall("save_group", { ...body, id: c.req.param("id") });
+        const saved = await runSettingsBrokerCall(c, "save_group", { ...body, id: c.req.param("id") });
         return c.json(saved);
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : "Could not save contact group." }, 400);
@@ -199,7 +206,7 @@ export const telebeeServerPlugin: BuiltInHarnessPlugin = {
 
     router.delete("/groups/:id", async (c) => {
       try {
-        const res = await runSettingsBrokerCall("delete_group", { group_id: c.req.param("id") });
+        const res = await runSettingsBrokerCall(c, "delete_group", { group_id: c.req.param("id") });
         return c.json(res);
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : "Could not delete contact group." }, 400);

@@ -3,13 +3,51 @@
 
 import type { TelebeeInboundCallSummary, TelebeeInboundLookupEvent } from "../../shared/telebee.ts";
 import { asRecord, isRecord } from "../../shared/record.ts";
-import { formatTelebeeError, type TelebeeOperation } from "../connectors/telebee-operations.ts";
+import { formatTelebeeError, validateTelebeeRequest, type TelebeeOperation } from "../connectors/telebee-operations.ts";
 
 export const TELEBEE_ORIGIN = "https://api.telebee.ai";
 export const TELEBEE_MCP_URL = TELEBEE_ORIGIN + "/mcp";
 export const TELEBEE_GUIDE_INDEX_URL = TELEBEE_ORIGIN + "/guides/v1/index.md";
 export const TELEBEE_SCOPES = "calls:read calls:write";
 const GUIDE_REV_RE = /Guide revision:\s*`([a-f0-9]{64})`|\brevision=([a-f0-9]{64})\b/i;
+const TELEBEE_GROUP_ROUTE_RE = /^\/api\/plugins\/telebee\/groups\/([^/]+)$/;
+
+export function parseTelebeeSettingsRoute(
+  method: string,
+  pathname: string,
+  body: unknown,
+  emptyBody: boolean,
+): { name: TelebeeOperation; args: Record<string, unknown> } | undefined {
+  const upper = method.toUpperCase();
+  try {
+    if (upper === "GET" && pathname === "/api/plugins/telebee/preferences" && emptyBody) {
+      return validateTelebeeRequest("get_call_settings", {});
+    }
+    if (upper === "PATCH" && pathname === "/api/plugins/telebee/preferences" && isRecord(body)) {
+      return validateTelebeeRequest("update_call_settings", body);
+    }
+    if (upper === "GET" && pathname === "/api/plugins/telebee/groups" && emptyBody) {
+      return validateTelebeeRequest("list_groups", {});
+    }
+    if (upper === "POST" && pathname === "/api/plugins/telebee/groups" && isRecord(body)) {
+      return validateTelebeeRequest("save_group", body);
+    }
+    const groupMatch = TELEBEE_GROUP_ROUTE_RE.exec(pathname);
+    if (groupMatch?.[1]) {
+      const id = decodeURIComponent(groupMatch[1]);
+      if (upper === "PATCH" && isRecord(body)) {
+        return validateTelebeeRequest("save_group", { ...body, id });
+      }
+      if (upper === "DELETE" && emptyBody) {
+        return validateTelebeeRequest("delete_group", { group_id: id });
+      }
+    }
+  } catch {
+    // Malformed URI encoding or invalid payload fails closed; route handler returns HTTP 400.
+    return undefined;
+  }
+  return undefined;
+}
 
 export interface TelebeeInboundEntitlement {
   inboundCapable: boolean;

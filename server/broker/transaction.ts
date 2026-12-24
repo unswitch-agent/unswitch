@@ -5,6 +5,7 @@ import { browserUse, type BrowserElementRef } from "../security/browser-use.ts";
 import { showInvisible } from "../connectors/review-card.ts";
 import { SHOP_READ_OPERATIONS, validateShopRequest } from "../connectors/shop-operations.ts";
 import { telebeeActionLabel, isTelebeeReadOperation, validateTelebeeRequest } from "../connectors/telebee-operations.ts";
+import { parseTelebeeSettingsRoute } from "./telebee-transport.ts";
 import { TELEBEE_VAULT_KEY } from "../store/vault-paths.ts";
 import { DYNAMIC_CATALOG_SLUGS, VERIFIED_SEARCH_READS_LIST } from "../../shared/connector-policy-tables.mjs";
 import { isCatalogOperation, isCatalogRead, isComposioControlSlug, unsupportedDelivery } from "../connectors/composio/operations.ts";
@@ -140,9 +141,71 @@ export class TransactionReview {
   }
 
   private connectorRequests = new WeakMap<Set<string>, PreparedConnectorRequests>();
+  private telebeeSettingsIntents = new Map<string, { expires: number; valid: () => boolean }[]>();
+
+  clearTelebeeSettings() {
+    this.telebeeSettingsIntents.clear();
+  }
+
+  /** Binds a signed Telebee Settings UI request to one short-lived, exact-payload broker dispatch. */
+  authorizeTelebeeSettings(
+    method: string,
+    pathname: string,
+    body: unknown,
+    emptyBody: boolean,
+    live: () => boolean,
+  ): (() => void) | undefined {
+    const parsed = parseTelebeeSettingsRoute(method, pathname, body, emptyBody);
+    if (!parsed) return undefined;
+    const enrolled = this.vault.readBlob<{ enrollment?: string }>(TELEBEE_VAULT_KEY)?.enrollment;
+    if (!enrolled) return undefined;
+    const revision = this.host.revision;
+    const key = digest(["telebee-settings", enrolled, parsed.name, parsed.args]);
+    const valid = () =>
+      live() &&
+      !this.vault.locked &&
+      revision === this.host.revision &&
+      enrolled === this.vault.readBlob<{ enrollment?: string }>(TELEBEE_VAULT_KEY)?.enrollment;
+    return () => {
+      if (!valid()) return;
+      const now = Date.now();
+      for (const [k, list] of this.telebeeSettingsIntents) {
+        const fresh = list.filter(entry => entry.expires > now);
+        if (fresh.length === 0) this.telebeeSettingsIntents.delete(k);
+        else if (fresh.length !== list.length) this.telebeeSettingsIntents.set(k, fresh);
+      }
+      const existing = this.telebeeSettingsIntents.get(key) ?? [];
+      if (!this.telebeeSettingsIntents.has(key) && this.telebeeSettingsIntents.size >= 32) {
+        const oldest = this.telebeeSettingsIntents.keys().next().value;
+        if (oldest !== undefined) this.telebeeSettingsIntents.delete(oldest);
+      }
+      this.telebeeSettingsIntents.set(key, [...existing, { expires: now + 30_000, valid }].slice(-8));
+    };
+  }
+
+  private consumeTelebeeSettings(request: { name: string; args: Record<string, unknown> }, enrolled: string | undefined): boolean {
+    if (!this.grants.settingsContext || !enrolled || this.vault.locked) return false;
+    const key = digest(["telebee-settings", enrolled, request.name, request.args]);
+    const list = this.telebeeSettingsIntents.get(key);
+    if (!list || list.length === 0) return false;
+    const now = Date.now();
+    let matched: { expires: number; valid: () => boolean } | undefined;
+    while (list.length > 0) {
+      const entry = list.shift()!;
+      if (entry.expires > now && entry.valid()) {
+        matched = entry;
+        break;
+      }
+    }
+    if (list.length === 0) this.telebeeSettingsIntents.delete(key);
+    if (!matched) return false;
+    this.grants.bindOnce(matched.expires);
+    return true;
+  }
 
   reset() {
     this.connectorRequests = new WeakMap();
+    this.telebeeSettingsIntents.clear();
     this.grants.invalidate();
   }
 
@@ -309,8 +372,13 @@ export class TransactionReview {
         return this.grants.budgetRead(params, signal);
       case "telebee.callTool": {
         const request = validateTelebeeRequest(params.name, params.args);
+        this.inspect(request);
+        const enrollment = this.vault.readBlob<{ enrollment?: string }>(TELEBEE_VAULT_KEY)?.enrollment;
+        if (this.consumeTelebeeSettings(request, enrollment)) {
+          await authorizeProviderSend();
+          return;
+        }
         if (isTelebeeReadOperation(request.name)) {
-          this.inspect(request);
           return this.permit(
             { provider: "Telebee", purpose: "Read", category: "Call history and settings" },
             () => this.vault.readBlob<{ enrollment?: string }>(TELEBEE_VAULT_KEY)?.enrollment,

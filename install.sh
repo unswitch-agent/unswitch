@@ -1952,7 +1952,8 @@ JS
         PATH="$NODE_DIR:$PATH" "$NPM_BIN" run build:local-llm || true
         rm -rf "$STAGE_DIR/server/local-llm/build/cmake"
       fi
-      PATH="$NODE_DIR:$PATH" ONNXRUNTIME_NODE_INSTALL_CUDA=skip "$NPM_BIN" prune --omit=dev --no-audit --no-fund
+      # Reinstall instead of `npm prune`: npm 10 prunes the native @napi-rs/canvas package that renders PDFs.
+      PATH="$NODE_DIR:$PATH" ONNXRUNTIME_NODE_INSTALL_CUDA=skip "$NPM_BIN" ci --omit=dev --prefer-offline --no-audit --no-fund
     )
   else
     ensure_dependencies 0 0 0 ""

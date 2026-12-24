@@ -272,13 +272,13 @@ export function listDesktopReadGrants(userId: string): DesktopReadGrantView[] {
   return out;
 }
 
-export const MAX_HEALTH_TOOL_OUTPUT_CHARS = 40_000;
+export const MAX_HEALTH_TOOL_OUTPUT_CHARS = 120_000;
 
-/** Serializes a health connector tool payload and caps its length to protect model context size. */
+/** Serializes a health connector tool payload compactly and caps its length to protect model context size. */
 export function capHealthJson(providerLabel: string, data: unknown): string {
-  const raw = JSON.stringify(data, null, 2);
+  const raw = JSON.stringify(data);
   const capped = raw.length > MAX_HEALTH_TOOL_OUTPUT_CHARS
-    ? `${raw.slice(0, MAX_HEALTH_TOOL_OUTPUT_CHARS)}\n[${providerLabel} response truncated at ${MAX_HEALTH_TOOL_OUTPUT_CHARS.toLocaleString()} characters.]`
+    ? `${raw.slice(0, MAX_HEALTH_TOOL_OUTPUT_CHARS)}\n[${providerLabel} response truncated at ${MAX_HEALTH_TOOL_OUTPUT_CHARS.toLocaleString()} characters. Narrow the date range or select fewer metrics for complete data.]`
     : raw;
   return wrapUntrusted("health", capped, providerLabel);
 }

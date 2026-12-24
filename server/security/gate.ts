@@ -312,8 +312,11 @@ export function isStreamingBinaryUploadRoute(method: string, pathname: string): 
 
 export function isRouteOwnedSignedCommit(method: string, pathname: string): boolean {
   const upper = method.toUpperCase();
+  if (upper === "GET") return pathname === "/api/plugins/telebee/preferences" || pathname === "/api/plugins/telebee/groups";
   if ((upper === "PUT" || upper === "DELETE") && pathname === "/api/connections/model-context") return true;
   if (upper === "PATCH") return pathname === "/api/plugins/openbudget/permissions" ||
+    pathname === "/api/plugins/telebee/preferences" ||
+    /^\/api\/plugins\/telebee\/groups\/[^/]+$/.test(pathname) ||
     pathname === "/api/settings/scheduled-connectors" ||
     pathname === "/api/settings/browser-sites" || pathname === "/api/settings/browser-chat-typing" ||
     /^\/api\/connections\/(?:[\w-]+|[\w-]+\/sensitive-changes|health\/(?:garmin|oura)\/policy)$/.test(pathname);
@@ -323,6 +326,7 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
       /^\/api\/chats\/[\w-]+\/messages$/.test(pathname) ||
       pathname === "/api/reset" ||
       pathname === "/api/permissions/dispatch" ||
+      pathname === "/api/plugins/telebee/groups" ||
       pathname === "/api/settings/browser-logins" ||
       pathname === "/api/settings/browser-cookies" ||
       pathname === "/api/plugins/browser/fill-login" ||
@@ -336,7 +340,8 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
   if (upper === "DELETE") {
     return /^\/api\/connections\/[a-z-]+\/installation$/.test(pathname) ||
       /^\/api\/connections\/health\/(?:garmin|oura)\/(?:policy|permissions\/[\w-]+)$/.test(pathname) ||
-      pathname === "/api/connections/chat-reads";
+      pathname === "/api/connections/chat-reads" ||
+      /^\/api\/plugins\/telebee\/groups\/[^/]+$/.test(pathname);
   }
   return false;
 }
@@ -359,12 +364,15 @@ async function verifyBrowserRequest(c: Context) {
   const isMcpEnroll =
     (c.req.method === "POST" && pathname === "/api/mcp/servers") ||
     (c.req.method === "PATCH" && /^\/api\/mcp\/servers\/[A-Za-z0-9_-]{1,80}$/.test(pathname));
+  const isTelebeeGroupWrite =
+    (c.req.method === "POST" && pathname === "/api/plugins/telebee/groups") ||
+    (c.req.method === "PATCH" && /^\/api\/plugins\/telebee\/groups\/[^/]+$/.test(pathname));
   if (
     isMcpEnroll ||
-    (routeCommits && (c.req.method !== "DELETE" || pathname === "/api/connections/chat-reads")) ||
+    (routeCommits && c.req.method !== "GET" && (c.req.method !== "DELETE" || pathname === "/api/connections/chat-reads")) ||
     (c.req.method === "PATCH" && /^\/api\/connections\/built-in\/web_(fetch|search)\/(policies|permissions)$/.test(pathname))
   ) {
-    const maxBytes = pathname.endsWith("/messages") ? MAX_STANDARD_BODY_BYTES : isMcpEnroll ? 65_536 : 16_384;
+    const maxBytes = pathname.endsWith("/messages") ? MAX_STANDARD_BODY_BYTES : isMcpEnroll || isTelebeeGroupWrite ? 65_536 : 16_384;
     const bytes = c.req.raw.body ? await readBoundedStream(c.req.raw.body, maxBytes, { idleTimeoutMs: 5000, totalTimeoutMs: 10_000 }) : Buffer.alloc(0);
     if (!bytes || sha256Hex(bytes.toString("utf8")) !== digest) {
       authFailureCode.set(c, "body-invalid");
