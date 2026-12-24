@@ -58,6 +58,8 @@ export function RichNoteEditor({
   const initialContentRef = useRef(value);
   const lastKeyRef = useRef<string>(noteKey);
   const lastExternalRevRef = useRef<number>(externalRevision);
+  /** The Markdown last loaded or reported, so a change that writes nothing new, such as an added empty line, isn't saved. */
+  const markdownRef = useRef<string | null>(null);
   const pointerDownBackdropRef = useRef<{ x: number; y: number } | null>(null);
   const onChangeRef = useRef(onChange);
   const onSaveNowRef = useRef(onSaveNow);
@@ -96,8 +98,14 @@ export function RichNoteEditor({
     content: initialContentRef.current,
     contentType: "markdown",
     editorProps,
+    onCreate: ({ editor: ed }) => {
+      markdownRef.current = ed.getMarkdown();
+    },
     onUpdate: ({ editor: ed }) => {
-      onChangeRef.current(ed.getMarkdown());
+      const markdown = ed.getMarkdown();
+      if (markdown === markdownRef.current) return;
+      markdownRef.current = markdown;
+      onChangeRef.current(markdown);
     },
     onBlur: () => {
       onBlurSaveRef.current();
@@ -118,6 +126,7 @@ export function RichNoteEditor({
     const wasFocused = !keyChanged && editor.isFocused;
     const prevFrom = editor.state.selection.from;
     editor.commands.setContent(value, { contentType: "markdown", emitUpdate: false });
+    markdownRef.current = editor.getMarkdown();
     if (wasFocused) {
       const clampedPos = Math.max(0, Math.min(prevFrom, editor.state.doc.content.size));
       const tr = editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(clampedPos)));
