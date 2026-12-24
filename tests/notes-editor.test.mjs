@@ -1105,7 +1105,7 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
       useApp.setState({
         settings: prevState.settings,
         navOpen: prevState.navOpen,
-        navCollapsed: prevState.navCollapsed,
+        navDocked: prevState.navDocked,
         paletteOpen: prevState.paletteOpen,
       });
     });
@@ -1133,7 +1133,7 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
         useApp.setState((s) => ({
           settings: { ...s.settings, locale: "en", notes: { provider: "builtin" } },
           navOpen: false,
-          navCollapsed: false,
+          navDocked: true,
           paletteOpen: false,
         }));
         root.render(

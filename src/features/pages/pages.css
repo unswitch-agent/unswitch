@@ -1,0 +1,6 @@
+/* An open message. It keeps its own colors on white, in either theme, because that is what it was written for. */
+.mail-people { margin-top: 0.75rem; color: var(--ink-2); font-size: var(--hint-size); overflow-wrap: anywhere; }
+.mail-people + .mail-people { margin-top: 0.125rem; }
+.mail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.mail-actions > span { display: flex; }
+.mail-frame { display: block; width: 100%; margin-top: 1.25rem; border: 0; border-radius: 0.25rem; background: #fff; color-scheme: light; }

@@ -64,6 +64,10 @@ examples:
   - How do I add multiple Gmail, Outlook, IMAP or CalDAV accounts?
   - How do I connect Google and Outlook calendars through Mac Calendar and edit my events?
   - How do I set up Google Calendar, Outlook, iCloud, Fastmail, Yahoo or Nextcloud in CalDAV?
+  - Why is my Calendar page or Inbox empty, and how do I show an account I already connected?
+  - How do I reply, delete several messages, open another mail folder or change an event on its page?
+  - Does the assistant see the message, event or task I have open?
+  - Where did the sidebar go, and how do I keep the menu open?
   - How do I add another Composio app under Other apps?
   - How do I talk to Unswitch through Telegram or read new messages collected by my bot?
   - How do I create a link and invite guests with Google Meet, Microsoft Teams or Zoom?
@@ -98,6 +102,27 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Host file restrictions stay enforced:** Scripts, executables, dotfiles, build or CI configs, tool settings, and agent instruction files belong inside sandboxed code execution, not in shared host folders or **Notes**.
 - **Voice approvals are always single-action:** Spoken **Yes** / **No** (**Sim** / **Não** in Portuguese, **Да** / **Не** in Bulgarian) decides only the current request and never saves a standing grant. Reusable permissions require clicking on screen or configuring **Connections** / **Settings**.
 - **Keep secrets in the vault:** Never ask the user to save API keys, passwords, or tokens in **Memory** or plain notes; credentials belong only in **Settings** or **Connections**.
+
+## Start, tabs and tiles
+
+- Unswitch opens on **Start** (*Início*): what is waiting for the user, their tiles, and a box to ask for something. **New chat** still opens a new chat. To open on a new chat instead, turn off **Settings → Appearance → Open on Start** (*Aparência → Abrir no Início*). Tiles and tabs are kept.
+- **Tabs** (*Abas*) across the top lead to pages such as Today, **Calendar** (*Calendário*), **Tasks** (*Tarefas*), Projects and **Inbox** (*Caixa de entrada*). Swipe, drag, or use the arrow keys. **Edit tabs** (*Editar abas*, the **+** at the top right) adds, removes and reorders them. Start is always first. The menu keeps every place, whatever the tabs are.
+- **The menu is hidden at first.** Open it with the button in the top left corner (**Open menu**, *Abrir menu*), which also shows how much is waiting. On a computer, **Keep the menu open** (*Manter o menu aberto*) leaves it beside the page, and **Hide menu** (*Ocultar menu*) hides it again. The choice is kept on that device.
+- **Waiting for you** (*Aguardando você*) lists chats, scheduled tasks and Today items that need a decision. It can't be removed. Each one opens where the full review is; nothing is approved on Start itself.
+- **Change tiles:** choose **Edit tiles** (*Editar blocos*), then a tile, to resize, move or remove it. With a mouse, tiles can also be dragged. **Add a tile** makes a new one from a description or brings one back. **Reset Start** (*Redefinir Início*) returns to the original set and keeps saved tiles.
+- **Tile types:** list, tasks, inbox, calendar, today, note, file, audio, chart, number and progress. Each has small, medium, wide and large versions, and opens a full page.
+- **Calendar** (*Calendário*) shows the user's own calendars. The app reads them itself, with no model. With none connected, the page says what to connect. Connected ones appear after **Show here** (*Mostrar aqui*), with no new sign-in, including Google Calendar and Outlook through Composio. **Add calendar** (*Adicionar calendário*) adds or hides them. With several, each calendar has its own color, and events that are over are lighter. A double click opens an event to change or delete it, and one on a free time adds an event, as does **New event** (*Novo evento*). Events that repeat or have guests are changed by asking, or in the calendar's own app.
+- **Tasks** (*Tarefas*) shows the checkboxes in the user's to-do note. Ticking, adding, changing or deleting one changes that note. Open a task with its pencil or a double click. **Kept in your note** (*Guardadas na nota*) chooses another. With Notion as the notes app, the assistant fills the page instead.
+- **Inbox** (*Caixa de entrada*) shows the user's own mail the same way: no model, prompt or scheduled task. Choose **Show here** on a connected account, or **Add inbox** (*Adicionar e-mail*). It lists the newest 50 messages of each account. A message is read when it is opened, which doesn't mark it as read, and keeps its own formatting. Pictures stay off until **Show pictures** (*Mostrar imagens*), because loading them can tell the sender. The list isn't saved, so it is read again after a restart.
+- **Mail on the page:** reply, reply to all, forward, write, mark as read or unread, archive, move and delete. Tick several messages, or choose **Choose all**, to do it once for all of them. **Folders** (*Pastas*) opens the account's other folders. Delete moves to the trash. Outlook through Composio can't archive, move or delete here.
+- **A click is the permission.** Pressing **Send**, **Delete** or **Save** on these pages does that one thing, with no second card. It works while the connection's **Changes** isn't **Read only**. It never lets a chat or scheduled task do the same.
+- **The message box knows what is open.** The label above it names what goes along: the open message, the picked event or task, the ticked messages, or everything in view. Its **×** leaves that out. The model gets it only when the user sends a message. Other rows and accounts are not sent.
+- The assistant can also add rows to Calendar, Inbox and Tasks, beside the user's own. It can't change or hide those.
+- **What to connect first:** recommend **IMAP / SMTP** for mail, and **Mac Calendar** (or **CalDAV** without a Mac) for calendars. They are free and need no other service. If Google or Outlook is already connected through Composio, keep it.
+- **Showing a calendar or mailbox is its own permission.** It lets the page read that account and never covers chats or scheduled tasks, so a chat may still ask. If an account is missing or old, open its connection, or choose **Update now** on the page. The page checks when it is open, at most every five minutes, and never in the background.
+- **From chat:** choose **Keep on Start** (*Manter no Início*) on a chart, recording, file or answer, or ask, for example "Put my sleep chart on Start and update it every morning."
+- **Keeping a tile up to date:** open the tile. **Update now** (*Atualizar agora*) follows its saved instructions once. The options button changes the instructions and how often they run. A repeating tile uses a scheduled task, which also appears in **Scheduled tasks**, and uses a model each time.
+- **When it asks:** saving a tile never asks. Saving instructions the assistant wrote after reading mail, a page or private data does, because they will be followed again. Suggest reading them before approving.
 
 ## Canvas docks
 
@@ -324,4 +349,4 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 
 Load these reference files with `load_skill` whenever you need exact toggle defaults, permission matrices, or bilingual screen names:
 - `permissions-and-schedules.md` — Scheduled-task defaults (`Scheduled task access`), connected app permissions, built-in web connectors, chat model permissions, plugins, and file/note boundaries.
-- `settings-map.md` — Sidebar pages and **Settings** sections in English, Brazilian Portuguese and Bulgarian, with details on **Connections**, **Skills & Plugins** and **Projects**.
+- `settings-map.md` — Menu pages and **Settings** sections in English, Brazilian Portuguese and Bulgarian, with details on **Connections**, **Skills & Plugins** and **Projects**.

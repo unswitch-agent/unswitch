@@ -77,7 +77,7 @@ export function MessengerRow({ status }: { status: ReturnType<typeof useTelegram
         <AppIcon app={network} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <h3 className="text-[0.9375rem] font-semibold text-ink">{name}</h3>
+            <h3 className="row-title">{name}</h3>
             {loading ? (
               <span role="status" className="inline-flex items-center gap-1 text-xs text-ink-3"><Spinner />{t("common.loading")}</span>
             ) : failed || problem ? (
@@ -89,7 +89,7 @@ export function MessengerRow({ status }: { status: ReturnType<typeof useTelegram
             )}
           </div>
           <p className="mt-1 text-sm text-ink-2">{t("connections.description.telegram")}</p>
-          {account && <p className="mt-1 text-[0.8125rem] text-ink-3 [overflow-wrap:anywhere]">{account}</p>}
+          {account && <p className="mt-1 text-[0.875rem] text-ink-3 [overflow-wrap:anywhere]">{account}</p>}
           {failed && (
             <div role="alert" className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-2">
               {t("connections.checkError")}

@@ -62,6 +62,7 @@ import {
 } from "./security/gate.ts";
 import { keyringStatus, setBrokerVaultStatus } from "./store/credentials.ts";
 import type { KeyringStatus } from "./store/keyring/index.ts";
+import { forgetDisconnected } from "./pages/shown-accounts.ts";
 import { DATA_DIR, emit, flushIfDirty, LOCAL_USER, subscribe, user } from "./store/db.ts";
 import { privateDir, scrubLogMessage } from "./store/private.ts";
 import "./tools/index.ts";
@@ -106,6 +107,8 @@ if (user(uid).checkRetainedAccounts || user(uid).checkRetainedConnectors?.length
   await recoverAccountPolicy(user(uid), { direct: direct.map(a => a.app), hosted: Boolean(hosted?.signedIn || hosted?.stillSignedIn), locked: vaultStatus.locked },
     () => getBrokerClient().call<void>("composio.signOut"));
 }
+// An account that was disconnected takes what a page read from it along.
+subscribe(uid, event => { if (event.type === "connections") forgetDisconnected(uid); });
 if (!vaultStatus.locked) {
   const apps = () => installedWebConnectors(user(uid).connections).map(c => c.app);
   const authoritative = await getBrokerClient().call<WebPolicyState>(

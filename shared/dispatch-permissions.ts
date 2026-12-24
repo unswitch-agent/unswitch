@@ -19,7 +19,7 @@ export interface DispatchPermission {
   /** The durable option covers account reads, even when the current operation is listed. */
   accountReads?: true;
   /** Where the saved choice applies. A row without it covers chats only, or the one task it names. */
-  reach?: "everywhere" | "schedules";
+  reach?: "everywhere" | "schedules" | "pages";
   /** A one-use broker action. Category contains the complete, inspected preview. */
   onceOnly?: true;
   /** The account changes that Always allow saves, on a review that offers it, or that a saved row covers. */

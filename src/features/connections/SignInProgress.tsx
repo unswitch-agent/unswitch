@@ -19,7 +19,7 @@ export function SignInProgress({ signInUrl, viaDashboard, checkFailed, vendor }:
           {viaDashboard ? t("connectDialog.openComposio") : t("models.openSignInPage")}
         </LinkButton>
       )}
-      <div className="mt-4 flex items-center gap-2 text-[0.8125rem] text-ink-3">
+      <div className="mt-4 flex items-center gap-2 text-[0.875rem] text-ink-3">
         <Spinner className="size-3.5" />
         {checkFailed ? t("connectDialog.stillWaitingError") : t("connectDialog.waitingConfirm", { vendor: viaDashboard ? "Composio" : vendor })}
       </div>

@@ -101,10 +101,10 @@ function OpenBudgetSettings() {
   };
 
   const error = problem ?? (status.signIn === "failed" && !busy ? "connections.signInIncomplete" : null);
-  const external = "inline-flex min-h-9 items-center gap-1.5 text-[0.8125rem] font-medium text-accent underline underline-offset-2";
+  const external = "inline-flex min-h-9 items-center gap-1.5 text-[0.875rem] font-medium text-accent underline underline-offset-2";
   return (
     <div className="space-y-4 [overflow-wrap:anywhere]">
-      <section className="space-y-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
+      <section className="space-y-3 rounded-2xl bg-surface px-4 py-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
             {connected
@@ -123,7 +123,7 @@ function OpenBudgetSettings() {
             </div>
           )}
         </div>
-        <div className="space-y-1 text-[0.8125rem] leading-relaxed text-ink-2">
+        <div className="space-y-1 text-[0.875rem] leading-relaxed text-ink-2">
           <p>{t(connected ? "openbudget.manageHint" : "openbudget.setup")}</p>
           <p>{t("openbudget.limits")}</p>
           <p>{t("openbudget.investor")}</p>
@@ -159,7 +159,7 @@ function OpenBudgetSettings() {
               </>
             ) : (
               <>
-                <p className="text-[0.8125rem] text-ink-2">{t("openbudget.local")}</p>
+                <p className="text-[0.875rem] text-ink-2">{t("openbudget.local")}</p>
                 <Button variant="primary" disabled={!!busy} loading={busy === "start"} onClick={() => void start()}>
                   {t("openbudget.signIn")}
                 </Button>
@@ -171,8 +171,8 @@ function OpenBudgetSettings() {
       {error && <div ref={revealPluginStatus}><Notice tone="bad">{t(error)}</Notice></div>}
       <section className="space-y-2">
         <h3 className="text-sm font-semibold text-ink">{t("openbudget.reads")}</h3>
-        <p className="text-[0.8125rem] leading-relaxed text-ink-2">{t("openbudget.readHint")}</p>
-        <p className="text-[0.8125rem] leading-relaxed text-ink-2">{t("openbudget.scheduleHint")}</p>
+        <p className="text-[0.875rem] leading-relaxed text-ink-2">{t("openbudget.readHint")}</p>
+        <p className="text-[0.875rem] leading-relaxed text-ink-2">{t("openbudget.scheduleHint")}</p>
         {readPolicies.map((key) => (
           <PluginReadPermissionsControl
             key={key}
@@ -186,8 +186,8 @@ function OpenBudgetSettings() {
       {(connected || savedTrust) && (
         <section className="space-y-2 border-t border-line pt-3" data-consent-control={disclosureTrustControlId("plugin")}>
           <h3 className="text-sm font-semibold text-ink">{t("disclosure.sensitiveCheck")}</h3>
-          <p className="text-[0.8125rem] leading-relaxed text-ink-2">{t("openbudget.filterHint")}</p>
-          <p className="text-[0.8125rem] leading-relaxed text-ink-2">{t("openbudget.filterScope")}</p>
+          <p className="text-[0.875rem] leading-relaxed text-ink-2">{t("openbudget.filterHint")}</p>
+          <p className="text-[0.875rem] leading-relaxed text-ink-2">{t("openbudget.filterScope")}</p>
           {!canTrust && savedTrust ? (
             <Button size="sm" disabled={!!busy} loading={busy === "disclosurePolicy"} onClick={() => void update("disclosurePolicy", "ask")}>
               {t("sensitive.revoke")}

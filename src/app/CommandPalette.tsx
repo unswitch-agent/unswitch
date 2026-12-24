@@ -2,7 +2,8 @@ import { cn, useDialogFocus, Kbd } from "@/design/ui";
 import { relativeTime, sortChats } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { Brain, CalendarClock, Files, FolderClosed, MessageSquare, Moon, NotebookPen, PanelsTopLeft, Plug, Search, Settings, Sparkles, SquarePen, Sun, Wand } from "lucide-react";
+import { isBuiltInTile } from "@shared/tiles";
+import { Brain, CalendarClock, CalendarDays, Files, FolderClosed, Inbox, LayoutGrid, ListChecks, MessageSquare, Moon, NotebookPen, PanelsTopLeft, Plug, Search, Settings, Sparkles, SquarePen, Sun, Wand } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
@@ -24,8 +25,10 @@ export function CommandPalette() {
   const open = useApp((s) => s.paletteOpen);
   const chats = useApp((s) => s.chats);
   const projects = useApp((s) => s.projects);
+  const tiles = useApp((s) => s.tiles);
   const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
   const canvas = useApp((s) => s.settings.canvas === true);
+  const start = useApp((s) => s.settings.start !== false);
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -47,7 +50,11 @@ export function CommandPalette() {
     const chatsGroup = t("palette.chats");
     const actions: Item[] = [
       { id: "new", label: t("nav.newChat"), icon: <SquarePen className="size-4" />, group: goToGroup, run: go("/") },
+      ...(start ? [{ id: "start", label: t("nav.start"), icon: <LayoutGrid className="size-4" />, group: goToGroup, run: go("/start") }] : []),
       { id: "today", label: t("nav.today"), icon: <Sun className="size-4" />, group: goToGroup, run: go("/today") },
+      { id: "calendar", label: t("nav.calendar"), icon: <CalendarDays className="size-4" />, group: goToGroup, run: go("/calendar") },
+      { id: "tasks", label: t("nav.tasks"), icon: <ListChecks className="size-4" />, group: goToGroup, run: go("/tasks") },
+      { id: "inbox", label: t("nav.inbox"), icon: <Inbox className="size-4" />, group: goToGroup, run: go("/inbox") },
       { id: "projects", label: t("nav.projects"), icon: <FolderClosed className="size-4" />, group: goToGroup, run: go("/projects") },
       { id: "schedules", label: t("nav.schedules"), icon: <CalendarClock className="size-4" />, group: goToGroup, run: go("/schedules") },
       { id: "memory", label: t("nav.memory"), icon: <Brain className="size-4" />, group: goToGroup, run: go("/memory") },
@@ -68,6 +75,9 @@ export function CommandPalette() {
         run: () => void useApp.getState().patchSettings({ theme: dark ? "light" : "dark" }),
       },
     ];
+    const tileItems: Item[] = tiles.filter((tile) => !isBuiltInTile(tile.id)).map((tile) => ({
+      id: tile.id, label: tile.title, icon: <LayoutGrid className="size-4" />, group: t("start.tiles"), run: go(`/tile/${tile.id}`),
+    }));
     const chatItems: Item[] = sortChats(chats)
       .filter((c) => !c.todayRunId && c.title !== "New chat")
       .map((c) => ({
@@ -80,13 +90,14 @@ export function CommandPalette() {
         preview: c.preview,
       }));
     const q = query.trim().toLowerCase();
-    if (!q) return [...actions.slice(0, 5), ...chatItems.slice(0, 6)];
+    if (!q) return [...actions.slice(0, start ? 6 : 5), ...chatItems.slice(0, 6)];
     const match = (text: string) => text.toLowerCase().includes(q);
     return [
       ...chatItems.filter((c) => match(c.label) || match(c.preview ?? "") || match(c.hint ?? "")),
       ...actions.filter((a) => match(a.label)),
+      ...tileItems.filter((tile) => match(tile.label)),
     ];
-  }, [chats, projects, notesDisabled, canvas, query, navigate, locale, t]);
+  }, [chats, tiles, projects, notesDisabled, canvas, start, query, navigate, locale, t]);
 
   useEffect(() => {
     setActive(0);
@@ -159,11 +170,11 @@ export function CommandPalette() {
                     data-index={i}
                     onMouseMove={() => setActive(i)}
                     onClick={() => run(item)}
-                    className={cn("flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-[0.9375rem] text-ink", i === active && "bg-hover")}
+                    className={cn("flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-[0.9375rem]", i === active ? "bg-tile-accent text-white" : "text-ink")}
                   >
-                    <span className="shrink-0 text-ink-3">{item.icon}</span>
+                    <span className={cn("shrink-0", i !== active && "text-ink-3")}>{item.icon}</span>
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                    {item.hint && <span className="shrink-0 text-xs text-ink-3">{item.hint}</span>}
+                    {item.hint && <span className={cn("shrink-0 text-xs", i !== active && "text-ink-3")}>{item.hint}</span>}
                   </button>
                 </div>
               );

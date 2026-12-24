@@ -16,6 +16,7 @@ export type SystemLinkKind =
   | "memory"
   | "memory-map"
   | "schedules"
+  | "tile"
   | "connections"
   | "skills"
   | "chat";
@@ -46,6 +47,7 @@ export interface ActivityLinkLabels {
   memory: string;
   memoryMap: string;
   schedules: string;
+  tile: string;
   connections: string;
   skills: string;
 }
@@ -121,6 +123,7 @@ function resolveToolLinks(
   if (tool.startsWith("today_") || part.app === "today") {
     pushUnique(out, seen, { id: "today", kind: "today", label: labels.today, to: "/today" });
   }
+  if (part.tileId) pushUnique(out, seen, { id: `tile:${part.tileId}`, kind: "tile", label: labels.tile, to: `/tile/${part.tileId}` });
   if (tool.startsWith("schedules_") || part.app === "schedules") {
     pushUnique(out, seen, { id: "schedules", kind: "schedules", label: labels.schedules, to: "/schedules" });
   }

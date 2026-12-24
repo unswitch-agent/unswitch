@@ -6,11 +6,12 @@ import { useApp } from "@/lib/store";
 import type { ChatMessage } from "@shared/types";
 import { validNotePath } from "@shared/today-source";
 import { ThinkingPill } from "@unswitch/cards/chrome";
-import { Check, Copy, Mic, Paperclip } from "lucide-react";
-import { memo, useState } from "react";
+import { Check, Copy, Link2, Mic, Paperclip } from "lucide-react";
+import { Fragment, memo, useState } from "react";
 import { openedDocks } from "@/features/canvas/opened-dock";
 import { OpenDockLinks } from "@/features/canvas/OpenDockLinks";
 import { NoteChip } from "@/features/notes/NoteChip";
+import { KeepOnStart, OpenTileLinks } from "@/features/tiles/KeepOnStart";
 import { LiveDesktopHistory } from "../voice/LiveDesktopHistory";
 import { mainChatText, partitionMessageParts } from "./activityModel";
 import type { DispatchPermission } from "../../../shared/dispatch-permissions.ts";
@@ -26,7 +27,7 @@ function UserMessage({ message }: { message: ChatMessage }) {
       {message.attachments && message.attachments.length > 0 && (
         <ul className="flex max-w-[88%] flex-wrap justify-end gap-1.5">
           {message.attachments.map((a) => (
-            <li key={a.id} className="flex items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[0.8125rem] text-ink-2">
+            <li key={a.id} className="flex items-center gap-2 rounded-md bg-surface px-2.5 py-1.5 text-[0.875rem] text-ink-2">
               <Paperclip className="size-3.5 text-ink-3" aria-hidden />
               <span className="max-w-44 truncate">{a.name}</span>
               <span className="text-ink-3">{fileSize(a.size)}</span>
@@ -34,8 +35,9 @@ function UserMessage({ message }: { message: ChatMessage }) {
           ))}
         </ul>
       )}
+      {message.about && <p className="flex max-w-[88%] items-center gap-2 text-[0.875rem] text-ink-2"><Link2 className="size-3.5 shrink-0" aria-hidden /><bdi className="truncate">{message.about.label}</bdi></p>}
       {message.text && (
-        <div className="max-w-[88%] rounded-3xl rounded-br-lg bg-sunken px-4.5 py-2.5 text-[0.9375rem] leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere] sm:max-w-[80%]">
+        <div className="max-w-[88%] rounded-md bg-tile-accent px-4 py-3 text-[1.0625rem] leading-normal whitespace-pre-wrap text-white [overflow-wrap:anywhere] sm:max-w-[80%]">
           {message.text}
         </div>
       )}
@@ -103,7 +105,7 @@ export function AssistantMessage({ message, inVoice = false, permission }: { mes
   return (
     <div className="min-w-0">
       {message.liveDelegation && (
-        <div className="mb-3 rounded-xl border border-line bg-sunken/60 p-3">
+        <div className="mb-3 rounded-xl bg-sunken p-3">
           <p className="text-xs font-medium text-ink-3 [overflow-wrap:anywhere]">
             {message.model?.name && <>{message.model.name} · </>}{t("voice.liveDesktop.delegatedBy")}
           </p>
@@ -134,7 +136,12 @@ export function AssistantMessage({ message, inVoice = false, permission }: { mes
           case "connect":
             return <ConnectCard key={part.id} part={part} chatId={message.chatId} />;
           case "artifact":
-            return <ArtifactCard key={part.id} part={part} />;
+            return (
+              <Fragment key={part.id}>
+                <ArtifactCard part={part} />
+                {!inVoice && !streaming && !part.panel && <KeepOnStart message={message} artifactId={part.artifactId} />}
+              </Fragment>
+            );
           case "memory":
             return <MemoryChip key={part.id} part={part} />;
           case "link":
@@ -157,8 +164,8 @@ export function AssistantMessage({ message, inVoice = false, permission }: { mes
 
       {message.status === "error" && <ErrorNote message={message} />}
       {message.stoppedFor && <ScheduleApprovalNote message={message} />}
-      {message.status === "stopped" && !message.stoppedFor && <p className="py-1 text-[0.8125rem] text-ink-3">{t("chat.stoppedNote")}</p>}
-      {!streaming && message.status === "done" && message.truncated && <p className="py-1 text-[0.8125rem] text-ink-3">{t("chat.truncatedNote")}</p>}
+      {message.status === "stopped" && !message.stoppedFor && <p className="py-1 text-[0.875rem] text-ink-3">{t("chat.stoppedNote")}</p>}
+      {!streaming && message.status === "done" && message.truncated && <p className="py-1 text-[0.875rem] text-ink-3">{t("chat.truncatedNote")}</p>}
 
       {!inVoice && !streaming && referencedNotes.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -168,6 +175,7 @@ export function AssistantMessage({ message, inVoice = false, permission }: { mes
         </div>
       )}
 
+      {!inVoice && !streaming && <OpenTileLinks message={message} />}
       {!inVoice && !streaming && <OpenDockLinks ids={openedDocks(message)} />}
 
       {showCompletedFooter && (
@@ -175,6 +183,7 @@ export function AssistantMessage({ message, inVoice = false, permission }: { mes
           {text.trim() && (
             <div className="flex items-center gap-1">
               <CopyButton text={text} />
+              {!inVoice && message.status === "done" && <KeepOnStart message={message} />}
               {message.model && <span>{message.model.name}</span>}
             </div>
           )}
@@ -182,7 +191,7 @@ export function AssistantMessage({ message, inVoice = false, permission }: { mes
             <CompletedActivityPill chatId={message.chatId} messageId={message.id} partition={partition} />
           )}
           {showTechnicalDetails && text.trim() && message.usage && message.usage.totalTokens > 0 && (
-            <span className="tabular-nums text-[0.6875rem] text-ink-3">
+            <span className="tabular-nums text-[0.75rem] text-ink-3">
               {(() => {
                 const denom = message.usage.input + message.usage.cacheRead + message.usage.cacheWrite;
                 const cachePct = denom > 0 && message.usage.cacheRead > 0 ? Math.round((message.usage.cacheRead / denom) * 100) : 0;

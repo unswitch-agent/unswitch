@@ -33,7 +33,7 @@ export function SaveMemoryChip({
   if (done === "dismissed") return null;
   if (done === "saved") {
     return (
-      <span className={cn("inline-flex items-center gap-1 rounded-full bg-ok-soft px-2.5 py-0.5 text-xs font-medium text-ok", className)}>
+      <span className={cn("inline-flex items-center gap-1 rounded-md bg-ok-soft px-2.5 py-0.5 text-xs font-medium text-ok", className)}>
         <Check className="size-3 shrink-0" aria-hidden />
         {t("memory.savedChip")}
       </span>
@@ -81,14 +81,14 @@ export function SaveMemoryChip({
         aria-expanded={open}
         title={suggestion.text}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex max-w-full items-center gap-1 rounded-full border border-accent-line bg-accent-soft/60 px-2.5 py-0.5 text-xs font-medium text-accent transition-colors hover:bg-accent-soft"
+        className="inline-flex max-w-full items-center gap-1 rounded-md border border-accent-line bg-accent-soft/60 px-2.5 py-0.5 text-xs font-medium text-accent transition-colors hover:bg-accent-soft"
       >
         <Sparkles className="size-3 shrink-0" aria-hidden />
         <span className="truncate">{t("memory.saveToMemoryPrompt")}</span>
       </button>
 
       {open && (
-        <div className="w-full max-w-md rounded-xl border border-line bg-surface p-3 text-xs">
+        <div className="w-full max-w-md rounded-xl bg-surface p-3 text-xs">
           <p className="text-sm leading-relaxed text-ink [overflow-wrap:anywhere]">{suggestion.text}</p>
           {suggestion.sourceNotePath && (
             <div className="mt-2 flex flex-wrap items-center gap-1.5">

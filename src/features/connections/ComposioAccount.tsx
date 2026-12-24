@@ -69,12 +69,12 @@ export function ComposioAccount({ compact }: { compact?: boolean }) {
 
   if (connected && attention) {
     return (
-      <div className={cn("rounded-2xl border border-line-strong bg-warn-soft/60", compact ? "p-4" : "p-5")}>
+      <div className={cn("rounded-2xl bg-warn-soft", compact ? "p-4" : "p-5")}>
         <div className="flex items-start gap-3">
           <CircleAlert className="mt-0.5 size-5 shrink-0 text-warn" aria-hidden />
           <div className="min-w-0">
             <p className="font-semibold text-ink">{t("composio.signInAgainTitle")}</p>
-            <p className="mt-1 text-[0.8125rem] leading-relaxed text-ink-2">{t("composio.signInAgainBody", { attention })}</p>
+            <p className="mt-1 text-[0.875rem] leading-relaxed text-ink-2">{t("composio.signInAgainBody", { attention })}</p>
           </div>
         </div>
         <div className="mt-4">
@@ -87,21 +87,21 @@ export function ComposioAccount({ compact }: { compact?: boolean }) {
 
   if (connected) {
     return (
-      <details open={compact} className="rounded-xl border border-line bg-surface px-4 py-3">
+      <details open={compact} className="rounded-xl bg-surface px-4 py-3">
         <summary className="cursor-pointer text-sm font-medium text-ink">
           {t("composio.signedInTitle")}
           {!compact && <span className="text-ink-2"> · {t(composioPolicy === "trust" ? "composio.lookup.attendedTrust" : "composio.lookup.attendedAsk")}</span>}
         </summary>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-3">
           <div className="min-w-0 flex-1 basis-56">
-            {!compact && <p className="mt-0.5 text-[0.8125rem] text-ink-2">{t("composio.signedInBody")}</p>}
+            {!compact && <p className="mt-0.5 text-[0.875rem] text-ink-2">{t("composio.signedInBody")}</p>}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-1">
             <a
               href="https://connect.composio.dev"
               target="_blank"
               rel="noreferrer noopener"
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-[0.8125rem] font-semibold text-ink-2 hover:bg-hover hover:text-ink"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-[0.875rem] font-semibold text-ink-2 hover:bg-hover hover:text-ink"
             >
               {t("composio.manage")}
               <ExternalLink className="size-3.5" aria-hidden />
@@ -135,18 +135,18 @@ export function ComposioAccount({ compact }: { compact?: boolean }) {
   }
 
   return (
-    <div className={cn("rounded-2xl border border-accent-line bg-accent-soft/50", compact ? "p-4" : "p-5")}>
+    <div className={cn("rounded-2xl bg-accent-soft", compact ? "p-4" : "p-5")}>
       <div className="flex items-start gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface text-accent" aria-hidden>
           <Plug className="size-5" />
         </span>
         <div className="min-w-0">
           <p className="font-semibold text-ink">{t("composio.promptTitle")}</p>
-          <p className="mt-1 text-[0.8125rem] leading-relaxed text-ink-2">
+          <p className="mt-1 text-[0.875rem] leading-relaxed text-ink-2">
             {t("composio.promptBody")}
             {!compact && t("composio.promptSuffix")}
           </p>
-          <p className="mt-2.5 rounded-xl border border-line bg-surface/80 px-3 py-2 text-[0.8125rem] leading-relaxed text-ink-2">
+          <p className="mt-2.5 rounded-xl bg-surface px-3 py-2 text-[0.875rem] leading-relaxed text-ink-2">
             {t("composio.subscriptionNote")}
           </p>
         </div>

@@ -247,7 +247,7 @@ export async function dispatchVaultAndConnectorsRpc(
         return { handled: true, result };
       } finally {
         // The provider can change a default account even if its response is lost.
-        if (name === "COMPOSIO_MANAGE_CONNECTIONS") grants.revoke("Composio");
+        if (name === "COMPOSIO_MANAGE_CONNECTIONS") grants.revoke("Composio", { keepPages: true });
       }
     }
     case "composio.renew":

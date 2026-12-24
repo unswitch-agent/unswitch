@@ -51,7 +51,7 @@ export function NoteSideDrawer() {
             <FileText className="size-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[0.9375rem] font-medium text-ink">
+            <h2 className="truncate row-title">
               <bdi>{title}</bdi>
             </h2>
             <p className="truncate text-xs text-ink-3">

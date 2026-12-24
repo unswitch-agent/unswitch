@@ -17,6 +17,7 @@ import { browserSiteGrants, changeBrowserChatTyping, changeBrowserSite } from ".
 import { isBrowserSitePermissionKind } from "../../shared/browser-navigation.ts";
 import { applyWebCommit } from "../store/web-permissions.ts";
 import type { WebPolicyState } from "../security/web-policy-ops.ts";
+import { readStart, writeStart } from "../../shared/start-layout.ts";
 import { installedWebConnectors } from "../../shared/web-policy.ts";
 // Setup wizard, user settings, personality, data export, and full reset routes.
 
@@ -208,8 +209,8 @@ settingsRoutes.patch("/settings", async (c) => {
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const body = input;
   const state = user(uid);
-  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, routing, automationBudget } = state.settings;
-  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, routing, automationBudget };
+  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, startLayout, routing, automationBudget } = state.settings;
+  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, startLayout, routing, automationBudget };
   const previousLocale = locale;
 
   if (typeof body.profileName === "string") {
@@ -247,6 +248,12 @@ settingsRoutes.patch("/settings", async (c) => {
   if (typeof body.memoryEnabled === "boolean") settings.memoryEnabled = body.memoryEnabled;
   if (typeof body.showTechnicalDetails === "boolean") settings.showTechnicalDetails = body.showTechnicalDetails;
   if (typeof body.canvas === "boolean") settings.canvas = body.canvas;
+  if (typeof body.start === "boolean") settings.start = body.start;
+  if ("startLayout" in body) {
+    const tiles = typeof body.startLayout === "string" ? readStart(body.startLayout) : null;
+    if (body.startLayout !== null && !tiles) return c.json({ error: "Those tiles could not be saved." }, 400);
+    settings.startLayout = tiles && writeStart(tiles);
+  }
   if (body.routing && typeof body.routing === "object" && !Array.isArray(body.routing)) {
     const r = body.routing as Record<string, unknown>;
     const pref = oneOf(r.preference, ["private", "balanced", "best-quality"] as readonly RoutingPreference[]);

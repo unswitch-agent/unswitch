@@ -41,7 +41,7 @@ export function WorkingTrigger({
         })
       }
       className={cn(
-        "group my-2 inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-left text-xs transition-colors",
+        "group my-2 inline-flex max-w-full items-center gap-2 rounded-md border px-3 py-1.5 text-left text-xs transition-colors",
         isOpen && focused
           ? "border-accent/45 bg-accent-soft text-accent"
           : "border-line bg-surface text-ink-2 hover:border-line-strong hover:bg-hover hover:text-ink",
@@ -50,7 +50,7 @@ export function WorkingTrigger({
       <Dot tone={partition.waitingCount > 0 ? "warn" : "accent"} pulse={partition.waitingCount === 0} />
       <span className="min-w-0 truncate font-medium">{label}</span>
       {stepCount > 0 && (
-        <span className="shrink-0 text-[0.6875rem] text-ink-3 tabular-nums">
+        <span className="shrink-0 text-[0.75rem] text-ink-3 tabular-nums">
           · {t("chat.activity.stepsCount", { count: stepCount })}
         </span>
       )}
@@ -84,7 +84,7 @@ export function CompletedActivityPill({
       aria-expanded={isOpen && focused}
       onClick={() => useApp.getState().openActivityPanel({ chatId, messageId })}
       className={cn(
-        "group inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-1 text-xs transition-colors",
+        "group inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors",
         isOpen && focused
           ? "bg-accent-soft font-medium text-accent"
           : "text-ink-3 hover:bg-hover hover:text-ink-2",

@@ -54,7 +54,7 @@ export function OfficeDownloads({ artifact }: { artifact: Artifact }) {
     : artifact.kind === "presentation" ? ["pptx", "md"] : ["xlsx", "csv"];
   return <div className="flex shrink-0 items-center gap-1">
     <select aria-label={t("artifact.downloadFormat")} value={selected} onChange={e => setSelected(e.target.value as ExportFormat)}
-      className="min-h-10 max-w-24 rounded-lg border border-line bg-surface px-1 text-sm text-ink">
+      className="min-h-10 max-w-24 rounded-lg border border-line-strong bg-surface px-1 text-sm text-ink">
       {formats.map(f => <option key={f} value={f}>{f.toUpperCase()}</option>)}
     </select>
     <IconButton label={t("artifact.downloadAs", { format: selected.toUpperCase() })} disabled={busy} onClick={async () => {
@@ -74,7 +74,7 @@ function Sheet({ artifact }: { artifact: Artifact }) {
           <tr>
             <th scope="row" className={cn(rowNumber, "top-0 z-20")}>1</th>
             {columns.map((c, i) => (
-              <th key={i} scope="col" className="sticky top-0 z-10 border-r border-b border-line bg-sunken px-3.5 py-2.5 text-left text-[0.8125rem] font-semibold whitespace-nowrap text-ink">
+              <th key={i} scope="col" className="sticky top-0 z-10 border-r border-b border-line bg-sunken px-3.5 py-2.5 text-left text-[0.875rem] font-semibold whitespace-nowrap text-ink">
                 {c}
               </th>
             ))}

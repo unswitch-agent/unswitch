@@ -66,6 +66,7 @@ export function AgentActivityPanel({
     memory: t("nav.memory"),
     memoryMap: t("memory.tab.map"),
     schedules: t("nav.schedules"),
+    tile: t("tile.keep.open"),
     connections: t("nav.connections"),
     skills: t("nav.skills"),
   };
@@ -115,16 +116,16 @@ export function AgentActivityPanel({
       />
       <aside
         aria-label={t("chat.activity.title")}
-        className={cn("safe-t safe-b fixed inset-y-0 right-0 z-30 flex w-full animate-fade flex-col bg-bg/98 sm:w-[25rem] sm:border-l sm:border-line sm:shadow-overlay",
+        className={cn("safe-t safe-b fixed inset-y-0 right-0 z-30 flex w-full animate-fade flex-col bg-bg sm:w-[25rem] sm:border-l sm:border-line sm:shadow-overlay",
           !overlay && "lg:static lg:z-auto lg:w-[23rem] lg:shrink-0 lg:bg-sunken/35 lg:pt-0 lg:pb-0 lg:shadow-none xl:w-[26rem]")}
       >
-        <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line bg-surface/85 px-3.5">
+        <header className="flex h-14 shrink-0 items-center gap-2.5 px-3.5">
           <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent" aria-hidden>
             <Activity className="size-4" strokeWidth={2} />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-sm font-semibold text-ink">{t("chat.activity.title")}</h2>
-            <p className="truncate text-[0.6875rem] text-ink-3">
+            <h2 className="truncate font-display text-[1.3125rem] text-ink">{t("chat.activity.title")}</h2>
+            <p className="truncate text-[0.75rem] text-ink-3">
               {t("chat.activity.stepsCount", { count: activity.counts.all })} · {stateLabel}
             </p>
           </div>
@@ -136,7 +137,7 @@ export function AgentActivityPanel({
         <div
           role="tablist"
           aria-label={t("chat.activity.title")}
-          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line/80 bg-surface/65 px-3 py-2 no-scrollbar"
+          className="flex shrink-0 items-center gap-1 overflow-x-auto px-3 pb-2 no-scrollbar"
         >
           {filterTabs.map((tab) => {
             const active = filter === tab.id;
@@ -148,7 +149,7 @@ export function AgentActivityPanel({
                 aria-selected={active}
                 onClick={() => setFilter(tab.id)}
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+                  "inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                   active
                     ? "bg-pressed text-ink"
                     : "text-ink-3 hover:bg-hover hover:text-ink-2",
@@ -156,7 +157,7 @@ export function AgentActivityPanel({
               >
                 <span>{tab.label}</span>
                 {tab.id !== "all" && tab.count > 0 && (
-                  <span className="text-[0.6875rem] text-ink-3 tabular-nums">{tab.count}</span>
+                  <span className="text-[0.75rem] text-ink-3 tabular-nums">{tab.count}</span>
                 )}
               </button>
             );
@@ -194,11 +195,11 @@ export function AgentActivityPanel({
           {(latestRouteMsg?.routeDecision || latestRouteMsg?.costBreakdown || usedLearned.length > 0) && (
             <div className="mb-3 space-y-2">
               {usedLearned.map((lp) => (
-                <div key={`${lp.id}_v${lp.version}`} className="rounded-xl border border-line bg-surface px-2.5 py-2 text-xs">
+                <div key={`${lp.id}_v${lp.version}`} className="rounded-md bg-surface px-2.5 py-2 text-xs">
                   <div className="font-medium text-ink">
                     {t("route.using",{title:lp.title,version:lp.version})}
                   </div>
-                  <div className="text-[0.6875rem] text-ink-3">{lp.why}</div>
+                  <div className="text-[0.75rem] text-ink-3">{lp.why}</div>
                 </div>
               ))}
               <RouteBudgetCard
@@ -246,8 +247,8 @@ export function AgentActivityPanel({
                   className={cn(turnIdx > 0 && "mt-2 border-t border-line/70 pt-3")}
                 >
                   {showDivider && (
-                    <div className="mb-2.5 flex items-center gap-2 text-[0.6875rem] text-ink-3">
-                      <span className="shrink-0 font-semibold uppercase tracking-[0.04em]">
+                    <div className="mb-2.5 flex items-center gap-2 text-[0.75rem] text-ink-3">
+                      <span className="shrink-0 font-semibold">
                         {t("chat.activity.turnLabel", { n: turn.turnIndex })}
                       </span>
                       {turn.promptPreview && (

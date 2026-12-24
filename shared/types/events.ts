@@ -11,6 +11,8 @@ import type { Plugin } from "./plugins.ts";
 import type { TodaySummary } from "./today.ts";
 import type { ScheduledTask } from "./schedules.ts";
 import type { Personality, Settings, SetupState } from "./settings.ts";
+import type { Pages } from "../pages.ts";
+import type { SavedTile } from "../tiles.ts";
 
 export type SandboxLevel = "os" | "blocked";
 export type SandboxEngine = "macos-seatbelt" | "linux-bwrap" | "none";
@@ -79,6 +81,8 @@ export interface Bootstrap {
   artifacts: Artifact[];
   folders: FolderGrant[];
   schedules: ScheduledTask[];
+  tiles: SavedTile[];
+  pages: Pages;
   runtime: RuntimeStatus;
 }
 
@@ -174,6 +178,9 @@ export type ServerEvent =
   /** Every paired browser receives this, so it never says what a dock contains. */
   | { type: "dock.changed"; dockId: string; revision: number; layoutRevision: number }
   | { type: "schedules"; schedules: ScheduledTask[] }
+  | { type: "tile"; tile: SavedTile }
+  | { type: "page"; page: Partial<Pages> }
+  | { type: "tile.removed"; id: string }
   | { type: "plugin.event"; pluginId: string; event: string; payload: unknown }
   | { type: "telebee.alert"; alertId: string; chatId: string; title: string; body: string }
   | { type: "live.desktop"; event: LiveDesktopStreamEvent };

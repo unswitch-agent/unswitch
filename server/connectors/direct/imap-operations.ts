@@ -52,7 +52,7 @@ export async function searchMessages(client: ImapFlow, args: Record<string, unkn
     const allUids = await client.search(hasFilters ? criteria : { all: true }, { uid: true });
     const uids = (Array.isArray(allUids) ? allUids : []).slice(-limit).reverse();
     if (!uids.length) return [];
-    const rows: { messageId?: string; parentId?: string; receivedAt: number; uid: number; uidValidity: string; date: string; from: string; subject: string; unread: boolean; flagged: boolean }[] = [];
+    const rows: { messageId?: string; parentId?: string; receivedAt: number; uid: number; uidValidity: string; date: string; from: string; to: string; subject: string; unread: boolean; flagged: boolean }[] = [];
     await authorizeProviderSend();
     for await (const msg of client.fetch(uids, { uid: true, envelope: true, flags: true, internalDate: true }, { uid: true })) {
       rows.push({
@@ -63,6 +63,7 @@ export async function searchMessages(client: ImapFlow, args: Record<string, unkn
         uidValidity: client.mailbox ? String(client.mailbox.uidValidity) : "",
         date: msg.envelope?.date ? new Date(msg.envelope.date).toISOString().slice(0, 16).replace("T", " ") : "",
         from: formatAddressList(msg.envelope?.from) || "(unknown sender)",
+        to: formatAddressList(msg.envelope?.to),
         subject: msg.envelope?.subject || "(no subject)",
         unread: !msg.flags?.has("\\Seen"),
         flagged: Boolean(msg.flags?.has("\\Flagged")),
@@ -113,6 +114,15 @@ export function assertReviewedPlacement(placement: MailPlacement, reviewed?: Mai
   if (reviewed?.folder !== placement.folder || reviewed.kind !== placement.kind || reviewed.disposition !== placement.disposition) throw new Error("The destination folder changed. Review the action again.");
 }
 
+/** One message, or up to fifty from the same folder that a person chose together. */
+const MAX_TOGETHER = 50;
+function chosenUids(args: Record<string, unknown>): number[] {
+  const uids: unknown[] = args.uids === undefined ? [Number(args.uid)] : Array.isArray(args.uids) && args.uid === undefined ? args.uids : [];
+  const valid = uids.filter((uid): uid is number => typeof uid === "number" && Number.isSafeInteger(uid) && uid > 0);
+  if (!valid.length || valid.length !== uids.length || valid.length > MAX_TOGETHER || new Set(valid).size !== valid.length) throw new Error("Provide a valid message UID.");
+  return valid;
+}
+
 async function confirmMutation(result: Promise<unknown>, message: string) {
   let confirmed: unknown;
   try { confirmed = await result; }
@@ -122,9 +132,8 @@ async function confirmMutation(result: Promise<unknown>, message: string) {
 
 export async function changeMessage(client: ImapFlow, op: "delete" | "update", args: Record<string, unknown>, reviewed?: MailPlacement) {
   const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
-  const uid = Number(args.uid);
+  const uids = chosenUids(args), uid = uids.join(",");
   const action = String(args.action ?? "").trim().toLowerCase();
-  if (!Number.isSafeInteger(uid) || uid <= 0) throw new Error("Provide a valid message UID.");
   const lock = await client.getMailboxLock(folder);
   try {
     await authorizeProviderSend();
@@ -133,21 +142,27 @@ export async function changeMessage(client: ImapFlow, op: "delete" | "update", a
       const placement = await mailPlacement(client, op === "delete" ? "trash" : action, args.destination_folder);
       await authorizeProviderSend();
       if (op === "delete" && args.permanently_delete === true) {
+        if (uids.length > 1) throw new Error("Permanently delete one message at a time.");
         if ((client.mailbox && client.mailbox.path) !== placement.folder) throw new Error("Only a message already in Trash can be permanently deleted.");
         if (!hasCapability(client, "UIDPLUS")) throw new Error("This server cannot safely delete an individual message.");
-        await confirmMutation(client.messageDelete(String(uid), { uid: true }), "Deletion was not confirmed. Check the mailbox before retrying.");
+        await confirmMutation(client.messageDelete(uid, { uid: true }), "Deletion was not confirmed. Check the mailbox before retrying.");
         return { note: `Permanently deleted UID ${uid} from ${placement.folder}.` };
       }
       if (op === "delete" && (client.mailbox && client.mailbox.path) === placement.folder) throw new Error("The message is already in Trash. Permanent deletion requires its own approval.");
       assertReviewedPlacement(placement, reviewed);
       if (hasCapability(client, "MOVE")) {
-        await confirmMutation(client.messageMove(String(uid), placement.folder, { uid: true }), "Move was not confirmed. Check both folders before retrying.");
+        const moved = client.messageMove(uid, placement.folder, { uid: true }).then(answer => {
+          // A server that reports each moved message must name all of them.
+          if (answer && answer.uidMap && answer.uidMap.size > 0 && answer.uidMap.size < uids.length) throw new Error("Some messages did not move.");
+          return answer;
+        });
+        await confirmMutation(moved, "Move was not confirmed. Check both folders before retrying.");
       } else {
         if (!hasCapability(client, "UIDPLUS")) throw new Error("This server cannot safely move an individual message.");
-        await confirmMutation(client.messageCopy(String(uid), placement.folder, { uid: true }), "Copy was not confirmed. Check both folders before retrying.");
+        await confirmMutation(client.messageCopy(uid, placement.folder, { uid: true }), "Copy was not confirmed. Check both folders before retrying.");
         try {
           await authorizeProviderSend();
-          if (!await client.messageDelete(String(uid), { uid: true })) throw new Error();
+          if (!await client.messageDelete(uid, { uid: true })) throw new Error();
         } catch {
           throw new Error("The message was copied. Removal of the original was not confirmed. Check both folders before retrying.");
         }
@@ -155,19 +170,19 @@ export async function changeMessage(client: ImapFlow, op: "delete" | "update", a
       return { note: `Moved UID ${uid} from ${folder} to ${placement.folder}.` };
     }
     if (action === "mark_read") {
-      if (!await client.messageFlagsAdd(String(uid), ["\\Seen"], { uid: true })) throw new Error("The flag change was not confirmed.");
+      if (!await client.messageFlagsAdd(uid, ["\\Seen"], { uid: true })) throw new Error("The flag change was not confirmed.");
       return { note: `Marked UID ${uid} as read.` };
     }
     if (action === "mark_unread") {
-      if (!await client.messageFlagsRemove(String(uid), ["\\Seen"], { uid: true })) throw new Error("The flag change was not confirmed.");
+      if (!await client.messageFlagsRemove(uid, ["\\Seen"], { uid: true })) throw new Error("The flag change was not confirmed.");
       return { note: `Marked UID ${uid} as unread.` };
     }
     if (action === "star") {
-      if (!await client.messageFlagsAdd(String(uid), ["\\Flagged"], { uid: true })) throw new Error("The flag change was not confirmed.");
+      if (!await client.messageFlagsAdd(uid, ["\\Flagged"], { uid: true })) throw new Error("The flag change was not confirmed.");
       return { note: `Starred UID ${uid}.` };
     }
     if (action === "unstar") {
-      if (!await client.messageFlagsRemove(String(uid), ["\\Flagged"], { uid: true })) throw new Error("The flag change was not confirmed.");
+      if (!await client.messageFlagsRemove(uid, ["\\Flagged"], { uid: true })) throw new Error("The flag change was not confirmed.");
       return { note: `Removed star from UID ${uid}.` };
     }
     throw new Error(`Unsupported action "${action}". Use mark_read, mark_unread, star, unstar, archive, or move.`);

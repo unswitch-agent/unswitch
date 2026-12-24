@@ -41,10 +41,7 @@ function ChatRow({
         role="checkbox"
         aria-checked={checked}
         onClick={(e) => onToggle(e.shiftKey)}
-        className={cn(
-          "flex h-9 w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm transition-colors",
-          checked ? "bg-accent-soft/60 font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-        )}
+        className={cn("menu-item gap-2", checked && "bg-pressed text-ink")}
       >
         <span
           className={cn(
@@ -55,7 +52,7 @@ function ChatRow({
         >
           {checked && <Check className="size-3" strokeWidth={3} />}
         </span>
-        {chat.pinned && <Pin className="size-3 shrink-0 text-ink-3" aria-hidden />}
+        {chat.pinned && <Pin className="size-3 shrink-0" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{chat.title}</span>
         {state && <Dot tone={state === "waiting" ? "warn" : "accent"} pulse={state === "running"} />}
       </button>
@@ -76,16 +73,9 @@ function ChatRow({
           setDragging(true);
         }}
         onDragEnd={() => setDragging(false)}
-        className={({ isActive }) =>
-          cn(
-            "flex h-9 items-center gap-2 rounded-xl pr-9 pl-3 text-sm transition-colors",
-            state && "pointer-coarse:pr-16",
-            isActive ? "bg-pressed font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-            dragging && "opacity-50",
-          )
-        }
+        className={cn("menu-item gap-2 pr-9", state && "pointer-coarse:pr-16", dragging && "opacity-50")}
       >
-        {chat.pinned && <Pin className="size-3 shrink-0 text-ink-3" aria-hidden />}
+        {chat.pinned && <Pin className="size-3 shrink-0" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{chat.title}</span>
       </NavLink>
       <div className="absolute inset-y-0 right-1 flex items-center gap-0.5">
@@ -200,7 +190,7 @@ export function SidebarConversations({
           onClick={toggleSection}
           aria-expanded={open}
           aria-controls="nav-conversations"
-          className="group flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 text-left text-[0.6875rem] font-semibold tracking-[0.06em] text-ink-3/90 uppercase transition-colors hover:text-ink-2"
+          className="menu-head min-w-0 flex-1"
         >
           <ChevronRight
             className={cn("size-3 shrink-0 transition-transform duration-150", open && "rotate-90")}
@@ -213,7 +203,7 @@ export function SidebarConversations({
             ) : runningChats ? (
               <Dot tone="accent" pulse />
             ) : orderedChats.length > 0 ? (
-              <span className="text-[0.6875rem] font-medium text-ink-3 tabular-nums">{orderedChats.length}</span>
+              <span className="text-xs tabular-nums">{orderedChats.length}</span>
             ) : null
           )}
         </button>
@@ -222,7 +212,7 @@ export function SidebarConversations({
             type="button"
             onClick={() => (selecting ? exitSelection() : setSelecting(true))}
             aria-label={selecting ? t("common.cancel") : t("chatMenu.selectChatsAria")}
-            className="shrink-0 rounded-md px-2 py-1 text-[0.6875rem] font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+            className="shrink-0 rounded-md px-2 py-1 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink"
           >
             {selecting ? t("common.cancel") : t("chatMenu.selectChats")}
           </button>
@@ -230,9 +220,9 @@ export function SidebarConversations({
       </div>
 
       {open && (
-        <div id="nav-conversations" className="mt-0.5 space-y-0.5">
+        <div id="nav-conversations" className="mt-0.5 space-y-px">
           {showSelecting && (
-            <div className="mb-1.5 space-y-1.5 rounded-xl border border-line bg-sunken/60 p-2">
+            <div className="mb-1.5 space-y-1.5 rounded-md bg-sunken p-2">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <button
                   type="button"

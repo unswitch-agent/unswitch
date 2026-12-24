@@ -53,7 +53,7 @@ export function ScheduledPermissionSelect({ choice, unconfirmed }: { choice: Sch
         ) : (
           <select aria-label={label} value={value} disabled={saving}
             onChange={event => { const next = options.find(o => o.value === event.target.value); if (next && !next.disabled) void change(next.value); }}
-            className="min-h-11 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 text-sm text-ink sm:w-auto sm:min-w-44 sm:max-w-[55%]">
+            className="min-h-11 w-full shrink-0 rounded-lg border border-line-strong bg-surface px-2.5 text-sm text-ink sm:w-auto sm:min-w-44 sm:max-w-[55%]">
             {options.map(o => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
           </select>
         )}

@@ -3,7 +3,7 @@ import type {
   BackgroundGoal, Chat, TodayGoalCommand, TodayGoalInput, TodayItem, TodayRun, TodayScope,
   TodaySettings, TodaySummary, TodayView,
 } from "../../shared/types.ts";
-import { todayItemState } from "../../shared/today-inbox.ts";
+import { classifyTodayInbox, todayItemState } from "../../shared/today-inbox.ts";
 import { translator } from "../../shared/messages.ts";
 import { chatDisclosureEvidence } from "../disclosure/model-transfer.ts";
 import { matchingPrivateTokens } from "../disclosure/precheck.ts";
@@ -73,9 +73,11 @@ export function todaySummary(state: UserState, now = Date.now()): TodaySummary {
       ? 1
       : 0;
   const suppressed = shouldSuppressNotification({ now, quietHours: data.settings.quietHours });
+  const { needsYou } = classifyTodayInbox(data, now);
   return {
     enabled, paused, revision: data.revision,
     unread: enabled ? data.items.filter(i => !i.read && i.status === "open" && (i.snoozedUntil ?? 0) <= now).length : 0,
+    needsYou: enabled ? needsYou.items.length + needsYou.goals.length : 0,
     running: data.runs.some(r => r.status === "running") || data.pending.length > 0,
     nextCheckAt: data.nextCheckAt, lastCheckAt: data.lastCheckAt,
     ...(lastSuccessfulCheckAt !== undefined ? { lastSuccessfulCheckAt } : {}),

@@ -123,7 +123,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                 setError(undefined);
                 loadIntoForm(groups.find((g) => g.id === e.target.value));
               }}
-              className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+              className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
             >
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>{g.name}</option>
@@ -142,7 +142,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                     value={assistantName}
                     maxLength={60}
                     onChange={(e) => setAssistantName(e.target.value)}
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                    className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
                   />
                 </label>
                 <label className="space-y-1 text-xs text-ink">
@@ -150,7 +150,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                   <select
                     value={voice}
                     onChange={(e) => setVoice(e.target.value as TelebeeVoice)}
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                    className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
                   >
                     {TELEBEE_VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
                   </select>
@@ -160,7 +160,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                   <select
                     value={language}
                     onChange={(e) => setLanguage(e.target.value as TelebeeLanguage)}
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                    className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
                   >
                     {TELEBEE_LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
                   </select>
@@ -173,7 +173,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                   value={greeting}
                   maxLength={500}
                   onChange={(e) => setGreeting(e.target.value)}
-                  className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                  className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
                 />
               </label>
 
@@ -184,7 +184,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                   value={task}
                   maxLength={4000}
                   onChange={(e) => setTask(e.target.value)}
-                  className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                  className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
                 />
               </label>
 
@@ -195,7 +195,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                     rows={2}
                     value={allowText}
                     onChange={(e) => setAllowText(e.target.value)}
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                    className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
                   />
                 </label>
                 <label className="space-y-1 text-xs text-ink">
@@ -204,7 +204,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                     rows={2}
                     value={limitsText}
                     onChange={(e) => setLimitsText(e.target.value)}
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                    className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
                   />
                 </label>
               </div>
@@ -221,7 +221,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                       value={loopInWhenText}
                       placeholder={t("telebee.groups.loopInWhen")}
                       onChange={(e) => setLoopInWhenText(e.target.value)}
-                      className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                      className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
                     />
                   )}
                 </div>
@@ -234,7 +234,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                   value={knowledgeBase}
                   maxLength={20000}
                   onChange={(e) => setKnowledgeBase(e.target.value)}
-                  className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                  className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
                 />
               </label>
 

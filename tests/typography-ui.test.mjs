@@ -30,8 +30,8 @@ test("UI utilities use the scalable type ramp and registered semantic colors", (
     }
   }
   assert.deepEqual(errors, []);
-  assert.match(css, /--control-size:\s*0\.9375rem;/);
-  assert.match(css, /--hint-size:\s*0\.8125rem;/);
+  assert.match(css, /--control-size:\s*1rem;/);
+  assert.match(css, /--hint-size:\s*0\.875rem;/);
 });
 
 test("control density, state and hint presence never change the typography role", async () => {
@@ -123,11 +123,11 @@ if (process.env.UNSWITCH_TEST_CHROME === "1") {
         const [reads, changes] = groups;
         assert.deepEqual(reads.heading, changes.heading, context);
         assert.deepEqual(reads.hint, changes.hint, context);
-        checkSize(reads.heading, 0.9375, "heading");
-        checkSize(reads.hint, 0.8125, "hint");
+        checkSize(reads.heading, 1, "heading");
+        checkSize(reads.hint, 0.875, "hint");
         const expected = reads.options[0].label;
         assert.match(expected[0], /Inter Variable/);
-        checkSize(expected, 0.9375, "option label");
+        checkSize(expected, 1, "option label");
         assert.equal(reads.heading[0], expected[0], context);
         assert.equal(reads.hint[0], expected[0], context);
         assert.equal(reads.heading[2], "600", context);

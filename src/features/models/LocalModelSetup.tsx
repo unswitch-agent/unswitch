@@ -124,7 +124,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
 
   if (loading && !status) {
     return (
-      <div className="mt-5 flex items-center justify-center gap-2 rounded-2xl border border-line bg-sunken p-6 text-sm text-ink-3">
+      <div className="mt-5 flex items-center justify-center gap-2 rounded-2xl bg-sunken p-6 text-sm text-ink-3">
         <Spinner />
         <span>{t("models.local.inspecting")}</span>
       </div>
@@ -148,7 +148,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
 
   return (
     <div className="mt-5 space-y-4">
-      <div className="rounded-2xl border border-line bg-sunken p-3.5 sm:p-4">
+      <div className="rounded-2xl bg-sunken p-3.5 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="flex items-center gap-2 text-sm font-semibold text-ink">
             <Cpu className="size-4 text-accent" aria-hidden />
@@ -161,25 +161,25 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
         </div>
         <dl className="mt-2.5 grid gap-2 text-xs text-ink-2 sm:grid-cols-2">
           <div className="rounded-xl bg-surface px-3 py-2">
-            <dt className="text-[0.6875rem] uppercase tracking-wider text-ink-3">{t("models.local.hwCpu")}</dt>
+            <dt className="text-[0.75rem] text-ink-3">{t("models.local.hwCpu")}</dt>
             <dd className="mt-0.5 truncate font-medium text-ink">{hw.cpuModel} ({t("models.local.cpuCores", { count: hw.cpuCores })})</dd>
           </div>
           <div className="rounded-xl bg-surface px-3 py-2">
-            <dt className="text-[0.6875rem] uppercase tracking-wider text-ink-3">{t("models.local.hwRam")}</dt>
+            <dt className="text-[0.75rem] text-ink-3">{t("models.local.hwRam")}</dt>
             <dd className="mt-0.5 font-medium text-ink">
               {formatBytes(hw.totalRamBytes)}
               {hw.unifiedMemory ? ` · ${t("models.local.hwUnified")}` : ""}
             </dd>
           </div>
           <div className="rounded-xl bg-surface px-3 py-2">
-            <dt className="text-[0.6875rem] uppercase tracking-wider text-ink-3">{t("models.local.hwGpu")}</dt>
+            <dt className="text-[0.75rem] text-ink-3">{t("models.local.hwGpu")}</dt>
             <dd className="mt-0.5 truncate font-medium text-ink">
               {acceleratorName(hw, t)}
               {hw.vramBytes && !hw.unifiedMemory ? ` (${formatBytes(hw.vramBytes)} VRAM)` : ""}
             </dd>
           </div>
           <div className="rounded-xl bg-surface px-3 py-2">
-            <dt className="text-[0.6875rem] uppercase tracking-wider text-ink-3">{t("models.local.hwDisk")}</dt>
+            <dt className="text-[0.75rem] text-ink-3">{t("models.local.hwDisk")}</dt>
             <dd className="mt-0.5 flex items-center gap-1 font-medium text-ink">
               <HardDrive className="size-3.5 text-ink-3" aria-hidden />
               {formatBytes(hw.freeDiskBytes)}
@@ -238,7 +238,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-semibold text-ink">{spec.name}</p>
                     {isRecommended && (
-                      <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-semibold text-accent">
+                      <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[0.75rem] font-semibold text-accent">
                         {t("models.local.bestMatch")}
                       </span>
                     )}
@@ -247,7 +247,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
                       <StatusPill tone="ok">{t("models.local.activeDefault")}</StatusPill>
                     )}
                   </div>
-                  <p className="mt-1 text-[0.8125rem] leading-relaxed text-ink-2">{summary}</p>
+                  <p className="mt-1 text-[0.875rem] leading-relaxed text-ink-2">{summary}</p>
                   <p className="mt-1 text-xs text-ink-3">
                     {formatBytes(spec.size)} · {t("models.local.minRam", { ram: formatBytes(spec.recommendedMinRamBytes) })}
                   </p>
@@ -309,8 +309,8 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
                     <span>{t("models.local.downloading")}</span>
                     <span>{formatBytes(downloadedBytes)} / {formatBytes(spec.size)} ({pct}%)</span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-sunken">
-                    <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${pct}%` }} />
+                  <div className="h-2 w-full overflow-hidden rounded-md bg-sunken">
+                    <div className="h-full rounded-md bg-accent transition-all" style={{ width: `${pct}%` }} />
                   </div>
                 </div>
               )}

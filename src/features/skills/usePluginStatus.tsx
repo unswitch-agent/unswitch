@@ -41,7 +41,7 @@ export function usePluginStatus<T>(
   }, [load, ...deps, retry]);
 
   const fallback = status ? null : failed ? (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sunken/50 px-3.5 py-2.5 text-xs text-ink-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sunken px-3.5 py-2.5 text-xs text-ink-2">
       <span>{errorMessage ?? t("skills.details.loadFailed")}</span>
       <Button size="sm" icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={reload}>
         {t("skills.details.retry")}

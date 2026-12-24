@@ -13,7 +13,7 @@ export function FolderPermission({ value, label, onChange }: { value: FolderPerm
   const t = useT();
   return <label className="block w-full min-w-0 text-sm">
     <span className="block font-semibold [overflow-wrap:anywhere]">{label}</span>
-    <select className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-2" value={value} onChange={e => onChange(e.target.value as FolderPermissionMode)}>
+    <select className="mt-1 min-h-11 w-full rounded-lg border border-line-strong bg-surface px-2" value={value} onChange={e => onChange(e.target.value as FolderPermissionMode)}>
       <option value="read">{t("folders.modeRead")}</option>
       <option value="ask">{t("folders.askBeforeChange")}</option>
       <option value="never">{t("folders.neverAsk")}</option>
@@ -121,7 +121,7 @@ export function FolderPicker({ open, onClose, onSelectPath, initialPath, title, 
             type="button"
             onClick={() => void go(s.path)}
             className={cn(
-              "h-9 rounded-full border px-3.5 text-[0.8125rem] font-semibold transition-colors",
+              "h-9 rounded-md border px-3.5 text-[0.875rem] font-semibold transition-colors",
               listing.path === s.path ? "border-accent bg-accent-soft text-accent" : "border-line-strong text-ink-2 hover:bg-hover hover:text-ink",
             )}
           >
@@ -137,11 +137,11 @@ export function FolderPicker({ open, onClose, onSelectPath, initialPath, title, 
           void go(typed);
         }}
       >
-        <TextInput value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={t("folders.pathAria")} spellCheck={false} autoComplete="off" className="h-10 font-mono text-[0.8125rem]" />
+        <TextInput value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={t("folders.pathAria")} spellCheck={false} autoComplete="off" className="h-10 font-mono text-[0.875rem]" />
         <Button type="submit">{t("common.go")}</Button>
       </form>
 
-      <div className="mt-3 h-64 overflow-y-auto rounded-2xl border border-line bg-surface" aria-busy={loading}>
+      <div className="mt-3 h-64 overflow-y-auto rounded-2xl bg-surface" aria-busy={loading}>
         {loading && !listing ? (
           <div className="grid h-full place-items-center">
             <Spinner />
@@ -171,7 +171,7 @@ export function FolderPicker({ open, onClose, onSelectPath, initialPath, title, 
       </div>
 
       <div className="mt-4 rounded-2xl bg-sunken p-3.5">
-        <p className="text-[0.8125rem] font-semibold text-ink">{onSelectPath ? t("notes.selectedFolder") : t("folders.folderToShare")}</p>
+        <p className="text-[0.875rem] font-semibold text-ink">{onSelectPath ? t("notes.selectedFolder") : t("folders.folderToShare")}</p>
         {listing && <PathText path={listing.path} className="mt-0.5 text-ink-2" />}
         {!onSelectPath && (
           <>
@@ -248,7 +248,7 @@ export function FolderShare({ compact }: { compact?: boolean }) {
         </div>
       ) : (
         <>
-          <ul className="divide-y divide-line rounded-2xl border border-line bg-surface">
+          <ul className="divide-y divide-line rounded-2xl bg-surface">
             {folders.map((f) => (
               <li key={f.id} className="p-4">
                 <div className="flex items-start gap-3">
@@ -267,7 +267,7 @@ export function FolderShare({ compact }: { compact?: boolean }) {
                   {f.requiresReauthorization ? <p className="text-sm text-ink-2">{t("folders.reauthorize")}</p> : (
                     <>
                       <FolderPermission label={t("folders.accessAria", { name: f.name })} value={f.mode === "read" ? "read" : f.writePolicy} onChange={v => void patch(f.id, folderPermissionPatch(v))} />
-                      <p className="mt-1 text-[0.8125rem] text-ink-3">
+                      <p className="mt-1 text-[0.875rem] text-ink-3">
                         {scheduled ? t("folders.scheduleSummary", { policy: t(`schedules.folder.policy.${f.scheduledPolicy ?? "inherit"}`) }) : t("schedules.folder.inactive")}
                       </p>
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -298,7 +298,7 @@ export function FolderShare({ compact }: { compact?: boolean }) {
       )}
 
       {!compact && runtime?.sandbox === "os" && (
-        <p className="mt-4 flex items-start gap-2 text-[0.8125rem] leading-relaxed text-ink-3">
+        <p className="mt-4 flex items-start gap-2 text-[0.875rem] leading-relaxed text-ink-3">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
           <span>{t("folders.sandboxActive", { engine: engineLabel })}</span>
         </p>

@@ -184,7 +184,7 @@ export function ApprovalCardBody({
       )}
 
       {part.partial && (
-        <p role="alert" className={cn(marginX, "mt-3 text-[0.8125rem] font-medium text-warn")}>
+        <p role="alert" className={cn(marginX, "mt-3 text-[0.875rem] font-medium text-warn")}>
           {t(alwaysExpandDetails ? "voice.approval.partialWarn" : "parts.approval.partialWarn")}
         </p>
       )}
@@ -239,7 +239,7 @@ export function ApprovalCardBody({
                       alt={p.label}
                       className="aspect-video w-full bg-bg object-contain"
                     />
-                    <span className="block truncate px-2 py-1 text-[0.6875rem] font-medium text-ink-2">{p.label}</span>
+                    <span className="block truncate px-2 py-1 text-[0.75rem] font-medium text-ink-2">{p.label}</span>
                   </button>
                   {onTogglePreview && (
                     <button
@@ -310,7 +310,7 @@ export function ApprovalCardBody({
                 aria-expanded={open}
                 aria-controls={detailsId}
                 onClick={() => setOpen((v) => !v)}
-                className="-ml-1 inline-flex min-h-9 items-center gap-1 rounded-lg px-1 text-[0.8125rem] font-medium text-ink-2 hover:text-ink"
+                className="-ml-1 inline-flex min-h-9 items-center gap-1 rounded-lg px-1 text-[0.875rem] font-medium text-ink-2 hover:text-ink"
               >
                 <ChevronRight className={cn("size-4 transition-transform", open && "rotate-90")} aria-hidden />
                 {open ? t("parts.approval.hideFull") : t("parts.approval.showEverything")}

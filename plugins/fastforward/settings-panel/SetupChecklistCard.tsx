@@ -142,7 +142,7 @@ export function SetupChecklistCard({
             <p className="text-xs text-ink-3">{isMac ? t("fastforward.setupStep1Desc") : t("fastforward.setupStep1DescDesktop")}</p>
           )}
           <div className="grid gap-2 sm:grid-cols-2">
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-sunken/50 px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-sunken px-2.5 py-2">
               <span className="min-w-0 truncate text-xs font-medium text-ink">{t("fastforward.cuTitle")}</span>
               <Switch
                 checked={s.computerUseEnabled}
@@ -151,7 +151,7 @@ export function SetupChecklistCard({
                 disabled={busy}
               />
             </div>
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-sunken/50 px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-sunken px-2.5 py-2">
               <span className="min-w-0 truncate text-xs font-medium text-ink">{t("fastforward.prepTitle")}</span>
               <Switch
                 checked={s.promptPrepEnabled}
@@ -195,7 +195,7 @@ export function SetupChecklistCard({
             <p className="text-xs text-ink-3">
               {isMac ? t("fastforward.cliInstallHint") : isWin ? t("fastforward.cliInstallHintWin") : t("fastforward.cliInstallHintLinux")}
             </p>
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-sunken px-2.5 py-1.5">
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-sunken px-2.5 py-1.5">
               <code className="min-w-0 flex-1 font-mono text-xs text-ink [overflow-wrap:anywhere]">{installCmd}</code>
               <Button
                 size="sm"
@@ -499,7 +499,7 @@ export function SetupChecklistCard({
                 className={
                   isCurrent
                     ? "rounded-xl border border-accent/40 bg-accent-soft/20 p-3"
-                    : "rounded-xl border border-line bg-surface p-3"
+                    : "rounded-xl bg-surface p-3"
                 }
               >
                 <div className="flex flex-wrap items-start gap-2.5">

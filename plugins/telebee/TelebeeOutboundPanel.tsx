@@ -176,7 +176,7 @@ export function TelebeeOutboundPanel({
         </div>
       </div>
 
-      <div className="space-y-2.5 rounded-xl border border-line bg-sunken/50 p-3">
+      <div className="space-y-2.5 rounded-xl bg-sunken p-3">
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="space-y-1 text-xs text-ink">
             <span>{t("telebee.outbound.assistantName")}</span>
@@ -186,7 +186,7 @@ export function TelebeeOutboundPanel({
               placeholder="Jessica"
               disabled={disabled || saving}
               onChange={(e) => { setSaved(false); setDraft((d) => ({ ...d, assistantName: e.target.value })); }}
-              className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+              className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
             />
           </label>
           <label className="space-y-1 text-xs text-ink">
@@ -196,7 +196,7 @@ export function TelebeeOutboundPanel({
               maxLength={120}
               disabled={disabled || saving}
               onChange={(e) => { setSaved(false); setDraft((d) => ({ ...d, onBehalfOf: e.target.value })); }}
-              className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+              className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
             />
           </label>
         </div>
@@ -208,7 +208,7 @@ export function TelebeeOutboundPanel({
               value={draft.language}
               disabled={disabled || saving}
               onChange={(e) => { setSaved(false); setDraft((d) => ({ ...d, language: e.target.value as TelebeeLanguage })); }}
-              className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+              className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
             >
               {TELEBEE_LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
             </select>
@@ -259,7 +259,7 @@ export function TelebeeOutboundPanel({
                   value={remoteDraft.voice}
                   disabled={disabled || saving}
                   onChange={(e) => { setSaved(false); setRemoteDraft((d) => ({ ...d, voice: e.target.value as TelebeeVoice })); }}
-                  className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                  className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
                 >
                   {TELEBEE_VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
                 </select>
@@ -270,7 +270,7 @@ export function TelebeeOutboundPanel({
                   value={remoteDraft.time_zone}
                   disabled={disabled || saving}
                   onChange={(e) => { setSaved(false); setRemoteDraft((d) => ({ ...d, time_zone: e.target.value })); }}
-                  className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                  className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
                 >
                   <option value="">{t("telebee.outbound.timeZoneAuto")}</option>
                   {LOCAL_TIME_ZONE && (

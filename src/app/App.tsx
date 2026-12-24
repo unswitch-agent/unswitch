@@ -13,26 +13,18 @@ import { REQUEST_KEY_STORAGE, STORAGE_KEYS, writeString } from "@/lib/storage";
 import { useApp } from "@/lib/store";
 import { Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
-import { CommandPalette } from "./CommandPalette";
 import { Shell } from "./Shell";
 import { Toasts } from "./Toasts";
 
 const Setup = lazyImport(() => import("@/features/setup/Setup"), (m) => m.Setup);
 const ModelDialog = lazyImport(() => import("@/features/models/ModelDialog"), (m) => m.ModelDialog);
-const ConnectionsPage = lazyImport(() => import("@/features/connections/ConnectionsPage"), (m) => m.ConnectionsPage);
-const SkillsPage = lazyImport(() => import("@/features/skills/SkillsPage"), (m) => m.SkillsPage);
 const ConnectDialog = lazyImport(() => import("@/features/connections/ConnectDialog"), (m) => m.ConnectDialog);
 const OtherAppSetupDialog = lazyImport(() => import("@/features/connections/OtherAppSetupDialog"), (m) => m.OtherAppSetupDialog);
-const ProjectsPage = lazyImport(() => import("@/features/projects/ProjectsPage"), (m) => m.ProjectsPage);
-const FilesPage = lazyImport(() => import("@/features/files/FilesPage"), (m) => m.FilesPage);
 const ProjectPage = lazyImport(() => import("@/features/projects/ProjectPage"), (m) => m.ProjectPage);
-const MemoryPage = lazyImport(() => import("@/features/memory/MemoryPage"), (m) => m.MemoryPage);
-const NotesPage = lazyImport(() => import("@/features/notes/NotesPage"), (m) => m.NotesPage);
-const CanvasPage = lazyImport(() => import("@/features/canvas/CanvasPage"), (m) => m.CanvasPage);
+const Hub = lazyImport(() => import("./Hub"), (m) => m.Hub);
 const DockPage = lazyImport(() => import("@/features/canvas/DockPage"), (m) => m.DockPage);
-const SchedulesPage = lazyImport(() => import("@/features/schedules/SchedulesPage"), (m) => m.SchedulesPage);
-const TodayPage = lazyImport(() => import("@/features/today/TodayPage"), (m) => m.TodayPage);
 const SettingsPage = lazyImport(() => import("@/features/settings/SettingsPage"), (m) => m.SettingsPage);
+const CommandPalette = lazyImport(() => import("./CommandPalette"), (m) => m.CommandPalette);
 const VoiceMode = lazyImport(() => import("@/features/voice/VoiceMode"), (m) => m.VoiceMode);
 
 /** Keeps theme, text size, HTML lang, and document title synchronized with settings. */
@@ -164,6 +156,13 @@ function PageFallback() {
   );
 }
 
+/** The address with no page. Opening the app goes to Start, unless the person turned it off. New chat, pressed later, stays a new chat. */
+function Home() {
+  const start = useApp((s) => s.settings.start !== false);
+  const { key, search } = useLocation();
+  return start && key === "default" && !search ? <Navigate to="/start" replace /> : <ChatPage />;
+}
+
 export function App() {
   const location = useLocation();
   const status = useApp((s) => s.status);
@@ -213,77 +212,13 @@ export function App() {
         <Routes>
           <Route path="/setup" element={<Suspense fallback={<PageFallback />}><Setup /></Suspense>} />
           <Route element={completed ? <Shell /> : <Navigate to="/setup" replace />}>
-            <Route index element={<ChatPage />} />
-            <Route path="today" element={<Suspense fallback={<PageFallback />}><TodayPage /></Suspense>} />
+            <Route index element={<Home />} />
             <Route path="chat/:chatId" element={<ChatPage />} />
-            <Route path="files" element={<Suspense fallback={<PageFallback />}><FilesPage /></Suspense>} />
-            <Route
-              path="projects"
-              element={
-                <Suspense fallback={<PageFallback />}>
-                  <ProjectsPage />
-                </Suspense>
-              }
-            />
-            <Route
-              path="projects/:projectId"
-              element={
-                <Suspense fallback={<PageFallback />}>
-                  <ProjectPage />
-                </Suspense>
-              }
-            />
-            <Route
-              path="connections"
-              element={
-                <Suspense fallback={<PageFallback />}>
-                  <ConnectionsPage />
-                </Suspense>
-              }
-            />
-            <Route
-              path="skills"
-              element={
-                <Suspense fallback={<PageFallback />}>
-                  <SkillsPage />
-                </Suspense>
-              }
-            />
-            <Route
-              path="memory"
-              element={
-                <Suspense fallback={<PageFallback />}>
-                  <MemoryPage />
-                </Suspense>
-              }
-            />
-            <Route
-              path="notes"
-              element={
-                <Suspense fallback={<PageFallback />}>
-                  <NotesPage />
-                </Suspense>
-              }
-            />
-            <Route path="canvas" element={<Suspense fallback={<PageFallback />}><CanvasPage /></Suspense>} />
+            <Route path="projects/:projectId" element={<Suspense fallback={<PageFallback />}><ProjectPage /></Suspense>} />
             <Route path="canvas/:dockId" element={canvas ? <Suspense fallback={<PageFallback />}><DockPage /></Suspense> : <Navigate to="/canvas" replace />} />
-            <Route
-              path="schedules"
-              element={
-                <Suspense fallback={<PageFallback />}>
-                  <SchedulesPage />
-                </Suspense>
-              }
-            />
-            <Route
-              path="settings"
-              element={
-                <Suspense fallback={<PageFallback />}>
-                  <SettingsPage />
-                </Suspense>
-              }
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="settings" element={<Suspense fallback={<PageFallback />}><SettingsPage /></Suspense>} />
+            {/* Start and every page that can be a tab beside it. An address that is none of them goes to a new chat. */}
+            <Route path="*" element={<Suspense fallback={<PageFallback />}><Hub /></Suspense>} />
           </Route>
         </Routes>
       </ErrorBoundary>
@@ -308,8 +243,11 @@ export function App() {
           </Suspense>
         </OverlayErrorBoundary>
       )}
+      {/* Loads right after startup, open or not, so the first letters typed after the shortcut are never lost. */}
       <OverlayErrorBoundary onError={() => useApp.getState().set({ paletteOpen: false })}>
-        <CommandPalette />
+        <Suspense fallback={null}>
+          <CommandPalette />
+        </Suspense>
       </OverlayErrorBoundary>
       {voiceFor !== null && (
         <OverlayErrorBoundary onError={() => useApp.getState().set({ voiceFor: null })}>

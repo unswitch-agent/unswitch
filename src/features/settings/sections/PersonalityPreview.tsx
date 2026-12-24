@@ -109,13 +109,13 @@ export function PersonalityPreview({ dials }: { dials: PersonalityDials }) {
   return (
     <Card className="p-4 sm:p-5" aria-live="polite">
       <div className="flex justify-end">
-        <p className="max-w-[85%] rounded-2xl bg-sunken px-4 py-2.5 text-[0.9375rem] text-ink">{t("memory.preview.prompt")}</p>
+        <p className="max-w-[85%] rounded-md bg-tile-accent px-4 py-2.5 text-[0.9375rem] text-white">{t("memory.preview.prompt")}</p>
       </div>
       <div className="prose-u mt-4">
         {body}
         <p>{closing}</p>
       </div>
-      <p className="mt-4 border-t border-line pt-3 text-[0.8125rem] text-ink-3">{t("memory.preview.disclaimer")}</p>
+      <p className="mt-4 border-t border-line pt-3 text-[0.875rem] text-ink-3">{t("memory.preview.disclaimer")}</p>
     </Card>
   );
 }

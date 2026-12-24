@@ -30,6 +30,7 @@ import {
   type MailTransportAccount,
   isDirectMailApp,
   normalizeImapError,
+  originalFiles,
   validateMailHeaderValue,
   validateMessageId,
 } from "./direct-mail-transport.ts";
@@ -407,6 +408,21 @@ export class DirectAccounts {
     });
   }
 
+  private async forwarded(app: DirectMailAppId, account: MailTransportAccount, original: unknown, signal?: AbortSignal): Promise<OutboundMailAttachment[]> {
+    if (original === undefined) return [];
+    await authorizeProviderSend();
+    const client = await mailReader(this.dataDir, app, account, "read", signal);
+    try {
+      await authorizeProviderSend();
+      await client.connect();
+      return await originalFiles(client, original);
+    } catch (err) {
+      throw app === "imap-mail" ? normalizeImapError(err) : app === "proton-mail" ? normalizeProtonBridgeError(err) : err;
+    } finally {
+      await client.logout().catch(() => client.close());
+    }
+  }
+
   submissionAccepted(accountId: unknown, effectId: unknown): boolean {
     return typeof effectId === "string" && this.directReadAll().some(row =>
       row.id === accountId && row.submissions?.includes(effectId));
@@ -429,7 +445,7 @@ export class DirectAccounts {
       const bccList = args.bcc ? parseSafeRecipients(args.bcc, "bcc", false) : [];
       const subject = validateMailHeaderValue(String(args.subject ?? ""), "subject");
       const inReplyTo = validateMessageId(args.in_reply_to);
-      const attachments = parseBrokerAttachments(args.attachments);
+      const attachments = [...parseBrokerAttachments(args.attachments), ...await this.forwarded(app, acct, args.forward, signal)];
       const from = validateMailHeaderValue(acct.email, "from");
       const options = buildSmtpTransportOptions(app, acct);
       await authorizeProviderSend();

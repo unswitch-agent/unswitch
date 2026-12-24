@@ -5,6 +5,7 @@ import { browserUse, type BrowserElementRef } from "../security/browser-use.ts";
 import { showInvisible } from "../connectors/review-card.ts";
 import { SHOP_READ_OPERATIONS, validateShopRequest } from "../connectors/shop-operations.ts";
 import { telebeeActionLabel, isTelebeeReadOperation, validateTelebeeRequest } from "../connectors/telebee-operations.ts";
+import { PageChanges } from "./page-changes.ts";
 import { parseTelebeeSettingsRoute } from "./telebee-transport.ts";
 import { TELEBEE_VAULT_KEY } from "../store/vault-paths.ts";
 import { DYNAMIC_CATALOG_SLUGS, VERIFIED_SEARCH_READS_LIST } from "../../shared/connector-policy-tables.mjs";
@@ -141,6 +142,8 @@ export class TransactionReview {
   }
 
   private connectorRequests = new WeakMap<Set<string>, PreparedConnectorRequests>();
+  /** Changes the person just made on the Inbox or Calendar page, each good for one matching request. */
+  readonly pages = new PageChanges();
   private telebeeSettingsIntents = new Map<string, { expires: number; valid: () => boolean }[]>();
 
   clearTelebeeSettings() {
@@ -206,6 +209,7 @@ export class TransactionReview {
   reset() {
     this.connectorRequests = new WeakMap();
     this.telebeeSettingsIntents.clear();
+    this.pages.clear();
     this.grants.invalidate();
   }
 
@@ -235,6 +239,21 @@ export class TransactionReview {
 
   async confirm(operation: string, value: unknown, signal: AbortSignal, unattended: boolean, expires?: number): Promise<void> {
     await this.review(operation, value, signal, unattended, expires);
+  }
+
+  /** A click on a page stands for one exact change. A chat, a task or a plugin can never use it. */
+  private async clicked(take: () => number | undefined): Promise<boolean> {
+    if (!this.grants.settingsContext || this.vault.locked) return false;
+    const expires = take();
+    if (expires === undefined) return false;
+    this.grants.bindOnce(expires);
+    await authorizeProviderSend();
+    return true;
+  }
+
+  /** One picture of a message the person asked to see. */
+  picture(url: unknown) {
+    if (!this.grants.fromWindow || this.vault.locked || this.pages.picture(url) === undefined) throw new Error("Choose the pictures to show again.");
   }
 
   /** Resolves to true when saved choices covered the change, so nobody was asked. */
@@ -313,6 +332,7 @@ export class TransactionReview {
           const reads = calls.filter(isRead);
           if (reads.length === calls.length) return permitReads(reads);
           const current = this.composioEnrollment();
+          if (await this.clicked(() => this.pages.hosted(calls))) return current();
           const changes = this.grants.changes.hosted(calls.filter(call => !isRead(call)));
           const covered = await approve("Composio · change or unverified operation", { session: params.args.session_id, calls }, changes);
           // Skipping the review of the whole batch must not also skip its reads.
@@ -416,6 +436,8 @@ export class TransactionReview {
         account: { owner, id: params.accountId, connectedAt: params.connectedAt } };
       return this.grants.accountRead(read, signal, [previous], previous.category);
     }
+    this.inspect(data);
+    if (await this.clicked(() => this.pages.direct(effect, params))) return;
     const change = directChange(effect, params);
     await this.review("Account operation · " + effect, data, signal, unattended, expires, change && [change]);
   }

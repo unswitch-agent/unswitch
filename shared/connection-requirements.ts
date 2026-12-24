@@ -1,9 +1,12 @@
 import { APP_IDS, type AppId, type Connection } from "./types/connections.ts";
 
-/** Setup and extension requirements use the same provider lists. Outlook covers both email and calendar. */
+/**
+ * Setup and extension requirements use the same provider lists. Outlook covers both email and calendar.
+ * The first one is what setup recommends: free, and nothing between this computer and the account.
+ */
 export const CONNECTION_GROUPS = {
-  email: ["gmail", "outlook", "imap-mail", "icloud-mail", "proton-mail", "yahoo-mail"],
-  calendar: ["google-calendar", "outlook", "mac-calendar", "caldav-calendar", "icloud-calendar"],
+  email: ["imap-mail", "icloud-mail", "proton-mail", "yahoo-mail", "gmail", "outlook"],
+  calendar: ["mac-calendar", "caldav-calendar", "icloud-calendar", "google-calendar", "outlook"],
   drive: ["google-drive", "onedrive", "icloud-drive"],
 } as const satisfies Record<string, readonly AppId[]>;
 

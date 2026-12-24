@@ -57,6 +57,7 @@ async function collectManifest() {
       { buildNotesTools },
       { buildScheduleTools },
       { buildDockTools },
+      { buildTileTools },
       { buildTodayTools, todayReportTool },
       { allDirectToolSpecs },
       { composioSpecs },
@@ -72,6 +73,7 @@ async function collectManifest() {
       import("../server/notes/tools.ts"),
       import("../server/schedules/tools.ts"),
       import("../server/docks/tools.ts"),
+      import("../server/tiles/tools.ts"),
       import("../server/today/tools.ts"),
       import("../server/connectors/direct/index.ts"),
       import("../server/connectors/composio/index.ts"),
@@ -98,6 +100,7 @@ async function collectManifest() {
     push(buildNotesTools(LOCAL_USER), "notes");
     push(buildScheduleTools(LOCAL_USER), "schedules");
     push(buildDockTools(), "canvas");
+    push(buildTileTools(), "tiles");
     push([...buildTodayTools(LOCAL_USER), todayReportTool(LOCAL_USER)], "today");
 
     for (const spec of allDirectToolSpecs()) {

@@ -1,7 +1,10 @@
 import { useT } from "@/lib/i18n";
 import { apiRequest } from "@/lib/api";
+import { jobState, jobTitle } from "./jobText";
 import { useJobReview } from "./useJobs";
+import { ListChecks } from "lucide-react";
 import { useState } from "react";
+import { TodayRow } from "./TodayRow";
 import type { InboxJobEntry } from "@shared/today-inbox";
 import { weeklySections } from "@shared/weekly-draft";
 import { Button } from "@/design/ui";
@@ -48,7 +51,7 @@ export function JobInboxCard({
   onControl: (runId: string, expectedRevision: number, action: "pause" | "resume" | "cancel" | "reconcile") => Promise<boolean>;
 }) {
   const t = useT();
-  const { occurrence, title, reviews, effects } = entry;
+  const { occurrence, reviews, effects } = entry;
   const pendingReview = reviews.find((r) => r.state === "pending");
   const weekly = pendingReview?.stepId === "weekly-private-review" && pendingReview.proposedOperation.operationClass === "local-pure";
   const uncertainEffects = effects.filter((e) => e.state === "pending" || e.state === "uncertain");
@@ -63,14 +66,50 @@ export function JobInboxCard({
   const activeSec = Math.round(occurrence.activeMs / 1000);
   const waitSec = Math.round(occurrence.waitingMs / 1000);
 
+  const controls = (
+    <>
+      {uncertainEffects.length > 0 && (
+        <Button
+          variant="secondary"
+          disabled={busy}
+          onClick={() => void onControl(occurrence.runId, occurrence.revision, "reconcile")}
+        >
+          {t("job.check")}
+        </Button>
+      )}
+      {occurrence.state === "paused" && uncertainEffects.length === 0 && !occurrence.quarantined && (
+        <Button
+          variant="secondary"
+          disabled={busy}
+          onClick={() => void onControl(occurrence.runId, occurrence.revision, "resume")}
+        >
+          {t("job.resume")}
+        </Button>
+      )}
+      {(occurrence.state === "queued" || occurrence.state === "running") && (
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() => void onControl(occurrence.runId, occurrence.revision, "pause")}
+        >
+          {t("job.pause")}
+        </Button>
+      )}
+      {!pendingReview && occurrence.state !== "completed" && occurrence.state !== "cancelled" && occurrence.state !== "expired" && (
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() => void onControl(occurrence.runId, occurrence.revision, "cancel")}
+        >
+          {t("job.cancel")}
+        </Button>
+      )}
+    </>
+  );
   return (
-    <div className="space-y-3 rounded-2xl border border-line bg-surface p-4 text-sm [overflow-wrap:anywhere] sm:p-5">
-      <div>
-        <h3 className="text-base font-semibold text-ink">{entry.origin === "chat" && title === "Weekly project update" ? t("job.weekly") : title}</h3>
-        {!weekly && <p className="mt-0.5 text-[0.8125rem] text-ink-2">{t(occurrence.state === "uncertain" ? "job.unknown" : `job.${occurrence.state}`)}</p>}
-      </div>
+    <TodayRow icon={<ListChecks className="size-5.5" />} tone={pendingReview || occurrence.state === "waiting-input" || uncertainEffects.length ? "hot" : "deep"} title={jobTitle(entry, t)} meta={!weekly && jobState(entry, t)} actions={controls}>
 
-      {!weekly && occurrence.summary && <p className="text-sm text-ink-2">{occurrence.summary === "Private draft reviewed" ? t("job.reviewed") : occurrence.summary}</p>}
+      {!weekly && occurrence.summary && <p>{occurrence.summary === "Private draft reviewed" ? t("job.reviewed") : occurrence.summary}</p>}
 
       {occurrence.state === "completed" && entry.origin !== "today-goal" && <details onToggle={async e => {
         if (!e.currentTarget.open || preview) return;
@@ -88,7 +127,7 @@ export function JobInboxCard({
         {onDelivery && delivery && <Button size="sm" disabled={busy} onClick={() => onDelivery(delivery)}>{t("job.prepare")}</Button>}
       </details>}
       {uncertainEffects.length > 0 && (
-        <div className="rounded-lg border border-warn/40 bg-warn/10 px-2.5 py-2 text-xs text-ink">
+        <div className="rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-ink">
           {t("job.uncertain",{count:uncertainEffects.length})}
         </div>
       )}
@@ -100,7 +139,7 @@ export function JobInboxCard({
         <div className="space-y-2">
           {!weekly && <div className="font-medium">{pendingReview.title}</div>}
           <p>{weekly ? t("job.reviewBody") : pendingReview.summary}</p>
-          <p className="text-[0.8125rem] text-ink-2">{t("job.destination")} · {weekly ? t("job.destinationLocal") : pendingReview.proposedOperation.destination}</p>
+          <p className="text-sm">{t("job.destination")} · {weekly ? t("job.destinationLocal") : pendingReview.proposedOperation.destination}</p>
           <details key={pendingReview.reviewId} open={!weekly} onToggle={event => {
             if (weekly && event.currentTarget.open) setOpenedReview(pendingReview.reviewId);
           }}>
@@ -117,7 +156,7 @@ export function JobInboxCard({
                     onChange={(e) => setDraft(e.target.value)}
                     aria-label={t("job.edit")}
                     rows={8}
-                    className="w-full rounded-lg border border-line bg-surface p-2 text-[0.9375rem] text-ink"
+                    className="w-full rounded-lg border border-line-strong bg-surface p-2 text-[0.9375rem] text-ink"
                   />
                   <div className="flex flex-wrap gap-2">
                     <Button
@@ -201,53 +240,11 @@ export function JobInboxCard({
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2 empty:hidden">
-        {uncertainEffects.length > 0 && (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            onClick={() => void onControl(occurrence.runId, occurrence.revision, "reconcile")}
-          >
-            {t("job.check")}
-          </Button>
-        )}
-        {occurrence.state === "paused" && uncertainEffects.length === 0 && !occurrence.quarantined && (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            onClick={() => void onControl(occurrence.runId, occurrence.revision, "resume")}
-          >
-            {t("job.resume")}
-          </Button>
-        )}
-        {(occurrence.state === "queued" || occurrence.state === "running") && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => void onControl(occurrence.runId, occurrence.revision, "pause")}
-          >
-            {t("job.pause")}
-          </Button>
-        )}
-        {!pendingReview && occurrence.state !== "completed" && occurrence.state !== "cancelled" && occurrence.state !== "expired" && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => void onControl(occurrence.runId, occurrence.revision, "cancel")}
-          >
-            {t("job.cancel")}
-          </Button>
-        )}
-      </div>
-      <details className="text-[0.8125rem] text-ink-2">
-        <summary className="cursor-pointer py-1">{t("today.history")}</summary>
+      <details>
+        <summary className="text-[0.9375rem]">{t("today.history")}</summary>
         <p>{entry.origin} · {t("job.timing", { revision: occurrence.revision, active: activeSec, wait: waitSec })}</p>
       </details>
-    </div>
+    </TodayRow>
   );
 }
 
@@ -268,7 +265,7 @@ function Question({runId,busy,submit}:{runId:string;busy:boolean;submit:(id:stri
     event.preventDefault();
     if (!busy && answer.trim()) void submit(question.questionId,answer);
   }}>
-    <label>{question.prompt}<textarea className="block w-full border border-line" maxLength={4000}
+    <label>{question.prompt}<textarea className="block w-full border border-line-strong" maxLength={4000}
       value={answer} onChange={event => setAnswer(event.target.value)} /></label>
     <Button type="submit" disabled={busy || !answer.trim()}>{t("job.answer")}</Button>
   </form>;

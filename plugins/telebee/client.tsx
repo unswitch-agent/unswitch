@@ -204,7 +204,7 @@ function TelebeeSettings() {
           </button>
 
           {showKeyForm && (
-            <div className="space-y-2 rounded-xl border border-line bg-sunken/50 p-3">
+            <div className="space-y-2 rounded-xl bg-sunken p-3">
               <label htmlFor={keyFieldId} className="block text-xs font-medium text-ink">{t("telebee.apiKeyLabel")}</label>
               <SecretInput
                 id={keyFieldId}

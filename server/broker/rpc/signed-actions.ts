@@ -15,6 +15,7 @@ import type { EncryptedVaultStore } from "../../store/credentials.ts";
 import type { BrowserAuthority } from "../browser-authority.ts";
 import { applyBrowserLogin } from "../browser-logins.ts";
 import type { BrowserSessions } from "../browser-sessions.ts";
+import { isPageChange } from "../page-changes.ts";
 import type { TransactionReview } from "../transaction.ts";
 import { LiveOwnerLeases } from "../live-owner-leases.ts";
 import type { DirectAccounts } from "../direct-accounts.ts";
@@ -180,7 +181,7 @@ export class BrokerSignedActionGate {
       (params.method === "POST" && pathname === "/api/plugins/telebee/groups") ||
       (params.method === "PATCH" && /^\/api\/plugins\/telebee\/groups\/[^/]+$/.test(pathname));
     const chatSend = params.method === "POST" && /^\/api\/chats\/([\w-]+)\/messages$/.exec(pathname);
-    const maxSignedBytes = chatSend ? MAX_STANDARD_BODY_BYTES : isMcpEnroll || isTelebeeGroupWrite ? 65_536 : 16_384;
+    const maxSignedBytes = chatSend || isPageChange(String(params.method), pathname) ? MAX_STANDARD_BODY_BYTES : isMcpEnroll || isTelebeeGroupWrite ? 65_536 : 16_384;
     const hasVerifiedBody =
       typeof params.signedBody === "string" &&
       Buffer.byteLength(params.signedBody) <= maxSignedBytes &&
@@ -189,6 +190,7 @@ export class BrokerSignedActionGate {
     const connection = APP_IDS.find(app => pathname === "/api/connections/" + app);
     const health = /^\/api\/connections\/health\/(garmin|oura)\/policy$/.exec(pathname)?.[1];
     const healthChat = /^\/api\/connections\/health\/(garmin|oura)\/permissions\/([\w-]+)$/.exec(pathname);
+    const page = /^\/api\/pages\/([a-z]+)\/accounts$/.exec(pathname)?.[1];
     const generationAtVerification = this.signedCommitResetGen;
     const session = verified.sessionId;
     const liveSession = () => !!session && !channel.destroyed && generationAtVerification === this.signedCommitResetGen &&
@@ -267,6 +269,9 @@ export class BrokerSignedActionGate {
       if (update || scheduled || changeEdit) deferredAction = () => { update?.(); scheduled?.(); changeEdit?.(); return { permissionUpdated: true }; };
     } else if (changeEdit) {
       deferredAction = () => { changeEdit(); return { permissionUpdated: true }; };
+    } else if (params.method === "PUT" && page) {
+      const change = grants.pageSettings(page, signedJson(), liveSession);
+      if (change) deferredAction = () => { change(); return { permissionUpdated: true }; };
     } else if (params.method === "PATCH" && pathname === "/api/settings/scheduled-connectors") {
       const body = signedJson();
       // Turning a connector off also withdraws the choice that only schedules use.
@@ -466,6 +471,8 @@ export class BrokerSignedActionGate {
       );
       if (telebeeSettings) deferredAction = () => { telebeeSettings(); return {}; };
     }
+    const pageChange = deferredAction ? undefined : this.deps.transactions.pages.authorize(String(params.method), pathname, signedJson(), liveSession);
+    if (pageChange) deferredAction = () => { pageChange(); return { permissionUpdated: true }; };
 
     if (!deferredAction) return verifiedPublic;
     if (params.deferCommit === true) {

@@ -16,7 +16,7 @@ function Keys({ keys, then }: { keys: string[]; then?: string }) {
       {keys.map((k) => (
         <Kbd key={k}>{k}</Kbd>
       ))}
-      {then && <span className="text-[0.8125rem] text-ink-3">{then}</span>}
+      {then && <span className="text-[0.875rem] text-ink-3">{then}</span>}
     </span>
   );
 }
@@ -88,7 +88,7 @@ export function HelpSection() {
           title={
             <span className="inline-flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
               <span>{`${brandName} ${runtime?.version ?? ""}`.trim()}</span>
-              <span className="text-[0.6875rem] font-medium tracking-[0.03em] text-ink-3 lowercase">
+              <span className="text-[0.75rem] font-medium tracking-[0.03em] text-ink-3 lowercase">
                 {t("common.experimental")}
               </span>
             </span>

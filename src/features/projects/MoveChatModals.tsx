@@ -332,7 +332,7 @@ export function AddExistingChatsModal({ project, onClose }: { project: Project; 
                   </span>
                   <span className="shrink-0 text-right">
                     {owner && (
-                      <span className="mb-0.5 inline-flex max-w-28 items-center gap-1 rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] text-ink-2">
+                      <span className="mb-0.5 inline-flex max-w-28 items-center gap-1 rounded-md bg-sunken px-2 py-0.5 text-[0.75rem] text-ink-2">
                         <FolderClosed className="size-3 shrink-0" aria-hidden />
                         <span className="truncate">{owner.name}</span>
                       </span>

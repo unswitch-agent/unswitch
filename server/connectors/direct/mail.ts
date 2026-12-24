@@ -57,7 +57,7 @@ import {
 
 const MAX_OUTBOUND_MAIL_BYTES = MAX_STANDARD_BODY_BYTES;
 
-function explainMailError(app: DirectMailAppId, err: unknown, verifying = false): Error {
+export function explainMailError(app: DirectMailAppId, err: unknown, verifying = false): Error {
   if (isPermissionRefusal(err)) return err;
   if (app === "imap-mail") return normalizeImapError(err, verifying);
   const raw = err instanceof Error ? err.message : String(err);

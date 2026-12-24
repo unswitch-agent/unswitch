@@ -29,8 +29,8 @@ function OptionCard({ value, selected, icon, title, badge, description, saving, 
   return (
     <div
       className={cn(
-        "rounded-2xl border bg-surface transition-colors",
-        selected ? "border-accent bg-accent-soft/40" : "border-line-strong hover:border-accent-line",
+        "rounded-2xl border-2 bg-surface transition-colors",
+        selected ? "border-accent" : "border-transparent hover:border-line-strong",
       )}
     >
       <RadioGroup.Item
@@ -42,12 +42,12 @@ function OptionCard({ value, selected, icon, title, badge, description, saving, 
           <span className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-ink">{title}</span>
             {badge && (
-              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-semibold text-accent">
+              <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[0.75rem] font-semibold text-accent">
                 {badge}
               </span>
             )}
           </span>
-          <span className="mt-0.5 block text-[0.8125rem] leading-relaxed text-ink-2">{description}</span>
+          <span className="mt-0.5 block text-[0.875rem] leading-relaxed text-ink-2">{description}</span>
         </span>
         <span
           className={cn(
@@ -198,7 +198,7 @@ export function NotesPreference() {
         badge={t("notes.pref.builtinBadge")}
         description={t("notes.pref.builtinDesc")}
       >
-        <div className="rounded-xl bg-sunken px-3.5 py-2.5 text-[0.8125rem] text-ink-2">
+        <div className="rounded-xl bg-sunken px-3.5 py-2.5 text-[0.875rem] text-ink-2">
           <p className="font-medium text-ink">{t("notes.pref.folderLabel")}</p>
           <p className="mt-0.5 truncate font-mono text-xs text-ink-3" title={rootPath}>
             {rootPath || t("notes.pref.defaultFolderFallback")}
@@ -224,7 +224,7 @@ export function NotesPreference() {
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-sunken px-3.5 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-[0.8125rem] font-medium text-ink">{t("notes.pref.vaultFolderLabel")}</p>
+                  <p className="text-[0.875rem] font-medium text-ink">{t("notes.pref.vaultFolderLabel")}</p>
                   {checkedVault && (checkedVault.vaultIssue
                     ? <StatusPill tone="warn">{t(checkedVault.vaultIssue === "permission" ? "notes.vaultPermission" : "notes.vaultUnavailable")}</StatusPill>
                     : <StatusPill tone="ok">{t("notes.pref.vaultReady")}</StatusPill>)}
@@ -251,7 +251,7 @@ export function NotesPreference() {
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-sunken px-3.5 py-3">
-              <p className="min-w-0 flex-1 text-[0.8125rem] text-ink-2">{t("notes.pref.pickVaultHint")}</p>
+              <p className="min-w-0 flex-1 text-[0.875rem] text-ink-2">{t("notes.pref.pickVaultHint")}</p>
               <Button variant="primary" size="sm" icon={<FolderOpen className="size-3.5" />} onClick={() => setPickingVault(true)}>
                 {t("notes.pref.pickVaultBtn")}
               </Button>
@@ -286,7 +286,7 @@ export function NotesPreference() {
           {!composioLive && <ComposioAccount compact />}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-sunken px-3.5 py-2.5">
             <div className="min-w-0 flex-1">
-              <p className="text-[0.8125rem] font-medium text-ink">{notion?.name ?? "Notion"}</p>
+              <p className="text-[0.875rem] font-medium text-ink">{notion?.name ?? "Notion"}</p>
               <p className="mt-0.5 truncate text-xs text-ink-3">{notionSubtitle}</p>
             </div>
             {notionReady ? (

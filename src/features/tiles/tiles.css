@@ -1,0 +1,25 @@
+/* Pages and dialogs about one tile. What is on the tile, and its full view, are in @unswitch/cards. */
+
+/* The file a tile came from, with the room it needs. */
+.tile-file { height: max(26rem, calc(100dvh - 18rem)); overflow: hidden; background: var(--surface); container-type: inline-size; }
+.tile-file[data-kind="audio"] { height: auto; }
+
+/* The same tile at its four sizes, in the shape each one has on Start. */
+.tile-sizes { --unit: min(5rem, (100cqw - 1.5rem) / 4); display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1rem; container-type: inline-size; }
+.tile-size { display: grid; gap: 0.375rem; padding: 0.375rem; text-align: start; }
+.tile-size .uc-tile { display: block; width: calc(var(--w) * var(--unit) + (var(--w) - 1) * 0.5rem); height: calc(var(--h) * var(--unit) + (var(--h) - 1) * 0.5rem); }
+.tile-size[data-size="small"] { --w: 1; --h: 1; }
+.tile-size[data-size="medium"] { --w: 2; --h: 2; }
+.tile-size[data-size="wide"] { --w: 4; --h: 2; }
+.tile-size[data-size="large"] { --w: 4; --h: 4; }
+.tile-size[data-state="checked"] { outline: 2px solid var(--accent); }
+.tile-size[data-state="checked"] .tile-size-name { color: var(--accent); font-weight: 600; }
+.tile-size-name { color: var(--ink-2); font-size: 0.8125rem; }
+
+/* What a new tile can be, each shown with an example. */
+.tile-types { display: grid; gap: 0.75rem; margin-top: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(calc(50% - 0.375rem), 10.5rem), 1fr)); }
+.tile-types button { display: grid; width: 100%; gap: 0.375rem; padding: 0.375rem; text-align: start; }
+.tile-types button:hover { background: var(--hover); }
+.tile-types button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.tile-types .uc-tile { display: block; aspect-ratio: 1; }
+.tile-types strong { font-size: 0.8125rem; font-weight: 500; }

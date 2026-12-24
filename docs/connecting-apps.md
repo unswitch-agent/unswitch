@@ -92,6 +92,31 @@ For Outlook, an email address alone cannot identify your gateway. [IMAP and SMTP
 
 Ask to list your calendars or check a date range. For edits and deletions, list the event first. Unswitch needs an individual `.ics` address and a strong version tag to check that the reviewed event is still current. If the server does not provide both, make the change in the calendar app.
 
+### The Calendar and Inbox pages
+
+Connected calendars and mail can also appear on the **Calendar** and **Inbox** pages. Unswitch reads them itself, without a chat model, a prompt or a scheduled task. Choose **Show here** on the page, **Show on your Calendar page** or **Show in your Inbox** after connecting, or the switch in the connection's details. This works for every calendar and mail connection, including Google Calendar, Gmail and Outlook through Composio, with the connection you already have.
+
+This choice covers the page alone. Chats and scheduled tasks keep their own **Reads** setting.
+
+You can also change things there. Pressing **Send**, **Delete** or **Save** does that one thing and nothing else, so no second approval follows. Set **Changes** to **Read only** in the connection's details to turn this off.
+
+What you have open goes along when you write in the message box: one message, event or task, the ones you ticked, or everything in view. The label above the box says which, and its **×** leaves it out. Nothing reaches a model until you send.
+
+**Calendar.** Unswitch keeps the last month and the next three months of events in your encrypted profile and deletes them when you turn the calendar off here or disconnect it. Double-click an event to change or delete it, or a free time to add one. Ask in the message box to change events that repeat or have guests.
+
+**Inbox.** You see the newest 50 messages of each account. The list stays in memory and is gone when Unswitch closes. A message is read when you open it and keeps its formatting. Opening it doesn't mark it as read, and pictures stay off until you choose **Show pictures**. **Folders** opens the account's other folders. Tick messages to mark, archive, move or delete several at once.
+
+| Account | Mail on the page | Events on the page |
+| --- | --- | --- |
+| IMAP / SMTP | Everything | |
+| Mac Calendar | | Add, change and delete. Notes aren't shown. |
+| CalDAV | | Add, change and delete. Google accounts can't add, and Outlook through DavMail can't delete. |
+| Gmail through Composio | Everything, but forwarding leaves files behind | |
+| Outlook through Composio | Reply, forward without files, and mark as read | Look only |
+| Google Calendar through Composio | | Add only |
+
+A page checks again when you open it, at most every five minutes, or when you choose **Update now**. Start refreshes only direct connections, because reads through Composio can count against your plan.
+
 ### Credentials and access
 
 Direct connections bypass Composio. Unswitch keeps passwords and tokens for these connections in the encrypted vault on this computer. It renews Google Calendar and Microsoft mail access as needed. Approved content can still reach your chosen model and remain in chat history. Adding a direct account leaves existing Composio connections intact. If you are switching, remove the old connection and revoke its access with the provider.
@@ -101,7 +126,7 @@ Direct connections bypass Composio. Unswitch keeps passwords and tokens for thes
 Gmail, Google Calendar, Google Drive, Docs, Sheets, Slides, Google Meet, Outlook, OneDrive, Microsoft Teams, Zoom, Slack and Notion connect through **your own Composio account** using browser OAuth sign-in. Unswitch uses no shared project key, and you can sign in without copying an API key.
 
 ### How to Connect
-1. Open **Connections** in the sidebar.
+1. Open **Connections** in the menu.
 2. Click **Sign in to Composio** and finish signing in (or creating a free account) on Composio's page.
 3. On a new computer, sign in to the same Composio account. Unswitch checks for existing accounts and reuses them. Permissions you granted in Unswitch on another computer stay on that computer.
 4. For an app that still needs setup, click **Connect**. Unswitch checks for existing accounts before opening a sign-in page. If no tab opens, use **Open the sign-in page** or **Open Composio Connect** when offered. Choose **Add account** only to link a different account.
@@ -200,7 +225,7 @@ Supported hosted and direct accounts, local files, Notes, documents, memory, bui
 
 Each briefing card covers one topic. For a cited Gmail message, **Open in Gmail** opens the original conversation. If Gmail cannot locate it, use **Search Gmail** and check the account shown on the card. **View activity** opens the Unswitch run, including the report for older cards that lack message links.
 
-Open **Today** in the sidebar to set up your first briefing. You can also use **Settings → Today**. Select specific connected accounts, Notes, saved memory or projects. To limit Slack to certain conversations, enter the channel IDs. Each selected project is checked separately. New accounts are never added automatically.
+Open **Today** in the menu to set up your first briefing. You can also use **Settings → Today**. Select specific connected accounts, Notes, saved memory or projects. To limit Slack to certain conversations, enter the channel IDs. Each selected project is checked separately. New accounts are never added automatically.
 
 By default the morning brief is at 8 AM on weekdays. Checks continue every two hours until 6 PM using the host computer’s clock. Choose any interval from 15 minutes to 12 hours. Set reminder minutes to zero to turn off reminders. **Check now** starts a fresh background check. **Pause** stops Today independently of Scheduled tasks.
 

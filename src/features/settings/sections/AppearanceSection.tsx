@@ -12,6 +12,7 @@ export function AppearanceSection() {
   const theme = useApp((s) => s.settings.theme);
   const textSize = useApp((s) => s.settings.textSize);
   const canvas = useApp((s) => s.settings.canvas === true);
+  const start = useApp((s) => s.settings.start !== false);
   const profileName = useApp((s) => s.settings.profileName);
   const [name, setName] = useState(profileName);
 
@@ -65,6 +66,9 @@ export function AppearanceSection() {
               { value: "large", label: t("settings.appearance.sizeLarge") },
             ]}
           />
+        </SettingRow>
+        <SettingRow title={t("settings.appearance.start")} description={t("settings.appearance.startDesc")}>
+          <Switch checked={start} onChange={(on) => void useApp.getState().patchSettings({ start: on })} label={t("settings.appearance.start")} />
         </SettingRow>
         <SettingRow title={t("settings.appearance.canvas")} description={t("settings.appearance.canvasDesc")}>
           <Switch checked={canvas} onChange={(on) => void useApp.getState().patchSettings({ canvas: on })} label={t("settings.appearance.canvas")} />

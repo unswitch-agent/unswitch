@@ -113,10 +113,10 @@ export function AddMemoryModal({ open, onOpenChange }: { open: boolean; onOpenCh
             </Select>
           </Field>
         </div>
-        <label className="flex cursor-pointer items-start justify-between gap-5 rounded-2xl border border-line px-4 py-3.5">
+        <label className="flex cursor-pointer items-start justify-between gap-5 rounded-2xl bg-surface px-4 py-3.5">
           <span>
-            <span className="block text-[0.9375rem] font-medium text-ink">{t("memory.row.alwaysKeep")}</span>
-            <span className="mt-0.5 block text-[0.8125rem] leading-relaxed text-ink-3">
+            <span className="block row-title">{t("memory.row.alwaysKeep")}</span>
+            <span className="mt-0.5 block text-[0.875rem] leading-relaxed text-ink-3">
               {fits
                 ? t("memory.addModal.alwaysDesc")
                 : t("memory.addModal.alwaysFull", { remaining: Math.max(0, room).toLocaleString(locale) })}
@@ -146,7 +146,7 @@ export function AddMemoryModal({ open, onOpenChange }: { open: boolean; onOpenCh
               max={maxExpiryDate}
               disabled={effectiveAlways}
               onChange={(e) => setExpiresDate(e.target.value)}
-              className="h-10 rounded-xl border border-line bg-surface px-3 text-sm text-ink outline-none transition-colors focus:border-accent disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-10 rounded-xl border border-line-strong bg-surface px-3 text-sm text-ink outline-none transition-colors focus:border-accent disabled:cursor-not-allowed disabled:opacity-50"
             />
             <button
               type="button"

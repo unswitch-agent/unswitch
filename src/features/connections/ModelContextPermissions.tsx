@@ -44,7 +44,7 @@ export function ModelContextPermissions({ destination }: { destination?: string 
   return (
     <div>
       {!destination && providers.length > 1 && (
-        <select aria-label={t("disclosure.modelPermissions")} className="mb-2 max-w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm"
+        <select aria-label={t("disclosure.modelPermissions")} className="mb-2 max-w-full rounded-lg border border-line-strong bg-surface px-2 py-2 text-sm"
           value={provider} onChange={event => setSelected(event.target.value)}>
           {providers.map(id => <option key={id} value={id}>{id}</option>)}
         </select>

@@ -42,6 +42,8 @@ function hostedChange(call: HostedCall): AccountChanges | undefined {
 function mailChange(args: Record<string, unknown>, op: unknown, kind: ActionKind) {
   const placement = isRecord(args.reviewedPlacement) ? args.reviewedPlacement : undefined;
   const folder = placement?.folder ?? "";
+  // Files taken from another message were not part of the saved choice.
+  if (op === "send" && args.forward !== undefined) return;
   if (op === "send") return recipientSendScopes([args.to, args.cc, args.bcc]).flatMap(s => scoped(s.effect, s.target) ?? []);
   if (op === "draft") return scoped("folderDraft", folder);
   if (op === "delete") return args.permanently_delete === true ? scoped("deleteMail", null) : scoped("trashMail", folder);

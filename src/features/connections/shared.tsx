@@ -65,10 +65,10 @@ export function ConnectedAccountsSummary({
   if (variant === "existing") {
     if (!accounts.length) return null;
     return (
-      <div className="rounded-xl border border-line bg-sunken/70 px-3.5 py-3">
+      <div className="rounded-xl bg-sunken px-3.5 py-3">
         <div className="flex items-center gap-2.5">
           <AppIcon app={conn.app} size="sm" />
-          <p className="text-[0.8125rem] font-semibold text-ink">{tr("connectDialog.alreadyConnectedAccounts")}</p>
+          <p className="text-[0.875rem] font-semibold text-ink">{tr("connectDialog.alreadyConnectedAccounts")}</p>
         </div>
         <ul className="mt-2 space-y-1 pl-1 text-sm text-ink-2">
           {accounts.map((a) => (
@@ -82,7 +82,7 @@ export function ConnectedAccountsSummary({
   }
   if (accounts.length > 1) {
     return (
-      <div className="mt-3 w-full max-w-sm rounded-xl border border-line bg-sunken/70 px-3.5 py-2.5 text-left">
+      <div className="mt-3 w-full max-w-sm rounded-xl bg-sunken px-3.5 py-2.5 text-left">
         <p className="text-xs font-semibold text-ink-3">{tr("connectDialog.connectedAccounts")}</p>
         <ul className="mt-1.5 space-y-1 text-sm text-ink">
           {accounts.map((a) => (

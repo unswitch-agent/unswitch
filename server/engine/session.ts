@@ -14,6 +14,7 @@ import { connectionIsOff, connectionPolicyBinding } from "../connectors/connecti
 import { directAuthorization } from "../connectors/direct/authorization.ts";
 import { commitPermission, PermissionSaveError } from "../store/permission-commit.ts";
 import { SAVED_FILES } from "../files/saved-scope.ts";
+import type { PageContext } from "../../shared/chat-about.ts";
 import { reviewedFolder } from "../files/grants.ts";
 import { isMemoryExpired } from "../memory/store.ts";
 import { permissionRevision, whileWaiting } from "../security/permission-revision.ts";
@@ -143,7 +144,7 @@ export interface ToolResultInfo {
   paged?: boolean;
   images?: ToolImageBlock[];
   didReadPrivate?: boolean;
-  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; notePaths?: string[]; dockId?: string; panel?: ToolOutcome["panel"]; links?: ToolOutcome["links"] };
+  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; notePaths?: string[]; dockId?: string; tileId?: ToolOutcome["tileId"]; panel?: ToolOutcome["panel"]; links?: ToolOutcome["links"] };
   durationMs?: number;
 }
 
@@ -248,6 +249,8 @@ export interface RunSessionOptions {
   attachmentEvidence?: { text?: string; opaque: boolean };
   /** Text written by a card from another conversation, from `cardExcerpt`. */
   cardEvidence?: { text: string; opaque: boolean };
+  /** What was open on the page the message was written on. The app looked it up by itself. */
+  page?: PageContext;
   /** True when the caller is about to extract current-turn PDF attachments asynchronously before the turn runs. */
   deferredAttachments?: boolean;
   /** Server-internal prompt content override (used by voice barge-in redirection to pass completed-step context while displaying clean spoken text). */
@@ -447,6 +450,7 @@ export class RunSession {
     // A fresh conversation can later acquire private source labels without adding an identifier.
     if (!retained && !chatModelSources(chat).length) this.persistEvidence();
     if (options.cardEvidence) this.recordPromptSource(SAVED_FILES, true, options.cardEvidence.text, options.cardEvidence.opaque);
+    if (options.page) this.recordPage(options.page);
     if (options.attachmentEvidence) {
       this.recordPromptSource("attachment", true, options.attachmentEvidence.text, options.attachmentEvidence.opaque);
     } else if (options.deferredAttachments) {
@@ -881,6 +885,10 @@ export class RunSession {
         this.exposureRevision++;
       }
     }
+  }
+
+  recordPage({ evidence }: PageContext): void {
+    for (const { source, text, incomplete } of evidence) this.recordPromptSource(source, true, text, incomplete);
   }
 
   recordPromptSource(source: string, external = false, evidence?: string, opaque = false): void {
@@ -2592,6 +2600,7 @@ export class RunSession {
       if (!this.liveDelegation) part.summary = result.details?.summary;
       if (result.details?.notePaths?.length) part.notePaths = result.details.notePaths;
       if (result.details?.dockId) part.dockId = result.details.dockId;
+      if (result.details?.tileId) part.tileId = result.details.tileId;
       if (spec?.app) {
         const conn = this.connection(spec.app);
         if (conn) conn.lastUsedAt = Date.now();
@@ -3001,6 +3010,7 @@ export class RunSession {
           suggestionId: out.suggestionId,
           ...(out.notePaths?.length ? { notePaths: out.notePaths.filter(validNotePath).slice(0, 12) } : {}),
           ...(out.dockId ? { dockId: out.dockId } : {}),
+          ...(out.tileId ? { tileId: out.tileId } : {}),
           ...(out.panel ? { panel: out.panel } : {}),
           links: out.links,
         },

@@ -2,7 +2,7 @@
 
 **Deferred draft · Not approved for implementation**
 
-[Canvas](../canvas.md) · Next: [Component library](component-library.md)
+[Canvas](../canvas.md) · Next: [Markdown views](markdown-views.md)
 
 Add Hosted Browser, charts and calendar to a dock, then let a panel follow a value in another one. This is the expected next step if the first release passes its two-week test. Browser and charts come first. Calendar follows because it needs more new groundwork.
 

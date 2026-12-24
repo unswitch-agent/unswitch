@@ -19,6 +19,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { BRAND, brandCopy, REQUEST_KEY_HEADER } from "../../shared/brand.ts";
 export { REQUEST_KEY_HEADER };
 import { getBrokerClient } from "../broker/client.ts";
+import { isPageChange } from "../broker/page-changes.ts";
 import { sameSecret } from "../broker/protocol.ts";
 import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { MAX_STANDARD_BODY_BYTES } from "./http-gateway.ts";
@@ -314,6 +315,7 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
   const upper = method.toUpperCase();
   if (upper === "GET") return pathname === "/api/plugins/telebee/preferences" || pathname === "/api/plugins/telebee/groups";
   if ((upper === "PUT" || upper === "DELETE") && pathname === "/api/connections/model-context") return true;
+  if (upper === "PUT") return /^\/api\/pages\/[a-z]+\/accounts$/.test(pathname);
   if (upper === "PATCH") return pathname === "/api/plugins/openbudget/permissions" ||
     pathname === "/api/plugins/telebee/preferences" ||
     /^\/api\/plugins\/telebee\/groups\/[^/]+$/.test(pathname) ||
@@ -321,7 +323,7 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
     pathname === "/api/settings/browser-sites" || pathname === "/api/settings/browser-chat-typing" ||
     /^\/api\/connections\/(?:[\w-]+|[\w-]+\/sensitive-changes|health\/(?:garmin|oura)\/policy)$/.test(pathname);
   if (upper === "POST") {
-    return (
+    return isPageChange(upper, pathname) || (
       /^\/api\/providers\/[\w-]+\/verify$/.test(pathname) ||
       /^\/api\/chats\/[\w-]+\/messages$/.test(pathname) ||
       pathname === "/api/reset" ||
@@ -372,7 +374,7 @@ async function verifyBrowserRequest(c: Context) {
     (routeCommits && c.req.method !== "GET" && (c.req.method !== "DELETE" || pathname === "/api/connections/chat-reads")) ||
     (c.req.method === "PATCH" && /^\/api\/connections\/built-in\/web_(fetch|search)\/(policies|permissions)$/.test(pathname))
   ) {
-    const maxBytes = pathname.endsWith("/messages") ? MAX_STANDARD_BODY_BYTES : isMcpEnroll || isTelebeeGroupWrite ? 65_536 : 16_384;
+    const maxBytes = pathname.endsWith("/messages") || isPageChange(c.req.method, pathname) ? MAX_STANDARD_BODY_BYTES : isMcpEnroll || isTelebeeGroupWrite ? 65_536 : 16_384;
     const bytes = c.req.raw.body ? await readBoundedStream(c.req.raw.body, maxBytes, { idleTimeoutMs: 5000, totalTimeoutMs: 10_000 }) : Buffer.alloc(0);
     if (!bytes || sha256Hex(bytes.toString("utf8")) !== digest) {
       authFailureCode.set(c, "body-invalid");

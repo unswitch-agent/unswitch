@@ -8,11 +8,14 @@ import { attempt, useApp } from "@/lib/store";
 
 const HUE: Record<Project["tint"], string> = {
   indigo: "#4a55a8",
-  clay: "#b9562f",
+  clay: "#a94a26",
   sage: "#2a7a4c",
-  sand: "#b06a12",
+  sand: "#8f5a10",
   plum: "#7b3f86",
 };
+
+/** A project's own tile color. White text is readable on each one, in both themes. */
+export const projectTile = (tint: Project["tint"]): CSSProperties => ({ "--uc-fill": HUE[tint] ?? HUE.indigo, "--uc-on": "#fff" }) as CSSProperties;
 
 function tintStyle(tint: Project["tint"]): CSSProperties {
   const hue = HUE[tint] ?? HUE.indigo;

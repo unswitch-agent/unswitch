@@ -50,7 +50,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
 
   if (b.minimized) {
     return (
-      <div className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-2 shadow-overlay">
+      <div className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-md border border-line bg-surface px-3 py-2 shadow-overlay">
         <Globe className="size-4 text-accent" aria-hidden />
         <button
           type="button"
@@ -160,7 +160,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
       }}
       className={cn(
         overlay
-          ? "safe-t safe-b absolute inset-0 z-20 flex animate-fade flex-col overflow-hidden bg-surface sm:rounded-[2rem]"
+          ? "safe-t safe-b absolute inset-0 z-20 flex animate-fade flex-col overflow-hidden bg-surface"
           : "safe-t safe-b fixed inset-0 z-30 flex animate-fade flex-col bg-surface xl:static xl:z-auto xl:w-[46%] xl:max-w-[46rem] xl:min-w-[26rem] xl:shrink-0 xl:border-l xl:border-line xl:pt-0 xl:pb-0",
       )}
     >
@@ -176,7 +176,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
             )}
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 [@media(max-height:480px)]:sr-only">
               <StatusPill tone={statusTone}>{statusLabel}</StatusPill>
-              {!active.cookieSyncFailed && <span className="text-[0.6875rem] text-ink-3">{t("browser.panel.cookies")}</span>}
+              {!active.cookieSyncFailed && <span className="text-[0.75rem] text-ink-3">{t("browser.panel.cookies")}</span>}
             </div>
           </div>
         </div>
@@ -353,14 +353,14 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
                     <div className="min-w-36 flex-1 [overflow-wrap:anywhere]">
                       <p className="font-mono text-[0.75rem] text-ink">{item.origin}</p>
                       {item.resources.length > 0 && (
-                        <p className="text-[0.6875rem] text-ink-2">{item.resources.map((kind) => t(`browser.blocked.${kind}`)).join(" · ")}</p>
+                        <p className="text-[0.75rem] text-ink-2">{item.resources.map((kind) => t(`browser.blocked.${kind}`)).join(" · ")}</p>
                       )}
                       {offerReload(item) && (
-                        <p className="text-[0.6875rem] text-ink-3">{t("browser.blocked.sessionHint")}</p>
+                        <p className="text-[0.75rem] text-ink-3">{t("browser.blocked.sessionHint")}</p>
                       )}
                       {item.navigation && !item.hardDenied
-                        ? <p className="text-[0.6875rem] text-ink-3">{t("browser.blocked.navigationHint")}</p>
-                        : (item.hardDenied || !item.resources.length) && <p className="text-[0.6875rem] text-ink-3">{item.reason}</p>}
+                        ? <p className="text-[0.75rem] text-ink-3">{t("browser.blocked.navigationHint")}</p>
+                        : (item.hardDenied || !item.resources.length) && <p className="text-[0.75rem] text-ink-3">{item.reason}</p>}
                     </div>
                     {item.hardDenied ? (
                       <StatusPill tone="bad">{t("browser.blocked.denied")}</StatusPill>
@@ -434,7 +434,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
               }
             }}
             placeholder={t("browser.takeover.typePlaceholder")}
-            className="min-w-0 flex-1 rounded-xl border border-line bg-bg px-3 py-2 text-base text-ink outline-none focus:border-accent"
+            className="min-w-0 flex-1 rounded-xl border border-line-strong bg-bg px-3 py-2 text-base text-ink outline-none focus:border-accent"
           />
           <Button size="sm" disabled={b.reloading} onClick={() => b.sendMobileText(false)}>
             {t("browser.takeover.insert")}
@@ -445,7 +445,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
         </div>
       )}
 
-      <footer className="shrink-0 border-t border-line px-3 py-1.5 text-[0.6875rem] text-ink-3 [@media(max-height:480px)]:sr-only">
+      <footer className="shrink-0 border-t border-line px-3 py-1.5 text-[0.75rem] text-ink-3 [@media(max-height:480px)]:sr-only">
         {t("browser.panel.stopNote")}
       </footer>
     </aside>

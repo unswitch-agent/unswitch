@@ -18,7 +18,7 @@ Saving Today settings removes unavailable accounts and projects from Today. Sele
 
 Use **Настройки → Облик → Език → Български** to select Bulgarian. The language also sets the assistant’s default reply language.
 
-| Sidebar | Bulgarian | Settings | Bulgarian |
+| Menu | Bulgarian | Settings | Bulgarian |
 | --- | --- | --- | --- |
 | New chat | Нов чат | Model | Модел |
 | Search | Търсене | Personality | Личност |
@@ -29,26 +29,34 @@ Use **Настройки → Облик → Език → Български** to
 | Notes | Бележки | Privacy and security | Поверителност и сигурност |
 | Connections | Връзки | Help | Помощ |
 | Skills & Plugins | Умения и плъгини | Advanced | Разширени |
+| Start | Начало | Calendar | Календар |
+| Tasks | Задачи | Inbox | Входящи |
 | Canvas (when turned on) | Canvas | | |
 | Settings | Настройки | | |
 
 In **Връзки**, distinguish **Първо питане** (Ask first) from **Винаги с доверие** (Always trust). A spoken **Да** or **Не** decides only the current request. Local Bulgarian playback needs a Bulgarian voice installed on the device. Without one, read the prompt and the full review on screen.
 
-## Sidebar Navigation
+## Menu
+
+The menu is hidden until **Open menu** (`Abrir menu`, bg `Отваряне на менюто`) is pressed in the top left corner. **Keep the menu open** (`Manter o menu aberto`, bg `Задържане на менюто отворено`) leaves it beside the page on a computer. **Hide menu** (`Ocultar menu`, bg `Скриване на менюто`) hides it again.
 
 ### Top Menu
-- **New chat** (`Nova conversa`) — Use **Try an example** below the composer to add an editable prompt to your draft. Send it when ready. Start a new conversation (`Cmd/Ctrl + Shift + O`).
+- **New chat** (`Nova conversa`) — Choose a tile under **Try an example** to add an editable prompt to your draft. Send it when ready. Start a new conversation (`Cmd/Ctrl + Shift + O`).
+- **Start** (`Início`) — The first screen: **Waiting for you** (`Aguardando você`), the user's tiles, and tabs across the top (**Edit tabs** / `Editar abas`). Hidden when **Settings → Appearance → Open on Start** is off.
+- **Calendar** (`Calendário`) — The user's own calendars, read by the app without a model. **Show here** (`Mostrar aqui`, bg `Показване тук`) adds connected ones. **Add calendar** (`Adicionar calendário`, bg `Добавяне на календар`) shows, hides or connects one. **Update now** (`Atualizar agora`) reads them again. Double-click an event to change it.
+- **Tasks** (`Tarefas`) — The checkboxes in the user's to-do note. **Kept in your note** (`Guardadas na nota`, bg `Пазят се в бележката`) chooses which note. The assistant fills the page when notes are in Notion.
+- **Inbox** (`Caixa de entrada`) — The user's own mail, read by the app without a model or a scheduled task. **Show here** adds a connected account. **Add inbox** (`Adicionar e-mail`, bg `Добавяне на поща`) shows, hides or connects one. **Update now** reads them again. Other folders, replies, forwarding and actions on several messages are on the page.
 - **Search** (`Buscar`) — Open the command palette to jump to chats and pages (`Cmd/Ctrl + K`).
 - **Projects** (`Projetos`) — Group related chats, uploaded/created files, project-level instructions, communication style, and project-only memory.
   - *Moving an existing chat into a project:* Use the folder-arrow button (**Move to project** / **Change project** — `Mover para projeto` / `Trocar projeto`) in the chat header, open the chat's `...` menu (**Move to project** / **Remove from project** — `Mover para projeto` / `Remover do projeto`), drag a chat onto a project in the sidebar, or click **Add existing chat** (`Adicionar conversa`) inside a project.
-  - *Bulk actions on chats:* Click **Select** (`Selecionar` / `Избор`) in the sidebar **Conversations** section or inside a project's **Chats** tab to pick multiple chats (supports Shift+Click range selection and **Select all**), then **Move** them to a project (or remove them from a project) or **Delete** them together.
+  - *Bulk actions on chats:* Click **Select** (`Selecionar` / `Избор`) in the menu's **Conversations** section or inside a project's **Chats** tab to pick multiple chats (supports Shift+Click range selection and **Select all**), then **Move** them to a project (or remove them from a project) or **Delete** them together.
 - **Scheduled tasks** (`Tarefas agendadas`) — Create, edit (including schedule, model, project, and per-task automatic timeout defaulting to 30 min), turn any existing chat into a scheduled task via the calendar-clock button in the chat header or `...` → **Turn into scheduled task** (`Transformar em tarefa agendada`), pause/resume, inspect **Needs approval** (`Precisa de aprovação`) cards (also shown in the run's chat), choose **Save permission** (`Salvar permissão`) for future runs, view stage-specific errors/timeouts, click **Run now** (`Executar agora`) to test interactively, or **Open last chat** (`Abrir última conversa`).
 
 ### Your data (`Seus dados`)
 - **Memory** (`Memória`)
   - Global **Remember things between chats** toggle, **Suggested to remember** (`Sugestões para lembrar`) review queue (with 1-click **Save**, **Edit**, scope selection between **Personal** and a **Project**, and **Dismiss**; project-specific suggestions also appear under **Projects → `<Project>` → Memory** and inline in chat), search, **What I remember** / **Map** tabs (entities map automatically and can be adjusted in chat), **Add a memory**, **Find notes by meaning** local search (covers both saved memories and Markdown workspace notes), and per-memory expiration or forget actions.
   - Individual chats can pause memory via `...` → **Don't remember this chat** (`Não lembrar desta conversa`).
-- **Files** (`Arquivos`) — All uploaded, received, and assistant-created files saved locally on this computer (filterable by **General** / `Geral` or by project). Pictures, audio and video play here; other types without a preview can be saved. Search saved files by keyword or encrypted on-device semantic meaning (reusing the shared multilingual embedding model; also searchable by the assistant across chats in the current scope), and click **Select** (`Selecionar` / `Избор`) to delete multiple files at once.
+- **Files** (`Arquivos`) — All uploaded, received, and assistant-created files saved locally on this computer, as tiles that show what is inside (filterable by **General** / `Geral` or by project). Pictures, audio and video play here; other types without a preview can be saved. Search saved files by keyword or encrypted on-device semantic meaning (reusing the shared multilingual embedding model; also searchable by the assistant across chats in the current scope), and click **Select** (`Selecionar` / `Избор`) to delete multiple files at once.
 - **Notes** (`Notas`) — Built-in Markdown Notes or connected Obsidian vault workspace (disabled while **Notion** is selected as the main notes app). If a note changes somewhere else while you are editing it, your text is not saved until you choose **Keep my version** (`Manter a minha versão`) or **Use the other version** (`Usar a outra versão`). The **Rich** editor keeps Markdown from other apps as it was written, including `[[wikilinks]]`, task states such as `- [/]`, comments and properties. Parts it has no formatting for appear as plain source text and can be edited there.
 - **Canvas** — Docks that keep a chat, notes, files, charts, recordings and cost calculators on one screen. Shown only when **Settings → Appearance → Canvas (experimental)** is on.
 
@@ -123,7 +131,8 @@ On phones, use the section picker at the top of Settings. On desktop, choose a s
    - **Spoken language** follows the interface by default. The local Kokoro voices and standard podcast voices support English and Brazilian Portuguese. For other languages, local playback uses a matching offline device voice when available. Otherwise read the text on screen.
 5. **Appearance** (`Aparência`)
    - **Theme** (System / Light / Dark), **Text size** (Small / Default / Large), **Language** (`Idioma`), and display name. Choose the interface language here or during Setup. It also sets the default language for replies, skills and plugins.
-   - **Canvas (experimental)** adds **Canvas** to the sidebar. It is off by default. Turning it off hides docks and removes the assistant's Canvas tools. Saved docks return when it is turned on again.
+   - **Open on Start** (`Abrir no Início`) opens Unswitch on the user's tiles, with tabs across the top. It is on by default. Turned off, Unswitch opens on a new chat and keeps the tiles and tabs for next time.
+   - **Canvas (experimental)** adds **Canvas** to the menu. It is off by default. Turning it off hides docks and removes the assistant's Canvas tools. Saved docks return when it is turned on again.
 6. **Startup** (`Inicialização`)
    - **Start Unswitch when you log in** (macOS app).
 7. **Browser** (`Navegador`)

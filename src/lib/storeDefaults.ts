@@ -1,4 +1,5 @@
 import { normalizeLocale } from "@shared/brand";
+import type { ChatAbout } from "@shared/chat-about";
 import {
   DEFAULT_THINKING_EFFORT,
   type AppId,
@@ -31,6 +32,8 @@ import {
   type SignInState,
   type ThinkingEffort,
 } from "@shared/types";
+import type { Pages, TasksPage } from "@shared/pages";
+import type { SavedTile } from "@shared/tiles";
 import { readString, STORAGE_KEYS } from "./storage";
 
 export interface ActivityFocus {
@@ -64,6 +67,10 @@ export interface FreshSensitiveState {
   artifacts: Artifact[];
   folders: FolderGrant[];
   schedules: ScheduledTask[];
+  tiles: SavedTile[];
+  pages: Pages;
+  /** The person's own to-do note as tasks, or null until a page has read it. */
+  tasksPage: TasksPage | null;
   today: Bootstrap["today"];
   jobs: Bootstrap["jobs"];
   learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
@@ -85,7 +92,7 @@ export interface FreshSensitiveState {
   featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
   pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
   voiceFor: string | null;
-  voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort">;
+  voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort"> & { about?: ChatAbout };
   pendingModels: Record<string, ModelRef | null>;
   pendingEfforts: Record<string, ThinkingEffort | null>;
   toasts: { id: number; text: string; tone: "neutral" | "bad" | "ok" }[];
@@ -135,6 +142,9 @@ export function createFreshSensitiveState(): FreshSensitiveState {
     artifacts: [],
     folders: [],
     schedules: [],
+    tiles: [],
+    pages: { calendar: { sources: [] }, inbox: { sources: [] } },
+    tasksPage: null,
     today: undefined,
     jobs: undefined,
     learning: undefined,

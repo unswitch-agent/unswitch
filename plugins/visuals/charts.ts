@@ -9,7 +9,8 @@ import { SVGRenderer } from "echarts/renderers";
 import { escapeHtml } from "../../shared/format.ts";
 import type { VisualHue, VisualTone } from "../../shared/types/visual.ts";
 import type { BarChartProps, CandlestickChartProps, DonutChartProps, LineChartProps } from "./catalog.ts";
-import { formatVisualValue, hueAt, LIGHT_HUES } from "./components/palette.ts";
+import { formatCardValue } from "../../shared/cards.ts";
+import { hueAt, LIGHT_HUES } from "./components/palette.ts";
 
 echarts.use([LineChart, BarChart, PieChart, CandlestickChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, SVGRenderer]);
 
@@ -74,7 +75,7 @@ function buildMarkLine(markLines: { label: string; value: number; hue?: VisualHu
         yAxis: m.value,
         lineStyle: { color: c, type: "dashed", width: 1.4 },
         label: {
-          formatter: () => `${m.label}: ${formatVisualValue(m.value, unit)}`,
+          formatter: () => `${m.label}: ${formatCardValue(m.value, unit)}`,
           position: "insideEndTop",
           color: c,
           fontSize: 10.5,
@@ -107,11 +108,11 @@ function formatAxisTooltip(rawParams: unknown, unit: string | undefined): string
     const dot = `<span style="display:inline-block;margin-right:6px;border-radius:50%;width:8px;height:8px;background-color:${rawColor};"></span>`;
     if (item.seriesType === "candlestick" && Array.isArray(item.value) && item.value.length >= 5) {
       const [, o, c, l, h] = item.value as [unknown, number, number, number, number];
-      const fmt = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? escapeHtml(formatVisualValue(n, unit)) : "—");
+      const fmt = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? escapeHtml(formatCardValue(n, unit)) : "—");
       return `${dot}${label}: O <b>${fmt(o)}</b> · C <b>${fmt(c)}</b> · L <b>${fmt(l)}</b> · H <b>${fmt(h)}</b>`;
     }
     const rawVal = Array.isArray(item.value) ? item.value[item.value.length - 1] : item.value;
-    const formatted = typeof rawVal === "number" && Number.isFinite(rawVal) ? escapeHtml(formatVisualValue(rawVal, unit)) : "—";
+    const formatted = typeof rawVal === "number" && Number.isFinite(rawVal) ? escapeHtml(formatCardValue(rawVal, unit)) : "—";
     return label ? `${dot}${label}: <b>${formatted}</b>` : `${dot}<b>${formatted}</b>`;
   });
   return header ? `<div style="font-weight:600;margin-bottom:4px;">${header}</div>${rows.join("<br/>")}` : rows.join("<br/>");
@@ -188,7 +189,7 @@ export function buildLineOption(props: LineChartProps, dark: boolean, theme?: Vi
       axisLabel: {
         color: p.ink3,
         fontSize: 11,
-        formatter: (val: number) => formatVisualValue(val, props.unit),
+        formatter: (val: number) => formatCardValue(val, props.unit),
       },
     },
     series: props.series.map((s, idx) => {
@@ -260,7 +261,7 @@ export function buildBarOption(props: BarChartProps, dark: boolean, theme?: Visu
     axisLabel: {
       color: p.ink3,
       fontSize: 11,
-      formatter: (val: number) => formatVisualValue(val, props.unit),
+      formatter: (val: number) => formatCardValue(val, props.unit),
     },
   };
 
@@ -298,7 +299,7 @@ export function buildBarOption(props: BarChartProps, dark: boolean, theme?: Visu
             fontSize: 11,
             fontWeight: 600,
             fontFamily: FONT,
-            formatter: (param: { value?: unknown }) => (typeof param.value === "number" ? formatVisualValue(param.value, props.unit) : ""),
+            formatter: (param: { value?: unknown }) => (typeof param.value === "number" ? formatCardValue(param.value, props.unit) : ""),
           },
           ...(markLine && !horizontal ? { markLine } : {}),
         },
@@ -352,7 +353,7 @@ export function buildDonutOption(props: DonutChartProps, dark: boolean, staticEx
       : {
           ...baseTooltip(dark, "item"),
           formatter: (param: { name?: string; value?: unknown; percent?: number }) => {
-            const val = typeof param.value === "number" ? formatVisualValue(param.value, props.unit) : "";
+            const val = typeof param.value === "number" ? formatCardValue(param.value, props.unit) : "";
             const pct = typeof param.percent === "number" ? `${Math.round(param.percent)}%` : "";
             return `${escapeHtml(String(param.name ?? ""))}: <b>${escapeHtml(val)}</b> (${escapeHtml(pct)})`;
           },
@@ -431,7 +432,7 @@ export function buildCandlestickOption(props: CandlestickChartProps, dark: boole
       axisLabel: {
         color: p.ink3,
         fontSize: 11,
-        formatter: (val: number) => formatVisualValue(val, props.unit),
+        formatter: (val: number) => formatCardValue(val, props.unit),
       },
     },
     series: [

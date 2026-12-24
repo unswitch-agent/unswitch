@@ -109,25 +109,25 @@ export function ProviderList({ onPick }: { onPick: (id: string) => void }) {
   const groups = groupProviders(providers);
 
   return (
-    <ul className="grid gap-2.5 sm:grid-cols-2">
+    <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
       {groups.map((g) => (
         <li key={g.id}>
           <button
             type="button"
             onClick={() => onPick(g.id)}
-            className="group flex w-full items-center gap-3.5 rounded-2xl border border-line-strong bg-surface p-3.5 text-left transition-colors hover:border-accent-line hover:bg-accent-soft/40"
+            className="group flex w-full items-center gap-3.5 rounded-2xl bg-surface p-3.5 text-left transition-colors hover:bg-accent-soft/40"
           >
             <ProviderMark id={g.iconId} />
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-ink">{g.title}</span>
                 {g.recommended && (
-                  <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-semibold text-accent">
+                  <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[0.75rem] font-semibold text-accent">
                     {t("common.recommended")}
                   </span>
                 )}
               </span>
-              <span className="block truncate text-[0.8125rem] text-ink-3">{g.subtitleKey ? t(g.subtitleKey) : g.tagline}</span>
+              <span className="block text-[0.875rem] text-ink-3">{g.subtitleKey ? t(g.subtitleKey) : g.tagline}</span>
             </span>
             {g.status === "ready" ? (
               <StatusPill tone="ok">{t("models.connected")}</StatusPill>

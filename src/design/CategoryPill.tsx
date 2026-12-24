@@ -1,3 +1,5 @@
+import { cn } from "./ui";
+
 export function CategoryPill({
   active,
   label,
@@ -14,14 +16,10 @@ export function CategoryPill({
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={
-        active
-          ? "inline-flex min-h-8 items-center gap-1.5 rounded-full border border-accent/35 bg-accent-soft px-3 py-1 text-xs font-medium text-accent transition-colors"
-          : "inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-ink-2 transition-colors hover:border-line-strong hover:bg-hover hover:text-ink"
-      }
+      className={cn("inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors", active ? "bg-tile-accent text-white" : "bg-surface text-ink-2 hover:bg-hover hover:text-ink")}
     >
       <span>{label}</span>
-      <span className={active ? "text-[0.6875rem] text-accent/80" : "text-[0.6875rem] text-ink-3"}>{count}</span>
+      <span className="text-[0.75rem]">{count}</span>
     </button>
   );
 }

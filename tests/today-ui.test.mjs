@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { describe, it } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement as el } from "react";
+
+// Styles are the browser's business.
+registerHooks({ load: (url, context, next) => url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context) });
 
 function setupDom() {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/today", pretendToBeVisual: true });
@@ -827,7 +831,7 @@ describe("Today", () => {
     assert.match(logDetails.textContent, /Draft reply to landlord/);
 
     // Only Open in chat, Mark done, and ··· menu button should live in the card footer.
-    const card = logDetails.closest("div.rounded-2xl");
+    const card = logDetails.closest(".today-row");
     assert.ok(card);
     const footerLink = card.querySelector('a[href="/chat/run-goal"]');
     assert.equal(footerLink?.textContent, "Open in chat");
@@ -979,7 +983,7 @@ describe("Today", () => {
 
     await mount(t, snapshot);
 
-    const cards = [...document.querySelectorAll("div.rounded-2xl")];
+    const cards = [...document.querySelectorAll(".today-row")];
     assert.equal(cards.length, 2);
     for (const card of cards) {
       const btnLabels = [...card.querySelectorAll("button")].map(b => b.textContent || b.getAttribute("aria-label"));

@@ -29,6 +29,11 @@ Never commit real personal email addresses, personal domains, real OAuth/Composi
 | Host-writable file & Note types | `server/files/rules.mjs` (refuse scripts, dotfiles, build/agent configs on host; keep inside guest) |
 | Policy kernel, ABI bridge & proofs | `rust/rust-toolchain.toml`, `rust/.cargo/mutants.toml`, `rust/policy-kernel/src/lib.rs` (`POLICY_ABI_VERSION`), `scripts/generate-policy-bridge.mjs`, `scripts/generate-policy-rules.mjs`, `scripts/generate-tool-policy-manifest.mjs`, `scripts/tool-kernel-decisions.ts`, `scripts/build-policy-kernel.mjs`, `scripts/verify-policy-kernel.mjs`, `scripts/check-cargo-mutants.mjs`, `formal/decision-tables.json`, `formal/tool-policy-manifest.json`, `formal/invariants.json` |
 | macOS sandbox profiles | `server/security/process-sandbox.ts` (`ALL_MAC_PROFILES`) |
+| Tile types, previews at each size & tabs | `@unswitch/cards/tiles` (types, schemas, faces), `shared/tiles.ts`, `shared/cards.ts`, `shared/start-layout.ts`, `server/tiles/`, `src/app/places.ts` |
+| What the app reads for its own pages, without a model | `server/broker/page-reads.ts` (apps and operations for each page), `server/pages/`, `shared/pages.ts`, `src/features/pages/` |
+| What one press on those pages may change | `server/broker/page-changes.ts`, `shared/page-changes.ts`, `server/pages/{mail,event}-changes.ts` |
+| What a page sends along with a chat message | `shared/chat-about.ts`, `server/pages/context.ts` |
+| Page frame & shared controls | `src/design/ui.tsx`, `src/design/Pivot.tsx`, `src/design/tile.css`, `src/design/tokens.css` |
 | User-facing help & settings docs | `skills/unswitch-guide/` (`SKILL.md`, `references/`, `locales/pt-BR.json`) |
 
 ## Human-Judgment Rules

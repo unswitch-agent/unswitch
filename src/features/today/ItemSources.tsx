@@ -32,8 +32,8 @@ function GmailSource({ message }: { message: NonNullable<TodaySource["gmail"]> }
       <AppIcon app="gmail" size="xs" />
       <div className="min-w-0">
         {subject && <p className="font-medium text-ink"><bdi>{subject}</bdi></p>}
-        <p className="text-xs text-ink-3">Gmail{account && <> · <bdi>{formatAccountLabel(account)}</bdi></>}</p>
-        <div className="flex flex-wrap gap-x-4 text-[0.8125rem]">
+        <p className="text-sm text-ink-3">Gmail{account && <> · <bdi>{formatAccountLabel(account)}</bdi></>}</p>
+        <div className="flex flex-wrap gap-x-4 text-sm">
           <a href={gmailUrl("all/" + message.messageId, email)} target="_blank" rel="noopener noreferrer" className={linkClass}>
             {t("today.openGmail")}<ArrowUpRight className="size-3.5" aria-hidden />
           </a>
@@ -55,7 +55,7 @@ export function ItemSources({ item, suggestions }: { item: TodayItem; suggestion
   const other = [...new Set(item.sources.filter(s =>
     !validGmailId(s.gmail?.messageId) && !(s.note && validNotePath(s.note.path))).map(s => s.label))];
   const pendingSuggestions = suggestions ?? [];
-  return <div className="space-y-2 text-sm">
+  return <div className="space-y-2 text-[0.9375rem]">
     {!!messages.length && <ul className="divide-y divide-line border-y border-line" aria-label={t("today.sources")}>
       {messages.map(({ id, message }) => <GmailSource key={id} message={message} />)}
     </ul>}
@@ -65,7 +65,7 @@ export function ItemSources({ item, suggestions }: { item: TodayItem; suggestion
         {pendingSuggestions.map(suggestion => <SaveMemoryChip key={suggestion.id} suggestion={suggestion} />)}
       </div>
     )}
-    {!!other.length && <div className="text-xs text-ink-3">
+    {!!other.length && <div>
       {t("today.sources")} · {other.join(" · ")}
     </div>}
   </div>;

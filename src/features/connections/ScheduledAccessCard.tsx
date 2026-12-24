@@ -218,7 +218,7 @@ function ScheduledFolderSetting({ folder }: { folder: FolderGrant }) {
             value={policy}
             disabled={saving}
             onChange={(e) => void change(e.target.value as ScheduledFolderPolicy)}
-            className="min-h-11 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 text-sm text-ink sm:w-auto sm:min-w-44 sm:max-w-[55%]"
+            className="min-h-11 w-full shrink-0 rounded-lg border border-line-strong bg-surface px-2.5 text-sm text-ink sm:w-auto sm:min-w-44 sm:max-w-[55%]"
           >
             {options.map((opt) => (
               <option key={opt} value={opt}>
@@ -270,7 +270,7 @@ export function ScheduledAccessCard() {
           className="flex w-full items-center gap-3 rounded-2xl px-4 py-4 text-left hover:bg-sunken sm:px-5">
           <CalendarClock className="size-5 shrink-0 text-ink-2" aria-hidden />
           <span className="min-w-0 flex-1">
-            <span id={titleId} className="block text-[0.9375rem] font-semibold text-ink">{title}</span>
+            <span id={titleId} className="block row-title">{title}</span>
             <span id={hintId} className="mt-0.5 block text-sm text-ink-2">{description}</span>
           </span>
           <ChevronRight className="size-4 shrink-0 text-ink-3" aria-hidden />

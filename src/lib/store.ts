@@ -3,6 +3,7 @@
 import { mergeProviderModels, providerHasFullCatalog } from "@/features/models/modelCatalog";
 import { acceptedDraftModel } from "./pluginEvents";
 import { normalizeLocale } from "@shared/brand";
+import type { ChatAbout } from "@shared/chat-about";
 import {
   DEFAULT_THINKING_EFFORT,
   type AppId,
@@ -36,6 +37,8 @@ import {
   type SignInState,
   type ThinkingEffort,
 } from "@shared/types";
+import type { Pages, TasksPage } from "@shared/pages";
+import type { SavedTile } from "@shared/tiles";
 import { create } from "zustand";
 import { api, ApiError, clearRequestKey, isUnauthorizedError, setOnUnauthorized } from "./api";
 import { lockBrowserData } from "./browserData";
@@ -87,6 +90,10 @@ interface State {
   artifacts: Artifact[];
   folders: FolderGrant[];
   schedules: ScheduledTask[];
+  tiles: SavedTile[];
+  pages: Pages;
+  /** The person's own to-do note as tasks, or null until a page has read it. */
+  tasksPage: TasksPage | null;
   today: Bootstrap["today"];
   jobs: Bootstrap["jobs"];
   learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
@@ -102,7 +109,8 @@ interface State {
 
   // Interface state
   navOpen: boolean;
-  navCollapsed: boolean;
+  /** The menu stays beside the page on a wide window. */
+  navDocked: boolean;
   paletteOpen: boolean;
   artifactId: string | null;
   noteDrawerPath: string | null;
@@ -116,7 +124,7 @@ interface State {
   featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
   voiceFor: string | null;
   voiceSuspendedByPlugin?: boolean;
-  voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort">;
+  voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort"> & { about?: ChatAbout };
   pendingModels: Record<string, ModelRef | null>;
   pendingEfforts: Record<string, ThinkingEffort | null>;
   toasts: Toast[];
@@ -152,6 +160,7 @@ interface State {
       model?: ModelRef | null;
       thinkingEffort?: ThinkingEffort | null;
       card?: string;
+      about?: ChatAbout;
     },
   ) => Promise<string | null>;
   patchSettings: (patch: Partial<Settings>) => Promise<void>;
@@ -258,7 +267,7 @@ export const useApp = create<State>((set, get) => {
     drafts: readDrafts(),
 
     navOpen: false,
-    navCollapsed: readFlag(STORAGE_KEYS.navCollapsed),
+    navDocked: readFlag(STORAGE_KEYS.navDocked),
     paletteOpen: false,
 
     clearSensitiveState: (opts) => {
@@ -295,7 +304,7 @@ export const useApp = create<State>((set, get) => {
           startedOver(boot.installId);
           const opened = await openBrowserData(boot.installId);
           if (epoch !== sessionEpoch) return;
-          if (!installation) set({ drafts: readDrafts(), navCollapsed: readFlag(STORAGE_KEYS.navCollapsed) });
+          if (!installation) set({ drafts: readDrafts(), navDocked: readFlag(STORAGE_KEYS.navDocked) });
           get().applyBootstrap(boot);
           if (!opened) get().toast(t("errors.browserStorage"), "bad");
           connectEvents({ set, get, onResync: resync, onLocked: () => get().clearSensitiveState() });
@@ -359,6 +368,8 @@ export const useApp = create<State>((set, get) => {
           artifacts: b.artifacts,
           folders: b.folders ?? [],
           schedules: b.schedules ?? [],
+          tiles: b.tiles ?? [],
+          pages: b.pages ?? s.pages,
           today: b.today,
           jobs: b.jobs,
           learning: b.learning ? { procedures: b.learning.procedures, candidates: b.learning.candidates } : undefined,

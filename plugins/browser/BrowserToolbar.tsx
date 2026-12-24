@@ -81,7 +81,7 @@ export function BrowserToolbar({ active, busy, navigating, navigate }: ToolbarPr
           aria-label={t("browser.navigation.address")}
           aria-invalid={invalid}
           placeholder={t("browser.navigation.address")}
-          className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2 text-base text-ink outline-none focus:border-accent sm:text-sm"
+          className="h-9 min-w-0 flex-1 rounded-lg border border-line-strong bg-bg px-2 text-base text-ink outline-none focus:border-accent sm:text-sm"
           value={draft ?? current}
           onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => {

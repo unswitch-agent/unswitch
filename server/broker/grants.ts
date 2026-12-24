@@ -10,10 +10,11 @@ import type { AccountChanges } from "../../shared/account-changes.ts";
 import { ChangeGrants } from "./change-grants.ts";
 import type { DispatchPermission, DispatchPermissions, DispatchChoice, ReadReceipt } from "../../shared/dispatch-permissions.ts";
 import { OPENBUDGET_READS, openBudgetPolicyKey, validateOpenBudgetRequest } from "../connectors/openbudget-operations.ts";
-import { attachmentIntro } from "../store/transcript-privacy.ts";
 import { OPENBUDGET_VAULT_KEY } from "../store/vault-paths.ts";
 import { randomUUID } from "node:crypto";
 import { ModelConsent, modelIdentity } from "./model-consent.ts";
+import { type BudgetKey, budgetScope, matchesTurn, type SignedTurn, SITE_ENROLLMENT, siteScope, wholeModel } from "./known-scopes.ts";
+import { apart, EVERYWHERE, pageChoice, pageOf, pageRead, PAGES, type Reach, SCHEDULES } from "./page-reads.ts";
 import { ReadScopes, digest, type ReadScope, type Scope } from "./read-scopes.ts";
 import { RefusedPermissions } from "./refused-permissions.ts";
 import { visibleScope } from "./visible-scope.ts";
@@ -24,9 +25,6 @@ import { authorizeProviderSend, type ProviderCheckChannel, withProviderAuthority
 
 const key = "policy:dispatch:v2";
 const legacy = "policy:dispatch:v1";
-/** Where a saved row applies. Rows saved before this existed cover chats only, as their card said. */
-const EVERYWHERE = "everywhere", SCHEDULES = "schedules";
-type Reach = typeof EVERYWHERE | typeof SCHEDULES;
 type Entry = { target?: ReadReceipt; digest: string; scopeId: string; permission: DispatchPermission };
 type Resolution = DispatchChoice | "covered";
 type Review = { digest: string; accepted?: ReadonlySet<string>; target?: ReadReceipt; permission: DispatchPermission; finish: (choice: Resolution) => void; done: Promise<void> };
@@ -36,32 +34,9 @@ type GrantOptions = { alternatives?: Scope[]; intent?: string; target?: ReadRece
   remember?: { scope?: Scope; reach?: Reach } };
 type SitePage = { scopeId: string; sessionActions: boolean };
 type Request = { method: string; chatId?: string; task?: string; purpose?: AuxiliaryPurpose; unattended: boolean; revision: number; checks: (() => void)[]; offer?: AccountChanges };
-type SignedTurn = { provider: string; hash: string; length: number; attachments: number; live: () => boolean };
 
-// Match the most recent user input, including the framing used by turnPrompt and contentFor.
-// Keep only a digest of the signed text in memory. A tool result is never a user message.
-function matchesTurn(turn: SignedTurn, scope: Scope, enrollment: string | null, message: unknown) {
-  if (!isRecord(message) || message.role !== "user" || !turn.live()) return false;
-  const content = message.content;
-  const text = typeof content === "string" ? content : Array.isArray(content) && content[0]?.type === "text" ? content[0].text : undefined;
-  if (typeof text !== "string") return false;
-  const end = turn.attachments ? text.indexOf(attachmentIntro(turn.attachments) + "<attached-file-") : text.length;
-  const start = end - turn.length;
-  return (start === 0 || start >= 2 && text.slice(start - 2, start) === "\n\n") &&
-    turn.hash === digest([scope.provider, scope.model, enrollment, text.slice(start, end)]);
-}
+const taskRow = (row: Entry) => !!row.permission.task || apart(row.permission.reach) !== null;
 
-type BudgetKey = ReturnType<typeof openBudgetPolicyKey>;
-const budgetScope = (key: BudgetKey) => ({
-  provider: "OpenBudget", purpose: "Read", category: key === "readPolicy" ? "Bank records" : "Investment records",
-});
-const MODEL_CONTENT = "conversation text, tools and results, attachments";
-/** One choice per model. It covers every kind of content and purpose, so the same model never asks twice. */
-const wholeModel = ({ provider, model }: Scope): Scope => ({ provider, model, purpose: "Model", category: MODEL_CONTENT });
-const taskRow = (row: Entry) => !!row.permission.task || row.permission.reach === SCHEDULES;
-
-const SITE_ENROLLMENT = "hosted-browser";
-const siteScope = (origin: string, use: BrowserSiteUse) => ({ provider: origin, purpose: "Website", category: use });
 const siteEntry = (origin: string, use: BrowserSiteUse): Entry => {
   const scope = siteScope(origin, use);
   return { target: { app: "browser", origin, permission: use }, digest: digest([scope, null, SITE_ENROLLMENT]),
@@ -99,7 +74,8 @@ export class BrokerGrants {
 
   async run<T>(frame: Extract<BrokerFrame, { type: "req" }>, permissions: ProviderCheckChannel, signal: AbortSignal, work: () => Promise<T>) {
     const { task, authority, method } = frame;
-    const unattended = frame.unattended === true;
+    // Nobody asked for what a page reads, so a page can never raise a question. It shows what is missing instead.
+    const unattended = frame.unattended === true || !!pageOf(task);
     if (task !== undefined && (typeof task !== "string" || !/^[\w-]{1,100}\.[a-f0-9]{64}$/.test(task))) {
       throw new Error("Invalid scheduled task binding.");
     }
@@ -132,7 +108,7 @@ export class BrokerGrants {
 
   private readReceipt(entry: Pick<Review, "permission" | "digest" | "target" | "accepted">): ReadReceipt | undefined {
     if (entry.permission.task && !entry.accepted) return;
-    if (entry.permission.reach === SCHEDULES) return;
+    if (apart(entry.permission.reach)) return;
     if (entry.permission.provider !== "OpenBudget") return entry.target;
     const enrollment = this.budgetEnrollment();
     if (!enrollment) return;
@@ -190,7 +166,7 @@ export class BrokerGrants {
    * Today keeps its own confirmed goals, and anything else outside a chat is reviewed each time. */
   coversChange(needed: AccountChanges[] | undefined) {
     const request = this.requests.getStore();
-    if (!request || (request.task ? request.task.startsWith("today.") : !request.chatId || request.unattended)) return false;
+    if (!request || pageOf(request.task) || (request.task ? request.task.startsWith("today.") : !request.chatId || request.unattended)) return false;
     const schedules = request.task !== undefined;
     const check = this.changes.covered(needed, schedules);
     if (check) request.checks.push(check);
@@ -243,7 +219,9 @@ export class BrokerGrants {
   }
   get purpose() { return this.requests.getStore()?.purpose; }
   get unattended() { return this.requests.getStore()?.unattended === true; }
-  get settingsContext() { const r = this.requests.getStore(); return Boolean(r && r.method === "connector.dispatch" && !r.chatId && !r.task && !r.unattended); }
+  /** Asked for from a window, and not by a chat, a task or anything that runs alone. */
+  get fromWindow() { const r = this.requests.getStore(); return Boolean(r && !r.chatId && !r.task && !r.unattended); }
+  get settingsContext() { return this.fromWindow && this.requests.getStore()?.method === "connector.dispatch"; }
 
   invalidate() {
     this.intents.clear();
@@ -257,7 +235,8 @@ export class BrokerGrants {
     this.review?.finish("deny");
   }
 
-  revoke(provider?: string) {
+  /** `keepPages`: a check of the connections can change which account is the default one. A page's row names its account exactly. */
+  revoke(provider?: string, { keepPages = false } = {}) {
     this.models.clear(provider);
     if (!provider) this.changes.clear();
     else if (provider === "Composio") this.changes.clear(provider);
@@ -268,7 +247,7 @@ export class BrokerGrants {
       this.providerRevisions.set(provider, (this.providerRevisions.get(provider) ?? 0) + 1);
       if (this.review?.permission.provider === provider) this.review.finish("deny");
       const entries = this.entries();
-      const retained = entries.filter(row => row.permission.provider !== provider);
+      const retained = entries.filter(row => row.permission.provider !== provider || (keepPages && row.permission.reach === PAGES));
       if (retained.length !== entries.length) this.remove(retained);
       return;
     }
@@ -299,7 +278,7 @@ export class BrokerGrants {
   }
 
   private save(scope: Scope, id: string, permission: DispatchPermission, target?: ReadReceipt) {
-    const reach = permission.reach === SCHEDULES ? SCHEDULES : null;
+    const reach = apart(permission.reach);
     const saved = { digest: id, scopeId: digest([scope, reach]), permission, target };
     // A wider choice replaces the narrower ones it covers. Revoking it must not bring them back.
     this.saveEntries([saved], row => scope.model
@@ -376,6 +355,7 @@ export class BrokerGrants {
 
   async modelRequest(scope: Scope, context: unknown, signal: AbortSignal) {
     const request = this.requests.getStore();
+    if (pageOf(request?.task)) throw new Error(PERSON_REQUIRED); // What a page shows stays on this computer.
     const enrollment = () => modelIdentity(this.vault, scope.provider);
     let intent: string | undefined;
     if (request?.method === "llm.completeSimple" && request.purpose === "online-ocr" && !request.task && !request.unattended &&
@@ -506,7 +486,7 @@ export class BrokerGrants {
     return () => {
       if (!live() || this.vault.locked || revision !== this.revision || generation !== this.providerRevisions.get(scope.provider) ||
           !enrollment() || id !== digest([scope, reach, enrollment()])) throw new Error("Read permission changed.");
-      return { target, digest: id, scopeId: digest([scope, reach === SCHEDULES ? reach : null]), permission: { ...visibleScope(scope), accountReads: true, reach } };
+      return { target, digest: id, scopeId: digest([scope, apart(reach)]), permission: { ...visibleScope(scope), ...(reach === PAGES ? {} : { accountReads: true }), reach } };
     };
   }
 
@@ -618,7 +598,26 @@ export class BrokerGrants {
     };
   }
 
+  /** A signed "Show it here", or its opposite. It covers one page and the accounts it names, never a chat or a schedule. */
+  pageSettings(page: string, body: unknown, live: () => boolean) {
+    const choice = pageChoice(page, body, account => this.reads.card(account));
+    if (!choice) return;
+    const bindings = choice.show ? choice.reads.map(read => this.bindRead(read, live, PAGES)) : [];
+    const hidden = new Set(choice.show ? [] : choice.reads.map(({ scope }) => digest([scope, PAGES])));
+    return () => {
+      if (!live()) throw new Error("Read permission changed.");
+      if (choice.show) return this.saveEntries(bindings.map(resolve => resolve()));
+      this.remove(this.entries().filter(entry => !hidden.has(entry.scopeId)));
+    };
+  }
+
   accountRead(read: ReadScope, signal: AbortSignal, alternatives: Scope[] = [], operation?: string) {
+    const page = pageOf(this.requests.getStore()?.task);
+    if (page) {
+      const shown = pageRead(page, read, operation);
+      if (!shown) throw new Error("A page can't read this.");
+      return this.require(shown.scope, shown.enrollment, signal, { target: shown.target });
+    }
     return this.require(read.scope, read.enrollment, signal, { alternatives, target: read.target, description: operation,
       // Garmin and Oura keep separate choices for chats and schedules.
       ...(this.reads.health(read.target.app) && this.requests.getStore()?.task ? { remember: { reach: SCHEDULES } } : {}) });
@@ -710,6 +709,7 @@ export class BrokerGrants {
     const request = this.requests.getStore();
     if (!request || this.vault.locked) throw new Error("Broker permission unavailable.");
     const { task, unattended } = request;
+    const page = pageOf(task);
     if (unattended && !task) throw new Error(PERSON_REQUIRED);
     const providerRevision = this.providerRevisions.get(scope.provider);
     const current = () => digest([scope, task ?? null, enrollment()]);
@@ -749,13 +749,13 @@ export class BrokerGrants {
     const website = target?.app === "browser";
     const reach = website ? undefined : options.remember?.reach ?? EVERYWHERE;
     const kept = options.remember?.scope ?? scope;
-    const reaches = website ? [task ?? null] : task ? [task, SCHEDULES, EVERYWHERE] : [null, EVERYWHERE];
+    const reaches = page ? [PAGES] : website ? [task ?? null] : task ? [task, SCHEDULES, EVERYWHERE] : [null, EVERYWHERE];
     const accepted = new Set([scope, ...alternatives].flatMap(item => reaches.map(kind => digest([item, kind, enrollment()]))));
     const lookup = () => this.entries().find(row => accepted.has(row.digest));
     let saved = lookup();
     if (!saved) {
       // A site needs a person watching, so no saved choice could let an automatic run use it.
-      if (unattended && website) throw new Error(PERSON_REQUIRED);
+      if (unattended && (website || page)) throw new Error(PERSON_REQUIRED);
       const permission: DispatchPermission = { ...visibleScope(scope, task, description),
         ...(target && !website ? { accountReads: true } : {}), ...(reach ? { reach } : {}) };
       const keep = () => {

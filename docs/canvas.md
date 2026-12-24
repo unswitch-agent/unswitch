@@ -11,6 +11,8 @@ An early version of this design ships as an experiment. It is off by default, un
 | Later capability | Draft |
 | --- | --- |
 | Hosted Browser, live charts, calendar and live links between panels | [Connected panels](canvas/connected-panels.md) |
+| Views written as Markdown files, with live blocks | [Markdown views](canvas/markdown-views.md) |
+| A Start screen, kinds of tile, keeping chat results, and mail and calendar records | [Start and tiles](canvas/start-and-tiles.md) |
 | Declarative recipes, templates and a public component repository | [Component library](canvas/component-library.md) |
 | Apps the assistant writes and runs in isolation | [Generated apps](canvas/generated-apps.md) |
 | Interactive views supplied by MCP servers | [MCP Apps](canvas/mcp-apps.md) |
@@ -29,7 +31,7 @@ Settle two things before the first release starts:
 
 ## 2. What the first release does
 
-A **dock** is a named workspace. It holds **panels**, which are windows onto a chat, a note, a saved file or a calculator. **Canvas** is the place in the sidebar where docks are listed. Use only these three words in the interface.
+A **dock** is a named workspace. It holds **panels**, which are windows onto a chat, a note, a saved file or a calculator. **Canvas** is the place in the menu where docks are listed. Use only these three words in the interface.
 
 > “Set up a Lisbon dock with my planning note and a cost calculator for 18 guests.”
 
@@ -130,7 +132,7 @@ Each option costs its fixed items plus quantity × its per-unit items. These res
 - Compare options with existing bars and a table that shows the same numbers.
 - It works offline and never calls a model.
 
-This panel is deliberately not a recipe engine. The [component library](canvas/component-library.md) draft decides whether a general format is worth building.
+This panel is deliberately not a recipe engine. The [Markdown views](canvas/markdown-views.md) draft describes a general format, and the [component library](canvas/component-library.md) draft covers other tools built with it.
 
 ## 4. Layout
 

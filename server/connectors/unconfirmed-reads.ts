@@ -11,7 +11,7 @@ import { connectionIsOff } from "./connection-permissions.ts";
 import { healthReadPolicy, scheduledHealthReadPolicy } from "./health-consent.ts";
 import { effectivePluginRead, pluginReadPolicy } from "./plugin-consent.ts";
 
-const shortId = (value: string) => "#" + createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 10);
+export const shortId = (value: string) => "#" + createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 10);
 
 /** What the vault calls the account a saved row covers, without the app label or the user's own mailbox. */
 export function rowAccount(row: DispatchPermission): { id?: string; ownMailbox: boolean } {
@@ -48,8 +48,8 @@ function allowedAccounts(conn: Connection, everything: boolean): Match[] {
 export function unconfirmedReads(uid: string, saved: readonly DispatchPermission[]): NonNullable<DispatchPermissions["unconfirmed"]> {
   const state = user(uid);
   const chats: string[] = [], schedules: string[] = [];
-  const inChats: Match = row => !row.task && row.reach !== "schedules";
-  const inSchedules: Match = row => row.reach !== undefined;
+  const inChats: Match = row => !row.task && row.reach !== "schedules" && row.reach !== "pages";
+  const inSchedules: Match = row => row.reach === "schedules" || row.reach === "everywhere";
   const missing = (needed: Match[], reaches: Match) => needed.some(match => !saved.some(row => match(row) && reaches(row)));
   const compare = (id: string, chat: Match[], scheduled: Match[]) => {
     if (missing(chat, inChats)) chats.push(id);

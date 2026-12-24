@@ -146,7 +146,7 @@ function resetStore(useApp, patch = {}) {
     toasts: [],
     plugins: [],
     navOpen: false,
-    navCollapsed: false,
+    navDocked: true,
     paletteOpen: false,
     artifactId: null,
     memorySearch: {

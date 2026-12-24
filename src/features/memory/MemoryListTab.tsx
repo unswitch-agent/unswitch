@@ -186,7 +186,7 @@ export function MemoryListTab() {
         ))
       )}
 
-      <p className="mt-8 text-[0.8125rem] leading-relaxed text-ink-3">
+      <p className="mt-8 text-[0.875rem] leading-relaxed text-ink-3">
         {t("memory.footerExplain", { meaning: searching ? t("memory.footerMeaningSuffix") : "" })}
       </p>
 

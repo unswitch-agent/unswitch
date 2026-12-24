@@ -407,6 +407,15 @@ export async function writeNoteAsync(userId: string, relPath: string, content: s
   return { path: rel, name: basename(rel).replace(/\.md$/i, ""), content, updatedAt: out.modified ?? Date.now(), version: noteVersion(content) };
 }
 
+/** Makes a note, and never replaces one that is already there. */
+export async function createNoteAsync(userId: string, relPath: string, content: string): Promise<NoteDocument> {
+  const ctx = resolveNotesWorker(userId, "write");
+  const { full } = resolveLexicalNotePath(ctx.root, relPath, { requireMarkdown: true, forChange: true });
+  const seen = await ctx.request<{ exists?: boolean }>("inspect", { path: full });
+  if (seen.exists) throw new Error("That note already exists.");
+  return writeNoteAsync(userId, relPath, content, JSON.stringify(seen));
+}
+
 const noteVersion = (content: string) => createHash("sha256").update(content).digest("hex");
 
 /** The note is not the one an edit started from. `current` is what it says now, or null when it is gone. */

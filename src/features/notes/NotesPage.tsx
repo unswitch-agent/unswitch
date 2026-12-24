@@ -137,10 +137,8 @@ function TreeRow({
           type="button"
           onClick={() => (isFolder ? onToggleFolder(node.path) : onOpenNote(node.path))}
           style={{ paddingLeft: `${padLeft}px` }}
-          className={cn(
-            "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl pr-8 text-left text-sm transition-colors",
-            isActive ? "bg-pressed font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-          )}
+          data-current={isActive || undefined}
+          className="menu-item min-w-0 flex-1 gap-2 pr-8"
         >
           {isFolder ? (
             <>
@@ -155,7 +153,7 @@ function TreeRow({
               )}
             </>
           ) : (
-            <FileText className={cn("ml-[1.125rem] size-4 shrink-0", isActive ? "text-accent" : "text-ink-3")} aria-hidden />
+            <FileText className={cn("ml-[1.125rem] size-4 shrink-0", !isActive && "text-ink-3")} aria-hidden />
           )}
           <span className="min-w-0 flex-1 truncate">{displayLabel(node)}</span>
         </button>
@@ -479,14 +477,13 @@ function NotesEditorPage() {
       <aside
         aria-label={t("notes.treeAria")}
         className={cn(
-          "flex h-full w-full shrink-0 flex-col border-r border-line bg-bg/35 md:w-68 lg:w-72",
+          "flex h-full w-full shrink-0 flex-col border-r border-line bg-bg md:w-68 lg:w-72",
           activePath && !mobileShowList ? "hidden md:flex" : "flex",
         )}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3.5">
+        <div className="corner-room flex h-14 shrink-0 items-center justify-between gap-2 pr-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            <NotebookPen className="size-4.5 shrink-0 text-accent" aria-hidden />
-            <h1 className="truncate font-display text-lg text-ink">{t("nav.notes")}</h1>
+            <h1 className="page-name truncate font-hero text-[2.125rem] text-ink">{t("nav.notes")}</h1>
           </div>
           <div className="flex items-center gap-0.5">
             <IconButton label={t("notes.newNote")} size="sm" onClick={() => openCreateNote()}>
@@ -513,7 +510,7 @@ function NotesEditorPage() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t("notes.searchPlaceholder")}
               aria-label={t("notes.searchPlaceholder")}
-              className="h-9 w-full rounded-xl border border-line bg-surface pr-3 pl-8 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+              className="h-9 w-full rounded-xl border border-line-strong bg-surface pr-3 pl-8 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
             />
           </div>
         </div>
@@ -560,7 +557,7 @@ function NotesEditorPage() {
                 {t("common.change")}
               </Link>
             </div>
-            <p className="mt-1 truncate font-mono text-[0.6875rem] text-ink-3" title={workspace.rootPath}>
+            <p className="mt-1 truncate font-mono text-[0.75rem] text-ink-3" title={workspace.rootPath}>
               {workspace.rootPath}
             </p>
           </footer>
@@ -591,8 +588,8 @@ function NotesEditorPage() {
           </div>
         ) : (
           <>
-            <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-1.5 sm:px-5">
-              <div className="flex min-w-0 flex-1 items-center gap-2">
+            <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-1.5 max-md:pl-14 sm:px-5">
+              <div className="flex min-w-0 flex-1 basis-44 items-center gap-2">
                 <IconButton label={t("notes.backToList")} size="sm" tip={false} className="md:hidden" onClick={() => setMobileShowList(true)}>
                   <ChevronLeft className="size-4.5" />
                 </IconButton>
@@ -609,7 +606,7 @@ function NotesEditorPage() {
                     );
                   })}
                 </div>
-                <span className="hidden items-center gap-1 rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-medium text-ink-3 sm:inline-flex">
+                <span className="hidden items-center gap-1 rounded-md bg-sunken px-2 py-0.5 text-[0.75rem] font-medium text-ink-3 sm:inline-flex">
                   {note.save === "saving" ? (
                     <>
                       <Spinner className="size-3" />
@@ -626,13 +623,13 @@ function NotesEditorPage() {
                 </span>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex max-w-full flex-wrap items-center gap-2">
                 <Segmented
                   label={t("notes.viewModeAria")}
                   value={viewMode}
                   onChange={setViewMode}
                   options={viewOptions}
-                  className="w-36 sm:w-40 [&>button]:h-8 [&>button]:px-2 [&>button]:text-xs"
+                  className="[&>button]:h-8 [&>button]:px-2 [&>button]:text-xs"
                 />
                 <IconButton
                   label={t("notes.renameOrMove")}

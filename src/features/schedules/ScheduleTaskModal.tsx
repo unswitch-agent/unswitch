@@ -398,7 +398,7 @@ export function ScheduleTaskModal({
           </Field>
         </div>
 
-        <div className="space-y-3 rounded-2xl border border-line bg-sunken/50 p-4">
+        <div className="space-y-3 rounded-2xl bg-sunken p-4">
           <Field label={t("schedules.frequencyLabel")} htmlFor="sch-kind">
             <Select
               id="sch-kind"
@@ -668,7 +668,7 @@ export function ChatToScheduleModal({ chat, onClose }: { chat: Chat; onClose: ()
   const topBanner = (
     <div className="space-y-2.5">
       {result.generated ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sunken/50 px-3.5 py-2.5 text-xs text-ink-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sunken px-3.5 py-2.5 text-xs text-ink-2">
           <span className="inline-flex min-w-0 items-center gap-2">
             <Sparkles className="size-3.5 shrink-0 text-accent" aria-hidden />
             <span className="[overflow-wrap:anywhere]">{t("schedules.draftedBanner")}</span>

@@ -13,6 +13,7 @@ import { rememberSignIn } from "@/lib/browserData";
 import { useApp } from "@/lib/store";
 import { ComposioAccount } from "./ComposioAccount";
 import { DirectConnectFlow } from "./DirectConnectFlow";
+import { ShowOnPage } from "@/features/pages/ShowOnPage";
 import { activeAccountsOf, ConnectedAccountsSummary, UnavailableAccounts, unavailableHostedAccounts } from "./shared";
 import { useOAuthPolling } from "./useOAuthPolling";
 
@@ -412,7 +413,8 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
           {activeAccounts.length > 0 && (
             <>
               <ConnectedAccountsSummary conn={conn} accounts={activeAccounts} variant="connected" />
-              <p className="mt-2 max-w-sm text-[0.8125rem] text-ink-3">{t("connectDialog.realAccountReminder")}</p>
+              <p className="mt-2 max-w-sm text-[0.875rem] text-ink-3">{t("connectDialog.realAccountReminder")}</p>
+              <ShowOnPage app={conn.app} onOpen={close} />
             </>
           )}
           {resumes && !unavailable.length && (

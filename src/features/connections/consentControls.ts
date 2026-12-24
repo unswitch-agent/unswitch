@@ -110,6 +110,10 @@ export const CONSENT_UI_OWNERS = {
     controlId: CONSENT_REGISTRY["account-read-chat"].settingsUiControlId,
     component: "ConnectionsPage",
   },
+  "account-read-page": {
+    controlId: CONSENT_REGISTRY["account-read-page"].settingsUiControlId,
+    component: "ConnectionDetailsModal",
+  },
   "account-read-auto": {
     controlId: CONSENT_REGISTRY["account-read-auto"].settingsUiControlId,
     component: "ConnectionDetailsModal",

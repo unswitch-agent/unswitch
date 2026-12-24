@@ -13,6 +13,7 @@ import "./web.ts";
 import "../files/tools.ts";
 import "../notes/tools.ts";
 import "../schedules/tools.ts";
+import "../tiles/tools.ts";
 
 /** The tools available to a run right now: connected apps, custom MCP, plugins, built-ins, web, and shared folders. */
 export async function toolsFor(

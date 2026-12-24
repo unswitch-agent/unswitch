@@ -170,7 +170,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
       }}
     >
       <div className="min-w-0 flex-1 basis-48">
-        <label htmlFor={inputId} className="mb-1.5 block text-[0.8125rem] text-ink-3">
+        <label htmlFor={inputId} className="mb-1.5 block text-[0.875rem] text-ink-3">
           {t("connections.otherApps.addLabel")}
         </label>
         <TextInput
@@ -185,7 +185,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
         />
       </div>
       <div className="min-w-32">
-        <label htmlFor={accessId} className="mb-1.5 block text-[0.8125rem] text-ink-3">
+        <label htmlFor={accessId} className="mb-1.5 block text-[0.875rem] text-ink-3">
           {t("connections.otherApps.accessSelectLabel")}
         </label>
         <select
@@ -266,13 +266,13 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <div className="min-w-0 flex-1 basis-40">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-[0.9375rem] font-medium text-ink">{rowName}</p>
+                    <p className="truncate row-title">{rowName}</p>
                     {rowName.toLowerCase() !== app.id && (
-                      <span className="rounded-md bg-sunken px-1.5 py-0.5 font-mono text-[0.6875rem] text-ink-3 [overflow-wrap:anywhere]">{app.id}</span>
+                      <span className="rounded-md bg-sunken px-1.5 py-0.5 font-mono text-[0.75rem] text-ink-3 [overflow-wrap:anywhere]">{app.id}</span>
                     )}
                     {statusPill}
                   </div>
-                  <p className="text-[0.8125rem] text-ink-3">
+                  <p className="text-[0.875rem] text-ink-3">
                     {[
                       app.access === "off" ? t("connections.otherApps.turnedOff") : t("connections.otherApps.addedDate", { date: shortDate(app.seenAt, locale) }),
                       app.disclosurePolicy === "trust" ? t(blocked ? "disclosure.inactiveTrust" : "disclosure.sensitiveTrustedBadge") : null,
@@ -384,7 +384,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
               }}
             >
               <div className="min-w-0 flex-1 basis-52">
-                <label htmlFor={searchId} className="mb-1.5 block text-[0.8125rem] text-ink-3">
+                <label htmlFor={searchId} className="mb-1.5 block text-[0.875rem] text-ink-3">
                   {t("connections.otherApps.searchLabel")}
                 </label>
                 <TextInput
@@ -403,7 +403,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
             </form>
 
             {searchResult && (
-              <div className="space-y-2 rounded-xl border border-line bg-sunken/45 p-3">
+              <div className="space-y-2 rounded-xl bg-sunken p-3">
                 {searchResult.matches.length > 0 ? (
                   <div className="divide-y divide-line">
                     {searchResult.matches.map((cand) => {
@@ -421,7 +421,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
                           <div className="min-w-0 flex-1 basis-48">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-medium text-ink">{cand.name}</span>
-                              <span className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[0.6875rem] text-ink-3">{cand.id}</span>
+                              <span className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[0.75rem] text-ink-3">{cand.id}</span>
                               {isConnected !== undefined && (
                                 <StatusPill tone={isConnected ? "ok" : "neutral"}>
                                   {isConnected
@@ -490,7 +490,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
                             className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-accent"
                           >
                             <span>{rel.name}</span>
-                            <span className="font-mono text-[0.6875rem] text-ink-3">{rel.id}</span>
+                            <span className="font-mono text-[0.75rem] text-ink-3">{rel.id}</span>
                           </button>
                         );
                       })}

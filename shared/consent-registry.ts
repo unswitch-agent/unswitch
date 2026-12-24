@@ -102,6 +102,7 @@ export type ReusableConsentKind =
   | RememberOffer["kind"]
   | "browser-typing-chat"
   | "account-read-chat"
+  | "account-read-page"
   | "composio-disclosure-trust"
   | "composio-disclosure-scheduled"
   | "health-chat"
@@ -294,6 +295,15 @@ export const CONSENT_REGISTRY = {
     settingsOwnerFile: "server/connectors/read-policy.ts",
     settingsUiControlId: "connections.chatGrants.accountRead",
     revokeEndpoint: "DELETE /api/connections/chat-reads",
+  },
+  "account-read-page": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "always-stops",
+    scheduledNote: "Showing an account on the Calendar or Inbox page covers that page only. Chats and scheduled runs need their own permission.",
+    settingsOwnerFile: "server/pages/shown-accounts.ts",
+    settingsUiControlId: "connections.details.pages",
+    revokeEndpoint: "PUT /api/pages/:page/accounts",
   },
   "health-chat": {
     scope: "chat",

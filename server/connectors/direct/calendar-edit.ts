@@ -82,3 +82,11 @@ export function editCalendarResource(ics: string, uid: string, occurrence: strin
   event.component.updatePropertyWithValue("dtstamp", stamp ?? ICAL.Time.now().convertToZone(ICAL.Timezone.utcTimezone));
   return calendar.toString() + "\r\n";
 }
+
+/** The ID of the event in a file that holds a single one. */
+export function soleEventId(ics: string): string {
+  const [event, ...others] = new ICAL.Component(ICAL.parse(ics)).getAllSubcomponents("vevent");
+  const uid = event?.getFirstPropertyValue("uid");
+  if (others.length || typeof uid !== "string" || !uid) throw new Error("This event changed. Look at it again.");
+  return uid;
+}

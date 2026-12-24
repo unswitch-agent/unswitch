@@ -125,8 +125,8 @@ function FastForwardComposerBanner({ draftKey }: ComposerSlotProps) {
             <p className="mt-0.5 text-sm font-semibold text-ink">{title}</p>
             <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{detail}</p>
             <div className="mt-2.5 space-y-1.5" aria-hidden>
-              <div className="h-2 w-3/4 animate-pulse rounded-full bg-sunken" />
-              <div className="h-2 w-1/2 animate-pulse rounded-full bg-sunken" />
+              <div className="h-2 w-3/4 animate-pulse rounded-md bg-sunken" />
+              <div className="h-2 w-1/2 animate-pulse rounded-md bg-sunken" />
             </div>
           </div>
         </div>
@@ -149,7 +149,7 @@ function FastForwardComposerBanner({ draftKey }: ComposerSlotProps) {
   };
 
   return (
-    <div className="mb-2.5 rounded-2xl border border-line-strong bg-surface px-3.5 py-3 shadow-soft">
+    <div className="mb-2.5 rounded-2xl bg-surface px-3.5 py-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -220,7 +220,7 @@ function FastForwardComposerBanner({ draftKey }: ComposerSlotProps) {
                 onClick={() => useFastForward.getState().toggleField(field.name, draftKey)}
                 title={removed ? t("fastforward.restoreChip") : t("fastforward.removeChip")}
                 className={cn(
-                  "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors",
+                  "inline-flex max-w-full items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs transition-colors",
                   removed
                     ? "border-line bg-sunken/60 text-ink-3 line-through opacity-70 hover:opacity-100"
                     : "border-line-strong bg-sunken text-ink-2 hover:border-ink-3 hover:text-ink",
@@ -265,7 +265,7 @@ function FastForwardReview({ review }: { review: NonNullable<ReturnType<typeof u
   };
   const accountLabel = approvalAccountLabel(card, t);
   return (
-    <section aria-label={card.title} data-screen-review={card.id} className="mb-2 flex max-h-[50dvh] flex-col rounded-2xl border border-line bg-surface text-sm [overflow-wrap:anywhere]">
+    <section aria-label={card.title} data-screen-review={card.id} className="mb-2 flex max-h-[50dvh] flex-col rounded-2xl bg-surface text-sm [overflow-wrap:anywhere]">
       <div className="min-h-0 space-y-2 overflow-y-auto p-3">
         <h2 role="status" className="font-semibold">{card.title}</h2>
         {accountLabel && <p className="text-xs font-medium text-ink-2">{accountLabel}</p>}
@@ -353,7 +353,7 @@ function FastForwardGlobalOverlay() {
       role="status"
       aria-live="polite"
       className={cn(
-        "fixed left-1/2 z-[68] flex w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-accent/35 bg-surface px-3.5 py-2.5 shadow-float",
+        "fixed left-1/2 z-[68] flex w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise flex-wrap items-center justify-between gap-2.5 rounded-3xl border border-accent/35 bg-surface px-3.5 py-2.5 shadow-float",
         showWebCue ? "top-12" : "top-3.5",
       )}
     >
@@ -369,7 +369,7 @@ function FastForwardGlobalOverlay() {
               <StatusPill tone="ok">{t("fastforward.ramBufferCount", { count: bufferedScreens })}</StatusPill>
             )}
           </div>
-          <p className="text-[0.6875rem] leading-snug text-ink-3">{t("fastforward.observingBannerHint")}</p>
+          <p className="text-[0.75rem] leading-snug text-ink-3">{t("fastforward.observingBannerHint")}</p>
         </div>
       </div>
       <Button size="sm" variant="secondary" onClick={stopDesktopObservation}>
@@ -382,7 +382,7 @@ function FastForwardGlobalOverlay() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed top-2.5 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-white/15 bg-neutral-950/90 px-3 py-1 text-xs text-white shadow-float backdrop-blur-md"
+      className="pointer-events-none fixed top-2.5 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2.5 rounded-md border border-white/15 bg-neutral-950/90 px-3 py-1 text-xs text-white shadow-float backdrop-blur-md"
     >
       <span className="relative flex size-2.5 shrink-0 items-center justify-center" aria-hidden>
         <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#4299FF]/75" />
@@ -392,7 +392,7 @@ function FastForwardGlobalOverlay() {
         {computerUseLabel || t("fastforward.operatingCue")}
       </span>
       <span className="h-3 w-px bg-white/20" aria-hidden />
-      <span className="flex items-center gap-1.5 text-[0.6875rem] text-white/75">
+      <span className="flex items-center gap-1.5 text-[0.75rem] text-white/75">
         <kbd className="rounded border border-white/25 bg-white/15 px-1.5 py-0.5 font-sans text-[0.625rem] font-semibold leading-none text-white">
           Esc
         </kbd>
@@ -409,7 +409,7 @@ function FastForwardGlobalOverlay() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-4 left-1/2 z-[65] flex w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise flex-wrap items-center justify-between gap-3 rounded-2xl border border-accent/35 bg-surface px-4 py-3 shadow-float"
+          className="fixed top-4 left-1/2 z-[65] flex w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise flex-wrap items-center justify-between gap-3 rounded-3xl border border-accent/35 bg-surface px-4 py-3 shadow-float"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
@@ -445,7 +445,7 @@ function FastForwardGlobalOverlay() {
       <div
         role="status"
         aria-live="polite"
-        className="fixed top-4 left-1/2 z-[65] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise rounded-2xl border border-accent/35 bg-surface px-4 py-3 shadow-float"
+        className="fixed top-4 left-1/2 z-[65] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise rounded-3xl border border-accent/35 bg-surface px-4 py-3 shadow-float"
       >
         <div className="flex items-center gap-3">
           <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">

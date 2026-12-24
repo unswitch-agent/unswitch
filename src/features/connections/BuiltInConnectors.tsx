@@ -15,7 +15,7 @@ export function BuiltInConnectorLinks({ ids = BUILT_IN_CONNECTOR_IDS }: { ids?: 
           <Link key={id} to={`/connections?builtin=${id}`} className="flex min-h-12 items-center gap-3 rounded-xl px-4 py-4 hover:bg-sunken sm:px-5">
             <Icon className="size-5 shrink-0 text-ink-2" aria-hidden />
             <div className="min-w-0 flex-1">
-              <h3 className="text-[0.9375rem] font-semibold text-ink">{t(`web.connectors.${id}`)}</h3>
+              <h3 className="row-title">{t(`web.connectors.${id}`)}</h3>
               <p className="mt-0.5 text-sm text-ink-2">{t(`web.connectors.${id}Desc`)}</p>
             </div>
             <ChevronRight className="size-4 shrink-0 text-ink-3" aria-hidden />

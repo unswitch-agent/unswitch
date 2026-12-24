@@ -137,6 +137,10 @@ export interface Settings {
   showTechnicalDetails: boolean;
   /** Canvas docks in the sidebar and in chat. Off unless the person turns it on. */
   canvas?: boolean;
+  /** Start, the page of tiles and tabs that opens first. On unless the person turns it off. */
+  start?: boolean;
+  /** The Start file (see shared/start-layout.ts). Absent or null shows the starter tabs and tiles. */
+  startLayout?: string | null;
   /** User's chosen notes & to-do manager (Built-in Notes, Obsidian vault, or Notion). */
   notes?: NotesConfig;
   /** Continuous learning opt-in preferences (both default to false). */

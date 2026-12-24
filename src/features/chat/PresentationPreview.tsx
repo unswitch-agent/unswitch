@@ -538,9 +538,9 @@ function DeckStage({
       {notesOpen && active?.notes && (
         <div
           aria-label={t("artifact.speakerNotes")}
-          className="max-h-28 shrink-0 overflow-y-auto border-t border-line bg-surface px-4 py-2.5 text-xs leading-relaxed text-ink-2 sm:max-h-36 sm:text-[0.8125rem]"
+          className="max-h-28 shrink-0 overflow-y-auto border-t border-line bg-surface px-4 py-2.5 text-xs leading-relaxed text-ink-2 sm:max-h-36 sm:text-[0.875rem]"
         >
-          <p className="mb-1 text-[0.6875rem] font-semibold tracking-wide text-ink-3 uppercase">
+          <p className="mb-1 text-[0.75rem] font-semibold text-ink-3">
             {t("artifact.speakerNotes")}
           </p>
           <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{active.notes}</p>
@@ -654,10 +654,10 @@ export function PresentationPreview({
 
       <Dialog.Root open={fullscreen} onOpenChange={setFullscreen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim backdrop-blur-[2px]" />
+          <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim" />
           <Dialog.Content
             aria-describedby={undefined}
-            className="safe-t safe-b fixed inset-2 z-50 flex flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-overlay outline-none sm:inset-5"
+            className="safe-t safe-b fixed inset-2 z-50 flex flex-col overflow-hidden rounded-3xl border border-line-strong bg-surface shadow-overlay outline-none sm:inset-5"
           >
             <Dialog.Title className="sr-only">
               {t("artifact.previewLabel", { kind: t("artifact.presentation"), title: compiled.title })}

@@ -1,12 +1,13 @@
 import type { Artifact, ArtifactSearchMatch } from "@shared/types";
 import { Check, FileText, Sparkles, Trash2 } from "lucide-react";
 import { type ReactNode, useMemo, useRef, useState } from "react";
-import { ArtifactIcon, artifactLabel } from "@/design/icons";
-import { Button, Card, cn, EmptyState, IconButton, Modal } from "@/design/ui";
+import { artifactLabel } from "@/design/icons";
+import { Button, cn, EmptyState, IconButton, Modal } from "@/design/ui";
 import { api } from "@/lib/api";
 import { shortDate } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
+import { FileCover } from "./FileCover";
 
 const MAX_PREVIEW_NAMES = 5;
 
@@ -185,7 +186,7 @@ export function FileList({
       )}
 
       {ordered.length ? (
-        <Card className="divide-y divide-line overflow-hidden">
+        <ul className="tile-grid gap-y-5 [--tile:9rem] sm:[--tile:15rem]">
           {ordered.map((a) => {
             const source =
               a.file?.source === "upload"
@@ -196,79 +197,54 @@ export function FileList({
             const location = showLocation && (projects.find((p) => p.id === a.projectId)?.name ?? t("files.general"));
             const match = matchById?.get(a.id);
             const checked = selectedIdSet.has(a.id);
-
-            const content = (
-              <>
-                <ArtifactIcon kind={a.kind} />
-                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="text-[0.9375rem] font-medium text-ink">{a.title}</span>
-                    {match?.matchType === "semantic" && (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-medium text-accent">
-                        <Sparkles className="size-3" aria-hidden />
-                        {t("files.matchByMeaning")}
-                      </span>
-                    )}
-                  </span>
-                  <span className="block text-[0.8125rem] text-ink-3">
-                    {[location, source, artifactLabel(a.kind, locale), shortDate(a.createdAt, locale)].filter(Boolean).join(" · ")}
-                  </span>
-                  {match?.snippet && (
-                    <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-ink-2">{match.snippet}</span>
-                  )}
-                </span>
-              </>
-            );
-
-            if (selecting) {
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={checked}
-                  onClick={(e) => toggleRow(a.id, e.shiftKey)}
-                  className={cn(
-                    "flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left transition-colors sm:px-5",
-                    checked ? "bg-accent-soft/50" : "hover:bg-hover",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "grid size-4.5 shrink-0 place-items-center rounded-md border transition-colors",
-                      checked ? "border-accent bg-accent text-accent-ink" : "border-line-strong bg-surface",
-                    )}
-                    aria-hidden
-                  >
-                    {checked && <Check className="size-3" strokeWidth={3} />}
-                  </span>
-                  {content}
-                </button>
-              );
-            }
+            const title = `file-${a.id}`;
 
             return (
-              <div key={a.id} className="flex items-center gap-1 px-2 sm:px-3">
-                <button
-                  type="button"
-                  onClick={() => useApp.getState().set({ artifactId: a.id })}
-                  className="flex min-h-16 min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-3 text-left hover:bg-hover"
-                >
-                  {content}
-                </button>
-                <IconButton
-                  label={t("files.deleteNamed", { name: a.title })}
-                  onClick={() => {
-                    setFailed(false);
-                    setSelected(a);
-                  }}
-                >
-                  <Trash2 className="size-4" aria-hidden />
-                </IconButton>
-              </div>
+              <li key={a.id} className="relative min-w-0">
+                <FileCover artifact={a} className={cn("uc-tile-live", checked && "outline-3 outline-offset-2 outline-accent")} />
+                {selecting ? (
+                  <button type="button" role="checkbox" aria-checked={checked} aria-labelledby={title} onClick={(e) => toggleRow(a.id, e.shiftKey)} className="uc-open">
+                    <span
+                      className={cn("absolute top-2 right-2 grid size-6 place-items-center border-2", checked ? "border-white bg-tile-accent text-white" : "border-ink-3 bg-surface")}
+                      aria-hidden
+                    >
+                      {checked && <Check className="size-4" strokeWidth={3} />}
+                    </span>
+                  </button>
+                ) : (
+                  <button type="button" aria-labelledby={title} onClick={() => useApp.getState().set({ artifactId: a.id })} className="uc-open" />
+                )}
+                <div className="mt-2 flex items-start gap-1">
+                  <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                    <h3 id={title} className="line-clamp-2 row-title">{a.title}</h3>
+                    <p className="mt-0.5 text-[0.875rem] text-ink-3">
+                      {[location, source, artifactLabel(a.kind, locale), shortDate(a.createdAt, locale)].filter(Boolean).join(" · ")}
+                    </p>
+                    {match?.matchType === "semantic" && (
+                      <p className="mt-1 flex items-center gap-1 text-xs font-medium text-accent">
+                        <Sparkles className="size-3 shrink-0" aria-hidden />
+                        {t("files.matchByMeaning")}
+                      </p>
+                    )}
+                    {match?.snippet && <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-ink-2">{match.snippet}</p>}
+                  </div>
+                  {!selecting && (
+                    <IconButton
+                      label={t("files.deleteNamed", { name: a.title })}
+                      className="relative z-[2] -mt-1.5"
+                      onClick={() => {
+                        setFailed(false);
+                        setSelected(a);
+                      }}
+                    >
+                      <Trash2 className="size-4" aria-hidden />
+                    </IconButton>
+                  )}
+                </div>
+              </li>
             );
           })}
-        </Card>
+        </ul>
       ) : (
         (emptyState ?? (
           <EmptyState icon={<FileText className="size-5" aria-hidden />} title={t("files.empty")}>
@@ -328,7 +304,7 @@ export function FileList({
           }
         >
           <div className="space-y-3">
-            <ul className="space-y-1 rounded-xl border border-line bg-sunken/50 px-3 py-2 text-sm text-ink-2">
+            <ul className="space-y-1 rounded-xl bg-sunken px-3 py-2 text-sm text-ink-2">
               {bulkPreview.map((file) => (
                 <li key={file.id} className="truncate font-medium text-ink">
                   {file.title}

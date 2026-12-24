@@ -27,7 +27,7 @@ function Recording({ artifact }: { artifact: Artifact }) {
       <div className="mx-auto max-w-[40rem] px-6 py-8 sm:px-10 sm:py-10">
         <AudioPlayer preload="metadata" src={src} onExpired={refresh} className="w-full" aria-label={t("artifact.playAudio", { title: artifact.title })} />
         {audio && (
-          <p className="mt-2.5 text-[0.8125rem] text-ink-3">
+          <p className="mt-2.5 text-[0.875rem] text-ink-3">
             {clock(audio.seconds)} · {fileSize(audio.bytes)} · {audio.voice === "elevenlabs" ? t("artifact.recordedElevenLabs") : t("artifact.recordedLocal")}
           </p>
         )}
@@ -40,12 +40,12 @@ function Recording({ artifact }: { artifact: Artifact }) {
               </li>
             ) : turn.speaker.length > 6 ? (
               <li key={i} className="space-y-1 text-[0.9375rem] leading-relaxed">
-                <span className="block text-[0.8125rem] font-semibold text-ink-3">{turn.speaker}</span>
+                <span className="block text-[0.875rem] font-semibold text-ink-3">{turn.speaker}</span>
                 <span className="block whitespace-pre-line text-ink">{turn.text}</span>
               </li>
             ) : (
               <li key={i} className="grid grid-cols-[minmax(3.25rem,auto)_minmax(0,1fr)] gap-x-3 text-[0.9375rem] leading-relaxed">
-                <span className="pt-px text-[0.8125rem] font-semibold text-ink-3">{turn.speaker}</span>
+                <span className="pt-px text-[0.875rem] font-semibold text-ink-3">{turn.speaker}</span>
                 <span className="whitespace-pre-line text-ink">{turn.text}</span>
               </li>
             ),
@@ -133,14 +133,14 @@ export function ArtifactPanel({ overlay = false }: { overlay?: boolean } = {}) {
       aria-label={t("artifact.previewLabel", { kind: kindLabel, title: artifact.title })}
       className={
         overlay
-          ? "safe-t safe-b absolute inset-0 z-20 flex animate-fade flex-col overflow-hidden bg-surface sm:rounded-[2rem]"
+          ? "safe-t safe-b absolute inset-0 z-20 flex animate-fade flex-col overflow-hidden bg-surface"
           : "safe-t fixed inset-0 z-30 flex animate-fade flex-col bg-surface xl:static xl:z-auto xl:w-[46%] xl:max-w-[46rem] xl:min-w-[26rem] xl:shrink-0 xl:border-l xl:border-line xl:pt-0"
       }
     >
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line pr-2 pl-4">
         <ArtifactIcon kind={artifact.kind} size="sm" />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[0.9375rem] font-medium text-ink">{artifact.title}</h2>
+          <h2 className="truncate row-title">{artifact.title}</h2>
           <p className="truncate text-xs text-ink-3">{t("artifact.createdTime", { kind: kindLabel, when: relativeTimeMidSentence(artifact.createdAt, locale) })}</p>
         </div>
         {canvas && routed && !overlay && <OpenInCanvas artifact={artifact} />}

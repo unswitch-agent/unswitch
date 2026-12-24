@@ -45,7 +45,7 @@ export function FileSemanticStrip() {
               aria-valuemax={100}
               aria-valuenow={percent}
               aria-label={t("files.semantic.title")}
-              className="h-1.5 w-24 overflow-hidden rounded-full bg-sunken"
+              className="h-1.5 w-24 overflow-hidden rounded-md bg-sunken"
             >
               <div className="h-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
             </div>

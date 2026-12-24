@@ -24,7 +24,7 @@ export function NoteChip({
         onOpen?.();
       }}
       className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium transition-colors",
+        "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors",
         active
           ? "border-accent bg-accent-soft text-accent"
           : "border-line bg-sunken/70 text-ink-2 hover:border-accent/40 hover:bg-accent-soft/60 hover:text-accent",

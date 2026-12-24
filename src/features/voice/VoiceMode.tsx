@@ -218,7 +218,7 @@ function VoiceSession({
     >
       <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 py-1 pr-2 pl-4 sm:pl-5">
         <div className="flex min-w-0 items-center gap-2">
-          <Dialog.Title className="text-sm font-medium text-ink-2">{t("voice.title")}</Dialog.Title>
+          <Dialog.Title className="font-display text-[1.3125rem] text-ink">{t("voice.title")}</Dialog.Title>
           {!live.active && (s.engine?.provider === "elevenlabs" || s.localFallbackReason || s.engine?.fallbackReason) && (() => {
             const activeFallback = s.localFallbackReason ?? s.engine?.fallbackReason ?? null;
             const badgeLabel = activeFallback === "privacy"
@@ -231,7 +231,7 @@ function VoiceSession({
             return (
               <span
                 className={cn(
-                  "rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold",
+                  "rounded-md px-2 py-0.5 text-[0.75rem] font-semibold",
                   activeFallback ? "bg-sunken text-ink-2" : "bg-accent-soft text-accent",
                 )}
               >
@@ -243,7 +243,7 @@ function VoiceSession({
             <button
               type="button"
               onClick={() => void live.openConsentDialog()}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-warn-line bg-warn-soft/70 px-3 text-xs font-semibold text-ink transition-colors hover:brightness-95"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-warn-line bg-warn-soft/70 px-3 text-xs font-semibold text-ink transition-colors hover:brightness-95"
             >
               <Radio className="size-3.5 text-warn" aria-hidden />
               <span>{t("voice.liveDesktop.launchButton")}</span>
@@ -253,7 +253,7 @@ function VoiceSession({
             <button
               type="button"
               onClick={s.showVisual}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent-line bg-accent-soft px-3 text-xs font-semibold text-accent transition-colors hover:brightness-95"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-accent-line bg-accent-soft px-3 text-xs font-semibold text-accent transition-colors hover:brightness-95"
             >
               <BarChart3 className="size-3.5" aria-hidden />
               <span>{t("voice.visual.show")}</span>
@@ -263,7 +263,7 @@ function VoiceSession({
         <div className="flex flex-wrap items-center justify-end gap-1">
           {!live.active && !s.approval && (
             <select aria-label={t("voice.inputLanguage")} title={t("voice.inputLanguage")} value={s.speechLanguage}
-              onChange={e => s.chooseSpeechLanguage(e.target.value)} className="h-10 max-w-28 rounded-lg border border-line bg-surface px-1 text-xs text-ink">
+              onChange={e => s.chooseSpeechLanguage(e.target.value)} className="h-10 max-w-28 rounded-lg border border-line-strong bg-surface px-1 text-xs text-ink">
               <option value="default">{t("voice.inputDefault")}</option>
               <option value="auto">{t("voice.inputAuto")}</option>
               {SPEECH_LANGUAGES.map(code => (
@@ -276,7 +276,7 @@ function VoiceSession({
               value={s.voice || s.compatibleVoices[0]?.id || ""}
               onChange={(e) => s.chooseVoice(e.target.value)}
               aria-label={t("voice.selectVoiceAria")}
-              className="h-10 max-w-36 rounded-lg border border-line bg-surface px-2 text-[0.8125rem] text-ink-2 hover:border-line-strong sm:max-w-44"
+              className="h-10 max-w-36 rounded-lg border border-line-strong bg-surface px-2 text-[0.875rem] text-ink-2 hover:border-line-strong sm:max-w-44"
             >
               {s.compatibleVoices.map((v) => (
                 <option key={v.id} value={v.id}>
@@ -353,7 +353,7 @@ function VoiceSession({
         <div className={cn("flex min-h-0 flex-1 flex-col", s.visualExpanded ? "px-2 sm:px-5" : "px-3 sm:px-6")}>
           {/* Compact top voice bar (folded into the visual header when expanded to maximize chart area) */}
           {!s.visualExpanded && (
-            <div className="mb-2.5 flex shrink-0 items-center gap-3 rounded-2xl border border-line bg-sunken/70 px-3 py-2">
+            <div className="mb-2.5 flex shrink-0 items-center gap-3 rounded-2xl bg-sunken px-3 py-2">
               <VoiceOrb phase={orbPhase} level={s.level} onPress={orbPress} pressLabel={orbPressLabel} compact />
               <div className="min-w-0 flex-1" aria-live="polite">
                 <div className="flex items-center gap-2">
@@ -363,7 +363,7 @@ function VoiceSession({
                   {hint && <span className="truncate text-xs text-ink-3">· {hint}</span>}
                 </div>
                 {showCaption ? (
-                  <p className="line-clamp-2 text-xs leading-snug text-ink-2 sm:text-[0.8125rem]">{line}</p>
+                  <p className="line-clamp-2 text-xs leading-snug text-ink-2 sm:text-[0.875rem]">{line}</p>
                 ) : !line && orbPhase === "speaking" ? (
                   <p className="truncate text-xs text-ink-3">{t("voice.interruptHint")}</p>
                 ) : !line && !showFullReply && s.phase === "ready" && !s.suspended ? (
@@ -382,7 +382,7 @@ function VoiceSession({
           {/* Live interactive visual stage */}
           <section
             aria-label={s.activeVisual.title}
-            className="flex min-h-0 flex-1 animate-fade flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-soft"
+            className="flex min-h-0 flex-1 animate-fade flex-col overflow-hidden rounded-2xl bg-sunken"
           >
             <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2 sm:px-4">
               {s.visualExpanded ? (
@@ -400,7 +400,7 @@ function VoiceSession({
               </div>
 
               {s.visuals.length > 1 && (
-                <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-line bg-sunken px-1 py-0.5">
+                <div className="flex shrink-0 items-center gap-0.5 rounded-xl bg-sunken px-1 py-0.5">
                   <button
                     type="button"
                     onClick={() => s.stepVisual(-1)}
@@ -471,7 +471,7 @@ function VoiceSession({
                 <p className="mt-4 font-display text-2xl text-ink" role="status" aria-live="polite">
                   {label}
                 </p>
-                {orbPhase === "speaking" && <p className="mt-1 text-[0.8125rem] text-ink-3">{t("voice.interruptHint")}</p>}
+                {orbPhase === "speaking" && <p className="mt-1 text-[0.875rem] text-ink-3">{t("voice.interruptHint")}</p>}
                 {showBargeInToggle && (
                   <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
                     {!s.bargeInMuted && !s.muted && (
@@ -483,7 +483,7 @@ function VoiceSession({
                       type="button"
                       aria-pressed={s.bargeInMuted}
                       onClick={() => s.setBargeInMuted((m) => !m)}
-                      className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-sunken px-3 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-line bg-sunken px-3 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
                     >
                       {s.bargeInMuted ? <MicOff className="size-3.5" aria-hidden /> : <Mic className="size-3.5" aria-hidden />}
                       <span>{s.bargeInMuted ? t("voice.bargeIn.unmute") : t("voice.bargeIn.mute")}</span>
@@ -689,7 +689,7 @@ export function VoiceMode() {
   return (
     <Dialog.Root open={voiceFor !== null} onOpenChange={(o) => !o && close()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim backdrop-blur-sm" />
+        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim" />
         <Dialog.Content
           aria-describedby="voice-note"
           onEscapeKeyDown={(e) => {
@@ -704,7 +704,7 @@ export function VoiceMode() {
             (e.currentTarget as HTMLElement).focus();
           }}
           className={cn(
-            "safe-t safe-b fixed inset-0 z-50 flex animate-fade flex-col bg-surface outline-none transition-[width,height] duration-300 ease-out sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[2rem] sm:border sm:border-line sm:shadow-overlay",
+            "safe-t safe-b fixed inset-0 z-50 flex animate-fade flex-col bg-bg outline-none transition-[width,height] duration-300 ease-out sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl dark:sm:border dark:sm:border-line sm:shadow-overlay",
             stageMode === "expanded"
               ? "sm:h-[min(56rem,94dvh)] sm:w-[min(70rem,96vw)]"
               : stageMode === "stage"

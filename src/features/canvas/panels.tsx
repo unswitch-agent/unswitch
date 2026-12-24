@@ -122,12 +122,12 @@ function NewConversation({ dock }: { dock: Dock }) {
     return true;
   };
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-bg">
       <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto p-5">
         <div className="max-w-xs text-center text-sm text-ink-3"><MessageSquare className="mx-auto mb-2 size-5" aria-hidden />{t("canvas.chat.empty")}</div>
       </div>
       <PendingPermission />
-      <div className="safe-b mx-auto w-full max-w-[46rem] shrink-0 px-3 pb-3">
+      <div className="page-foot">
         <Composer draftKey={draftKey} placeholder={t("canvas.chat.placeholder")} onSend={send}
           onVoice={() => void start().then(chat => { if (chat) useApp.getState().set({ voiceFor: chat.id }); })}
           modelSlot={<ModelPicker pending={pending} onPending={model => useApp.getState().setPendingModel(draftKey, model)}

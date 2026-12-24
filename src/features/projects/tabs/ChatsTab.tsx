@@ -163,19 +163,19 @@ export function ChatsTab({ chats, onNewChat, onAddExisting }: { chats: Chat[]; o
                   {checked && <Check className="size-3" strokeWidth={3} />}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1.5 text-[0.9375rem] font-medium text-ink">
+                  <p className="flex items-center gap-1.5 row-title">
                     {chat.pinned && <Pin className="size-3.5 shrink-0 text-ink-3" aria-hidden />}
                     <span className="truncate">{chat.title}</span>
                   </p>
                   {chat.preview && <p className="mt-0.5 truncate text-sm text-ink-3">{chat.preview}</p>}
                 </div>
                 {chat.running ? (
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[0.8125rem] font-medium text-accent">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[0.875rem] font-medium text-accent">
                     <Dot tone={chat.waiting ? "warn" : "accent"} pulse />
                     {chat.waiting ? t("projects.needsYou") : t("nav.working")}
                   </span>
                 ) : (
-                  <span className="shrink-0 text-[0.8125rem] text-ink-3">{relativeTime(chat.updatedAt, locale)}</span>
+                  <span className="shrink-0 text-[0.875rem] text-ink-3">{relativeTime(chat.updatedAt, locale)}</span>
                 )}
               </button>
             );
@@ -185,19 +185,19 @@ export function ChatsTab({ chats, onNewChat, onAddExisting }: { chats: Chat[]; o
             <div key={chat.id} className="group flex min-h-16 items-center gap-1 pr-2 transition-colors hover:bg-hover sm:pr-3">
               <Link to={`/chat/${chat.id}`} className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 sm:pl-5">
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1.5 text-[0.9375rem] font-medium text-ink">
+                  <p className="flex items-center gap-1.5 row-title">
                     {chat.pinned && <Pin className="size-3.5 shrink-0 text-ink-3" aria-hidden />}
                     <span className="truncate">{chat.title}</span>
                   </p>
                   {chat.preview && <p className="mt-0.5 truncate text-sm text-ink-3">{chat.preview}</p>}
                 </div>
                 {chat.running ? (
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[0.8125rem] font-medium text-accent">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[0.875rem] font-medium text-accent">
                     <Dot tone={chat.waiting ? "warn" : "accent"} pulse />
                     {chat.waiting ? t("projects.needsYou") : t("nav.working")}
                   </span>
                 ) : (
-                  <span className="shrink-0 text-[0.8125rem] text-ink-3">{relativeTime(chat.updatedAt, locale)}</span>
+                  <span className="shrink-0 text-[0.875rem] text-ink-3">{relativeTime(chat.updatedAt, locale)}</span>
                 )}
               </Link>
               <div className="flex shrink-0 items-center gap-0.5">
