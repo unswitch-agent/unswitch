@@ -11,7 +11,7 @@ const disclosureOwner = DISCLOSURE_TRUST_OWNERS.plugin.settingsUiControlId;
 async function setupUI(t) {
   const { window } = new JSDOM('<div id="root"></div>', { url: "https://fixture.example.test/skills", pretendToBeVisual: true });
   for (const key of [
-    "window", "document", "Element", "DocumentFragment", "HTMLElement", "HTMLInputElement", "HTMLFormElement",
+    "window", "document", "EventTarget", "Element", "DocumentFragment", "HTMLElement", "HTMLInputElement", "HTMLFormElement",
     "Node", "NodeFilter", "MutationObserver", "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame",
     "cancelAnimationFrame", "localStorage",
   ]) Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });

@@ -12,7 +12,7 @@ import { ptBR } from "../src/locales/pt-BR.ts";
 
 test("Connections keeps all scheduled permissions behind one card and saves each web choice independently", async t => {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/connections", pretendToBeVisual: true });
-  for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "HTMLSelectElement", "HTMLButtonElement", "Node", "NodeFilter", "MutationObserver",
+  for (const key of ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "HTMLSelectElement", "HTMLButtonElement", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }

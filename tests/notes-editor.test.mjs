@@ -7,6 +7,7 @@ import { JSDOM } from "jsdom";
 const DOM_GLOBALS = [
   "window",
   "document",
+  "EventTarget",
   "Node",
   "NodeFilter",
   "Element",

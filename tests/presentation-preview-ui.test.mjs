@@ -58,6 +58,7 @@ test("PresentationPreview renders true 16:9 themed slides, visual thumbnails, sp
   for (const key of [
     "window",
     "document",
+    "EventTarget",
     "HTMLElement",
     "SVGElement",
     "Element",

@@ -318,7 +318,7 @@ test("Live speech to first action and playback, muted boundaries, replacement an
     Object.defineProperty(obj, prop, { configurable: true, value });
     return () => previous ? Object.defineProperty(obj, prop, previous) : delete obj[prop];
   }
-  const restore = ["window", "document", "HTMLElement", "HTMLInputElement", "HTMLFormElement", "HTMLMediaElement",
+  const restore = ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLInputElement", "HTMLFormElement", "HTMLMediaElement",
     "Event", "CustomEvent", "KeyboardEvent", "localStorage", "Node", "NodeFilter", "MutationObserver", "getComputedStyle",
     "requestAnimationFrame", "cancelAnimationFrame"]
     .map((key) => replace(globalThis, key, window[key]));

@@ -8,6 +8,7 @@ function setupDom() {
   for (const key of [
     "window",
     "document",
+    "EventTarget",
     "Element",
     "DocumentFragment",
     "HTMLElement",

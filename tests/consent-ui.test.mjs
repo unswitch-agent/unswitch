@@ -21,7 +21,7 @@ import { ptBR } from "../src/locales/pt-BR.ts";
 function setupDom() {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost", pretendToBeVisual: true });
   for (const key of [
-    "window", "document", "Element", "DocumentFragment", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "HTMLSelectElement",
+    "window", "document", "EventTarget", "Element", "DocumentFragment", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "HTMLSelectElement",
     "Node", "NodeFilter", "MutationObserver", "CustomEvent", "Event", "getComputedStyle",
     "requestAnimationFrame", "cancelAnimationFrame", "localStorage",
   ]) {

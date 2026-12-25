@@ -6,7 +6,7 @@ import { JSDOM } from "jsdom";
 test("sharing and changing folder permissions persists the selected scope", async t => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost", pretendToBeVisual: true });
   const { window } = dom;
-  for (const key of ["window", "document", "HTMLElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+  for (const key of ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }

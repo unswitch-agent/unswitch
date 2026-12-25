@@ -39,7 +39,7 @@ test("Phase 4 UI: barge-in holds/stops/redirects, video saying yes/send across c
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
   const { window } = dom;
   const domKeys = [
-    "window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter",
+    "window", "document", "EventTarget", "Element", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter",
     "MutationObserver", "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame",
     "cancelAnimationFrame", "localStorage",
   ];

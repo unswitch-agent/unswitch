@@ -33,7 +33,7 @@ async function setup(t, app, { locale = "en", remote = false, composioConnected 
     url: remote ? "https://remote.example.test/" : "http://localhost/", pretendToBeVisual: true,
   });
   for (const key of [
-    "window", "document", "Element", "DocumentFragment", "HTMLElement", "HTMLFormElement", "HTMLInputElement",
+    "window", "document", "EventTarget", "Element", "DocumentFragment", "HTMLElement", "HTMLFormElement", "HTMLInputElement",
     "HTMLSelectElement", "Node", "NodeFilter", "MutationObserver", "CustomEvent", "Event", "getComputedStyle",
     "requestAnimationFrame", "cancelAnimationFrame", "localStorage", "sessionStorage",
   ]) Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });

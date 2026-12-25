@@ -14,6 +14,7 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
   for (const key of [
     "window",
     "document",
+    "EventTarget",
     "Element",
     "DocumentFragment",
     "HTMLElement",
