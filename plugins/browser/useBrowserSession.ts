@@ -374,9 +374,25 @@ export function useBrowserPanel() {
 
   useLayoutEffect(() => {
     if (!scopeId || !ownsView || mode !== "takeover" || minimized || reloading) return;
+    let refreshing = false;
     const input = createInputQueue(
-      (events, signal) => postBrowserJson("/input", { scopeId, modeEpoch, docEpoch, seq: ++inputSeqRef.current, events }, signal),
-      () => useApp.getState().toast(t("browser.takeover.inputFailed"), "bad"),
+      async (events, signal) => {
+        const reply = await postBrowserJson<{ accepted: boolean }>("/input", {
+          scopeId, modeEpoch, docEpoch, seq: ++inputSeqRef.current, events,
+        }, signal);
+        // Embedded sign-in widgets can change the document before the
+        // corresponding stream update arrives. Refresh state, never input.
+        if (!reply.accepted && !signal.aborted && !refreshing) {
+          refreshing = true;
+          void fetchBrowserStatus().catch(() => {}).finally(() => { refreshing = false; });
+        }
+        return reply;
+      },
+      () => {
+        const app = useApp.getState();
+        const message = t("browser.takeover.inputFailed");
+        if (!app.toasts.some(item => item.text === message)) app.toast(message, "bad");
+      },
     );
     queue.current = input;
     return () => {

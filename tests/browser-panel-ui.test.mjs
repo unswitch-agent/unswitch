@@ -35,6 +35,70 @@ it("keeps pointer, paste and key ordering during a slow input request and discar
   assert.ok(sent[1].signal.aborted);
 });
 
+it("backs off failed hovers without losing a queued click or retrying unconfirmed input", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const move = { kind: "mouse", action: "move", nx: 0.2, ny: 0.3 };
+  const click = [{ ...move, action: "down" }, { ...move, action: "up" }];
+  const sent = [];
+  const stalled = Promise.withResolvers();
+  let warnings = 0;
+  const queue = createInputQueue(async events => {
+    sent.push(events);
+    if (sent.length === 1) return stalled.promise;
+    return { accepted: events[0].action === "down" };
+  }, () => warnings++);
+  queue.enqueue([move], false);
+  t.mock.timers.tick(50);
+  queue.enqueue([move], false);
+  queue.enqueue(click, true);
+  stalled.reject(new Error("lost hover response"));
+  await setImmediate();
+  assert.deepEqual(sent, [[move], click]);
+  assert.equal(warnings, 0);
+  for (let i = 0; i < 7; i++) {
+    queue.enqueue([move], false);
+    t.mock.timers.tick(50);
+    await setImmediate();
+  }
+  assert.equal(warnings, 0);
+  assert.ok(sent.length <= 3, "failed hover traffic should slow down");
+  t.mock.timers.tick(2000);
+  const before = sent.length;
+  queue.enqueue([move], false);
+  t.mock.timers.tick(50);
+  await setImmediate();
+  assert.equal(sent.length, before + 1);
+  assert.deepEqual(sent.at(-1), [move], "new pointer moves still reach the site");
+  const entry = textInputEvents("sample", true);
+  queue.enqueue(entry, true);
+  queue.enqueue(textInputEvents("not sent"), true);
+  await setImmediate();
+  assert.equal(warnings, 1);
+  assert.equal(sent.filter(batch => batch.some(item => item.kind === "text")).length, 1);
+  assert.deepEqual(sent.at(-1), entry);
+  queue.dispose();
+});
+
+it("warns when a stale hover invalidates pending entry or a mixed batch fails", async () => {
+  const sent = [];
+  const move = { kind: "mouse", action: "move", nx: 0.4, ny: 0.5 };
+  let warnings = 0;
+  const queue = createInputQueue(async events => {
+    sent.push(events);
+    return { accepted: false, droppedReason: "page-changed" };
+  }, () => warnings++);
+  queue.enqueue([move], true);
+  queue.enqueue(textInputEvents("discard", true), true);
+  await setImmediate();
+  assert.deepEqual(sent, [[move]]);
+  assert.equal(warnings, 1);
+  queue.enqueue([move, { kind: "wheel", nx: 0.4, ny: 0.5, dx: 0, dy: 24 }], true);
+  await setImmediate();
+  assert.equal(warnings, 2);
+  assert.equal(sent.length, 2);
+  queue.dispose();
+});
+
 it("reviews blocked assets and sends plain text only in takeover, with no implicit submit or retained password", async (t) => {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost", pretendToBeVisual: true });
   for (const key of ["window", "document", "Element", "HTMLElement", "HTMLInputElement", "HTMLFormElement", "Node", "MutationObserver",
@@ -421,6 +485,36 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     assert.doesNotMatch(document.body.textContent, /Live view disconnected/);
     assert.equal(requests.slice(before).filter(r => r.path === "stream").length, 1);
     assert.ok(requests.slice(before).every(r => ["stream", "status", "heartbeat"].includes(r.path)));
+  });
+
+  await t.test("hover during a sign-in widget refresh resyncs the page without a field warning", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const warnings = () => useApp.getState().toasts.filter(item => item.text.includes("confirm browser input"));
+    const pointer = async (type, buttons = 0) => act(async () => {
+      canvas.dispatchEvent(new window.MouseEvent(type, { bubbles: true, buttons }));
+      t.mock.timers.tick(50);
+    });
+    const hover = defer("input");
+    await pointer("pointermove");
+    assert.equal(inputs().at(-1).events[0].action, "move");
+    active = { ...active, docEpoch: active.docEpoch + 1 };
+    await act(async () => hover.resolve(Response.json({ accepted: false, droppedReason: "page-changed" })));
+    assert.equal(warnings().length, 0);
+    await pointer("pointerdown", 1);
+    assert.equal(inputs().at(-1).docEpoch, active.docEpoch);
+    await pointer("pointerup");
+    for (const [type, buttons] of [["pointermove", 1], ["pointerup", 0], ["pointerdown", 1]]) {
+      const failure = defer("input");
+      await pointer(type, buttons);
+      await act(async () => failure.reject(new Error("Connection lost")));
+      assert.equal(warnings().length, 1, "one visible warning covers repeated failures, including a drag");
+    }
+    useApp.getState().dismissToast(warnings()[0].id);
+    const failure = defer("input");
+    await paste("fixture");
+    await act(async () => failure.resolve(Response.json({ accepted: false })));
+    assert.equal(warnings().length, 1, "later failures still warn after dismissal");
+    useApp.getState().dismissToast(warnings()[0].id);
   });
 
   await t.test("only the window with the live-view lock subscribes and sends presence", async () => {

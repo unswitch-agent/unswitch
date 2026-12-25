@@ -117,6 +117,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
         nx,
         ny,
         button,
+        ...(action === "move" && e.buttons ? { buttons: e.buttons } : {}),
         clickCount: action === "down" ? Math.max(1, e.detail || 1) : 1,
         modifiers: keyModifiers(e),
       },

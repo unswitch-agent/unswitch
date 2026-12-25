@@ -618,7 +618,14 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
         res.end(`
           document.getElementById("asset-status").textContent = "assets-loaded";
           const pw = document.getElementById("pw");
-          pw.focus();
+          pw.style.cssText = "position:fixed;left:45%;top:45%;width:12%;height:10%";
+          pw.addEventListener("pointerenter", () => {
+            // A sign-in widget can change the frame tree without changing the address.
+            const widget = document.createElement("iframe");
+            widget.hidden = true;
+            document.body.append(widget);
+            widget.remove();
+          }, { once: true });
           pw.oninput = () => {
             document.getElementById("out").textContent = pw.value === ${JSON.stringify(syntheticText)} ? "insert-complete" : pw.value === "test-login-1" ? "login-complete" : "partial";
           };
@@ -1026,7 +1033,7 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scopeId, ...body }),
       });
       assert.equal(response.status, 200);
-      return await response.json() as { docEpoch: number; modeEpoch: number; mode: string; accepted?: boolean };
+      return await response.json() as { docEpoch: number; modeEpoch: number; mode: string; accepted?: boolean; droppedReason?: string };
     };
     const site = "https://portal.example.test";
     await post("session-permission", { kind: "actions", enabled: false, origin: "", revision: 1 });
@@ -1046,9 +1053,21 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     assert.equal(assetRequests.length, 0, "Approval alone should never replay a navigation");
     const reloaded = await post("reload", { modeEpoch: takeover.modeEpoch, docEpoch: takeover.docEpoch });
     assert.ok(assetRequests.includes("/sign-in.css") && assetRequests.includes("/badge.js"));
-    const pasted = await post("input", {
-      modeEpoch: reloaded.modeEpoch, docEpoch: reloaded.docEpoch, seq: 1, events: textInputEvents(syntheticText),
-    });
+    const hoverPoint = { kind: "mouse", action: "move", nx: 0.503, ny: 0.51, button: "left", clickCount: 1, modifiers: 0 };
+    const manualInput = (docEpoch: number, seq: number, events: unknown[]) =>
+      post("input", { modeEpoch: reloaded.modeEpoch, docEpoch, seq, events });
+    assert.equal((await manualInput(reloaded.docEpoch, 1, [hoverPoint])).accepted, true);
+    // Chromium reports attach, navigation to about:blank and detach separately.
+    let changed = await post("heartbeat", { visible: true });
+    for (let i = 0; i < 50 && changed.docEpoch < reloaded.docEpoch + 3; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      changed = await post("heartbeat", { visible: true });
+    }
+    assert.ok(changed.docEpoch >= reloaded.docEpoch + 3, `hover changed the frame tree by ${changed.docEpoch - reloaded.docEpoch}`);
+    assert.equal((await manualInput(reloaded.docEpoch, 2, [hoverPoint])).droppedReason, "page-changed");
+    assert.equal((await manualInput(changed.docEpoch, 3, [hoverPoint])).accepted, true);
+    assert.equal((await manualInput(changed.docEpoch, 4, [{ ...hoverPoint, action: "down" }, { ...hoverPoint, action: "up" }])).accepted, true);
+    const pasted = await manualInput(changed.docEpoch, 5, textInputEvents(syntheticText));
     assert.equal(pasted.accepted, true);
     await post("takeover", { mode: "agent" });
     const snapAfterApprove = await toolMap.get("browser_snapshot")!.run({}, ctx, new AbortController().signal);
