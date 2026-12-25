@@ -85,7 +85,7 @@ it("keeps an Outlook choice for the calendar away from its mail", { timeout: 20_
   await assert.rejects(ask("OUTLOOK_LIST_EVENTS"));
 });
 
-it("keeps tasks in the to-do note", { timeout: 30_000 }, async t => {
+it("keeps tasks in the to-do note", { timeout: 30_000, skip: process.platform === "win32" ? "Requires OS file-worker sandbox (macOS Seatbelt or Linux bwrap)" : false }, async t => {
   resetUser(LOCAL_USER);
   const broker = startTestBroker();
   const sandbox = await import("../server/files/sandbox/index.ts");

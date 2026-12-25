@@ -170,7 +170,7 @@ it("sends the picked event with its details, or the days in view", async t => {
   assert.deepEqual(f.asked, []);
 });
 
-it("sends tasks with the note they are in", async t => {
+it("sends tasks with the note they are in", { skip: process.platform === "win32" ? "Requires OS file-worker sandbox (macOS Seatbelt or Linux bwrap)" : false }, async t => {
   await fixture(t);
   _setSandboxStatusForTest({ level: "os", engine: process.platform === "linux" ? "linux-bwrap" : "macos-seatbelt", detail: "active" });
   const page = await newTask(LOCAL_USER, { title: "Send the runway number" });
