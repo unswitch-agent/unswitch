@@ -596,10 +596,11 @@ esac
     const css = readFileSync(join(process.cwd(), "src/design/tokens.css"), "utf8");
     const composer = readFileSync(join(process.cwd(), "src/features/chat/Composer.tsx"), "utf8");
     const msgView = readFileSync(join(process.cwd(), "src/features/chat/MessageView.tsx"), "utf8");
-    assert.match(css, /\.prose-chat\s*\{\s*font-size:\s*var\(--control-size\)/);
+    assert.match(css, /\.prose-chat\s*\{\s*font-size:\s*var\(--chat-size\)/);
+    assert.match(css, /\.composer-row textarea \{[^}]*font-size: var\(--chat-size\)/);
     assert.match(css, /@media \(pointer: coarse\)[^}]*textarea[^}]*font-size:\s*max\(1rem, 16px\)/);
     assert.ok(msgView.includes("prose-chat"));
-    assert.ok(composer.includes("text-base") && composer.includes("sm:text-[0.9375rem]"));
+    assert.match(composer, /className="composer-row"[^]*<textarea/);
   });
 
   it("#7: OpenRouter is ordered first, marked Recommended, enforces strict ZDR on all payloads, and filters ZDR endpoints", async (t) => {

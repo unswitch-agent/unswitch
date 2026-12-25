@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Check, Circle, FileText, MessagesSquare, MoreHorizontal, Pause, Play, RefreshCw, Send, Trash2 } from "lucide-react";
+import { Check, Circle, FileText, MessagesSquare, MoreHorizontal, Pause, Play, RefreshCw, Send, Target, Trash2 } from "lucide-react";
 import type { BackgroundGoal, TodayAction, TodayGoalCommand, TodayGoalInput, TodaySettings } from "@shared/types";
 import { formatAccountLabel } from "@shared/format";
 import { normalizeRecipientEmail } from "@shared/mail-address";
@@ -8,7 +8,6 @@ import { validNotePath } from "@shared/today-source";
 import {
   Button,
   buttonClass,
-  Card,
   cn,
   Field,
   IconButton,
@@ -18,7 +17,6 @@ import {
   Modal,
   Notice,
   Select,
-  StatusPill,
   TextArea,
   TextInput,
 } from "@/design/ui";
@@ -29,6 +27,7 @@ import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { api } from "@/lib/api";
 import { extractGoalNextStep } from "./goalPresentation";
+import { TodayRow } from "./TodayRow";
 import { canReviewGoal, type TodayActions } from "./useToday";
 
 export function NewGoal({ settings, actions, onClose, projectId, delivery }: {
@@ -196,22 +195,104 @@ export function GoalCard({ goal, actions, paused, onDelete }: { goal: Background
     canShowPause ||
     canShowResume,
   );
+  const controls = (
+    <>
+      {finished ? (
+        <>
+          {goal.lastChatId && (
+            <Link className={buttonClass({})} to={`/chat/${goal.lastChatId}`}>
+              <MessagesSquare className="size-4" aria-hidden />
+              {t("today.openInChat")}
+            </Link>
+          )}
+          {onDelete && (
+            <Button disabled={actions.busy} variant="ghost" onClick={onDelete} icon={<Trash2 className="size-4" aria-hidden />}>
+              {t("common.delete")}
+            </Button>
+          )}
+        </>
+      ) : (
+        <>
+          {openStartsReview ? (
+            <Button disabled={actions.busy} variant="soft" onClick={() => command("review")} icon={<MessagesSquare className="size-4" aria-hidden />}>
+              {t("today.openInChat")}
+            </Button>
+          ) : goal.lastChatId ? (
+            <Link className={buttonClass({})} to={`/chat/${goal.lastChatId}`}>
+              <MessagesSquare className="size-4" aria-hidden />
+              {t("today.openInChat")}
+            </Link>
+          ) : (
+            <Button disabled variant="secondary" icon={<MessagesSquare className="size-4" aria-hidden />}>
+              {t("today.openInChat")}
+            </Button>
+          )}
+          <Button
+            disabled={actions.busy || goal.actionStatus === "pending"}
+
+            variant="ghost"
+            onClick={() => command("complete")}
+            icon={<Check className="size-4" aria-hidden />}
+          >
+            {t("today.markDone")}
+          </Button>
+          <Menu
+            align="end"
+            trigger={
+              <IconButton label={t("today.goalActions")} disabled={actions.busy} tip={false}>
+                <MoreHorizontal className="size-5" aria-hidden />
+              </IconButton>
+            }
+          >
+            {openStartsReview && goal.lastChatId && (
+              <MenuItem icon={<MessagesSquare className="size-4" aria-hidden />} onSelect={() => navigate(`/chat/${goal.lastChatId}`)}>
+                {t("today.history")}
+              </MenuItem>
+            )}
+            {!openStartsReview && reviewable && (
+              <MenuItem icon={<RefreshCw className="size-4" aria-hidden />} hint={t("today.reviewHint")} onSelect={() => command("review")}>
+                {t("today.reviewChat")}
+              </MenuItem>
+            )}
+            {canShowSteer && (
+              <MenuItem onSelect={() => setDialog("steer")}>
+                {t("today.steer")}
+              </MenuItem>
+            )}
+            {canShowPause && (
+              <MenuItem icon={<Pause className="size-4" aria-hidden />} onSelect={() => command("pause")}>
+                {t("today.pause")}
+              </MenuItem>
+            )}
+            {canShowResume && (
+              <MenuItem icon={<Play className="size-4" aria-hidden />} onSelect={() => command("resume")}>
+                {t("today.resume")}
+              </MenuItem>
+            )}
+            {hasMenuTopItems && <MenuSeparator />}
+            <MenuItem danger onSelect={() => setDialog("cancel")}>
+              {t("today.cancelGoal")}
+            </MenuItem>
+          </Menu>
+        </>
+      )}
+    </>
+  );
   return (
-    <Card className="min-w-0 space-y-3 p-4 text-sm [overflow-wrap:anywhere] sm:p-5">
-      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
-        <StatusPill tone={running ? "accent" : finished ? "neutral" : status === "waiting" ? "ok" : "warn"}>{t(`today.goal.${status}`)}</StatusPill>
+    <TodayRow icon={<Target className="size-5.5" />} tone={finished ? undefined : running ? "accent" : status === "waiting" || status === "paused" ? "deep" : "hot"} title={goal.objective} actions={controls}
+      meta={<>
+        <span data-tone={running ? "accent" : finished || status === "waiting" ? undefined : "hot"}>{t(`today.goal.${status}`)}</span>
         {project && <span>{project.name}</span>}
-        {goal.deadline && <span>{t("today.due", { time: new Date(goal.deadline).toLocaleString(locale) })}</span>}
-      </div>
-      <h3 className="font-medium whitespace-pre-wrap text-ink">{goal.objective}</h3>
+        {goal.deadline && <span>{t("today.due", { time: new Date(goal.deadline).toLocaleString(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) })}</span>}
+      </>}>
       {nextStep && (
-        <p className="line-clamp-1 text-sm text-ink-2">
-          <span className="font-medium text-ink-3">{t("today.nextStep")}: </span>
+        <p className="line-clamp-2">
+          <span className="text-ink-3">{t("today.nextStep")}: </span>
           {nextStep}
         </p>
       )}
       {goal.actionStatus === "uncertain" && (
-        <p className="text-xs font-medium text-warn">{t("today.action.uncertain")}</p>
+        <p className="font-medium text-warn">{t("today.action.uncertain")}</p>
       )}
       {(notePaths.length > 0 || noteSuggestions.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5" aria-label={t("nav.notes")}>
@@ -220,12 +301,12 @@ export function GoalCard({ goal, actions, paused, onDelete }: { goal: Background
         </div>
       )}
       {hasResearchLog && (
-        <details className="rounded-xl bg-sunken/50 px-3 py-2">
-          <summary className="cursor-pointer text-xs font-medium text-ink-2">
+        <details>
+          <summary className="text-[0.9375rem]">
             {t("today.researchLog")}
             {goal.steps.length > 0 && ` · ${t("today.progress", { done: goal.completedSteps, total: goal.steps.length })}`}
           </summary>
-          <div className="mt-2.5 space-y-2.5 text-sm">
+          <div className="mt-2.5 space-y-2.5">
             {goal.progress && <p className="whitespace-pre-wrap text-ink-2">{goal.progress}</p>}
             {!!goal.steps.length && (
               <ol className="space-y-1.5">{goal.steps.map((step, i) => (
@@ -235,7 +316,7 @@ export function GoalCard({ goal, actions, paused, onDelete }: { goal: Background
                 </li>
               ))}</ol>
             )}
-            {goal.action && <p className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
+            {goal.action && <p className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
               {goal.action.kind === "send" ? <Send aria-hidden className="size-3.5" /> : <FileText aria-hidden className="size-3.5" />}
               {goal.action.target}
               {goal.actionStatus && <span className={cn("font-medium", locked ? "text-warn" : "text-ok")}>{t(`today.action.${goal.actionStatus}`)}</span>}
@@ -248,87 +329,6 @@ export function GoalCard({ goal, actions, paused, onDelete }: { goal: Background
           </div>
         </details>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        {finished ? (
-          <>
-            {goal.lastChatId && (
-              <Link className={buttonClass({ size: "sm" })} to={`/chat/${goal.lastChatId}`}>
-                <MessagesSquare className="size-3.5" aria-hidden />
-                {t("today.openInChat")}
-              </Link>
-            )}
-            {onDelete && (
-              <Button disabled={actions.busy} size="sm" variant="ghost" onClick={onDelete} icon={<Trash2 className="size-3.5" aria-hidden />}>
-                {t("common.delete")}
-              </Button>
-            )}
-          </>
-        ) : (
-          <>
-            {openStartsReview ? (
-              <Button disabled={actions.busy} size="sm" variant="soft" onClick={() => command("review")} icon={<MessagesSquare className="size-3.5" aria-hidden />}>
-                {t("today.openInChat")}
-              </Button>
-            ) : goal.lastChatId ? (
-              <Link className={buttonClass({ size: "sm" })} to={`/chat/${goal.lastChatId}`}>
-                <MessagesSquare className="size-3.5" aria-hidden />
-                {t("today.openInChat")}
-              </Link>
-            ) : (
-              <Button disabled size="sm" variant="secondary" icon={<MessagesSquare className="size-3.5" aria-hidden />}>
-                {t("today.openInChat")}
-              </Button>
-            )}
-            <Button
-              disabled={actions.busy || goal.actionStatus === "pending"}
-              size="sm"
-              variant="ghost"
-              onClick={() => command("complete")}
-              icon={<Check className="size-3.5" aria-hidden />}
-            >
-              {t("today.markDone")}
-            </Button>
-            <Menu
-              align="end"
-              trigger={
-                <IconButton size="sm" label={t("today.goalActions")} disabled={actions.busy} tip={false} className="ml-auto">
-                  <MoreHorizontal className="size-4" aria-hidden />
-                </IconButton>
-              }
-            >
-              {openStartsReview && goal.lastChatId && (
-                <MenuItem icon={<MessagesSquare className="size-4" aria-hidden />} onSelect={() => navigate(`/chat/${goal.lastChatId}`)}>
-                  {t("today.history")}
-                </MenuItem>
-              )}
-              {!openStartsReview && reviewable && (
-                <MenuItem icon={<RefreshCw className="size-4" aria-hidden />} hint={t("today.reviewHint")} onSelect={() => command("review")}>
-                  {t("today.reviewChat")}
-                </MenuItem>
-              )}
-              {canShowSteer && (
-                <MenuItem onSelect={() => setDialog("steer")}>
-                  {t("today.steer")}
-                </MenuItem>
-              )}
-              {canShowPause && (
-                <MenuItem icon={<Pause className="size-4" aria-hidden />} onSelect={() => command("pause")}>
-                  {t("today.pause")}
-                </MenuItem>
-              )}
-              {canShowResume && (
-                <MenuItem icon={<Play className="size-4" aria-hidden />} onSelect={() => command("resume")}>
-                  {t("today.resume")}
-                </MenuItem>
-              )}
-              {hasMenuTopItems && <MenuSeparator />}
-              <MenuItem danger onSelect={() => setDialog("cancel")}>
-                {t("today.cancelGoal")}
-              </MenuItem>
-            </Menu>
-          </>
-        )}
-      </div>
       {dialog && <Modal open onOpenChange={open => { if (!open) setDialog(undefined); }} title={dialog === "cancel" ? t("today.cancelGoal") : t("today.steer")}
         footer={<>
           <Button variant="ghost" disabled={actions.busy} onClick={() => setDialog(undefined)}>{t("common.back")}</Button>
@@ -345,6 +345,6 @@ export function GoalCard({ goal, actions, paused, onDelete }: { goal: Background
           </Field>
         </div>}
       </Modal>}
-    </Card>
+    </TodayRow>
   );
 }

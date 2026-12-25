@@ -8,7 +8,9 @@ import {
   type InputHTMLAttributes,
   type ReactNode,
   type TextareaHTMLAttributes,
+  createContext,
   forwardRef,
+  useContext,
   useId,
   useRef,
   useState,
@@ -21,19 +23,6 @@ export const cn = (...v: ClassValue[]) => clsx(v);
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "soft" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
-
-const VARIANT: Record<ButtonVariant, string> = {
-  primary: "btn-primary",
-  secondary: "bg-surface text-ink border border-line-strong hover:bg-hover active:bg-pressed",
-  ghost: "text-ink-2 hover:bg-hover hover:text-ink active:bg-pressed",
-  soft: "bg-accent-soft text-accent hover:brightness-[0.97] dark:hover:brightness-125",
-  danger: "bg-surface text-bad border border-line-strong hover:bg-bad-soft",
-};
-const SIZE: Record<ButtonSize, string> = {
-  sm: "h-8 pointer-coarse:min-h-[44px] px-3 text-[0.8125rem] gap-1.5 rounded-lg",
-  md: "h-10 pointer-coarse:min-h-[44px] px-4 text-sm gap-2 rounded-xl",
-  lg: "h-12 px-5 text-[0.9375rem] gap-2 rounded-xl",
-};
 
 /** Shared button class builder, also reused for Link and anchor buttons. */
 export function buttonClass({
@@ -48,9 +37,7 @@ export function buttonClass({
   className?: string;
 } = {}): string {
   return cn(
-    "inline-flex shrink-0 items-center justify-center font-semibold whitespace-nowrap transition-[background,opacity,filter] duration-150 select-none disabled:opacity-50",
-    VARIANT[variant],
-    SIZE[size],
+    `btn btn-${variant} btn-${size}`,
     block && "w-full",
     className,
   );
@@ -170,7 +157,7 @@ const DOT: Record<Tone, string> = {
 
 export function StatusPill({ tone = "neutral", children, dot = true, className }: { tone?: Tone; children: ReactNode; dot?: boolean; className?: string }) {
   return (
-    <span className={cn("inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap", TONE[tone], className)}>
+    <span className={cn("inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap", TONE[tone], className)}>
       {dot && <span className={cn("size-1.5 rounded-full", DOT[tone])} aria-hidden />}
       {children}
     </span>
@@ -185,7 +172,7 @@ export function Dot({ tone = "neutral", pulse, className }: { tone?: Tone; pulse
 
 export function Card({ className, children, ...rest }: HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cn("rounded-2xl border border-line bg-surface", className)} {...rest}>
+    <div className={cn("rounded-2xl bg-surface", className)} {...rest}>
       {children}
     </div>
   );
@@ -218,11 +205,11 @@ export function Field({ label, hint, error, children, htmlFor }: { label: ReactN
       </label>
       {children}
       {error ? (
-        <p id={describedById} role="alert" className="text-[0.8125rem] text-bad">
+        <p id={describedById} role="alert" className="text-[0.875rem] text-bad">
           {error}
         </p>
       ) : hint ? (
-        <p id={describedById} className="text-[0.8125rem] text-ink-3">
+        <p id={describedById} className="text-[0.875rem] text-ink-3">
           {hint}
         </p>
       ) : null}
@@ -230,11 +217,8 @@ export function Field({ label, hint, error, children, htmlFor }: { label: ReactN
   );
 }
 
-const INPUT =
-  "w-full rounded-xl border border-line-strong bg-surface px-3.5 text-[0.9375rem] text-ink placeholder:text-ink-3 transition-colors hover:border-ink-3 focus:border-accent focus:outline-2 focus:outline-offset-0 focus:outline-accent/30";
-
 export const TextInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function TextInput({ className, ...rest }, ref) {
-  return <input ref={ref} className={cn(INPUT, "h-11", className)} {...rest} />;
+  return <input ref={ref} className={cn("input h-11", className)} {...rest} />;
 });
 
 /** Monospace secret / API key input with a built-in visibility toggle. */
@@ -252,7 +236,7 @@ export const SecretInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes
 });
 
 export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function TextArea({ className, ...rest }, ref) {
-  return <textarea ref={ref} className={cn(INPUT, "min-h-24 resize-y py-2.5 leading-relaxed", className)} {...rest} />;
+  return <textarea ref={ref} className={cn("input min-h-24 resize-y py-2.5 leading-relaxed", className)} {...rest} />;
 });
 
 export function Select({
@@ -280,7 +264,7 @@ export function Select({
         disabled={disabled}
         aria-label={ariaLabel}
         onChange={(e) => onChange(e.target.value)}
-        className="h-11 w-full appearance-none rounded-xl border border-line-strong bg-surface pr-10 pl-3.5 text-[0.9375rem] text-ink transition-colors hover:border-ink-3 focus:border-accent focus:outline-2 focus:outline-offset-0 focus:outline-accent/30 disabled:opacity-50"
+        className="input h-11 appearance-none pr-10"
       >
         {children}
       </select>
@@ -295,7 +279,7 @@ export function RadioCard({ value, title, badge, description, className }: { val
     <RadioGroup.Item
       value={value}
       className={cn(
-        "group flex w-full items-start gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5 text-left transition-colors hover:border-line-strong data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft",
+        "group flex w-full items-start gap-3 rounded-xl border border-transparent bg-surface px-4 py-3.5 text-left transition-colors hover:border-line-strong data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft",
         className,
       )}
     >
@@ -321,9 +305,9 @@ export function Switch({ checked, onChange, label, disabled, id }: { checked: bo
       onCheckedChange={onChange}
       disabled={disabled}
       aria-label={label}
-      className="relative h-6 w-10.5 shrink-0 rounded-full bg-line-strong transition-colors duration-200 data-[state=checked]:bg-accent disabled:opacity-50"
+      className="relative h-6 w-11 shrink-0 rounded-md border-2 border-ink-3 transition-colors duration-200 data-[state=checked]:border-tile-accent data-[state=checked]:bg-tile-accent disabled:opacity-50"
     >
-      <RSwitch.Thumb className="block size-5 translate-x-0.5 rounded-full bg-white shadow-soft transition-transform duration-200 data-[state=checked]:translate-x-5" />
+      <RSwitch.Thumb className="block size-3.5 translate-x-[0.1875rem] rounded-[1px] bg-ink-3 transition-transform duration-200 data-[state=checked]:translate-x-[1.4375rem] data-[state=checked]:bg-white" />
     </RSwitch.Root>
   );
 }
@@ -341,13 +325,13 @@ export function Segmented<T extends string>({ value, onChange, options, label, c
       onValueChange={(v) => onChange(v as T)}
       aria-label={label}
       disabled={disabled}
-      className={cn("flex max-w-full flex-wrap gap-1 rounded-xl bg-sunken p-1 sm:grid sm:auto-cols-fr sm:grid-flow-col", className)}
+      className={cn("flex max-w-full flex-wrap gap-px rounded-md bg-sunken sm:grid sm:auto-cols-fr sm:grid-flow-col", className)}
     >
       {options.map((o) => (
         <RadioGroup.Item
           key={o.value}
           value={o.value}
-          className="min-h-10 flex-auto rounded-lg px-2.5 py-1.5 text-center text-sm leading-snug font-medium text-ink-2 transition-colors data-[state=checked]:bg-surface data-[state=checked]:text-ink data-[state=checked]:shadow-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 sm:min-w-0 sm:px-3 sm:whitespace-nowrap"
+          className="min-h-10 flex-auto rounded-md px-2.5 py-1.5 text-center text-sm leading-snug font-medium text-ink-2 transition-colors not-data-[state=checked]:hover:text-ink data-[state=checked]:bg-tile-accent data-[state=checked]:text-white disabled:cursor-not-allowed disabled:opacity-50 sm:min-w-0 sm:px-3 sm:whitespace-nowrap"
         >
           {o.label}
         </RadioGroup.Item>
@@ -358,7 +342,7 @@ export function Segmented<T extends string>({ value, onChange, options, label, c
 
 export function Choices<T extends string>({ value, onChange, options, label, disabled, compact }: { value: T; onChange: (v: T) => void; options: SegmentOption<T>[]; label: string; disabled?: boolean; compact?: boolean }) {
   return (
-    <RadioGroup.Root value={value} onValueChange={(v) => onChange(v as T)} aria-label={label} disabled={disabled} className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+    <RadioGroup.Root value={value} onValueChange={(v) => onChange(v as T)} aria-label={label} disabled={disabled} className="divide-y divide-line overflow-hidden rounded-xl bg-surface">
       {options.map((o) => (
         <RadioGroup.Item
           key={o.value}
@@ -385,7 +369,7 @@ export function Choices<T extends string>({ value, onChange, options, label, dis
 export function Checkbox({ checked, onChange, children, disabled }: { disabled?: boolean; checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
   const id = useId();
   return (
-    <label htmlFor={id} className="inline-flex items-center gap-2 text-[0.8125rem] text-ink-2 select-none">
+    <label htmlFor={id} className="inline-flex items-center gap-2 text-[0.875rem] text-ink-2 select-none">
       <span className={cn("relative grid size-4.5 shrink-0 place-items-center rounded-md border transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-1 focus-within:ring-offset-surface", checked ? "border-accent bg-accent text-accent-ink" : "border-line-strong bg-surface")}>
         <input id={id} type="checkbox" disabled={disabled} checked={checked} onChange={(e) => onChange(e.target.checked)} className="absolute inset-0 cursor-pointer opacity-0" />
         {checked && <Check className="size-3" strokeWidth={3} aria-hidden />}
@@ -444,14 +428,14 @@ export function Modal({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       {trigger && <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>}
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim backdrop-blur-[2px]" />
+        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim" />
         <Dialog.Content
           {...(!trigger && focus)}
           {...(!description ? { "aria-describedby": undefined } : {})}
           className={cn(
-            "fixed z-50 flex max-h-[92dvh] w-full flex-col bg-raised shadow-overlay outline-none",
-            "inset-x-0 bottom-0 animate-sheet rounded-t-3xl",
-            "sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:animate-pop sm:rounded-3xl sm:border sm:border-line",
+            "fixed z-50 flex max-h-[92dvh] w-full flex-col bg-bg shadow-overlay outline-none",
+            "inset-x-0 bottom-0 animate-sheet",
+            "sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:animate-pop sm:rounded-xl dark:sm:border dark:sm:border-line",
             size === "sm" && "sm:max-w-md",
             size === "md" && "sm:max-w-lg",
             size === "lg" && "sm:max-w-2xl",
@@ -459,7 +443,7 @@ export function Modal({
         >
           <div className={cn("flex items-start gap-4 px-6 pt-6 pr-14", hideTitle && "sr-only")}>
             <div className="min-w-0 flex-1">
-              <Dialog.Title className="font-display text-[1.3125rem] leading-tight text-ink">{title}</Dialog.Title>
+              <Dialog.Title className="font-display text-3xl leading-tight text-ink [overflow-wrap:anywhere]">{title}</Dialog.Title>
               {description && !scrollDescription && <Dialog.Description className="mt-1.5 text-sm text-ink-2">{description}</Dialog.Description>}
             </div>
           </div>
@@ -474,7 +458,7 @@ export function Modal({
               {children}
             </div>
           )}
-          {footer && <div className="safe-b flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>}
+          {footer && <div className={cn("safe-b flex flex-wrap items-center justify-end gap-2 px-6 [--safe-b:1rem]", children !== undefined || scrollDescription ? "border-t border-line pt-4" : "pt-6")}>{footer}</div>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -510,7 +494,7 @@ export function Menu({
           sideOffset={6}
           collisionPadding={12}
           className={cn(
-            "z-[70] max-h-[min(var(--radix-dropdown-menu-content-available-height,28rem),28rem)] min-w-52 max-w-[min(var(--radix-dropdown-menu-content-available-width,calc(100vw_-_1.5rem)),calc(100vw_-_1.5rem))] animate-pop overflow-y-auto overscroll-contain rounded-2xl border border-line bg-raised p-1.5 shadow-float outline-none",
+            "z-[70] max-h-[min(var(--radix-dropdown-menu-content-available-height,28rem),28rem)] min-w-52 max-w-[min(var(--radix-dropdown-menu-content-available-width,calc(100vw_-_1.5rem)),calc(100vw_-_1.5rem))] animate-pop overflow-y-auto overscroll-contain rounded-xl border border-line bg-raised p-1 shadow-float outline-none",
             contentClassName,
           )}
         >
@@ -597,18 +581,20 @@ export function MenuRadioItem({
 
 // ---------- Tabs ----------
 
+/** A tab that opens slides into view. Only its own row moves, not the page. */
+const intoView = (tab: HTMLElement | null) => {
+  const row = tab?.parentElement;
+  if (tab && row) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+};
+
 export function Tabs<T extends string>({ value, onChange, tabs, children, label }: { value: T; onChange: (v: T) => void; tabs: { value: T; label: string; count?: number }[]; children: ReactNode; label: string }) {
   return (
     <RTabs.Root value={value} onValueChange={(v) => onChange(v as T)}>
-      <RTabs.List aria-label={label} className="no-scrollbar -mx-1 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line px-1">
+      <RTabs.List aria-label={label} className="pivot no-scrollbar">
         {tabs.map((tab) => (
-          <RTabs.Trigger
-            key={tab.value}
-            value={tab.value}
-            className="relative h-11 shrink-0 px-3 text-sm font-medium text-ink-3 transition-colors hover:text-ink data-[state=active]:text-ink data-[state=active]:after:absolute data-[state=active]:after:inset-x-3 data-[state=active]:after:bottom-0 data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-ink"
-          >
+          <RTabs.Trigger key={tab.value} value={tab.value} ref={tab.value === value ? intoView : undefined}>
             {tab.label}
-            {typeof tab.count === "number" && <span className="ml-1.5 text-xs text-ink-3">{tab.count}</span>}
+            {typeof tab.count === "number" && <span className="ml-1.5 text-sm tracking-normal text-ink-3">{tab.count}</span>}
           </RTabs.Trigger>
         ))}
       </RTabs.List>
@@ -625,18 +611,28 @@ export const TabPanel = ({ value, children, className }: { value: string; childr
 
 // ---------- Page scaffolding ----------
 
-export function Page({ title, description, actions, children, width = "max-w-3xl" }: { title: string; description?: ReactNode; actions?: ReactNode; children: ReactNode; width?: string }) {
+/** The frame every page shares: the same canvas, and a title that starts in the same corner. `named` keeps a title the person wrote as they wrote it. */
+/** True inside a tab. Its name is above the page already, so the page keeps its title for assistive technology only. */
+export const TabContext = createContext(false);
+
+export function Page({ title, named, back, description, brief, actions, foot, wide, children }: { title: string; named?: boolean; /** The description is one short line, so the buttons can stand beside it. */ brief?: boolean; /** Uses the whole window, for tiles and boards. */ wide?: boolean; back?: ReactNode; description?: ReactNode; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
+  const inTab = useContext(TabContext);
   return (
-    <div className="relative h-full overflow-y-auto">
-      <div className={cn("mx-auto w-full px-5 pt-6 pb-20 sm:px-8 sm:pt-12", width)}>
-        <header className="mb-7 flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="font-display text-[1.75rem] leading-tight text-ink sm:text-[2rem]">{title}</h1>
-            {description && <p className="mt-2 max-w-xl text-[0.9375rem] text-ink-2">{description}</p>}
-          </div>
-          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
-        </header>
-        {children}
+    <div className="page" data-wide={wide || undefined}>
+      <div className="page-scroll">
+        {inTab && <h1 className="sr-only">{title}</h1>}
+        {(!inTab || back || description || actions) && (
+          <header className="page-head" data-brief={brief || undefined} data-depth="0.06">
+            <div>
+              {back && <div className="page-back">{back}</div>}
+              {!inTab && <h1 className={cn("page-title", !named && "page-name")}>{title}</h1>}
+              {description && <p className="page-lead">{description}</p>}
+            </div>
+            {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
+          </header>
+        )}
+        <div className="page-body" data-depth="0.12">{children}</div>
+        {foot && <div className="page-foot"><div>{foot}</div></div>}
       </div>
     </div>
   );
@@ -644,8 +640,8 @@ export function Page({ title, description, actions, children, width = "max-w-3xl
 
 export function SectionTitle({ children, hint, action }: { children: ReactNode; hint?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="mb-3 flex items-end justify-between gap-3">
-      <div>
+    <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+      <div className="min-w-0 flex-1 basis-52">
         <h2 className="ui-heading text-ink">{children}</h2>
         {hint && <p className="mt-0.5 ui-hint text-ink-3">{hint}</p>}
       </div>
@@ -658,25 +654,25 @@ export function SettingRow({ title, description, children, stack }: { title: Rea
   return (
     <div className={cn("flex gap-x-6 gap-y-3 px-4 py-4 sm:px-5", stack ? "flex-col" : "flex-wrap items-center justify-between")}>
       <div className={cn("min-w-0", !stack && "flex-1 basis-56")}>
-        <p className="ui-label text-ink">{title}</p>
+        <p className="ui-label row-title">{title}</p>
         {description && <p className="mt-0.5 ui-hint text-ink-3">{description}</p>}
       </div>
-      {children && <div className={cn("min-w-0 max-w-full shrink-0", stack && "w-full")}>{children}</div>}
+      {children && <div className={cn("min-w-0 max-w-full shrink-0 max-sm:[&_.btn]:h-auto max-sm:[&_.btn]:min-h-10 max-sm:[&_.btn]:shrink max-sm:[&_.btn]:whitespace-normal", stack && "w-full")}>{children}</div>}
     </div>
   );
 }
 
 export function EmptyState({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center rounded-2xl border border-dashed border-line-strong px-6 py-12 text-center">
-      {icon && <div className="mb-4 grid size-11 place-items-center rounded-2xl bg-sunken text-ink-2">{icon}</div>}
-      <p className="font-medium text-ink">{title}</p>
-      {children && <p className="mt-1 max-w-sm text-sm text-ink-3">{children}</p>}
+    <div className="flex flex-col items-start rounded-xl bg-surface px-6 py-8">
+      {icon && <div className="mb-6 grid size-11 place-items-center bg-tile-accent text-white">{icon}</div>}
+      <p className="font-display text-2xl text-ink">{title}</p>
+      {children && <p className="mt-1.5 max-w-sm text-sm text-ink-3">{children}</p>}
       {action && <div className="mt-5">{action}</div>}
     </div>
   );
 }
 
 export function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="rounded-md border border-line bg-sunken px-1.5 py-0.5 font-sans text-[0.6875rem] font-medium text-ink-3">{children}</kbd>;
+  return <kbd className="rounded-md border border-line bg-sunken px-1.5 py-0.5 font-sans text-[0.75rem] font-medium text-ink-3">{children}</kbd>;
 }

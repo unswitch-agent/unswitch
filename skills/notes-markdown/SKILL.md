@@ -84,7 +84,7 @@ Common Obsidian types: `note`, `tip`, `info`, `todo`, `abstract`, `warning`, `da
 
 ### Tags, Tasks & Formatting
 - Tags: `#tag` or `#parent/child` (must contain at least one non-numeric character; spaces end a tag).
-- Tasks: `- [ ] Open task` and `- [x] Completed task` (indent by 2 spaces for nested subtasks).
+- Tasks: `- [ ] Open task`, `- [/] In progress` and `- [x] Completed task`, with a due date as `📅 YYYY-MM-DD`. For to-do lists, load `task-management`: it has the full format the Tasks page reads.
 - Highlights (Obsidian): `==highlighted text==`; Comments (Obsidian): `%%hidden note%%`.
 
 ## Unswitch Note Safety Rules (Mandatory)

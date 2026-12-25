@@ -43,7 +43,7 @@ export function MeaningSearch() {
           <span className={stage === "error" ? "text-bad" : undefined}>{detail}</span>
           {busy && (
             <span
-              className="mt-2.5 block h-1.5 max-w-xs overflow-hidden rounded-full bg-sunken"
+              className="mt-2.5 block h-1.5 max-w-xs overflow-hidden rounded-md bg-sunken"
               role="progressbar"
               aria-valuemin={0}
               aria-valuemax={100}
@@ -51,7 +51,7 @@ export function MeaningSearch() {
               aria-label={stage === "downloading" ? t("memory.meaning.progressDownload") : t("memory.meaning.progressStarting")}
             >
               <span
-                className={cn("block h-full rounded-full bg-accent transition-[width] duration-500 ease-out", stage === "starting" && "animate-breathe")}
+                className={cn("block h-full rounded-md bg-accent transition-[width] duration-500 ease-out", stage === "starting" && "animate-breathe")}
                 style={{ width: stage === "downloading" ? `${Math.max(3, percent)}%` : "100%" }}
               />
             </span>

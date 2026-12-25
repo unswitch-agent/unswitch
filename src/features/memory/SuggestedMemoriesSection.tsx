@@ -141,16 +141,16 @@ function SuggestionRow({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
           <p className="text-[0.9375rem] leading-relaxed text-ink [overflow-wrap:anywhere]">{suggestion.text}</p>
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[0.8125rem] text-ink-3">
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[0.875rem] text-ink-3">
             <StatusPill tone="accent" dot={false}>
               {t(MEMORY_KIND_KEY[suggestion.kind])}
             </StatusPill>
-            <span className="inline-flex items-center gap-1 rounded-full bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2">
+            <span className="inline-flex items-center gap-1 rounded-md bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2">
               {project ? <Folder className="size-3 shrink-0" aria-hidden /> : <Globe className="size-3 shrink-0" aria-hidden />}
               {project ? project.name : t("memory.suggestions.scopePersonal")}
             </span>
             {suggestion.always && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2">
+              <span className="inline-flex items-center gap-1 rounded-md bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2">
                 <InfinityIcon className="size-3 shrink-0 text-ink-3" aria-hidden />
                 {t("memory.group.alwaysTitle")}
               </span>

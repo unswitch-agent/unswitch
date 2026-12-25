@@ -121,11 +121,11 @@ function GarminSettingsPanel() {
     <section className="space-y-3.5">
       <div>
         <h3 className="text-sm font-semibold text-ink">{t("garmin.sectionTitle")}</h3>
-        <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("garmin.sectionHint")}</p>
+        <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t("garmin.sectionHint")}</p>
       </div>
 
       {connected && (
-        <div className="rounded-2xl border border-line bg-surface px-4 py-3.5">
+        <div className="rounded-2xl bg-surface px-4 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="flex items-center gap-2 text-sm font-medium text-ink">
@@ -161,7 +161,7 @@ function GarminSettingsPanel() {
       )}
 
       {showForm && (
-        <div className="space-y-4 rounded-2xl border border-line bg-surface p-4">
+        <div className="space-y-4 rounded-2xl bg-surface p-4">
           <div className="rounded-xl bg-sunken/70 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
@@ -178,10 +178,10 @@ function GarminSettingsPanel() {
                 <ExternalLink className="size-3.5" aria-hidden />
               </a>
             </div>
-            <ol className="mt-2.5 space-y-1.5 text-[0.8125rem] leading-relaxed text-ink-2">
+            <ol className="mt-2.5 space-y-1.5 text-[0.875rem] leading-relaxed text-ink-2">
               {steps.map((step, i) => (
                 <li key={step} className="flex items-start gap-2">
-                  <span className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full bg-surface text-[0.6875rem] font-semibold text-ink-2 ring-1 ring-line">
+                  <span className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full bg-surface text-[0.75rem] font-semibold text-ink-2 ring-1 ring-line">
                     {i + 1}
                   </span>
                   <span>{step}</span>
@@ -192,7 +192,7 @@ function GarminSettingsPanel() {
 
           <div>
             <p className="mb-1.5 text-xs font-medium text-ink-2">{t("garmin.regionLabel")}</p>
-            <div className="inline-flex rounded-xl border border-line bg-sunken/60 p-0.5">
+            <div className="inline-flex rounded-xl bg-sunken p-0.5">
               {(["global", "cn"] as const).map((r) => (
                 <button
                   key={r}

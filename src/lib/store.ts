@@ -3,6 +3,7 @@
 import { mergeProviderModels, providerHasFullCatalog } from "@/features/models/modelCatalog";
 import { acceptedDraftModel } from "./pluginEvents";
 import { normalizeLocale } from "@shared/brand";
+import type { ChatAbout } from "@shared/chat-about";
 import {
   DEFAULT_THINKING_EFFORT,
   type AppId,
@@ -36,6 +37,8 @@ import {
   type SignInState,
   type ThinkingEffort,
 } from "@shared/types";
+import type { Pages, TasksPage } from "@shared/pages";
+import type { SavedTile } from "@shared/tiles";
 import { create } from "zustand";
 import { api, ApiError, clearRequestKey, isUnauthorizedError, setOnUnauthorized } from "./api";
 import { lockBrowserData } from "./browserData";
@@ -55,7 +58,10 @@ export interface Toast {
   id: number;
   text: string;
   tone: "neutral" | "bad" | "ok";
+  undo?: Undo;
 }
+/** `run` takes something back. `otherwise` is for what waited for that, and runs once nobody can press Undo anymore. */
+export interface Undo { run: () => void; otherwise?: () => void }
 
 interface State {
   pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
@@ -87,6 +93,10 @@ interface State {
   artifacts: Artifact[];
   folders: FolderGrant[];
   schedules: ScheduledTask[];
+  tiles: SavedTile[];
+  pages: Pages;
+  /** The person's own to-do note as tasks, or null until a page has read it. */
+  tasksPage: TasksPage | null;
   today: Bootstrap["today"];
   jobs: Bootstrap["jobs"];
   learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
@@ -102,7 +112,8 @@ interface State {
 
   // Interface state
   navOpen: boolean;
-  navCollapsed: boolean;
+  /** The menu stays beside the page on a wide window. */
+  navDocked: boolean;
   paletteOpen: boolean;
   artifactId: string | null;
   noteDrawerPath: string | null;
@@ -116,7 +127,7 @@ interface State {
   featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
   voiceFor: string | null;
   voiceSuspendedByPlugin?: boolean;
-  voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort">;
+  voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort"> & { about?: ChatAbout };
   pendingModels: Record<string, ModelRef | null>;
   pendingEfforts: Record<string, ThinkingEffort | null>;
   toasts: Toast[];
@@ -132,8 +143,8 @@ interface State {
   openActivityPanel: (focus?: ActivityFocus) => void;
   closeActivityPanel: () => void;
   toggleActivityPanel: () => void;
-  toast: (text: string, tone?: Toast["tone"]) => void;
-  dismissToast: (id: number) => void;
+  toast: (text: string, tone?: Toast["tone"], undo?: Undo) => number;
+  dismissToast: (id: number, undo?: boolean) => void;
   setDraft: (key: string, text: string, memoryOnly?: boolean) => void;
   takeDraft: (key: string) => () => void;
   setPendingModel: (draftKey: string, model: ModelRef | null) => void;
@@ -152,6 +163,7 @@ interface State {
       model?: ModelRef | null;
       thinkingEffort?: ThinkingEffort | null;
       card?: string;
+      about?: ChatAbout;
     },
   ) => Promise<string | null>;
   patchSettings: (patch: Partial<Settings>) => Promise<void>;
@@ -258,7 +270,7 @@ export const useApp = create<State>((set, get) => {
     drafts: readDrafts(),
 
     navOpen: false,
-    navCollapsed: readFlag(STORAGE_KEYS.navCollapsed),
+    navDocked: readFlag(STORAGE_KEYS.navDocked),
     paletteOpen: false,
 
     clearSensitiveState: (opts) => {
@@ -295,7 +307,7 @@ export const useApp = create<State>((set, get) => {
           startedOver(boot.installId);
           const opened = await openBrowserData(boot.installId);
           if (epoch !== sessionEpoch) return;
-          if (!installation) set({ drafts: readDrafts(), navCollapsed: readFlag(STORAGE_KEYS.navCollapsed) });
+          if (!installation) set({ drafts: readDrafts(), navDocked: readFlag(STORAGE_KEYS.navDocked) });
           get().applyBootstrap(boot);
           if (!opened) get().toast(t("errors.browserStorage"), "bad");
           connectEvents({ set, get, onResync: resync, onLocked: () => get().clearSensitiveState() });
@@ -359,6 +371,8 @@ export const useApp = create<State>((set, get) => {
           artifacts: b.artifacts,
           folders: b.folders ?? [],
           schedules: b.schedules ?? [],
+          tiles: b.tiles ?? [],
+          pages: b.pages ?? s.pages,
           today: b.today,
           jobs: b.jobs,
           learning: b.learning ? { procedures: b.learning.procedures, candidates: b.learning.candidates } : undefined,
@@ -396,12 +410,21 @@ export const useApp = create<State>((set, get) => {
     closeActivityPanel: () => set({ activityPanelOpen: false }),
     toggleActivityPanel: () => set((s) => (s.activityPanelOpen && !s.artifactId && !s.noteDrawerPath ? { activityPanelOpen: false } : { activityPanelOpen: true, artifactId: null, noteDrawerPath: null })),
 
-    toast: (text, tone = "neutral") => {
+    toast: (text, tone = "neutral", undo) => {
       const id = ++toastSeq;
-      set((s) => ({ toasts: [...s.toasts, { id, text, tone }] }));
-      setTimeout(() => get().dismissToast(id), 5000);
+      set((s) => ({ toasts: [...s.toasts, { id, text, tone, ...(undo ? { undo } : {}) }] }));
+      if (undo) for (const old of get().toasts.filter((t) => t.undo).slice(0, -3)) get().dismissToast(old.id);
+      // Whoever is about to press Undo gets the time to do it.
+      const leave = (): unknown => undo && document.querySelector(`[data-toast="${id}"]:is(:hover, :focus-within)`) ? setTimeout(leave, 2000) : get().dismissToast(id);
+      setTimeout(leave, undo ? 10_000 : 5000);
+      return id;
     },
-    dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+    dismissToast: (id, undo) => {
+      const item = get().toasts.find((t) => t.id === id);
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+      if (undo) item?.undo?.run();
+      else item?.undo?.otherwise?.();
+    },
 
     setDraft: (key, text, memoryOnly) =>
       set((s) => {

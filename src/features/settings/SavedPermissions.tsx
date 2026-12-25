@@ -1,4 +1,5 @@
 // Every saved choice, grouped by the service it belongs to. One row per model, account or site.
+import { PAGE_CATEGORY } from "@shared/pages";
 import type { DispatchPermission } from "../../../shared/dispatch-permissions.ts";
 import { useState } from "react";
 import { AppIcon, ProviderMark } from "@/design/icons";
@@ -45,7 +46,7 @@ function Reach({ rows }: { rows: DispatchPermission[] }) {
   const t = useT();
   const schedules = useApp(s => s.schedules);
   const places = rows.some(row => row.reach === "everywhere") ? [t("dispatch.everywhere")] : [...new Set(rows.map(row =>
-    row.reach === "schedules" ? t("dispatch.schedulesOnly") : row.task === "today" ? t("dispatch.today")
+    row.reach === "schedules" ? t("dispatch.schedulesOnly") : row.reach === "pages" ? t(row.category === PAGE_CATEGORY.inbox ? "dispatch.inboxPage" : "dispatch.calendarPage") : row.task === "today" ? t("dispatch.today")
     : row.task ? t("dispatch.task", { task: schedules.find(item => item.id === row.task)?.name ?? row.task }) : t("dispatch.interactive")))];
   return places.map(place => <span key={place} className="block text-xs text-ink-3">{place}</span>);
 }

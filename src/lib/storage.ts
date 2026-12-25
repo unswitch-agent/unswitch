@@ -8,7 +8,7 @@ const DRAFT_KEY = storageKey("drafts");
 const THEME_KEY = storageKey("theme");
 const TEXT_KEY = storageKey("text");
 const LOCALE_KEY = storageKey("locale");
-const NAV_COLLAPSED_KEY = storageKey("nav.collapsed");
+const NAV_DOCKED_KEY = storageKey("nav.docked");
 const NAV_PROJECTS_KEY = storageKey("nav.projects");
 const NAV_DATA_KEY = storageKey("nav.data");
 const NAV_CAPABILITIES_KEY = storageKey("nav.capabilities");
@@ -167,7 +167,7 @@ export const STORAGE_KEYS = {
   theme: THEME_KEY,
   text: TEXT_KEY,
   locale: LOCALE_KEY,
-  navCollapsed: NAV_COLLAPSED_KEY,
+  navDocked: NAV_DOCKED_KEY,
   navProjects: NAV_PROJECTS_KEY,
   navData: NAV_DATA_KEY,
   navCapabilities: NAV_CAPABILITIES_KEY,

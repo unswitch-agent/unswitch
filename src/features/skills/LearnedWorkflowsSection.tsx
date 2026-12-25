@@ -53,15 +53,15 @@ export function LearnedWorkflowsSection() {
 
       {candidates.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-xs font-medium uppercase tracking-wide text-ink-2">{t("learn.review")}</h3>
+          <h3 className="text-xs font-medium text-ink-2">{t("learn.review")}</h3>
           {candidates.map((cand) => (
-            <div key={cand.id} className="space-y-2 rounded-xl border border-line bg-sunken/50 p-3">
+            <div key={cand.id} className="space-y-2 rounded-xl bg-sunken p-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   {(["title","whenToUse"] as const).map(field => (
                     <label key={field} className="block text-xs">
                       {t(field === "title" ? "learn.name" : "learn.when")}
-                      <input className="my-1 block w-full rounded border border-line p-1" disabled={busy}
+                      <input className="my-1 block w-full rounded border border-line-strong p-1" disabled={busy}
                         maxLength={field === "title" ? 80 : 240} value={(edits[cand.id] ?? cand.draft)[field]}
                         onChange={event => {
                           const value = event.target.value;
@@ -74,7 +74,7 @@ export function LearnedWorkflowsSection() {
                     {cand.draft.steps.map(step => <li key={step.id}>{step.instruction}</li>)}
                   </ol>
                 </div>
-                <span className="rounded-full bg-surface px-2 py-0.5 text-[0.6875rem] text-ink-2">
+                <span className="rounded-md bg-surface px-2 py-0.5 text-[0.75rem] text-ink-2">
                   {cand.scope === "project" ? t("learn.project") : t("learn.personal")} · {cand.origin}
                 </span>
               </div>
@@ -172,12 +172,12 @@ export function LearnedWorkflowsSection() {
           {procedures.map((proc) => (
             <div
               key={`${proc.id}_v${proc.version}`}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface p-3"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface p-3"
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
                   <span className="truncate">{proc.title}</span>
-                  <span className="rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-normal text-ink-2">
+                  <span className="rounded-md bg-sunken px-2 py-0.5 text-[0.75rem] font-normal text-ink-2">
                     v{proc.version} · {proc.status}
                   </span>
                   {proc.locked && <Lock className="h-3.5 w-3.5 text-ink-2" aria-label={t("learn.locked")} />}
@@ -233,7 +233,7 @@ export function LearnedWorkflowsSection() {
       )}
 
       {maintenance && maintenance.length > 0 && (
-        <div className="space-y-1.5 rounded-xl border border-line bg-sunken/40 p-3">
+        <div className="space-y-1.5 rounded-xl bg-sunken p-3">
           <div className="text-xs font-medium text-ink">{t("learn.maintenance")}</div>
           {maintenance.map((m) => (
             <div key={m.id} className="text-xs text-ink-2">

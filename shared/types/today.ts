@@ -136,6 +136,8 @@ export interface TodaySummary {
   enabled: boolean;
   paused: boolean;
   unread: number;
+  /** Items and goals in Today's Needs you section. Jobs are counted in their own summary. */
+  needsYou: number;
   running: boolean;
   nextCheckAt?: number;
   lastCheckAt?: number;

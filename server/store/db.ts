@@ -108,6 +108,12 @@ export interface UserState {
   schedules: ScheduledTask[];
   /** Canvas docks. Their panels are stored in separate files, see server/docks/store.ts. */
   docks?: import("../../shared/docks.ts").DockSummary[];
+  /** Tiles the person keeps in view, see server/tiles/store.ts. */
+  tiles?: import("../../shared/tiles.ts").SavedTile[];
+  /** What Calendar last read, which accounts Inbox shows (never their mail), and the note Tasks is kept in, see server/pages. */
+  pages?: { calendar?: import("../../shared/pages.ts").CalendarPage; inbox?: import("../../shared/pages.ts").PageAccount[]; tasksNote?: string };
+  /** Server-only evidence for the words a tile copied from a conversation. */
+  tileEvidence?: Record<string, { tokens: string[]; sources: string[]; metadata: string[]; incomplete: boolean }>;
 }
 
 interface DbFile {

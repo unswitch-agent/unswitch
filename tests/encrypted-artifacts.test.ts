@@ -28,7 +28,7 @@ test("encrypted blobs preserve connector bytes, downloads, export, and cross-chu
   const chatId = "fixture";
   state.chats.push({ id: chatId, title: "Fixture", projectId: null, createdAt: 1, updatedAt: 1, model: null,
     pinned: false, memoryPaused: false, running: false, waiting: null, preview: "" });
-  state.settings.notes = { provider: "notion" };
+  state.settings.notes = { provider: "obsidian" };
   const payload = Buffer.from(marker.repeat(24000));
   const artifact = storeChatFile(state, chatId, "fixture.txt", "text/plain", payload, "upload");
   const id = "art_abcdef1234567890";

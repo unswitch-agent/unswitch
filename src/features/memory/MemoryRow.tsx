@@ -127,16 +127,16 @@ export function MemoryRow({ memory, chatExists }: { memory: Memory; chatExists: 
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 pt-1">
           <p className={cn("text-[0.9375rem] leading-relaxed", memory.outdated ? "text-ink-3" : "text-ink")}>{memory.text}</p>
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[0.8125rem] text-ink-3">
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[0.875rem] text-ink-3">
             {memory.outdated && <StatusPill tone="warn">{t("memory.row.outOfDate")}</StatusPill>}
             {!memory.outdated && hasExpiry && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn">
+              <span className="inline-flex items-center gap-1 rounded-md bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn">
                 <CalendarClock className="size-3 shrink-0" aria-hidden />
                 {t("memory.row.expiresOn", { date: shortDate(memory.expiresAt!, locale) })}
               </span>
             )}
             {!memory.outdated && !hasExpiry && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2">
+              <span className="inline-flex items-center gap-1 rounded-md bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2">
                 <InfinityIcon className="size-3 shrink-0 text-ink-3" aria-hidden />
                 {t("memory.row.neverExpires")}
               </span>
@@ -171,7 +171,7 @@ export function MemoryRow({ memory, chatExists }: { memory: Memory; chatExists: 
             </time>
           </div>
           {memory.outdated && (
-            <p className="mt-2 text-[0.8125rem] text-ink-3">
+            <p className="mt-2 text-[0.875rem] text-ink-3">
               {memory.expiredAutomatically && typeof memory.expiresAt === "number"
                 ? t("memory.row.expiredNote", { date: shortDate(memory.expiresAt, locale) })
                 : t("memory.row.outdatedNote")}
@@ -179,7 +179,7 @@ export function MemoryRow({ memory, chatExists }: { memory: Memory; chatExists: 
             </p>
           )}
           {memory.history && memory.history.length > 0 && (
-            <details className="mt-2 text-[0.8125rem] text-ink-3">
+            <details className="mt-2 text-[0.875rem] text-ink-3">
               <summary className="cursor-pointer hover:text-ink-2">{t("memory.row.earlierWording", { count: memory.history.length })}</summary>
               <ul className="mt-1.5 space-y-1 border-l-2 border-line pl-3">
                 {memory.history.map((h) => (
@@ -249,7 +249,7 @@ export function MemoryRow({ memory, chatExists }: { memory: Memory; chatExists: 
       </div>
 
       {mode === "expiry" && (
-        <div role="group" aria-label={t("memory.row.expiryAria")} className="mt-3 rounded-xl border border-line bg-sunken/60 px-3.5 py-3">
+        <div role="group" aria-label={t("memory.row.expiryAria")} className="mt-3 rounded-xl bg-sunken px-3.5 py-3">
           <label htmlFor={expiryInputId} className="block text-sm font-semibold text-ink">
             {hasExpiry ? t("memory.row.changeExpiry") : t("memory.row.setExpiry")}
           </label>
@@ -264,7 +264,7 @@ export function MemoryRow({ memory, chatExists }: { memory: Memory; chatExists: 
               min={minExpiryDate}
               max={maxExpiryDate}
               onChange={(e) => setExpiryDate(e.target.value)}
-              className="h-9 rounded-xl border border-line bg-surface px-3 text-sm text-ink outline-none transition-colors focus:border-accent"
+              className="h-9 rounded-xl border border-line-strong bg-surface px-3 text-sm text-ink outline-none transition-colors focus:border-accent"
             />
             {[7, 30, 90].map((days) => {
               const preset = addDaysIso(days);

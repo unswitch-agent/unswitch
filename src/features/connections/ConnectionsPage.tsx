@@ -322,7 +322,6 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
     <Page
       title={t("connections.title")}
       description={<span className="sr-only lg:not-sr-only">{t("connections.description")}</span>}
-      width="max-w-4xl"
       actions={
         <Button size="sm" ref={top} icon={<ShieldCheck className="size-4" aria-hidden />} onClick={() => permissions.current?.focus()}>
           {t("connections.directory.permissions")}
@@ -380,7 +379,7 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
         <HealthChatPermissions focus={params.get("chatPermissions") === "health"} />
         <ChatReadPermissions focus={params.get("chatPermissions") === "reads"} />
 
-        <p className="border-t border-line pt-4 text-[0.8125rem] text-ink-3">
+        <p className="border-t border-line pt-4 text-[0.875rem] text-ink-3">
           {t("connections.advancedMcpNote")}{" "}
           <Link to="/settings?section=advanced" className="font-medium text-accent underline underline-offset-2 hover:text-ink">
             {t("connections.advancedMcpLink")}
@@ -417,7 +416,7 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
           <AppIcon app={conn.app} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h3 className="text-[0.9375rem] font-semibold text-ink [overflow-wrap:anywhere]">{conn.name}</h3>
+              <h3 className="row-title [overflow-wrap:anywhere]">{conn.name}</h3>
               {(conn.state === "needs-attention" || unavailable.length > 0) && <ConnectionPill conn={conn} />}
               {linked && <span className="text-xs text-ink-3">{conn.connector === "direct" ? t("connections.directBadge") : "Composio"}</span>}
             </div>
@@ -425,12 +424,12 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
               {linked && accountSummary ? accountSummary : t(`connections.description.${conn.app}`)}
             </p>
             {linked && (
-              <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 text-[0.8125rem] text-ink-2">
+              <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 text-[0.875rem] text-ink-2">
                 <dt>{t("connections.readPolicy.title")}</dt><dd>{t(reads)}</dd>
                 <dt>{t("connections.changes")}</dt><dd>{changeLabel(conn.access ?? "ask")}</dd>
               </dl>
             )}
-            {meta.length > 0 && <p className="mt-1 text-[0.8125rem] text-ink-3 [overflow-wrap:anywhere]">{meta.join(" · ")}</p>}
+            {meta.length > 0 && <p className="mt-1 text-[0.875rem] text-ink-3 [overflow-wrap:anywhere]">{meta.join(" · ")}</p>}
           </div>
         </div>
 

@@ -343,7 +343,6 @@ test("resolveActivityLinks maps thoughts and tools to Today, Projects, Artifacts
     artifacts: [{ id: "art_abcdef0123456789", chatId: "chat-fixture-1", projectId: "proj-finance", kind: "document", title: "Q4 Report", createdAt: 1 }],
     chats: [sampleChat(), sampleChat({ id: "chat-other", title: "Budget notes" })],
     todayEnabled: true,
-    notesDisabled: false,
     siblingTools: new Set(["openbudget_list_accounts", "today_create_goal", "notes_read", "inspect_memory_map"]),
   };
 
@@ -651,7 +650,7 @@ test("the full chat shell renders a broker request in the active reply only and 
     return { ok: true };
   });
   const send = t.mock.fn(async () => null);
-  useApp.setState({ ...original, navCollapsed: true, voiceFor: null, chats: [chat], connections: [], activityPanelOpen: false,
+  useApp.setState({ ...original, navDocked: false, voiceFor: null, chats: [chat], connections: [], activityPanelOpen: false,
     loaded: { [chat.id]: true }, messages: { [chat.id]: messages }, pendingPermission: null,
     settings: { ...original.settings, locale: "en" }, drafts: { new: "Keep this text" }, send });
   const root = createRoot(document.getElementById("root"));
@@ -688,13 +687,10 @@ test("the full chat shell renders a broker request in the active reply only and 
     assert.equal(card(), null);
   }
   await render("/");
-  const examples = document.querySelector("main details");
-  assert.equal(examples.open, false);
-  assert.equal(examples.querySelector("summary").textContent, "Try an example");
-  await act(async () => examples.querySelector("summary").click());
+  const examples = document.querySelector('main section[aria-labelledby="chat-examples"]');
+  assert.equal(examples.querySelector("h2").textContent, "Try an example");
   assert.equal(examples.querySelectorAll("li button").length, 5);
   await act(async () => examples.querySelectorAll("li button")[2].click());
-  assert.equal(examples.open, false);
   assert.equal(useApp.getState().drafts.new, "Keep this text\nUpdate my to do items from my unread emails");
   assert.equal(document.activeElement, document.getElementById("composer-input"));
   assert.equal(send.mock.callCount(), 0);

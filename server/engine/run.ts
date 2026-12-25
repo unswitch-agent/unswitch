@@ -23,6 +23,7 @@ import { attachmentFormat, inlineTextHint } from "../documents/attachment.ts";
 import { extractPdfText, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { reviewExchange } from "../memory/notetaker.ts";
 import { cardExcerpt, SAVED_FILES } from "../files/saved-scope.ts";
+import type { PageContext } from "../../shared/chat-about.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
 import { emit, findChat, isResetting, newId, save, touchChat, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
@@ -194,7 +195,9 @@ function attachmentEvidence(attachments: readonly PreparedAttachment[]): { text?
   return { text: texts.length ? texts.join("\n\n") : undefined, opaque };
 }
 
-function contentFor(text: string, attachments: readonly PreparedAttachment[] | undefined): string {
+/** What was open comes first. The vault knows the person's own words by their place: right after what the app adds. */
+function contentFor(typed: string, attachments: readonly PreparedAttachment[] | undefined, page?: PageContext): string {
+  const text = page ? `${page.text}\n\n${typed}` : typed;
   if (!attachments?.length) return text;
   const tag = `attached-file-${randomBytes(6).toString("hex")}`;
   const blocks = attachments.map((a) => {
@@ -401,16 +404,18 @@ export function sendMessage(
     attachments: attachments.length ? attachments.map(({ id, name, size, mime }) => ({ id, name, size, mime })) : undefined,
     scheduleApprovedUrls: opts.approvedUrls,
     viaVoice: body.viaVoice === true ? true : undefined,
+    ...(opts.page ? { about: opts.page.about } : {}),
   };
   list.push(userMessage);
   emit(userId, { type: "message.upsert", chatId, message: userMessage });
 
-  const content = opts.promptContentOverride ?? contentFor(text, attachments);
+  const content = opts.promptContentOverride ?? contentFor(text, attachments, opts.page);
   const deferPdf = needsPdfExtraction(attachments);
   const attEvidence = attachments.length ? attachmentEvidence(attachments) : undefined;
   const cardEvidence = body.card === undefined ? undefined : cardExcerpt(state, chatId, body.card, text);
   if (active?.steer) {
     if (cardEvidence) active.session.recordPromptSource(SAVED_FILES, true, cardEvidence.text, cardEvidence.opaque);
+    if (opts.page) active.session.recordPage(opts.page);
     if (deferPdf) {
       active.session.recordUserRequest(text);
       active.session.queuedSteers++;
@@ -419,7 +424,7 @@ export function sendMessage(
           if (active.session.stopped) return;
           const ev = attachmentEvidence(prepared);
           active.session.recordPromptSource("attachment", true, ev.text, ev.opaque);
-          active.steer?.(contentFor(text, prepared));
+          active.steer?.(contentFor(text, prepared, opts.page));
         })
         .catch(() => {
           if (active.session.stopped) return;
@@ -459,7 +464,7 @@ function assistantHasToolCall(msg: AgentMessage | undefined): boolean {
   );
 }
 
-export function retry(userId: string, chatId: string): StartResult {
+export function retry(userId: string, chatId: string, page?: PageContext): StartResult {
   if (isResetting()) return { ok: false, status: 409, error: "Reset is in progress." };
   if (liveChatReserved(chatId)) return LIVE_CHAT_BUSY;
   const state = user(userId);
@@ -520,7 +525,7 @@ export function retry(userId: string, chatId: string): StartResult {
   emit(userId, { type: "chat.upsert", chat: { ...chat } });
   const retryAttachments = retryType === "prompt" && lastUser.attachments?.length ? lastUser.attachments : undefined;
   const deferRetryPdf = Boolean(retryAttachments && needsPdfExtraction(retryAttachments));
-  const retryContent = retryAttachments ? contentFor(lastUser.text ?? "", retryAttachments) : (lastUser.text ?? "");
+  const retryContent = contentFor(lastUser.text ?? "", retryAttachments, page);
   const retryEvidence = !deferRetryPdf && retryAttachments ? attachmentEvidence(retryAttachments) : undefined;
   void execute(
     userId,
@@ -528,6 +533,7 @@ export function retry(userId: string, chatId: string): StartResult {
     { type: retryType, request: lastUser.text ?? "", content: retryContent, voice: lastUser.viaVoice },
     {
       approvedUrls: lastUser.scheduleApprovedUrls,
+      ...(page ? { page } : {}),
       ...(deferRetryPdf ? { deferredAttachments: true } : retryEvidence ? { attachmentEvidence: retryEvidence } : {}),
     },
     deferRetryPdf ? retryAttachments : undefined,
@@ -574,7 +580,7 @@ async function executeTurn(
     if (pendingAttachments?.length) {
       const prepared = await raceWithStop(session, prepareAttachmentsForTurn(session, pendingAttachments));
       if (session.stopped) throw new Error("Stopped.");
-      mode = { ...mode, content: contentFor(mode.request, prepared) };
+      mode = { ...mode, content: contentFor(mode.request, prepared, opts.page) };
       attachmentsPrepared = true;
       const ev = attachmentEvidence(prepared);
       session.recordPromptSource("attachment", true, ev.text, ev.opaque);
@@ -632,8 +638,8 @@ async function executeTurn(
           spec.scheduledConnector === "memory" || spec.name === "run_code" || spec.name === "read_chat_file")) continue;
         if ((session.externalChat || session.liveDelegation) &&
             (spec.app === "desktop" || (spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant))) continue;
-        // Canvas needs the person in this app, looking at the dock.
-        if (spec.app === "canvas" && (session.externalChat || session.liveDelegation || chat.externalOrigin)) continue;
+        // Canvas and tiles belong to the person in this app, not to someone writing from another one.
+        if ((spec.app === "canvas" || spec.app === "tiles") && (session.externalChat || session.liveDelegation || chat.externalOrigin)) continue;
         // A handoff is a single task. It cannot read old conversations, write memories or schedule future work.
         if (session.liveDelegation && (spec.scheduledConnector === "memory" || spec.name.startsWith("schedules_") ||
             spec.name === "search_tool_output" || spec.name === "read_chat_file")) continue;

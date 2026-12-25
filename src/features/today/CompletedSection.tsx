@@ -1,10 +1,11 @@
 import { type ReactNode, useMemo, useState } from "react";
-import { Check, CircleCheck, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import type { BackgroundGoal, TodayItem } from "@shared/types";
-import { Button, Card, cn, Modal, StatusPill } from "@/design/ui";
+import { Button, Card, Modal } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
+import { TodayChoice } from "./TodayRow";
 import { useMultiSelect } from "./useMultiSelect";
 import type { TodayActions } from "./useToday";
 
@@ -115,15 +116,14 @@ export function CompletedSection({
       }}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <CircleCheck className="size-4 text-ok" aria-hidden />
+        <h2 className="flex items-baseline gap-2.5 ui-heading">
           {t("today.completed")}
-          {entries.length > 0 && <span className="text-xs font-medium text-ink-3 tabular-nums">{entries.length}</span>}
+          {entries.length > 0 && <span className="text-base font-normal tracking-normal text-ink-3 tabular-nums">{entries.length}</span>}
         </h2>
         {entries.length > 0 && (
           showSelecting ? (
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-3 text-xs">
+              <div className="flex items-center gap-3 text-sm">
                 <button
                   type="button"
                   onClick={toggleAll}
@@ -167,48 +167,14 @@ export function CompletedSection({
       </div>
 
       {entries.length ? (
-        <div className="space-y-3">
+        <div className="today-list">
           {entries.map((entry) => {
             if (showSelecting) {
               const checked = selectedKeySet.has(entry.key);
               const projectId = entry.kind === "goal" ? entry.goal.projectId : entry.item.projectId;
               const project = projects.find((p) => p.id === projectId);
-              return (
-                <button
-                  key={entry.key}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={checked}
-                  onClick={(e) => toggleRow(entry.key, e.shiftKey)}
-                  className={cn(
-                    "flex w-full items-start gap-3 rounded-2xl border p-4 text-left text-sm transition-colors [overflow-wrap:anywhere] sm:p-5",
-                    checked ? "border-accent-line bg-accent-soft/50" : "border-line bg-surface hover:bg-hover",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-md border transition-colors",
-                      checked ? "border-accent bg-accent text-accent-ink" : "border-line-strong bg-surface",
-                    )}
-                    aria-hidden
-                  >
-                    {checked && <Check className="size-3" strokeWidth={3} />}
-                  </span>
-                  <span className="min-w-0 flex-1 space-y-1.5">
-                    <span className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
-                      {entry.kind === "goal" ? (
-                        <StatusPill tone="neutral">{t(`today.goal.${entry.goal.status}`)}</StatusPill>
-                      ) : (
-                        <span className="font-medium">{t(`today.item.${entry.item.kind}`)}</span>
-                      )}
-                      {project && <span>· {project.name}</span>}
-                      <span>{formatTime(entry.timestamp)}</span>
-                    </span>
-                    <span className="block font-medium text-ink">{entry.title}</span>
-                    {entry.detail && <span className="line-clamp-2 block text-ink-2">{entry.detail}</span>}
-                  </span>
-                </button>
-              );
+              return <TodayChoice key={entry.key} checked={checked} onToggle={shift => toggleRow(entry.key, shift)} title={entry.title} detail={entry.detail}
+                meta={<><span>{t(entry.kind === "goal" ? `today.goal.${entry.goal.status}` : `today.item.${entry.item.kind}`)}</span>{project && <span>{project.name}</span>}<span>{formatTime(entry.timestamp)}</span></>} />;
             }
             return entry.kind === "goal"
               ? renderGoal(entry.goal, () => openSingleDelete(entry))
@@ -216,7 +182,7 @@ export function CompletedSection({
           })}
         </div>
       ) : (
-        <p className="text-sm text-ink-3">{t("today.emptyDone")}</p>
+        <p className="text-ink-2">{t("today.emptyDone")}</p>
       )}
 
       {pendingDelete && pendingDelete.length > 0 && (

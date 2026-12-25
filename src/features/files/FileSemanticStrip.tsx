@@ -28,9 +28,9 @@ export function FileSemanticStrip() {
           : t("files.semantic.idle", { mb });
 
   return (
-    <Card className="mb-4 px-4 py-3" role="region" aria-label={t("files.semantic.title")}>
+    <Card className="mt-6 px-4 py-3" role="region" aria-label={t("files.semantic.title")}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        <div className="flex min-w-0 flex-1 basis-60 items-start gap-2.5">
           <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="text-xs font-semibold text-ink">{t("files.semantic.title")}</div>
@@ -45,7 +45,7 @@ export function FileSemanticStrip() {
               aria-valuemax={100}
               aria-valuenow={percent}
               aria-label={t("files.semantic.title")}
-              className="h-1.5 w-24 overflow-hidden rounded-full bg-sunken"
+              className="h-1.5 w-24 overflow-hidden rounded-md bg-sunken"
             >
               <div className="h-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
             </div>

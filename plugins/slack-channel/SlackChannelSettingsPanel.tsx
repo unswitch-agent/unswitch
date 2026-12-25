@@ -59,7 +59,7 @@ export function SlackChannelSettingsPanel() {
   if (status.connected && status.account) {
     return (
       <div className="space-y-3 text-sm">
-        <div className="rounded-xl border border-line bg-surface p-3">
+        <div className="rounded-xl bg-surface p-3">
           <div className="font-medium text-ink">{status.account.workspaceName}</div>
           <div className="text-xs text-ink-2">
             {t("slackDm.owner")} · {status.account.ownerUserId} ({status.account.dmChannelId})
@@ -87,14 +87,14 @@ export function SlackChannelSettingsPanel() {
         value={workspaceId}
         onChange={(e) => setWorkspaceId(e.target.value)}
         placeholder={t("slackDm.workspace")}
-        className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink"
+        className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs text-ink"
       />
       <input
         type="text"
         value={ownerUserId}
         onChange={(e) => setOwnerUserId(e.target.value)}
         placeholder={t("slackDm.user")}
-        className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink"
+        className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs text-ink"
       />
       <SecretInput
         value={botToken}

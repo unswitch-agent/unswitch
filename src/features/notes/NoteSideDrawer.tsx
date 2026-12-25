@@ -51,7 +51,7 @@ export function NoteSideDrawer() {
             <FileText className="size-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[0.9375rem] font-medium text-ink">
+            <h2 className="truncate row-title">
               <bdi>{title}</bdi>
             </h2>
             <p className="truncate text-xs text-ink-3">
@@ -59,7 +59,7 @@ export function NoteSideDrawer() {
               {drawer.editing && <> · {saveLabel}</>}
             </p>
           </div>
-          {!drawer.isNotion && drawer.status === "ready" && (
+          {drawer.status === "ready" && (
             <Button
               size="sm"
               variant={drawer.editing ? "soft" : "ghost"}
@@ -76,9 +76,7 @@ export function NoteSideDrawer() {
 
         {drawer.save === "conflict" && <NoteConflict gone={drawer.gone} onResolve={drawer.resolve} />}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
-          {drawer.isNotion ? (
-            <Notice>{t("notes.drawer.notionNotice")}</Notice>
-          ) : drawer.status === "loading" ? (
+          {drawer.status === "loading" ? (
             <div className="flex items-center gap-2 text-sm text-ink-3">
               <Spinner />
               {t("common.loading")}
@@ -119,21 +117,19 @@ export function NoteSideDrawer() {
           )}
         </div>
 
-        {!drawer.isNotion && (
-          <footer className="flex shrink-0 items-center justify-end border-t border-line px-4 py-2.5">
-            {inRouter ? (
-              <Link to={notesHref} onClick={drawer.close} className={buttonClass({ size: "sm", variant: "ghost" })}>
-                {t("notes.drawer.openInNotes")}
-                <ArrowUpRight className="size-3.5" aria-hidden />
-              </Link>
-            ) : (
-              <a href={notesHref} onClick={drawer.close} className={buttonClass({ size: "sm", variant: "ghost" })}>
-                {t("notes.drawer.openInNotes")}
-                <ArrowUpRight className="size-3.5" aria-hidden />
-              </a>
-            )}
-          </footer>
-        )}
+        <footer className="flex shrink-0 items-center justify-end border-t border-line px-4 py-2.5">
+          {inRouter ? (
+            <Link to={notesHref} onClick={drawer.close} className={buttonClass({ size: "sm", variant: "ghost" })}>
+              {t("notes.drawer.openInNotes")}
+              <ArrowUpRight className="size-3.5" aria-hidden />
+            </Link>
+          ) : (
+            <a href={notesHref} onClick={drawer.close} className={buttonClass({ size: "sm", variant: "ghost" })}>
+              {t("notes.drawer.openInNotes")}
+              <ArrowUpRight className="size-3.5" aria-hidden />
+            </a>
+          )}
+        </footer>
       </aside>
     </>
   );

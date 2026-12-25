@@ -125,7 +125,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
               value={m.id}
               title={m.name}
               badge={
-                <span className="rounded-full bg-sunken px-2 py-0.5 text-xs font-semibold text-ink-2 group-data-[state=checked]:bg-surface">
+                <span className="rounded-md bg-sunken px-2 py-0.5 text-xs font-semibold text-ink-2 group-data-[state=checked]:bg-surface">
                   {t("models.freeBadge")}
                 </span>
               }
@@ -205,17 +205,17 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
           <div className="flex flex-wrap items-center gap-2">
             <p className="font-semibold text-ink">{group.title}</p>
             {group.recommended && (
-              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-semibold text-accent">
+              <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[0.75rem] font-semibold text-accent">
                 {t("common.recommended")}
               </span>
             )}
           </div>
-          <p className="text-[0.8125rem] text-ink-3">{group.taglineKey ? t(group.taglineKey) : group.tagline}</p>
+          <p className="text-[0.875rem] text-ink-3">{group.taglineKey ? t(group.taglineKey) : group.tagline}</p>
         </div>
       </div>
 
       <section className="mt-5" aria-label={t("models.waysToConnect")}>
-        <ul className="divide-y divide-line rounded-2xl border border-line bg-surface">
+        <ul className="divide-y divide-line rounded-2xl bg-surface">
           {group.routes.map((r) => (
             <li key={`${r.kind}-${r.label}`} className="flex items-start gap-3 px-4 py-3">
               <span className={cn("mt-0.5 shrink-0", r.available ? "text-ink-2" : "text-ink-3")}>
@@ -223,7 +223,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
               </span>
               <div className="min-w-0 flex-1">
                 <p className={cn("text-sm font-semibold", r.available ? "text-ink" : "text-ink-2")}>{r.label}</p>
-                <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{r.detail}</p>
+                <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{r.detail}</p>
               </div>
               <StatusPill tone={r.available ? "ok" : "neutral"} dot={false} className="mt-0.5">
                 {r.available ? t("common.available") : t("common.notYet")}
@@ -248,7 +248,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                 href={safePrivacyUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="mt-2 inline-flex items-center gap-1.5 text-[0.8125rem] font-semibold text-accent underline underline-offset-2 hover:text-ink"
+                className="mt-2 inline-flex items-center gap-1.5 text-[0.875rem] font-semibold text-accent underline underline-offset-2 hover:text-ink"
               >
                 {provider.id === "openrouter" ? t("models.privacy.openrouterDocs") : (group.privacyUrlLabel ?? safePrivacyUrl)}
                 <ExternalLink className="size-3.5 shrink-0" aria-hidden />
@@ -342,7 +342,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                     href={safeKeyUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-accent-line bg-accent-soft/60 px-3 py-2 text-[0.8125rem] font-semibold text-accent transition-colors hover:bg-accent-soft"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-accent-line bg-accent-soft/60 px-3 py-2 text-[0.875rem] font-semibold text-accent transition-colors hover:bg-accent-soft"
                   >
                     {provider.id === "google" ? t("models.getKeyAiStudio") : (provider.keyUrlLabel ?? t("models.getKeyLink"))}
                     <ExternalLink className="size-3.5 shrink-0" aria-hidden />
@@ -361,7 +361,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                     type="button"
                     disabled={loadingAll}
                     onClick={loadAll}
-                    className="rounded-md text-[0.8125rem] text-ink-3 underline decoration-line-strong underline-offset-4 hover:text-ink disabled:opacity-50"
+                    className="rounded-md text-[0.875rem] text-ink-3 underline decoration-line-strong underline-offset-4 hover:text-ink disabled:opacity-50"
                   >
                     {loadingAll ? t("models.loadingAll") : t("models.showAllModels")}
                   </button>
@@ -404,7 +404,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                           title={m.name}
                           badge={
                             m.recommended ? (
-                              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent group-data-[state=checked]:bg-surface">
+                              <span className="rounded-md bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent group-data-[state=checked]:bg-surface">
                                 {t("common.recommended")}
                               </span>
                             ) : undefined
@@ -415,7 +415,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                       {renderFreeModelsSection(filteredFreeChoices, false, true)}
                     </RadioGroup.Root>
                   ) : (
-                    <p className="rounded-2xl border border-line bg-sunken/50 px-4 py-3 text-sm text-ink-3">
+                    <p className="rounded-2xl bg-sunken px-4 py-3 text-sm text-ink-3">
                       {t("models.noMatches", { query: modelQuery.trim() })}
                     </p>
                   )}
@@ -429,7 +429,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                       title={m.name}
                       badge={
                         m.recommended ? (
-                          <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent group-data-[state=checked]:bg-surface">
+                          <span className="rounded-md bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent group-data-[state=checked]:bg-surface">
                             {t("common.recommended")}
                           </span>
                         ) : undefined
@@ -481,7 +481,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
           )}
 
           {billingNote && (
-            <p className="text-center text-[0.8125rem] text-ink-3">
+            <p className="text-center text-[0.875rem] text-ink-3">
               {billingNote} {useKey || provider.auth === "key" ? t("models.keyStaysLocal") : ""}
             </p>
           )}

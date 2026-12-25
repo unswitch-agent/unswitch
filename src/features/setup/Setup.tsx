@@ -8,11 +8,12 @@ import type { AppId, ModelInfo, SetupStep } from "@shared/types";
 import type { VoiceStatus } from "@shared/voice";
 import { ArrowLeft, ArrowRight, Check, Globe, Mic, Plus } from "lucide-react";
 import { RadioGroup } from "radix-ui";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { AppIcon, Logo, Wordmark } from "@/design/icons";
-import { Button, cn, Field, Spinner, StatusPill, Switch, TextInput } from "@/design/ui";
+import { Button, Card, cn, Field, Spinner, StatusPill, Switch, TextInput } from "@/design/ui";
 import { ComposioAccount } from "@/features/connections/ComposioAccount";
+import { useConnectOrder, WHY_FIRST } from "@/features/connections/useConnectOrder";
 import { activeAccountsOf, ConnectionPill, displayAccount, UnavailableAccounts, unavailableHostedAccounts } from "@/features/connections/shared";
 import { FolderShare } from "@/features/folders/FolderShare";
 import { MeaningSearch } from "@/features/memory/MeaningSearch";
@@ -53,7 +54,7 @@ function Progress({ index, label }: { index: number; label: string }) {
         {Array.from({ length: TOTAL }, (_, i) => (
           <span
             key={i}
-            className={cn("h-1.5 flex-1 rounded-full transition-colors duration-300", i <= index ? "bg-accent" : "bg-line")}
+            className={cn("h-1.5 flex-1 rounded-md transition-colors duration-300", i <= index ? "bg-accent" : "bg-line")}
             style={i === index ? { opacity: 0.55 } : undefined}
           />
         ))}
@@ -128,7 +129,7 @@ function VoicePreloadBar() {
     <div
       role="status"
       aria-live="polite"
-      className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface/80 px-3.5 py-2 text-xs text-ink-2"
+      className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-surface/80 px-3.5 py-2 text-xs text-ink-2"
     >
       {downloading || loading || starting ? (
         <Spinner className="size-3.5 shrink-0 text-accent" />
@@ -155,9 +156,9 @@ function VoicePreloadBar() {
           aria-valuenow={percent}
           aria-valuemin={0}
           aria-valuemax={100}
-          className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-sunken"
+          className="h-1.5 w-24 shrink-0 overflow-hidden rounded-md bg-sunken"
         >
-          <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${Math.max(4, percent)}%` }} />
+          <div className="h-full rounded-md bg-accent transition-[width] duration-500" style={{ width: `${Math.max(4, percent)}%` }} />
         </div>
       )}
       {(needsConsent || status.stage === "error") && (
@@ -172,7 +173,7 @@ function VoicePreloadBar() {
 function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <>
-      <h1 className="font-display text-[1.875rem] leading-[1.15] text-ink sm:text-[2.375rem]">{title}</h1>
+      <h1 className="page-title text-ink">{title}</h1>
       {children && <p className="mt-3 max-w-xl text-[0.9375rem] leading-relaxed text-ink-2">{children}</p>}
     </>
   );
@@ -215,7 +216,7 @@ function StyleStep() {
           <RadioGroup.Item
             key={p.id}
             value={p.id}
-            className="group rounded-2xl border border-line-strong bg-surface p-4 text-left transition-colors hover:border-accent-line data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft"
+            className="group rounded-2xl border-2 border-transparent bg-surface p-4 text-left transition-colors hover:border-line-strong data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft"
           >
             <span className="flex items-center justify-between gap-3">
               <span className="font-semibold text-ink">{t(p.nameKey)}</span>
@@ -223,8 +224,8 @@ function StyleStep() {
                 <Check className="size-3 opacity-0 group-data-[state=checked]:opacity-100" strokeWidth={3.5} aria-hidden />
               </span>
             </span>
-            <span className="mt-1 block text-[0.8125rem] text-ink-2">{t(p.blurbKey)}</span>
-            <span className="mt-3 block rounded-xl bg-sunken px-3 py-2 text-[0.8125rem] leading-relaxed text-ink-2 group-data-[state=checked]:bg-surface">
+            <span className="mt-1 block text-[0.875rem] text-ink-2">{t(p.blurbKey)}</span>
+            <span className="mt-3 block rounded-xl bg-sunken px-3 py-2 text-[0.875rem] leading-relaxed text-ink-2 group-data-[state=checked]:bg-surface">
               “{t(p.sampleKey)}”
             </span>
           </RadioGroup.Item>
@@ -257,11 +258,11 @@ function MemoryStep() {
     <div className="animate-rise">
       <Heading title={t("setup.memory.title")}>{t("setup.memory.lead")}</Heading>
 
-      <div className="mt-7 rounded-2xl border border-line-strong bg-surface">
+      <div className="mt-7 rounded-2xl bg-surface">
         <label className="flex cursor-pointer items-center justify-between gap-5 p-4 sm:p-5">
           <span>
             <span className="block font-semibold text-ink">{t("setup.memory.toggleTitle")}</span>
-            <span className="mt-0.5 block text-[0.8125rem] text-ink-3">{enabled ? t("setup.memory.onDesc") : t("setup.memory.offDesc")}</span>
+            <span className="mt-0.5 block text-[0.875rem] text-ink-3">{enabled ? t("setup.memory.onDesc") : t("setup.memory.offDesc")}</span>
           </span>
           <Switch checked={enabled} onChange={(v) => void useApp.getState().patchSettings({ memoryEnabled: v })} label={t("setup.memory.toggleTitle")} />
         </label>
@@ -276,7 +277,7 @@ function MemoryStep() {
       </div>
 
       {enabled && (
-        <div className="mt-3 rounded-2xl border border-line-strong bg-surface">
+        <div className="mt-3 rounded-2xl bg-surface">
           <MeaningSearch />
         </div>
       )}
@@ -284,46 +285,50 @@ function MemoryStep() {
   );
 }
 
-function ConnectStep({ title, lead, apps, note }: { title: string; lead: string; apps: readonly AppId[]; note?: string }) {
+function ConnectStep({ title, lead, apps, note, privateFirst }: { title: string; lead: string; apps: readonly AppId[]; note?: string; /** Lead with what is free and stays between this computer and the account. */ privateFirst?: boolean }) {
   const t = useT();
   const connections = useApp((s) => s.connections);
   const live = useApp((s) => Boolean(s.runtime?.composioConnected));
-  const list = apps.map((id) => connections.find((c) => c.app === id)).filter((c) => c !== undefined);
+  const list = useConnectOrder(apps).map((id) => connections.find((c) => c.app === id)).filter((c) => c !== undefined);
+  const direct = privateFirst ? list.filter(c => c.connector === "direct") : [];
+  const hosted = list.filter(c => !direct.includes(c));
+  const recommended = privateFirst && !list.some(c => c.state === "ready") ? direct[0]?.app : undefined;
 
   return (
     <div className="animate-rise">
       <Heading title={title}>{lead}</Heading>
 
-      {!live && (
+      {[direct, hosted].map((group, index) => group.length > 0 && <Fragment key={index}>
+      {group === hosted && !live && (
         <div className="mt-7">
           <ComposioAccount compact />
         </div>
       )}
-
-      <ul className={cn("grid gap-2.5", live ? "mt-7" : "mt-4")}>
-        {list.map((c) => {
+      <ul className={cn("grid gap-2.5", group === direct || (live && !direct.length) ? "mt-7" : live ? "mt-2.5" : "mt-4")}>
+        {group.map((c) => {
           const ready = c.state === "ready";
           const active = activeAccountsOf(c);
           const unavailable = unavailableHostedAccounts(c);
           const needsRepair = c.state === "needs-attention" || unavailable.length > 0;
-          const description = t(`connections.description.${c.app}`);
+          const description = t(c.app === recommended && WHY_FIRST[c.app] || `connections.description.${c.app}`);
           const subtitle = ready
             ? active.length > 0
               ? active.map(displayAccount).join(", ")
               : (c.account ?? description)
             : description;
           return (
-            <li key={c.app} className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border bg-surface p-4", ready && !needsRepair ? "border-accent-line" : "border-line-strong")}>
+            <li key={c.app} className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border-2 bg-surface p-4", ready && !needsRepair ? "border-accent" : "border-transparent")}>
               <AppIcon app={c.app} size="lg" />
               <div className="min-w-0 flex-1 basis-48">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="font-semibold text-ink">{c.name}</p>
+                  {c.app === recommended && <StatusPill tone="accent" dot={false}>{t("common.recommended")}</StatusPill>}
                   {needsRepair && <ConnectionPill conn={c} />}
                   {c.connector === "direct" && (
-                    <span className="rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-medium text-ink-3">{t("connections.directBadge")}</span>
+                    <span className="rounded-md bg-sunken px-2 py-0.5 text-[0.75rem] font-medium text-ink-3">{t("connections.directBadge")}</span>
                   )}
                 </div>
-                <p className="mt-0.5 text-[0.8125rem] text-ink-3 [overflow-wrap:anywhere]">{subtitle}</p>
+                <p className="mt-0.5 text-[0.875rem] text-ink-3 [overflow-wrap:anywhere]">{subtitle}</p>
                 {unavailable.length > 0 && (
                   <div role="status" className="mt-2 rounded-xl bg-warn-soft px-3 py-2 text-ink-2">
                     <UnavailableAccounts accounts={unavailable} />
@@ -345,7 +350,7 @@ function ConnectStep({ title, lead, apps, note }: { title: string; lead: string;
                   </Button>
                 </div>
               ) : (
-                <Button variant={c.state === "needs-setup" ? "secondary" : "soft"} onClick={() => useApp.getState().set({ connectApp: c.app, connectAddAnother: false })}>
+                <Button variant={c.app === recommended ? "primary" : c.state === "needs-setup" ? "secondary" : "soft"} onClick={() => useApp.getState().set({ connectApp: c.app, connectAddAnother: false })}>
                   {c.state === "disabled" ? t("common.turnOn") : needsRepair ? t("connections.reconnect") : t("connections.connect")}
                 </Button>
               )}
@@ -353,8 +358,9 @@ function ConnectStep({ title, lead, apps, note }: { title: string; lead: string;
           );
         })}
       </ul>
+      </Fragment>)}
 
-      <p className="mt-5 text-[0.8125rem] leading-relaxed text-ink-3">
+      <p className="mt-5 text-[0.875rem] leading-relaxed text-ink-3">
         {note ? `${note} ` : ""}
         {live ? t("setup.connect.liveNote") : t("setup.connect.composioNote")}
       </p>
@@ -501,16 +507,17 @@ export function Setup() {
           )}
 
           {current?.id === "personality" && <><StyleStep /><VoicePreloadBar /></>}
-          {current?.id === "memory" && <><MemoryStep /><DisclosureModel /></>}
+          {current?.id === "memory" && <><MemoryStep /><Card className="mt-4"><DisclosureModel /></Card></>}
           {current?.id === "notes" && <NotesStep />}
           {current?.id === "email" && (
-            <ConnectStep title={t("setup.email.title")} lead={t("setup.email.lead")} apps={CONNECTION_GROUPS.email} />
+            <ConnectStep title={t("setup.email.title")} lead={t("setup.email.lead")} apps={CONNECTION_GROUPS.email} privateFirst />
           )}
           {current?.id === "calendar" && (
             <ConnectStep
               title={t("setup.calendar.title")}
               lead={t("setup.calendar.lead")}
               apps={CONNECTION_GROUPS.calendar}
+              privateFirst
               note={t("setup.calendar.note")}
             />
           )}
@@ -531,7 +538,7 @@ export function Setup() {
         </main>
 
         {phase === "guide" && (
-          <footer className="safe-b sticky bottom-0 -mx-5 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface/90 px-5 py-3 backdrop-blur sm:-mx-8 sm:px-8">
+          <footer className="safe-b sticky bottom-0 -mx-5 flex flex-wrap items-center justify-end gap-2 bg-bg px-5 pt-3 [--safe-b:0.75rem] sm:-mx-8 sm:px-8">
             <Button variant="ghost" icon={<ArrowLeft className="size-4" />} onClick={() => go(-1)}>
               {t("common.back")}
             </Button>

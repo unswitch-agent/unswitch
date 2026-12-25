@@ -82,6 +82,9 @@ export class EmailLinks {
 
   noteOmission() { this.omitted = true; }
 
+  /** Every link kept, most useful first, with its whole address. */
+  list() { return this.entries.map(({ label, href }) => ({ label, href })); }
+
   add(raw: string, text: string, button = false) {
     const href = raw.trim();
     const label = text.slice(0, MAX_LABEL).replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
@@ -371,6 +374,13 @@ export function emailBody(plain: string, html: string, reference?: EmailLinks["r
   const links = new EmailLinks(reference);
   const richText = html ? htmlText(html, links).text : "";
   return links.withBody(pickRicherEmailBody(plain, richText));
+}
+
+/** A message for the person's own eyes. Nothing in it is hidden, so it must never go to a model. */
+export function emailForPerson(plain: string, html: string) {
+  const links = new EmailLinks();
+  const richText = html ? htmlText(html, links).text : "";
+  return { text: pickRicherEmailBody(plain, richText), links: links.list() };
 }
 
 /** Picks whichever extracted body carries the fuller email content (prefers rich HTML tables over short plain-text stubs). */

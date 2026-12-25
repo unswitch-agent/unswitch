@@ -1,7 +1,7 @@
 import { PendingPermission } from "@/features/chat/DispatchPermissions";
-import { ErrorBoundary } from "@/design/ErrorBoundary";
-import { Logo, Wordmark } from "@/design/icons";
-import { cn, Dot, IconButton, Kbd, StatusPill, Tip, useDialogFocus } from "@/design/ui";
+import { ErrorBoundary, lazyImport } from "@/design/ErrorBoundary";
+import { Wordmark } from "@/design/icons";
+import { cn, Dot, IconButton, StatusPill, useDialogFocus } from "@/design/ui";
 import { PluginSidePanels } from "@/lib/pluginUi";
 import { ProjectMark } from "@/features/projects/shared";
 import { useTodayAlerts } from "@/features/today/useTodayAlerts";
@@ -11,18 +11,22 @@ import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
 import { useApp } from "@/lib/store";
 import {
   Activity,
+  ArrowRight,
   Brain,
   CalendarClock,
+  CalendarDays,
   ChevronRight,
   ChevronUp,
-  FolderClosed,
   Files,
+  FolderClosed,
   FolderOpen,
+  Inbox,
   KeyRound,
+  LayoutGrid,
+  ListChecks,
   NotebookPen,
   PanelLeft,
   PanelsTopLeft,
-  PanelLeftClose,
   Plug,
   Plus,
   Search,
@@ -30,21 +34,20 @@ import {
   ShieldCheck,
   SquarePen,
   Sun,
+  TextAlignStart,
   Wand,
   X,
 } from "lucide-react";
 import { Dialog, Popover } from "radix-ui";
-import { type DragEvent, lazy, Suspense, useEffect, useState } from "react";
+import { type DragEvent, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { SidebarConversations } from "./SidebarConversations";
+import { pageArrived } from "./openTile";
+import { taskWaits, useWaiting } from "./waiting";
 
-const ArtifactPanel = lazy(() =>
-  import("@/features/chat/ArtifactPanel").then((m) => ({ default: m.ArtifactPanel })),
-);
-
-const NoteSideDrawer = lazy(() =>
-  import("@/features/notes/NoteSideDrawer").then((m) => ({ default: m.NoteSideDrawer })),
-);
+const ArtifactPanel = lazyImport(() => import("@/features/chat/ArtifactPanel"), m => m.ArtifactPanel);
+const NoteSideDrawer = lazyImport(() => import("@/features/notes/NoteSideDrawer"), m => m.NoteSideDrawer);
+const PageCount = lazyImport(() => import("@/features/pages/PageCount"), m => m.PageCount);
 
 const CHAT_DRAG_MIME = "application/x-unswitch-chat";
 
@@ -56,26 +59,26 @@ function closeNav() {
   useApp.getState().set({ navOpen: false });
 }
 
-function setCollapsed(value: boolean) {
-  useApp.getState().set({ navCollapsed: value });
-  writeFlag(STORAGE_KEYS.navCollapsed, value);
+/** Beside the page on a wide window, or hidden until the button is pressed. Hidden is how it comes. */
+function setDocked(value: boolean) {
+  useApp.getState().set({ navDocked: value, navOpen: false });
+  writeFlag(STORAGE_KEYS.navDocked, value);
 }
 
-/** Opens navigation: drawer on small screens, sidebar on desktop. */
+/** The menu's button, in the same corner of every page. It also says how much is waiting, since the menu itself is hidden. */
 export function NavToggle({ className }: { className?: string }) {
   const t = useT();
-  const collapsed = useApp((s) => s.navCollapsed);
+  const docked = useApp((s) => s.navDocked);
+  const open = useApp((s) => s.navOpen);
+  const start = useApp((s) => s.settings.start !== false);
+  const { count } = useWaiting();
+  const waiting = start && count > 0;
   return (
-    <>
-      <IconButton label={t("nav.openMenu")} tip={false} className={cn("md:hidden", className)} onClick={() => useApp.getState().set({ navOpen: true })}>
-        <PanelLeft className="size-5" />
-      </IconButton>
-      {collapsed && (
-        <IconButton label={t("nav.showSidebar")} className={cn("hidden md:inline-flex", className)} onClick={() => setCollapsed(false)}>
-          <PanelLeft className="size-5" />
-        </IconButton>
-      )}
-    </>
+    <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={waiting ? `${t("nav.openMenu")}, ${t("nav.waitingCount", { count })}` : t("nav.openMenu")}
+      className={cn("menu-toggle", docked && "md:hidden", className)} onClick={() => useApp.getState().set({ navOpen: true })}>
+      <TextAlignStart className="size-5" aria-hidden />
+      {waiting && <span aria-hidden>{count > 99 ? "99+" : count}</span>}
+    </button>
   );
 }
 
@@ -84,52 +87,19 @@ function NavItem({
   icon,
   label,
   badge,
-  disabled,
-  disabledReason,
 }: {
   to: string;
   icon: React.ReactNode;
   label: string;
   badge?: React.ReactNode;
-  disabled?: boolean;
-  disabledReason?: string;
 }) {
-  if (disabled) {
-    const button = (
-      <button
-        type="button"
-        disabled
-        aria-disabled="true"
-        aria-label={disabledReason ? `${label} — ${disabledReason}` : label}
-        className="flex h-9 w-full cursor-not-allowed items-center gap-3 rounded-xl px-3 text-left text-sm text-ink-3 opacity-55"
-      >
-        <span className="text-ink-3">{icon}</span>
-        <span className="flex-1 truncate">{label}</span>
-        {badge}
-      </button>
-    );
-    return disabledReason ? (
-      <Tip label={disabledReason} side="right">
-        <span className="block" title={disabledReason}>
-          {button}
-        </span>
-      </Tip>
-    ) : (
-      button
-    );
-  }
   return (
     <NavLink
       to={to}
       onClick={closeNav}
-      className={({ isActive }) =>
-        cn(
-          "flex h-9 items-center gap-3 rounded-xl px-3 text-sm transition-colors",
-          isActive ? "bg-pressed font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-        )
-      }
+      className="menu-item"
     >
-      <span className="text-ink-3">{icon}</span>
+      {icon}
       <span className="flex-1 truncate">{label}</span>
       {badge}
     </NavLink>
@@ -162,7 +132,7 @@ function NavSection({
         onClick={toggle}
         aria-expanded={open}
         aria-controls={id}
-        className="group flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[0.6875rem] font-semibold tracking-[0.06em] text-ink-3/90 uppercase transition-colors hover:text-ink-2"
+        className="menu-head"
       >
         <ChevronRight
           className={cn("size-3 shrink-0 transition-transform duration-150", open && "rotate-90")}
@@ -172,7 +142,7 @@ function NavSection({
         {!open && badge}
       </button>
       {open && (
-        <div id={id} className="mt-0.5 space-y-0.5">
+        <div id={id} className="mt-0.5 space-y-px">
           {children}
         </div>
       )}
@@ -226,7 +196,7 @@ function LocalStatusPill() {
       <Popover.Trigger asChild>
         <button
           type="button"
-          className="mt-1.5 flex h-9 w-full items-center gap-2.5 rounded-full border border-line/85 bg-surface/85 px-3 text-left text-[0.8125rem] font-medium text-ink-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-line-strong hover:bg-surface hover:text-ink"
+          className="menu-item"
         >
           <span className="grid size-4 shrink-0 place-items-center">
             <Dot tone={offline ? "warn" : "ok"} pulse={offline || runningChats > 0 || runningSchedules > 0} />
@@ -235,7 +205,7 @@ function LocalStatusPill() {
             {offline ? t("nav.reconnecting") : t("nav.runningOn", { location: t("nav.thisComputer") })}
           </span>
           <ChevronUp
-            className={cn("size-3.5 shrink-0 text-ink-3 transition-transform duration-150", open && "rotate-180")}
+            className={cn("size-3.5 transition-transform duration-150", open && "rotate-180")}
             aria-hidden
           />
         </button>
@@ -247,14 +217,14 @@ function LocalStatusPill() {
           align="start"
           sideOffset={8}
           collisionPadding={12}
-          className="z-[75] w-72 animate-pop rounded-2xl border border-line bg-raised p-3.5 shadow-overlay outline-none"
+          className="z-[75] w-72 animate-pop rounded-3xl border border-line bg-raised p-3.5 shadow-overlay outline-none"
         >
           <div className="flex items-center justify-between gap-2 pb-3">
             <StatusPill tone={offline ? "warn" : "ok"}>
               {offline ? t("nav.reconnecting") : t("nav.statusPopover.healthy")}
             </StatusPill>
             {runtime?.version && (
-              <span className="inline-flex items-baseline gap-1.5 font-mono text-[0.6875rem] text-ink-3">
+              <span className="inline-flex items-baseline gap-1.5 font-mono text-[0.75rem] text-ink-3">
                 <span>v{runtime.version}</span>
                 <span className="font-sans text-[0.625rem] font-medium tracking-[0.03em] text-ink-3/85 lowercase">
                   {t("common.experimental")}
@@ -270,7 +240,7 @@ function LocalStatusPill() {
                 setOpen(false);
                 closeNav();
               }}
-              className="flex items-start gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-hover"
+              className="flex items-start gap-2.5 rounded-md px-2 py-1.5 transition-colors hover:bg-hover"
             >
               <Activity className="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden />
               <div className="min-w-0 flex-1">
@@ -290,7 +260,7 @@ function LocalStatusPill() {
                 setOpen(false);
                 closeNav();
               }}
-              className="flex items-start gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-hover"
+              className="flex items-start gap-2.5 rounded-md px-2 py-1.5 transition-colors hover:bg-hover"
             >
               <Plug className="mt-0.5 size-3.5 shrink-0 text-ink-3" aria-hidden />
               <div className="min-w-0 flex-1">
@@ -398,19 +368,17 @@ function ProjectsNav() {
         }}
         aria-expanded={open}
         aria-controls="nav-projects"
-        className={cn(
-          "flex h-9 w-full items-center gap-3 rounded-xl px-3 text-left text-sm transition-colors hover:bg-hover hover:text-ink",
-          !open && (onList || currentId) ? "bg-pressed font-medium text-ink" : "text-ink-2",
-        )}
+        data-current={(!open && (onList || currentId)) || undefined}
+        className="menu-item"
       >
-        <Folder className="size-4.5 text-ink-3" aria-hidden />
+        <Folder className="size-5" aria-hidden />
         <span className="flex-1 truncate">{t("nav.projects")}</span>
-        {!open && projects.length > 0 && <span className="text-xs text-ink-3">{projects.length}</span>}
-        <ChevronRight className={cn("size-4 text-ink-3 transition-transform duration-150", open && "rotate-90")} aria-hidden />
+        {!open && projects.length > 0 && <span className="text-xs">{projects.length}</span>}
+        <ChevronRight className={cn("size-4 transition-transform duration-150", open && "rotate-90")} aria-hidden />
       </button>
 
       {open && (
-        <ul id="nav-projects" className="mt-0.5 ml-[1.3rem] space-y-0.5 border-l border-line pl-2">
+        <ul id="nav-projects" className="mt-0.5 ml-[1.3rem] space-y-px border-l border-line pl-2">
           {shown.map((project) => {
             const projectChats = chats.filter((c) => !c.todayRunId && c.projectId === project.id);
             const hasWaiting = projectChats.some((c) => Boolean(c.waiting));
@@ -441,11 +409,7 @@ function ProjectsNav() {
                   to={`/projects/${project.id}`}
                   onClick={closeNav}
                   aria-current={project.id === currentId ? "page" : undefined}
-                  className={cn(
-                    "flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
-                    project.id === currentId ? "bg-pressed font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-                    dropTargetId === project.id && "bg-accent-soft text-ink ring-2 ring-accent",
-                  )}
+                  className={cn("menu-item", dropTargetId === project.id && "bg-accent-soft text-ink ring-2 ring-accent")}
                 >
                   <ProjectMark tint={project.tint} size="xs" />
                   <span className="min-w-0 flex-1 truncate">{project.name}</span>
@@ -461,9 +425,7 @@ function ProjectsNav() {
               to="/projects"
               end
               onClick={closeNav}
-              className={({ isActive }) =>
-                cn("flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors", isActive ? "bg-pressed font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink")
-              }
+              className="menu-item"
             >
               {projects.length === 0 ? (
                 <>
@@ -485,90 +447,98 @@ function ProjectsNav() {
 
 function Sidebar({ drawer }: { drawer?: boolean }) {
   const canvas = useApp((s) => s.settings.canvas === true);
+  const start = useApp((s) => s.settings.start !== false);
+  const { count: waiting } = useWaiting();
   const t = useT();
   const connections = useApp((s) => s.connections);
   const schedules = useApp((s) => s.schedules);
   const suggestionCount = useApp((s) => (s.memorySuggestions ?? []).length);
   const unread = useApp((s) => s.today?.unread ?? 0);
-  const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const attention = connections.filter((c) => c.state === "needs-attention").length;
-  const blockedSchedules = schedules.filter(s => s.lastRunStatus === "needs-approval" && !s.stoppedFor?.savedConsent).length;
+  const blockedSchedules = schedules.filter(taskWaits).length;
   const activeSchedules = schedules.filter((s) => s.enabled).length;
   const runningSchedules = schedules.some((s) => s.lastRunStatus === "running");
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-14 shrink-0 items-center justify-between pr-2 pl-4">
-        <NavLink to="/" onClick={closeNav} className="flex items-center gap-2.5 rounded-lg" aria-label={t("nav.brandHome")}>
-          <Logo />
-          <Wordmark />
-        </NavLink>
-        {drawer ? (
-          <Dialog.Close asChild>
-            <IconButton label={t("nav.closeMenu")} tip={false}>
-              <X className="size-5" />
-            </IconButton>
-          </Dialog.Close>
-        ) : (
-          <IconButton label={t("nav.hideSidebar")} onClick={() => setCollapsed(true)}>
-            <PanelLeftClose className="size-5" />
+    <div className="menu flex h-full flex-col">
+      <div className="menu-top">
+        <button type="button" className="menu-toggle" aria-label={t(drawer ? "nav.closeMenu" : "nav.hideMenu")} onClick={() => drawer ? closeNav() : setDocked(false)}>
+          <X className="size-5" aria-hidden />
+        </button>
+        <NavLink to={start ? "/start" : "/"} onClick={closeNav} aria-label={t(start ? "nav.brandStart" : "nav.brandHome")}><Wordmark /></NavLink>
+        {drawer && (
+          <IconButton label={t("nav.keepMenu")} size="lg" className="ml-auto max-md:hidden" onClick={() => setDocked(true)}>
+            <PanelLeft className="size-5" />
           </IconButton>
         )}
       </div>
 
-      <div className="space-y-1 px-2.5 pt-1">
-        <button
-          type="button"
-          onClick={() => {
-            closeNav();
-            navigate("/");
-          }}
-          className="flex h-9.5 w-full items-center gap-3 rounded-xl border border-line/90 bg-surface/95 px-3 text-sm font-medium text-ink shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-line-strong hover:bg-surface"
-        >
-          <SquarePen className="size-4 text-ink-2" />
-          {t("nav.newChat")}
-        </button>
-        <NavItem
-          to="/today"
-          icon={<Sun className="size-4" />}
-          label={t("nav.today")}
-          badge={unread > 0 ? (
-            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent tabular-nums"
-              aria-label={t("today.unread", { count: unread })}>{unread}</span>
-          ) : undefined}
-        />
+      <div className="px-3 pb-2">
         <button
           type="button"
           onClick={() => {
             closeNav();
             useApp.getState().set({ paletteOpen: true });
           }}
-          className="flex h-9 w-full items-center gap-3 rounded-xl px-3 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+          className="menu-item menu-search"
         >
-          <Search className="size-4 text-ink-3" />
-          <span className="flex-1 text-left">{t("nav.search")}</span>
-          <span className="hidden md:block">
-            <Kbd>{modKey} K</Kbd>
-          </span>
+          <Search className="size-5" />
+          <span className="flex-1">{t("nav.search")}</span>
+          <span className="text-xs max-md:hidden" aria-hidden>{modKey} K</span>
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-0.5 pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        {start && waiting > 0 && (
+          <NavLink to="/start" onClick={closeNav} className="menu-item menu-wait">{t("nav.waitingCount", { count: waiting })}<ArrowRight className="ml-auto size-5" aria-hidden /></NavLink>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            closeNav();
+            navigate("/");
+          }}
+          aria-current={pathname === "/" ? "page" : undefined}
+          className="menu-item bg-hover font-medium text-ink"
+        >
+          <SquarePen className="size-5" />
+          {t("nav.newChat")}
+        </button>
+        {start && (
+          <NavItem
+            to="/start"
+            icon={<LayoutGrid className="size-5" />}
+            label={t("nav.start")}
+          />
+        )}
+        <NavItem
+          to="/today"
+          icon={<Sun className="size-5" />}
+          label={t("nav.today")}
+          badge={unread > 0 ? (
+            <span className="menu-badge"
+              aria-label={t("today.unread", { count: unread })}>{unread}</span>
+          ) : undefined}
+        />
+        <NavItem to="/calendar" icon={<CalendarDays className="size-5" />} label={t("nav.calendar")} />
+        <NavItem to="/tasks" icon={<ListChecks className="size-5" />} label={t("nav.tasks")} badge={<Suspense><PageCount id="tile_tasks" /></Suspense>} />
+        <NavItem to="/inbox" icon={<Inbox className="size-5" />} label={t("nav.inbox")} badge={<Suspense><PageCount id="tile_inbox" /></Suspense>} />
         <nav aria-label={t("nav.main")} className="space-y-3">
-          <div className="space-y-0.5">
+          <div className="space-y-px">
             <ProjectsNav />
             <NavItem
               to="/schedules"
-              icon={<CalendarClock className="size-4" />}
+              icon={<CalendarClock className="size-5" />}
               label={t("nav.schedules")}
               badge={
                 blockedSchedules > 0 ? (
-                  <span className="rounded-full bg-warn-soft px-2 text-xs font-semibold text-warn" aria-label={t("schedules.status.needsApproval")}>{blockedSchedules}</span>
+                  <span className="menu-badge" data-tone="warn" aria-label={t("schedules.status.needsApproval")}>{blockedSchedules}</span>
                 ) : runningSchedules ? (
                   <Dot tone="accent" pulse />
                 ) : activeSchedules > 0 ? (
-                  <span className="text-xs text-ink-3 tabular-nums">{activeSchedules}</span>
+                  <span className="text-xs tabular-nums opacity-85">{activeSchedules}</span>
                 ) : undefined
               }
             />
@@ -580,7 +550,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
             storageKey={STORAGE_KEYS.navData}
             badge={
               suggestionCount > 0 ? (
-                <span className="rounded-full bg-accent-soft px-1.5 py-0.25 text-[0.6875rem] font-semibold text-accent tabular-nums">
+                <span className="menu-badge">
                   {suggestionCount}
                 </span>
               ) : undefined
@@ -588,32 +558,19 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
           >
             <NavItem
               to="/memory"
-              icon={<Brain className="size-4" />}
+              icon={<Brain className="size-5" />}
               label={t("nav.memory")}
               badge={
                 suggestionCount > 0 ? (
-                  <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent tabular-nums">
+                  <span className="menu-badge">
                     {suggestionCount}
                   </span>
                 ) : undefined
               }
             />
-            {canvas && <NavItem to="/canvas" icon={<PanelsTopLeft className="size-4" />} label={t("nav.canvas")} />}
-            <NavItem to="/files" icon={<Files className="size-4" />} label={t("nav.files")} />
-            <NavItem
-              to="/notes"
-              icon={<NotebookPen className="size-4" />}
-              label={t("nav.notes")}
-              disabled={notesDisabled}
-              disabledReason={notesDisabled ? t("nav.notesDisabledNotion") : undefined}
-              badge={
-                notesDisabled ? (
-                  <span className="shrink-0 rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-medium text-ink-3">
-                    {t("notes.pref.notionTitle")}
-                  </span>
-                ) : undefined
-              }
-            />
+            {canvas && <NavItem to="/canvas" icon={<PanelsTopLeft className="size-5" />} label={t("nav.canvas")} />}
+            <NavItem to="/files" icon={<Files className="size-5" />} label={t("nav.files")} />
+            <NavItem to="/notes" icon={<NotebookPen className="size-5" />} label={t("nav.notes")} />
           </NavSection>
 
           <NavSection
@@ -622,7 +579,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
             storageKey={STORAGE_KEYS.navCapabilities}
             badge={
               attention > 0 ? (
-                <span className="rounded-full bg-warn-soft px-1.5 py-0.25 text-[0.6875rem] font-semibold text-warn">
+                <span className="menu-badge" data-tone="warn">
                   {attention}
                 </span>
               ) : undefined
@@ -630,11 +587,11 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
           >
             <NavItem
               to="/connections"
-              icon={<Plug className="size-4" />}
+              icon={<Plug className="size-5" />}
               label={t("nav.connections")}
-              badge={attention > 0 ? <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn">{t("nav.connectionsToFix", { count: attention })}</span> : undefined}
+              badge={attention > 0 ? <span className="menu-badge" data-tone="warn">{t("nav.connectionsToFix", { count: attention })}</span> : undefined}
             />
-            <NavItem to="/skills" icon={<Wand className="size-4" />} label={t("nav.skills")} />
+            <NavItem to="/skills" icon={<Wand className="size-5" />} label={t("nav.skills")} />
           </NavSection>
 
           <div className="mx-0.5 border-t border-line/70" aria-hidden />
@@ -643,8 +600,8 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
         </nav>
       </div>
 
-      <div className="safe-b shrink-0 border-t border-line/80 px-2.5 pt-2 pb-2.5">
-        <NavItem to="/settings" icon={<Settings className="size-4" />} label={t("nav.settings")} />
+      <div className="safe-b shrink-0 border-t border-line px-3 pt-2 [--safe-b:0.625rem]">
+        <NavItem to="/settings" icon={<Settings className="size-5" />} label={t("nav.settings")} />
         <LocalStatusPill />
       </div>
     </div>
@@ -657,7 +614,7 @@ export function Shell() {
   useTodayAlerts();
   const t = useT();
   const navOpen = useApp((s) => s.navOpen);
-  const collapsed = useApp((s) => s.navCollapsed);
+  const docked = useApp((s) => s.navDocked);
   const voiceOpen = useApp((s) => s.voiceFor !== null);
   const artifactId = useApp((s) => s.artifactId);
   const noteDrawerPath = useApp((s) => s.noteDrawerPath);
@@ -666,6 +623,7 @@ export function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
   // A dock has its own header and shows its own conversation, as a chat does.
+  useLayoutEffect(() => pageArrived(), [location]);
   const isChat = location.pathname === "/" || location.pathname.startsWith("/chat/") || (canvas && location.pathname.startsWith("/canvas/"));
 
   useEffect(() => {
@@ -686,60 +644,54 @@ export function Shell() {
   }, [navigate]);
 
   return (
-    <div className="canvas flex h-dvh overflow-clip">
+    <div className="canvas flex h-dvh overflow-clip" data-docked={docked || undefined} data-menu={navOpen || undefined}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-sm focus:text-surface">
         {t("nav.skipToContent")}
       </a>
 
-      {!collapsed && (
-        <aside className="hidden w-[17.5rem] shrink-0 md:block">
+      {docked && (
+        <aside className="hidden w-[17.5rem] shrink-0 border-r border-line md:block">
           <Sidebar />
         </aside>
       )}
 
       <Dialog.Root open={navOpen} onOpenChange={(open) => useApp.getState().set({ navOpen: open })}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 animate-fade bg-scrim md:hidden" />
-          <Dialog.Content {...focus} aria-describedby={undefined} className="safe-t fixed inset-y-0 left-0 z-40 w-[min(20rem,86vw)] animate-drawer bg-bg shadow-overlay outline-none md:hidden">
+          <Dialog.Overlay className="menu-scrim fixed inset-0 z-40" />
+          <Dialog.Content {...focus} aria-describedby={undefined} className="menu-sheet safe-t fixed inset-y-0 left-0 z-40 w-[min(20rem,88vw)] shadow-overlay outline-none">
             <Dialog.Title className="sr-only">{t("nav.menu")}</Dialog.Title>
             <Sidebar drawer />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
 
-      <div className={cn("flex min-w-0 flex-1 md:py-2 md:pr-2", collapsed && "md:pl-2")}>
-        <div className="flex min-w-0 flex-1 overflow-clip bg-surface md:rounded-2xl md:border md:border-line md:shadow-soft">
-          <main id="main" tabIndex={-1} className="safe-t flex min-w-0 flex-1 flex-col outline-none">
-            {!isChat && (
-              <div className={cn("flex h-14 shrink-0 items-center gap-2 px-3", !collapsed && "md:hidden")}>
-                <NavToggle />
-              </div>
+      <div className="menu-beside">
+        <main id="main" tabIndex={-1} className="safe-t flex min-w-0 flex-1 flex-col outline-none">
+          <div className="relative min-h-0 flex-1">
+            {!isChat && <div className="page-corner"><NavToggle /></div>}
+            <ErrorBoundary variant="view" resetKey={`${location.pathname}${location.search}`}>
+              <Outlet />
+            </ErrorBoundary>
+          </div>
+          {!isChat && !voiceOpen && <PendingPermission />}
+        </main>
+        {!voiceOpen && (
+          <>
+            <ErrorBoundary compact resetKey={artifactId ?? "none"}>
+              {artifactId && <Suspense fallback={null}><ArtifactPanel /></Suspense>}
+            </ErrorBoundary>
+            {noteDrawerPath && (
+              <ErrorBoundary compact resetKey={noteDrawerPath}>
+                <Suspense fallback={null}>
+                  <NoteSideDrawer />
+                </Suspense>
+              </ErrorBoundary>
             )}
-            <div className="relative min-h-0 flex-1">
-              <ErrorBoundary variant="view" resetKey={`${location.pathname}${location.search}`}>
-                <Outlet />
-              </ErrorBoundary>
-            </div>
-            {!isChat && !voiceOpen && <PendingPermission />}
-          </main>
-          {!voiceOpen && (
-            <>
-              <ErrorBoundary compact resetKey={artifactId ?? "none"}>
-                {artifactId && <Suspense fallback={null}><ArtifactPanel /></Suspense>}
-              </ErrorBoundary>
-              {noteDrawerPath && (
-                <ErrorBoundary compact resetKey={noteDrawerPath}>
-                  <Suspense fallback={null}>
-                    <NoteSideDrawer />
-                  </Suspense>
-                </ErrorBoundary>
-              )}
-              <ErrorBoundary compact resetKey="plugin-side-panels">
-                <PluginSidePanels enabledPluginIds={enabledPluginIds} />
-              </ErrorBoundary>
-            </>
-          )}
-        </div>
+            <ErrorBoundary compact resetKey="plugin-side-panels">
+              <PluginSidePanels enabledPluginIds={enabledPluginIds} />
+            </ErrorBoundary>
+          </>
+        )}
       </div>
     </div>
   );

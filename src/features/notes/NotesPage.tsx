@@ -32,7 +32,9 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { MovedFromNotion } from "./MovedFromNotion";
 import { NoteActionModals } from "./NoteActionModals";
+import { useNotesLive } from "./notesLive";
 import { NoteConflict } from "./NoteConflict";
 import { RichNoteEditor } from "./RichNoteEditor";
 import { useNote } from "./useNote";
@@ -137,10 +139,8 @@ function TreeRow({
           type="button"
           onClick={() => (isFolder ? onToggleFolder(node.path) : onOpenNote(node.path))}
           style={{ paddingLeft: `${padLeft}px` }}
-          className={cn(
-            "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl pr-8 text-left text-sm transition-colors",
-            isActive ? "bg-pressed font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-          )}
+          data-current={isActive || undefined}
+          className="menu-item min-w-0 flex-1 gap-2 pr-8"
         >
           {isFolder ? (
             <>
@@ -155,7 +155,7 @@ function TreeRow({
               )}
             </>
           ) : (
-            <FileText className={cn("ml-[1.125rem] size-4 shrink-0", isActive ? "text-accent" : "text-ink-3")} aria-hidden />
+            <FileText className={cn("ml-[1.125rem] size-4 shrink-0", !isActive && "text-ink-3")} aria-hidden />
           )}
           <span className="min-w-0 flex-1 truncate">{displayLabel(node)}</span>
         </button>
@@ -164,7 +164,7 @@ function TreeRow({
           <Menu
             align="end"
             trigger={
-              <IconButton label={t("notes.entryActions", { name: displayLabel(node) })} size="sm" tip={false}>
+              <IconButton label={t("notes.entryActions", { name: displayLabel(node) })} size="sm" tip={false} className={isActive ? "text-white!" : undefined}>
                 <MoreHorizontal className="size-4" />
               </IconButton>
             }
@@ -214,43 +214,14 @@ function TreeRow({
   );
 }
 
-function NotionNotesDisabled() {
-  const t = useT();
-  return (
-    <section className="grid h-full overflow-y-auto p-5" aria-label={t("nav.notes")}>
-      <div className="m-auto max-w-md text-center">
-        <EmptyState
-          icon={<NotebookPen className="size-5" />}
-          title={t("notes.notionDisabledTitle")}
-          action={
-            <Link
-              to="/settings?section=notes"
-              className="inline-flex min-h-10 items-center justify-center rounded-xl bg-accent px-4 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hover"
-            >
-              {t("notes.settingsLink")}
-            </Link>
-          }
-        >
-          {t("notes.notionDisabledBody")}
-        </EmptyState>
-      </div>
-    </section>
-  );
-}
-
 export function NotesPage() {
-  const isNotion = useApp((s) => s.settings.notes?.provider === "notion");
-  if (isNotion) return <NotionNotesDisabled />;
-  return <NotesEditorPage />;
-}
-
-function NotesEditorPage() {
   const t = useT();
   const [searchParams] = useSearchParams();
   const requestedPath = searchParams.get("path");
   const requestedPathRef = useRef(requestedPath);
   requestedPathRef.current = requestedPath;
   const notesVersion = useApp((s) => s.notesVersion);
+  useNotesLive();
 
   const [workspace, setWorkspace] = useState<NotesWorkspace | null>(null);
   const [loadingTree, setLoadingTree] = useState(true);
@@ -260,7 +231,8 @@ function NotesEditorPage() {
   const [viewMode, setViewMode] = useState<ViewMode>("rich");
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const [mobileShowList, setMobileShowList] = useState(false);
+  // Beside the list there is always a note. On a phone the list comes first, and a note opens when someone asks for it.
+  const [mobileShowList, setMobileShowList] = useState(true);
 
   // Dialog states
   const [createNoteModal, setCreateNoteModal] = useState<{ folder: string } | null>(null);
@@ -276,9 +248,9 @@ function NotesEditorPage() {
   noteRef.current = note;
 
   // Leaving a note saves it. An edit that can't be saved is kept until the note is opened again.
-  const openNote = useCallback((relPath: string) => {
+  const openNote = useCallback((relPath: string, asked = true) => {
     setActivePath(relPath);
-    setMobileShowList(false);
+    if (asked) setMobileShowList(false);
     setExpanded((prev) => {
       const ancestors = ancestorFolders(relPath);
       if (ancestors.every((a) => prev.has(a))) return prev;
@@ -306,7 +278,7 @@ function NotesEditorPage() {
           openNote(wanted);
         } else if (!cur || (!containsNote(res.workspace.tree, cur) && noteRef.current.save === "saved")) {
           const first = firstNotePath(res.workspace.tree);
-          if (first) openNote(first);
+          if (first) openNote(first, false);
           else setActivePath(null);
         }
       })
@@ -455,10 +427,6 @@ function NotesEditorPage() {
       ? t("notes.providerBadgeObsidian")
       : t("notes.providerBadgeBuiltIn");
 
-  if (workspace?.provider === "notion") {
-    return <NotionNotesDisabled />;
-  }
-
   if (workspace?.vaultIssue) {
     const permission = workspace.vaultIssue === "permission";
     return (
@@ -479,14 +447,13 @@ function NotesEditorPage() {
       <aside
         aria-label={t("notes.treeAria")}
         className={cn(
-          "flex h-full w-full shrink-0 flex-col border-r border-line bg-bg/35 md:w-68 lg:w-72",
+          "flex h-full w-full shrink-0 flex-col border-r border-line bg-bg md:w-68 lg:w-72",
           activePath && !mobileShowList ? "hidden md:flex" : "flex",
         )}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3.5">
+        <div className="corner-room flex h-14 shrink-0 items-center justify-between gap-2 pr-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            <NotebookPen className="size-4.5 shrink-0 text-accent" aria-hidden />
-            <h1 className="truncate font-display text-lg text-ink">{t("nav.notes")}</h1>
+            <h1 className="page-name truncate font-hero text-[2.125rem] text-ink">{t("nav.notes")}</h1>
           </div>
           <div className="flex items-center gap-0.5">
             <IconButton label={t("notes.newNote")} size="sm" onClick={() => openCreateNote()}>
@@ -504,6 +471,7 @@ function NotesEditorPage() {
             </Link>
           </div>
         </div>
+        <div className="shrink-0 px-3.5 empty:hidden"><MovedFromNotion /></div>
 
         <div className="px-3 pt-2.5 pb-2">
           <div className="relative">
@@ -513,7 +481,7 @@ function NotesEditorPage() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t("notes.searchPlaceholder")}
               aria-label={t("notes.searchPlaceholder")}
-              className="h-9 w-full rounded-xl border border-line bg-surface pr-3 pl-8 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+              className="h-9 w-full rounded-xl border border-line-strong bg-surface pr-3 pl-8 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
             />
           </div>
         </div>
@@ -560,7 +528,7 @@ function NotesEditorPage() {
                 {t("common.change")}
               </Link>
             </div>
-            <p className="mt-1 truncate font-mono text-[0.6875rem] text-ink-3" title={workspace.rootPath}>
+            <p className="mt-1 truncate font-mono text-[0.75rem] text-ink-3" title={workspace.rootPath}>
               {workspace.rootPath}
             </p>
           </footer>
@@ -591,8 +559,8 @@ function NotesEditorPage() {
           </div>
         ) : (
           <>
-            <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-1.5 sm:px-5">
-              <div className="flex min-w-0 flex-1 items-center gap-2">
+            <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-1.5 max-md:pl-14 sm:px-5">
+              <div className="flex min-w-0 flex-1 basis-44 items-center gap-2">
                 <IconButton label={t("notes.backToList")} size="sm" tip={false} className="md:hidden" onClick={() => setMobileShowList(true)}>
                   <ChevronLeft className="size-4.5" />
                 </IconButton>
@@ -609,7 +577,7 @@ function NotesEditorPage() {
                     );
                   })}
                 </div>
-                <span className="hidden items-center gap-1 rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-medium text-ink-3 sm:inline-flex">
+                <span className="hidden items-center gap-1 rounded-md bg-sunken px-2 py-0.5 text-[0.75rem] font-medium text-ink-3 sm:inline-flex">
                   {note.save === "saving" ? (
                     <>
                       <Spinner className="size-3" />
@@ -626,13 +594,13 @@ function NotesEditorPage() {
                 </span>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex max-w-full flex-wrap items-center gap-2">
                 <Segmented
                   label={t("notes.viewModeAria")}
                   value={viewMode}
                   onChange={setViewMode}
                   options={viewOptions}
-                  className="w-36 sm:w-40 [&>button]:h-8 [&>button]:px-2 [&>button]:text-xs"
+                  className="[&>button]:h-8 [&>button]:px-2 [&>button]:text-xs"
                 />
                 <IconButton
                   label={t("notes.renameOrMove")}

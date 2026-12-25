@@ -32,7 +32,7 @@ function ChangeSwitch({ conn, busy, save, account, grant, title, description }: 
     <div className="flex items-center justify-between gap-3">
       <div className="min-w-0">
         <p className="text-sm font-medium text-ink">{title}</p>
-        <p className="mt-0.5 text-[0.8125rem] text-ink-3">{description ?? t(allowed ? "sensitive.covered" : "sensitive.ask")}</p>
+        <p className="mt-0.5 text-[0.875rem] text-ink-3">{description ?? t(allowed ? "sensitive.covered" : "sensitive.ask")}</p>
       </div>
       <Switch checked={allowed} disabled={busy} label={`${displayAccount(account)} · ${title} · ${t("sensitive.allowAccount")}`}
         onChange={allow => void save(() => api.setStanding(conn.app, grant, allow))} />
@@ -63,7 +63,7 @@ function AddDestination({ conn, account, effect, busy, save }: Props & { account
       event.preventDefault();
       if (!busy && grant && !duplicate && await save(() => api.setStanding(conn.app, grant, true))) setInput(null);
     }}>
-      <label className="block space-y-1 text-[0.8125rem] text-ink-2">
+      <label className="block space-y-1 text-[0.875rem] text-ink-2">
         <span>{t(recipient ? "sensitive.recipient" : folder ? "connections.mail.folder" : "sensitive.destination")}</span>
         <TextInput value={input} onChange={event => setInput(event.target.value)}
           autoFocus autoComplete="off" autoCapitalize="none" spellCheck={false} inputMode={recipient ? "email" : "text"}
@@ -95,12 +95,12 @@ function EffectRow({ effect, saved, ...props }: AccountProps & { effect: Sensiti
       ) : (
         <>
           <p className="text-sm font-medium text-ink">{title}</p>
-          <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t(destinations.length ? "sensitive.onlySaved" : "sensitive.ask")}</p>
+          <p className="mt-0.5 text-[0.875rem] text-ink-3">{t(destinations.length ? "sensitive.onlySaved" : "sensitive.ask")}</p>
         </>
       )}
       {allowed && destinations.length > 0 && <p className="mt-2 text-xs text-ink-3">{t("sensitive.retained")}</p>}
       {destinations.map(grant => (
-        <div key={JSON.stringify(grant)} className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem]">
+        <div key={JSON.stringify(grant)} className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[0.875rem]">
           <span className="min-w-0 flex-1 basis-32">{grant.sensitive?.target}</span>
           <Revoke {...props} grant={grant} label={`${displayAccount(account)} · ${title} · ${grant.sensitive?.target}`} />
         </div>
@@ -124,11 +124,11 @@ function AccountChanges({ ordinary, effects, ...props }: AccountProps & { ordina
     }
   };
   return (
-    <details className="group rounded-2xl border border-line bg-surface">
+    <details className="group rounded-2xl bg-surface">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
         <span className="min-w-0">
           <span className="block text-sm font-semibold">{displayAccount(account)}</span>
-          <span className="mt-0.5 block text-[0.8125rem] text-ink-3">
+          <span className="mt-0.5 block text-[0.875rem] text-ink-3">
             {saved.length === 1
               ? t("connections.singleException", { action: accountChangeLabel(conn, saved[0], locale) })
               : saved.length ? t("connections.exceptionCount", { count: saved.length }) : t("connections.noExceptions")}
@@ -147,7 +147,7 @@ function AccountChanges({ ordinary, effects, ...props }: AccountProps & { ordina
       )}
       {effects.length > 0 && (
         <div data-consent-control={consentControlId("sensitive")} className="divide-y divide-line border-t border-line">
-          <div className="bg-sunken/60 px-4 py-2 text-[0.8125rem] text-ink-2">
+          <div className="bg-sunken/60 px-4 py-2 text-[0.875rem] text-ink-2">
             <h4 className="font-semibold">{t("sensitive.title")}</h4>
             {isDirectMail(conn) && <p className="mt-0.5">{t("connections.mail.folderAccess")}</p>}
           </div>
@@ -197,7 +197,7 @@ export function SensitiveChanges(props: Props) {
   return (
     <div className="mt-4 space-y-2 [overflow-wrap:anywhere]">
       <h3 className="text-sm font-semibold">{t("connections.exceptions")}</h3>
-      {rows.length > 0 && <p className="text-[0.8125rem] text-ink-3">{t("connections.exceptionsHint")}</p>}
+      {rows.length > 0 && <p className="text-[0.875rem] text-ink-3">{t("connections.exceptionsHint")}</p>}
       {rows}
       {unmatched.length > 0 && (
         <Card className="divide-y divide-line">

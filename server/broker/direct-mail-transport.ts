@@ -7,11 +7,14 @@ import { X509Certificate } from "node:crypto";
 import type { ConnectionOptions } from "node:tls";
 import nodemailer from "nodemailer";
 import { normalizeRecipientEmail, parseSafeRecipients, type Mailbox } from "../../shared/mail-address.ts";
+import { downloadName } from "../../shared/connector-files.ts";
 import { isMicrosoftMail } from "../../shared/direct-servers.ts";
+import { isRecord } from "../../shared/record.ts";
 import { assertMailboxGeneration, formatAddressList } from "../connectors/direct/imap-operations.ts";
 import {
   type DirectMailAppId,
   MAIL_PROFILES,
+  MAIL_TOO_LARGE,
   resolveMailEndpoints,
   validateMailHeaderValue,
 } from "../connectors/direct/mail-rules.ts";
@@ -111,10 +114,13 @@ function partIdentifier(part: MessageStructureObject) {
 /** Single MIME-tree walk shared by message listing and attachment download (`F178`). */
 function walkMimeStructure(root: MessageStructureObject): {
   attachments: { part: string; filename?: string; contentType: string; size?: number; raw: MessageStructureObject }[];
+  /** Pictures without a file name that the text shows. They are not listed as files. */
+  pictures: { part: string; contentType: string; raw: MessageStructureObject }[];
   bodyParts: { part: string; type: "text/plain" | "text/html"; charset?: string }[];
 } {
   const stack: MessageStructureObject[] = [root];
   const attachments: { part: string; filename?: string; contentType: string; size?: number; raw: MessageStructureObject }[] = [];
+  const pictures: { part: string; contentType: string; raw: MessageStructureObject }[] = [];
   const bodyParts: { part: string; type: "text/plain" | "text/html"; charset?: string }[] = [];
   let visited = 0;
   while (stack.length) {
@@ -139,11 +145,10 @@ function walkMimeStructure(root: MessageStructureObject): {
       }
       continue;
     }
-    if (isTextBody) {
-      bodyParts.push({ part: partIdentifier(item), type, charset: item.parameters?.charset });
-    }
+    if (isTextBody) bodyParts.push({ part: partIdentifier(item), type, charset: item.parameters?.charset });
+    else if (type.startsWith("image/") && item.id) pictures.push({ part: partIdentifier(item), contentType: item.type, raw: item });
   }
-  return { attachments, bodyParts };
+  return { attachments, pictures, bodyParts };
 }
 
 // WHATWG Encoding Standard windows-1252 mapping for bytes 0x80..0x9F.
@@ -200,7 +205,8 @@ export async function downloadMailPart(client: ImapFlow, uid: number, partId: st
   assertMailboxGeneration(client, uidValidity);
   await authorizeProviderSend();
   const msg = await client.fetchOne(String(uid), { bodyStructure: true }, { uid: true });
-  const match = msg && msg.bodyStructure && walkMimeStructure(msg.bodyStructure).attachments.find(item => item.part === partId);
+  const parts = msg && msg.bodyStructure ? walkMimeStructure(msg.bodyStructure) : undefined;
+  const match: { filename?: string; contentType: string } | undefined = parts && [...parts.attachments, ...parts.pictures].find(item => item.part === partId);
   if (!match) throw new Error("That message does not contain the selected attachment.");
   await authorizeProviderSend();
   const { content } = await client.download(String(uid), partId, { uid: true, maxBytes: MAX_MAIL_ATTACHMENT + 1 });
@@ -223,6 +229,31 @@ export async function downloadMailPart(client: ImapFlow, uid: number, partId: st
   }
 }
 
+/** The files of a message that is forwarded. They go from the mailbox into the new message without passing through the app. */
+export async function originalFiles(client: ImapFlow, original: unknown): Promise<{ filename: string; content: Buffer; contentType: string }[]> {
+  if (!isRecord(original) || typeof original.folder !== "string" || !original.folder.trim()) throw new Error("Choose the message to forward.");
+  const { folder, uid, uid_validity: generation } = original;
+  const lock = await client.getMailboxLock(folder, { readOnly: true });
+  try {
+    await authorizeProviderSend();
+    assertMailboxGeneration(client, generation);
+    const message = await client.fetchOne(String(uid), { bodyStructure: true }, { uid: true });
+    if (!message || !message.bodyStructure) throw new Error("The message to forward is no longer there.");
+    const { attachments } = walkMimeStructure(message.bodyStructure);
+    if (attachments.reduce((sum, item) => sum + (item.size ?? 0), 0) > MAX_MAIL_ATTACHMENT * 1.4) throw new Error(MAIL_TOO_LARGE);
+    const files: { filename: string; content: Buffer; contentType: string }[] = [];
+    let total = 0;
+    for (const { part, contentType } of attachments) {
+      const { filename, data } = await downloadMailPart(client, Number(uid), part, String(generation));
+      const content = Buffer.from(data, "base64");
+      total += content.length;
+      if (total > MAX_MAIL_ATTACHMENT) throw new Error(MAIL_TOO_LARGE);
+      files.push({ filename: validateMailHeaderValue(downloadName(filename), "attachment filename"), content, contentType });
+    }
+    return files;
+  } finally { lock.release(); }
+}
+
 /** Fetches only bounded inline text and attachment metadata. Attachment bodies stay on the mail server. */
 export async function readMailBody(client: ImapFlow, uid: number, uidValidity: unknown) {
   assertMailboxGeneration(client, uidValidity);
@@ -232,6 +263,8 @@ export async function readMailBody(client: ImapFlow, uid: number, uidValidity: u
   const envelope = message.envelope;
   const walked = walkMimeStructure(message.bodyStructure);
   const attachments = walked.attachments.map(({ part, filename, contentType, size }) => ({ part, filename, contentType, size }));
+  // Pictures the text can point at by their ID, whether or not they are listed as files too.
+  const pictures = [...walked.attachments, ...walked.pictures].flatMap(({ part, contentType, raw }) => raw.id && /^image\//i.test(contentType) ? [{ part, cid: raw.id.replace(/^<|>$/g, "") }] : []);
   let text = "", html = "", bytes = 0;
   for (const { part, type, charset } of walked.bodyParts) {
     const remaining = MAX_INLINE_MAIL_BYTES - bytes;
@@ -249,9 +282,9 @@ export async function readMailBody(client: ImapFlow, uid: number, uidValidity: u
     if (type === "text/plain") text += value; else html += value;
   }
   return {
-    from: formatAddressList(envelope.from), to: formatAddressList(envelope.to), cc: formatAddressList(envelope.cc),
+    from: formatAddressList(envelope.from), replyTo: formatAddressList(envelope.replyTo), to: formatAddressList(envelope.to), cc: formatAddressList(envelope.cc),
     subject: envelope.subject ?? "", date: envelope.date instanceof Date ? envelope.date.toISOString() : envelope.date ?? "", messageId: envelope.messageId ?? "",
-    text, html, attachments, uidValidity: client.mailbox ? String(client.mailbox.uidValidity) : undefined,
+    text, html, attachments, ...(pictures.length ? { pictures } : {}), uidValidity: client.mailbox ? String(client.mailbox.uidValidity) : undefined,
   };
 }
 

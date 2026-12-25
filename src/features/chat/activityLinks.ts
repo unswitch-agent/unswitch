@@ -16,6 +16,7 @@ export type SystemLinkKind =
   | "memory"
   | "memory-map"
   | "schedules"
+  | "tile"
   | "connections"
   | "skills"
   | "chat";
@@ -35,7 +36,6 @@ export interface ActivityLinkContext {
   artifacts: readonly Artifact[];
   chats: readonly Chat[];
   todayEnabled: boolean;
-  notesDisabled: boolean;
   siblingTools: ReadonlySet<string>;
 }
 
@@ -46,6 +46,8 @@ export interface ActivityLinkLabels {
   memory: string;
   memoryMap: string;
   schedules: string;
+  tile: string;
+  start: string;
   connections: string;
   skills: string;
 }
@@ -121,10 +123,12 @@ function resolveToolLinks(
   if (tool.startsWith("today_") || part.app === "today") {
     pushUnique(out, seen, { id: "today", kind: "today", label: labels.today, to: "/today" });
   }
+  if (part.tileId) pushUnique(out, seen, { id: `tile:${part.tileId}`, kind: "tile", label: labels.tile, to: `/tile/${part.tileId}` });
+  if (tool === "tile_arrange") pushUnique(out, seen, { id: "start", kind: "tile", label: labels.start, to: "/start" });
   if (tool.startsWith("schedules_") || part.app === "schedules") {
     pushUnique(out, seen, { id: "schedules", kind: "schedules", label: labels.schedules, to: "/schedules" });
   }
-  if ((tool.startsWith("notes_") || part.app === "notes") && !ctx.notesDisabled) {
+  if (tool.startsWith("notes_") || part.app === "notes") {
     const firstNote =
       (tool === "notes_read" || tool === "notes_write")
         ? (part.notePaths?.find(validNotePath) ?? (validNotePath(args.path) ? args.path : undefined))
@@ -244,7 +248,7 @@ function resolveThoughtLinks(
   }
 
   const hasNotesTool = siblingList.some((name) => name.startsWith("notes_"));
-  if (!ctx.notesDisabled && (hasNotesTool && /\b(notes?|to-?dos?)\b/i.test(text) || /\b[\w/-]+\.md\b/i.test(text))) {
+  if (hasNotesTool && /\b(notes?|to-?dos?)\b/i.test(text) || /\b[\w/-]+\.md\b/i.test(text)) {
     pushUnique(out, seen, { id: "notes", kind: "notes", label: labels.notes, to: "/notes" });
   }
 

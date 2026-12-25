@@ -7,7 +7,7 @@ import { relativeTimeMidSentence } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { ProjectFormModal } from "./ProjectModals";
-import { ProjectMark } from "./shared";
+import { projectTile } from "./shared";
 
 export function ProjectsPage() {
   const t = useT();
@@ -47,7 +47,7 @@ export function ProjectsPage() {
       )}
     >
       {sorted.length ? (
-        <ul className="grid gap-3 sm:grid-cols-2">
+        <ul className="tile-grid [--tile:17rem]">
           {sorted.map((project) => {
             const c = counts.get(project.id);
             const chatCount = c?.chats ?? 0;
@@ -55,21 +55,15 @@ export function ProjectsPage() {
             const memCount = c?.memories ?? 0;
             return (
               <li key={project.id}>
-                <Link
-                  to={`/projects/${project.id}`}
-                  className="group flex h-full flex-col rounded-2xl border border-line bg-surface p-5 transition-[border-color,box-shadow] duration-150 hover:border-line-strong hover:shadow-float"
-                >
-                  <div className="flex items-center gap-3">
-                    <ProjectMark tint={project.tint} />
-                    <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{project.name}</h2>
-                  </div>
-                  <p className="mt-3 line-clamp-2 flex-1 text-sm text-ink-2">{project.description || t("projects.noDescription")}</p>
-                  <p className="mt-4 text-[0.8125rem] text-ink-3">
+                <Link to={`/projects/${project.id}`} className="uc-tile uc-tile-live flex h-full min-h-48 flex-col p-4" style={projectTile(project.tint)}>
+                  <h2 className="line-clamp-2 font-display text-3xl leading-tight [overflow-wrap:anywhere]">{project.name}</h2>
+                  <p className="mt-1.5 line-clamp-2 text-sm">{project.description || t("projects.noDescription")}</p>
+                  <p className="mt-auto pt-4 text-[0.875rem]">
                     {t("projects.chatCount", { count: chatCount })} ·{" "}
                     {t("projects.artifactCount", { count: artCount })} ·{" "}
                     {t("projects.memoryCount", { count: memCount })}
                   </p>
-                  <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("projects.updated", { when: relativeTimeMidSentence(project.updatedAt, locale) })}</p>
+                  <p className="text-[0.875rem]">{t("projects.updated", { when: relativeTimeMidSentence(project.updatedAt, locale) })}</p>
                 </Link>
               </li>
             );

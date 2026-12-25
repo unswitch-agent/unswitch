@@ -1,4 +1,3 @@
-import { ArtifactIcon } from "@/design/icons";
 import { cn } from "@/design/ui";
 import { useLocale, useT } from "@/lib/i18n";
 import type { ArtifactInlineProps, ArtifactPanelProps, ArtifactVoiceProps } from "@/lib/pluginUi";
@@ -108,22 +107,13 @@ export function VisualInline({ artifact, open, action, onExpand }: ArtifactInlin
   const t = useT();
   const spec = artifact.visual;
   if (!spec) return null;
-  const accent = hueSwatch(spec.theme ?? "blue");
 
   return (
-    <section
-      aria-label={spec.title}
-      className={cn(
-        "@container my-3 w-full animate-rise overflow-hidden rounded-2xl border bg-surface shadow-soft transition-colors",
-        open ? "border-accent" : "border-line-strong",
-      )}
-    >
-      <div className="h-1 w-full" style={{ background: accent.solid }} aria-hidden />
-      <header className="flex items-center gap-2.5 border-b border-line px-3.5 py-3 sm:px-4">
-        <ArtifactIcon kind="visual" size="sm" />
+    <section aria-label={spec.title} className={cn("@container my-3 w-full animate-rise", open && "outline-2 outline-offset-4 outline-accent")}>
+      <header className="mb-2 flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[0.9375rem] font-semibold text-ink">{spec.title}</h3>
-          {spec.subtitle && <p className="truncate text-xs text-ink-3">{spec.subtitle}</p>}
+          <h3 className="truncate font-display text-[1.3125rem] text-ink">{spec.title}</h3>
+          {spec.subtitle && <p className="truncate text-xs text-ink-2">{spec.subtitle}</p>}
         </div>
         <VisualExportMenu spec={spec} compact />
         <button
@@ -136,9 +126,7 @@ export function VisualInline({ artifact, open, action, onExpand }: ArtifactInlin
           <span>{action ?? (open ? t("common.open") : t("visual.expand"))}</span>
         </button>
       </header>
-      <div className="p-3.5 sm:p-4">
-        <VisualCanvas artifact={artifact} spec={spec} surface="inline" framelessSingle />
-      </div>
+      <VisualCanvas artifact={artifact} spec={spec} surface="inline" />
     </section>
   );
 }
@@ -149,12 +137,12 @@ export function VisualPanel({ artifact }: ArtifactPanelProps) {
   const accent = hueSwatch(spec.theme ?? "blue");
 
   return (
-    <div className="relative h-full overflow-y-auto">
+    <div className="relative h-full overflow-y-auto bg-bg">
       <div className="mx-auto max-w-[46rem] space-y-5 px-4 py-5 sm:px-7 sm:py-7">
         {(spec.subtitle || spec.spokenSummary) && (
-          <div className="rounded-2xl border p-3.5" style={{ background: accent.soft, borderColor: accent.border }}>
+          <div className="rounded-2xl p-3.5" style={{ background: accent.soft }}>
             {spec.subtitle && (
-              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: accent.text }}>
+              <p className="text-sm font-medium" style={{ color: accent.text }}>
                 {spec.subtitle}
               </p>
             )}

@@ -3,7 +3,7 @@ import { otherAppAccessLabel } from "@/features/connections/shared";
 import { isBrowserModelSwitch } from "@/features/voice/voiceApproval";
 import { sendApproval } from "@/lib/disclosureDecision";
 import { acceptDecisionClick } from "@/lib/decisionGuard";
-import { ErrorBoundary } from "@/design/ErrorBoundary";
+import { ErrorBoundary, lazyImport } from "@/design/ErrorBoundary";
 import { AppIcon, ArtifactIcon } from "@/design/icons";
 import { Button, buttonClass, cn, Segmented, StatusPill } from "@/design/ui";
 import { rememberApproval, type RememberChoice } from "@/lib/webApproval";
@@ -15,7 +15,7 @@ import { safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
 import type { ApprovalPart, ArtifactPart, ChatMessage, ConnectPart, LinkPart, MemoryPart } from "@shared/types";
 import { Brain, Check, CircleAlert, CircleSlash, Play, Undo2, X } from "lucide-react";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { Link, Navigate, useInRouterContext } from "react-router";
 import { resolveApprovalPresentation } from "./approvalPresentation";
 import { ApprovalCardBody } from "./ApprovalCardBody";
@@ -24,6 +24,8 @@ import { ApprovalPermissionChoice } from "./ApprovalPermissionChoice";
 import { ScheduleApprovalDetails } from "./ScheduleApprovalDetails";
 import { AudioPlayer } from "./AudioPlayer";
 import { useAudioUrl } from "./useAudioUrl";
+
+const FileCover = lazyImport(() => import("@/features/files/FileCover"), m => m.FileCover);
 
 // ---------- Review before acting ----------
 
@@ -43,14 +45,14 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
 
   if (part.status !== "pending") {
     if (isBrowserModelSwitch(part)) {
-      return <p className="py-1 text-[0.8125rem] text-ink-3">
+      return <p className="py-1 text-[0.875rem] text-ink-3">
         {part.status === "approved" ? t("browser.modelSwitch.switched") : t("browser.modelSwitch.kept")}
         {part.status === "approved" && part.account && <> · <bdi>{part.account}</bdi></>}
       </p>;
     }
     const text = part.status === "approved" ? t("parts.approval.approved") : part.status === "denied" ? t("parts.approval.denied") : t("parts.approval.expired");
     return (
-      <div className="min-w-0 py-1 text-[0.8125rem] text-ink-3">
+      <div className="min-w-0 py-1 text-[0.875rem] text-ink-3">
         <p className="flex items-center gap-2">
           {part.status === "approved" ? <Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.5} aria-hidden /> : <CircleSlash className="size-3.5 shrink-0" aria-hidden />}
           <span className="shrink-0">{text}</span>
@@ -65,21 +67,21 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
   const presentation = resolveApprovalPresentation(part, connection, t);
 
   return (
-    <section aria-label={part.title} className="my-2 animate-rise overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-float">
+    <section aria-label={part.title} className="my-2 animate-rise overflow-hidden rounded-2xl bg-surface">
       <header className="flex items-start gap-3 px-4 pt-4">
         <AppIcon app={part.app} size="sm" />
         <div className="min-w-0 flex-1">
           <h3 className="font-medium text-ink [overflow-wrap:anywhere]">{part.title}</h3>
           {presentation.accountLabel && (
-            <p className="text-[0.8125rem] break-words [overflow-wrap:anywhere] text-ink-3">{presentation.accountLabel}</p>
+            <p className="text-[0.875rem] break-words [overflow-wrap:anywhere] text-ink-3">{presentation.accountLabel}</p>
           )}
           {presentation.isLocalComputer && (
-            <p className="text-[0.8125rem] break-words [overflow-wrap:anywhere] text-ink-3">{t("parts.approval.onComputer")}</p>
+            <p className="text-[0.875rem] break-words [overflow-wrap:anywhere] text-ink-3">{t("parts.approval.onComputer")}</p>
           )}
         </div>
         {isBrowserModelSwitch(part)
-          ? <span className="max-w-[42%] shrink-0 rounded-full bg-sunken px-2.5 py-1 text-center text-xs font-medium text-ink-2">{t("common.optional")}</span>
-          : <span className="max-w-[42%] shrink-0 rounded-full bg-warn-soft px-2.5 py-1 text-center text-xs font-medium text-warn">{t("parts.approval.needsOk")}</span>}
+          ? <span className="max-w-[42%] shrink-0 rounded-md bg-sunken px-2.5 py-1 text-center text-xs font-medium text-ink-2">{t("common.optional")}</span>
+          : <span className="max-w-[42%] shrink-0 rounded-md bg-warn-soft px-2.5 py-1 text-center text-xs font-medium text-warn">{t("parts.approval.needsOk")}</span>}
       </header>
 
       <ApprovalCardBody part={part} />
@@ -122,7 +124,7 @@ export function ConnectCard({ part, chatId }: { part: ConnectPart; chatId: strin
 
   if (part.status !== "pending") {
     return (
-      <p className="flex items-center gap-2 py-1 text-[0.8125rem] text-ink-3">
+      <p className="flex items-center gap-2 py-1 text-[0.875rem] text-ink-3">
         {part.status === "connected" ? <Check className="size-3.5 text-ok" strokeWidth={2.5} aria-hidden /> : <CircleSlash className="size-3.5" aria-hidden />}
         {part.status === "connected"
           ? t("parts.connect.connected", { name })
@@ -141,15 +143,15 @@ export function ConnectCard({ part, chatId }: { part: ConnectPart; chatId: strin
         : t("parts.connect.connect", { name });
 
   return (
-    <section aria-label={action} className="my-2 flex animate-rise flex-col gap-4 rounded-2xl border border-line-strong bg-surface p-4 shadow-float sm:flex-row sm:items-center">
+    <section aria-label={action} className="my-2 flex animate-rise flex-col gap-4 rounded-2xl bg-surface p-4 sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <AppIcon app={part.app} />
         <div className="min-w-0">
           <h3 className="font-medium text-ink">{part.reason}</h3>
-          <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("parts.connect.resumeHint")}</p>
+          <p className="mt-0.5 text-[0.875rem] text-ink-3">{t("parts.connect.resumeHint")}</p>
         </div>
       </div>
-      <div className="flex shrink-0 gap-2">
+      <div className="flex flex-wrap gap-2 sm:shrink-0">
         <Button variant="primary" disabled={busy} onClick={() => useApp.getState().set({ connectApp: part.app })}>
           {action}
         </Button>
@@ -179,20 +181,20 @@ export function LinkCard({ part, inVoice, onDismiss }: { part: LinkPart; inVoice
   const savedOtherApp = useApp((s) => (otherApp ? s.otherApps.find((a) => a.id === otherApp.id) : undefined));
   if (otherApp) {
     return (
-      <section aria-label={part.title} className="my-2 flex animate-rise flex-col gap-4 rounded-2xl border border-line-strong bg-surface p-4 text-left shadow-float sm:flex-row sm:items-center">
+      <section aria-label={part.title} className="my-2 flex animate-rise flex-col gap-4 rounded-2xl bg-surface p-4 text-left sm:flex-row sm:items-center">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <AppIcon app={part.app ?? "composio"} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-medium text-ink [overflow-wrap:anywhere]">{part.title}</h3>
-              <span className="rounded-md bg-sunken px-1.5 py-0.5 font-mono text-[0.6875rem] text-ink-3">{otherApp.id}</span>
+              <span className="rounded-md bg-sunken px-1.5 py-0.5 font-mono text-[0.75rem] text-ink-3">{otherApp.id}</span>
               {savedOtherApp && (
-                <span className="rounded-md bg-sunken px-1.5 py-0.5 text-[0.6875rem] font-medium text-ink-2">
+                <span className="rounded-md bg-sunken px-1.5 py-0.5 text-[0.75rem] font-medium text-ink-2">
                   {otherAppAccessLabel(savedOtherApp.id, savedOtherApp.access)}
                 </span>
               )}
             </div>
-            {part.note && <p className="mt-0.5 text-[0.8125rem] [overflow-wrap:anywhere] text-ink-3">{part.note}</p>}
+            {part.note && <p className="mt-0.5 text-[0.875rem] [overflow-wrap:anywhere] text-ink-3">{part.note}</p>}
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -222,13 +224,13 @@ export function LinkCard({ part, inVoice, onDismiss }: { part: LinkPart; inVoice
   const safeHref = safeExternalUrl(part.url);
   const host = safeHref ? new URL(safeHref).host : null;
   return (
-    <section aria-label={part.title} className="my-2 flex animate-rise flex-col gap-4 rounded-2xl border border-line-strong bg-surface p-4 shadow-float sm:flex-row sm:items-center">
+    <section aria-label={part.title} className="my-2 flex animate-rise flex-col gap-4 rounded-2xl bg-surface p-4 sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <AppIcon app={part.app ?? "composio"} />
         <div className="min-w-0">
           <h3 className="font-medium text-ink [overflow-wrap:anywhere]">{part.title}</h3>
           {host && <p className="mt-0.5 font-mono text-xs text-ink-2 [overflow-wrap:anywhere]">{host}</p>}
-          {part.note && <p className="mt-0.5 text-[0.8125rem] [overflow-wrap:anywhere] text-ink-3">{part.note}</p>}
+          {part.note && <p className="mt-0.5 text-[0.875rem] [overflow-wrap:anywhere] text-ink-3">{part.note}</p>}
         </div>
       </div>
       {safeHref && (
@@ -259,12 +261,12 @@ function AudioCard({ part }: { part: ArtifactPart }) {
   const exists = useApp((s) => s.artifacts.some((a) => a.id === part.artifactId));
   const { src, refresh } = useAudioUrl(part.artifactId, exists);
   return (
-    <div className={cn("my-2 w-full max-w-md rounded-2xl border bg-surface p-3", open ? "border-accent" : "border-line-strong")}>
+    <div className={cn("my-2 w-full max-w-md rounded-2xl bg-surface p-3", open && "outline-2 outline-accent")}>
       <div className="flex items-center gap-3.5">
         <ArtifactIcon kind="audio" />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium text-ink">{part.title}</span>
-          <span className="block text-[0.8125rem] text-ink-3">{part.subtitle}</span>
+          <span className="block text-[0.875rem] text-ink-3">{part.subtitle}</span>
         </span>
         {exists && (
           <button
@@ -280,7 +282,7 @@ function AudioCard({ part }: { part: ArtifactPart }) {
         // Loaded only when played, so a long chat does not fetch every recording.
         <AudioPlayer preload="none" src={src} onExpired={refresh} className="mt-3 h-10 w-full" aria-label={t("artifact.playAudio", { title: part.title })} />
       ) : (
-        <p className="mt-2.5 text-[0.8125rem] text-ink-3">{t("parts.audio.missing")}</p>
+        <p className="mt-2.5 text-[0.875rem] text-ink-3">{t("parts.audio.missing")}</p>
       )}
     </div>
   );
@@ -309,17 +311,23 @@ export function ArtifactCard({ part }: { part: ArtifactPart }) {
     <button
       type="button"
       onClick={() => useApp.getState().openArtifact(part.artifactId, part.panel?.panelId)}
-      className={cn(
-        "group my-2 flex w-full max-w-md items-center gap-3.5 rounded-2xl border bg-surface p-3 text-left transition-colors hover:bg-hover",
-        open ? "border-accent" : "border-line-strong",
-      )}
+      className={cn("uc-tile uc-tile-live group my-2 block w-full max-w-md text-left", open && "outline-2 outline-accent")}
     >
-      <ArtifactIcon kind={part.kind} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium text-ink">{part.title}</span>
-        <span className="block text-[0.8125rem] text-ink-3">{part.panel ? t("canvas.changedHere") : part.subtitle}</span>
+      {artifact && !part.panel && (
+        <ErrorBoundary compact resetKey={artifact.id}>
+          <Suspense fallback={<span className="block h-36" />}>
+            <FileCover artifact={artifact} className="aspect-auto h-36 rounded-none" />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      <span className="flex items-center gap-3 p-3">
+        {(!artifact || part.panel) && <ArtifactIcon kind={part.kind} />}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium text-ink">{part.title}</span>
+          <span className="block text-[0.875rem] text-ink-3">{part.panel ? t("canvas.changedHere") : part.subtitle}</span>
+        </span>
+        <span className="text-sm font-medium text-accent">{action ?? (open ? t("common.open") : t("common.view"))}</span>
       </span>
-      <span className="pr-1 text-sm font-medium text-ink-2 group-hover:text-ink">{action ?? (open ? t("common.open") : t("common.view"))}</span>
     </button>
   );
 }
@@ -336,7 +344,7 @@ export function MemoryChip({ part }: { part: MemoryPart }) {
 
   if (part.status === "removed") {
     return (
-      <p className="flex items-center gap-2 py-1 text-[0.8125rem] text-ink-3">
+      <p className="flex items-center gap-2 py-1 text-[0.875rem] text-ink-3">
         <CircleSlash className="size-3.5" aria-hidden />
         {t("parts.memory.removed")}
       </p>
@@ -344,7 +352,7 @@ export function MemoryChip({ part }: { part: MemoryPart }) {
   }
   if (part.status === "dismissed") {
     return (
-      <p className="flex items-center gap-2 py-1 text-[0.8125rem] text-ink-3">
+      <p className="flex items-center gap-2 py-1 text-[0.875rem] text-ink-3">
         <CircleSlash className="size-3.5" aria-hidden />
         {t("parts.memory.dismissed")}
       </p>
@@ -409,7 +417,7 @@ export function MemoryChip({ part }: { part: MemoryPart }) {
     };
 
     return (
-      <div className="my-1.5 w-full max-w-md rounded-xl border border-line bg-surface p-3 text-[0.8125rem]">
+      <div className="my-1.5 w-full max-w-md rounded-xl bg-surface p-3 text-[0.875rem]">
         <div className="flex flex-wrap items-center gap-2">
           <Brain className="size-4 shrink-0 text-accent" aria-hidden />
           <span className="font-medium text-ink">{t("parts.memory.suggested")}</span>
@@ -458,7 +466,7 @@ export function MemoryChip({ part }: { part: MemoryPart }) {
     );
   }
   return (
-    <div className="my-1.5 flex max-w-md items-start gap-2.5 rounded-xl bg-accent-soft py-2 pr-2 pl-3 text-[0.8125rem]">
+    <div className="my-1.5 flex max-w-md items-start gap-2.5 rounded-xl bg-accent-soft py-2 pr-2 pl-3 text-[0.875rem]">
       <Brain className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
       <p className="min-w-0 flex-1 text-ink [overflow-wrap:anywhere]">
         <span className="font-medium">{part.status === "updated" ? t("parts.memory.updated") : t("parts.memory.saved")}</span> <span className="text-ink-2">{part.text}</span>
@@ -533,7 +541,7 @@ export function ErrorNote({ message }: { message: ChatMessage }) {
   if (redirect) return redirect;
   const manualRun = !today && (action === "run-manual" || (action === "retry" && (isScheduledChat || secondaryAction === "schedules")));
   return (
-    <div role="alert" className="my-2 rounded-2xl border border-line bg-bad-soft p-4">
+    <div role="alert" className="my-2 rounded-2xl bg-bad-soft p-4">
       <p className="flex items-center gap-2 font-medium text-ink">
         <CircleAlert className="size-4 shrink-0 text-bad" aria-hidden />
         <span className="[overflow-wrap:anywhere]">{title}</span>
@@ -602,7 +610,7 @@ export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
     <section
       role="status"
       aria-label={t(approval.savedConsent ? "parts.permission.stopped" : "schedules.status.needsApproval")}
-      className="my-2 rounded-2xl border border-warn/30 bg-warn-soft p-4 text-sm [overflow-wrap:anywhere]"
+      className="my-2 rounded-2xl bg-warn-soft p-4 text-sm [overflow-wrap:anywhere]"
     >
       <ScheduleApprovalDetails key={approval.permissionId} approval={approval} chatId={message.chatId}
         fallback={isFolderApproval ? "parts.scheduleApproval.folderHint" : "parts.scheduleApproval.hint"}

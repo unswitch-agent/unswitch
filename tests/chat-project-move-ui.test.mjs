@@ -150,7 +150,7 @@ function resetStore(useApp, patch = {}) {
     toasts: [],
     plugins: [],
     navOpen: false,
-    navCollapsed: false,
+    navDocked: true,
     paletteOpen: false,
     settings: { ...s.settings, locale: "en", memoryEnabled: true },
     ...patch,
@@ -750,8 +750,8 @@ test("Sidebar organizes top actions, Your data, and Capabilities in exact order 
   assert.ok(capabilitiesBtn && capabilitiesPanel, "Capabilities section must render");
   assert.equal(aside.querySelector("#nav-workspace"), null, "legacy Workspace section should be removed");
 
-  // Top 4 items must appear ungrouped at the top in exact DOM order: New chat -> Search -> Projects -> Scheduled tasks.
-  const order = [newChatBtn, searchBtn, projectsBtn, schedulesLink, yourDataBtn, capabilitiesBtn];
+  // Top 4 items must appear ungrouped at the top in exact DOM order: Search -> New chat -> Projects -> Scheduled tasks.
+  const order = [searchBtn, newChatBtn, projectsBtn, schedulesLink, yourDataBtn, capabilitiesBtn];
   for (let i = 0; i < order.length - 1; i++) {
     assert.ok(
       (order[i].compareDocumentPosition(order[i + 1]) & 4) !== 0,

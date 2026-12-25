@@ -1,5 +1,6 @@
 import type { Artifact, Attachment, Chat, ModelRef, ThinkingEffort } from "@shared/types";
 import { MAX_CONNECTOR_FILE_BYTES } from "@shared/connector-files";
+import type { ChatAbout } from "@shared/chat-about";
 import type { DockFocus } from "@shared/docks";
 import { api, apiFetch } from "./api";
 import { t } from "./i18n";
@@ -73,6 +74,8 @@ interface DraftOptions {
   thinkingEffort?: ThinkingEffort | null;
   /** The saved chart whose card wrote the text. */
   card?: string;
+  /** What the page showed when it was written. */
+  about?: ChatAbout;
 }
 
 /** A failed new-chat batch belongs to these File objects, never to a name or a later unrelated draft. */
@@ -124,6 +127,7 @@ export async function sendDraft(
       ...(target.destination ? { destination: target.destination } : {}),
       ...(target.dock ? { dock: target.dock } : {}),
       ...(opts.card ? { card: opts.card } : {}),
+      ...(opts.about ? { about: opts.about } : {}),
     });
     for (const file of files) retryChats.delete(file);
     return valid() ? id : null;

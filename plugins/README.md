@@ -17,6 +17,9 @@
 - **[`plugins/openbudget/`](openbudget/README.md)** — Read balances and bank transactions. With Investor, review positions, trades and dividends. Choose permissions separately for account and investment reads.
 - **[`plugins/oura/`](oura/README.md)** — Optional read-only Oura Ring Cloud API v2 health metrics via OAuth 2.0 (PKCE) with per-chat consent (off by default).
 - **[`plugins/shop/`](shop/README.md)** — Anonymous product search, store lookup, cart management, and checkout-link handoff via Shopify's public Shop MCP (`https://mcp.shop.com/`), with Ask-first writes and no payment execution (off by default).
+- **[Hosted Browser](browser/)** — A supervised browser in an isolated virtual machine, for interactive sites, forms and pages that need a sign-in (off by default).
+- **[Slack DM](slack-channel/)** — Chat with Unswitch through a private Slack conversation (off by default).
+- **[Telebee](telebee/)** — Places phone calls and answers incoming ones, with a review before each call (off by default).
 - **[Telegram](telegram/)** pairs a dedicated bot to one private chat and optionally collects new messages. Unswitch asks before each read by default. You can also choose per-chat or automatic access.
 
 See [Messaging on this computer](../docs/connecting-apps.md#messaging-on-this-computer) for setup and limits.
@@ -95,11 +98,11 @@ If your plugin needs custom configuration controls inside its Details modal:
 
 1. Set `hasSettings: true` in `manifest.ts`.
 2. In `plugins/<id>/client.tsx`, call `registerPluginSettings("<id>", MySettingsComponent)` from `@/lib/pluginUi`.
-3. Import `@plugins/<id>/client` once inside [`src/app/plugins.ts`](../src/app/plugins.ts).
+3. In [`src/app/plugins.ts`](../src/app/plugins.ts), add `loadPluginSettings("<id>", () => import("@plugins/<id>/client"))`, so the screen loads when it is opened. Import the client directly only if the plugin also draws something outside its settings.
 
 ## Registering a Plugin
 
 1. Export your `HarnessPlugin` from `plugins/<id>/server.ts`.
 2. Call `registerPlugin(myPlugin)` inside `registerBuiltInPlugins()` in [`plugins/index.ts`](index.ts).
-3. If it has a frontend settings panel, import its `client.tsx` in [`src/app/plugins.ts`](../src/app/plugins.ts).
+3. If it has a frontend settings panel, list it in [`src/app/plugins.ts`](../src/app/plugins.ts) as described above.
 4. Run `npm run typecheck`, `npm test`, and `npm run build`.

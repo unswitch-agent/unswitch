@@ -45,17 +45,17 @@ function Docks() {
     <Page title={t("nav.canvas")} description={t("canvas.description")} actions={!!docks?.length && add}>
       {failed && <Notice tone="bad" className="mb-4" action={<Button size="sm" onClick={reload}>{t("common.tryAgain")}</Button>}>{t("canvas.listFailed")}</Notice>}
       {!docks ? !failed && <div className="grid h-32 place-items-center"><Spinner /></div> : docks.length ? (
-        <ul className="grid gap-3 sm:grid-cols-2">
+        <ul className="tile-grid [--tile:17rem]">
           {docks.map(dock => {
             const project = projects.find(({ id }) => id === dock.projectId);
             return (
               <li key={dock.id} className="relative">
-                <Link to={`/canvas/${dock.id}`} className="block h-full rounded-2xl border border-line bg-surface p-5 pr-14 transition-[border-color,box-shadow] duration-150 hover:border-line-strong hover:shadow-float">
-                  <h2 className="truncate text-base font-semibold text-ink"><bdi>{dock.name}</bdi></h2>
-                  <p className="mt-2 flex items-center gap-1.5 text-[0.8125rem] text-ink-3">
+                <Link to={`/canvas/${dock.id}`} className="uc-tile uc-tile-live flex h-full min-h-36 flex-col p-4 pr-14">
+                  <h2 className="line-clamp-2 font-display text-3xl leading-tight [overflow-wrap:anywhere]"><bdi>{dock.name}</bdi></h2>
+                  <p className="mt-auto flex items-center gap-1.5 pt-3 text-[0.875rem] text-ink-2">
                     <FolderClosed className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{project?.name ?? t("canvas.personal")}</span>
                   </p>
-                  <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("canvas.updated", { when: relativeTimeMidSentence(dock.updatedAt, locale) })}</p>
+                  <p className="mt-0.5 text-[0.875rem] text-ink-2">{t("canvas.updated", { when: relativeTimeMidSentence(dock.updatedAt, locale) })}</p>
                 </Link>
                 <div className="absolute top-3 right-3">
                   <Menu align="end" trigger={<IconButton label={t("canvas.options", { title: dock.name })} tip={false} className="pointer-coarse:size-11"><Ellipsis className="size-4.5" /></IconButton>}>

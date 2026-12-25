@@ -99,6 +99,15 @@ function walkMimePart(part: unknown, plains: string[], htmls: string[], attachme
   }
 }
 
+/** The two versions of a Gmail message's text, and the names of its files. */
+export function gmailParts(data: Record<string, unknown>): { plain: string; html: string; files: string[] } {
+  const plains: string[] = [], htmls: string[] = [], attachments: MimeAttachment[] = [];
+  walkMimePart(data.payload, plains, htmls, attachments);
+  const whole = typeof data.messageText === "string" ? data.messageText : "";
+  if (whole && !plains.length && !htmls.length) (looksLikeHtml(whole) ? htmls : plains).push(whole);
+  return { plain: plains.join("\n\n"), html: htmls.join("\n"), files: attachments.map(item => item.filename) };
+}
+
 function compactFields(obj: Record<string, unknown>, links: EmailLinks, gmail: boolean) {
   const out: Record<string, unknown> = {};
   const outlook = typeof obj.contentType === "string" && /^html$/i.test(obj.contentType.trim()) && typeof obj.content === "string";

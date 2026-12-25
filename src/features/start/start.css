@@ -1,0 +1,39 @@
+/* Start's own parts: what is waiting, and tiles that are being arranged. The tiles and the wall are in @unswitch/cards. */
+
+.start { padding-bottom: 0.5rem; }
+.start-waiting { margin-bottom: 1.25rem; }
+.start-waiting h2 { margin-bottom: 0.5rem; font: 300 1.6875rem / 1.2 var(--font-sans); letter-spacing: -0.03em; }
+.start-waiting ul { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
+.start-waiting a { display: flex; height: 100%; min-height: 5.25rem; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 1rem; font-size: 0.875rem; }
+.start-waiting a > span { min-width: 0; }
+.start-waiting a strong { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; font-size: 1.25rem; font-weight: 350; letter-spacing: -0.015em; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.start-waiting a:focus-visible { outline-color: #fff; outline-offset: -5px; }
+.start-loading { width: 60%; height: 0.75rem; border-radius: 0.25rem; background: color-mix(in oklab, var(--uc-on) 14%, transparent); animation: var(--animate-breathe); }
+
+.start-edit { display: flex; width: 100%; height: 100%; flex-direction: column; justify-content: space-between; gap: 0.25rem; padding: 0.75rem 0.875rem; text-align: start; }
+.start-tile .start-edit { padding: 0.75rem 0.875rem; cursor: grab; }
+.start-edit:focus-visible { outline-color: var(--uc-on); outline-offset: -5px; }
+.start-edit > span { min-width: 0; }
+.start-edit strong { display: block; overflow-wrap: anywhere; font-size: 1rem; font-weight: 500; line-height: 1.25; }
+.start-edit span span { color: var(--uc-soft); font-size: 0.8125rem; }
+.start-tile:has(.start-edit) { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--uc-on) 35%, transparent); }
+.start-tile[data-dragged] { opacity: 0.45; }
+.start-tile[data-size="small"] .start-edit { align-items: center; justify-content: center; padding: 0.375rem; text-align: center; }
+.start-tile[data-size="small"] .start-edit span span { display: none; }
+.start-tile[data-size="small"] .start-edit strong { display: -webkit-box; overflow: hidden; font-size: 0.75rem; hyphens: auto; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* Too small for a readable name. The icon stays, and the button keeps its full name for assistive technology. */
+@container uc-tile (width < 5.75rem) { .start-tile[data-size="small"] .start-edit > span { display: none; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .start-tile:has(.uc-open) { animation: start-in 0.72s var(--ease) backwards; animation-delay: calc(min(var(--i, 0), 14) * 28ms); }
+}
+/* A tile opens: it grows into its page, whose parts come in from the right, while Start steps back. */
+[data-opening]::view-transition-old(root) { animation: start-away 0.42s var(--ease) both; }
+[data-opening]::view-transition-new(root) { animation: start-grow 0.6s var(--ease) both; }
+[data-opening] .page-body > * { animation: start-part 0.76s var(--ease) backwards; }
+[data-opening] .page-body > :nth-child(2) { animation-delay: 70ms; }
+[data-opening] .page-body > :nth-child(n + 3) { animation-delay: 140ms; }
+@keyframes start-away { to { opacity: 0; transform: scale(0.94); } }
+@keyframes start-grow { from { clip-path: var(--tile); } to { clip-path: inset(0 round 0); } }
+@keyframes start-part { from { opacity: 0; transform: translateX(5.625rem); } }
+@keyframes start-in { from { opacity: 0; transform: perspective(75rem) translateX(-2.5rem) rotateY(-50deg); } }

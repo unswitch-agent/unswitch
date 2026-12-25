@@ -112,24 +112,24 @@ function PodcastQualityPanel() {
   return (
     <section>
       <h3 className="mb-1 text-sm font-semibold text-ink">{t("podcast.voiceQuality")}</h3>
-      <p className="mb-3 text-[0.8125rem] leading-relaxed text-ink-3">{t("podcast.voiceQualityHint")}</p>
+      <p className="mb-3 text-[0.875rem] leading-relaxed text-ink-3">{t("podcast.voiceQualityHint")}</p>
       <RadioGroup.Root value={picked} onValueChange={(v) => void choose(v as Quality)} aria-label={t("podcast.voiceQuality")} className="grid gap-2" disabled={busy || !enabled}>
         <RadioCard
           value="standard"
           title={t(status.localVoiceAvailable ? "podcast.standardTitle" : "podcast.recordingOff")}
-          badge={<span className="rounded-full bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2 group-data-[state=checked]:bg-surface">{t("common.default")}</span>}
+          badge={<span className="rounded-md bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2 group-data-[state=checked]:bg-surface">{t("common.default")}</span>}
           description={status.localVoiceAvailable ? `${t("podcast.standardDesc")}${!status.localVoiceReady ? t("podcast.standardDownloadNote") : ""}` : t("podcast.installerDesc")}
         />
         <RadioCard
           value="hyper"
           title={t("podcast.hyperTitle")}
-          badge={<span className="rounded-full bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2 group-data-[state=checked]:bg-surface">ElevenLabs</span>}
+          badge={<span className="rounded-md bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2 group-data-[state=checked]:bg-surface">ElevenLabs</span>}
           description={t("podcast.hyperDesc")}
         />
       </RadioGroup.Root>
 
       {(picked !== "hyper" || !connected) && status.disclosurePolicy === "trust" && (
-        <div data-consent-control={disclosureTrustControlId("plugin")} className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
+        <div data-consent-control={disclosureTrustControlId("plugin")} className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface px-4 py-3.5">
           <div className="min-w-0 flex-1 basis-48">
             <p className="text-sm font-medium text-ink">ElevenLabs · {t("disclosure.sensitiveCheck")}</p>
             <p className="text-xs text-ink-3">{t("disclosure.audioPluginHint")}</p>
@@ -150,7 +150,7 @@ function PodcastQualityPanel() {
       )}
 
       {picked === "hyper" && (
-        <div className="mt-2.5 rounded-2xl border border-line bg-surface px-4 py-3.5">
+        <div className="mt-2.5 rounded-2xl bg-surface px-4 py-3.5">
           {connected ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -193,7 +193,7 @@ function PodcastQualityPanel() {
               <label htmlFor={keyId} className="block text-sm font-medium text-ink">
                 {t("podcast.keyLabel")}
               </label>
-              <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("podcast.keyHelp")}</p>
+              <p className="mt-0.5 text-[0.875rem] text-ink-3">{t("podcast.keyHelp")}</p>
               <div className="mt-2.5 flex flex-wrap gap-2">
                 <div className="min-w-0 flex-1 basis-56">
                   <SecretInput
@@ -218,7 +218,7 @@ function PodcastQualityPanel() {
                   )}
                 </Button>
               </div>
-              {status.localVoiceAvailable && <p className="mt-2 text-[0.8125rem] text-ink-3">{t("podcast.untilKeyNote")}</p>}
+              {status.localVoiceAvailable && <p className="mt-2 text-[0.875rem] text-ink-3">{t("podcast.untilKeyNote")}</p>}
             </form>
           )}
         </div>

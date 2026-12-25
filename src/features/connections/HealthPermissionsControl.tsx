@@ -119,10 +119,10 @@ export function HealthPermissionsControl({
       <div className="space-y-2" data-consent-control={consentControlId("health-read-auto")}>
         <div>
           <p className="text-sm font-medium text-ink">{t("health.readPolicy.title")}</p>
-          <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{readHint}</p>
+          <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{readHint}</p>
         </div>
         {!enabled && readPolicy === "allow" ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface px-4 py-3">
             <div className="min-w-0 flex-1 basis-44">
               <p className="text-sm font-medium text-ink">{t("health.readPolicy.allow")}</p>
               <p className="text-xs text-ink-3">{t("health.readPolicy.allowHint", { name: providerName })}</p>
@@ -155,13 +155,13 @@ export function HealthPermissionsControl({
       </div>
 
       <div
-        className="space-y-3 rounded-2xl border border-line bg-surface px-4 py-3.5"
+        className="space-y-3 rounded-2xl bg-surface px-4 py-3.5"
         data-consent-control={consentControlId("health-read-scheduled")}
       >
         <div className="flex items-start justify-between gap-4">
           <label htmlFor={scheduledSwitchId} className="min-w-0 flex-1 cursor-pointer [overflow-wrap:anywhere]">
             <span className="block text-sm font-medium text-ink">{t("otherAppDialog.scheduledLabel")}</span>
-            <span className="mt-0.5 block text-[0.8125rem] leading-relaxed text-ink-3">
+            <span className="mt-0.5 block text-[0.875rem] leading-relaxed text-ink-3">
               {t("health.scheduled.hint", { name: providerName })}
             </span>
           </label>

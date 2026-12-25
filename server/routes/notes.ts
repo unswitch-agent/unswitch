@@ -11,6 +11,7 @@ import {
   deleteNoteEntryAsync,
   getNotesWorkspaceAsync,
   NoteChangedError,
+  notesFingerprint,
   readNoteAsync,
   renameNoteEntryAsync,
   saveNoteAsync,
@@ -22,7 +23,7 @@ import { pollTriggers } from "../triggers/evaluator.ts";
 import { oneOf, parseJsonObject, plainError } from "./validation.ts";
 
 const uid = LOCAL_USER;
-const PROVIDERS: readonly NotesProvider[] = ["builtin", "obsidian", "notion"];
+const PROVIDERS: readonly NotesProvider[] = ["builtin", "obsidian"];
 
 export const notesRoutes = new Hono();
 
@@ -35,6 +36,9 @@ notesRoutes.get("/notes", async (c) => {
   }
   return c.json({ config: currentNotesConfig(uid), workspace });
 });
+
+// A window with notes on it asks this every few seconds, to show what Obsidian or another program changed.
+notesRoutes.get("/notes/fingerprint", async c => c.json({ fingerprint: await notesFingerprint(uid) }));
 
 notesRoutes.get("/notes/file", async (c) => {
   const rel = c.req.query("path") ?? "";
@@ -107,7 +111,7 @@ notesRoutes.put("/notes/config", async (c) => {
   const body = await parseJsonObject(c);
   if (!body) return c.json({ error: "Expected a JSON object body." }, 400);
   const provider = oneOf(body.provider, PROVIDERS);
-  if (!provider) return c.json({ error: "Choose builtin, obsidian, or notion." }, 400);
+  if (!provider) return c.json({ error: "Choose builtin or obsidian." }, 400);
   const path = typeof body.path === "string" ? body.path : undefined;
   try {
     const { config, workspace } = await configureNotesPreferenceAsync(uid, { provider, path });

@@ -24,7 +24,7 @@ export function AppPasswordLink(props: { provider: keyof typeof passwordPages } 
     : passwordPages[props.provider]);
   if (!href) return null;
   return (
-    <a className="inline-flex min-h-8 items-center gap-1 text-[0.8125rem] text-accent underline underline-offset-2"
+    <a className="inline-flex min-h-8 items-center gap-1 text-[0.875rem] text-accent underline underline-offset-2"
       href={href} target="_blank" rel="noreferrer noopener">
       {provider === "gmail" ? t("serverAccount.gmailCreate") : t("serverAccount.createPassword", {
         name: provider === "nextcloud" ? new URL(href).hostname : vendors[provider],

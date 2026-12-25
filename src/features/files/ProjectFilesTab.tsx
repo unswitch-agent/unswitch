@@ -97,8 +97,6 @@ export function ProjectFilesTab({ projectId, artifacts }: { projectId: string; a
         </div>
       )}
 
-      {showStrip && <FileSemanticStrip />}
-
       {search.error && (
         <Notice
           tone="bad"
@@ -120,6 +118,8 @@ export function ProjectFilesTab({ projectId, artifacts }: { projectId: string; a
         headerMeta={headerMeta}
         emptyState={emptyState}
       />
+
+      {showStrip && <FileSemanticStrip />}
     </div>
   );
 }

@@ -158,7 +158,7 @@ const SECRET_ENV_NAME_RE =
 
 // Each UI translation repeats the full English key set. Measure the size of implementation
 // files independently of catalog count. All other checks still scan every catalog.
-const uiCatalogs = new Set(SUPPORTED_LOCALES.map(({ code }) => `src/locales/${code}.ts`));
+const uiCatalogs = new Set([...SUPPORTED_LOCALES.map(({ code }) => `src/locales/${code}.ts`), "src/locales/en/startup.ts", "src/locales/en/later.ts"]);
 function exceedsModuleSize(file: string, text: string): boolean {
   return !uiCatalogs.has(file) && text.split("\n").length > 800;
 }

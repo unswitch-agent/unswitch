@@ -37,21 +37,7 @@ function Picker({ title, empty, choices, onPick, onClose }: { title: string; emp
   );
 }
 
-export function NotePicker(props: { onPick: (path: string) => void; onClose: () => void }) {
-  const notion = useApp(s => s.settings.notes?.provider === "notion");
-  return notion ? <NotesUnavailable {...props} notion /> : <NoteList {...props} />;
-}
-
-function NotesUnavailable({ notion, onClose }: { notion?: boolean; onClose: () => void }) {
-  const t = useT();
-  return (
-    <Modal open onOpenChange={open => { if (!open) onClose(); }} title={t("canvas.note.choose")}>
-      <Notice tone={notion ? "neutral" : "bad"}>{t(notion ? "notes.drawer.notionNotice" : "notes.loadError")}</Notice>
-    </Modal>
-  );
-}
-
-function NoteList({ onPick, onClose }: { onPick: (path: string) => void; onClose: () => void }) {
+export function NotePicker({ onPick, onClose }: { onPick: (path: string) => void; onClose: () => void }) {
   const t = useT();
   const { paths, failed } = useNotePaths();
   const notes = useMemo(() => paths?.map(path => {
@@ -59,7 +45,7 @@ function NoteList({ onPick, onClose }: { onPick: (path: string) => void; onClose
     const name = parts.pop() ?? path;
     return { id: path, title: name.replace(/\.md$/i, ""), icon: <NotebookPen className="size-4" />, ...(parts.length ? { detail: parts.join("/") } : {}) };
   }) ?? null, [paths]);
-  if (failed) return <NotesUnavailable onClose={onClose} />;
+  if (failed) return <Modal open onOpenChange={open => { if (!open) onClose(); }} title={t("canvas.note.choose")}><Notice tone="bad">{t("notes.loadError")}</Notice></Modal>;
   return <Picker title={t("canvas.note.choose")} empty={t("canvas.pick.noNotes")} choices={notes} onPick={onPick} onClose={onClose} />;
 }
 

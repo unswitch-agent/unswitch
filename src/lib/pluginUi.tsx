@@ -1,6 +1,5 @@
 import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, IconButton, Notice, Spinner } from "@/design/ui";
-import { OfficeDownloads, OfficePreview, VoiceOffice } from "@/features/chat/OfficeArtifact";
 import { disclosureTrustControlId } from "@/features/connections/consentControls";
 import { DISCLOSURE_TRUST_OWNERS, isLookupDisclosurePlugin, type LookupDisclosurePlugin } from "@shared/consent-registry";
 import { downloadName } from "@shared/connector-files";
@@ -17,10 +16,17 @@ import type { Artifact, ArtifactKind, ArtifactPart, Attachment } from "@shared/t
 import { type ComponentType, Suspense, useState } from "react";
 
 const panels = new Map<string, ComponentType>();
+const laterPanels = new Map<string, ComponentType>();
 const onInstallHandlers = new Map<string, () => void>();
 
 export function registerPluginSettings(pluginId: string, Component: ComponentType): void {
   panels.set(pluginId, Component);
+}
+
+/** For a plugin whose only screen is its settings: its `client.tsx` loads when that screen is opened. */
+export function loadPluginSettings(pluginId: string, load: () => Promise<unknown>): void {
+  const Panel = lazyImport(load, () => panels.get(pluginId)!);
+  laterPanels.set(pluginId, () => <Suspense fallback={<Spinner className="mx-auto my-6 size-5" />}><Panel /></Suspense>);
 }
 
 export function registerPluginOnInstall(pluginId: string, handler: () => void): void {
@@ -51,10 +57,10 @@ function LookupTrust({ id, name }: { id: LookupDisclosurePlugin; name: string })
   };
   return (
     <section data-consent-control={disclosureTrustControlId("plugin")}
-      className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
+      className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface px-4 py-3.5">
       <div className="min-w-0 flex-1 basis-56">
         <h3 className="text-sm font-semibold text-ink">{t("disclosure.sensitiveCheck")}</h3>
-        <p className="mt-1 text-[0.8125rem] leading-relaxed text-ink-2">{t("disclosure.lookupSaved", { name })}</p>
+        <p className="mt-1 text-[0.875rem] leading-relaxed text-ink-2">{t("disclosure.lookupSaved", { name })}</p>
       </div>
       <Button size="sm" disabled={busy} loading={busy} onClick={() => void revoke()}>{t("sensitive.revoke")}</Button>
       {failed && <Notice tone="bad">{t("common.actionFailed")}</Notice>}
@@ -64,7 +70,7 @@ function LookupTrust({ id, name }: { id: LookupDisclosurePlugin; name: string })
 
 export function PluginSettingsSlot({ pluginId }: { pluginId: string }) {
   const t = useT();
-  const Panel = panels.get(pluginId);
+  const Panel = laterPanels.get(pluginId) ?? panels.get(pluginId);
   const plugin = useApp(s => s.plugins.find(p => p.id === pluginId));
   if (Panel) return (
     <div className="min-w-0 [overflow-wrap:anywhere]">
@@ -77,7 +83,7 @@ export function PluginSettingsSlot({ pluginId }: { pluginId: string }) {
 
   // Reconnecting after an update can deliver new plugin metadata to an older tab.
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-sunken px-4 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-sunken px-4 py-3">
       <p role="alert" className="min-w-0 flex-1 basis-56 text-sm text-ink-2">{t("skills.details.missingPanel")}</p>
       <Button size="sm" onClick={() => window.location.reload()}>{t("common.reload")}</Button>
     </div>
@@ -258,6 +264,16 @@ registerArtifactRenderer("file", {
   HeaderActions: FileDownload,
 });
 
+// Office previews also load when the first one is opened.
+const loadOffice = () => import("@/features/chat/OfficeArtifact");
+const OfficePanel = lazyImport(loadOffice, (m) => m.OfficePreview);
+const OfficeVoice = lazyImport(loadOffice, (m) => m.VoiceOffice);
+const OfficeActions = lazyImport(loadOffice, (m) => m.OfficeDownloads);
+const loadingOffice = <div className="grid h-full min-h-24 place-items-center"><Spinner /></div>;
 for (const kind of ["document", "spreadsheet", "presentation"] as const) {
-  registerArtifactRenderer(kind, { Voice: VoiceOffice, HeaderActions: OfficeDownloads, Panel: OfficePreview });
+  registerArtifactRenderer(kind, {
+    Voice: (props) => <Suspense fallback={loadingOffice}><OfficeVoice {...props} /></Suspense>,
+    HeaderActions: (props) => <Suspense fallback={null}><OfficeActions {...props} /></Suspense>,
+    Panel: (props) => <Suspense fallback={loadingOffice}><OfficePanel {...props} /></Suspense>,
+  });
 }

@@ -29,14 +29,14 @@ export function RouteBudgetCard({
   if (!routeDecision && !costBreakdown) return null;
 
   return (
-    <div className="space-y-1.5 rounded-xl border border-line bg-sunken/50 p-2.5 text-xs">
+    <div className="space-y-1.5 rounded-xl bg-sunken p-2.5 text-xs">
       {routeDecision && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-ink">
               {t("route.title")} {routeDecision.selected.provider}/{routeDecision.selected.id}
             </span>
-            <span className="rounded-full bg-surface px-2 py-0.5 text-[0.625rem] text-ink-2">
+            <span className="rounded-md bg-surface px-2 py-0.5 text-[0.625rem] text-ink-2">
               {routeDecision.localOnly ? t("route.local") : t(routeDecision.preference === "best-quality" ? "watch.quality" : routeDecision.preference === "private" ? "watch.private" : "watch.balanced")}
               {routeDecision.pinned ? " · " + t("route.pinned") : ""}
             </span>
@@ -48,7 +48,7 @@ export function RouteBudgetCard({
         </>
       )}
       {costBreakdown && (
-        <div className="flex flex-wrap gap-3 text-[0.6875rem] text-ink-2">
+        <div className="flex flex-wrap gap-3 text-[0.75rem] text-ink-2">
           <span>{t("route.measured")} {formatMicros(costBreakdown.measuredCostMicros)}</span>
           <span>{t("route.estimated")} {formatMicros(costBreakdown.estimatedCostMicros)}</span>
           {costBreakdown.unknownCostCalls > 0 && <span>{t("route.unknown")} {costBreakdown.unknownCostCalls}</span>}

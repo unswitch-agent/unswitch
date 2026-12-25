@@ -194,7 +194,7 @@ test("recovery helpers detect chunk errors, escalate across manual/auto stages w
   const rootStorage = makeMemoryStorage();
   const rootLocal = makeMemoryStorage({
     "unswitch.drafts": '{"chat":"draft"}',
-    "unswitch.nav.collapsed": "1",
+    "unswitch.nav.docked": "1",
     [REQUEST_KEY_STORAGE]: "keep-request-key",
     "unswitch.install": "inst-1",
     [STORAGE_KEYS.theme]: "dark",
@@ -414,7 +414,7 @@ test("ErrorBoundary auto-escalates after failed reload (sync & async), handles q
   const homeStorage = makeMemoryStorage({ "unswitch.connectPending": '{"app":"gmail"}' });
   const homeLocal = makeMemoryStorage({
     "unswitch.drafts": '{"chat":"stale"}',
-    "unswitch.nav.collapsed": "1",
+    "unswitch.nav.docked": "1",
     [REQUEST_KEY_STORAGE]: "auth-secret-key",
     "unswitch.install": "install-uuid",
     [STORAGE_KEYS.theme]: "dark",
@@ -449,7 +449,7 @@ test("ErrorBoundary auto-escalates after failed reload (sync & async), handles q
   });
   assert.equal(homeNav2.calls.reload, 1, "Second crash on clean / should trigger manual-reset reload");
   assert.equal(homeLocal.getItem("unswitch.drafts"), '{"chat":"stale"}');
-  assert.equal(homeLocal.getItem("unswitch.nav.collapsed"), null);
+  assert.equal(homeLocal.getItem("unswitch.nav.docked"), null);
   assert.equal(homeStorage.getItem("unswitch.connectPending"), null);
   assert.equal(homeLocal.getItem(REQUEST_KEY_STORAGE), "auth-secret-key");
   assert.equal(homeLocal.getItem("unswitch.install"), "install-uuid");

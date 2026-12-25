@@ -57,7 +57,8 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
     assert.deepEqual(Object.keys(PLUGIN_CAPABILITY_META).sort(), [...PLUGIN_IDS].sort());
 
     const clientPluginsSrc = fs.readFileSync(path.join(process.cwd(), "src/app/plugins.ts"), "utf8");
-    const imports = [...clientPluginsSrc.matchAll(/^import\s+["'](@plugins\/[^"']+\/client)["']/gm)].map(match => match[1]);
+    const imports = [...clientPluginsSrc.matchAll(/^import\s+["'](@plugins\/[^"']+\/client)["']/gm),
+      ...clientPluginsSrc.matchAll(/^loadPluginSettings\("([^"]+)", \(\) => import\("(@plugins\/\1\/client)"\)\);$/gm)].map(match => match.at(-1));
     assert.deepEqual(imports.sort(), PLUGIN_IDS.map(id => `@plugins/${id}/client`).sort());
     for (const pluginId of PLUGIN_IDS) {
       assert.ok(

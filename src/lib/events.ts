@@ -28,6 +28,8 @@ import type {
   Settings,
   SignInState,
 } from "@shared/types";
+import type { Pages } from "@shared/pages";
+import type { SavedTile } from "@shared/tiles";
 import { api, invalidateListenerProof, isUnauthorizedError } from "./api";
 import { replaceLiveOwner } from "./live-owner";
 import { clearLiveReviews, isRetiredLiveSession, receiveLiveReview, retireLiveReview } from "./live-reviews";
@@ -61,6 +63,8 @@ export interface EventSlice {
   artifacts: Artifact[];
   artifactId?: string | null;
   schedules: ScheduledTask[];
+  tiles: SavedTile[];
+  pages: Pages;
   today?: TodaySummary;
   jobs?: JobInboxSummary;
   learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
@@ -274,6 +278,15 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       return;
     case "dock.changed":
       set((s) => ({ dockRevisions: { ...s.dockRevisions, [event.dockId]: event.revision } }));
+      return;
+    case "tile":
+      set((s) => ({ tiles: s.tiles.some((tile) => tile.id === event.tile.id) ? s.tiles.map((tile) => tile.id === event.tile.id ? event.tile : tile) : [...s.tiles, event.tile] }));
+      return;
+    case "page":
+      set((s) => ({ pages: { ...s.pages, ...event.page } }));
+      return;
+    case "tile.removed":
+      set((s) => ({ tiles: s.tiles.filter((tile) => tile.id !== event.id) }));
       return;
     case "schedules":
       set({ schedules: event.schedules });

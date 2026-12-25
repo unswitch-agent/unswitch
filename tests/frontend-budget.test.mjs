@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
-import { createElement } from "react";
+import { createElement, Suspense } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
-import { initialJavaScriptGzip } from "../scripts/frontend-budget.ts";
+import { earlyTexts, initialJavaScriptGzip } from "../scripts/frontend-budget.ts";
 import { DeferredMarkdown } from "../src/features/chat/DeferredMarkdown.tsx";
 
 test("startup budget counts shared scripts once across cycles and excludes lazy imports and CSS", () => {
@@ -32,6 +32,27 @@ test("the initial bundle rejects an eager slide renderer even below the byte lim
     shared.imports.push("preview");
     assert.throws(() => initialJavaScriptGzip(bundle), /Presentation previews must load on demand/);
   }
+});
+
+test("startup code can't use a text that loads after it, by name or by its beginning", () => {
+  const chunk = (code, id = "/app/src/app/Shell.tsx") => ({ type: "chunk", code: "", imports: [], moduleIds: [], isEntry: false, modules: { [id]: { code } } });
+  const later = ["settings.title", "errors.offline", "errors.expired", "notes.empty"];
+  const bundle = {
+    index: { ...chunk('t("nav.today"); t("settings.title")'), isEntry: true, imports: ["shared", "words"] },
+    shared: chunk("t(`errors.${code}`)", String.raw`C:\app\src\lib\api.ts`),
+    words: chunk('({ "notes.empty": "Nothing yet" })', "/app/src/locales/en/startup.ts"),
+    page: chunk('t("notes.empty")'),
+  };
+  assert.deepEqual(earlyTexts(bundle, later), ["settings.title", "errors.offline", "errors.expired"]);
+});
+
+test("a page that loads later waits for its texts", async () => {
+  const { lazyImport } = await import("../src/design/ErrorBoundary.tsx");
+  const { t } = await import("../src/lib/i18n.ts");
+  const Page = lazyImport(async () => ({ Page: () => createElement("p", null, t("settings.title")) }), module => module.Page);
+  const stream = await renderToReadableStream(createElement(Suspense, { fallback: null }, createElement(Page)));
+  await stream.allReady;
+  assert.match(await new Response(stream).text(), /<p>[^<]+<\/p>/);
 });
 
 test("a reply shows escaped text immediately and safe formatting when Markdown loads", async () => {

@@ -306,7 +306,7 @@ describe("hierarchical Markdown notes store, security confinement, and memory sy
         from: join(scheduled, "Test.md"), to: join(base, "Moved.md"),
       }), /outside your notes folder/);
       const pending = inheritedWriter.request("write", write(vault));
-      state.settings.notes = { provider: "notion" };
+      state.settings.notes = { provider: "builtin" };
       await assert.rejects(pending, /permissions changed/);
       assert.equal(existsSync(join(vault, "Test.md")), false);
     } finally {
@@ -392,8 +392,8 @@ describe("hierarchical Markdown notes store, security confinement, and memory sy
     }
   });
 
-  it("configures builtin, obsidian, and notion while maintaining a single pinned Memory and system prompt context", async () => {
-    const { configureNotesPreferenceAsync } = await import("../server/notes/store.ts");
+  it("configures builtin and obsidian, and takes over from Notion, while maintaining a single pinned Memory and system prompt context", async () => {
+    const { bringNotesHome, configureNotesPreferenceAsync } = await import("../server/notes/store.ts");
     const { buildSystemPrompt } = await import("../server/engine/prompt.ts");
     const { LOCAL_USER, user } = await import("../server/store/db.ts");
 
@@ -443,16 +443,21 @@ describe("hierarchical Markdown notes store, security confinement, and memory sy
     assert.equal(mem?.text.includes(obs.workspace.rootPath), false, "Obsidian memory omits full host path");
     assert.ok(state.folders.some((f) => f.path === obs.workspace.rootPath && f.mode === "write"));
 
-    // 3. Notion — updates the SAME memory again
-    const notion = await configureNotesPreferenceAsync(LOCAL_USER, { provider: "notion" });
-    assert.equal(notion.config.provider, "notion");
-    assert.equal(notion.config.memoryId, builtIn.config.memoryId);
+    // 3. Notion was a choice once. Someone who made it gets the app's own notes, and is told.
+    Object.assign(state.settings, { notes: { provider: "notion", memoryId: builtIn.config.memoryId } });
+    await bringNotesHome(LOCAL_USER);
     state = user(LOCAL_USER);
-    mem = state.memories.find((m) => m.id === notion.config.memoryId);
-    assert.ok(mem?.text.includes("Notion"));
+    assert.deepEqual([state.settings.notes?.provider, state.settings.notes?.memoryId, state.settings.notes?.fromNotion], ["builtin", builtIn.config.memoryId, true]);
+    assert.ok(state.memories.find((m) => m.id === builtIn.config.memoryId)?.text.includes("built-in"));
+    const older = () => state.memories.filter((m) => /older notes and to-dos are in Notion/.test(m.text));
+    assert.equal(older().length, 1, "the assistant still knows where the older ones are");
+    await bringNotesHome(LOCAL_USER);
+    assert.equal(older().length, 1, "it happens once");
 
-    // Restore Built-in for subsequent tool & HTTP tests
+    // Reading the message ends it, and keeps what the assistant knows.
     await configureNotesPreferenceAsync(LOCAL_USER, { provider: "builtin" });
+    assert.equal(state.settings.notes?.fromNotion, undefined);
+    assert.equal(older().length, 1);
   });
 
   it("exposes assistant notes_* tools with review gates, append support, and Obsidian FolderGrant enforcement", async () => {
@@ -605,6 +610,20 @@ describe("hierarchical Markdown notes store, security confinement, and memory sy
     };
     assert.equal(cfgBody.config.provider, "obsidian");
     assert.ok(cfgBody.memories.some((m) => m.id === cfgBody.config.memoryId && m.text.includes("Obsidian")));
+
+    // A change by another program shows in the fingerprint. One to a file that isn't a note does not.
+    const fingerprint = async () => ((await (await browser.request("/api/notes/fingerprint")).json()) as { fingerprint: string }).fingerprint;
+    const before = await fingerprint();
+    writeFileSync(join(obsidianVaultDir, "picture.png"), "x");
+    assert.equal(await fingerprint(), before);
+    writeFileSync(join(obsidianVaultDir, "From Obsidian.md"), "one");
+    const added = await fingerprint();
+    assert.notEqual(added, before);
+    writeFileSync(join(obsidianVaultDir, "From Obsidian.md"), "one more");
+    assert.notEqual(await fingerprint(), added);
+    rmSync(join(obsidianVaultDir, "From Obsidian.md"));
+    assert.equal(await fingerprint(), before);
+    rmSync(join(obsidianVaultDir, "picture.png"));
 
     // Reject path traversal over HTTP
     const badRes = await browser.request(`/api/notes/file?path=${encodeURIComponent("../vault.enc")}`);

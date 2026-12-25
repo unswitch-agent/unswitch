@@ -13,7 +13,7 @@ import {
 import { Check, ChevronDown, ExternalLink, Info, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { ProviderMark } from "@/design/icons";
-import { Button, Card, Modal, Notice, SectionTitle, Segmented, SettingRow, StatusPill } from "@/design/ui";
+import { Button, Card, Modal, Notice, SectionTitle, Segmented, Select, SettingRow, StatusPill } from "@/design/ui";
 import { EFFORT_LABEL_KEY } from "@/features/chat/ModelPicker";
 import { groupProviders, type ProviderGroup } from "@/features/models/ProviderList";
 import { SearchableModelMenu } from "@/features/models/SearchableModelMenu";
@@ -88,20 +88,20 @@ export function ModelSection() {
           </SettingRow>
 
           <SettingRow title={t("watch.route")} description={t("watch.routeHelp")}>
-            <select aria-label={t("watch.route")} className="max-w-full rounded-lg border border-line bg-surface p-2 text-sm"
+            <Select aria-label={t("watch.route")}
               value={routing?.autoRoutingEnabled ? routing.preference : "off"}
-              onChange={e => {
-                const value = e.target.value;
+              onChange={chosen => {
+                const value = chosen;
                 void useApp.getState().patchSettings({routing: {
                   ...routing, autoRoutingEnabled: value !== "off",
                   preference: value === "private" || value === "best-quality" ? value : "balanced",
                 }});
-              }}>
+              }} className="max-w-full">
               <option value="off">{t("watch.off")}</option>
               <option value="private">{t("watch.private")}</option>
               <option value="balanced">{t("watch.balanced")}</option>
               <option value="best-quality">{t("watch.quality")}</option>
-            </select>
+            </Select>
           </SettingRow>
           {providers.some(p => p.id === "local" && p.status === "ready" && p.models.length >= 2) &&
             <SettingRow stack title={t("watch.compare")} description={t("watch.compareHelp")}>
@@ -265,17 +265,17 @@ function ProviderRow({
         <ProviderMark id={g.iconId} />
         <div className="min-w-0 flex-1 basis-52">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-[0.9375rem] font-medium text-ink">
+            <p className="row-title">
               {g.title}
               <span className="font-normal text-ink-3"> · {g.product}</span>
             </p>
             {g.recommended && (
-              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-semibold text-accent">
+              <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[0.75rem] font-semibold text-accent">
                 {t("common.recommended")}
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-[0.8125rem] text-ink-3">{tagline}</p>
+          <p className="mt-0.5 text-[0.875rem] text-ink-3">{tagline}</p>
           <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             {ready ? (
               <StatusPill tone="ok">{t("skills.ready")}</StatusPill>
@@ -284,8 +284,8 @@ function ProviderRow({
             ) : (
               <StatusPill>{t("settings.model.notConnected")}</StatusPill>
             )}
-            {!ready && g.attention && <span className="text-[0.8125rem] text-ink-3">{g.attention}</span>}
-            {ready && credential && <span className="text-[0.8125rem] text-ink-3">{credential}</span>}
+            {!ready && g.attention && <span className="text-[0.875rem] text-ink-3">{g.attention}</span>}
+            {ready && credential && <span className="text-[0.875rem] text-ink-3">{credential}</span>}
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -302,7 +302,7 @@ function ProviderRow({
 
       <ul className="mt-4 space-y-2.5 sm:pl-14">
         {g.routes.map((r) => (
-          <li key={`${r.kind}-${r.label}`} className="text-[0.8125rem] leading-relaxed">
+          <li key={`${r.kind}-${r.label}`} className="text-[0.875rem] leading-relaxed">
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="font-medium text-ink-2">{r.label}</span>
               {r.available ? (
@@ -319,7 +319,7 @@ function ProviderRow({
         ))}
       </ul>
       {privacyNote && (
-        <div className="mt-3 flex flex-wrap items-start gap-2 rounded-xl bg-accent-soft/50 px-3 py-2 text-[0.8125rem] leading-relaxed text-ink-2 sm:ml-14">
+        <div className="mt-3 flex flex-wrap items-start gap-2 rounded-xl bg-accent-soft/50 px-3 py-2 text-[0.875rem] leading-relaxed text-ink-2 sm:ml-14">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
           <p className="min-w-0 flex-1">
             {privacyNote}
@@ -335,7 +335,7 @@ function ProviderRow({
           </p>
         </div>
       )}
-      {billingNote && <p className="mt-2.5 text-[0.8125rem] text-ink-3 sm:pl-14">{billingNote}</p>}
+      {billingNote && <p className="mt-2.5 text-[0.875rem] text-ink-3 sm:pl-14">{billingNote}</p>}
     </div>
   );
 }

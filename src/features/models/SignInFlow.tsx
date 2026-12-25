@@ -143,7 +143,7 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
             }
           }}
         >
-          <label className="block text-[0.8125rem] text-ink-2">
+          <label className="block text-[0.875rem] text-ink-2">
             {viaApp ? t("models.claudeSignInCode") : state.prompt.kind === "code" ? t("models.pasteAddress") : state.prompt.message}
             <span className="mt-1.5 flex gap-2">
               <TextInput
@@ -153,7 +153,7 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
                 placeholder={viaApp ? "" : state.prompt.kind === "code" ? "http://localhost…" : (state.prompt.placeholder ?? "")}
                 autoComplete="off"
                 spellCheck={false}
-                className="h-10 font-mono text-[0.8125rem]"
+                className="h-10 font-mono text-[0.875rem]"
               />
               <Button type="submit" disabled={!answer.trim()}>
                 {t("common.continue")}

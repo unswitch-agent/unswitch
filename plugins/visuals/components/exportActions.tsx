@@ -35,7 +35,7 @@ function PrintSheet({ spec }: { spec: VisualSpec }) {
   return (
     <div className="p-2" style={{ fontFamily: '"Inter Variable", Inter, system-ui, sans-serif' }}>
       <header className="mb-5 border-b pb-3.5" style={{ borderColor: "#d8e1ee" }}>
-        <div className="mb-2 h-1.5 w-16 rounded-full" style={{ background: accent.solid }} />
+        <div className="mb-2 h-1.5 w-16 rounded-md" style={{ background: accent.solid }} />
         <h1 className="text-2xl font-bold tracking-tight" style={{ color: "#10213c" }}>
           {spec.title}
         </h1>

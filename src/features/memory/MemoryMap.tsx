@@ -93,7 +93,7 @@ function AboutPanel({ entity, graph, memories, onPick }: { entity: MemoryEntity;
   const links = graph.relations.filter((r) => r.from === entity.id || r.to === entity.id);
 
   return (
-    <section aria-label={t("memory.map.aboutAria", { name: entity.name })} className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
+    <section aria-label={t("memory.map.aboutAria", { name: entity.name })} className="rounded-2xl bg-surface p-4 sm:p-5">
       <p className="kicker">{t((TYPE[entity.type] ?? TYPE.thing).labelKey)}</p>
       <h3 className="mt-1 text-lg font-bold tracking-tight text-ink">{entity.name}</h3>
 
@@ -103,7 +103,7 @@ function AboutPanel({ entity, graph, memories, onPick }: { entity: MemoryEntity;
             const other = r.from === entity.id ? r.to : r.from;
             return (
               <li key={r.id}>
-                <button type="button" onClick={() => onPick(other)} className="min-h-8 rounded-full bg-sunken px-3 py-1 text-left text-[0.8125rem] text-ink-2 hover:bg-hover hover:text-ink">
+                <button type="button" onClick={() => onPick(other)} className="min-h-8 rounded-md bg-sunken px-3 py-1 text-left text-[0.875rem] text-ink-2 hover:bg-hover hover:text-ink">
                   {r.from === entity.id ? (
                     <>
                       {r.label} <span className="font-semibold text-ink">{name(other)}</span>
@@ -120,7 +120,7 @@ function AboutPanel({ entity, graph, memories, onPick }: { entity: MemoryEntity;
         </ul>
       )}
 
-      <h4 className="mt-4 text-[0.8125rem] font-semibold text-ink-2">
+      <h4 className="mt-4 text-[0.875rem] font-semibold text-ink-2">
         {entity.id === "self" ? t("memory.map.notesAboutYou") : t("memory.map.notesAbout", { name: entity.name })}
       </h4>
       <ul className="mt-2 divide-y divide-line">
@@ -182,7 +182,7 @@ export function MemoryMap() {
 
   return (
     <div className="space-y-4">
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+      <div className="overflow-hidden rounded-2xl bg-surface">
         <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full select-none" role="group" aria-label={t("memory.map.svgAria")}>
           {graph.relations.map((r) => {
             const a = pos.get(r.from);
@@ -255,10 +255,10 @@ export function MemoryMap() {
       {selected ? (
         <AboutPanel entity={selected} graph={graph} memories={memories} onPick={setPicked} />
       ) : (
-        <p className="text-[0.8125rem] text-ink-3">{t("memory.map.selectHint")}</p>
+        <p className="text-[0.875rem] text-ink-3">{t("memory.map.selectHint")}</p>
       )}
 
-      <details className="rounded-2xl border border-line bg-surface">
+      <details className="rounded-2xl bg-surface">
         <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink">
           {t("memory.map.listTitle")} <span className="font-normal text-ink-3">({graph.entities.length})</span>
         </summary>
@@ -271,7 +271,7 @@ export function MemoryMap() {
                   type="button"
                   onClick={() => setPicked(e.id)}
                   aria-pressed={picked === e.id}
-                  className={cn("min-h-9 rounded-full border px-3 text-[0.8125rem] transition-colors", picked === e.id ? "border-accent bg-accent-soft text-accent" : "border-line-strong text-ink-2 hover:bg-hover hover:text-ink")}
+                  className={cn("min-h-9 rounded-md border px-3 text-[0.875rem] transition-colors", picked === e.id ? "border-accent bg-accent-soft text-accent" : "border-line-strong text-ink-2 hover:bg-hover hover:text-ink")}
                 >
                   {e.name}
                 </button>

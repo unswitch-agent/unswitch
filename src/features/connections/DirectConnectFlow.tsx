@@ -6,6 +6,7 @@ import { Button, Field, Modal, Notice, SecretInput, Spinner, TextInput } from "@
 import { type MessageKey, useT } from "@/lib/i18n";
 import { api } from "@/lib/api";
 import { useApp } from "@/lib/store";
+import { ShowOnPage } from "@/features/pages/ShowOnPage";
 import { activeAccountsOf, ConnectedAccountsSummary } from "./shared";
 import { AppPasswordLink } from "./AccountSetupLinks";
 import { CalendarAccountForm } from "./CalendarAccountForm";
@@ -222,7 +223,7 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
           {isDrive ? (
             <>
               {probing ? (
-                <div className="flex items-center gap-2.5 rounded-xl border border-line bg-sunken/60 px-3.5 py-3 text-sm text-ink-2">
+                <div className="flex items-center gap-2.5 rounded-xl bg-sunken px-3.5 py-3 text-sm text-ink-2">
                   <Spinner className="size-4" />
                   {t("directConnect.checkingFolder")}
                 </div>
@@ -285,11 +286,11 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
               {conn.app === "yahoo-mail" && <AppPasswordLink provider="yahoo" />}
 
               {isProton && (
-                <div className="rounded-xl border border-line bg-sunken/50 px-3.5 py-2.5">
+                <div className="rounded-xl bg-sunken px-3.5 py-2.5">
                   <button
                     type="button"
                     onClick={() => setShowBridgeOpts((v) => !v)}
-                    className="flex w-full items-center justify-between text-left text-[0.8125rem] font-medium text-ink-2 hover:text-ink"
+                    className="flex w-full items-center justify-between text-left text-[0.875rem] font-medium text-ink-2 hover:text-ink"
                   >
                     <span>{t("directConnect.bridgeSettings")}</span>
                     {showBridgeOpts ? <ChevronDown className="size-4" aria-hidden /> : <ChevronRight className="size-4" aria-hidden />}
@@ -360,7 +361,8 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
           </span>
           <p className="mt-4 font-medium text-ink">{t("connectDialog.connectionWorking")}</p>
           <ConnectedAccountsSummary conn={conn} accounts={activeAccounts} variant="connected" />
-          <p className="mt-2 max-w-sm text-[0.8125rem] text-ink-3">{t(isMacCalendar ? "serverAccount.macLimits" : "connectDialog.realAccountReminder")}</p>
+          <p className="mt-2 max-w-sm text-[0.875rem] text-ink-3">{t(isMacCalendar ? "serverAccount.macLimits" : "connectDialog.realAccountReminder")}</p>
+          <ShowOnPage app={conn.app} onOpen={close} />
         </div>
       )}
     </Modal>

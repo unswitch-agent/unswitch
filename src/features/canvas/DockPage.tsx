@@ -103,10 +103,10 @@ function Header({ dock, phone }: { dock: Dock; phone: boolean }) {
   const full = dock.panels.length >= MAX_DOCK_PANELS;
   const open = (panel: NewDockPanel) => { close(); void openPanel(panel); };
   return (
-    <header className="flex h-12 shrink-0 items-center gap-1 border-b border-line bg-surface px-2">
+    <header className="flex h-12 shrink-0 items-center gap-1 px-2">
       <NavToggle />
       <Link to="/canvas" aria-label={t("canvas.back")} className="grid size-9 shrink-0 place-items-center rounded-xl text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:size-11"><ArrowLeft className="size-4.5" aria-hidden /></Link>
-      <h1 className="min-w-0 truncate px-1 text-[0.9375rem] font-medium text-ink"><bdi>{dock.name}</bdi></h1>
+      <h1 className="min-w-0 truncate px-1 font-display text-[1.3125rem] text-ink"><bdi>{dock.name}</bdi></h1>
       <p role="status" className={cn("shrink-0 px-1 text-xs", save === "saved" || save === "saving" ? "text-ink-3" : "text-warn", phone && save === "saved" && "sr-only")}>
         {t(save === "saving" ? "canvas.save.saving" : save === "saved" ? "canvas.save.saved" : "canvas.save.unsaved")}
       </p>
@@ -196,7 +196,7 @@ function ChatBar({ chatId, chatPanel }: { chatId: string | null; chatPanel: stri
     });
   };
   return (
-    <div className="safe-b flex min-h-14 shrink-0 items-center gap-2 border-t border-line bg-surface px-3 py-1.5">
+    <div className="safe-b flex min-h-14 shrink-0 items-center gap-2 border-t border-line bg-surface px-3 pt-1.5 [--safe-b:0.375rem]">
       <p role="status" className="min-w-0 flex-1 truncate text-sm text-ink-2">
         {review ? <StatusPill tone="warn">{t("canvas.reviewNeeded")}</StatusPill> : chat?.running ? <StatusPill tone="accent">{t("nav.working")}</StatusPill> : chat?.title ?? t("canvas.panel.chat")}
       </p>

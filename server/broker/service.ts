@@ -39,6 +39,7 @@ import {
   type HostPolicyMeta,
 } from "./host-permissions.ts";
 import { BrokerHttpMcpPool } from "./http-mcp.ts";
+import { publicPicture } from "./mail-pictures.ts";
 import { ModelDownloads } from "./model-downloads.ts";
 import { type BrokerFrame, MAX_BROKER_FRAME_BYTES, TaskPermissionRequired } from "./protocol.ts";
 import { authorizeProviderSend, ProviderCheckChannel } from "./provider-authority.ts";
@@ -750,6 +751,9 @@ export class BrokerServer {
         return true;
       case "web.send":
         return this.webPolicy.handleSend(params, ctx.abort.signal, this.transactions, ctx.unattended);
+      case "pages.picture":
+        this.transactions.picture(params.url);
+        return publicPicture(this.dataDir, String(params.url), url => this.webPolicy.webRule({ url, method: "GET" }) !== "deny", ctx.abort.signal);
       case "models.openPinned":
         return this.downloads.open(params.url, ctx.abort.signal);
       case "models.readPinned":

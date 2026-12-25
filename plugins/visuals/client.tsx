@@ -57,12 +57,12 @@ function VisualsSettingsPanel() {
   return (
     <section>
       <h3 className="mb-1 text-sm font-semibold text-ink">{t("visuals.modeTitle")}</h3>
-      <p className="mb-3 text-[0.8125rem] leading-relaxed text-ink-3">{t("visuals.modeHint")}</p>
+      <p className="mb-3 text-[0.875rem] leading-relaxed text-ink-3">{t("visuals.modeHint")}</p>
       <RadioGroup.Root value={status.mode} onValueChange={(v) => void choose(v as VisualMode)} aria-label={t("visuals.modeTitle")} className="grid gap-2" disabled={busy || !enabled}>
         <RadioCard
           value="smart"
           title={t("visuals.smartTitle")}
-          badge={<span className="rounded-full bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2 group-data-[state=checked]:bg-surface">{t("common.default")}</span>}
+          badge={<span className="rounded-md bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2 group-data-[state=checked]:bg-surface">{t("common.default")}</span>}
           description={t("visuals.smartDesc")}
         />
         <RadioCard value="on-demand" title={t("visuals.onDemandTitle")} description={t("visuals.onDemandDesc")} />

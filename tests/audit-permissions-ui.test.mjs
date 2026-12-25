@@ -151,7 +151,8 @@ it("shows the subscription notice and edits standing permissions for the selecte
     await act(async () => dialog.querySelector('[role="radio"][value="read"]').click());
     assert.deepEqual(outlook.standing, []);
     assert.equal(dialog.querySelector("details"), null);
-    assert.equal(dialog.querySelector('[role="switch"]'), null);
+    // Showing an account on the Calendar or Inbox page is a choice of its own.
+    assert.equal([...dialog.querySelectorAll('[role="switch"]')].filter(e => !e.closest('[data-consent-control="connections.details.pages"]')).length, 0);
     assert.ok(dialog.querySelector('[data-consent-control="connections.details.accountReads"]'));
     assert.ok(dialog.querySelector('[data-consent-control="connections.details.disclosure"]'));
     assert.equal(writeAction("Work"), "refuse");

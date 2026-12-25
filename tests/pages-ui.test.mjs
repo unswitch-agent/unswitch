@@ -1,0 +1,942 @@
+// Calendar, Inbox and Tasks with the person's own accounts and note, inside the real app. What the server decides is in calendar-page.test.ts and inbox-page.test.ts.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { before, beforeEach, describe, it } from "node:test";
+import { act } from "react";
+import { $, api, app, builtIn, db, main, named, now, open, press, until, wait, window } from "./helpers/app-ui.mjs";
+
+let pageApi, ApiError;
+before(async () => {
+  ({ pageApi } = await import("../src/features/pages/pageApi.ts"));
+  ({ ApiError } = await import("../src/lib/api.ts"));
+  await import("../src/features/pages/MailWriter.tsx");
+});
+
+const all = (query, root = document) => [...root.querySelectorAll(query)];
+const labels = { "mac-calendar": "Family", "caldav-calendar": "Work", "google-calendar": "alex@example.test", "imap-mail": "alex@example.test", gmail: "alex@work.example" };
+const hosted = { "google-calendar": "ca_calendar_primary", gmail: "ca_gmail_primary" };
+/** The seeded connections, with some of them signed in. */
+const connections = (states = {}) => db.resetUser(db.LOCAL_USER).connections.map(conn => {
+  const state = states[conn.app];
+  return state ? { ...conn, state: state === "expired" ? "ready" : state, accounts: [{ id: `${conn.app}-1`, label: labels[conn.app], status: state === "expired" ? "expired" : "active", connectedAt: 5,
+    ...(conn.connector === "direct" ? {} : { composioId: hosted[conn.app] }) }] } : conn;
+});
+const known = name => hosted[name] ? { app: name, accountId: hosted[name] } : { app: name, accountId: `${name}-1`, connectedAt: 5 };
+const hour = 3_600_000;
+const event = (title, hours = 1) => ({ title, start: new Date(now + hours * hour).toISOString(), end: new Date(now + (hours + 1) * hour).toISOString() });
+const source = (name, events, more = {}) => ({ ...known(name), events, checkedAt: now, ...more });
+const pages = (...sources) => ({ calendar: { sources }, inbox: { sources: [] } });
+const mail = (...sources) => ({ calendar: { sources: [] }, inbox: { sources } });
+const plain = value => JSON.parse(JSON.stringify(value));
+const dialog = () => $('[role="dialog"]');
+/** Where a message is written. The element carries its editor. */
+const editor = () => dialog()?.querySelector(".tiptap");
+const type = (input, value) => act(async () => {
+  Object.getOwnPropertyDescriptor(input.constructor.prototype, "value").set.call(input, value);
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+});
+const labelled = (name, root = document) => { const label = all("label", root).find(node => node.textContent.trim() === name); return label && document.getElementById(label.htmlFor); };
+const twice = node => act(async () => { for (const [name, detail] of [["click", 1], ["click", 2], ["dblclick", 2]]) node.dispatchEvent(new window.MouseEvent(name, { bubbles: true, detail })); });
+
+async function calendar(t, { mac = true, answer = { sources: [] }, ...state } = {}) {
+  t.mock.method(api, "macCalendarStatus", async () => ({ available: mac }));
+  const refresh = t.mock.method(api, "refreshPage", async page => app.getState().pages[page]);
+  const show = t.mock.method(api, "showOnPage", async () => answer);
+  await open(t, { path: "/calendar", pages: pages(), ...state });
+  await until(() => $("h1"), "the page is open");
+  return { refresh, show };
+}
+
+beforeEach(() => window.localStorage.clear());
+
+describe("the Calendar page", () => {
+  it("offers what is free and private first when nothing is connected", async t => {
+    for (const [mac, first] of [[true, "Mac Calendar"], [false, "CalDAV"]]) await t.test(first, async t => {
+      const { refresh } = await calendar(t, { mac, connections: connections() });
+      await until(() => all("#main li").some(row => row.textContent.includes("Recommended")) && !!named("Connect Mac Calendar") === mac, "the choices settled");
+      const rows = all("#main li").filter(row => row.textContent.endsWith("Connect"));
+      assert.match(rows[0].textContent, new RegExp(`^${first}Recommended`));
+      assert.equal(rows.filter(row => row.textContent.includes("Recommended")).length, 1);
+      assert.match(rows.at(-1).textContent, /^Outlook/);
+      await press(`Connect ${first}`);
+      assert.equal(app.getState().connectApp, mac ? "mac-calendar" : "caldav-calendar");
+      assert.equal(refresh.mock.callCount(), 0, "nothing to read yet");
+    });
+  });
+
+  it("offers the calendars that are connected already, and reads one only after the person says to show it", async t => {
+    const answer = { sources: [source("mac-calendar", [event("Dentist")])] };
+    const { refresh, show } = await calendar(t, { connections: connections({ "mac-calendar": "ready", "google-calendar": "ready" }), answer });
+    await until(() => named("Show Family on the Calendar page"), "the offer is shown");
+    assert.match(main(), /no new sign-in/);
+    assert.ok(named("Show all 2"));
+    assert.equal(refresh.mock.callCount(), 0);
+    await press("Show Family on the Calendar page");
+    await until(() => main().includes("Dentist"), "its events are shown");
+    assert.deepEqual(plain(show.mock.calls[0].arguments), ["calendar", [known("mac-calendar")], true]);
+    assert.ok(named("Show alex@example.test on the Calendar page"), "the other one is still offered above the events");
+  });
+
+  it("shows several with one press", async t => {
+    const { show } = await calendar(t, { connections: connections({ "mac-calendar": "ready", "google-calendar": "ready" }) });
+    await until(() => named("Show all 2"), "the offer is shown");
+    await press("Show all 2");
+    assert.deepEqual(plain(show.mock.calls[0].arguments), ["calendar", [known("mac-calendar"), known("google-calendar")], true]);
+  });
+
+  it("puts the offer aside, and keeps every calendar behind Add calendar", async t => {
+    await calendar(t, { connections: connections({ "mac-calendar": "ready", "google-calendar": "ready" }), pages: pages(source("mac-calendar", [event("Dentist")])) });
+    await until(() => named("Not now"), "the offer is shown");
+    await press("Not now");
+    assert.ok(!named("Show alex@example.test on the Calendar page"));
+    await press("Add calendar");
+    const dialog = $('[role="dialog"]');
+    assert.deepEqual(all('[role="switch"]', dialog).map(node => node.getAttribute("aria-checked")), ["true", "false"]);
+    assert.ok(named("Connect CalDAV", dialog), "others can be connected from here");
+  });
+
+  it("stops showing one from the same place", async t => {
+    const { show } = await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [event("Dentist")])) });
+    await until(() => main().includes("Dentist"), "its events are shown");
+    await press("Add calendar");
+    await act(async () => $('[role="dialog"] [role="switch"]').click());
+    assert.deepEqual(plain(show.mock.calls[0].arguments), ["calendar", [known("mac-calendar")], false]);
+  });
+
+  it("gives each calendar its own color when there are several", async t => {
+    const colors = () => new Set(all("#main .uc-event").map(node => node.dataset.shade));
+    await t.test("one", async t => {
+      await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [event("Dentist", 0)])) });
+      await until(() => main().includes("Dentist"), "its events are shown");
+      assert.deepEqual([...colors()], [undefined]);
+    });
+    await t.test("two", async t => {
+      await calendar(t, { connections: connections({ "mac-calendar": "ready", "caldav-calendar": "ready" }), pages: pages(source("mac-calendar", [event("Dentist", 0)]), source("caldav-calendar", [event("Launch review", 0)])) });
+      await until(() => main().includes("Launch review"), "both are shown");
+      assert.equal(colors().size, 2);
+      assert.deepEqual(all("#main .uc-calendars li").map(node => node.textContent), ["Family", "Work"]);
+    });
+  });
+
+  it("names the account that failed and still shows the others", async t => {
+    const cases = [
+      ["account", "Work (CalDAV) needs you to sign in again.", "Reconnect"],
+      ["unreachable", "Work (CalDAV) didn’t answer.", "Try again"],
+      ["permission", "Work (CalDAV) is no longer allowed here, so what came from it was removed.", "Show it again"],
+      ["off", "Work (CalDAV) is turned off in Connections, so nothing from it is shown.", "Open connection"],
+    ];
+    for (const [problem, text, button] of cases) await t.test(problem, async t => {
+      const failed = source("caldav-calendar", problem === "permission" ? [] : [event("Old review", 2)], { problem });
+      const { refresh, show } = await calendar(t, {
+        connections: connections({ "mac-calendar": "ready", "caldav-calendar": problem === "off" ? "disabled" : problem === "account" ? "expired" : "ready" }),
+        pages: pages(source("mac-calendar", [event("Dentist")]), failed),
+      });
+      await until(() => main().includes(text), "the account is named");
+      assert.ok(main().includes("Dentist"));
+      assert.equal(main().includes("Old review"), problem === "account" || problem === "unreachable");
+      const before = refresh.mock.callCount();
+      await press(button);
+      if (problem === "account") assert.deepEqual([app.getState().connectApp, app.getState().connectAddAnother], ["caldav-calendar", true]);
+      if (problem === "unreachable") assert.deepEqual(plain(refresh.mock.calls[before].arguments), ["calendar", { force: true }]);
+      if (problem === "permission") assert.deepEqual(plain(show.mock.calls[0].arguments), ["calendar", [known("caldav-calendar")], true]);
+    });
+  });
+
+  it("shows an event once when two accounts bring the same calendar, and offers to drop one", async t => {
+    const same = ["One", "Two", "Three", "Four"].map((title, index) => event(`Same ${title}`, index + 1));
+    const { show } = await calendar(t, { connections: connections({ "mac-calendar": "ready", "google-calendar": "ready" }), pages: pages(source("mac-calendar", same), source("google-calendar", same)) });
+    await until(() => main().includes("look like the same calendar"), "it says so");
+    await press("Keep only Mac Calendar");
+    assert.deepEqual(plain(show.mock.calls[0].arguments), ["calendar", [known("google-calendar")], false]);
+  });
+
+  it("looks again when the page opens, and at once on Update now", async t => {
+    const { refresh } = await calendar(t, { connections: connections({ "google-calendar": "ready" }), pages: pages(source("google-calendar", [event("Dentist")])) });
+    await until(() => refresh.mock.callCount() === 1, "it looked once");
+    assert.deepEqual(plain(refresh.mock.calls[0].arguments), ["calendar", { free: false }]);
+    await press("Update now");
+    assert.deepEqual(plain(refresh.mock.calls[1].arguments), ["calendar", { force: true }]);
+  });
+
+  const own = (title, more = {}) => ({ id: title, ...event(title, 0), ref: { key: title, version: "1", start: "x" }, ...more });
+  const can = ["create", "edit", "delete"];
+  const button = title => all("#main .uc-event").find(node => node.textContent.includes(title));
+
+  it("opens an event on a double click, and sends only what was changed", async t => {
+    const change = t.mock.method(pageApi, "changeEvent", async () => pages(source("mac-calendar", [own("Dentist, moved")], { can })).calendar);
+    const [saved] = [own("Dentist", { place: "Rua Augusta 12" })];
+    await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [saved], { can })) });
+    await until(() => button("Dentist"), "it is shown");
+    await twice(button("Dentist"));
+    await until(dialog, "its details are open");
+    assert.equal(labelled("Place", dialog()).value, "Rua Augusta 12");
+    assert.ok(named("Save", dialog()).disabled, "nothing is different yet");
+    await type(labelled("Title", dialog()), "Dentist, moved");
+    await press("Save", dialog());
+    await until(() => button("Dentist, moved"), "the calendar follows");
+    const [sent] = plain(change.mock.calls[0].arguments);
+    assert.deepEqual([sent.do, sent.account, sent.ref, sent.only, sent.event.title, sent.event.start], ["edit", known("mac-calendar"), saved.ref, ["title"], "Dentist, moved", saved.start]);
+    assert.equal(dialog(), null);
+  });
+
+  it("moves an event at once, one change after the other, and takes it back", async t => {
+    // The account answers when the test says so, with a new version and, for a new start, a new ID.
+    const waiting = [], fixed = own("Fixed", { ref: undefined, fixed: "repeats" });
+    let version = 1;
+    const change = t.mock.method(pageApi, "changeEvent", ({ event: { start, end } }) => new Promise((resolve, reject) => waiting.push({ reject, resolve: () => {
+      version++;
+      resolve(pages(source("mac-calendar", [{ ...own("Dentist"), id: start, start, end, ref: { key: "k", version: String(version), start } }, fixed], { can })).calendar);
+    } })));
+    const start = new Date(now); start.setHours(12, 0, 0, 0);
+    const first = { ...own("Dentist"), start: start.toISOString(), end: new Date(+start + hour).toISOString(), ref: { key: "k", version: "1", start: "x" } };
+    await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [first, fixed], { can })) });
+    await until(() => button("Dentist"), "it is shown");
+    const key = (title, name, more = {}) => act(async () => { button(title).dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...more })); });
+    const move = async () => { await key("Dentist", "ArrowDown", { altKey: true }); await key("Dentist", "Enter"); };
+    const begins = () => (Date.parse(app.getState().pages.calendar.sources[0].events[0].start) - start) / 60_000;
+    await move();
+    assert.equal(begins(), 15, "it is there before the account knows");
+    await move();
+    assert.deepEqual([begins(), change.mock.callCount()], [30, 1], "the second change waits, because it needs the event's new version");
+    await act(async () => waiting.shift().resolve());
+    await until(() => waiting.length, "the second change is on its way");
+    assert.equal(begins(), 30, "the first answer doesn't pull it back");
+    const sent = plain(change.mock.calls.map(call => call.arguments[0]));
+    assert.deepEqual(sent.map(item => [item.do, item.only, item.ref.version, (Date.parse(item.event.start) - start) / 60_000]), [["edit", ["start", "end"], "1", 15], ["edit", ["start", "end"], "2", 30]]);
+    await act(async () => waiting.shift().resolve());
+    await until(() => app.getState().toasts.length === 2, "it says where it went");
+    assert.match(app.getState().toasts[1].text, /^Moved to .*12:30/);
+    await act(async () => app.getState().toasts[1].undo.run());
+    assert.equal(begins(), 15, "back to where it was before that move");
+    await until(() => waiting.length, "that is a change of its own");
+    await act(async () => waiting.shift().reject(new Error("offline")));
+    await until(() => begins() === 30, "it stands where the account has it when that fails");
+    await key("Fixed", "ArrowDown", { altKey: true });
+    await key("Fixed", "Enter");
+    assert.equal(change.mock.callCount(), 3, "what can't be changed can't be moved");
+  });
+
+  it("deletes one only when that can't be taken back anymore", async t => {
+    const change = t.mock.method(pageApi, "changeEvent", async () => pages(source("mac-calendar", [], { can })).calendar);
+    await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [own("Dentist")], { can })) });
+    await until(() => button("Dentist"), "it is shown");
+    await twice(button("Dentist"));
+    await until(dialog, "its details are open");
+    await press("Delete", dialog());
+    assert.ok(!dialog() && !button("Dentist"), "it leaves the page at once");
+    await press("Undo");
+    assert.ok(button("Dentist"), "it is back");
+    assert.equal(change.mock.callCount(), 0, "and the calendar never knew");
+    await twice(button("Dentist"));
+    await until(dialog, "its details are open");
+    await press("Delete", dialog());
+    await press("Dismiss");
+    assert.equal(change.mock.calls[0].arguments[0].do, "delete");
+    await until(() => !app.getState().pages.calendar.sources[0].events.length, "it is gone from the calendar");
+  });
+
+  it("asks which ones of a series a change is for", async t => {
+    const change = t.mock.method(pageApi, "changeEvent", async () => pages(source("mac-calendar", [], { can })).calendar);
+    const one = (id, more) => own(id, { title: "Standup", ref: { key: id, version: "1", start: "x", series: "s" }, repeats: "series", ...more });
+    const list = [one("first"), one("second", { start: new Date(now + 3 * hour).toISOString() }), one("third", { repeats: "alone", title: "Standup with Ana" }), own("Dentist")];
+    await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", list, { can })) });
+    const open = async title => { await until(() => button(title), "it is shown"); await twice(button(title)); await until(dialog, "its details are open"); };
+    const choice = name => all("[role=radio]", dialog()).find(node => node.textContent === name);
+    await open("Standup");
+    assert.equal(choice("Only this one").getAttribute("aria-checked"), "true", "the smaller change comes first");
+    const start = labelled("Starts", dialog()), day = start.value;
+    await type(start, `2031-05-06${day.slice(10)}`);
+    assert.ok(choice("All of them").disabled && /Only one of them can move/.test(dialog().textContent));
+    await type(start, day);
+    await act(async () => choice("All of them").click());
+    await type(labelled("Title", dialog()), "Daily");
+    await press("Save", dialog());
+    await until(() => change.mock.callCount(), "it is saved");
+    assert.equal(plain(change.mock.calls[0].arguments[0]).which, "all");
+    await act(async () => app.setState({ toasts: [], pages: pages(source("mac-calendar", list, { can })) }));
+    await open("Standup with Ana");
+    assert.ok(!choice("All of them") && /changed by itself/.test(dialog().textContent), "it no longer follows the others");
+    await press("Cancel", dialog());
+    await open("Standup");
+    await act(async () => choice("All of them").click());
+    await press("Delete all of them", dialog());
+    assert.ok(!button("Standup") && button("Dentist"), "all of them leave the page");
+    await press("Dismiss");
+    assert.deepEqual([change.mock.calls[1].arguments[0].do, change.mock.calls[1].arguments[0].which], ["delete", "all"]);
+  });
+
+  it("says who may be told before anyone is", async t => {
+    const change = t.mock.method(pageApi, "changeEvent", async () => pages(source("icloud-calendar", [], { can })).calendar);
+    const guests = { count: 2, who: ["ana@example.test", "tom@example.test"] }, start = new Date(now);
+    start.setHours(12, 0, 0, 0);
+    const review = own("Review", { start: start.toISOString(), end: new Date(+start + hour).toISOString(), ref: { url: "https://calendar.example.test/one.ics", version: "1" }, guests });
+    await calendar(t, { connections: connections({ "icloud-calendar": "ready" }), pages: pages(source("icloud-calendar", [review], { can })) });
+    await until(() => button("Review"), "it is shown");
+    const key = (name, more = {}) => act(async () => { button("Review").dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...more })); });
+    await key("ArrowDown", { altKey: true });
+    await key("Enter");
+    await until(dialog, "moving it opens it first");
+    assert.match(dialog().textContent, /May be told about a change: ana@example\.test and tom@example\.test/);
+    assert.match(labelled("Starts", dialog()).value, /T12:15$/);
+    assert.equal(change.mock.callCount(), 0);
+    await press("Save", dialog());
+    const [sent] = plain(change.mock.calls[0].arguments);
+    assert.deepEqual([sent.guests, sent.which, sent.only], [guests, undefined, ["start", "end"]]);
+  });
+
+  it("adds an event to the calendar the person chooses", async t => {
+    const change = t.mock.method(pageApi, "changeEvent", async () => pages(source("mac-calendar", [], { can })).calendar);
+    await calendar(t, { connections: connections({ "mac-calendar": "ready", "google-calendar": "ready" }), pages: pages(source("mac-calendar", [own("Dentist")], { can }), source("google-calendar", [], { can: ["create"] })) });
+    await until(() => named("New event"), "there is room for more");
+    await press("New event");
+    await until(dialog, "the form is open");
+    assert.ok(named("Add event", dialog()).disabled, "it needs a title");
+    await type(labelled("Title", dialog()), "Lunch");
+    await press("Add event", dialog());
+    const [sent] = plain(change.mock.calls[0].arguments);
+    assert.deepEqual([sent.do, sent.account, sent.event.title], ["create", known("mac-calendar"), "Lunch"]);
+    assert.equal(Date.parse(sent.event.end) - Date.parse(sent.event.start), hour);
+  });
+
+  it("says why an event can only be looked at", async t => {
+    for (const [fixed, words] of [["repeats", /It repeats/], ["guests", /doesn’t say who/], ["invited", /Someone else set this up/], ["calendar", /can only be looked at/]]) await t.test(fixed, async t => {
+      await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [own("Standup", { ref: undefined, fixed })], { can })) });
+      await until(() => button("Standup"), "it is shown");
+      await twice(button("Standup"));
+      await until(dialog, "its details are open");
+      assert.match(dialog().textContent, words);
+      assert.ok(!named("Save", dialog()));
+    });
+  });
+
+  it("sends the chosen event, or the days in view, along with what is typed", async t => {
+    await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [own("Dentist")], { can })) });
+    const chip = () => $(".composer-about").textContent;
+    await until(() => button("Dentist"), "it is shown");
+    assert.match(chip(), /, 1 event$/);
+    await act(async () => button("Dentist").click());
+    assert.equal(chip(), "“Dentist”");
+  });
+});
+
+it("Start leaves out accounts that count against a limit", async t => {
+  const refresh = t.mock.method(api, "refreshPage", async page => app.getState().pages[page]);
+  await t.test("hosted", async t => {
+    await open(t, { path: "/start", connections: connections({ "google-calendar": "ready" }), pages: pages(source("google-calendar", [event("Dentist")])) });
+    await until(() => $(".start"), "Start is open");
+    await act(async () => wait(20));
+    assert.equal(refresh.mock.callCount(), 0);
+  });
+  await t.test("on this computer", async t => {
+    await open(t, { path: "/start", connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [event("Dentist")])) });
+    await until(() => refresh.mock.callCount() === 1, "it looked");
+    assert.deepEqual(plain(refresh.mock.calls[0].arguments), ["calendar", { free: true }]);
+  });
+});
+
+describe("the Inbox page", () => {
+  const post = (id, from, subject, more = {}) => ({ id, from, subject, address: `${from.toLowerCase()}@example.test`, at: new Date(now - hour).toISOString(), ...more });
+  const box = (name, messages, more = {}) => { const { events: _events, ...rest } = source(name, [], more); return { ...rest, messages }; };
+  const inbox = async (t, { answer = { sources: [] }, ...state } = {}) => {
+    const refresh = t.mock.method(api, "refreshPage", async page => app.getState().pages[page]);
+    const show = t.mock.method(api, "showOnPage", async () => answer);
+    const send = t.mock.method(app.getState(), "send", async () => assert.fail("no chat is needed"));
+    await open(t, { path: "/inbox", pages: pages(), send, ...state });
+    await until(() => $("h1"), "the page is open");
+    return { refresh, show, send };
+  };
+
+  it("recommends the free and private one first, with nothing about prompts or schedules", async t => {
+    await inbox(t, { connections: connections() });
+    await until(() => named("Connect IMAP / SMTP"), "the choices are shown");
+    const rows = all("#main li").filter(row => row.textContent.endsWith("Connect"));
+    assert.match(rows[0].textContent, /^IMAP \/ SMTPRecommended/);
+    assert.equal(rows.length, 6);
+    assert.doesNotMatch(main(), /schedule|sample|example/i);
+  });
+
+  it("shows only the person's mail, and its settings are the accounts", async t => {
+    const copied = builtIn.map(tile => tile.id === "tile_inbox" ? { ...tile, updatedAt: now, updatedBy: "assistant", instructions: "Unread mail.", content: { type: "inbox", messages: [{ id: "x", from: "Bot", subject: "A copy" }] } } : tile);
+    const update = t.mock.method(api, "refreshTile", async () => assert.fail("no assistant fills this page"));
+    const { refresh } = await inbox(t, { connections: connections({ "imap-mail": "ready" }), pages: mail(box("imap-mail", [post("m1", "Ana", "Dinner on Friday?")])), tiles: copied });
+    await until(() => main().includes("Dinner on Friday?"), "the mail is shown");
+    assert.doesNotMatch(main(), /A copy|Filled by/);
+    for (const name of ["Tile options", "Empty it"]) assert.ok(!named(name));
+    await press("Update now");
+    assert.deepEqual([update.mock.callCount(), refresh.mock.calls.at(-1).arguments[1].force], [0, true]);
+    await act(async () => all("#main button").find(node => node.textContent.startsWith("1 mail account")).click());
+    await until(dialog, "the accounts are open");
+    assert.match(dialog().textContent, /Your mail accounts/);
+    assert.ok(dialog().querySelector('[role="switch"][aria-checked="true"]'));
+    assert.equal(dialog().querySelector("textarea"), null, "there is nothing to instruct");
+  });
+
+  it("shows a mailbox that is connected already with one press, without a chat or a schedule", async t => {
+    const { show, send } = await inbox(t, { connections: connections({ gmail: "ready" }), answer: { sources: [box("gmail", [post("m1", "Ana", "Dinner on Friday?", { unread: true })])] } });
+    await until(() => named("Show alex@work.example in Inbox"), "the offer is shown");
+    await press("Show alex@work.example in Inbox");
+    await until(() => main().includes("Dinner on Friday?"), "its mail is shown");
+    assert.deepEqual(plain(show.mock.calls[0].arguments), ["inbox", [known("gmail")], true]);
+    assert.equal(send.mock.callCount(), 0);
+  });
+
+  it("reads the text only when the message is opened, and never runs what is in it", async t => {
+    const read = t.mock.method(pageApi, "openMessage", async () => ({ text: "See https://example.com/menu. <img src=x onerror=alert(1)>", links: [{ label: "Pay now", href: "https://pay.example.net/x" }, { label: "Bad", href: "javascript:alert(1)" }], files: [{ name: "menu.pdf", part: "2", size: 9 }] }));
+    await inbox(t, { connections: connections({ "imap-mail": "ready" }), pages: mail(box("imap-mail", [post("text-1", "Ana", "Dinner on Friday?"), post("text-2", "Tomás", "Notes")])) });
+    await until(() => main().includes("Dinner on Friday?"), "the list is shown");
+    assert.equal(read.mock.callCount(), 0);
+    await act(async () => all("#main button").find(node => node.textContent.includes("Dinner on Friday?")).click());
+    await until(() => main().includes("menu.pdf"), "the message is open");
+    assert.deepEqual(read.mock.calls.map(call => call.arguments), [["text-1"]]);
+    assert.equal($("#main .uc-reader img"), null);
+    assert.deepEqual(all("#main .uc-reader a").map(node => node.getAttribute("href")), ["https://example.com/menu", "https://pay.example.net/x"]);
+    assert.match(main(), /pay\.example\.net/, "a link says where it goes");
+  });
+
+  it("keeps the list when a message can't be opened, and tries again", async t => {
+    let fail = true;
+    t.mock.method(pageApi, "openMessage", async () => { if (fail) throw new Error("offline"); return { text: "Eight o’clock.", links: [], files: [] }; });
+    await inbox(t, { connections: connections({ "imap-mail": "ready" }), pages: mail(box("imap-mail", [post("retry-1", "Ana", "Dinner on Friday?")])) });
+    await until(() => main().includes("Dinner on Friday?"), "the list is shown");
+    await act(async () => all("#main button").find(node => node.textContent.includes("Dinner on Friday?")).click());
+    await until(() => main().includes("couldn’t be opened"), "it says so");
+    fail = false;
+    await press("Try again");
+    await until(() => main().includes("Eight o’clock."), "the text is shown");
+  });
+
+  it("names the account that failed and still shows the other's mail", async t => {
+    await inbox(t, { connections: connections({ "imap-mail": "ready", gmail: "ready" }), pages: mail(box("imap-mail", [post("a", "Ana", "Dinner on Friday?")]), box("gmail", [], { problem: "account" })) });
+    await until(() => main().includes("alex@work.example (Gmail) needs you to sign in again."), "the account is named");
+    assert.ok(main().includes("Dinner on Friday?"));
+  });
+
+  const mailbox = (t, messages, more) => inbox(t, { connections: connections({ "imap-mail": "ready" }), pages: mail(box("imap-mail", messages)), ...more });
+  const at = (id, from, subject, more) => post(id, from, subject, { ref: JSON.stringify(["INBOX", id, "7"]), ...more });
+  const openRow = subject => act(async () => all("#main button").find(node => node.textContent.includes(subject)).click());
+
+  it("shows a message with its own formatting in a frame that can't run or load anything", async t => {
+    t.mock.method(pageApi, "openMessage", async () => ({ text: "Hello", html: '<h1>Hello</h1><img data-picture="0">', pictures: ["https://news.example.com/a.png"], links: [], files: [] }));
+    const load = t.mock.method(pageApi, "pictures", async () => ({ pictures: {} }));
+    await mailbox(t, [at("rich-1", "News", "December")]);
+    await until(() => main().includes("December"), "the list is shown");
+    await openRow("December");
+    await until(() => $("#main iframe"), "the message is open");
+    const frame = $("#main iframe");
+    assert.doesNotMatch(frame.getAttribute("sandbox"), /allow-(?:scripts|forms|top-navigation|modals|downloads)/);
+    assert.match(frame.getAttribute("srcdoc"), /default-src 'none'; style-src 'unsafe-inline'; img-src data:/);
+    assert.doesNotMatch(frame.getAttribute("srcdoc"), /news\.example\.com/);
+    assert.equal(load.mock.callCount(), 0);
+    await press("Show pictures");
+    assert.deepEqual(load.mock.calls[0].arguments, [["https://news.example.com/a.png"]]);
+  });
+
+  it("answers and forwards from the page", async t => {
+    t.mock.method(pageApi, "openMessage", async () => ({ text: "Eight?", to: "alex@example.test, Bo <bo@example.test>", own: "alex@example.test", messageId: "<one@example.test>", links: [], files: [{ name: "menu.pdf", part: "2" }] }));
+    const mailed = t.mock.method(pageApi, "sendMail", async () => ({ ok: true }));
+    const first = at("reply-1", "Ana", "Dinner");
+    await mailbox(t, [first]);
+    await until(() => main().includes("Dinner"), "the list is shown");
+    await openRow("Dinner");
+    await until(() => named("Reply all") && !named("Reply all").disabled, "the message is open");
+    await press("Reply all");
+    await until(dialog, "the answer is open");
+    await until(() => editor() && !named("Send", dialog()).disabled, "the text is there");
+    assert.match(editor().textContent, /Eight\?/);
+    await act(async () => { editor().editor.commands.insertContentAt(1, "Yes."); });
+    await press("Send", dialog());
+    await until(() => !dialog(), "it is sent");
+    const [sent] = plain(mailed.mock.calls[0].arguments);
+    assert.deepEqual([sent.account, sent.to, sent.subject, sent.answers, sent.forwards], [known("imap-mail"), "ana@example.test, Bo <bo@example.test>", "Re: Dinner", "<one@example.test>", undefined]);
+    assert.match(sent.text, /^Yes\.\n\n[^\n]*Ana[^\n]*\n> Eight\?$/);
+    assert.match(sent.html, /<blockquote type="cite"><div>Eight\?<\/div><\/blockquote>/);
+    await press("Forward");
+    await until(dialog, "the copy is open");
+    assert.ok(named("Send", dialog()).disabled, "it needs someone to go to");
+    await type(labelled("To", dialog()), "cy@example.test");
+    await until(() => !named("Send", dialog()).disabled, "the text is there");
+    await press("Send", dialog());
+    await until(() => mailed.mock.callCount() === 2, "it is sent");
+    assert.deepEqual([mailed.mock.calls[1].arguments[0].forwards, mailed.mock.calls[1].arguments[0].subject], [first.ref, "Fwd: Dinner"]);
+  });
+
+  it("writes with formatting and files, keeps what was left behind, and says why it can't go", async t => {
+    const mailed = t.mock.method(pageApi, "sendMail", async () => { throw Object.assign(new ApiError("x", 422)); });
+    const files = [], given = t.mock.method(pageApi, "sendFile", async blob => { files.push(await blob.text()); });
+    await mailbox(t, [at("write-1", "Ana", "Dinner")]);
+    await until(() => named("New message"), "the list is shown");
+    await press("New message");
+    await until(() => editor(), "the window is open");
+    assert.ok(named("Send", dialog()).disabled);
+    await type(labelled("To", dialog()), "cy@example.test");
+    await act(async () => { editor().editor.commands.setContent("<p>Here is <strong>the plan</strong></p><p></p><p>Alex</p>", { emitUpdate: true }); });
+    const choose = (...list) => act(async () => { const input = $('[role="dialog"] input[type=file]'); Object.defineProperty(input, "files", { configurable: true, value: list }); input.dispatchEvent(new window.Event("change", { bubbles: true })); });
+    const plan = new File(["Meet at eight."], "plan.txt", { type: "text/plain" });
+    await choose(plan, plan, new File([], "empty.txt"));
+    assert.match(dialog().textContent, /“empty\.txt” is empty/);
+    assert.ok(named("Send", dialog()).disabled);
+    await press("Remove empty.txt", dialog());
+    await press("Close", dialog());
+    await until(() => !dialog(), "it is put away");
+    await press("New message");
+    await until(() => editor()?.textContent.includes("the plan") && !named("Send", dialog()).disabled, "it is as it was left");
+    assert.match(dialog().textContent, /plan\.txt/);
+    await press("Send", dialog());
+    await until(() => mailed.mock.callCount() === 1 && /password or key/.test(dialog().textContent), "the refusal is explained");
+    const [sent] = plain(mailed.mock.calls[0].arguments);
+    assert.equal(sent.text, "Here is the plan\n\nAlex");
+    assert.match(sent.html, /<div>Here is <strong>the plan<\/strong><\/div><div><br><\/div><div>Alex<\/div>/);
+    assert.deepEqual([sent.files, files], [[{ name: "plan.txt", type: "text/plain", bytes: 14, sha256: createHash("sha256").update("Meet at eight.").digest("hex") }], ["Meet at eight."]]);
+    given.mock.mockImplementation(async () => { throw new Error("gone"); });
+    await press("Send", dialog());
+    await until(() => /can’t be read any more/.test(dialog().textContent), "a file that went missing is named as the reason");
+    assert.equal(mailed.mock.callCount(), 1);
+    await press("Discard", dialog());
+  });
+
+  it("deletes the ticked messages at once, and brings them back when the account says no", async t => {
+    let fail;
+    const change = t.mock.method(pageApi, "changeMail", () => new Promise((_, reject) => { fail = reject; }));
+    const rows = [at("tick-1", "Ana", "Dinner"), at("tick-2", "Bo", "Lunch"), at("tick-3", "Cy", "Tea")];
+    const { refresh } = await mailbox(t, rows);
+    await until(() => main().includes("Tea"), "the list is shown");
+    const before = app.getState().pages;
+    for (const name of ["Choose Ana, Dinner", "Choose Cy, Tea"]) await act(async () => all("#main [role=checkbox]").find(node => node.getAttribute("aria-label") === name).click());
+    assert.match(main(), /2 chosen/);
+    assert.equal($(".composer-about").textContent, "2 messages");
+    await press("Delete");
+    assert.deepEqual(plain(change.mock.calls[0].arguments), [{ account: known("imap-mail"), do: "trash", refs: [rows[0].ref, rows[2].ref] }]);
+    assert.ok(!main().includes("Dinner") && main().includes("Lunch"));
+    refresh.mock.mockImplementation(async page => before[page]);
+    await act(async () => fail(Object.assign(new Error("x"), { status: 409 })));
+    await until(() => main().includes("Dinner"), "they are back");
+    assert.equal(app.getState().toasts.length, 1);
+  });
+
+  it("acts on one message from its row, and on the ticked ones with the Delete key", async t => {
+    const change = t.mock.method(pageApi, "changeMail", async () => ({ ok: true }));
+    const rows = [at("key-1", "Ana", "Dinner"), at("key-2", "Bo", "Lunch"), at("key-3", "Cy", "Tea"), at("key-4", "Di", "Cake")];
+    await mailbox(t, rows);
+    await until(() => main().includes("Cake"), "the list is shown");
+    const row = name => all("#main .uc-inbox-list li").find(node => node.textContent.includes(name));
+    const key = (node, name) => act(async () => { node.focus(); node.dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
+    await act(async () => named("Archive", row("Ana")).click());
+    await key(row("Bo").querySelector("[data-message]"), "Delete");
+    for (const name of ["Cy", "Di"]) await act(async () => row(name).querySelector("[role=checkbox]").click());
+    await key(row("Di").querySelector("[role=checkbox]"), "Delete");
+    const search = $('#main input[aria-label="Search mail"]');
+    await key(search, "Delete");
+    assert.deepEqual(change.mock.calls.map(({ arguments: [asked] }) => [asked.do, asked.refs.length]), [["archive", 1], ["trash", 1], ["trash", 2]], "a key typed in the search is only typing");
+  });
+
+  it("leaves out the ticked messages that can't be deleted, and says why", async t => {
+    const change = t.mock.method(pageApi, "changeMail", async () => ({ ok: true }));
+    const both = connections({ "imap-mail": "ready", gmail: "ready" }).map(conn => conn.app === "gmail" ? { ...conn, access: "read" } : conn);
+    await inbox(t, { connections: both, pages: mail(box("imap-mail", [at("mix-1", "Ana", "Dinner")]), box("gmail", [post("mix-2", "Bo", "Lunch")])) });
+    await until(() => main().includes("Lunch"), "both are shown");
+    const tick = name => act(async () => all("#main .uc-inbox-list li").find(node => node.textContent.includes(name)).querySelector("[role=checkbox]").click());
+    await tick("Ana");
+    assert.ok(named("Delete", $(".uc-chosen")));
+    assert.equal($(".uc-chosen .mail-why"), null);
+    await tick("Bo");
+    assert.match($(".uc-chosen .mail-why").textContent, /Skips mail in Gmail, which is set to read only/);
+    await act(async () => named("Delete", $(".uc-chosen")).click());
+    assert.deepEqual(plain(change.mock.calls.map(({ arguments: [asked] }) => [asked.account.app, asked.do, asked.refs.length])), [["imap-mail", "trash", 1]], "the rest goes");
+    assert.ok(main().includes("Lunch") && !main().includes("Dinner"));
+    await tick("Bo");
+    assert.ok(!named("Delete", $(".uc-chosen")), "alone, nothing can be done with it");
+    assert.match($(".uc-chosen .mail-why").textContent, /Gmail is set to read only in Connections/);
+  });
+
+  it("puts deleted messages back with a click of its own", async t => {
+    const undo = [{ account: known("imap-mail"), do: "move", refs: [JSON.stringify(["Trash", 9, "3"])], to: "INBOX" }];
+    const change = t.mock.method(pageApi, "changeMail", async ({ do: action }) => action === "trash" ? { ok: true, undo } : { ok: true });
+    const { refresh } = await mailbox(t, [at("back-1", "Ana", "Dinner"), at("back-2", "Bo", "Lunch")]);
+    await until(() => main().includes("Dinner"), "the list is shown");
+    const before = app.getState().pages;
+    await act(async () => all("#main [role=checkbox]").find(node => node.getAttribute("aria-label") === "Choose Ana, Dinner").click());
+    await press("Delete");
+    await until(() => named("Undo"), "it can be taken back");
+    assert.ok(!main().includes("Dinner"));
+    refresh.mock.mockImplementation(async page => before[page]);
+    await press("Undo");
+    await until(() => main().includes("Dinner"), "it is back");
+    assert.deepEqual(plain(change.mock.calls[1].arguments), undo);
+    assert.ok(!named("Undo"), "taking it back is the end of it");
+  });
+
+  it("opens the account's other folders", async t => {
+    t.mock.method(pageApi, "folders", async () => ({ folders: [{ ref: "INBOX", name: "Inbox", role: "inbox" }, { ref: "Travel", name: "Travel", unread: 2 }] }));
+    const look = t.mock.method(pageApi, "folder", async () => ({ messages: [at("far-1", "Air", "Itinerary")] }));
+    await mailbox(t, [at("near-1", "Ana", "Dinner")]);
+    await until(() => main().includes("Dinner"), "the inbox is shown");
+    const menu = all("#main button").find(node => node.textContent.startsWith("Folders"));
+    await act(async () => menu.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 })));
+    const item = () => all('[role^="menuitem"]').find(node => node.textContent.includes("Travel"));
+    await until(item, "the folders are listed");
+    await act(async () => item().click());
+    await until(() => main().includes("Itinerary"), "the folder is shown");
+    assert.deepEqual(plain(look.mock.calls.map(call => call.arguments)), [[known("imap-mail"), "Travel", true], [known("imap-mail"), "Travel", false]]);
+    assert.ok(!main().includes("Dinner"));
+    assert.equal($(".composer-about").textContent, "Travel, 1 message");
+  });
+
+  it("shows a known folder at once, and keeps it when the look behind it fails", async t => {
+    t.mock.method(pageApi, "folders", async () => ({ folders: [{ ref: "Travel", name: "Travel" }] }));
+    let answer, asked = 0;
+    t.mock.method(pageApi, "folder", (_account, _folder, kept) => { asked++; return kept ? Promise.resolve({ messages: [at("far-1", "Air", "Itinerary")], checkedAt: Date.now() - 600_000 }) : new Promise((resolve, reject) => { answer = { resolve, reject }; }); });
+    await mailbox(t, [at("near-1", "Ana", "Dinner")]);
+    await until(() => main().includes("Dinner"), "the inbox is shown");
+    const menu = all("#main button").find(node => node.textContent.startsWith("Folders"));
+    await act(async () => menu.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 })));
+    const item = () => all('[role^="menuitem"]').find(node => node.textContent.includes("Travel"));
+    await until(item, "the folders are listed");
+    await act(async () => item().click());
+    await until(() => main().includes("Itinerary") && answer, "last time's list is there while the account is asked");
+    await act(async () => answer.reject(new Error("offline")));
+    await until(() => main().includes("what it held last time"), "it says that the list is old");
+    assert.ok(main().includes("Itinerary"));
+    await press("Try again");
+    await act(async () => answer.resolve({ messages: [at("far-2", "Air", "New gate")], checkedAt: Date.now() }));
+    await until(() => main().includes("New gate"), "the new list replaces it");
+    assert.ok(!main().includes("last time"));
+    assert.equal(asked, 3);
+  });
+
+  it("narrows the list while typing, and looks further on Enter", async t => {
+    const search = t.mock.method(pageApi, "search", async () => ({ found: [{ ...known("imap-mail"), messages: [at("old-1", "Bo", "Dinner in May")] }] }));
+    t.mock.method(pageApi, "openMessage", async () => ({ text: "Eight?", links: [], files: [] }));
+    const change = t.mock.method(pageApi, "changeMail", async () => ({ ok: true }));
+    await mailbox(t, [at("near-1", "Ana", "Dinner"), at("near-2", "Rui", "Invoice")]);
+    await until(() => main().includes("Invoice"), "the inbox is shown");
+    const field = $('#main input[aria-label="Search mail"]');
+    await type(field, " ana  dinn");
+    assert.ok(main().includes("Dinner") && !main().includes("Invoice"));
+    assert.equal(search.mock.callCount(), 0, "typing asks no account");
+    assert.equal($(".composer-about").textContent, "“ana  dinn”, 1 message");
+    await type(field, "may");
+    assert.ok(main().includes("Press Enter to look further back"));
+    await act(async () => field.form.requestSubmit());
+    await until(() => main().includes("Dinner in May"), "the result is shown");
+    assert.deepEqual(plain(search.mock.calls[0].arguments), ["may", null]);
+    assert.ok(main().includes("1 message found"));
+    assert.ok(field.isConnected, "the field stays where it is");
+    await openRow("Dinner in May");
+    await press("Delete");
+    assert.deepEqual(plain(change.mock.calls[0].arguments[0].refs), [JSON.stringify(["INBOX", "old-1", "7"])]);
+    await until(() => !main().includes("Dinner in May"), "a result follows a change like any other row");
+    await press("Clear the search");
+    assert.ok(main().includes("Invoice"));
+    search.mock.mockImplementation(async () => ({ found: [{ ...known("imap-mail"), messages: [], problem: true }] }));
+    await type(field, "may");
+    await act(async () => field.form.requestSubmit());
+    await until(() => main().includes("Couldn’t search"), "an account that can't be searched is named");
+    assert.ok(!main().includes("Nothing found"), "it doesn't claim there is nothing");
+  });
+
+  it("makes a task of an email, and leads from the task back to it", async t => {
+    const mail = "<msg_fixture_0001@example.test>";
+    t.mock.method(pageApi, "openMessage", async () => ({ text: "Shall we?", messageId: mail, links: [], files: [] }));
+    const task = { id: "t", title: "Dinner on Friday", status: "todo", mail };
+    const page = items => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do" }, items, notes: ["To-Do.md"] });
+    const add = t.mock.method(pageApi, "addTask", async () => ({ ...page([task]), added: "t" }));
+    const drop = t.mock.method(pageApi, "deleteTask", async () => page([]));
+    await mailbox(t, [at("task-1", "Ana", "RE: Fwd: Dinner on Friday")]);
+    await until(() => main().includes("Dinner"), "the list is shown");
+    await openRow("Dinner on Friday");
+    await until(() => named("Make a task") && !named("Make a task").disabled, "the message can become a task");
+    assert.ok(!named("Add to calendar"), "there is no calendar to add to");
+    await press("Make a task");
+    await until(dialog, "the form is open");
+    assert.equal(labelled("Task", dialog()).value, "Dinner on Friday");
+    await type(labelled("Due", dialog()), "2026-12-29");
+    await press("Add task", dialog());
+    await until(() => !dialog(), "it is saved");
+    assert.deepEqual(plain(add.mock.calls[0].arguments), [{ title: "Dinner on Friday", due: "2026-12-29", mail }]);
+    await press("Undo");
+    assert.deepEqual(plain(drop.mock.calls[0].arguments), ["t"]);
+  });
+
+  const inboxOf = messages => mail(box("imap-mail", messages));
+  it("opens the email behind a task, also when it is not in the list anymore", async t => {
+    const id = "<msg_fixture_0001@example.test>";
+    const linked = t.mock.method(pageApi, "linked", async () => ({ found: [{ ...known("imap-mail"), messages: [at("linked-1", "Bo", "Dinner in May")] }] }));
+    t.mock.method(pageApi, "openMessage", async () => ({ text: "Eight o’clock.", messageId: id, links: [], files: [] }));
+    t.mock.method(api, "tasksPage", async () => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do" }, items: [{ id: "a", title: "Answer Bo", status: "todo", mail: id }], notes: ["To-Do.md"] }));
+    t.mock.method(api, "refreshPage", async page => app.getState().pages[page]);
+    await open(t, { path: "/tasks", tasksPage: null, connections: connections({ "imap-mail": "ready" }), pages: inboxOf([at("near-1", "Ana", "Lunch")]) });
+    const go = async () => {
+      await until(() => named("Details of Answer Bo"), "the task is shown");
+      await press("Details of Answer Bo");
+      await until(dialog, "its details are open");
+      await press("Open the email", dialog());
+    };
+    await go();
+    await until(() => main().includes("Eight o’clock."), "the email is open on the Inbox page");
+    assert.deepEqual(linked.mock.calls[0].arguments, [id]);
+    assert.equal($("#main input[aria-label='Search mail']").value, "Dinner in May");
+    const here = query => $(`.pivot-page:not([inert]) ${query}`);
+    assert.equal(here(".composer-about").textContent, "“Dinner in May”");
+    assert.equal(dialog(), null, "nothing covers it");
+    await act(async () => named("Clear the search").click());
+    assert.ok(main().includes("Lunch"), "the inbox is one press away");
+    // Once more, with the Inbox page there already beside the tasks.
+    await act(async () => $('[data-tab="tile_tasks"]').click());
+    await until(() => !here(".mail-search"), "the tasks are in front again");
+    await go();
+    await until(() => here(".composer-about")?.textContent === "“Dinner in May”" && here(".mail-search"), "it opens there too");
+    assert.ok(main().includes("Eight o’clock."));
+  });
+
+  it("says so when the email is gone", async t => {
+    t.mock.method(pageApi, "linked", async () => ({ found: [{ ...known("imap-mail"), messages: [] }] }));
+    t.mock.method(api, "tasksPage", async () => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do" }, items: [{ id: "a", title: "Answer Bo", status: "todo", mail: "<gone@example.test>" }], notes: ["To-Do.md"] }));
+    await open(t, { path: "/tasks", tasksPage: null });
+    await until(() => named("Details of Answer Bo"), "the task is shown");
+    await press("Details of Answer Bo");
+    await until(dialog, "its details are open");
+    await press("Open the email", dialog());
+    await until(() => app.getState().toasts.length, "it says why nothing opens");
+    assert.match(app.getState().toasts[0].text, /isn’t in the accounts/);
+    assert.ok(dialog(), "the task stays open");
+  });
+
+  it("makes an event of an email, with the time its text names", async t => {
+    const next = new Date(new Date().getFullYear() + 1, 4, 8, 15, 30), can = ["create"];
+    t.mock.method(pageApi, "openMessage", async () => ({ text: `Shall we meet on 8 May ${next.getFullYear()} at 15:30?\nhttps://meet.google.com/abc-defg-hij`, messageId: "<msg_fixture_0001@example.test>", links: [], files: [] }));
+    const change = t.mock.method(pageApi, "changeEvent", async () => pages(source("mac-calendar", [], { can })).calendar);
+    const both = { calendar: { sources: [source("mac-calendar", [], { can })] }, inbox: mail(box("imap-mail", [at("event-1", "Ana", "Kick-off")])).inbox };
+    await mailbox(t, [], { connections: connections({ "imap-mail": "ready", "mac-calendar": "ready" }), pages: both });
+    await until(() => main().includes("Kick-off"), "the list is shown");
+    await openRow("Kick-off");
+    await until(() => named("Add to calendar") && !named("Add to calendar").disabled, "the message can become an event");
+    await press("Add to calendar");
+    await until(dialog, "the form is open");
+    assert.match(dialog().textContent, /The email says “8 May \d{4} at 15:30”/);
+    await press("Add event", dialog());
+    const [{ event }] = plain(change.mock.calls[0].arguments);
+    assert.deepEqual([event.title, event.start, Date.parse(event.end) - Date.parse(event.start), event.place], ["Kick-off", next.toISOString(), hour, "https://meet.google.com/abc-defg-hij"]);
+    assert.match(event.notes, /^From: Ana.*\nmessage:\/\/%3Cmsg_fixture_0001%40example\.test%3E$/);
+  });
+
+  it("changes nothing in an account that is set to reading only", async t => {
+    t.mock.method(pageApi, "openMessage", async () => ({ text: "Eight?", links: [], files: [] }));
+    const only = connections({ "imap-mail": "ready" }).map(conn => conn.app === "imap-mail" ? { ...conn, access: "read" } : conn);
+    await mailbox(t, [at("only-1", "Ana", "Dinner")], { connections: only });
+    await until(() => main().includes("Dinner"), "the list is shown");
+    await openRow("Dinner");
+    await until(() => main().includes("is set to read only in Connections"), "it says why");
+    for (const name of ["Reply", "Delete", "New message"]) assert.ok(!named(name));
+    assert.equal($("#main [role=checkbox]"), null);
+  });
+});
+
+describe("the Tasks page", () => {
+  const row = (id, title, status = "todo") => ({ id, title, status });
+  const note = (items, more = {}) => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do" }, items, notes: ["To-Do.md", "Work/Plan.md"], ...more });
+  const box = title => all("#main button, #main input").find(node => (node.getAttribute("aria-label") ?? "").includes(title));
+  const tasks = async (t, page, state) => {
+    t.mock.method(api, "tasksPage", typeof page === "function" ? page : async () => page);
+    await open(t, { path: "/tasks", tasksPage: null, ...state });
+  };
+
+  it("moves tasks that wait on the page into the note", async t => {
+    const waiting = builtIn.map(tile => tile.id === "tile_tasks" ? { ...tile, content: { type: "tasks", items: [row("x", "call maya"), row("y", "Send the slides")] } } : tile);
+    const move = t.mock.method(pageApi, "moveTasks", async () => { app.setState({ tiles: builtIn }); return note([row("b", "Send the slides"), row("a", "Call Maya")]); });
+    await tasks(t, note([row("a", "Call Maya")]), { tiles: waiting });
+    await until(() => main().includes("1 task on this page isn’t in your note yet."), "it counts the one that is missing there");
+    await press("Move to note");
+    await until(() => !named("Move to note"), "it is done");
+    assert.equal(move.mock.callCount(), 1);
+    assert.ok(main().includes("Send the slides"));
+  });
+
+  it("shows the person's note with what waits on the page, each task once", async t => {
+    const filled = builtIn.map(tile => tile.id === "tile_tasks" ? { ...tile, content: { type: "tasks", items: [row("x", "call maya"), row("y", "Send the slides")] } } : tile);
+    await tasks(t, note([row("a", "Call Maya")]), { tiles: filled });
+    await until(() => main().includes("Call Maya"), "the note's task is shown");
+    assert.ok(main().includes("Send the slides"));
+    assert.ok(!main().includes("call maya"));
+  });
+
+  it("says when the note has a list but no checkboxes, and lets the message box know", async t => {
+    await tasks(t, note([], { loose: 3 }));
+    await until(() => main().includes("a list with 3 lines, but no checkboxes"), "it says why nothing is shown");
+    assert.ok($('.pivot-page:not([inert]) .composer-about'), "the page goes along with what is typed");
+  });
+
+  it("ticks the note, and takes the tick back when it can't be saved", async t => {
+    let fail;
+    const set = t.mock.method(api, "setPageTask", () => new Promise((_, reject) => { fail = reject; }));
+    const update = t.mock.method(api, "updateTile", async () => assert.fail("the tile isn't where this task lives"));
+    await tasks(t, note([row("a", "Call Maya")]));
+    await until(() => box("Call Maya"), "the task is shown");
+    await act(async () => box("Call Maya").click());
+    const status = () => app.getState().tasksPage.items[0].status;
+    assert.notEqual(status(), "todo");
+    assert.deepEqual(set.mock.calls[0].arguments, ["a", status()]);
+    await act(async () => fail(new Error("offline")));
+    await until(() => status() === "todo", "the tick is taken back");
+    assert.equal(update.mock.callCount(), 0);
+    assert.equal(app.getState().toasts.length, 1);
+  });
+
+  it("adds to the note, and starts one when there is none", async t => {
+    const add = t.mock.method(api, "addPageTask", async title => note([row("n", title)]));
+    await tasks(t, note([], { note: null, notes: [] }));
+    await until(() => main().includes("A new to-do note"), "it says where the task will go");
+    const field = $('#main input[aria-label="Add a task"]');
+    await type(field, "  Pack  ");
+    await press("Add");
+    await until(() => main().includes("Pack"), "the task is shown");
+    assert.deepEqual(add.mock.calls[0].arguments, ["Pack"]);
+    assert.equal(field.value, "");
+    assert.match(main(), /Kept in /, "and it says which note that was");
+  });
+
+  it("opens a task to change it, and puts a deleted one back", async t => {
+    const edit = t.mock.method(pageApi, "editTask", async () => ({ ...note([row("b", "Call Maya back")]), changed: "b" }));
+    const removed = { line: "- [ ] Call Maya back", below: 2 };
+    const drop = t.mock.method(pageApi, "deleteTask", async () => ({ ...note([]), removed }));
+    const back = t.mock.method(pageApi, "putTaskBack", async () => note([row("b", "Call Maya back")]));
+    await tasks(t, note([row("a", "Call Maya")]));
+    await until(() => named("Details of Call Maya"), "the task is shown");
+    await press("Details of Call Maya");
+    await until(dialog, "its details are open");
+    await type(labelled("Task", dialog()), "Call Maya back");
+    await press("Save", dialog());
+    await until(() => !dialog() && main().includes("Call Maya back"), "the list follows");
+    assert.deepEqual(plain(edit.mock.calls[0].arguments), ["a", { title: "Call Maya back" }]);
+    assert.equal($(".composer-about").textContent, "“Call Maya back”", "it is still the one the message is about");
+    await press("Details of Call Maya back");
+    await until(dialog, "its details are open");
+    await press("Delete", dialog());
+    await until(() => !main().includes("Call Maya back"), "it is gone");
+    assert.deepEqual(drop.mock.calls[0].arguments, ["b"]);
+    await press("Undo");
+    await until(() => main().includes("Call Maya back"), "it is back");
+    assert.deepEqual(back.mock.calls[0].arguments, [removed]);
+  });
+
+  it("offers to untick a task, also where finished tasks leave the view", async t => {
+    const set = t.mock.method(api, "setPageTask", async (id, status) => note([row(id, "Call Maya", status)]));
+    await tasks(t, note([row("a", "Call Maya", "doing")]));
+    await until(() => box("Call Maya"), "the task is shown");
+    await press("Days");
+    await act(async () => box("Call Maya").click());
+    await until(() => app.getState().toasts.some(toast => toast.text === "Done: Call Maya"), "it says so");
+    assert.ok(main().includes("Call Maya"), "a finished task stays where it can be unticked");
+    await press("Undo");
+    await until(() => app.getState().tasksPage.items[0].status === "doing", "it is as far as it was");
+    assert.deepEqual(set.mock.calls.map(call => call.arguments), [["a", "done"], ["a", "doing"]]);
+    await press("Board");
+  });
+
+  it("puts a task that waits on the page back as it is by then", async t => {
+    const tile = builtIn.find(item => item.id === "tile_tasks");
+    const saved = [];
+    t.mock.method(api, "updateTile", async (_id, change) => { saved.push(change); return { ...tile, revision: tile.revision + saved.length, content: change.content }; });
+    await tasks(t, note([], { note: null, notes: [] }), { tiles: builtIn.map(item => item.id === tile.id ? { ...tile, content: { type: "tasks", items: [row("x", "Book a room"), row("y", "Send the slides")] } } : item) });
+    await until(() => named("Details of Book a room"), "the task is shown");
+    await press("Details of Book a room");
+    await until(dialog, "its details are open");
+    await press("Delete", dialog());
+    await until(() => !main().includes("Book a room"), "it is gone");
+    await press("Undo");
+    await until(() => main().includes("Book a room"), "it is back");
+    assert.deepEqual(saved.at(-1).content.items.map(item => item.id), ["x", "y"]);
+    assert.equal(saved.at(-1).revision, tile.revision + 1);
+  });
+
+  it("says when the notes can't be read, and leads to Notes", async t => {
+    await tasks(t, note([], { note: null, notes: [], unavailable: true }));
+    await until(() => main().includes("Your notes can’t be read right now"), "it says so");
+    assert.equal(named("Open Notes").getAttribute("href"), "/notes");
+  });
+
+  it("keeps the answer to a change when an older look comes back after it", async t => {
+    let late;
+    let look = 0;
+    await tasks(t, () => look++ ? new Promise(resolve => { late = resolve; }) : Promise.resolve(note([row("a", "Call Maya")])));
+    t.mock.method(api, "setPageTask", async (id, status) => note([row(id, "Call Maya", status)]));
+    await until(() => box("Call Maya"), "the task is shown");
+    await act(async () => document.dispatchEvent(new window.Event("visibilitychange")));
+    assert.ok(late, "coming back looks again");
+    await act(async () => box("Call Maya").click());
+    await act(async () => late(note([row("a", "Call Maya")])));
+    assert.notEqual(app.getState().tasksPage.items[0].status, "todo");
+  });
+});
+
+it("finds the day and time an email names, and nothing where it is not certain", async () => {
+  const { timeInMail } = await import("../src/features/pages/timeInMail.ts");
+  // Wednesday 16 December 2026, at noon.
+  const sent = new Date(2026, 11, 16, 12);
+  const found = (text, subject = "") => {
+    const time = timeInMail(subject, text, sent, sent);
+    const clock = date => `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}${time.whole ? "" : ` ${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`}`;
+    return time && [clock(time.start), ...(time.end ? [clock(time.end)] : []), time.words];
+  };
+  for (const [text, ...expected] of [
+    ["Can we meet on Thursday, 24 December at 15:00?", "2026-12-24 15:00", "24 December at 15:00"],
+    ["Dinner December 24th, 7.30 pm at ours.", "2026-12-24 19:30", "December 24th, 7.30 pm"],
+    ["The call is Jan 8, 3 to 4 pm CET.", "2027-1-8 15:00", "2027-1-8 16:00", "Jan 8, 3 to 4 pm CET"],
+    ["Join us 09:00-10:30 on 2027-02-01.", "2027-2-1 9:00", "2027-2-1 10:30", "09:00-10:30 on 2027-02-01"],
+    ["Are you free tomorrow at 10am?", "2026-12-17 10:00", "tomorrow at 10am"],
+    ["Let's talk Friday 14:00", "2026-12-18 14:00", "Friday 14:00"],
+    ["A reunião é dia 22 de dezembro, das 10h às 11h30.", "2026-12-22 10:00", "2026-12-22 11:30", "22 de dezembro, das 10h às 11h30"],
+    ["Pode ser quinta às 15h?", "2026-12-17 15:00", "quinta às 15h"],
+    ["Срещата е на 22 декември от 10 до 11 ч.", "2026-12-22 10:00", "2026-12-22 11:00", "22 декември от 10 до 11 ч."],
+    ["The invoice is due 31/12/2026.", "2026-12-31", "31/12/2026"],
+    ["On 20 December we travel. The party is on 28 December at 18:00.", "2026-12-28 18:00", "28 December at 18:00"],
+    ["See 24 November, 10:00. It was fun.", "2027-11-24 10:00", "24 November, 10:00"],
+  ]) assert.deepEqual(found(text), expected, text);
+  for (const text of ["We set 10 goals and I am out 2 days.", "Meet on 03/04/2027 maybe", "Your code is 4821, valid for 24h", "It cost 12.50 on 1 June 2026.", "You may 100% ignore this", "Maybe Thursday?", "On 31 February 2027",
+    "Thanks!\n\nOn Mon, 21 Dec 2026 at 10:00, Ana wrote:\n> Lunch 22 December at 12:00?", "Ok\n\nFrom: Ana\nSent: 22 December 2026 10:00\nTo: Bo"]) assert.equal(found(text), undefined, text);
+  assert.deepEqual(found("See you there", "Review on 21 December, 11:00"), ["2026-12-21 11:00", "21 December, 11:00"]);
+});
+
+describe("a calendar in Connections", () => {
+  it("has its own switch for the Calendar page, apart from what chats may read", async t => {
+    const access = t.mock.method(api, "setAccess", async () => assert.fail("chats keep their own permission"));
+    const { show } = await calendar(t, { path: "/connections?details=mac-calendar", connections: connections({ "mac-calendar": "ready" }), answer: pages(source("mac-calendar", [event("Dentist")])).calendar });
+    const section = () => $('[role="dialog"] [data-consent-control="connections.details.pages"]');
+    await until(section, "the choice is shown");
+    const control = section().querySelector('[role="switch"]');
+    assert.equal(control.getAttribute("aria-checked"), "false");
+    await act(async () => control.click());
+    assert.deepEqual(plain(show.mock.calls[0].arguments), ["calendar", [known("mac-calendar")], true]);
+    assert.equal(control.getAttribute("aria-checked"), "true");
+    assert.equal(access.mock.callCount(), 0);
+  });
+
+  it("offers the Calendar page right after connecting", async t => {
+    const { show } = await calendar(t, { path: "/connections", connections: connections({ "caldav-calendar": "ready" }), connectApp: "caldav-calendar", answer: pages(source("caldav-calendar", [event("Dentist")])).calendar });
+    await until(() => named("Show on your Calendar page"), "the offer is shown");
+    await press("Show on your Calendar page");
+    assert.deepEqual(plain(show.mock.calls[0].arguments), ["calendar", [known("caldav-calendar")], true]);
+    await until(() => named("Open Calendar"), "it leads there");
+    assert.equal(named("Open Calendar").getAttribute("href"), "/calendar");
+  });
+});
+
+describe("setup", () => {
+  const step = async (t, name, mac = true) => {
+    t.mock.method(api, "macCalendarStatus", async () => ({ available: mac }));
+    await open(t, { path: "/setup", connections: connections(), setup: { completed: false, modelReady: true, step: name } });
+    await until(() => all("li").some(row => row.textContent.includes("Recommended")), "the apps are shown");
+    await act(async () => wait(10));
+    return all("li").filter(row => row.textContent.endsWith("Connect")).map(row => row.textContent);
+  };
+  it("recommends IMAP for mail, and Mac Calendar or CalDAV for the calendar", async t => {
+    for (const [name, mac, first, last] of [["email", true, "IMAP / SMTP", "Outlook"], ["calendar", true, "Mac Calendar", "Outlook"], ["calendar", false, "CalDAV", "Outlook"]]) {
+      await t.test(`${name}, ${mac ? "on" : "off"} a Mac`, async t => {
+        const rows = await step(t, name, mac);
+        assert.ok(rows[0].startsWith(`${first}Recommended`), rows[0]);
+        assert.match(rows[0], /Free and private/);
+        assert.equal(rows.filter(row => row.includes("Recommended")).length, 1);
+        assert.ok(rows.at(-1).startsWith(last), "the ones that go through another service come last");
+      });
+    }
+  });
+});

@@ -236,8 +236,8 @@ export function VoiceSection() {
         {/* Kokoro (Local default) */}
         <div
           className={cn(
-            "rounded-2xl border bg-surface transition-colors",
-            selected === localProvider ? "border-accent bg-accent-soft/40" : "border-line-strong hover:border-accent-line",
+            "rounded-2xl border-2 bg-surface transition-colors",
+            selected === localProvider ? "border-accent" : "border-transparent hover:border-line-strong",
           )}
         >
           <RadioGroup.Item
@@ -250,11 +250,11 @@ export function VoiceSection() {
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-ink">{t(localProvider === "none" ? "settings.voice.textReplies" : "settings.voice.localTitle")}</span>
-                <span className="rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-semibold text-ink-2">
+                <span className="rounded-md bg-sunken px-2 py-0.5 text-[0.75rem] font-semibold text-ink-2">
                   {t("common.default")}
                 </span>
               </span>
-              <span className="mt-0.5 block text-[0.8125rem] leading-relaxed text-ink-2">
+              <span className="mt-0.5 block text-[0.875rem] leading-relaxed text-ink-2">
                 {t(localProvider === "none" ? "settings.voice.textRepliesDesc" : "settings.voice.localDesc")}
               </span>
             </span>
@@ -269,7 +269,7 @@ export function VoiceSection() {
           </RadioGroup.Item>
 
           {selected === "kokoro" && status && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line/80 px-4 py-3 text-[0.8125rem]">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line/80 px-4 py-3 text-[0.875rem]">
               {status.local.downloaded ? (
                 <StatusPill tone="ok">{t("settings.voice.localReady")}</StatusPill>
               ) : (
@@ -295,8 +295,8 @@ export function VoiceSection() {
         {/* ElevenLabs (Streaming paid option) */}
         <div
           className={cn(
-            "rounded-2xl border bg-surface transition-colors",
-            selected === "elevenlabs" ? "border-accent bg-accent-soft/40" : "border-line-strong hover:border-accent-line",
+            "rounded-2xl border-2 bg-surface transition-colors",
+            selected === "elevenlabs" ? "border-accent" : "border-transparent hover:border-line-strong",
           )}
         >
           <RadioGroup.Item
@@ -309,11 +309,11 @@ export function VoiceSection() {
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-ink">{t("settings.voice.elevenTitle")}</span>
-                <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-semibold text-accent">
+                <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[0.75rem] font-semibold text-accent">
                   {t("voice.streamingBadge")}
                 </span>
               </span>
-              <span className="mt-0.5 block text-[0.8125rem] leading-relaxed text-ink-2">
+              <span className="mt-0.5 block text-[0.875rem] leading-relaxed text-ink-2">
                 {t("settings.voice.elevenDesc")}
               </span>
             </span>
@@ -435,7 +435,7 @@ export function VoiceSection() {
         </RadioGroup.Root>
 
         {(selected !== "elevenlabs" || !elevenConnected) && status?.elevenLabs.disclosurePolicy === "trust" && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface px-4 py-3.5">
             <div className="min-w-0 flex-1 basis-48">
               <p className="text-sm font-medium text-ink">ElevenLabs · {t("disclosure.sensitiveCheck")}</p>
               <p className="text-xs text-ink-3">{t("disclosure.playbackHint")}</p>

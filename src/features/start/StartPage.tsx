@@ -1,0 +1,181 @@
+import "./start.css";
+import { TILE_CATALOG, type TileSize } from "@unswitch/cards/tiles";
+import { useFlip, useLiveTiles } from "@unswitch/cards/tiles/react";
+import { ArrowRight, Check, LayoutGrid, Pencil, Plus, RotateCcw } from "lucide-react";
+import { type CSSProperties, Suspense, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router";
+import { classifyTodayInbox } from "@shared/today-inbox";
+import type { TodayView } from "@shared/types";
+import { type AppTileName, START_TILES, type StartTile, type StartTileName } from "@shared/start-layout";
+import { openTile } from "@/app/openTile";
+import { isLive, PLACES, usePlaces, useStartLayout } from "@/app/places";
+import { useWaiting } from "@/app/waiting";
+import { lazyImport } from "@/design/ErrorBoundary";
+import { Button, EmptyState, Modal, Notice, Page } from "@/design/ui";
+import { NewChatComposer } from "@/features/chat/NewChatComposer";
+import { usePageCurrent, useTasksCurrent } from "@/features/pages/livePages";
+import { toneOf } from "@/features/tiles/savedTiles";
+import { AppTiles } from "@/features/tiles/TileWords";
+import { jobTitle } from "@/features/today/jobText";
+import { useLocale, useT } from "@/lib/i18n";
+import { useApp } from "@/lib/store";
+import { EditTile } from "./EditTile";
+import { StartTileFace } from "./StartTile";
+import { useAppTiles } from "./useAppTiles";
+import { useStartToday } from "./useStartToday";
+
+const AddTile = lazyImport(() => import("./AddTile"), m => m.AddTile);
+const WAITING_SHOWN = 3;
+
+/** Drawn by the app and never listed in the Start file, so no layout can hide a decision. Each one opens where it was asked. */
+function Waiting({ view, now }: { view?: TodayView; now: number }) {
+  const t = useT();
+  const { chats, tasks, today, count } = useWaiting();
+  const [all, setAll] = useState(false);
+  if (!count) return null;
+  const inbox = view && classifyTodayInbox(view, now).needsYou;
+  const decisions = inbox ? [
+    ...inbox.jobs.map(entry => ({ id: entry.occurrence.runId, title: jobTitle(entry, t) })),
+    ...inbox.items, ...inbox.goals.map(({ id, objective: title }) => ({ id, title })),
+  ].slice(0, today) : [];
+  const rows = [
+    ...chats.map(chat => ({ key: chat.id, to: `/chat/${chat.id}`, title: chat.title, detail: t(chat.waiting === "connection" ? "start.needsConnection" : "parts.approval.needsOk") })),
+    ...tasks.map(task => ({ key: task.id, to: "/schedules", title: task.name, detail: t("schedules.status.needsApproval") })),
+    ...decisions.map(({ id, title }) => ({ key: id, to: "/today", title, detail: t("nav.today") })),
+    ...(today > decisions.length ? [{ key: "today", to: "/today", title: t("start.todayWaiting", { count: today - decisions.length }), detail: t("nav.today") }] : []),
+  ];
+  // A button to show one more would take as much room as the row itself.
+  const shown = all || rows.length <= WAITING_SHOWN + 1 ? rows : rows.slice(0, WAITING_SHOWN);
+  return (
+    <section aria-labelledby="start-waiting" className="start-waiting">
+      <h2 id="start-waiting">{t("nav.waitingForYou")}</h2>
+      <ul>
+        {shown.map(({ key, to, title, detail }) => (
+          <li key={key}>
+            <Link to={to} className="uc-tile" data-tone="hot">
+              <span><strong><bdi>{title}</bdi></strong><span>{detail}</span></span>
+              <ArrowRight className="size-5 shrink-0" aria-hidden />
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {rows.length > shown.length && <Button variant="ghost" size="sm" className="-ml-3 min-h-11" onClick={() => setAll(true)}>{t("start.showAll", { count: rows.length })}</Button>}
+    </section>
+  );
+}
+
+export function StartPage() {
+  const t = useT();
+  const navigate = useNavigate();
+  const locale = useLocale();
+  const saved = useApp(s => s.tiles);
+  const placeOf = usePlaces();
+  const { layout, broken, save: store } = useStartLayout();
+  const before = useApp(s => s.settings.startUndo);
+  const { view, problem, reload, now } = useStartToday();
+  const contentOf = useAppTiles(view, problem, now);
+  const [editing, setEditing] = useState(false);
+  const [dialog, setDialog] = useState<"add" | "reset" | null>(null);
+  const [said, setSaid] = useState("");
+  const [dragged, setDragged] = useState<StartTileName | null>(null);
+  const wall = useRef<HTMLUListElement>(null);
+  const shows = (id: "tile_calendar" | "tile_tasks" | "tile_inbox", brief = true) => layout.tiles.some(tile => tile.name === id && tile.size !== "small" || brief && tile.name === "brief");
+  // Only what is free to read. The pages themselves also look at accounts that count against a limit.
+  usePageCurrent("calendar", shows("tile_calendar"), true);
+  usePageCurrent("inbox", shows("tile_inbox", false), true);
+  useTasksCurrent(shows("tile_tasks"));
+
+  const { tiles } = layout;
+  // A tile for something that is turned off keeps its place in the file and comes back with it.
+  const shown = tiles.flatMap(tile => { const place = placeOf(tile.name); return place ? [{ tile, place }] : []; });
+  const label = (name: StartTileName) => placeOf(name)?.name ?? "";
+  useFlip(wall, tiles.map(({ name, size }) => `${name} ${size}`).join());
+  useLiveTiles(wall, !editing);
+
+  const save = (next: readonly StartTile[], message: string) => {
+    void store({ ...layout, tiles: next });
+    setSaid(message);
+  };
+  const resize = (name: StartTileName, size: StartTile["size"]) => save(tiles.map(tile => tile.name === name ? { name, size } : tile), "");
+  /** Puts a tile where another one is. */
+  const move = (name: StartTileName, target: StartTileName | undefined) => {
+    const from = tiles.findIndex(tile => tile.name === name);
+    const to = tiles.findIndex(tile => tile.name === target);
+    const tile = tiles[from];
+    if (!tile || to < 0 || from === to) return;
+    const next = tiles.toSpliced(from, 1).toSpliced(to, 0, tile);
+    const position = next.filter(item => placeOf(item.name)).indexOf(tile) + 1;
+    save(next, t("start.moved", { name: label(name), position, total: shown.length }));
+  };
+  const remove = (name: StartTileName) => save(tiles.filter(tile => tile.name !== name), t("start.removed", { name: label(name) }));
+  /** The size its type is made for, or a small square for a shortcut. */
+  const startsAt = (name: StartTileName): TileSize => {
+    const type = name === "brief" ? "today" : saved.find(tile => tile.id === name)?.content.type;
+    return type ? TILE_CATALOG[type].startsAt : isLive(name) ? "medium" : "small";
+  };
+  const add = (name: StartTileName) => save([...tiles, { name, size: startsAt(name) }], t("start.added", { name: label(name) }));
+  const missing = [...saved.map(tile => tile.id), ...Object.keys(START_TILES) as AppTileName[]].filter(name => placeOf(name) && !tiles.some(tile => tile.name === name));
+
+  const addButton = <Button id="start-add" className="min-h-11" icon={<Plus className="size-4" aria-hidden />} onClick={() => setDialog("add")}>{t("start.add")}</Button>;
+  return (
+    <Page title={t("nav.start")} wide description={<span className="page-date">{new Date(now).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}</span>}
+      actions={!broken && (shown.length > 0 || editing) && (
+        <Button variant="ghost" className="min-h-11" aria-pressed={editing} icon={editing ? <Check className="size-4" aria-hidden /> : <Pencil className="size-4" aria-hidden />}
+          onClick={() => setEditing(!editing)}>{t(editing ? "common.done" : "start.edit")}</Button>
+      )}
+      foot={<div className="start-foot">
+        {editing ? (
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {addButton}
+            <Button variant="ghost" className="min-h-11" icon={<RotateCcw className="size-4" aria-hidden />} onClick={() => setDialog("reset")}>{t("start.reset")}</Button>
+          </div>
+        ) : <NewChatComposer placeholder={t("start.ask")} />}
+      </div>}>
+      <div className="start uc-wall-box">
+        {problem && <Notice tone="bad" className="mb-4" action={<Button size="sm" onClick={() => void reload()}>{t("common.tryAgain")}</Button>}>{t("today.loadError")}</Notice>}
+        {broken && <Notice tone="warn" className="mb-4" action={<Button size="sm" onClick={() => setDialog("reset")}>{t("start.reset")}</Button>}>{t("start.broken")}</Notice>}
+        {before && !broken && !editing && <Notice className="mb-4 flex-wrap" action={<span className="flex gap-2">
+          <Button size="sm" onClick={() => void useApp.getState().patchSettings({ startLayout: before.layout })}>{t("common.undo")}</Button>
+          <Button size="sm" onClick={() => void useApp.getState().patchSettings({ startUndo: null })}>{t("start.keep")}</Button>
+        </span>}>{t("start.arranged")}</Notice>}
+        <Waiting view={view} now={now} />
+        {shown.length ? (
+          <AppTiles now={now}>
+            <ul className="uc-wall" ref={wall} onClickCapture={event => openTile(event, to => void navigate(to))} aria-label={t("start.tiles")} data-editing={editing || undefined}>
+              {shown.map(({ tile, place }, index) => {
+                const { name, size } = tile;
+                const neighbor = shown[index + 1] ?? shown[index - 1];
+                const look = {
+                  className: editing ? "uc-tile start-tile" : "uc-tile uc-tile-live start-tile", "data-size": size, "data-tile": name, "data-flip": name,
+                  "data-tone": place.saved ? toneOf(place.saved) : name in PLACES ? PLACES[name as AppTileName].tone : "paper",
+                  // Tiles further to the right travel further when a tab moves, up to a point.
+                  "data-depth": (0.12 + (index % 5) * 0.055).toFixed(3),
+                  style: { "--i": index } as CSSProperties,
+                };
+                if (!editing) return <li key={name} {...look}><StartTileFace tile={tile} place={place} content={contentOf} /></li>;
+                return (
+                  <li key={name} {...look} data-dragged={dragged === name || undefined}
+                    draggable onDragStart={event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", place.name); setDragged(name); }}
+                    onDragEnd={() => setDragged(null)}
+                    onDragOver={event => { if (dragged) event.preventDefault(); }}
+                    onDrop={event => { if (!dragged) return; event.preventDefault(); setDragged(null); move(dragged, name); }}>
+                    <EditTile tile={tile} place={place} focusAfterRemove={neighbor ? `start-tile-${neighbor.tile.name}` : "start-add"} onResize={next => resize(name, next)} onRemove={() => remove(name)}
+                      onEarlier={index > 0 ? () => move(name, shown[index - 1]?.tile.name) : undefined}
+                      onLater={index < shown.length - 1 ? () => move(name, shown[index + 1]?.tile.name) : undefined} />
+                  </li>
+                );
+              })}
+            </ul>
+          </AppTiles>
+        ) : <EmptyState icon={<LayoutGrid className="size-5" aria-hidden />} title={t("start.empty")} action={!editing && addButton}>{t("start.emptyBody")}</EmptyState>}
+      </div>
+      <p className="sr-only" role="status">{said}</p>
+      {dialog === "add" && <Suspense fallback={null}><AddTile missing={missing} onAdd={add} onClose={() => setDialog(null)} /></Suspense>}
+      <Modal open={dialog === "reset"} onOpenChange={open => setDialog(open ? "reset" : null)} title={t("start.resetTitle")} description={t("start.resetBody")} size="sm"
+        footer={<>
+          <Button variant="ghost" onClick={() => setDialog(null)}>{t("common.cancel")}</Button>
+          <Button variant="primary" onClick={() => { void useApp.getState().patchSettings({ startLayout: null }); setDialog(null); setEditing(false); }}>{t("start.reset")}</Button>
+        </>} />
+    </Page>
+  );
+}

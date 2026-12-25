@@ -70,7 +70,7 @@ export function VoiceSetup({
       <p className="font-display text-2xl text-ink">{downloading ? t("voice.downloadingTitle") : t("voice.gettingReadyTitle")}</p>
       <p className="mt-2 text-sm text-ink-2">{downloading ? t("voice.downloadingBody", { mb: engine.downloadMb }) : t("voice.loadingBody")}</p>
       <div
-        className="mt-6 h-2 w-full overflow-hidden rounded-full bg-sunken"
+        className="mt-6 h-2 w-full overflow-hidden rounded-md bg-sunken"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
@@ -78,11 +78,11 @@ export function VoiceSetup({
         aria-label={downloading ? t("voice.downloadProgressAria") : t("voice.gettingReadyTitle")}
       >
         <div
-          className={cn("h-full rounded-full bg-accent transition-[width] duration-500 ease-out", !downloading && "animate-breathe")}
+          className={cn("h-full rounded-md bg-accent transition-[width] duration-500 ease-out", !downloading && "animate-breathe")}
           style={{ width: downloading ? `${Math.max(3, percent)}%` : "100%" }}
         />
       </div>
-      {downloading && <p className="mt-2 text-[0.8125rem] text-ink-3 tabular-nums">{percent}%</p>}
+      {downloading && <p className="mt-2 text-[0.875rem] text-ink-3 tabular-nums">{percent}%</p>}
     </div>
   );
 }

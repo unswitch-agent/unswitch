@@ -114,20 +114,58 @@ struct Changes {
             // Explicitly preserve the old end when changing the start alone.
             event.endDate = to
         }
+        describe(event)
+    }
+
+    private func describe(_ event: EKEvent) {
         if let title { event.title = title }
         if let location { event.location = location.isEmpty ? nil : location }
         if let notes { event.notes = notes.isEmpty ? nil : notes }
     }
+
+    // The times are for the event on screen. The first of its series gets the same
+    // clock time and length, and keeps its day, because the rule names the days.
+    func apply(to first: EKEvent, asChosenFor event: EKEvent) throws {
+        if start != nil || end != nil {
+            guard !event.isAllDay, !first.isAllDay, start?.allDay != true, end?.allDay != true,
+                  let was = event.startDate, let from = start?.date ?? event.startDate,
+                  let to = end?.date ?? event.endDate, from < to, let begins = first.startDate else { throw Failure.invalid }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = event.timeZone ?? .current
+            let clock = calendar.dateComponents([.hour, .minute, .second], from: from)
+            guard calendar.isDate(from, inSameDayAs: was), let hour = clock.hour, let minute = clock.minute, let second = clock.second,
+                  let moved = calendar.date(bySettingHour: hour, minute: minute, second: second, of: begins),
+                  calendar.isDate(moved, inSameDayAs: begins) else { throw Failure.invalid }
+            first.startDate = moved
+            first.endDate = moved.addingTimeInterval(to.timeIntervalSince(from))
+        }
+        describe(first)
+    }
 }
 
+enum Reach: String { case one, all }
+
 struct Target {
+    static let required: Set<String> = ["key", "version", "originalStart"]
+    static let optional: Set<String> = ["span", "guests"]
     let key, version: String
     let start: Stamp
+    // Which ones of a series, and how many guests the person was told about.
+    let span: Reach?
+    let guests: Int
 
     init(_ object: Object) throws {
         key = try token(object["key"])
         version = try token(object["version"])
         start = try Stamp(object["originalStart"])
+        span = try object["span"].map {
+            guard let raw = $0 as? String, let value = Reach(rawValue: raw) else { throw Failure.invalid }
+            return value
+        }
+        guests = try object["guests"].map {
+            guard let value = $0 as? Int, value > 0, value <= 10_000 else { throw Failure.invalid }
+            return value
+        } ?? 0
     }
 }
 
@@ -146,10 +184,10 @@ enum Action {
             self = .list(start.date, end.date)
         case "create":
             self = .create(try Changes(object.filter { fields.contains($0.key) }, creating: true))
-        case "edit" where fields == ["key", "version", "originalStart", "changes"]:
+        case "edit" where fields.subtracting(Target.optional) == Target.required.union(["changes"]):
             guard let changes = object["changes"] as? Object else { throw Failure.invalid }
             self = .update(try Target(object), try Changes(changes, creating: false))
-        case "delete" where fields == ["key", "version", "originalStart"]:
+        case "delete" where fields.subtracting(Target.optional) == Target.required:
             self = .update(try Target(object), nil)
         default: throw Failure.invalid
         }
@@ -226,14 +264,28 @@ func eventVersion(_ event: EKEvent, key: String) throws -> String {
                        try event.organizer.map(participant), guests.joined(), alarms.joined()])
 }
 
-// EventKit doesn't expose a "do not notify invitees" switch. Keep meetings and
-// recurring items read-only, including detached instances and outgoing alarms.
+func repeats(_ event: EKEvent) -> Bool {
+    event.isDetached || event.hasRecurrenceRules || !(event.recurrenceRules ?? []).isEmpty
+}
+
+func guests(_ event: EKEvent) -> Int {
+    (event.attendees ?? []).filter { !$0.isCurrentUser }.count
+}
+
+// EventKit doesn't expose a "do not notify invitees" switch. A request must name
+// the series and the number of guests, so neither changes without the person's OK.
+// Only the organizer changes a meeting, and nothing with an outgoing alarm changes.
 // A provider may also mark the account owner as organizer on a personal event.
+func changeable(_ event: EKEvent) -> Bool {
+    let named = event.attendees ?? []
+    return event.hasAttendees == !named.isEmpty && (event.organizer?.isCurrentUser ?? named.isEmpty) &&
+        event.status != .canceled && event.status != .tentative && event.birthdayContactIdentifier == nil &&
+        (event.alarms ?? []).allSatisfy { $0.type == .display || $0.type == .audio }
+}
+
+// What a chat may change: a single event without guests.
 func editable(_ event: EKEvent) -> Bool {
-    !event.isDetached && !event.hasRecurrenceRules && (event.recurrenceRules ?? []).isEmpty &&
-    !event.hasAttendees && (event.attendees ?? []).isEmpty && (event.organizer?.isCurrentUser ?? true) &&
-    event.status != .canceled && event.status != .tentative && event.birthdayContactIdentifier == nil &&
-    (event.alarms ?? []).allSatisfy { $0.type == .display || $0.type == .audio }
+    changeable(event) && !repeats(event) && !event.hasAttendees && (event.attendees ?? []).isEmpty
 }
 
 func fetch(_ store: EKEventStore, calendar: EKCalendar, id: String, from: Date, to: Date) throws -> [EKEvent] {
@@ -260,7 +312,13 @@ func eventList(_ events: [EKEvent], id: String) throws -> Object {
         guard remaining >= 0 else { throw Failure.failed }
         var row: Object = ["key": key, "version": try eventVersion(event, key: key), "summary": summary,
                           "start": Stamp.string(event.startDate, allDay: event.isAllDay),
-                          "end": Stamp.string(event.endDate, allDay: event.isAllDay), "editable": editable(event)]
+                          "end": Stamp.string(event.endDate, allDay: event.isAllDay), "editable": editable(event),
+                          "change": changeable(event)]
+        if repeats(event) {
+            row["repeats"] = event.isDetached ? "alone" : "series"
+            row["series"] = try digest(["series", id, event.calendarItemIdentifier])
+        }
+        if guests(event) > 0 { row["guests"] = guests(event) }
         // Separate stable watch identity from the occurrence-specific edit key.
         if !event.isDetached && !event.hasRecurrenceRules && (event.recurrenceRules ?? []).isEmpty {
             row["watchID"] = try digest(["watch", id, event.calendarItemIdentifier, dateToken(event.creationDate)])
@@ -280,8 +338,18 @@ func originalEvent(_ store: EKEventStore, calendar: EKCalendar, id: String, targ
           let date = event.startDate, event.isAllDay == target.start.allDay,
           Stamp.string(date, allDay: event.isAllDay) == Stamp.string(start, allDay: event.isAllDay),
           try eventKey(event, id: id) == target.key, try eventVersion(event, key: target.key) == target.version,
-          editable(event) else { throw Failure.changed }
+          changeable(event), repeats(event) == (target.span != nil), guests(event) == target.guests
+    else { throw Failure.changed }
     return event
+}
+
+// A change to a whole series starts at its first event, so that it isn't split in two.
+func firstOfSeries(_ store: EKEventStore, of event: EKEvent) throws -> EKEvent {
+    guard !event.isDetached, let identifier = event.eventIdentifier, let first = store.event(withIdentifier: identifier),
+          !first.isDetached, first.hasRecurrenceRules, first.calendarItemIdentifier == event.calendarItemIdentifier,
+          let from = first.startDate, let chosen = event.startDate, from <= chosen,
+          changeable(first), guests(first) == guests(event) else { throw Failure.changed }
+    return first
 }
 
 @MainActor func handle(_ input: Object) async throws -> Object {
@@ -321,7 +389,15 @@ func originalEvent(_ store: EKEventStore, calendar: EKCalendar, id: String, targ
         try store.save(event, span: .thisEvent)
     case let .update(target, changes):
         let event = try originalEvent(store, calendar: calendar, id: id, target: target)
-        if let changes {
+        if target.span == .all {
+            let first = try firstOfSeries(store, of: event)
+            if let changes {
+                try changes.apply(to: first, asChosenFor: event)
+                try store.save(first, span: .futureEvents)
+            } else {
+                try store.remove(first, span: .futureEvents)
+            }
+        } else if let changes {
             try changes.apply(to: event)
             try store.save(event, span: .thisEvent)
         } else {

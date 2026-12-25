@@ -37,7 +37,7 @@ export function StartupSection() {
         <SettingRow stack title={t("settings.startup.title")} description={description} />
       </Card>
       {status && (!status.code || status.code === "not-installed") && (
-        <p className="text-[0.8125rem] text-ink-3">{t("settings.startup.cliNote")}</p>
+        <p className="text-[0.875rem] text-ink-3">{t("settings.startup.cliNote")}</p>
       )}
     </Section>
   );
