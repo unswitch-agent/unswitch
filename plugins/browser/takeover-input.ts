@@ -2,7 +2,7 @@
 // insertText. Keep each paste together, including an optional, explicit Enter.
 export const MAX_INSERT_LENGTH = 4096;
 export type InputEventItem =
-  | { kind: "mouse"; action: "down" | "up" | "move"; nx: number; ny: number; button: "left" | "middle" | "right"; clickCount: number; modifiers: number }
+  | { kind: "mouse"; action: "down" | "up" | "move"; nx: number; ny: number; button: "left" | "middle" | "right"; buttons?: number; clickCount: number; modifiers: number }
   | { kind: "wheel"; nx: number; ny: number; dx: number; dy: number }
   | { kind: "key"; action: "press"; key: string }
   | { kind: "text"; text: string };
@@ -23,6 +23,8 @@ export function textInputEvents(value: string, pressEnter = false): InputEventIt
   return events;
 }
 
+const isHover = (item: InputEventItem) => item.kind === "mouse" && item.action === "move" && !item.buttons;
+
 // One queue per takeover and document. Only a not-yet-started flush can be
 // cancelled by a keypress. Cancelling an awaited timer would wedge the queue.
 export function createInputQueue(
@@ -33,6 +35,7 @@ export function createInputQueue(
   const pending: InputEventItem[][] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let sending = false;
+  let hoverAfter = 0;
 
   async function flush() {
     timer = undefined;
@@ -42,13 +45,26 @@ export function createInputQueue(
       while (pending.length) {
         const batch = pending.shift()!;
         while (pending.length && batch.length + pending[0].length <= 48) batch.push(...pending.shift()!);
-        const reply = await send(batch, abort.signal);
-        if (!reply.accepted) throw new Error("Input rejected");
+        let rejected = false;
+        try {
+          if ((await send(batch, abort.signal)).accepted) continue;
+          rejected = true;
+        } catch {
+          // A lost response leaves delivery uncertain. Never replay the batch.
+        }
+        if (abort.signal.aborted) return;
+        if (batch.every(isHover)) {
+          // A dropped hover is harmless. Back off the move stream, but a
+          // click queued behind a lost reply still has its own coordinates.
+          hoverAfter = Date.now() + 1000;
+          while (pending[0]?.every(isHover)) pending.shift();
+          if (!rejected || !pending.length) continue;
+        }
+        // An explicit rejection invalidates the queued actions too. Never
+        // carry clicks, passwords or submit keys over to a changed page.
+        pending.length = 0;
+        onFailure();
       }
-    } catch {
-      // Never retry text or submit keys after an uncertain delivery.
-      pending.length = 0;
-      if (!abort.signal.aborted) onFailure();
     } finally {
       sending = false;
     }
@@ -57,9 +73,12 @@ export function createInputQueue(
   return {
     enqueue(items: InputEventItem[], immediate: boolean) {
       if (!items.length || abort.signal.aborted) return;
-      const last = pending.at(-1)?.at(-1);
+      if (items.every(isHover) && Date.now() < hoverAfter) return;
+      const previous = pending.at(-1);
+      const last = previous?.length === 1 ? previous[0] : undefined;
       const first = items[0];
-      if (last?.kind === "mouse" && last.action === "move" && first.kind === "mouse" && first.action === "move") {
+      if (last?.kind === "mouse" && last.action === "move" && first.kind === "mouse" && first.action === "move" &&
+          last.buttons === first.buttons) {
         pending.pop();
       }
       pending.push(items);
