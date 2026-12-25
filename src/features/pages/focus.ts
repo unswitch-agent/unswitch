@@ -44,10 +44,12 @@ export function aboutPage(tile: SavedTile, content: TileContent, name: string, {
       return own(t("about.events", { range, count }), { whole: true, from: start.toISOString(), to: new Date(to).toISOString() });
     }
   }
-  if (content.type === "tasks" && content.items.length) {
+  if (content.type === "tasks") {
     const task = content.items.find(item => item.id === picked);
     if (task) return own(quoted(task.title), { ids: [task.id] });
-    return own(t("about.tasks", { count: content.items.length }), { whole: true });
+    if (content.items.length) return own(t("about.tasks", { count: content.items.length }), { whole: true });
+    // The note may hold a list that isn't tasks yet.
+    if (tile.id === "tile_tasks") return own(name, { whole: true });
   }
   return own(name || words("tile.untitled"));
 }

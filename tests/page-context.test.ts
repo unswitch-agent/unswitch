@@ -17,6 +17,7 @@ import { chatRoutes } from "../server/routes/chats.ts";
 import { pageRoutes } from "../server/routes/pages.ts";
 import { sessionRoutes } from "../server/routes/session.ts";
 import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
+import { writeNoteAsync } from "../server/notes/store.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { saveTile } from "../server/tiles/store.ts";
 import { type ChatAbout, readChatAbout } from "../shared/chat-about.ts";
@@ -41,7 +42,12 @@ async function fixture(t: TestContext) {
   syncDirectConnections(LOCAL_USER, "imap-mail");
   const asked: { op: string; args: Record<string, unknown> }[] = [];
   let answer = (op: string, args: Record<string, unknown>): unknown => op === "read" ? letter(args.uid) : [7, 6, 5, 4, 3, 2, 1].map(row);
-  t.mock.method(DirectAccounts.prototype, "directMailOp", async ({ op, args }: { op: string; args: Record<string, unknown> }) => { asked.push({ op, args }); return answer(op, args); });
+  t.mock.method(DirectAccounts.prototype, "directMailOp", async ({ op, args }: { op: string; args: Record<string, unknown> }) => {
+    // Reading ahead as the page opens has a test of its own.
+    if (op === "readBatch") return [];
+    asked.push({ op, args });
+    return answer(op, args);
+  });
   const app = new Hono();
   app.use("/api/*", sameOriginOnly);
   app.use("/api/*", sessionOnly);
@@ -89,11 +95,11 @@ it("sends the open message along, and keeps it apart from what the person typed"
   const signed = (text: string) => ({ provider: "test", hash: digest(["test", "m", null, text]), length: text.length, attachments: 0, live: () => true });
   assert.equal(matchesTurn(signed("Say yes, but at nine"), scope, null, { role: "user", content }), true);
   assert.equal(matchesTurn(signed("Shall we meet at eight, number 7?"), scope, null, { role: "user", content }), false);
-  // Trying again looks it up again.
+  // Trying again uses the text the app keeps.
   user(LOCAL_USER).transcripts[id] = [];
   const again = await f.send(`chats/${id}/retry`, {});
   assert.equal(again.status, 202);
-  assert.deepEqual(ops(f.asked), ["read", "read"]);
+  assert.deepEqual(ops(f.asked), ["read"]);
   stopRun(id);
 });
 
@@ -113,27 +119,27 @@ it("reads a few ticked messages, and sends a longer list without their text", { 
   assert.deepEqual(f.asked, []);
 });
 
-it("looks up a folder again, because its messages are not kept", { timeout: 20_000 }, async t => {
+it("reads a message of another folder that was open", { timeout: 20_000 }, async t => {
   const f = await fixture(t);
   const { json } = await f.send<FolderPage>("pages/inbox/folder", { account: f.who, folder: "Travel" });
   const [first] = json.messages;
   assert.ok(first);
   f.asked.length = 0;
   const context = await pageContext(LOCAL_USER, inbox([first.id]));
-  assert.deepEqual(f.asked.map(({ op, args }) => [op, args.folder]), [["search", "Travel"], ["read", "Travel"]]);
+  assert.deepEqual(f.asked.map(({ op, args }) => [op, args.folder]), [["read", "Travel"]]);
   assert.match(context?.text ?? "", /"folder":"Travel","uid":7/);
 });
 
 it("says so when a message is gone, can't be read or holds a password, and still sends the rest", { timeout: 20_000 }, async t => {
   const f = await fixture(t);
-  const [first, second] = f.rows.map(message => message.id);
-  assert.ok(first && second);
+  const [first, second, third] = f.rows.map(message => message.id);
+  assert.ok(first && second && third);
   f.answers((op, args) => op !== "read" ? [] : args.uid === 7 ? letter(7, "The deploy key is ghp_" + "a1B2c3D4".repeat(5)) : letter(args.uid));
   const secret = await pageContext(LOCAL_USER, inbox([first, second]));
   assert.doesNotMatch(JSON.stringify(secret), /ghp_/);
   assert.match(secret?.text ?? "", /looks like it holds a password[\s\S]*number 6\?/);
   f.answers(() => { throw new Error("connect ETIMEDOUT"); });
-  assert.match((await pageContext(LOCAL_USER, inbox([first])))?.text ?? "", /"subject":"Dinner 7"[\s\S]*could not be read just now/);
+  assert.match((await pageContext(LOCAL_USER, inbox([third])))?.text ?? "", /"subject":"Dinner 5"[\s\S]*could not be read just now/);
   f.asked.length = 0;
   await f.send("pages/inbox/accounts", { accounts: [f.who], show: false }, "PUT");
   f.asked.length = 0;
@@ -147,15 +153,19 @@ it("sends the picked event with its details, or the days in view", async t => {
   const account: PageAccount = { app: "mac-calendar", accountId: "calendar_fixture", connectedAt: 5 };
   const events = [{ id: "one", title: "Launch review", start: "2026-12-24T10:30:00Z", end: "2026-12-24T11:15:00Z", place: "Room 4", notes: "Bring the numbers." }, { id: "two", title: "Dentist", start: "2026-12-29T09:00:00Z", fixed: "repeats" as const }];
   calendarShelf.keep(user(LOCAL_USER), [{ ...account, events }]);
-  saveTile(LOCAL_USER, "tile_calendar", { content: { type: "calendar", events: [{ id: "mine", title: "Concert", start: "2026-12-24" }] }, by: "assistant" });
+  const own = saveTile(LOCAL_USER, undefined, { title: "Culture", content: { type: "calendar", events: [{ id: "mine", title: "Concert", start: "2026-12-24" }] }, by: "assistant" });
   const about = (more: Partial<ChatAbout>): ChatAbout => ({ tile: "tile_calendar", label: "Calendar", ...more });
   const one = await pageContext(LOCAL_USER, about({ ids: ["two"] }));
   assert.match(one?.text ?? "", /picked this event[\s\S]*"title":"Dentist"[^\n]*"repeats":true/);
   assert.doesNotMatch(one?.text ?? "", /Launch review|Concert/);
   const week = await pageContext(LOCAL_USER, about({ whole: true, from: "2026-12-24T00:00:00Z", to: "2026-12-28T00:00:00Z" }));
-  assert.match(week?.text ?? "", /"title":"Launch review"[^\n]*"place":"Room 4"[\s\S]*Concert/);
-  assert.doesNotMatch(week?.text ?? "", /Dentist|Bring the numbers/, "a whole week comes without the notes of every event");
-  assert.deepEqual(week?.evidence.map(({ source, incomplete }) => [source, incomplete]), [["mac-calendar:calendar_fixture", undefined], ["tiles", true]], "each part keeps where it came from");
+  assert.match(week?.text ?? "", /"title":"Launch review"[^\n]*"place":"Room 4"/);
+  assert.doesNotMatch(week?.text ?? "", /Dentist|Bring the numbers|Concert/, "a whole week comes without the notes of every event");
+  assert.deepEqual(week?.evidence.map(({ source, incomplete }) => [source, incomplete]), [["mac-calendar:calendar_fixture", undefined]]);
+  const other = await pageContext(LOCAL_USER, about({ tile: own.id, whole: true, from: "2026-12-24T00:00:00Z", to: "2026-12-28T00:00:00Z" }));
+  assert.match(other?.text ?? "", /Concert/);
+  assert.doesNotMatch(other?.text ?? "", /Launch review/, "a calendar the assistant made shows its own events only");
+  assert.deepEqual(other?.evidence.map(({ source, incomplete }) => [source, incomplete]), [["tiles", true]], "and keeps where they came from");
   assert.match((await pageContext(LOCAL_USER, about({ whole: true, from: "2027-02-01T00:00:00Z", to: "2027-02-08T00:00:00Z" })))?.text ?? "", /shows nothing in that time/);
   assert.deepEqual(f.asked, []);
 });
@@ -163,11 +173,15 @@ it("sends the picked event with its details, or the days in view", async t => {
 it("sends tasks with the note they are in", async t => {
   await fixture(t);
   _setSandboxStatusForTest({ level: "os", engine: process.platform === "linux" ? "linux-bwrap" : "macos-seatbelt", detail: "active" });
-  const page = await newTask(LOCAL_USER, "Send the runway number");
+  const page = await newTask(LOCAL_USER, { title: "Send the runway number" });
   const all = await pageContext(LOCAL_USER, { tile: "tile_tasks", label: "Tasks", whole: true });
   assert.match(all?.text ?? "", /In the note "To-Do\.md":[\s\S]*"task":"Send the runway number","status":"todo"/);
   const one = await pageContext(LOCAL_USER, { tile: "tile_tasks", label: "One", ids: [page.items[0]?.id ?? ""] });
   assert.match(one?.text ?? "", /picked this task/);
+  // A list without checkboxes has no tasks to send, but the assistant learns why the page is empty.
+  await writeNoteAsync(LOCAL_USER, "To-Do.md", "# To-Do\n\n- Call the bank\n- Pay rent\n");
+  const plain = await pageContext(LOCAL_USER, { tile: "tile_tasks", label: "Tasks", whole: true });
+  assert.match(plain?.text ?? "", /The skill task-management has the format[\s\S]*"To-Do\.md" has no tasks yet, but a list of 2 lines/);
   assert.equal(one?.text.match(/"task":/g)?.length, 1);
   assert.deepEqual(all?.evidence.map(({ source }) => source), ["notes"]);
 });

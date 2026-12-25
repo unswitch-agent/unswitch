@@ -13,6 +13,7 @@ import { Download, PanelsTopLeft, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useInRouterContext, useLocation, useNavigate } from "react-router";
 import { AudioPlayer } from "./AudioPlayer";
+import { ChatWaitsBar } from "./ChatWaits";
 import { useAudioUrl } from "./useAudioUrl";
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds) % 60).padStart(2, "0")}`;
@@ -102,7 +103,13 @@ function OpenInCanvas({ artifact }: { artifact: Artifact }) {
     useApp.getState().set({ artifactId: null });
     navigate(`/canvas/${dock.id}`, { state: { artifactId: artifact.id } });
   };
-  return <IconButton label={t("chatMenu.openInCanvas")} disabled={busy} onClick={() => void open()}><PanelsTopLeft className="size-4.5" /></IconButton>;
+  return <IconButton label={t("chatMenu.openInCanvas")} className="max-sm:hidden" disabled={busy} onClick={() => void open()}><PanelsTopLeft className="size-4.5" /></IconButton>;
+}
+
+/** The chat under this sheet, where the window has no room for both. */
+function ChatUnder({ onChat }: { onChat: () => void }) {
+  const { pathname } = useLocation();
+  return <ChatWaitsBar chatId={/^\/chat\/([^/]+)/.exec(pathname)?.[1]} onChat={onChat} className="xl:hidden" />;
 }
 
 /** Preview of a file the assistant created. A side panel on wide screens, a full-screen sheet otherwise. */
@@ -149,6 +156,7 @@ export function ArtifactPanel({ overlay = false }: { overlay?: boolean } = {}) {
           <X className="size-5" />
         </IconButton>
       </header>
+      {routed && !overlay && <ChatUnder onChat={close} />}
       <div className="min-h-0 flex-1 [container-type:inline-size]">
         <ErrorBoundary compact resetKey={artifact.id}>
           <ArtifactBody artifact={artifact} />

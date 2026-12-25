@@ -904,15 +904,12 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
     const prevBroker = _setBrokerClientForTest({
       call: async (method: string) => (method === "composio.status" ? { signedIn: true, expiresAt: null } : {}),
     } as never);
-    const prevNotes = getUser(LOCAL_USER).settings.notes;
     try {
       await syncComposioStatusFromBroker();
-      getUser(LOCAL_USER).settings.notes = { provider: "notion" };
       const composioSysPrompt = buildSystemPrompt(getUser(LOCAL_USER), LOCAL_USER, sampleChat, { always: [], relevant: [] });
       assert.match(composioSysPrompt, /apps that are connected \(see Connected apps\), start with connector_catalog/i);
       assert.match(composioSysPrompt, /DO NOT jump straight to desktop_\* Computer Use—recommend connecting or enabling it first/i);
       assert.match(composioSysPrompt, /Never use desktop_\* to bypass a connected app that is disabled, read-only/i);
-      assert.match(composioSysPrompt, /recommend connecting Notion first .* rather than jumping to desktop_\* Computer Use/i);
       assert.doesNotMatch(composioSysPrompt, /Computer Use \(desktop_\*\) is a last resort/i);
 
       let networkLookupCalled = false;
@@ -929,7 +926,6 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
       assert.match(sheetsRes.text, /Google Sheets \(google-sheets\): built-in connector, not connected yet/);
       assert.match(sheetsRes.text, /COMPOSIO_MANAGE_CONNECTIONS.*googlesheets.*rather than using desktop_\* Computer Use/);
     } finally {
-      getUser(LOCAL_USER).settings.notes = prevNotes;
       _setBrokerClientForTest(prevBroker);
       await syncComposioStatusFromBroker();
     }

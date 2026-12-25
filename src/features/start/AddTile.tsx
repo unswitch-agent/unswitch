@@ -1,34 +1,35 @@
 import "../tiles/tiles.css";
-import { TILE_CATALOG, TILE_EXAMPLE_NOW, TILE_TYPES } from "@unswitch/cards/tiles";
+import { TILE_CATALOG, TILE_EXAMPLE_NOW } from "@unswitch/cards/tiles";
 import { TileFace } from "@unswitch/cards/tiles/react";
 import { Plus, Sparkles } from "lucide-react";
 import { useId, useState } from "react";
 import { useNavigate } from "react-router";
 import type { StartTileName } from "@shared/start-layout";
-import { isTileId } from "@shared/tiles";
+import { isTileId, MAX_TILE_INSTRUCTIONS } from "@shared/tiles";
 import { isLive, usePlaces } from "@/app/places";
 import { Button, Field, Modal, TextArea } from "@/design/ui";
+import { type Refresh, RefreshFields, refreshFor } from "@/features/tiles/RefreshFields";
+import { changeTile, MADE_TYPES, type MadeType, tilePath } from "@/features/tiles/savedTiles";
 import { AppTiles } from "@/features/tiles/TileWords";
+import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { useApp } from "@/lib/store";
 
-/** A file or recording becomes a tile from the chat it was made in, so it isn't something to ask for here. */
-const ASKED_FOR = TILE_TYPES.filter(type => type !== "file" && type !== "audio");
-
-type NewType = (typeof ASKED_FOR)[number];
-
-/** What the new tile shows, and how. Every kind is shown with an example, so there is nothing to imagine. */
-function NewTile({ type, what, onType, onWhat }: { type: NewType | null; what: string; onType: (type: NewType | null) => void; onWhat: (what: string) => void }) {
+/** What the new tile shows, how often it is updated and how it looks. Every kind is shown with an example, so there is nothing to imagine. */
+function NewTile({ type, what, refresh, onType, onWhat, onRefresh }: {
+  type: MadeType | null; what: string; refresh: Refresh; onType: (type: MadeType | null) => void; onWhat: (what: string) => void; onRefresh: (refresh: Refresh) => void;
+}) {
   const t = useT();
   const field = useId();
   return (
     <section className="mb-7">
       <Field label={t("tile.new.what")} hint={t("tile.new.whatHint")} htmlFor={field}>
-        <TextArea id={field} value={what} rows={2} maxLength={2_000} className="min-h-20" placeholder={type ? t(`tile.new.example.${type}`) : t("tile.new.placeholder")} onChange={event => onWhat(event.target.value)} />
+        <TextArea id={field} value={what} rows={2} maxLength={MAX_TILE_INSTRUCTIONS} className="min-h-20" placeholder={type ? t(`tile.new.example.${type}`) : t("tile.new.placeholder")} onChange={event => onWhat(event.target.value)} />
       </Field>
+      <div className="my-5"><RefreshFields id={`${field}-repeat`} type={type ?? "list"} value={refresh} hint={t("tile.repeatHint")} onChange={onRefresh} /></div>
+      <h3 id={`${field}-looks`} className="text-sm font-medium text-ink">{t("tile.new.type")}</h3>
       <AppTiles now={new Date(TILE_EXAMPLE_NOW).getTime()}>
-        <ul className="tile-types" aria-label={t("tile.new.type")}>
-          {ASKED_FOR.map(name => {
+        <ul className="tile-types" aria-labelledby={`${field}-looks`}>
+          {MADE_TYPES.map(name => {
             const { example, tone } = TILE_CATALOG[name];
             return (
               <li key={name}>
@@ -49,18 +50,19 @@ export function AddTile({ missing, onAdd, onClose }: { missing: readonly StartTi
   const t = useT();
   const placeOf = usePlaces();
   const navigate = useNavigate();
-  const [type, setType] = useState<NewType | null>(null);
+  const [type, setType] = useState<MadeType | null>(null);
   const [what, setWhat] = useState("");
+  const [chosen, setRefresh] = useState<Refresh>();
+  const refresh = refreshFor(type ?? "list", chosen);
   const [busy, setBusy] = useState(false);
-  /** Starts a chat, where the assistant finds the information, saves the tile and writes down how to update it. */
+  /** The tile is made at once, with the person's words. The chat that opens is where the assistant fills it. */
   const make = async () => {
     setBusy(true);
-    const request = t("tile.new.ask", { what: what.trim() });
-    const id = await useApp.getState().send(null, type ? `${request}\n\n${t("tile.new.askType", { type: t(`tile.type.${type}`), id: type })}` : request);
+    const tile = refresh === "custom" ? undefined : await changeTile(() => api.createTile({ ask: what.trim(), refresh, ...(type ? { look: type } : {}) }));
     setBusy(false);
-    if (!id) return;
+    if (!tile) return;
     onClose();
-    navigate(`/chat/${id}`);
+    navigate(tile.updateChatId ? `/chat/${tile.updateChatId}` : tilePath(tile.id));
   };
   const groups = [
     { title: t("start.kinds.saved"), names: missing.filter(isTileId) },
@@ -70,7 +72,7 @@ export function AddTile({ missing, onAdd, onClose }: { missing: readonly StartTi
   return (
     <Modal open onOpenChange={open => { if (!open) onClose(); }} title={t("start.add")} size="lg"
       footer={<Button variant="primary" icon={<Sparkles className="size-4" aria-hidden />} loading={busy} disabled={busy || !what.trim()} onClick={() => void make()}>{t("tile.new.make")}</Button>}>
-      <NewTile type={type} what={what} onType={setType} onWhat={setWhat} />
+      <NewTile type={type} what={what} refresh={refresh} onType={setType} onWhat={setWhat} onRefresh={setRefresh} />
       {groups.map(({ title, names }) => names.length > 0 && (
         <section key={title} className="mb-5 last:mb-0">
           <h3 className="mb-1 text-sm font-medium text-ink-2">{title}</h3>

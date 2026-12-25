@@ -38,7 +38,7 @@ export function NewChatComposer({ projectId = null, about, placeholder, autoFocu
     <Composer
       key={draftKey}
       id={about && `composer-${about.tile}`}
-      about={about && { label: about.label, on: !!along, onToggle: () => setWithout(along ? what : undefined) }}
+      about={about && { label: about.label, on: !!along, whole: what === "page", onToggle: () => setWithout(along ? what : undefined) }}
       draftKey={draftKey}
       autoFocus={autoFocus}
       placeholder={placeholder}

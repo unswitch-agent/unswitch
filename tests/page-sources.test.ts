@@ -1,9 +1,11 @@
 // Two readers with no network: repeats in a calendar file, and a checklist in a note.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { occurrences } from "../server/connectors/direct/calendar-occurrences.ts";
 import { zonedInstant } from "../server/connectors/direct/zoned-time.ts";
-import { addTask, markTask, noteTasks } from "../server/pages/todo-note.ts";
+import { addTask, editTask, looseLines, markTask, noteTasks, readAsTasks, readRemovedTask, removeTask, restoreTask } from "../server/pages/todo-note.ts";
+import { linkedMail, mailLink } from "../shared/mail-link.ts";
 
 const file = (...lines: string[]) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Fixture//EN", ...lines, "END:VCALENDAR", ""].join("\r\n");
 const event = (...lines: string[]) => ["BEGIN:VEVENT", "UID:series", "DTSTAMP:20261201T000000Z", ...lines, "END:VEVENT"];
@@ -58,8 +60,64 @@ it("changes one box and leaves every other character alone", () => {
   assert.equal(markTask(note, "0".repeat(24), "done"), undefined);
 });
 
+it("puts a deleted task back exactly where it was, and nearby when the note changed", () => {
+  const note = "# To-Do\r\n\r\n- [ ] Call Ana 📅 2026-12-28\r\n  her new number\r\n\r\n## Home\r\n\r\n- [x] Paint\r\n- [ ] Lamp\r\n";
+  for (const { id, title } of noteTasks(note)) {
+    const gone = removeTask(note, id)!;
+    assert.ok(!noteTasks(gone.content).some(item => item.id === id));
+    assert.equal(restoreTask(gone.content, readRemovedTask(structuredClone(gone.removed))!), note, title);
+  }
+  const paint = noteTasks(note)[1]!;
+  const { content, removed } = removeTask(note, paint.id)!;
+  assert.match(restoreTask(content.replace("  her new number\r\n", ""), removed), /## Home\r\n\r\n- \[x\] Paint\r\n- \[ \] Lamp/, "it never passes the task that was under it");
+  assert.equal(restoreTask("Something else\n", removed), "Something else\n- [x] Paint\r\n", "nothing around it is left");
+  assert.equal(restoreTask("", { line: "- [ ] Only", below: 4 }), "- [ ] Only\n");
+  for (const bad of [{ line: "rm -rf", below: 1 }, { line: "- [ ] a\n- [ ] b", below: 1 }, { line: "- [ ] a", below: -1 }, { line: "- [ ] a", below: 1, last: "../x" }, null]) assert.equal(readRemovedTask(bad), undefined);
+});
+
 it("adds a task above the others", () => {
-  assert.equal(addTask(note, " Buy\n milk "), note.replace("- [ ] Call Ana", "- [ ] Buy milk\r\n- [ ] Call Ana"));
-  assert.equal(addTask("# To-Do\n", "First"), "# To-Do\n\n- [ ] First\n");
-  assert.equal(addTask("", "First"), "- [ ] First\n");
+  assert.equal(addTask(note, { title: " Buy\n milk " }), note.replace("- [ ] Call Ana", "- [ ] Buy milk\r\n- [ ] Call Ana"));
+  assert.equal(addTask("# To-Do\n", { title: "First" }), "# To-Do\n\n- [ ] First\n");
+  assert.equal(addTask("", { title: "First" }), "- [ ] First\n");
+});
+
+it("keeps the link to the email a task came from, through every change", () => {
+  const mail = "<msg_fixture_0001+a(b)@example.test>";
+  const added = addTask(note, { title: "Pay Ana", due: "2026-12-29", mail });
+  const line = "- [ ] Pay Ana [✉](message://%3Cmsg_fixture_0001%2Ba%28b%29%40example.test%3E) 📅 2026-12-29";
+  assert.ok(added.includes(line), added);
+  const [task] = noteTasks(added);
+  assert.deepEqual([task?.title, task?.due, task?.mail], ["Pay Ana", "2026-12-29", mail]);
+  assert.ok(markTask(added, task!.id, "done")?.includes(line.replace("[ ]", "[x]")));
+  const later = editTask(added, task!.id, { title: "Pay Ana back", due: "2027-01-02" })!;
+  const [changed] = noteTasks(later.content);
+  assert.deepEqual([changed?.id, changed?.title, changed?.due, changed?.mail], [later.id, "Pay Ana back", "2027-01-02", mail]);
+  assert.equal(noteTasks(editTask(added, task!.id, { due: null })!.content)[0]?.mail, mail);
+  // Other links stay words, and a broken one is no email.
+  assert.deepEqual(noteTasks("- [ ] See [x](https://example.com) [✉](message://%3Cbroken)\n").map(item => [item.title, item.mail]), [["See x", undefined]]);
+});
+
+it("reads what the task-management skill teaches", () => {
+  const skill = readFileSync(new URL("../skills/task-management/SKILL.md", import.meta.url), "utf8");
+  const [list = "", link = ""] = [...skill.matchAll(/```markdown\n([\s\S]*?)```/g)].map(([, example]) => example);
+  assert.deepEqual(noteTasks(list).map(({ title, status, due, group }) => [title, status, due, group]), [
+    ["Send Ana the signed contract", "todo", "2026-12-29", undefined], ["Draft the budget for the first quarter", "doing", undefined, undefined], ["Book the train", "done", undefined, undefined],
+    ["Rui: the final slides, asked 2026-12-21", "todo", "2026-12-30", "Waiting for"], ["Learn to sail", "todo", undefined, "Someday"]]);
+  assert.deepEqual(noteTasks(link).map(({ title, due, mail }) => [title, due, mail]), [["Reply to Ana about the venue", "2026-12-29", "<abc123@mail.example.com>"]]);
+});
+
+it("still reads the dates the skill taught before, and counts what it can't read", () => {
+  const old = "## Active\n- [ ] **Review** — for Ana, due 2026-12-24\n- Call the bank\n  - his number\n1. Pay rent\n```\n- code\n```\n";
+  const [task] = noteTasks(old);
+  assert.deepEqual([task?.title, task?.due], ["Review — for Ana", "2026-12-24"]);
+  assert.match(editTask(old, task!.id, { due: "2026-12-31" })!.content, /for Ana, due 2026-12-31\n/, "the note keeps its own way to write a date");
+  assert.equal(looseLines(old), 2);
+  assert.match(readAsTasks(old), /reads this note: 1 task, 1 with a due date, and 2 list lines it leaves out/);
+  assert.match(readAsTasks("- [ ] One\n- [x] Two\n"), /: 2 tasks, 0 with a due date\. /);
+});
+
+it("reads the link to an email only when it names one", () => {
+  assert.equal(linkedMail(`From: Ana\n${mailLink("<a@example.test>")}\nmore`), "<a@example.test>");
+  assert.equal(linkedMail("message:%3Ca@example.test%3E"), "<a@example.test>", "as Mail writes it");
+  for (const text of [undefined, "", "message://a@example.test", "message://%3Ca%20b%3E", "message://%3C%ZZ%3E", "https://example.com/%3Ca@example.test%3E"]) assert.equal(linkedMail(text), undefined, text);
 });

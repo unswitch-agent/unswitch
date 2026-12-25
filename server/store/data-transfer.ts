@@ -1,5 +1,5 @@
 // ZIP data export & import service for chats, projects, memory, files/audio, and built-in notes.
-// Built-in notes are exported and restored ONLY when Notes is not connected to Obsidian or Notion,
+// Built-in notes are exported and restored ONLY when Notes is not connected to Obsidian,
 // and all built-in note I/O routes strictly through the OS-sandboxed file-worker.
 
 import { createHash } from "node:crypto";
@@ -89,7 +89,7 @@ export interface ExportManifest {
 
 /**
  * Exports the user's chats, projects, memory, files/audio, and (when Notes is not connected
- * to Obsidian or Notion) built-in Markdown notes into a single PKZIP archive.
+ * to Obsidian) built-in Markdown notes into a single PKZIP archive.
  * Never exports secrets, vault keys, OAuth tokens, permissions, or internal runtime metadata.
  */
 export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; manifest: ExportManifest }> {
@@ -650,7 +650,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
     skippedMemories: memoryResult.skippedMemories,
     skippedFiles,
     notesSkipped,
-    ...(notesSkipped > 0 && (notesCfg.provider === "obsidian" || notesCfg.provider === "notion")
+    ...(notesSkipped > 0 && notesCfg.provider === "obsidian"
       ? { notesSkippedProvider: notesCfg.provider }
       : {}),
   };

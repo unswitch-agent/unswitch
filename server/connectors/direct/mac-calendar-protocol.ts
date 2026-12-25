@@ -4,6 +4,8 @@ import type { DirectAccountSecret } from "./store.ts";
 export interface MacEvent {
   watchID?: string;
   key: string; version: string; summary: string; start: string; end: string; location?: string; editable: boolean;
+  /** What the Calendar page may do with more care than a chat: change a series, or an event with guests. */
+  change?: boolean; repeats?: "series" | "alone"; series?: string; guests?: number;
 }
 
 const digest = /^[0-9a-f]{64}$/;
@@ -11,6 +13,8 @@ const date = /^\d{4}-\d\d-\d\d$/;
 const instant = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/;
 const invalid = () => new Error("Check the selected Mac calendar, event and dates.");
 const fields = ["title", "location", "description", "start", "end"];
+
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 10_000;
 
 function validDate(value: unknown): value is string {
   return typeof value === "string" && (date.test(value) || instant.test(value)) &&
@@ -33,7 +37,7 @@ function validFields(input: Record<string, unknown>) {
 
 /** Reject unknown operations and extra fields before dispatch. The native calendar identifier
  * is always supplied by the broker from its enrollment, never by the tool. */
-export function macCalendarEffect(params: Record<string, unknown>): "read" | "write" | "delete" {
+export function macCalendarEffect(params: Record<string, unknown>): "read" | "write" | "invite" | "delete" {
   const { mac } = params;
   if (params.app !== "mac-calendar" || !isRecord(mac) ||
       Object.keys(params).some(k => !["app", "accountId", "connectedAt", "mac"].includes(k))) throw invalid();
@@ -55,15 +59,17 @@ export function macCalendarEffect(params: Record<string, unknown>): "read" | "wr
   }
   if (typeof mac.key !== "string" || !digest.test(mac.key) || typeof mac.version !== "string" ||
       !digest.test(mac.version) || !validDate(mac.originalStart)) throw invalid();
+  const { span, guests } = mac;
+  if (span !== undefined && span !== "one" && span !== "all" || guests !== undefined && !isCount(guests)) throw invalid();
   if (mac.op === "delete") {
-    only("key", "version", "originalStart");
+    only("key", "version", "originalStart", "span", "guests");
     return "delete";
   }
   if (mac.op !== "edit") throw invalid();
-  only("key", "version", "originalStart", "changes");
+  only("key", "version", "originalStart", "changes", "span", "guests");
   if (!isRecord(mac.changes) || !Object.keys(mac.changes).length || Object.keys(mac.changes).some(k => !fields.includes(k))) throw invalid();
   validFields(mac.changes);
-  return "write";
+  return guests === undefined ? "write" : "invite";
 }
 
 export function macRequest(account: DirectAccountSecret, mac: Record<string, unknown>) {
@@ -110,12 +116,15 @@ export function macEvents(raw: unknown): MacEvent[] {
   const seen = new Set<string>();
   return raw.map((item: unknown) => {
     if (!isRecord(item)) throw invalid();
-    const { key, version, summary, start, end, location, editable, watchID } = item;
+    const { key, version, summary, start, end, location, editable, watchID, change, repeats, series, guests } = item;
+    if (change !== undefined && typeof change !== "boolean" || repeats !== undefined && repeats !== "series" && repeats !== "alone" || guests !== undefined && !isCount(guests) ||
+        (repeats === undefined) !== (series === undefined) || series !== undefined && (typeof series !== "string" || !digest.test(series))) throw invalid();
     if (watchID !== undefined && (typeof watchID !== "string" || !digest.test(watchID))) throw invalid();
     if (typeof key !== "string" || !digest.test(key) || typeof version !== "string" || !digest.test(version) ||
         typeof summary !== "string" || !validDate(start) || !validDate(end) || typeof editable !== "boolean" ||
         (location !== undefined && typeof location !== "string") || seen.has(key)) throw invalid();
     seen.add(key);
-    return { ...(watchID ? { watchID } : {}), key, version, summary, start, end, ...(location ? { location } : {}), editable };
+    return { ...(watchID ? { watchID } : {}), key, version, summary, start, end, ...(location ? { location } : {}), editable,
+      ...(change === undefined ? {} : { change }), ...(repeats && series ? { repeats, series } : {}), ...(guests ? { guests } : {}) };
   });
 }

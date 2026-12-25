@@ -12,9 +12,8 @@ export function NoteChip({
   className?: string;
   onOpen?: () => void;
 }) {
-  const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
   const active = useApp((s) => s.noteDrawerPath === path);
-  if (notesDisabled || !validNotePath(path)) return null;
+  if (!validNotePath(path)) return null;
 
   return (
     <button

@@ -1,4 +1,4 @@
-import { Button, cn, IconButton, Modal, Notice, Spinner, TextInput } from "@/design/ui";
+import { Button, cn, IconButton, Modal, Notice, Select, Spinner, TextInput } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
@@ -13,11 +13,11 @@ export function FolderPermission({ value, label, onChange }: { value: FolderPerm
   const t = useT();
   return <label className="block w-full min-w-0 text-sm">
     <span className="block font-semibold [overflow-wrap:anywhere]">{label}</span>
-    <select className="mt-1 min-h-11 w-full rounded-lg border border-line-strong bg-surface px-2" value={value} onChange={e => onChange(e.target.value as FolderPermissionMode)}>
+    <Select value={value} onChange={chosen => onChange(chosen as FolderPermissionMode)} className="mt-1">
       <option value="read">{t("folders.modeRead")}</option>
       <option value="ask">{t("folders.askBeforeChange")}</option>
       <option value="never">{t("folders.neverAsk")}</option>
-    </select>
+    </Select>
     <span className="mt-1 block text-ink-3">{t(value === "read" ? "folders.readHint" : value === "ask" ? "folders.writeHint" : "folders.neverHint")}</span>
   </label>;
 }

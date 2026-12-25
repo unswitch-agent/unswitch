@@ -12,6 +12,10 @@ export interface Occurrence {
   place?: string;
   notes?: string;
   repeats?: true;
+  /** When this one was due by the rule of its series, which is its name there. Nothing when the file doesn't define its time zone. */
+  occurrence?: string;
+  /** It was changed by itself, so it no longer follows its series. */
+  alone?: true;
 }
 
 /** A rule can repeat every second for ever. A daily one since 1990 needs about 13,000 steps. */
@@ -35,13 +39,13 @@ export function occurrences(ics: string, from: Date, to: Date): Occurrence[] {
   const found: Occurrence[] = [];
   // A day, or a time without a zone, can fall on either side of midnight here. Keep a day extra at both ends.
   const first = from.getTime() - 86_400_000, last = to.getTime() + 86_400_000;
-  const add = (event: ICAL.Event, startDate: ICAL.Time, endDate: ICAL.Time | null, repeats: boolean) => {
+  const add = (event: ICAL.Event, startDate: ICAL.Time, endDate: ICAL.Time | null, series: Pick<Occurrence, "repeats" | "occurrence" | "alone">) => {
     if (String(event.component.getFirstPropertyValue("status") ?? "").toUpperCase() === "CANCELLED") return;
     const start = written(startDate, event.component.getFirstProperty("dtstart")?.getParameter("tzid"));
     const end = endDate ? written(endDate, (event.component.getFirstProperty("dtend") ?? event.component.getFirstProperty("dtstart"))?.getParameter("tzid")) : undefined;
     if (instant(start) >= last || instant(end ?? start) < first) return;
     found.push({ uid: event.uid ?? "", title: event.summary ?? "", start, ...(end && end !== start ? { end } : {}), ...(event.location ? { place: event.location } : {}),
-      ...(event.description ? { notes: event.description } : {}), ...(repeats ? { repeats: true } : {}) });
+      ...(event.description ? { notes: event.description } : {}), ...series });
   };
   const masters = new Set(components.filter(item => !item.hasProperty("recurrence-id")).map(item => String(item.getFirstPropertyValue("uid"))));
   for (const component of components) {
@@ -51,14 +55,15 @@ export function occurrences(ics: string, from: Date, to: Date): Occurrence[] {
     if (!component.hasProperty("dtstart")) continue;
     const event = new ICAL.Event(component);
     if (moved || !event.isRecurring()) {
-      add(event, event.startDate, event.endDate, moved);
+      add(event, event.startDate, event.endDate, moved ? { repeats: true } : {});
       continue;
     }
     const series = event.iterator();
     for (let step = 0, next = series.next(); next && step < MAX_STEPS; step++, next = series.next()) {
-      if (instant(written(next, component.getFirstProperty("dtstart")?.getParameter("tzid"))) >= last) break;
+      const due = written(next, component.getFirstProperty("dtstart")?.getParameter("tzid"));
+      if (instant(due) >= last) break;
       const { item, startDate, endDate } = event.getOccurrenceDetails(next);
-      add(item, startDate, endDate, true);
+      add(item, startDate, endDate, { repeats: true, ...(next.isDate || next.zone && next.zone !== ICAL.Timezone.localTimezone ? { occurrence: due } : {}), ...(item.component === component ? {} : { alone: true }) });
     }
   }
   return found;

@@ -33,10 +33,10 @@ function checkShown<S extends PageSource>(shelf: Shelf<S>, userId: string, accou
 }
 
 /**
- * Runs one look. What went wrong is written beside the account, where the page shows it. A withdrawn permission also
- * takes along what was read with it.
+ * Runs one look. What went wrong is written beside the account, where the page shows it, unless nobody asked for this look.
+ * A withdrawn permission also takes along what was read with it.
  */
-export async function lookAt<S extends PageSource, T>(shelf: Shelf<S>, userId: string, account: PageAccount, work: (look: Look) => Promise<T>): Promise<{ found: T } | undefined> {
+export async function lookAt<S extends PageSource, T>(shelf: Shelf<S>, userId: string, account: PageAccount, work: (look: Look) => Promise<T>, { quiet = false } = {}): Promise<{ found: T } | undefined> {
   const signal = AbortSignal.timeout(TIMEOUT);
   const check = () => checkShown(shelf, userId, account);
   const look: Look = {
@@ -45,8 +45,8 @@ export async function lookAt<S extends PageSource, T>(shelf: Shelf<S>, userId: s
   };
   const { result, refused } = await trackTaskRefusal(() => work(look));
   if (refused) update(shelf, userId, account, () => ({ ...shelf.blank(account), problem: "permission" as const }));
-  else if (result.status === "rejected") update(shelf, userId, account, source => ({ ...source, problem: problemOf(result.reason) }));
-  else return { found: result.value };
+  else if (result.status === "fulfilled") return { found: result.value };
+  else if (!quiet) update(shelf, userId, account, source => ({ ...source, problem: problemOf(result.reason) }));
 }
 
 /** What went wrong with a change, as the page can explain it: it can't be done, the item moved on, or nobody can tell. */
@@ -54,6 +54,8 @@ function changeProblem(error: unknown): PageError {
   if (error instanceof PageError) return error;
   const words = error instanceof Error ? error.message : String(error);
   if (/not confirm|unconfirmed|timed out|aborted|did not (?:answer|complete)/i.test(words)) return new PageError(409, "The account did not confirm this. Check there before you try again.");
+  if (/remove the credential/i.test(words)) return new PageError(422, "This holds a password or key. Take it out before you send it.");
+  if (/larger than|exceeds? .*(?:MB|MiB)|too large|\b552\b/i.test(words)) return new PageError(413, "This is too large to send.");
   if (/changed|no longer|unavailable|\b(?:404|409|412)\b|stale/i.test(words)) return new PageError(404, "This changed in the meantime. Look at it again.");
   return new PageError(400, words);
 }
@@ -63,8 +65,8 @@ export interface Change { signal: AbortSignal; look: Look["run"]; send: Look["ru
  * Carries out something the person just did on the page. The vault knows it from their click and lets it through once, so
  * `send` runs without the page's own permission, which never covers a change. `look` is for finding out what to send.
  */
-export async function changeAt<S extends PageSource, T>(shelf: Shelf<S>, userId: string, account: PageAccount, work: (change: Change) => Promise<T>): Promise<T> {
-  const signal = AbortSignal.timeout(TIMEOUT);
+export async function changeAt<S extends PageSource, T>(shelf: Shelf<S>, userId: string, account: PageAccount, work: (change: Change) => Promise<T>, timeout = TIMEOUT): Promise<T> {
+  const signal = AbortSignal.timeout(timeout);
   const check = () => {
     checkShown(shelf, userId, account);
     if (connected(user(userId), account).conn?.access === "read") throw new PageError(403, "This account is set to reading only in Connections.");

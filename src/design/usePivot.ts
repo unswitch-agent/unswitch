@@ -49,7 +49,8 @@ export function usePivot({ index, count, layout, onSettle }: { index: number; co
     let x = 0;
     const spots = widths.map((full, i) => {
       const near = 1 - clamp(Math.abs(i - at), 0, 1);
-      const scale = mix(REST, 1, near);
+      // A long name on a small phone gets smaller, so it is still whole when its page is open.
+      const scale = mix(REST, clamp((room - END_FADE) / (full || 1), REST, 1), near);
       const left = x;
       x += full * scale + gap;
       return { left, scale, near, width: full * scale };

@@ -5,7 +5,7 @@ import { displayOtherAppName } from "@shared/format";
 import { BUILT_IN_SCHEDULE_IDS, isScheduledCapabilityLocked, PLUGIN_CAPABILITY_META } from "@shared/capabilities";
 import { scheduledConnectorEnabled, scheduledPermission, type ScheduledPermission, type ScheduledReadChoice } from "@shared/scheduled-connectors";
 import { BUILT_IN_CONNECTOR_IDS, type FolderGrant, type HealthProvider, type ScheduledFolderPolicy, type Settings } from "@shared/types";
-import { Card, Modal, SectionTitle, Switch, Tip } from "@/design/ui";
+import { Card, Modal, SectionTitle, Select, Switch, Tip } from "@/design/ui";
 import { api, type HealthProviderPolicyStatus, type OpenBudgetReads } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
@@ -212,20 +212,18 @@ function ScheduledFolderSetting({ folder }: { folder: FolderGrant }) {
           </p>
         </div>
         {!folder.requiresReauthorization && (
-          <select
+          <Select
             id={fieldId}
             aria-label={t("schedules.folder.aria", { name: folder.name })}
             value={policy}
             disabled={saving}
-            onChange={(e) => void change(e.target.value as ScheduledFolderPolicy)}
-            className="min-h-11 w-full shrink-0 rounded-lg border border-line-strong bg-surface px-2.5 text-sm text-ink sm:w-auto sm:min-w-44 sm:max-w-[55%]"
-          >
+            onChange={chosen => void change(chosen as ScheduledFolderPolicy)} className="w-full shrink-0 sm:w-auto sm:min-w-44 sm:max-w-[55%]">
             {options.map((opt) => (
               <option key={opt} value={opt}>
                 {t(`schedules.folder.policy.${opt}`)}
               </option>
             ))}
-          </select>
+          </Select>
         )}
       </div>
       {folder.requiresReauthorization ? (

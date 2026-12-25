@@ -14,9 +14,6 @@ import { ResetWarnings } from "../ResetWarnings";
 import { CustomMcpSection } from "./CustomMcpSection";
 import { Section } from "./SectionFrame";
 
-function notesProviderLabel(provider: "obsidian" | "notion"): string {
-  return provider === "obsidian" ? "Obsidian" : "Notion";
-}
 
 export function AdvancedSection() {
   const t = useT();
@@ -75,9 +72,7 @@ export function AdvancedSection() {
     if (summary.files > 0) parts.push(t("settings.advanced.importCountFiles", { count: summary.files }));
     if (summary.notes > 0) parts.push(t("settings.advanced.importCountNotes", { count: summary.notes }));
 
-    const skippedProvider = summary.notesSkipped > 0 && summary.notesSkippedProvider
-      ? notesProviderLabel(summary.notesSkippedProvider)
-      : null;
+    const skippedProvider = summary.notesSkipped > 0 && summary.notesSkippedProvider ? "Obsidian" : null;
 
     if (parts.length === 0) {
       return skippedProvider
@@ -125,9 +120,6 @@ export function AdvancedSection() {
     setConfirm(false);
     navigate("/");
   };
-
-  const externalNotesProvider =
-    notesProvider === "obsidian" || notesProvider === "notion" ? notesProvider : null;
 
   return (
     <Section title={t("settings.nav.advanced")} description={t("settings.advanced.desc")}>
@@ -225,8 +217,8 @@ export function AdvancedSection() {
             </div>
           )}
           <p>
-            {externalNotesProvider
-              ? t("settings.advanced.importModalNotesExternal", { provider: notesProviderLabel(externalNotesProvider) })
+            {notesProvider === "obsidian"
+              ? t("settings.advanced.importModalNotesExternal", { provider: "Obsidian" })
               : t("settings.advanced.importModalNotesBuiltIn")}
           </p>
         </div>

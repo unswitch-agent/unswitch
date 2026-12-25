@@ -33,11 +33,15 @@
 .pivot-page > .page::before { content: none; }
 .pivot-page .page-head { align-items: center; padding-top: 0; padding-bottom: 0.25rem; }
 .pivot-page .page-head > :first-child { min-width: 0; flex: 1 1 auto; }
+/* A short line on how things stand shares its line with the buttons. A description gets its own. */
+.pivot-page .page-head[data-brief] > :first-child { flex-basis: 9rem; }
 .pivot-page .page-head:not(:has(> :not(:empty))) { display: none; }
 .pivot-page .page-lead { margin-top: 0; }
 
 @media (width < 48rem) { .pivot-head, .pivot-title { padding-left: 4.25rem; } }
 @container pivot (width >= 52.5rem) { .pivot-title { padding: 1.25rem 2.5rem 0; } .pivot-head { --pad: 2.5rem; --name: 4.125rem; padding-top: clamp(0.875rem, 3.2vh, 1.75rem); } }
 @container pivot (width >= 80rem) { .pivot-head { --pad: 3.5rem; } .pivot-title { padding-inline: 3.5rem; } }
-@media (width >= 48rem) { .canvas:not([data-docked]) .pivot-head { --pad: 3.75rem; } .canvas:not([data-docked]) .pivot-title { padding-inline: 3.75rem; } }
+@media (width >= 48rem) { .canvas:not([data-docked]) .pivot-head { --pad: 4.25rem; } .canvas:not([data-docked]) .pivot-title { padding-inline: 4.25rem; } }
+/* A phone on its side has little height, and it belongs to the page. */
+@media (height < 30rem) { .pivot-head { --name: 1.875rem; padding-top: 0.25rem; padding-bottom: 0; } .pivot-page .page-head { padding-bottom: 0; } }
 @media (prefers-contrast: more) { .pivot-names a { opacity: 1 !important; } }

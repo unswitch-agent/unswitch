@@ -57,7 +57,7 @@ test("a heavy page keeps working, and a crashed tab closes cleanly and opens aga
     res.writeHead(200, { "content-type": "text/html" });
     res.end(`<!doctype html><title>Memory</title><p id="used">used 0</p><script>
       const kept = [];
-      const grow = mb => { for (let i = 0; i < mb; i++) kept.push(Array.from({ length: 131072 }, (_, n) => n + 0.5)); used.textContent = "used " + kept.length; };
+      const grow = mb => { for (let i = 0; i < mb; i++) kept.push(new Array(131072).fill(kept.length + 0.5)); used.textContent = "used " + kept.length; };
       const slowly = mb => { if (mb) { grow(50); setTimeout(slowly, 0, mb - 50); } };
       </script><button type="button" onclick="slowly(1200)">Category</button><button type="button" onclick="grow(1e6)">Exhaust</button>`);
   });

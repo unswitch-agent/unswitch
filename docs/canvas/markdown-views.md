@@ -19,7 +19,7 @@ A json-render tree is made from the file each time and never saved. Saving the t
 ## Before this starts
 
 1. **Done: the note editor keeps what it doesn't understand.** The [rich editor](../../src/features/notes/noteEditorExtensions.ts) used to change `[[links]]`, front matter, `[/]` tasks and four-backtick fences when it saved. [Pull request 89](https://github.com/unswitch-agent/unswitch/pull/89) fixed that.
-2. **A review path without a model turn.** Opening a view has no chat run to attach a read review to. [Connected panels](connected-panels.md#before-this-starts) needs the same thing, along with private events for one window if results are ever pushed. Blocks that read nothing, or only local data, don't have to wait.
+2. **A review path without a model turn.** Opening a view has no chat run to attach a read review to. [Connected panels](connected-panels.md#before-this-starts) needs the same thing, along with private events for one window if results are ever pushed. Blocks that read nothing, or only local data, don't have to wait. The Calendar and Inbox pages have such a path now. Blocks in a note don't.
 3. **Demand.** People in the Canvas tests wanted to change a view the assistant had made, or to keep one.
 
 ## The file
@@ -174,7 +174,7 @@ brief | wide
 - Moving, resizing or removing a tile changes the text, and changing the text moves the tile. Removing a tile never deletes the view it opens.
 - Store this file with the profile, not in an Obsidian vault. It belongs to Unswitch and can reveal the names of private notes.
 - **A waiting review always appears.** It isn't in the file, so it shows even when the file can't be read. Neither a person's typing mistake nor the assistant can hide a decision.
-- A tile follows the same rules as the block it shows. Start is opened often, so an account tile needs reads that are already allowed. Otherwise it shows only its name.
+- A tile follows the same rules as the block it shows. Calendar and Inbox tiles show the accounts chosen with **Show here**, which is separate from what chats may read.
 
 ## Reading and moving around
 
@@ -193,10 +193,10 @@ One parser in `shared/`, built on the `remark-parse` package already in use, ser
 | 2 | The parser, schemas, limits and shared fixtures | V2, V3 |
 | 3 | Blocks that hold their own data, drawn on the Notes page | V4 |
 | 4 | Tasks, saved files and jobs as live blocks | V5 |
-| 5 | Panorama and Start | V6, V7 |
+| 5 | Panorama. Start is **done**. | V6, V7 |
 | 6 | Calendar and then mail, one provider at a time | V8, V9, V10 |
 
-Mail also needs the single message format in [Smart Inbox](smart-inbox.md#before-this-starts).
+Mail can use the message format the Inbox page has, as described in [Smart Inbox](smart-inbox.md#before-this-starts).
 
 ## Evidence for release
 
@@ -230,4 +230,3 @@ A clickable mockup explored this idea with made-up data. Where the two differ, f
 - Should opening a dock be allowed to read an account whose reads are already allowed? The suggested answer is no until people ask for it.
 - Do views need Canvas at all? Steps 1 to 4 only change Notes and could ship without it.
 - Is “view” a word people need to see, or is everything still a note?
-- What happens to a view when notes are kept in Notion, where there is no Markdown file?

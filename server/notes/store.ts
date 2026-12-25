@@ -1,5 +1,5 @@
 import { translator } from "../../shared/messages.ts";
-// Unified hierarchical Markdown notes & to-do store, plus Obsidian/Notion preference & memory sync.
+// Unified hierarchical Markdown notes & to-do store, plus the Obsidian preference & memory sync.
 // Both built-in Notes (<DATA_DIR>/notes) and Obsidian vaults route exclusively through the
 // OS-sandboxed file-worker (`notesFileRequest` / `fileRequest`) and share the single host-write
 // policy in `server/files/rules.mjs`.
@@ -30,7 +30,7 @@ export function defaultNotesRoot(): string {
 
 export function currentNotesConfig(userId: string): NotesConfig {
   const saved = user(userId).settings.notes;
-  if (saved && (saved.provider === "builtin" || saved.provider === "obsidian" || saved.provider === "notion")) {
+  if (saved && (saved.provider === "builtin" || saved.provider === "obsidian")) {
     return saved;
   }
   return { provider: "builtin", path: defaultNotesRoot() };
@@ -172,9 +172,6 @@ function assertVaultRequest(root: string, op: string, args: object) {
 /** Resolves the active confined file-worker handle for either built-in Notes or Obsidian vaults. */
 export function resolveNotesWorker(userId: string, mode: "read" | "write", opts?: { scheduled?: boolean }): NotesWorkerContext {
   const cfg = currentNotesConfig(userId);
-  if (cfg.provider === "notion") {
-    throw new Error("Notes are configured to use Notion instead of local files. Use your Notion connector tools to manage notes.");
-  }
   if (!sandboxAllowsFiles()) {
     throw new Error("Local file sandboxing is not active on this computer, so local notes are disabled.");
   }
@@ -305,6 +302,24 @@ export async function listTreeSandboxed(
   return walk(rootDir, 0);
 }
 
+/**
+ * What the notes folder looks like now, as one short value. It changes when any program adds, removes, renames or saves a note,
+ * so a window with notes on it can tell that it has to read them again.
+ */
+export async function notesFingerprint(userId: string): Promise<string> {
+  const { provider, rootPath, vaultIssue, tree } = await getNotesWorkspaceAsync(userId);
+  const hash = createHash("sha256").update(JSON.stringify([provider, rootPath, vaultIssue]));
+  const walk = (nodes: readonly NoteTreeNode[]) => {
+    for (const { path, kind, updatedAt, size, children } of nodes) {
+      // A folder's own date also moves for files that aren't notes.
+      hash.update(JSON.stringify(kind === "folder" ? [path] : [path, updatedAt, size]));
+      walk(children ?? []);
+    }
+  };
+  walk(tree);
+  return hash.digest("base64url");
+}
+
 /** Ensures the default built-in notes directory exists and seeds starter notes once through `file-worker`. */
 export async function ensureBuiltInStarterNotesAsync(root: string, locale = "en"): Promise<void> {
   if (!existsSync(root)) {
@@ -336,9 +351,6 @@ export async function ensureBuiltInStarterNotesAsync(root: string, locale = "en"
 
 export async function getNotesWorkspaceAsync(userId: string): Promise<NotesWorkspace> {
   const cfg = currentNotesConfig(userId);
-  if (cfg.provider === "notion") {
-    return { provider: cfg.provider, rootPath: defaultNotesRoot(), tree: [] };
-  }
   if (cfg.provider === "obsidian") {
     const workspace: NotesWorkspace = { provider: cfg.provider, rootPath: cfg.path ?? "", tree: [] };
     const grant = cfg.path && bestGrant(user(userId).folders, resolve(cfg.path));
@@ -513,13 +525,10 @@ function buildNotesMemoryText(provider: NotesProvider): string {
   if (provider === "obsidian") {
     return "Manage my notes and to-do items in my configured Obsidian vault (Markdown .md files; read and update them using the notes_* tools).";
   }
-  if (provider === "notion") {
-    return "Manage my notes and to-do items in Notion (search and update my Notion pages and databases when I ask about notes or to-dos).";
-  }
   return `Manage my notes and to-do items using ${appName}'s built-in Notes workspace (hierarchical Markdown .md files; use the notes_* tools and keep to-do items in To-Do.md unless I name another note).`;
 }
 
-function saveNotesConfigAndMemory(userId: string, provider: NotesProvider, resolvedPath?: string): NotesConfig {
+function saveNotesConfigAndMemory(userId: string, provider: NotesProvider, resolvedPath?: string, more: Pick<NotesConfig, "fromNotion"> = {}): NotesConfig {
   const state = user(userId);
   const memoryText = buildNotesMemoryText(provider);
   const prevMemoryId = state.settings.notes?.memoryId;
@@ -553,6 +562,7 @@ function saveNotesConfigAndMemory(userId: string, provider: NotesProvider, resol
     provider,
     ...(resolvedPath ? { path: resolvedPath } : {}),
     memoryId,
+    ...more,
   };
   commitPermission(state.settings, { notes: config });
   emit(userId, { type: "settings", settings: state.settings });
@@ -561,7 +571,7 @@ function saveNotesConfigAndMemory(userId: string, provider: NotesProvider, resol
 }
 
 /**
- * Persists the user's chosen Notes & To-Do manager (Built-in Notes, Obsidian, or Notion),
+ * Persists the user's chosen Notes & To-Do manager (Built-in Notes or Obsidian),
  * shares an Obsidian vault folder automatically when selected, seeds starter `.md` files
  * for Built-in Notes via the confined file-worker, and updates the always-in-mind memory.
  */
@@ -571,8 +581,8 @@ export async function configureNotesPreferenceAsync(
 ): Promise<{ config: NotesConfig; workspace: NotesWorkspace }> {
   const state = user(userId);
   const provider = input.provider;
-  if (provider !== "builtin" && provider !== "obsidian" && provider !== "notion") {
-    throw new Error("Choose built-in Notes, Obsidian, or Notion.");
+  if (provider !== "builtin" && provider !== "obsidian") {
+    throw new Error("Choose built-in Notes or Obsidian.");
   }
 
   let resolvedPath: string | undefined;
@@ -607,4 +617,26 @@ export async function configureNotesPreferenceAsync(
     config,
     workspace: await getNotesWorkspaceAsync(userId),
   };
+}
+
+/**
+ * Notes can't be kept in Notion anymore, because there is no file there to show, search or tick. Someone who did keep them
+ * there gets the app's own notes. Nothing in Notion changes, and the assistant remembers where the older notes are.
+ */
+export async function bringNotesHome(userId: string): Promise<void> {
+  const state = user(userId);
+  const saved: { provider: string } | undefined = state.settings.notes;
+  if (saved?.provider !== "notion") return;
+  const root = defaultNotesRoot();
+  await ensureBuiltInStarterNotesAsync(root, state.settings.locale);
+  saveNotesConfigAndMemory(userId, "builtin", root, { fromNotion: true });
+  addMemory(userId, {
+    author: { by: "person" },
+    text: "My older notes and to-dos are in Notion. Look for them there, with the Notion connection, when I ask about them.",
+    scope: "personal",
+    kind: "fact",
+    origin: "stated",
+    via: "manual",
+    sourceLabel: "Notes & To-Do setup",
+  });
 }

@@ -5,6 +5,7 @@ import { type AccountPage, accountOnly, type CalendarSource, type InboxSource, P
 import type { DispatchPermission } from "../../shared/dispatch-permissions.ts";
 import { isRecord } from "../../shared/record.ts";
 import { emit, save, user, type UserState } from "../store/db.ts";
+import { keepInbox, keepOnly, mailBox } from "./mail-store.ts";
 
 /** Where one page keeps its accounts. */
 export interface Shelf<S extends PageSource> {
@@ -24,16 +25,16 @@ export const calendarShelf: Shelf<CalendarSource> = {
   shown: sources => ({ calendar: { sources } }),
 };
 
-/** Mail is held in memory only. The profile saves which accounts to show, never a message or who wrote it. */
-const mail = new WeakMap<UserState, InboxSource[]>();
+/** The profile saves which accounts to show, never a message or who wrote it. Mail has encrypted files of its own, see mail-store.ts. */
 export const inboxShelf: Shelf<InboxSource> = {
   page: "inbox",
-  read: state => (state.pages?.inbox ?? []).map(account => mail.get(state)?.find(source => samePageAccount(source, account)) ?? inboxShelf.blank(account)),
+  read: state => (state.pages?.inbox ?? []).map(account => ({ ...inboxShelf.blank(account), ...mailBox(state, account).inbox })),
   keep: (state, sources) => {
-    mail.set(state, sources);
+    for (const source of sources) keepInbox(state, source);
     const accounts = sources.map(accountOnly);
     if (isDeepStrictEqual(accounts, state.pages?.inbox ?? [])) return;
     state.pages = { ...state.pages, inbox: accounts };
+    keepOnly(state, accounts);
     save();
   },
   blank: account => ({ ...accountOnly(account), messages: [] }),

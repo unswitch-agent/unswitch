@@ -1,3 +1,4 @@
+import type { TileRefresh } from "@unswitch/cards/tiles";
 import type { ScheduledReadChoice } from "../../shared/scheduled-connectors.ts";
 import type { DispatchChoice, DispatchPermission, DispatchPermissions } from "../../shared/dispatch-permissions.ts";
 import type { SensitiveChange } from "../../shared/sensitive-changes.ts";
@@ -62,7 +63,6 @@ import type {
   ScheduledHealthPolicy,
   ScheduledTask,
   ScheduledTaskInput,
-  ScheduleSpec,
   TodayGoalInput,
   TodayGoalCommand,
   TodayItemCommand,
@@ -663,6 +663,7 @@ export const api = {
   setDockEditing: (id: string, body: { panelId: string; windowId: string; active: boolean }) =>
     apiRequest<{ ok: boolean }>("PUT", `/docks/${encodeURIComponent(id)}/editing`, body),
 
+  notesFingerprint: () => apiRequest<{ fingerprint: string }>("GET", "/notes/fingerprint"),
   getNotes: () => apiRequest<{ config: NotesConfig; workspace: NotesWorkspace }>("GET", "/notes"),
   readNote: (path: string) => apiRequest<NoteDocument>("GET", `/notes/file?path=${encodeURIComponent(path)}`),
   /** `version` is the one the edit started from. The save is refused if the note has changed since. */
@@ -707,7 +708,7 @@ export const api = {
   createTile: (body: NewTileInput) => apiRequest<SavedTile>("POST", "/tiles", body),
   updateTile: (id: string, body: TilePatch) => apiRequest<SavedTile>("PATCH", `/tiles/${encodeURIComponent(id)}`, body),
   refreshTile: (id: string) => apiRequest<SavedTile>("POST", `/tiles/${encodeURIComponent(id)}/update`, {}),
-  scheduleTile: (id: string, schedule: ScheduleSpec | null) => apiRequest<{ schedule: ScheduledTask | null }>("PUT", `/tiles/${encodeURIComponent(id)}/schedule`, { schedule }),
+  scheduleTile: (id: string, refresh: TileRefresh) => apiRequest<{ schedule: ScheduledTask | null }>("PUT", `/tiles/${encodeURIComponent(id)}/schedule`, { refresh }),
   deleteTile: (id: string) => apiRequest<{ ok: boolean }>("DELETE", `/tiles/${encodeURIComponent(id)}`),
   createSchedule: (body: ScheduledTaskInput) => apiRequest<ScheduledTask>("POST", "/schedules", body),
   updateSchedule: (id: string, patch: Partial<ScheduledTaskInput>) =>

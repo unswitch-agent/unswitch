@@ -8,7 +8,7 @@ import { ArrowUpRight, Bell, ChevronDown, Sun } from "lucide-react";
 import { AppIcon } from "@/design/icons";
 import { Button, Card, Checkbox, cn, Field, Notice, SectionTitle, SettingRow, Spinner, Switch, TextInput } from "@/design/ui";
 import { SearchableModelMenu } from "@/features/models/SearchableModelMenu";
-import { DAY_KEYS } from "@/features/schedules/ScheduleTaskModal";
+import { DAY_KEYS } from "@/features/schedules/scheduleSummary";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
@@ -39,7 +39,7 @@ function useSources() {
     };
   }));
   const memoryAllowed = allowed("memory") && preferences.memoryEnabled;
-  const notesAllowed = allowed("notes") && preferences.notes?.provider !== "notion";
+  const notesAllowed = allowed("notes");
   return { accounts, projects, memoryAllowed, notesAllowed };
 }
 

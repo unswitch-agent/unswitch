@@ -3,6 +3,8 @@
 import { providerAccountSelector } from "../connectors/composio/account-routing.ts";
 import { batchResults, record } from "../connectors/composio/batch-result.ts";
 import { callComposioTool, listComposioTools } from "../connectors/composio/client.ts";
+import type { AttachmentPlan } from "../connectors/composio/file-stage.ts";
+import { deliverFiles } from "../connectors/composio/files.ts";
 import { cleanRequest } from "../connectors/composio/index.ts";
 
 const BATCH = "COMPOSIO_MULTI_EXECUTE_TOOL";
@@ -10,9 +12,15 @@ export type Row = Record<string, unknown>;
 type Call = { slug: string; args: Row };
 export type HostedRead = (calls: Call[]) => Promise<Row[]>;
 
-async function steps(userId: string, account: string, calls: Call[], signal?: AbortSignal, call = callComposioTool, list = listComposioTools) {
+/** How this version of Composio names the account in a request. */
+async function selectorOf(list = listComposioTools) {
   const selector = providerAccountSelector((await list()).find(tool => tool.name === BATCH)?.inputSchema);
   if (!selector) throw new Error("Composio does not say which account a request uses.");
+  return selector;
+}
+
+async function steps(userId: string, account: string, calls: Call[], signal?: AbortSignal, call = callComposioTool, list = listComposioTools) {
+  const selector = await selectorOf(list);
   const planned = calls.map(({ slug, args }) => ({ slug, args, account }));
   const { structured } = await call(BATCH, cleanRequest(userId, planned, selector), signal);
   return batchResults(planned, structured);
@@ -28,7 +36,16 @@ export function hostedReader(userId: string, account: string, signal?: AbortSign
 
 /** Runs what the person just clicked, exactly as the vault expects it. */
 export async function hostedChange(userId: string, account: string, calls: Call[], signal?: AbortSignal) {
-  const done = await steps(userId, account, calls, signal);
+  settled(await steps(userId, account, calls, signal));
+}
+
+/** Sends a message with files, as the vault expects it from the click. */
+export async function hostedFiles(userId: string, plan: Omit<AttachmentPlan, "selector">, slug: string, contents: readonly Buffer[], signal?: AbortSignal) {
+  const { structured } = await deliverFiles({ ...plan, selector: await selectorOf() }, contents, { userId, slug, signal, uncertain: "The account did not confirm this." });
+  settled(batchResults([{ slug }], structured));
+}
+
+function settled(done: ReturnType<typeof batchResults>) {
   if (done.some(({ status }) => status === "failed")) throw new Error("The account refused this.");
   if (done.some(({ status }) => status !== "confirmed")) throw new Error("The account did not confirm this.");
 }

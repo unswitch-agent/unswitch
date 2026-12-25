@@ -1,7 +1,7 @@
 import type { TileTone } from "@unswitch/cards/tiles";
 import { Brain, CalendarClock, CalendarDays, Files, FolderClosed, Hammer, Inbox, LayoutGrid, ListChecks, type LucideIcon, NotebookPen, PanelsTopLeft, Plug, Settings, SquarePen, Sun, Sunrise, Target, Wand } from "lucide-react";
 import { type AppTabName, type AppTileName, readStart, START_TILES, STARTER_LAYOUT, type StartLayout, type StartTab, type StartTileName, writeStart } from "@shared/start-layout";
-import { isTileId, type SavedTile } from "@shared/tiles";
+import { isTileId, type SavedTile, typeOfTile } from "@shared/tiles";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { TYPE_ICONS, tilePath, useTileName } from "@/features/tiles/savedTiles";
@@ -38,14 +38,13 @@ export function usePlaces(): (name: StartTab | StartTileName) => Found | null {
   const t = useT();
   const tiles = useApp(s => s.tiles);
   const canvas = useApp(s => s.settings.canvas === true);
-  const notion = useApp(s => s.settings.notes?.provider === "notion");
   const nameOf = useTileName();
   return name => {
     if (isTileId(name)) {
       const saved = tiles.find(tile => tile.id === name);
-      return saved ? { name: nameOf(saved), icon: TILE_ICONS[name] ?? TYPE_ICONS[saved.content.type], to: tilePath(name), saved } : null;
+      return saved ? { name: nameOf(saved), icon: TILE_ICONS[name] ?? TYPE_ICONS[typeOfTile(saved)], to: tilePath(name), saved } : null;
     }
-    if ((name === "canvas" && !canvas) || (name === "notes" && notion)) return null;
+    if (name === "canvas" && !canvas) return null;
     const { label, icon, to } = PLACES[name];
     return { name: t(label), icon, to };
   };

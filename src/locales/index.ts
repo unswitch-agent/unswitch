@@ -2,15 +2,16 @@
 import { BRAND, SUPPORTED_LOCALES, type Locale } from "../../shared/brand.ts";
 import { interpolate, type Variables } from "../../shared/i18n.ts";
 import { labelVariables } from "../../shared/messages.ts";
-import { en, type MessageKey, type Messages } from "./en.ts";
+import type { MessageKey, Messages } from "./en.ts";
+import { startup } from "./en/startup.ts";
 
 const loaders = {
-  en: async () => en,
+  en: async () => ({ ...startup, ...(await import("./en/later.ts")).later }),
   bg: async () => (await import("./bg.ts")).bg,
   "pt-BR": async () => (await import("./pt-BR.ts")).ptBR,
 } satisfies Record<Locale, () => Promise<Messages>>;
 
-const catalogs: Partial<Record<Locale, Messages>> = { en };
+const catalogs: Partial<Record<Locale, Messages>> = {};
 const pending = new Map<Locale, Promise<void>>();
 
 export function hasCatalog(locale: Locale): boolean {
@@ -35,8 +36,9 @@ if (typeof process !== "undefined" && process.versions?.node) {
   await Promise.all(SUPPORTED_LOCALES.map(({ code }) => loadCatalog(code)));
 }
 
-export function uiCatalog(locale: Locale): Messages {
-  return catalogs[locale] ?? en;
+/** Every text in this language. Until its file is here, only what the first screen needs, in English. */
+export function uiCatalog(locale: Locale): Partial<Messages> & typeof startup | Messages {
+  return catalogs[locale] ?? startup;
 }
 
 export function uiLabels(locale: Locale) {
@@ -50,5 +52,6 @@ export function uiLabels(locale: Locale) {
 
 export function translate(locale: Locale, key: MessageKey, vars?: Variables): string {
   const active = hasCatalog(locale) ? locale : BRAND.defaultLocale;
-  return interpolate(uiCatalog(active)[key] ?? en[key], { ...uiLabels(active), ...vars }, active);
+  const catalog: Partial<Messages> = uiCatalog(active);
+  return interpolate(catalog[key] ?? "", { ...uiLabels(active), ...vars }, active);
 }

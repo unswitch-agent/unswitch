@@ -3,7 +3,9 @@ import { Button, cn, IconButton, StatusPill, Switch } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import type { SidePanelSlotProps } from "@/lib/pluginUi";
+import { ChatWaitsBar } from "@/features/chat/ChatWaits";
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronUp,
   Globe,
@@ -16,7 +18,9 @@ import {
   X,
 } from "lucide-react";
 import type { ClipboardEvent, KeyboardEvent, PointerEvent, WheelEvent } from "react";
+import { useNavigate } from "react-router";
 import { BrowserFiles, BrowserLogin } from "./BrowserPrivateInput";
+import { BrowserStrip, useAtChat } from "./BrowserStrip";
 import { BrowserToolbar } from "./BrowserToolbar";
 import { useBrowserPanel, type BrowserBlockedOriginView } from "./useBrowserSession";
 
@@ -40,15 +44,18 @@ function keyModifiers(e: { altKey?: boolean; ctrlKey?: boolean; metaKey?: boolea
   return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 }
 
-/** Live supervised Hosted Browser viewport: desktop split pane, mobile full-screen sheet, or Voice overlay. */
+/** Live supervised Hosted Browser: beside the chat on a wide window, a strip above it on a narrow one, or over voice mode. */
 export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
   const t = useT();
   const b = useBrowserPanel();
   const active = b.active;
+  const navigate = useNavigate();
+  const atChat = useAtChat(active?.chatId);
   const sites = useApp(s => s.settings.browserSitePermissions);
   if (!active) return null;
 
-  if (b.minimized) {
+  if (b.shape === "strip") return <BrowserStrip b={b} active={active} overlay={overlay} />;
+  if (b.shape === "pill") {
     return (
       <div className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-md border border-line bg-surface px-3 py-2 shadow-overlay">
         <Globe className="size-4 text-accent" aria-hidden />
@@ -67,6 +74,13 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
     );
   }
 
+  // Here the view covers the chat, so the way back is the first thing on it.
+  const covers = overlay || b.narrow;
+  const back = () => {
+    b.toggleMinimized(true);
+    if (!overlay && !atChat) navigate(`/chat/${active.chatId}`);
+    else requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-browser-open]")?.focus());
+  };
   const isTakeover = active.mode === "takeover";
   const isPaused = active.mode === "paused";
   const blocked = [...active.blockedOrigins].sort((a, b) => resourcePriority(a) - resourcePriority(b));
@@ -165,7 +179,12 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
       )}
     >
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2.5 [@media(max-height:480px)]:gap-1 [@media(max-height:480px)]:py-1">
-        <div className={cn("flex min-w-0 flex-1 items-center gap-2", !isTakeover && "min-w-36 max-sm:basis-full",
+        {covers && (
+          <Button size="sm" variant="ghost" className="-ml-1.5 max-sm:mr-auto max-sm:pl-2" icon={<ArrowLeft className="size-4" aria-hidden />} onClick={back}>
+            {t(overlay ? "browser.panel.backToVoice" : "chat.backToChat")}
+          </Button>
+        )}
+        <div className={cn("flex min-w-0 flex-1 items-center gap-2", covers && "max-sm:order-last", !isTakeover && "min-w-36 max-sm:basis-full",
           isTakeover && "max-sm:basis-full [@media(max-height:480px)]:sr-only")}>
           {!isTakeover && active.currentUrl.startsWith("https://") && <Lock className="size-3.5 shrink-0 text-ink-3" aria-hidden />}
           <div className="min-w-0 flex-1">
@@ -194,7 +213,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
             </Button>
           ) : (
             <Button size="sm" variant="secondary" disabled={b.busy} onClick={() => void b.setMode("takeover")}>
-              <Hand className="size-3.5" aria-hidden />
+              <Hand className="size-3.5 max-sm:hidden" aria-hidden />
               {t("browser.action.takeControl")}
             </Button>
           )}
@@ -210,11 +229,14 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
             <Square className="size-3 fill-current" aria-hidden />
             {t("common.stop")}
           </Button>
-          <IconButton size="sm" label={t("browser.panel.minimize")} onClick={() => b.toggleMinimized(true)}>
-            <X className="size-4" />
-          </IconButton>
+          {!covers && (
+            <IconButton size="sm" label={t("browser.panel.minimize")} onClick={() => b.toggleMinimized(true)}>
+              <X className="size-4" />
+            </IconButton>
+          )}
         </div>
       </header>
+      {covers && !overlay && <ChatWaitsBar chatId={active.chatId} onChat={back} />}
       {active.cookieSyncFailed && (
         <p role="alert" className="shrink-0 border-b border-line px-3 py-1 text-xs">{t("browser.cookies.syncFailed")}</p>
       )}

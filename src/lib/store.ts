@@ -58,7 +58,10 @@ export interface Toast {
   id: number;
   text: string;
   tone: "neutral" | "bad" | "ok";
+  undo?: Undo;
 }
+/** `run` takes something back. `otherwise` is for what waited for that, and runs once nobody can press Undo anymore. */
+export interface Undo { run: () => void; otherwise?: () => void }
 
 interface State {
   pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
@@ -140,8 +143,8 @@ interface State {
   openActivityPanel: (focus?: ActivityFocus) => void;
   closeActivityPanel: () => void;
   toggleActivityPanel: () => void;
-  toast: (text: string, tone?: Toast["tone"]) => void;
-  dismissToast: (id: number) => void;
+  toast: (text: string, tone?: Toast["tone"], undo?: Undo) => number;
+  dismissToast: (id: number, undo?: boolean) => void;
   setDraft: (key: string, text: string, memoryOnly?: boolean) => void;
   takeDraft: (key: string) => () => void;
   setPendingModel: (draftKey: string, model: ModelRef | null) => void;
@@ -407,12 +410,21 @@ export const useApp = create<State>((set, get) => {
     closeActivityPanel: () => set({ activityPanelOpen: false }),
     toggleActivityPanel: () => set((s) => (s.activityPanelOpen && !s.artifactId && !s.noteDrawerPath ? { activityPanelOpen: false } : { activityPanelOpen: true, artifactId: null, noteDrawerPath: null })),
 
-    toast: (text, tone = "neutral") => {
+    toast: (text, tone = "neutral", undo) => {
       const id = ++toastSeq;
-      set((s) => ({ toasts: [...s.toasts, { id, text, tone }] }));
-      setTimeout(() => get().dismissToast(id), 5000);
+      set((s) => ({ toasts: [...s.toasts, { id, text, tone, ...(undo ? { undo } : {}) }] }));
+      if (undo) for (const old of get().toasts.filter((t) => t.undo).slice(0, -3)) get().dismissToast(old.id);
+      // Whoever is about to press Undo gets the time to do it.
+      const leave = (): unknown => undo && document.querySelector(`[data-toast="${id}"]:is(:hover, :focus-within)`) ? setTimeout(leave, 2000) : get().dismissToast(id);
+      setTimeout(leave, undo ? 10_000 : 5000);
+      return id;
     },
-    dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+    dismissToast: (id, undo) => {
+      const item = get().toasts.find((t) => t.id === id);
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+      if (undo) item?.undo?.run();
+      else item?.undo?.otherwise?.();
+    },
 
     setDraft: (key, text, memoryOnly) =>
       set((s) => {

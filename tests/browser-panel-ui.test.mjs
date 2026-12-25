@@ -44,6 +44,7 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const { createRoot } = await import("react-dom/client");
   const { Tooltip } = await import("radix-ui");
+  const { MemoryRouter } = await import("react-router");
   const { BrowserPanel } = await import("../plugins/browser/BrowserPanel.tsx");
   const { handleBrowserPluginEvent } = await import("../plugins/browser/useBrowserSession.ts");
   const { useApp } = await import("../src/lib/store.ts");
@@ -103,40 +104,75 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     if (path === "input") return Response.json({ accepted: true });
     return Response.json(active);
   });
+  const narrow = Object.assign(new window.EventTarget(), { matches: false });
+  window.matchMedia = () => narrow;
+  const resize = matches => act(async () => { narrow.matches = matches; narrow.dispatchEvent(new window.Event("change")); });
+  const screen = props => el(MemoryRouter, { initialEntries: ["/chat/browser-chat"] }, el(Tooltip.Provider, null, el(BrowserPanel, props)));
   const root = createRoot(document.querySelector("#root"));
   t.after(async () => {
     await act(async () => root.unmount());
     window.close();
   });
-  await act(async () => root.render(el(Tooltip.Provider, null, el(BrowserPanel))));
-  await t.test("mobile model reviews temporarily minimize the browser and preserve the active stream", async () => {
-    const narrow = Object.assign(new window.EventTarget(), { matches: false });
-    window.matchMedia = () => narrow;
-    const setReview = (id, chatId = chat.id) => act(async () => useApp.setState({ messages: id ? {
-      [chatId]: [{ role: "assistant", parts: [{ id, type: "approval", app: "model-provider", status: "pending",
-        ...(id === "switch" ? { oneTimeReason: "browser-model-switch" } : {}) }] }],
+  await act(async () => root.render(screen()));
+  await t.test("on a narrow window the chat stays, and anything it asks brings it back", async () => {
+    const say = (part, chatId = chat.id) => act(async () => useApp.setState({ messages: part ? {
+      [chatId]: [{ role: "assistant", parts: [{ status: "pending", ...part }] }],
     } : {} }));
-    const canvas = () => document.querySelector("canvas");
+    const approval = id => ({ id, type: "approval", app: "model-provider" });
+    const full = () => !!document.querySelector("aside canvas");
+    const strip = () => document.querySelector("section [data-browser-open]");
+    const button = label => [...document.querySelectorAll("button")].find(b => b.textContent === label);
+    const open = () => act(async () => strip().click());
     const streamBefore = stream;
-    await setReview("switch");
-    assert.ok(canvas(), "wide layouts keep the browser alongside the chat");
-    await act(async () => { narrow.matches = true; narrow.dispatchEvent(new window.Event("change")); });
-    assert.equal(canvas(), null);
-    assert.match(document.body.textContent, /Show Hosted Browser.*Stop/);
-    await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Show Hosted Browser").click());
-    assert.ok(canvas(), "the user can still inspect the browser");
-    await setReview("disclosure");
-    assert.equal(canvas(), null, "the next model sharing decision also needs to be visible");
-    await setReview(null);
-    assert.ok(canvas());
-    await setReview("switch", other.id);
-    assert.ok(canvas(), "an unrelated chat cannot minimize this browser");
-    await act(async () => document.querySelector('button[aria-label="Minimize browser view"]').click());
-    await setReview("switch");
-    await setReview(null);
-    assert.equal(canvas(), null, "manual minimization survives a review");
+    await say(approval("switch"));
+    assert.ok(full(), "a wide window keeps the browser alongside the chat");
+    assert.equal(button("Back to chat"), undefined);
+    await say(null);
+    await resize(true);
+    assert.equal(full(), false, "a narrow window never starts with the chat covered");
+    assert.ok(strip().querySelector("canvas"), "the strip shows the page live");
+    assert.match(strip().textContent, /portal\.example\.test.*Agent navigating.*Open/);
+    assert.ok(document.querySelector('button[aria-label="Stop the browser"]'));
+    await open();
+    assert.ok(full());
+    await act(async () => button("Back to chat").click());
+    assert.equal(full(), false);
+    for (const [name, ask] of [
+      ["a model review", () => say(approval("disclosure"))],
+      ["any other approval", () => say({ id: "send", type: "approval", app: "gmail" })],
+      ["a connection", () => say({ id: "link", type: "connect", app: "gmail" })],
+      ["a permission", () => act(async () => useApp.setState({ messages: {}, pendingPermission: { id: "ask", chatId: chat.id } }))],
+      ["a chat not loaded here", () => act(async () => useApp.setState({ chats: [other, { ...chat, waiting: "approval" }] }))],
+    ]) {
+      await open();
+      assert.ok(full());
+      await ask();
+      assert.equal(full(), false, name + " needs to be seen");
+      await open();
+      assert.ok(full(), "the page can still be looked at first");
+      assert.match(document.querySelector("aside [role=status]").textContent, /The chat needs your answer/);
+      await act(async () => document.querySelector("aside [role=status] button").click());
+      assert.equal(full(), false);
+      await act(async () => useApp.setState({ messages: {}, pendingPermission: null, chats: [other, chat] }));
+      assert.equal(full(), false, "answering must not bring the browser back over the chat");
+    }
+    await open();
+    await say(approval("elsewhere"), other.id);
+    assert.ok(full(), "another chat's question leaves this browser alone");
+    active = { ...active, blockedOrigins: [...active.blockedOrigins, { origin: "https://next.example.test", navigation: true, hardDenied: false, resources: [] }] };
+    await act(async () => button("Back to chat").click());
+    await act(async () => handleBrowserPluginEvent("session", { active }));
+    assert.match(strip().textContent, /A site needs your OK/);
+    active = { ...active, blockedOrigins: active.blockedOrigins.slice(0, -1) };
+    await act(async () => handleBrowserPluginEvent("session", { active, takeoverPending: { scopeId: "demo", chatId: chat.id, reason: "Sign in" } }));
+    assert.match(strip().textContent, /Needs you on this page/);
+    await act(async () => handleBrowserPluginEvent("session", { active }));
+    await say(null);
+    await resize(false);
+    assert.equal(full(), false, "a view that was put away stays away when the window grows");
+    await act(async () => button("Show Hosted Browser").click());
+    assert.ok(full());
     assert.equal(stream, streamBefore);
-    await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Show Hosted Browser").click());
   });
   const canvas = document.querySelector("canvas");
   // Status and frame recovery may run between any user actions.
@@ -403,7 +439,7 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
         return lock.promise.then(enter);
       },
     } });
-    await act(async () => root.render(el(Tooltip.Provider, null, el(BrowserPanel, { key: "other" }))));
+    await act(async () => root.render(screen({ key: "other" })));
     assert.ok(!document.querySelector("canvas"));
     assert.deepEqual(requests.slice(before).map(r => r.path), ["status"]);
     await click("Show Hosted Browser");

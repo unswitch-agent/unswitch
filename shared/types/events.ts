@@ -102,7 +102,7 @@ export interface DataImportSummary {
   skippedMemories: number;
   skippedFiles: number;
   notesSkipped: number;
-  notesSkippedProvider?: "obsidian" | "notion";
+  notesSkippedProvider?: "obsidian";
 }
 
 export interface DataImportResponse {

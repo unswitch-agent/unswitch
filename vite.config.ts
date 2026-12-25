@@ -3,14 +3,15 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { initialJavaScriptGzip } from "./scripts/frontend-budget.ts";
+import { earlyTexts, initialJavaScriptGzip } from "./scripts/frontend-budget.ts";
 import { BRAND, brandCopy, envName } from "./shared/brand.ts";
 import { buildSecurityHeadersRecord } from "./shared/security-headers.ts";
+import { later } from "./src/locales/en/later.ts";
 
 const runtime = `http://127.0.0.1:${process.env[envName("PORT")] ?? BRAND.defaultPort}`;
 const webPort = Number(process.env[envName("WEB_PORT")] ?? BRAND.defaultWebPort);
 const devCspNonce = randomBytes(16).toString("base64");
-const initialJsLimit = 350_000;
+const initialJsLimit = 310_000;
 
 const frontendBudget: Plugin = {
   name: "frontend-budget",
@@ -20,6 +21,8 @@ const frontendBudget: Plugin = {
     const report = `Initial JavaScript (gzip) ${bytes} / ${initialJsLimit} bytes`;
     if (bytes > initialJsLimit) this.error(`${report}. Load optional dependencies on demand.`);
     this.info(report);
+    const early = earlyTexts(bundle, Object.keys(later));
+    if (early.length) this.error(`Startup code uses texts that load after it. Move them to src/locales/en/startup.ts: ${early.join(", ")}`);
   },
 };
 

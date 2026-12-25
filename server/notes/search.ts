@@ -14,7 +14,7 @@ import {
   type CatalogItem,
 } from "../memory/search.ts";
 import { generation, isResetting, user } from "../store/db.ts";
-import { currentNotesConfig, listTreeSandboxed, MAX_NOTE_BYTES, resolveLexicalNotePath, resolveNotesWorker } from "./store.ts";
+import { listTreeSandboxed, MAX_NOTE_BYTES, resolveLexicalNotePath, resolveNotesWorker } from "./store.ts";
 
 const MAX_CACHE_ENTRIES = 512;
 const MAX_NOTES_SCANNED = 250;
@@ -106,7 +106,7 @@ function computeTreeSignature(provider: string, root: string, nodes: readonly No
 
 function canAutoIndexNotes(userId: string): boolean {
   if (isResetting()) return false;
-  if (currentNotesConfig(userId).provider === "notion" || !isEmbeddingModelOnDisk()) return false;
+  if (!isEmbeddingModelOnDisk()) return false;
   const state = user(userId);
   return Boolean(
     state.settings.memorySearch ||
@@ -504,7 +504,7 @@ export async function searchNotesSemanticAsync(
 
 /** Pre-syncs accessible Markdown workspace notes into the local embedding worker (no downloads). */
 export async function syncNotesEmbeddings(userId: string): Promise<number | null> {
-  if (currentNotesConfig(userId).provider === "notion" || !isEmbeddingModelOnDisk()) return null;
+  if (!isEmbeddingModelOnDisk()) return null;
   const active = inFlightSync.get(userId);
   if (active) return active;
   const task = (async () => {

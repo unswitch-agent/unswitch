@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { Plus, SlidersHorizontal } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { CONNECTION_GROUPS } from "@shared/connection-requirements";
@@ -12,6 +12,7 @@ import { relativeTimeMidSentence } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { lookAtPage } from "./livePages";
+import { HeadButton } from "@/features/tiles/HeadButton";
 import { type ShownAccount, showOnPage, usePageAccounts } from "./pageAccounts";
 
 const GROUPS = { calendar: CONNECTION_GROUPS.calendar, inbox: CONNECTION_GROUPS.email };
@@ -218,11 +219,28 @@ export function PageTop({ page }: { page: AccountPage }) {
   return <><Notices page={page} />{offered.length > 0 && <div className="max-w-3xl"><ShowHere page={page} accounts={offered} onLater={putOff} /></div>}</>;
 }
 
+/** How many accounts the page shows and when they were read, beside its title. It opens the list of them. */
+export function PageAccounts({ page }: { page: AccountPage }) {
+  const t = useT(), locale = useLocale();
+  const [open, setOpen] = useState(false);
+  const sources: readonly PageSource[] = useApp(s => s.pages[page].sources);
+  if (!sources.length) return null;
+  // The oldest look counts: everything on the page is at least that recent.
+  const looked = sources.flatMap(source => source.checkedAt ?? []);
+  const read = looked.length ? t("pages.checked", { when: relativeTimeMidSentence(Math.min(...looked), locale) }) : null;
+  return <>
+    <button type="button" title={t(`pages.${page}.manage`)} onClick={() => setOpen(true)} className="-ml-1 inline-flex min-h-11 max-w-full items-center gap-2 rounded-sm px-1 text-left hover:text-ink">
+      <span className="min-w-0">{[t(`pages.${page}.count`, { count: sources.length }), read].filter(Boolean).join(" · ")}</span><SlidersHorizontal className="size-4 shrink-0" aria-hidden />
+    </button>
+    {open && <AccountsDialog page={page} onClose={() => setOpen(false)} />}
+  </>;
+}
+
 export function AddAccountButton({ page }: { page: AccountPage }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return <>
-    <Button icon={<Plus className="size-4" aria-hidden />} onClick={() => setOpen(true)}>{t(`pages.${page}.add`)}</Button>
+    <HeadButton icon={<Plus className="size-4" aria-hidden />} onClick={() => setOpen(true)}>{t(`pages.${page}.add`)}</HeadButton>
     {open && <AccountsDialog page={page} onClose={() => setOpen(false)} />}
   </>;
 }

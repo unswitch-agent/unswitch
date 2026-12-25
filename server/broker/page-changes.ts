@@ -6,7 +6,9 @@ import type { EventChange, EventFields, MailChange, OutgoingMail } from "../../s
 import { calendarEnd, isWholeDay, readEventChange, readMailChange, readMailRef, readOutgoingMail, readPictures } from "../../shared/page-changes.ts";
 import { mailActions, type PageAccount } from "../../shared/pages.ts";
 import { isRecord } from "../../shared/record.ts";
+import type { AttachmentPlan } from "../connectors/composio/file-stage.ts";
 import { parseSafeRecipients } from "../../shared/mail-address.ts";
+import { changedCalendar, sameEvent } from "../connectors/direct/calendar-change.ts";
 import { occurrences } from "../connectors/direct/calendar-occurrences.ts";
 import { macCalendarEffect } from "../connectors/direct/mac-calendar-protocol.ts";
 
@@ -37,10 +39,11 @@ export function mailRequests({ account, do: action, refs, to }: MailChange): Mai
 }
 
 export function sendRequest(mail: OutgoingMail): MailRequest {
-  const { account, to, cc, bcc, subject, text, answers, forwards } = mail;
+  const { account, to, cc, bcc, subject, text, html, files, answers, forwards } = mail;
   const original = forwards === undefined ? undefined : readMailRef(account.app, forwards);
   if (original && "id" in original) throw new Error("This message is no longer here.");
-  return { ...known(account), op: "send", args: { to, ...(cc.trim() ? { cc } : {}), ...(bcc.trim() ? { bcc } : {}), subject, body: text,
+  return { ...known(account), op: "send", args: { to, ...(cc.trim() ? { cc } : {}), ...(bcc.trim() ? { bcc } : {}), subject, body: text, ...(html === undefined ? {} : { html }),
+    ...(files ? { attachments: files.map(({ name, type, bytes, sha256 }) => ({ filename: name, contentType: type, bytes, sha256 })) } : {}),
     ...(answers ? { in_reply_to: answers } : {}), ...(original ? { forward: { folder: original.folder, uid: original.uid, uid_validity: original.uidValidity } } : {}) } };
 }
 
@@ -48,29 +51,44 @@ export function sendRequest(mail: OutgoingMail): MailRequest {
 const BATCH = 20;
 const batches = (calls: HostedCall[]) => Array.from({ length: Math.ceil(calls.length / BATCH) }, (_, index) => calls.slice(index * BATCH, (index + 1) * BATCH));
 
-export function hostedMailCalls({ account, do: action, refs, to }: MailChange): HostedCall[][] {
+/** Gmail keeps these by itself. Of its own labels, only three are places a message can leave. */
+const KEPT = new Set(["SENT", "DRAFT"]), LEFT = new Set(["INBOX", "SPAM", "TRASH"]);
+const isOwnLabel = (label: string) => !/^[A-Z_]+$/.test(label);
+
+export function hostedMailCalls({ account, do: action, refs, to, from = "INBOX" }: MailChange): HostedCall[][] {
   const { app, accountId } = account;
   if (!mailActions(app).includes(action)) throw new Error("This account can't do that from here.");
   if (app === "outlook") {
     return batches(refs.map(ref => ({ slug: "OUTLOOK_UPDATE_EMAIL", account: accountId, args: { user_id: "me", message_id: ref, is_read: action === "read" } })));
   }
   if (action === "trash") return batches(refs.map(ref => ({ slug: "GMAIL_MOVE_TO_TRASH", account: accountId, args: { user_id: "me", message_id: ref } })));
+  const add = to === undefined || KEPT.has(to) ? [] : [to], leaves = action === "archive" ? "INBOX" : from;
+  const remove = leaves !== to && (LEFT.has(leaves) || isOwnLabel(leaves)) ? [leaves] : [];
   const labels = action === "read" ? { removeLabelIds: ["UNREAD"] } : action === "unread" ? { addLabelIds: ["UNREAD"] }
-    : { ...(to === undefined ? {} : { addLabelIds: [to] }), removeLabelIds: ["INBOX"] };
+    : { ...(add.length ? { addLabelIds: add } : {}), ...(remove.length ? { removeLabelIds: remove } : {}) };
+  if (!Object.keys(labels).length) throw new Error("This account can't do that from here.");
   return [[{ slug: "GMAIL_BATCH_MODIFY_MESSAGES", account: accountId, args: { userId: "me", messageIds: refs, ...labels } }]];
 }
 
 const addresses = (value: string) => value.trim() ? parseSafeRecipients(value, "to", false).map(({ address }) => address) : [];
 
-export function hostedSendCall({ account, to, cc, bcc, subject, text }: OutgoingMail): HostedCall {
+export function hostedSendCall({ account, to, cc, bcc, subject, text, html }: OutgoingMail): HostedCall {
+  const content = html === undefined ? { body: text, is_html: false } : { body: html, is_html: true };
   const [first, ...others] = addresses(to), copies = addresses(cc), blind = addresses(bcc);
   if (!first) throw new Error("Say who this goes to.");
   if (account.app === "gmail") return { slug: "GMAIL_SEND_EMAIL", account: account.accountId, args: { user_id: "me", recipient_email: first,
     ...(others.length ? { extra_recipients: others } : {}), ...(copies.length ? { cc: copies } : {}), ...(blind.length ? { bcc: blind } : {}),
-    subject, body: text, is_html: false, include_signature: false } };
+    subject, ...content, include_signature: false } };
   // Outlook takes one main recipient. Everyone else still sees the same message, as a copy.
   return { slug: "OUTLOOK_SEND_EMAIL", account: account.accountId, args: { user_id: "me", to: first, ...(others.length || copies.length ? { cc_emails: [...others, ...copies] } : {}),
-    ...(blind.length ? { bcc_emails: blind } : {}), subject, body: text, is_html: false, save_to_sent_items: true } };
+    ...(blind.length ? { bcc_emails: blind } : {}), subject, ...content, save_to_sent_items: true } };
+}
+
+/** The same message with files. Composio takes those one after the other, before the message itself. */
+export function hostedFilePlan(mail: OutgoingMail): Pick<AttachmentPlan, "app" | "accountId" | "fields" | "files"> {
+  const { app, accountId } = mail.account;
+  if (app !== "gmail" && app !== "outlook" || !mail.files) throw new Error("This account can't send files from here.");
+  return { app, accountId, fields: hostedSendCall(mail).args, files: mail.files.map(({ name, type, bytes, sha256 }) => ({ name, mimetype: type, bytes, sha256 })) };
 }
 
 const clean = ({ place, notes }: EventFields) => ({ ...(place?.trim() ? { location: place } : {}), ...(notes?.trim() ? { description: notes } : {}) });
@@ -94,43 +112,51 @@ export function macRequestFor(change: EventChange): DirectRequest {
   const { ref } = change;
   if (!("key" in ref)) throw new Error("This event is no longer here.");
   const which = { key: ref.key, originalStart: ref.start, version: ref.version };
-  if (change.do === "delete") return { ...base, mac: { op: "delete", ...which } };
+  // The Mac only changes a series, or tells guests, when the request says so in as many words.
+  const reach = { ...(change.which ? { span: change.which } : {}), ...(change.guests ? { guests: change.guests.count } : {}) };
+  if (change.do === "delete") return { ...base, mac: { op: "delete", ...which, ...reach } };
   const { event } = change;
   const all: Row = { title: event.title, start: event.start, end: calendarEnd(event), location: event.place ?? "", description: event.notes ?? "" };
   const names = { title: "title", start: "start", end: "end", place: "location", notes: "description" } as const;
-  return { ...base, mac: { op: "edit", ...which, changes: Object.fromEntries(change.only.map(name => [names[name], all[names[name]]])) } };
+  return { ...base, mac: { op: "edit", ...which, ...reach, changes: Object.fromEntries(change.only.map(name => [names[name], all[names[name]]])) } };
 }
 
-/** The event in a calendar file, as the page shows it. */
-function sameEvent(ics: unknown, event: EventFields): boolean {
+/** A new event's file holds that event and nothing else. */
+function onlyEvent(ics: unknown, event: EventFields): boolean {
   if (typeof ics !== "string") return false;
   const start = Date.parse(event.start), span = 400 * 86_400_000;
-  const found = occurrences(ics, new Date(start - span), new Date(start + span));
-  const [first] = found;
-  const at = (value?: string) => value && !isWholeDay(value) && value.endsWith("Z") ? Date.parse(value) : value;
-  const plain = (value?: string) => (value ?? "").replace(/\s+/g, " ").trim();
-  const same = (value: string | undefined, wanted: string | undefined) => plain(value) === plain(wanted);
-  return found.length === 1 && !!first && same(first.title, event.title) && at(first.start) === at(event.start) && at(first.end) === at(calendarEnd(event)) &&
-    same(first.place, event.place) && (event.notes === undefined || same(first.notes, event.notes));
+  const [first, ...others] = occurrences(ics, new Date(start - span), new Date(start + span));
+  return !!first && !others.length && sameEvent(first, event);
 }
 
-/** A calendar server's file is written after the click, so the vault reads it and checks that it says what the person saw. */
-function calDavMatch(change: EventChange) {
-  return (effect: string, params: Row): boolean => {
-    if (!isDeepStrictEqual(known(change.account), { app: params.app, accountId: params.accountId, connectedAt: params.connectedAt }) || params.op !== undefined || params.mac !== undefined) return false;
-    const headers = Object.fromEntries(Object.entries(isRecord(params.headers) ? params.headers : {}).map(([key, value]) => [key.toLowerCase(), value]));
-    if (change.do === "create") {
-      const { calendar } = change;
-      return effect === "write" && params.method === "PUT" && headers["if-none-match"] === "*" && typeof params.url === "string" && !!calendar &&
-        new URL(".", params.url).href === new URL(calendar.endsWith("/") ? calendar : calendar + "/").href && sameEvent(params.body, change.event);
-    }
-    const { ref } = change;
-    if (!("url" in ref) || params.url !== ref.url || headers["if-match"] !== ref.version) return false;
-    return change.do === "delete" ? effect === "delete" && params.method === "DELETE" : effect === "write" && params.method === "PUT" && sameEvent(params.body, change.event);
+/** When the file was written is the one thing the app adds by itself. */
+const undated = (ics: string) => ics.replace(/^DTSTAMP:\d{8}T\d{6}Z(?=\r?$)/gm, "DTSTAMP");
+
+/** A calendar server's file is written after the click. The vault saw the original too, so it knows what the new one must be. */
+function calDavMatch(change: EventChange): Direct {
+  const mine = (params: Row) => isDeepStrictEqual(known(change.account), { app: params.app, accountId: params.accountId, connectedAt: params.connectedAt }) && params.op === undefined && params.mac === undefined;
+  const headers = (params: Row) => Object.fromEntries(Object.entries(isRecord(params.headers) ? params.headers : {}).map(([key, value]) => [key.toLowerCase(), value]));
+  if (change.do === "create") {
+    const { calendar, event } = change;
+    return { direct: (effect, params) => mine(params) && effect === "write" && params.method === "PUT" && headers(params)["if-none-match"] === "*" && typeof params.url === "string" && !!calendar &&
+      new URL(".", params.url).href === new URL(calendar.endsWith("/") ? calendar : calendar + "/").href && onlyEvent(params.body, event) };
+  }
+  const { ref } = change;
+  const same = (params: Row) => mine(params) && "url" in ref && params.url === ref.url && headers(params)["if-match"] === ref.version;
+  return {
+    original: params => same(params) && params.method === "GET",
+    direct: (effect, params, owner, before) => {
+      if (!same(params) || before === undefined) return false;
+      const after = changedCalendar(before, change, owner);
+      return after === undefined ? effect === "delete" && params.method === "DELETE"
+        : effect === (change.guests ? "invite" : "write") && params.method === "PUT" && typeof params.body === "string" && undated(params.body) === undated(after);
+    },
   };
 }
 
-type Expected = { direct: (effect: string, params: Row) => boolean } | { hosted: HostedCall[] } | { picture: string };
+/** `original`: the read whose answer the change is worked out from. */
+interface Direct { direct: (effect: string, params: Row, owner: string, before?: string) => boolean; original?: (params: Row) => boolean }
+type Expected = Direct | { hosted: HostedCall[] } | { files: ReturnType<typeof hostedFilePlan> } | { picture: string };
 
 /** Where the vault finds the folder itself, it compares it again when it moves the message. Here it only has to name one. */
 function sameRequest(plan: DirectRequest) {
@@ -150,13 +176,13 @@ function expected(pathname: string, body: unknown): Expected[] | undefined {
   }
   if (pathname === "/api/pages/inbox/send") {
     const mail = readOutgoingMail(body);
-    return mail && [isHosted(mail.account) ? { hosted: [hostedSendCall(mail)] } : { direct: sameRequest(sendRequest(mail)) }];
+    return mail && [!isHosted(mail.account) ? { direct: sameRequest(sendRequest(mail)) } : mail.files ? { files: hostedFilePlan(mail) } : { hosted: [hostedSendCall(mail)] }];
   }
   if (pathname === "/api/pages/calendar/changes") {
     const change = readEventChange(body);
     if (!change) return;
     if (change.account.app === "google-calendar") return change.do === "create" ? [{ hosted: [hostedEventCall(change)] }] : undefined;
-    if (change.account.app !== "mac-calendar") return change.account.app === "outlook" ? undefined : [{ direct: calDavMatch(change) }];
+    if (change.account.app !== "mac-calendar") return change.account.app === "outlook" ? undefined : [calDavMatch(change)];
     const plan = macRequestFor(change);
     macCalendarEffect(plan);
     return [{ direct: sameRequest(plan) }];
@@ -169,7 +195,7 @@ export const isPageChange = (method: string, pathname: string) => method.toUpper
 const LASTS = 60_000, MAX_WAITING = 256;
 
 export class PageChanges {
-  private waiting: { expires: number; live: () => boolean; expected: Expected }[] = [];
+  private waiting: { expires: number; live: () => boolean; expected: Expected; before?: string }[] = [];
 
   clear() { this.waiting = []; }
 
@@ -186,16 +212,33 @@ export class PageChanges {
     };
   }
 
-  private take(match: (expected: Expected) => boolean): number | undefined {
+  private take(match: (expected: Expected, before?: string) => boolean): number | undefined {
     const now = Date.now();
-    const index = this.waiting.findIndex(item => item.expires > now && item.live() && match(item.expected));
+    const index = this.waiting.findIndex(item => item.expires > now && item.live() && match(item.expected, item.before));
     return index < 0 ? undefined : this.waiting.splice(index, 1)[0]?.expires;
   }
 
   /** When this exact request was just asked for by a click, until when it may leave. It can't be used twice. */
-  direct(effect: string, params: Row) { return this.take(item => "direct" in item && item.direct(effect, params)); }
+  direct(effect: string, params: Row, owner = "") {
+    return this.take((item, before) => {
+      // A file that doesn't fit the click is not the clicked change, and gets the ordinary review.
+      try { return "direct" in item && item.direct(effect, params, owner, before); } catch { return false; }
+    });
+  }
+  /** What the account just answered to a read. A change that was clicked keeps the file it is about. */
+  seen(params: Row, answer: unknown) {
+    if (!isRecord(answer) || answer.ok !== true || answer.status !== 200 || typeof answer.body !== "string") return;
+    const now = Date.now();
+    for (const item of this.waiting) if (item.expires > now && "original" in item.expected && item.expected.original?.(params)) item.before = answer.body;
+  }
   hosted(calls: readonly { slug: string; args: Row; account?: string }[]) {
     return this.take(item => "hosted" in item && isDeepStrictEqual(item.hosted, calls.map(({ slug, args, account }) => ({ slug, args, account }))));
+  }
+  /** How Composio names the account and when it was connected say nothing about the message, so those two are left out. */
+  files(plan: unknown) {
+    if (!isRecord(plan)) return;
+    const { selector: _selector, connectedAt: _connectedAt, ...rest } = plan;
+    return this.take(item => "files" in item && isDeepStrictEqual(item.files, rest));
   }
   picture(url: unknown) { return this.take(item => "picture" in item && item.picture === url); }
 }

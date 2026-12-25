@@ -349,6 +349,8 @@ export class TransactionReview {
       }
       case "composio.transferBegin": {
         const current = this.composioEnrollment();
+        this.inspect(params.plan);
+        if (await this.clicked(() => this.pages.files(params.plan))) return current();
         await approve("Upload files to Composio and deliver to the selected account", { session: params.session, plan: params.plan });
         current();
         return;
@@ -437,7 +439,7 @@ export class TransactionReview {
       return this.grants.accountRead(read, signal, [previous], previous.category);
     }
     this.inspect(data);
-    if (await this.clicked(() => this.pages.direct(effect, params))) return;
+    if (await this.clicked(() => this.pages.direct(effect, data.request, owner))) return;
     const change = directChange(effect, params);
     await this.review("Account operation · " + effect, data, signal, unattended, expires, change && [change]);
   }

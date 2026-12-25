@@ -4,7 +4,7 @@ import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { formatAccountLabel } from "@shared/format";
 import type { TriggerSummary } from "@shared/types";
-import { Button } from "@/design/ui";
+import { Button, Select } from "@/design/ui";
 import { useTriggers } from "./useTriggers";
 
 export function TriggersPanel({
@@ -68,11 +68,11 @@ export function TriggersPanel({
             });
           }}
         >
-          <select aria-label={translate("watch.source")} value={selected} className="input h-11"
-            onChange={e => { select(e.target.value); setNotePath(""); }}>
+          <Select aria-label={translate("watch.source")} value={selected}
+            onChange={chosen => { select(chosen); setNotePath(""); }} className="w-full">
             <option value="">{translate("watch.notes")}</option>
             {options.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
-          </select>
+          </Select>
           {source && <p className="w-full text-sm text-ink-2">{translate(help)}</p>}
           <input
             type="text"

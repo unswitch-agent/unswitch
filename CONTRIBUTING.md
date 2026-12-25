@@ -75,7 +75,7 @@ Kani checks the specific Rust properties and bounds in `rust/policy-kernel/src/k
 1. **Keep core generic.** Domain-specific capabilities belong in `skills/` (zero-code workflows) or `plugins/` (code-backed `HarnessPlugin` modules), not hardcoded inside `server/` or `src/`.
 2. **Keep files focused and acyclic.** Prefer small, single-responsibility modules without circular imports.
 3. **Never bypass security gates.** Every model-callable tool — built-in, plugin, or custom MCP — must execute through `RunSession.gate()` so access levels, approval cards, and activity logs stay consistent.
-4. **Keep UI strings localized.** Add UI keys to `src/locales/en.ts` and runtime keys to the appropriate `shared/locales/**/en.ts` catalog. Translate each key in every shipped locale.
+4. **Keep UI strings localized.** Add UI keys to `src/locales/en/startup.ts` if the first screen can show them, and otherwise to `src/locales/en/later.ts`. Words for the Calendar, Inbox and Tasks pages go in `src/locales/pages/en.ts`. Runtime keys go in the appropriate `shared/locales/**/en.ts` catalog. Translate each key in every shipped locale.
 5. **Centralize branding.** Read product names and defaults from `shared/brand.ts` rather than hardcoding brand strings.
 
 ## Common Contributions

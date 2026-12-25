@@ -1,7 +1,7 @@
 // What the Calendar, Inbox and Tasks pages ask the app for beyond looking. Each change is signed on its own, and the vault
 // lets exactly that one through.
 import type { EventChange, MailChange, OutgoingMail } from "@shared/page-changes";
-import type { CalendarPage, FolderPage, MailFolder, OpenMessage, PageAccount, TasksPage } from "@shared/pages";
+import type { CalendarPage, FolderPage, MailFolder, MailFound, OpenMessage, PageAccount, TasksPage } from "@shared/pages";
 import { ApiError, apiFetch, apiRequest } from "@/lib/api";
 import type { PageT } from "./usePageT";
 
@@ -14,14 +14,27 @@ export const pageApi = {
     if (!answer.ok) throw new ApiError("The file could not be read.", answer.status);
     return answer.blob();
   },
-  folders: (account: PageAccount) => apiRequest<{ folders: MailFolder[] }>("POST", "/pages/inbox/folders", { account }),
-  folder: (account: PageAccount, folder: string) => apiRequest<FolderPage>("POST", "/pages/inbox/folder", { account, folder }),
-  changeMail: (change: MailChange) => apiRequest<{ ok: true }>("POST", "/pages/inbox/changes", change),
+  /** `kept`: as it was last time, which is there at once. Without that, or when nothing is known yet, the account is asked. */
+  folders: (account: PageAccount, kept: boolean) => apiRequest<{ folders: MailFolder[]; kept?: true }>("POST", "/pages/inbox/folders", { account, kept }),
+  folder: (account: PageAccount, folder: string, kept: boolean) => apiRequest<FolderPage>("POST", "/pages/inbox/folder", { account, folder, kept }),
+  /** In every account, or in one folder. */
+  search: (query: string, place?: { account: PageAccount; folder: string }) => apiRequest<{ found: MailFound[] }>("POST", "/pages/inbox/search", { query, ...place }),
+  /** The email behind a task or an event. */
+  linked: (messageId: string) => apiRequest<{ found: MailFound[] }>("POST", "/pages/inbox/linked", { messageId }),
+  changeMail: (change: MailChange) => apiRequest<{ ok: true; undo?: MailChange[] }>("POST", "/pages/inbox/changes", change),
+  /** A file waits in the app until the message that names it is sent. */
+  sendFile: async (file: Blob): Promise<void> => {
+    const answer = await apiFetch("/api/pages/inbox/files", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    if (!answer.ok) throw new ApiError("The file could not be sent.", answer.status);
+  },
   sendMail: (mail: OutgoingMail) => apiRequest<{ ok: true; missed?: string[] }>("POST", "/pages/inbox/send", mail),
   pictures: (urls: string[]) => apiRequest<{ pictures: Record<string, string> }>("POST", "/pages/inbox/pictures", { urls }),
   changeEvent: (change: EventChange) => apiRequest<CalendarPage>("POST", "/pages/calendar/changes", change),
+  addTask: (task: { title: string; due?: string; mail?: string }) => apiRequest<TasksPage & { added?: string }>("POST", "/pages/tasks", task),
   editTask: (id: string, change: { title?: string; due?: string | null }) => apiRequest<TasksPage & { changed: string }>("PATCH", `/pages/tasks/${encodeURIComponent(id)}`, change),
-  deleteTask: (id: string) => apiRequest<TasksPage>("DELETE", `/pages/tasks/${encodeURIComponent(id)}`),
+  deleteTask: (id: string) => apiRequest<TasksPage & { removed?: object }>("DELETE", `/pages/tasks/${encodeURIComponent(id)}`),
+  moveTasks: () => apiRequest<TasksPage>("POST", "/pages/tasks/move"),
+  putTaskBack: (task: object) => apiRequest<TasksPage>("POST", "/pages/tasks/restore", task),
 };
 
 /** What went wrong with a change, in the person's language. */

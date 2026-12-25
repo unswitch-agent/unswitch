@@ -1,4 +1,5 @@
 import { isPermissionRefusal } from "../../broker/protocol.ts";
+import { localRefusal } from "../../models/local-refusals.ts";
 import { translator } from "../../../shared/messages.ts";
 import { directAttachmentReader } from "./read-attachments.ts";
 import type { submitMail } from "../../broker/direct-accounts.ts";
@@ -10,6 +11,7 @@ import { mailContent, messageIdentity, placementQuery, sendFileIds, submissionCo
 import {
   type DirectMailAppId,
   MAIL_PROFILES,
+  MAIL_TOO_LARGE,
   MAX_MAIL_READ_BATCH,
   normalizeImapError,
   parseReadUids,
@@ -58,7 +60,8 @@ import {
 const MAX_OUTBOUND_MAIL_BYTES = MAX_STANDARD_BODY_BYTES;
 
 export function explainMailError(app: DirectMailAppId, err: unknown, verifying = false): Error {
-  if (isPermissionRefusal(err)) return err;
+  // The vault stopped it before the mail server heard of it, and says why.
+  if (isPermissionRefusal(err) || err instanceof Error && (err.message === MAIL_TOO_LARGE || localRefusal(err.message))) return err;
   if (app === "imap-mail") return normalizeImapError(err, verifying);
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();

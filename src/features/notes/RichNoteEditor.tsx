@@ -1,8 +1,8 @@
-import { isOutsideLink as isSafeNoteLink } from "../../lib/outside-link";
-import { Button, IconButton, TextInput } from "@/design/ui";
+import { IconButton } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
+import { LinkForm } from "./LinkForm";
 import { createNoteEditorExtensions } from "./noteEditorExtensions";
 import {
   Bold,
@@ -21,7 +21,6 @@ import {
   Redo2,
   Strikethrough,
   Undo2,
-  Unlink,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -70,8 +69,6 @@ export function RichNoteEditor({
   onBlurSaveRef.current = onBlurSave;
 
   const [linkOpen, setLinkOpen] = useState(false);
-  const [linkUrl, setLinkUrl] = useState("");
-  const [linkError, setLinkError] = useState(false);
 
   const extensions = useMemo(() => createNoteEditorExtensions(placeholder), [placeholder]);
   const editorProps = useMemo(
@@ -177,45 +174,12 @@ export function RichNoteEditor({
     },
   });
 
-  const openLinkEditor = () => {
-    if (!editor) return;
-    const existing = String(editor.getAttributes("link").href ?? "");
-    setLinkUrl(existing || "https://");
-    setLinkError(false);
-    setLinkOpen((v) => !v);
-  };
-
-  const applyLink = () => {
-    if (!editor) return;
-    const trimmed = linkUrl.trim();
-    if (!trimmed || trimmed === "https://") {
-      editor.chain().focus().unsetLink().run();
-      setLinkError(false);
-      setLinkOpen(false);
-      return;
-    }
-    const safeUrl = /^https?:\/\/|^mailto:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
-    if (!isSafeNoteLink(safeUrl)) {
-      setLinkError(true);
-      return;
-    }
-    editor.chain().focus().extendMarkRange("link").setLink({ href: safeUrl }).run();
-    setLinkError(false);
-    setLinkOpen(false);
-  };
-
-  const removeLink = () => {
-    if (!editor) return;
-    editor.chain().focus().extendMarkRange("link").unsetLink().run();
-    setLinkOpen(false);
-  };
-
   if (!editor) return null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Formatting toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-line bg-bg/30 px-3 py-1.5 sm:px-5">
+      <div className="one-row flex shrink-0 items-center gap-0.5 border-b border-line bg-bg/30 px-3 py-1.5 sm:px-5">
         <IconButton
           label={t("notes.fmtH1")}
           size="sm"
@@ -343,7 +307,7 @@ export function RichNoteEditor({
           size="sm"
           active={active?.link || linkOpen}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={openLinkEditor}
+          onClick={() => setLinkOpen(open => !open)}
         >
           <Link2 className="size-4" />
         </IconButton>
@@ -370,45 +334,7 @@ export function RichNoteEditor({
         </IconButton>
       </div>
 
-      {/* Inline link editor popover */}
-      {linkOpen && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            applyLink();
-          }}
-          className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken/70 px-3 py-2 sm:px-5"
-        >
-          <TextInput
-            value={linkUrl}
-            onChange={(e) => {
-              setLinkUrl(e.target.value);
-              if (linkError) setLinkError(false);
-            }}
-            placeholder="https://example.com"
-            aria-label={t("notes.linkUrlLabel")}
-            aria-invalid={linkError || undefined}
-            autoFocus
-            className="h-8 max-w-sm flex-1 text-xs"
-          />
-          <Button type="submit" size="sm" variant="primary">
-            {t("common.save")}
-          </Button>
-          {active?.link && (
-            <Button size="sm" variant="ghost" icon={<Unlink className="size-3.5" />} onClick={removeLink}>
-              {t("common.remove")}
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" onClick={() => { setLinkError(false); setLinkOpen(false); }}>
-            {t("common.cancel")}
-          </Button>
-          {linkError && (
-            <p role="alert" className="w-full text-xs text-bad">
-              {t("notes.linkInvalid")}
-            </p>
-          )}
-        </form>
-      )}
+      {linkOpen && <LinkForm editor={editor} linked={!!active?.link} className="border-b border-line bg-sunken/70 px-3 py-2 sm:px-5" onClose={() => setLinkOpen(false)} />}
 
       {/* Rich editable canvas */}
       <div

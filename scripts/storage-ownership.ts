@@ -18,6 +18,7 @@ const writers = new Set([
   "store/sealed-archive.ts",
   "store/sealed-blobs.ts",
   "store/sealed-vector-cache.ts",
+  "store/sealed-mail-cache.ts",
   "notes/migration.ts",
   "broker/child-volumes.ts",
   "broker/child-volume-migration.ts",

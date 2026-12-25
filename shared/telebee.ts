@@ -174,7 +174,7 @@ export interface TelebeeStatus {
   outbound: TelebeeOutboundSettings;
   availableCalendars: TelebeeAvailableCalendar[];
   availableNotePaths: string[];
-  notesProvider: "builtin" | "obsidian" | "notion";
+  notesProvider: "builtin" | "obsidian";
   problem?: "poll" | "delivery" | "auth";
 }
 

@@ -32,7 +32,9 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { MovedFromNotion } from "./MovedFromNotion";
 import { NoteActionModals } from "./NoteActionModals";
+import { useNotesLive } from "./notesLive";
 import { NoteConflict } from "./NoteConflict";
 import { RichNoteEditor } from "./RichNoteEditor";
 import { useNote } from "./useNote";
@@ -162,7 +164,7 @@ function TreeRow({
           <Menu
             align="end"
             trigger={
-              <IconButton label={t("notes.entryActions", { name: displayLabel(node) })} size="sm" tip={false}>
+              <IconButton label={t("notes.entryActions", { name: displayLabel(node) })} size="sm" tip={false} className={isActive ? "text-white!" : undefined}>
                 <MoreHorizontal className="size-4" />
               </IconButton>
             }
@@ -212,43 +214,14 @@ function TreeRow({
   );
 }
 
-function NotionNotesDisabled() {
-  const t = useT();
-  return (
-    <section className="grid h-full overflow-y-auto p-5" aria-label={t("nav.notes")}>
-      <div className="m-auto max-w-md text-center">
-        <EmptyState
-          icon={<NotebookPen className="size-5" />}
-          title={t("notes.notionDisabledTitle")}
-          action={
-            <Link
-              to="/settings?section=notes"
-              className="inline-flex min-h-10 items-center justify-center rounded-xl bg-accent px-4 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hover"
-            >
-              {t("notes.settingsLink")}
-            </Link>
-          }
-        >
-          {t("notes.notionDisabledBody")}
-        </EmptyState>
-      </div>
-    </section>
-  );
-}
-
 export function NotesPage() {
-  const isNotion = useApp((s) => s.settings.notes?.provider === "notion");
-  if (isNotion) return <NotionNotesDisabled />;
-  return <NotesEditorPage />;
-}
-
-function NotesEditorPage() {
   const t = useT();
   const [searchParams] = useSearchParams();
   const requestedPath = searchParams.get("path");
   const requestedPathRef = useRef(requestedPath);
   requestedPathRef.current = requestedPath;
   const notesVersion = useApp((s) => s.notesVersion);
+  useNotesLive();
 
   const [workspace, setWorkspace] = useState<NotesWorkspace | null>(null);
   const [loadingTree, setLoadingTree] = useState(true);
@@ -258,7 +231,8 @@ function NotesEditorPage() {
   const [viewMode, setViewMode] = useState<ViewMode>("rich");
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const [mobileShowList, setMobileShowList] = useState(false);
+  // Beside the list there is always a note. On a phone the list comes first, and a note opens when someone asks for it.
+  const [mobileShowList, setMobileShowList] = useState(true);
 
   // Dialog states
   const [createNoteModal, setCreateNoteModal] = useState<{ folder: string } | null>(null);
@@ -274,9 +248,9 @@ function NotesEditorPage() {
   noteRef.current = note;
 
   // Leaving a note saves it. An edit that can't be saved is kept until the note is opened again.
-  const openNote = useCallback((relPath: string) => {
+  const openNote = useCallback((relPath: string, asked = true) => {
     setActivePath(relPath);
-    setMobileShowList(false);
+    if (asked) setMobileShowList(false);
     setExpanded((prev) => {
       const ancestors = ancestorFolders(relPath);
       if (ancestors.every((a) => prev.has(a))) return prev;
@@ -304,7 +278,7 @@ function NotesEditorPage() {
           openNote(wanted);
         } else if (!cur || (!containsNote(res.workspace.tree, cur) && noteRef.current.save === "saved")) {
           const first = firstNotePath(res.workspace.tree);
-          if (first) openNote(first);
+          if (first) openNote(first, false);
           else setActivePath(null);
         }
       })
@@ -453,10 +427,6 @@ function NotesEditorPage() {
       ? t("notes.providerBadgeObsidian")
       : t("notes.providerBadgeBuiltIn");
 
-  if (workspace?.provider === "notion") {
-    return <NotionNotesDisabled />;
-  }
-
   if (workspace?.vaultIssue) {
     const permission = workspace.vaultIssue === "permission";
     return (
@@ -501,6 +471,7 @@ function NotesEditorPage() {
             </Link>
           </div>
         </div>
+        <div className="shrink-0 px-3.5 empty:hidden"><MovedFromNotion /></div>
 
         <div className="px-3 pt-2.5 pb-2">
           <div className="relative">

@@ -1,19 +1,23 @@
 // The Calendar, Inbox and Tasks pages (/api/pages). Showing an account there is a signed choice the vault keeps, see server/broker/page-reads.ts.
 import { Hono, type Context } from "hono";
 import { TASK_STATUSES } from "@unswitch/cards/tiles";
-import { downloadName } from "../../shared/connector-files.ts";
+import { downloadName, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
+import { isMessageId } from "../../shared/mail-link.ts";
 import { readEventChange, readMailChange, readOutgoingMail, readPictures } from "../../shared/page-changes.ts";
 import type { PageAccount, PageSource } from "../../shared/pages.ts";
 import { pictureKind } from "../files/picture-kind.ts";
 import { refreshCalendar } from "../pages/calendar.ts";
 import { changeEvent } from "../pages/event-changes.ts";
-import { folderMessages, inboxFolders, messageFile, openMessage, refreshInbox } from "../pages/inbox.ts";
+import { folderMessages, inboxFolders, linkedMessage, messageFile, openMessage, readAhead, refreshInbox, searchMail } from "../pages/inbox.ts";
 import { changeMail, mailPictures, sendMail } from "../pages/mail-changes.ts";
+import { keepOutgoing } from "../pages/outgoing-files.ts";
 import { calendarShelf, inboxShelf, namedAccounts, type Shelf, showAccounts } from "../pages/shown-accounts.ts";
 import { PageError } from "../pages/page-error.ts";
-import { changeTask, chooseTasksNote, deleteTask, newTask, readTaskEdit, setTask, tasksPage } from "../pages/tasks.ts";
+import { changeTask, chooseTasksNote, deleteTask, moveTasksToNote, newTask, putTaskBack, readNewTask, readTaskEdit, setTask, tasksPage } from "../pages/tasks.ts";
+import { readRemovedTask } from "../pages/todo-note.ts";
 import { commitSignedBrokerAction } from "../security/gate.ts";
 import { LOCAL_USER, user } from "../store/db.ts";
+import { readUpload } from "./uploads.ts";
 import { oneOf, parseJsonObject, plainError } from "./validation.ts";
 
 const uid = LOCAL_USER;
@@ -24,7 +28,12 @@ type Look = { force?: boolean; free?: boolean };
 const accountPage = <S extends PageSource>(shelf: Shelf<S>, refresh: (userId: string, look?: Look) => Promise<{ sources: S[] }>) => ({
   name: shelf.page, refresh, show: (accounts: PageAccount[], on: boolean) => showAccounts(shelf, uid, accounts, on),
 });
-const ACCOUNT_PAGES = [accountPage(calendarShelf, refreshCalendar), accountPage(inboxShelf, refreshInbox)];
+const ACCOUNT_PAGES = [accountPage(calendarShelf, refreshCalendar), accountPage(inboxShelf, async (userId, look) => {
+  const page = await refreshInbox(userId, look);
+  // The person is looking at their mail, so what they open next can be there already. Start only shows the list.
+  if (!look?.free) void readAhead(userId);
+  return page;
+})];
 const pageOf = (c: Context) => ACCOUNT_PAGES.find(page => page.name === c.req.param("page"));
 
 pageRoutes.put("/pages/:page/accounts", async c => {
@@ -74,15 +83,26 @@ async function askedAccount(c: Context) {
   const body = await parseJsonObject(c);
   return { body, account: namedAccounts("inbox", user(uid), [body?.account])[0] };
 }
+const isFolder = (value: unknown): value is string => typeof value === "string" && !!value && value.length <= 1_000 && !/\p{Cc}/u.test(value);
 const noAccount = () => Promise.reject(new PageError(404, "That account is no longer connected."));
 pageRoutes.post("/pages/inbox/folders", async c => {
-  const { account } = await askedAccount(c);
-  return reply(c, () => account ? inboxFolders(uid, account) : noAccount());
+  const { body, account } = await askedAccount(c);
+  return reply(c, () => account ? inboxFolders(uid, account, body?.kept === true) : noAccount());
 });
 pageRoutes.post("/pages/inbox/folder", async c => {
   const { body, account } = await askedAccount(c);
-  const folder = body?.folder;
-  return reply(c, () => account && typeof folder === "string" && folder && folder.length <= 1_000 ? folderMessages(uid, account, folder) : noAccount());
+  return reply(c, () => account && isFolder(body?.folder) ? folderMessages(uid, account, body.folder, body.kept === true) : noAccount());
+});
+/** In all accounts, or in the one folder that is open. */
+pageRoutes.post("/pages/inbox/search", async c => {
+  const { body, account } = await askedAccount(c), query = typeof body?.query === "string" ? body.query : "";
+  if (body?.account === undefined) return reply(c, () => searchMail(uid, query));
+  return reply(c, () => account && isFolder(body.folder) ? searchMail(uid, query, { account, folder: body.folder }) : noAccount());
+});
+
+pageRoutes.post("/pages/inbox/linked", async c => {
+  const body = await parseJsonObject(c), messageId = body?.messageId;
+  return reply(c, () => isMessageId(messageId) ? linkedMessage(uid, messageId) : Promise.reject(new PageError(400, "Say which message.")));
 });
 
 /** Something the person clicked. The vault read the same signed words, and lets out what they say and nothing else. */
@@ -93,6 +113,11 @@ const clicked = <T>(path: string, read: (value: unknown) => T | undefined, work:
   if (!c.get("permissionUpdated")) return c.json({ error: "The account changed. Try again." }, 409);
   return reply(c, () => work(change));
 });
+/** A file on its way out. It goes nowhere until a signed message names it. */
+pageRoutes.post("/pages/inbox/files", async c => {
+  const upload = await readUpload(c, MAX_EMAIL_ATTACHMENT_BYTES);
+  return "refused" in upload ? upload.refused : c.json(keepOutgoing(upload.data));
+});
 clicked("/pages/inbox/changes", readMailChange, change => changeMail(uid, change));
 clicked("/pages/inbox/send", readOutgoingMail, mail => sendMail(uid, mail));
 clicked("/pages/inbox/pictures", readPictures, urls => mailPictures(urls));
@@ -100,8 +125,13 @@ clicked("/pages/calendar/changes", readEventChange, change => changeEvent(uid, c
 
 pageRoutes.get("/pages/tasks", c => reply(c, () => tasksPage(uid)));
 pageRoutes.post("/pages/tasks", async c => {
-  const body = await parseJsonObject(c);
-  return reply(c, () => newTask(uid, typeof body?.title === "string" ? body.title : ""));
+  const task = readNewTask(await parseJsonObject(c));
+  return reply(c, () => task ? newTask(uid, task) : Promise.reject(new PageError(400, "Write a task of up to 300 characters.")));
+});
+pageRoutes.post("/pages/tasks/move", c => reply(c, () => moveTasksToNote(uid)));
+pageRoutes.post("/pages/tasks/restore", async c => {
+  const task = readRemovedTask(await parseJsonObject(c));
+  return reply(c, () => task ? putTaskBack(uid, task) : Promise.reject(new PageError(400, "Say which task.")));
 });
 pageRoutes.put("/pages/tasks/note", async c => {
   const body = await parseJsonObject(c);

@@ -1,7 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, EmptyState, Field, Notice, Page, Select, Spinner, TextInput } from "@/design/ui";
+import { Button, EmptyState, Notice, Page, Select, Spinner, TextInput } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { FileList } from "./FileList";
@@ -69,8 +69,8 @@ export function FilesPage() {
 
   return (
     <Page title={t("nav.files")} description={t("files.description")}>
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <div className="relative min-w-0 flex-1 basis-56">
+      <div className="mb-4 flex items-center gap-2 sm:gap-3">
+        <div className="relative min-w-0 flex-1">
           {search.loading ? (
             <Spinner className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-3" />
           ) : (
@@ -101,26 +101,20 @@ export function FilesPage() {
             </button>
           )}
         </div>
-        <div className="w-full sm:w-52">
-          <Field htmlFor="file-scope" label={t("files.location")}>
-            <Select id="file-scope" value={scope ?? ""} onChange={(value) => setParams(value ? { scope: value } : {})}>
-              <option value="">{t("files.all")}</option>
-              <option value="general">{t("files.general")}</option>
-              {projects.length > 0 && (
-                <optgroup label={t("nav.projects")}>
-                  {projects.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </Select>
-          </Field>
-        </div>
+        <Select aria-label={t("files.location")} className="w-32 shrink-0 sm:w-52" value={scope ?? ""} onChange={(value) => setParams(value ? { scope: value } : {})}>
+          <option value="">{t("files.all")}</option>
+          <option value="general">{t("files.general")}</option>
+          {projects.length > 0 && (
+            <optgroup label={t("nav.projects")}>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </Select>
       </div>
-
-      {showStrip && <FileSemanticStrip />}
 
       {search.error && (
         <Notice
@@ -144,6 +138,8 @@ export function FilesPage() {
         headerMeta={headerMeta}
         emptyState={emptyState}
       />
+
+      {showStrip && <FileSemanticStrip />}
     </Page>
   );
 }

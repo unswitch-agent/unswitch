@@ -1,12 +1,15 @@
 // How an answer or a forwarded message starts. Plain functions, so they can be checked without a page.
 import type { OutgoingMail } from "@shared/page-changes";
 import type { OpenMessage, PageAccount, PageMessage } from "@shared/pages";
+import { linesHtml, quotedHtml } from "./mailWords";
 import type { PageT } from "./usePageT";
 
-export type MailFields = Pick<OutgoingMail, "to" | "cc" | "bcc" | "subject" | "text">;
+export type MailFields = Pick<OutgoingMail, "to" | "cc" | "bcc" | "subject">;
 export interface MailDraft extends MailFields {
   /** What it is about, so that text left behind is found again. */
   key: string;
+  /** What is there before anything is written, as HTML for the editor. */
+  start: string;
   /** Fixed for an answer. Without it, the person chooses. */
   account?: PageAccount;
   answers?: string;
@@ -17,6 +20,11 @@ export interface MailDraft extends MailFields {
 }
 
 const MAX_QUOTE = 100_000;
+/** The other person's words with their formatting, or as plain lines where there is none. */
+function quote({ text, html }: OpenMessage): string {
+  const kept = html && quotedHtml(html);
+  return kept && kept.length <= 2 * MAX_QUOTE ? kept : linesHtml(text.slice(0, MAX_QUOTE));
+}
 
 /** Splits a line of addresses at the commas between them, not the ones inside a name. */
 export function addressesIn(line: string): string[] {
@@ -63,10 +71,9 @@ const who = ({ from, address }: PageMessage) => address && address !== from ? `$
 
 export function answerDraft(row: PageMessage, message: OpenMessage, account: PageAccount, all: boolean, t: PageT, locale: string): MailDraft {
   const { to, cc } = answerTo(row, message, all);
-  const quoted = message.text.slice(0, MAX_QUOTE).split("\n").map(line => line ? `> ${line}` : ">").join("\n");
   return {
     key: `${all ? "all" : "one"} ${row.id}`, account, to: to.join(", "), cc: cc.join(", "), bcc: "", subject: titled(row.subject, "Re:", /^(?:re|res|отг)\s*(?:\[\d+\])?:/i),
-    text: `\n\n${t("write.quote", { date: when(row.at, locale), name: row.from })}\n${quoted}`, ...(message.messageId ? { answers: message.messageId } : {}),
+    start: `${linesHtml(`\n\n${t("write.quote", { date: when(row.at, locale), name: row.from })}`)}<blockquote>${quote(message)}</blockquote>`, ...(message.messageId ? { answers: message.messageId } : {}),
   };
 }
 
@@ -75,7 +82,7 @@ export function forwardDraft(row: PageMessage, message: OpenMessage, account: Pa
   const head = [t("write.fromLine", { value: who(row) }), row.at && t("write.dateLine", { value: when(row.at, locale) }), t("write.subjectLine", { value: row.subject }), message.to && t("write.toLine", { value: message.to })].filter(Boolean);
   return {
     key: `forward ${row.id}`, account, to: "", cc: "", bcc: "", subject: titled(row.subject, "Fwd:", /^(?:fwd?|enc)\s*:/i),
-    text: `\n\n---------- ${t("write.forwarded")} ----------\n${head.join("\n")}\n\n${message.text.slice(0, MAX_QUOTE)}`,
+    start: linesHtml(`\n\n---------- ${t("write.forwarded")} ----------\n${head.join("\n")}\n`) + quote(message),
     ...(!files ? {} : filesGo ? { original: { ref: row.ref, files } } : { filesStay: true }),
   };
 }

@@ -141,7 +141,9 @@ export interface Settings {
   start?: boolean;
   /** The Start file (see shared/start-layout.ts). Absent or null shows the starter tabs and tiles. */
   startLayout?: string | null;
-  /** User's chosen notes & to-do manager (Built-in Notes, Obsidian vault, or Notion). */
+  /** Start as it was before the assistant arranged it, until the person takes it back, keeps it or changes Start. */
+  startUndo?: { layout: string | null } | null;
+  /** User's chosen notes & to-do manager (Built-in Notes or an Obsidian vault). */
   notes?: NotesConfig;
   /** Continuous learning opt-in preferences (both default to false). */
   learning?: import("./learning.ts").LearningSettings;

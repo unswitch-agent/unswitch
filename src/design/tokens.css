@@ -268,11 +268,20 @@
   /* The message box floats over the page, and is one line until there is more to say. */
   .composer { container: composer / inline-size; }
   .composer-shell { position: relative; border-radius: 0.5rem; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 1.125rem 2.75rem -1.125rem rgba(var(--shadow-color), 0.4); transition: box-shadow 0.2s; }
+  /* Notices stand on the message box of the page in view, so what is typed there stays readable. */
+  .composer-shell:not([inert] .composer-shell) { anchor-name: --message-box; }
+  .toasts { bottom: 0; }
+  @supports (bottom: anchor(--message-box top)) { .toasts { position-anchor: --message-box; bottom: anchor(--message-box top, 0px); } }
   .composer-shell:is(:focus-within, [data-dragging]) { box-shadow: 0 0 0 1.5px var(--accent), 0 1.125rem 2.75rem -1.125rem rgba(var(--shadow-color), 0.4); }
   .composer-row { display: flex; cursor: text; align-items: center; gap: 0.25rem; padding: 0.4375rem; }
   /* What the page adds to the message. A press takes it out or puts it back. */
   .composer-about { display: flex; max-width: calc(100% - 0.875rem); min-height: 2rem; align-items: center; gap: 0.5rem; margin-inline: 0.4375rem; padding: 0.25rem 0.625rem; border-radius: 0.25rem; background: var(--hover); color: var(--ink); font-size: var(--hint-size); transition: background-color 0.15s, color 0.15s; }
   .composer-shell:has(> .composer-about) { padding-top: 0.4375rem; }
+  /* On a small screen the page itself needs the room. That the page goes along shows as soon as someone writes. */
+  @media (width < 48rem), (height < 34rem) {
+    .composer-shell:not(:focus-within, [data-filled]) > .composer-about[data-whole] { display: none; }
+    .composer-shell:not(:focus-within, [data-filled]):has(> .composer-about[data-whole]) { padding-top: 0; }
+  }
   .composer-about[aria-checked="false"] { background: none; color: var(--ink-3); text-decoration: line-through; }
   .composer-about:hover { color: var(--ink); }
   @media (pointer: coarse) { .composer-about { min-height: 2.75rem; } }

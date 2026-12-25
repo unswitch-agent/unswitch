@@ -14,7 +14,7 @@ Unswitch encrypts your Personal API Key in this computer's local vault (`vault.e
 ## Permissions
 
 - **Health data reads:** Defaults to **Ask once per chat** (revocable under **Connections → Chats with access to health data**). Once connected, you can switch to **Allow without asking** in **Skills & Plugins → Garmin Connect → Details**.
-- **Scheduled tasks:** Off by default. Enable **Allow in scheduled tasks** (here or under **Connections → Scheduled task access → Tools → Garmin**) and choose **Same as chat**, **Ask before reading**, or **Allow reads without asking**. Replacing or removing the key resets both permissions back to asking.
+- **Scheduled tasks:** Off by default. Enable **Allow in scheduled tasks** (here or under **Connections → Scheduled task access → Tools → Garmin**) and choose **Same as chat**, **Ask first** or **Always allow**. Replacing or removing the key resets both permissions back to asking.
 
 ## Tools
 

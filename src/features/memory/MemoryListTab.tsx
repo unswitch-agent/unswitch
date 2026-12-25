@@ -2,7 +2,7 @@ import { BRAND } from "@shared/brand";
 import { ALWAYS_BUDGET, type Memory } from "@shared/types";
 import { Brain, Download, Info, Plus, Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Button, Card, EmptyState, Notice, SectionTitle, Segmented, SettingRow, Switch, TextInput } from "@/design/ui";
+import { Button, Card, cn, EmptyState, Notice, SectionTitle, Segmented, SettingRow, Switch, TextInput } from "@/design/ui";
 import { useLocale, useT } from "@/lib/i18n";
 import { downloadFromApi } from "@/lib/api";
 import { attempt, useApp } from "@/lib/store";
@@ -85,23 +85,25 @@ export function MemoryListTab() {
   const filtering = Boolean(query.trim()) || scope !== "all";
   const searching = useApp((s) => s.memorySearch?.stage === "ready");
 
+  const settings = (
+    <Card className="mt-8 divide-y divide-line">
+      <SettingRow title={t("memory.toggleTitle")} description={t("memory.toggleDesc")}>
+        <Switch checked={enabled} onChange={(v) => void useApp.getState().patchSettings({ memoryEnabled: v })} label={t("memory.toggleTitle")} />
+      </SettingRow>
+      <MeaningSearch />
+    </Card>
+  );
+
   return (
     <div>
-      <Card className="divide-y divide-line">
-        <SettingRow title={t("memory.toggleTitle")} description={t("memory.toggleDesc")}>
-          <Switch checked={enabled} onChange={(v) => void useApp.getState().patchSettings({ memoryEnabled: v })} label={t("memory.toggleTitle")} />
-        </SettingRow>
-        <MeaningSearch />
-      </Card>
-
       {!enabled && (
-        <Notice className="mt-3" icon={<Info className="size-4" aria-hidden />} title={t("memory.offTitle")}>
+        <Notice icon={<Info className="size-4" aria-hidden />} title={t("memory.offTitle")}>
           {t("memory.offBody")}
         </Notice>
       )}
 
       {(memories.length > 0 || suggestions.length > 0) && (
-        <div className="mt-6 flex flex-wrap items-center gap-2.5">
+        <div className={cn("flex flex-wrap items-center gap-2.5", !enabled && "mt-6")}>
           <div className="relative min-w-0 flex-1 basis-56">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
             <TextInput
@@ -175,7 +177,7 @@ export function MemoryListTab() {
           <section key={group.key} className="mt-8" aria-label={group.title}>
             <SectionTitle hint={group.hint}>
               {group.title}
-              <span className="ml-2 font-normal text-ink-3">{group.meter ?? group.items.length}</span>
+              <span className={cn("ml-2 inline-block font-normal text-ink-3", group.meter && "text-[0.9375rem] tracking-normal")}>{group.meter ?? group.items.length}</span>
             </SectionTitle>
             <Card className="divide-y divide-line">
               {group.items.map((memory) => (
@@ -186,7 +188,9 @@ export function MemoryListTab() {
         ))
       )}
 
-      <p className="mt-8 text-[0.875rem] leading-relaxed text-ink-3">
+      {settings}
+
+      <p className="mt-4 text-[0.875rem] leading-relaxed text-ink-3">
         {t("memory.footerExplain", { meaning: searching ? t("memory.footerMeaningSuffix") : "" })}
       </p>
 

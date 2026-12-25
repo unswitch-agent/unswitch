@@ -17,7 +17,7 @@ import { sessionRoutes } from "../server/routes/session.ts";
 import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { buildTileTools } from "../server/tiles/tools.ts";
-import { type InboxPage, type InboxSource, type OpenMessage, type PageAccount, pageMessages, type PageMessage, sameMailboxTwice } from "../shared/pages.ts";
+import { type FolderPage, type InboxPage, type InboxSource, type MailFound, type OpenMessage, type PageAccount, pageMessages, type PageMessage, sameMailboxTwice } from "../shared/pages.ts";
 import type { DispatchPermissions } from "../shared/dispatch-permissions.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { pairTestBrowser } from "./helpers/signed-request.ts";
@@ -37,9 +37,14 @@ async function fixture(t: TestContext) {
   const first = await enroll("reader@example.test"), second = await enroll("other@example.test");
   assert.ok(await syncDirectAccountsFromBroker());
   syncDirectConnections(LOCAL_USER, "imap-mail");
-  const asked: { op: unknown; account: unknown; args: unknown }[] = [];
+  const asked: { op: unknown; account: unknown; args: unknown }[] = [], ahead: { account: unknown; args: unknown }[] = [];
   let answer: (op: string, account: string) => unknown = op => op === "read" ? body() : [row(2), row(1)];
   t.mock.method(DirectAccounts.prototype, "directMailOp", async (params: Record<string, unknown>) => {
+    if (params.op === "readBatch") {
+      ahead.push({ account: params.accountId, args: params.args });
+      const { uids } = params.args as { uids: number[] };
+      return uids.map(uid => uid === 1 ? { uid, ok: false, error: "Message unavailable." } : { uid, ok: true, message: body({ text: "Read ahead " + uid }) });
+    }
     asked.push({ op: params.op, account: params.accountId, args: params.args });
     return answer(String(params.op), String(params.accountId));
   });
@@ -56,7 +61,7 @@ async function fixture(t: TestContext) {
   };
   const open = async (id: string) => { const response = await send("pages/inbox/messages/" + id); return { status: response.status, message: await response.json() as OpenMessage }; };
   const saved = async () => (await broker.client.call<DispatchPermissions>("permissions.list")).saved;
-  return { broker, cards, asked, first: known(first), second: known(second), send, show, open, saved, answers: (next: typeof answer) => { answer = next; } };
+  return { broker, cards, asked, ahead, first: known(first), second: known(second), send, show, open, saved, answers: (next: typeof answer) => { answer = next; } };
 }
 
 it("shows a mailbox after one signed click, without a model, a chat or a schedule", { timeout: 20_000 }, async t => {
@@ -69,16 +74,16 @@ it("shows a mailbox after one signed click, without a model, a chat or a schedul
     { ref: '["INBOX",2,"7"]', from: "Ana Sousa", address: "ana@example.test", subject: "Dinner 2", at: "2026-12-24T08:02:00.000Z", unread: true },
     { ref: '["INBOX",1,"7"]', from: "Ana Sousa", address: "ana@example.test", subject: "Dinner 1", at: "2026-12-24T08:01:00.000Z" },
   ]);
-  assert.deepEqual(f.asked, [{ op: "search", account: f.first.accountId, args: { folder: "INBOX", limit: 50 } }], "one list, no message text, and not the other mailbox");
+  assert.deepEqual(f.asked, [{ op: "search", account: f.first.accountId, args: { folder: "INBOX", limit: 50 } }], "one list, and not the other mailbox");
   assert.deepEqual((await f.saved()).map(({ reach, category, purpose }) => [reach, category, purpose]), [["pages", "Mail", "Read"]]);
   assert.deepEqual([f.cards, user(LOCAL_USER).schedules, user(LOCAL_USER).chats.length, model.mock.callCount()], [[], [], 0, 0]);
   assert.doesNotMatch(JSON.stringify(page), /msg_fixture/i, "the window gets where a message is and nothing else about the mailbox");
 });
 
-it("reads a message only when it is opened, and hides nothing in it from the person", { timeout: 20_000 }, async t => {
+it("opens a message once, and hides nothing in it from the person", { timeout: 20_000 }, async t => {
   const f = await fixture(t);
   const { page } = await f.show([f.first]);
-  const id = page.sources[0]?.messages[0]?.id ?? "";
+  const id = page.sources[0]?.messages[1]?.id ?? "";
   const token = "https://shop.example.com/confirm?token=" + "a1B2".repeat(12);
   f.answers(() => body({ html: `<p>Shall we meet at eight?</p><p hidden>unseen</p><img src="https://track.example.com/x.gif"><script>steal()</script><a href="${token}">Confirm your seat</a>`, attachments: [{ part: "2", filename: "menu.pdf", contentType: "application/pdf", size: 9 }] }));
   const { status, message } = await f.open(id);
@@ -89,7 +94,10 @@ it("reads a message only when it is opened, and hides nothing in it from the per
   assert.deepEqual(message.pictures, ["https://track.example.com/x.gif"], "a picture on the web waits until the person asks");
   assert.deepEqual(message.links, [{ label: "Confirm your seat", href: token }]);
   assert.deepEqual([message.to, message.own, message.files], ["reader@example.test", "reader@example.test", [{ part: "2", name: "menu.pdf", type: "application/pdf", size: 9 }]]);
-  assert.deepEqual(f.asked.at(-1), { op: "read", account: f.first.accountId, args: { folder: "INBOX", uid: 2, uid_validity: "7" } });
+  assert.deepEqual(f.asked.at(-1), { op: "read", account: f.first.accountId, args: { folder: "INBOX", uid: 1, uid_validity: "7" } });
+  const looks = f.asked.length;
+  assert.equal((await f.open(id)).message.text, message.text);
+  assert.equal(f.asked.length, looks, "the second time it is there already");
   assert.equal((await f.open("0".repeat(24))).status, 404);
   // Hidden again, its messages can't be opened either.
   const before = f.asked.length;
@@ -105,7 +113,6 @@ it("never lets the page write, send, look elsewhere or reach a model", { timeout
     () => withProviderDispatch(() => {}, undefined, () => getBrokerClient().call("direct.mailOp", { ...account, op, args }), () => op === "send" ? "send" : op === "update" ? "write" : "read", true));
   await as("page-inbox", "search");
   const before = f.asked.length;
-  await assert.rejects(as("page-inbox", "readBatch"));
   await assert.rejects(as("page-inbox", "send", f.first, { to: "to@example.test", subject: "Hi", body: "Hi" }));
   await assert.rejects(as("page-inbox", "update", f.first, { uid: 1, uid_validity: "7", action: "mark_read" }));
   await assert.rejects(as("page-inbox", "search", f.second), "an account that was not shown");
@@ -124,12 +131,12 @@ it("never lets the page write, send, look elsewhere or reach a model", { timeout
   assert.equal((await f.show([f.first], true, "calendar")).status, 400);
 });
 
-it("saves which accounts to show and never the mail itself", { timeout: 20_000 }, async t => {
+it("saves which accounts to show in the profile, and never the mail itself", { timeout: 20_000 }, async t => {
   const f = await fixture(t);
   await f.show([f.first]);
   assert.equal(shownPages(user(LOCAL_USER)).inbox.sources[0]?.messages.length, 2);
   assert.deepEqual(user(LOCAL_USER).pages?.inbox, [f.first]);
-  // Everything that is written to disk is a copy of this.
+  // Backups and exports are copies of this. Mail has files of its own that stay out of them, see mail-store.test.ts.
   assert.doesNotMatch(JSON.stringify(user(LOCAL_USER)), /Dinner|Ana Sousa|ana@example/);
   // The assistant is told about the page, not what is in it.
   const tool = buildTileTools().find(item => item.name === "tile_read");
@@ -174,6 +181,85 @@ it("asks again after five minutes, a minute after a failure, or when told to", {
   assert.deepEqual((await refreshInbox(LOCAL_USER, {}, Date.now() + 61_000)).sources.map(({ problem, messages }) => [problem, messages]), [[undefined, []]]);
 });
 
+const until = async (ready: () => boolean) => { for (let turn = 0; turn < 200 && !ready(); turn++) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(ready()); };
+
+it("reads the newest messages ahead when the page opens, and leaves them alone on Start", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  f.answers(() => Array.from({ length: 30 }, (_, index) => row(30 - index)));
+  const { page } = await f.show([f.first]);
+  await until(() => f.ahead.length === 2);
+  assert.deepEqual(f.ahead.map(item => (item.args as { uids: number[] }).uids), [[30, 29, 28, 27, 26, 25, 24, 23, 22, 21], [20, 19, 18, 17, 16, 15, 14, 13, 12, 11]]);
+  const looks = f.asked.length;
+  assert.match((await f.open(page.sources[0]!.messages[3]!.id)).message.text, /Read ahead 27/);
+  assert.equal(f.asked.length, looks, "no request for a message that was read ahead");
+  await f.send("pages/inbox/refresh", "POST", { force: true });
+  await until(() => f.asked.length === looks + 1);
+  assert.equal(f.ahead.length, 2, "what is known is not read again");
+  f.answers(() => [row(31), row(30)]);
+  await f.send("pages/inbox/refresh", "POST", { force: true, free: true });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(f.ahead.length, 2);
+});
+
+it("opens a known folder at once and looks again behind it", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  await f.show([f.first]);
+  const folder = async (kept: boolean) => await (await f.send("pages/inbox/folder", "POST", { account: f.first, folder: "Work", kept })).json() as FolderPage;
+  const first = await folder(true);
+  assert.deepEqual([first.messages.length, f.asked.length, (first.checkedAt ?? 0) > 0], [2, 2, true]);
+  f.answers(() => [row(9)]);
+  assert.deepEqual(await folder(true), first);
+  assert.equal(f.asked.length, 2, "the kept list needs no request");
+  assert.deepEqual((await folder(false)).messages.map(item => item.subject), ["Dinner 9"]);
+  assert.equal((await f.send("pages/inbox/folder", "POST", { account: f.second, folder: "Work", kept: true })).status, 404, "an account that was not shown");
+});
+
+it("searches every account, or the folder that is open", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  await f.show([f.first, f.second]);
+  f.asked.length = 0;
+  let searched = 0;
+  f.answers((op, account) => {
+    if (account === f.second.accountId) throw new Error("connect ETIMEDOUT");
+    if (op === "listFolders") return [{ path: "INBOX" }, { path: "Archive", specialUse: "\\Archive" }, { path: "Old/Sent", specialUse: "\\Sent" }, { path: "Work" }];
+    return op === "read" ? body() : [row(++searched)];
+  });
+  const search = async (data: object) => { const response = await f.send("pages/inbox/search", "POST", data); return { status: response.status, found: (await response.json() as { found?: MailFound[] }).found ?? [] }; };
+  const { found } = await search({ query: "  anna\n invoice " });
+  assert.deepEqual(found.map(({ accountId, messages, problem }) => [accountId === f.first.accountId, messages.map(item => item.subject), problem]), [[true, ["Dinner 3", "Dinner 2", "Dinner 1"], undefined], [false, [], true]]);
+  const searches = () => f.asked.filter(item => item.op === "search" && item.account === f.first.accountId).map(item => item.args);
+  assert.deepEqual(searches(), ["INBOX", "Archive", "Old/Sent"].map(folder => ({ folder, limit: 50, words: ["anna", "invoice"] })));
+  assert.equal((await f.open(found[0]!.messages[0]!.id)).status, 200, "a result opens like any other message");
+  f.asked.length = 0;
+  await search({ query: "anna", account: f.first, folder: "Work" });
+  assert.deepEqual(searches(), [{ folder: "Work", limit: 50, words: ["anna"] }]);
+  assert.equal((await search({ query: " " })).status, 400);
+  assert.equal((await search({ query: "anna", account: f.first })).status, 404);
+});
+
+it("finds the email a task links to: the one it has read, or else wherever the accounts keep it", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  await f.show([f.first, f.second]);
+  const linked = async (messageId: unknown) => { const response = await f.send("pages/inbox/linked", "POST", { messageId }); return { status: response.status, found: (await response.json() as { found?: MailFound[] }).found ?? [] }; };
+  const id = "<msg_fixture_0002@example.test>";
+  f.asked.length = 0;
+  f.answers((op, account) => {
+    if (op === "listFolders") return [{ path: "INBOX" }, { path: "Archive", specialUse: "\\Archive" }];
+    if (op === "read") return body({ messageId: id });
+    return account === f.first.accountId && JSON.stringify(f.asked.at(-1)?.args).includes("Archive") ? [row(2)] : [];
+  });
+  const { found } = await linked(id);
+  assert.deepEqual(found.map(({ messages }) => messages.map(item => item.subject)), [["Dinner 2"], []]);
+  const looks = f.asked.filter(item => item.op === "search" && item.account === f.first.accountId).map(item => item.args);
+  assert.deepEqual(looks, ["INBOX", "Archive"].map(folder => ({ folder, limit: 50, message_id: id })));
+  assert.equal((await f.open(found[0]!.messages[0]!.id)).message.messageId, id);
+  f.asked.length = 0;
+  assert.deepEqual((await linked(id)).found.map(({ accountId, messages }) => [accountId, messages.length]), [[f.first.accountId, 1]]);
+  assert.deepEqual(f.asked, [], "its text was read, so no account is asked again");
+  for (const bad of [undefined, "", "a@example.test", "<a b@example.test>", "<a@example.test>\r\nX", 5]) assert.equal((await linked(bad)).status, 400);
+  assert.deepEqual(f.asked, []);
+});
+
 it("does not let a sender pass for someone else, and names what is missing", { timeout: 20_000 }, async t => {
   const f = await fixture(t);
   f.answers(() => [row(1, { from: `"billing@bank.example" <x@other.example.test>` }), row(2, { from: "(unknown sender)", subject: "(no subject)" }), row(3, { from: "Ana\u202E Sousa\n <ana@example.test>", subject: " A\u200B  long\tday " })]);
@@ -203,6 +289,15 @@ it("reads Gmail and Outlook through the connection the person already has", asyn
   assert.deepEqual(calls.map(item => item.slug), ["GMAIL_FETCH_EMAILS", "OUTLOOK_LIST_MESSAGES", "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "OUTLOOK_GET_MESSAGE"]);
   assert.deepEqual(calls.map(item => item.args.user_id), ["me", "me", "me", "me"]);
   await assert.rejects(hostedMail("gmail", reader({ error: "x" }), 50), /did not answer/);
+  calls.length = 0;
+  for (const wish of [{ query: "anna" }, { query: "anna", folder: "Label_1" }]) for (const app of ["gmail", "outlook"] as const) await hostedMail(app, reader({ messages: [] }), 50, wish);
+  assert.deepEqual(calls.map(({ slug, args: { query, search, label_ids, folder, orderby } }) => [slug, query ?? search, label_ids ?? folder, orderby]), [
+    ["GMAIL_FETCH_EMAILS", "anna", undefined, undefined], ["OUTLOOK_LIST_MESSAGES", "anna", "allfolders", undefined],
+    ["GMAIL_FETCH_EMAILS", "anna", ["Label_1"], undefined], ["OUTLOOK_LIST_MESSAGES", "anna", "Label_1", undefined]], "Outlook can't search and sort at once");
+  calls.length = 0;
+  for (const app of ["gmail", "outlook"] as const) await hostedMail(app, reader({ messages: [] }), 50, { messageId: "<o'neil@example.test>" });
+  assert.deepEqual(calls.map(({ slug, args: { query, search, filter, folder, orderby } }) => [slug, query ?? filter, search, folder, orderby]), [
+    ["GMAIL_FETCH_EMAILS", "rfc822msgid:o'neil@example.test", undefined, undefined, undefined], ["OUTLOOK_LIST_MESSAGES", "internetMessageId eq '<o''neil@example.test>'", undefined, "allfolders", undefined]]);
 });
 
 it("keeps an Outlook choice for the inbox away from its calendar", { timeout: 20_000 }, async t => {
@@ -232,9 +327,7 @@ it("puts every mailbox in one list, and one that is connected twice in it once",
   assert.equal(pageMessages([source("one", four), source("two", again)]).length, 4);
   // One newsletter that came to both of the person's addresses is two messages.
   const news = [message(9)];
-  const both = pageMessages([source("one", news), source("two", [message(9, { id: "b9" }), message(1)])], [], ({ accountId }) => accountId);
+  const both = pageMessages([source("one", news), source("two", [message(9, { id: "b9" }), message(1)])], ({ accountId }) => accountId);
   assert.deepEqual(both.map(({ id, tag }) => [id, tag]), [["a9", "one"], ["b9", "two"], ["a1", "two"]]);
   assert.deepEqual(pageMessages([source("one", news, { problem: "off" })]), []);
-  // What the assistant added stays, unless it is the same message.
-  assert.deepEqual(pageMessages([source("one", news)], [{ id: "x", from: "ana", subject: "dinner 9" }, { id: "y", from: "Bot", subject: "From Slack" }]).map(item => item.id), ["a9", "y"]);
 });

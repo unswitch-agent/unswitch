@@ -581,12 +581,18 @@ export function MenuRadioItem({
 
 // ---------- Tabs ----------
 
+/** A tab that opens slides into view. Only its own row moves, not the page. */
+const intoView = (tab: HTMLElement | null) => {
+  const row = tab?.parentElement;
+  if (tab && row) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+};
+
 export function Tabs<T extends string>({ value, onChange, tabs, children, label }: { value: T; onChange: (v: T) => void; tabs: { value: T; label: string; count?: number }[]; children: ReactNode; label: string }) {
   return (
     <RTabs.Root value={value} onValueChange={(v) => onChange(v as T)}>
       <RTabs.List aria-label={label} className="pivot no-scrollbar">
         {tabs.map((tab) => (
-          <RTabs.Trigger key={tab.value} value={tab.value}>
+          <RTabs.Trigger key={tab.value} value={tab.value} ref={tab.value === value ? intoView : undefined}>
             {tab.label}
             {typeof tab.count === "number" && <span className="ml-1.5 text-sm tracking-normal text-ink-3">{tab.count}</span>}
           </RTabs.Trigger>
@@ -609,14 +615,14 @@ export const TabPanel = ({ value, children, className }: { value: string; childr
 /** True inside a tab. Its name is above the page already, so the page keeps its title for assistive technology only. */
 export const TabContext = createContext(false);
 
-export function Page({ title, named, back, description, actions, foot, wide, children }: { title: string; named?: boolean; /** Uses the whole window, for tiles and boards. */ wide?: boolean; back?: ReactNode; description?: ReactNode; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
+export function Page({ title, named, back, description, brief, actions, foot, wide, children }: { title: string; named?: boolean; /** The description is one short line, so the buttons can stand beside it. */ brief?: boolean; /** Uses the whole window, for tiles and boards. */ wide?: boolean; back?: ReactNode; description?: ReactNode; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
   const inTab = useContext(TabContext);
   return (
     <div className="page" data-wide={wide || undefined}>
       <div className="page-scroll">
         {inTab && <h1 className="sr-only">{title}</h1>}
         {(!inTab || back || description || actions) && (
-          <header className="page-head" data-depth="0.06">
+          <header className="page-head" data-brief={brief || undefined} data-depth="0.06">
             <div>
               {back && <div className="page-back">{back}</div>}
               {!inTab && <h1 className={cn("page-title", !named && "page-name")}>{title}</h1>}

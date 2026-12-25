@@ -6,7 +6,7 @@ import { Hono } from "hono";
 import { getBrokerClient, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
 import { DirectAccounts } from "../server/broker/direct-accounts.ts";
 import { MacCalendar } from "../server/broker/mac-calendar.ts";
-import { PageChanges } from "../server/broker/page-changes.ts";
+import { hostedMailCalls, PageChanges } from "../server/broker/page-changes.ts";
 import { connectDirectAccount, removeDirectAccountAsync } from "../server/connectors/direct/index.ts";
 import { listDirectSecrets, syncDirectAccountsFromBroker, syncDirectConnections } from "../server/connectors/direct/store.ts";
 import { pageRoutes } from "../server/routes/pages.ts";
@@ -14,6 +14,7 @@ import { sessionRoutes } from "../server/routes/session.ts";
 import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import type { CalendarPage, InboxPage, PageAccount, PageEvent, PageMessage } from "../shared/pages.ts";
+import { type MailChange, readMailChange } from "../shared/page-changes.ts";
 import { pageAccount } from "../shared/pages.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { mockMacCalendarEnrollment } from "./helpers/mac-calendar.ts";
@@ -51,7 +52,12 @@ async function mailbox(t: TestContext) {
   const asked: Asked[] = [];
   let answer = (op: string): unknown => op === "search" ? [3, 2, 1].map(uid => ({ uid, uidValidity: "7", receivedAt: at + uid * 60_000, date: "", from: "Ana Sousa <ana@example.test>", to: "", subject: "Dinner " + uid, unread: uid > 1, flagged: false }))
     : op === "placement" ? { folder: "Trash", kind: "delete" } : op === "send" ? { visible: { accepted: ["ana@example.test"], rejected: [], unconfirmed: [] }, blind: { accepted: 0, rejected: 0, unconfirmed: 0 } } : { note: "ok" };
-  t.mock.method(DirectAccounts.prototype, "directMailOp", async (params: Asked) => { asked.push({ op: params.op, args: params.args }); return answer(params.op); });
+  t.mock.method(DirectAccounts.prototype, "directMailOp", async (params: Asked) => {
+    // The page reads the newest messages ahead, which has checks of its own in inbox-page.test.ts.
+    if (params.op === "readBatch") return [];
+    asked.push({ op: params.op, args: params.args });
+    return answer(params.op);
+  });
   const who: PageAccount = { app: "imap-mail", accountId: account.id, connectedAt: account.connectedAt };
   const page = (await w.send("pages/inbox/accounts", { accounts: [who], show: true }, "PUT")).json as unknown as InboxPage;
   asked.length = 0;
@@ -71,6 +77,42 @@ it("carries out one clicked mail change without another question", { timeout: 20
     { op: "delete", args: { folder: "INBOX", uids: [3], uid_validity: "7", reviewedPlacement: { folder: "Trash", kind: "delete" } } }]);
   assert.deepEqual(user(LOCAL_USER).pages?.inbox, [f.who]);
   assert.deepEqual(f.cards, [], "the click was the permission");
+});
+
+it("says how to take a change back, and that is a click of its own", { timeout: 20_000 }, async t => {
+  const f = await mailbox(t);
+  f.answers(op => op === "placement" ? { folder: "Trash", kind: "delete" } : { note: "ok", moved: { folder: "Trash", uidValidity: "3", uids: [41, 42] } });
+  const { json } = await f.send("pages/inbox/changes", { account: f.who, do: "trash", refs: refs(f.rows.slice(0, 2)) });
+  const undo = [{ account: f.who, do: "move", to: "INBOX", refs: [41, 42].map(uid => JSON.stringify(["Trash", uid, "3"])) }];
+  assert.deepEqual(json.undo, undo);
+  f.asked.length = 0;
+  f.answers(op => op === "placement" ? { folder: "INBOX", kind: "share" } : { note: "ok" });
+  const back = await f.send("pages/inbox/changes", undo[0]!);
+  assert.deepEqual([back.status, back.json], [200, { ok: true }], "this server didn't say where they went, so it can't be offered again");
+  assert.deepEqual(f.asked, [{ op: "placement", args: { action: "move", destination_folder: "INBOX" } },
+    { op: "update", args: { folder: "Trash", uids: [41, 42], uid_validity: "3", action: "move", destination_folder: "INBOX", reviewedPlacement: { folder: "INBOX", kind: "share" } } }]);
+  f.answers(op => op === "placement" ? { folder: "Trash", kind: "delete" } : { note: "ok", moved: { folder: "Trash", uidValidity: "3", uids: [41] } });
+  assert.equal((await f.send("pages/inbox/changes", { account: f.who, do: "trash", refs: refs(f.rows) })).json.undo, undefined, "half of it back is not offered");
+});
+
+it("moves Gmail messages between labels, and back", () => {
+  const account = { app: "gmail", accountId: "ca_gmail_primary" } as const, refs = ["msg_fixture_0001"];
+  const labels = (change: Omit<MailChange, "account" | "refs">) => {
+    const read = readMailChange({ account, refs, ...change });
+    assert.ok(read);
+    const [[call] = []] = hostedMailCalls(read);
+    const { addLabelIds, removeLabelIds } = call?.args ?? {};
+    return [call?.slug, addLabelIds, removeLabelIds];
+  };
+  const modify = "GMAIL_BATCH_MODIFY_MESSAGES";
+  assert.deepEqual(labels({ do: "archive" }), [modify, undefined, ["INBOX"]]);
+  assert.deepEqual(labels({ do: "move", to: "INBOX" }), [modify, ["INBOX"], undefined], "an archived message goes back to the inbox");
+  assert.deepEqual(labels({ do: "move", to: "INBOX", from: "TRASH" }), [modify, ["INBOX"], ["TRASH"]]);
+  assert.deepEqual(labels({ do: "move", to: "Label_2", from: "Label_1" }), [modify, ["Label_2"], ["Label_1"]]);
+  assert.deepEqual(labels({ do: "move", to: "Label_2", from: "STARRED" }), [modify, ["Label_2"], undefined], "a star is not a place");
+  assert.deepEqual(labels({ do: "move", to: "SENT", from: "TRASH" }), [modify, undefined, ["TRASH"]], "Gmail keeps its own labels");
+  assert.throws(() => labels({ do: "move", to: "SENT", from: "DRAFT" }));
+  assert.equal(readMailChange({ account: { app: "imap-mail", accountId: "a" }, do: "move", refs: [JSON.stringify(["INBOX", 1, "7"])], to: "Travel", from: "INBOX" }), undefined);
 });
 
 it("sends exactly the mail the person signed", { timeout: 20_000 }, async t => {
@@ -152,16 +194,19 @@ it("adds, changes and deletes Mac events with a click each", { timeout: 20_000 }
   const f = await window(t);
   const work = await mockMacCalendarEnrollment(t, f.broker.client)("Work");
   const asked: Record<string, unknown>[] = [];
-  const key = "1".repeat(64), version = "f".repeat(64);
+  const key = "1".repeat(64), version = "f".repeat(64), series = "e".repeat(64);
   t.mock.method(MacCalendar.prototype, "run", async ({ id: _id, ...input }: Record<string, unknown>) => {
     if (input.op !== "list") { asked.push(input); return { ok: true }; }
-    return { events: [{ key, version, summary: "Dentist", start: soon(1), end: soon(1, "10:00:00.000"), editable: true }, { key: "2".repeat(64), version, summary: "Standup", start: soon(1), end: soon(1, "09:15:00.000"), editable: false }] };
+    return { events: [{ key, version, summary: "Dentist", start: soon(1), end: soon(1, "10:00:00.000"), editable: true }, { key: "2".repeat(64), version, summary: "Standup", start: soon(1), end: soon(1, "09:15:00.000"), editable: false },
+      ...[{ repeats: "series", series }, { repeats: "alone", series }, { guests: 2 }, { guests: 3, change: false }].map((more, index) => ({ key: String(index + 3).repeat(64), version, summary: "New " + index, start: soon(2 + index), end: soon(2 + index, "10:00:00.000"), editable: false, change: true, ...more }))] };
   });
   const conn = user(LOCAL_USER).connections.find(item => item.app === "mac-calendar")!;
   const account = pageAccount(conn, conn.accounts!.find(item => item.id === work.id)!)!;
   const page = (await f.send("pages/calendar/accounts", { accounts: [account], show: true }, "PUT")).json as unknown as CalendarPage;
-  const [dentist, standup] = page.sources[0]!.events as [PageEvent, PageEvent];
-  assert.deepEqual([dentist.ref, dentist.fixed, standup.ref, standup.fixed], [{ key, version, start: soon(1) }, undefined, undefined, "repeats"]);
+  const [dentist, standup, weekly, alone, meeting, invited] = page.sources[0]!.events as [PageEvent, PageEvent, PageEvent, PageEvent, PageEvent, PageEvent];
+  assert.deepEqual([dentist.ref, dentist.fixed, standup.ref, standup.fixed], [{ key, version, start: soon(1) }, undefined, undefined, "repeats"], "an older helper doesn't say how it repeats");
+  assert.deepEqual([weekly, alone, meeting, invited].map(({ ref, repeats, guests, fixed }) => [ref && "series" in ref, repeats, guests, fixed]),
+    [[true, "series", undefined, undefined], [true, "alone", undefined, undefined], [false, undefined, { count: 2 }, undefined], [undefined, undefined, { count: 3 }, "invited"]]);
   const event = { title: "Dentist", start: soon(2), end: soon(2, "10:00:00.000") };
   assert.equal((await f.send("pages/calendar/changes", { account, do: "edit", ref: dentist.ref, event, only: ["start", "end"] })).status, 200);
   assert.equal((await f.send("pages/calendar/changes", { account, do: "delete", ref: dentist.ref })).status, 200);
@@ -169,7 +214,18 @@ it("adds, changes and deletes Mac events with a click each", { timeout: 20_000 }
   assert.deepEqual(asked, [
     { op: "edit", key, originalStart: soon(1), version, changes: { start: soon(2), end: soon(2, "10:00:00.000") } }, { op: "delete", key, originalStart: soon(1), version },
     { op: "create", title: "Offsite", start: soon(3, ""), end: soon(5, ""), location: "Lisbon" }]);
+  asked.length = 0;
+  const later = { title: "New", start: soon(2, "11:00:00.000"), end: soon(2, "12:00:00.000") }, times = ["start", "end"];
+  assert.equal((await f.send("pages/calendar/changes", { account, do: "edit", ref: weekly.ref, event: later, only: times, which: "all" })).status, 200);
+  assert.equal((await f.send("pages/calendar/changes", { account, do: "delete", ref: alone.ref, which: "one" })).status, 200);
+  assert.equal((await f.send("pages/calendar/changes", { account, do: "edit", ref: meeting.ref, event: later, only: times, guests: meeting.guests })).status, 200);
+  const changes = { start: later.start, end: later.end }, which = (n: number) => ({ key: String(n).repeat(64), version });
+  assert.deepEqual(asked, [{ op: "edit", ...which(3), originalStart: soon(2), span: "all", changes }, { op: "delete", ...which(4), originalStart: soon(3), span: "one" }, { op: "edit", ...which(5), originalStart: soon(4), guests: 2, changes }]);
+  assert.equal((await f.send("pages/calendar/changes", { account, do: "delete", ref: weekly.ref })).status, 400, "it has to say which ones");
   assert.deepEqual(f.cards, []);
+  // A chat has no click to show. Even a saved choice for this event doesn't cover its guests.
+  await assert.rejects(withProviderDispatch(() => {}, undefined, () => getBrokerClient().call("direct.macCalendarOp", { ...account, mac: { op: "edit", ...which(5), originalStart: soon(4), guests: 2, changes } }), () => "invite"));
+  assert.equal(f.cards.length, 1);
 });
 
 const prop = (contents: string) => `<d:propstat><d:prop>${contents}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>`;
@@ -200,7 +256,7 @@ it("changes one CalDAV event and keeps the rest of it", { timeout: 20_000 }, asy
   const account: PageAccount = { app: "caldav-calendar", accountId: secret.id, connectedAt: secret.connectedAt };
   const page = (await f.send("pages/calendar/accounts", { accounts: [account], show: true }, "PUT")).json as unknown as CalendarPage;
   const [source] = page.sources, one = source!.events.find(event => event.title === "Dentist")!, two = source!.events.find(event => event.title === "Review")!;
-  assert.deepEqual([one.notes, two.fixed, two.ref], ["Bring the plan", "guests", undefined], "an event with guests would write to them");
+  assert.deepEqual([one.notes, one.guests, two.guests, two.fixed], ["Bring the plan", undefined, { count: 1, who: ["ana@example.test"] }, undefined], "it says who may hear of a change");
   assert.deepEqual(source!.calendars?.map(({ name }) => name), ["Main"]);
   const edit = { account, do: "edit", ref: one.ref, event: { title: "Dentist, Rua Augusta", start: one.start, end: one.end, notes: one.notes }, only: ["title"] };
   assert.equal((await f.send("pages/calendar/changes", edit)).status, 200);
@@ -219,19 +275,28 @@ it("changes one CalDAV event and keeps the rest of it", { timeout: 20_000 }, asy
   stored = ics("one", "Dentist").replace("Bring the plan", "Pay first");
   await f.send("pages/calendar/changes", edit);
   assert.equal(writes.length, 3);
+  // Guests are told only when the person saw who they are.
+  stored = ics("two", "Review", "ORGANIZER:mailto:me@example.test", "ATTENDEE:mailto:ana@example.test");
+  const review = { ...edit, ref: two.ref, event: { ...edit.event, title: "Review, part two" } };
+  assert.equal((await f.send("pages/calendar/changes", review)).status, 404);
+  assert.equal((await f.send("pages/calendar/changes", { ...review, guests: { count: 1, who: ["tom@example.test"] } })).status, 404);
+  assert.equal(writes.length, 3);
+  assert.equal((await f.send("pages/calendar/changes", { ...review, guests: two.guests })).status, 200);
+  assert.match(writes[3]!.body, /SUMMARY:Review\\, part two/);
+  assert.equal((await f.send("pages/calendar/changes", { account, do: "delete", ref: two.ref, guests: two.guests })).status, 200);
+  assert.deepEqual([writes[4]!.method, new URL(writes[4]!.url).pathname], ["DELETE", "/calendars/main/two.ics"]);
+  assert.deepEqual(f.cards, []);
 });
 
-it("matches a calendar file by what it says", () => {
-  const account: PageAccount = { app: "caldav-calendar", accountId: "one", connectedAt: 1 }, url = "https://calendar.example.test/main/one.ics";
+it("matches a new calendar file by what it says", () => {
+  const account: PageAccount = { app: "caldav-calendar", accountId: "one", connectedAt: 1 }, calendar = "https://calendar.example.test/main/", url = calendar + "one.ics";
   const event = { title: "Dentist", start: soon(1), end: soon(1, "10:00:00.000"), notes: "Bring the plan" };
-  const click = () => { const changes = new PageChanges(); changes.authorize("POST", "/api/pages/calendar/changes", { account, do: "edit", ref: { url, version: `"1"` }, event, only: ["title"] }, () => true)?.(); return changes; };
-  const put = (over: object = {}) => ({ ...account, url, method: "PUT", headers: { "If-Match": `"1"` }, body: ics("one", "Dentist"), ...over });
+  const click = () => { const changes = new PageChanges(); changes.authorize("POST", "/api/pages/calendar/changes", { account, do: "create", calendar, event }, () => true)?.(); return changes; };
+  const put = (over: object = {}) => ({ ...account, url, method: "PUT", headers: { "If-None-Match": "*" }, body: ics("one", "Dentist"), ...over });
   assert.ok(click().direct("write", put()));
   assert.equal(click().direct("invite", put()), undefined, "guests would be told");
-  for (const over of [{ url: url.replace("one", "two") }, { headers: { "If-Match": `"2"` } }, { headers: {} }, { body: ics("one", "Dentist, moved") }, { body: ics("one", "Dentist", "RRULE:FREQ=DAILY") }, { body: "nonsense" }, { method: "DELETE" }]) {
-    let taken: number | undefined;
-    try { taken = click().direct("write", put(over)); } catch { taken = undefined; }
-    assert.equal(taken, undefined, JSON.stringify(over).slice(0, 80));
+  for (const over of [{ url: "https://calendar.example.test/other/one.ics" }, { headers: { "If-Match": `"2"` } }, { headers: {} }, { body: ics("one", "Dentist, moved") }, { body: ics("one", "Dentist", "RRULE:FREQ=DAILY") }, { body: "nonsense" }, { method: "DELETE" }]) {
+    assert.equal(click().direct("write", put(over)), undefined, JSON.stringify(over).slice(0, 80));
   }
 });
 

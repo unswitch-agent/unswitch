@@ -51,6 +51,45 @@ async function openUploadSession(userId: string, slug: string, call: Transport, 
   return session;
 }
 
+interface Delivery {
+  userId: string;
+  slug: string;
+  signal?: AbortSignal;
+  call?: Transport;
+  /** What to say when nobody can tell whether it arrived. */
+  uncertain: string;
+  /** Looks again right before each file leaves, and once more (past the last one) before the message does. */
+  before?: (index: number) => void;
+}
+
+/** Hands the files to the vault, which checks each against the plan it allowed, stages it with Composio and then delivers. */
+export async function deliverFiles(plan: AttachmentPlan, contents: readonly Buffer[], { userId, slug, signal, call = callComposioTool, uncertain, before }: Delivery) {
+  const parts = plan.files.map((file, index) => {
+    const bytes = contents[index];
+    if (bytes?.length !== file.bytes || createHash("sha256").update(bytes).digest("hex") !== file.sha256)
+      throw new Error("The attachment changed. Review the transfer again.");
+    return Array.from({ length: Math.max(1, Math.ceil(bytes.length / FILE_CHUNK_BYTES)) },
+      (_, i) => bytes.subarray(i * FILE_CHUNK_BYTES, (i + 1) * FILE_CHUNK_BYTES));
+  });
+  const chunks = parts.map(file => file.map(bytes => createHash("sha256").update(bytes).digest("hex")));
+  const session = await openUploadSession(userId, slug, call, signal);
+  const broker = getBrokerClient();
+  const id = await broker.call<string>("composio.transferBegin", { session, plan, chunks }, { signal });
+  const step = (params: Record<string, unknown>) => broker.call<{ text: string; structured: unknown }>("composio.transferStep", { id, ...params }, { signal });
+  try {
+    for (const [index, file] of parts.entries()) {
+      before?.(index);
+      for (const [i, bytes] of file.entries())
+        await step({ action: "write", index, offset: i * FILE_CHUNK_BYTES, encoded: bytes.toString("base64") });
+      await step({ action: "seal", index });
+    }
+    before?.(parts.length);
+    return await step({ action: "deliver" }).catch(() => { throw new Error(uncertain); });
+  } finally {
+    await broker.call("composio.transferClose", { id }).catch(() => undefined);
+  }
+}
+
 export function fileTransfer(
   app: TransferApp,
   call: Transport,
@@ -172,7 +211,7 @@ export function fileTransfer(
           ...(drive ? { folder: folderDisplay } : plan.fields),
           attachments: plan.files.map(f => ({
             ...f,
-            source: byId.get(f.file_id)?.sourceLabel ?? "Uploaded by you",
+            source: byId.get(f.file_id ?? "")?.sourceLabel ?? "Uploaded by you",
           })),
           account_id: plan.accountId,
           connected_at: plan.connectedAt,
@@ -182,7 +221,7 @@ export function fileTransfer(
           ...plan.fields,
           ...(drive ? { folder: folderDisplay } : {}),
           attachments: plan.files.map(f => {
-            const resolved = byId.get(f.file_id);
+            const resolved = byId.get(f.file_id ?? "");
             return {
               ...f,
               source: resolved?.sourceLabel ?? "Uploaded by you",
@@ -257,51 +296,36 @@ export function fileTransfer(
       const plan = prepare(args, ctx);
       if (JSON.stringify(plan) !== ctx.reviewedTarget) throw new Error("The attachment or destination changed. Review the transfer again.");
       const byId = new Map(resolved.files.map(f => [f.id, f]));
-      const buffers = plan.files.map(f => {
-        const artifact = byId.get(f.file_id);
+      const contents = plan.files.map(f => {
+        const artifact = byId.get(f.file_id ?? "");
         if (!artifact) throw new Error("The attachment changed. Review the transfer again.");
-        const bytes = artifact.readBytes();
-        if (bytes.length !== f.bytes || createHash("sha256").update(bytes).digest("hex") !== f.sha256)
-          throw new Error("The attachment changed. Review the transfer again.");
-        return Array.from({ length: Math.max(1, Math.ceil(bytes.length / FILE_CHUNK_BYTES)) },
-          (_, i) => bytes.subarray(i * FILE_CHUNK_BYTES, (i + 1) * FILE_CHUNK_BYTES));
+        return artifact.readBytes();
       });
-      const chunks = buffers.map(file => file.map(bytes => createHash("sha256").update(bytes).digest("hex")));
-      const session = await openUploadSession(ctx.userId, slug, call, signal);
-      const broker = getBrokerClient();
-      const id = await broker.call<string>("composio.transferBegin", { session, plan, chunks }, { signal });
-      const step = (params: Record<string, unknown>) => broker.call<{ text: string; structured: unknown }>("composio.transferStep", { id, ...params }, { signal });
-      try {
-        for (const [index, file] of buffers.entries()) {
-          const current = resolveAttachableArtifact(ctx.userId, ctx.chatId, plan.files[index].file_id, resolved.locale, {
-            convertWavToMp3: plan.files[index].mimetype === "audio/mpeg",
+      const uncertain = gmail
+        ? "Gmail delivery could not be confirmed. Check Sent before retrying."
+        : drive
+          ? "Google Drive did not confirm the upload. Check the destination folder before retrying."
+          : "OneDrive did not confirm the upload. Check the destination folder before retrying.";
+      const output = await deliverFiles(plan, contents, { userId: ctx.userId, slug, call, signal, uncertain,
+        before: index => {
+          const file = plan.files[index];
+          if (!file) return void target(args, ctx);
+          const current = resolveAttachableArtifact(ctx.userId, ctx.chatId, file.file_id, resolved.locale, {
+            convertWavToMp3: file.mimetype === "audio/mpeg",
             allowConnectorFiles: !gmail,
           });
-          if (current.sha256 !== plan.files[index].sha256) throw new Error("The attachment changed. Review the transfer again.");
-          for (const [i, bytes] of file.entries())
-            await step({ action: "write", index, offset: i * FILE_CHUNK_BYTES, encoded: bytes.toString("base64") });
-          await step({ action: "seal", index });
+          if (current.sha256 !== file.sha256) throw new Error("The attachment changed. Review the transfer again.");
+        } });
+      const stepStatus = batchResults([{ slug }], output.structured)[0];
+      if (stepStatus.status === "failed") {
+        const detail = extractBatchStepErrors(output.structured, 400);
+        if (detail && !containsStorageHint(detail)) {
+          throw new Error(`${resolved.conn.name} rejected the upload: ${detail}`);
         }
-        target(args, ctx);
-        const uncertain = gmail
-          ? "Gmail delivery could not be confirmed. Check Sent before retrying."
-          : drive
-            ? "Google Drive did not confirm the upload. Check the destination folder before retrying."
-            : "OneDrive did not confirm the upload. Check the destination folder before retrying.";
-        const output = await step({ action: "deliver" }).catch(() => { throw new Error(uncertain); });
-        const stepStatus = batchResults([{ slug }], output.structured)[0];
-        if (stepStatus.status === "failed") {
-          const detail = extractBatchStepErrors(output.structured, 400);
-          if (detail && !containsStorageHint(detail)) {
-            throw new Error(`${resolved.conn.name} rejected the upload: ${detail}`);
-          }
-          throw new Error(uncertain);
-        }
-        if (stepStatus.status !== "confirmed") throw new Error(uncertain);
-        return { text: wrapUntrusted("composio", output.text.slice(0, 8000), "an external connected app"), summary: label };
-      } finally {
-        await broker.call("composio.transferClose", { id }).catch(() => undefined);
+        throw new Error(uncertain);
       }
+      if (stepStatus.status !== "confirmed") throw new Error(uncertain);
+      return { text: wrapUntrusted("composio", output.text.slice(0, 8000), "an external connected app"), summary: label };
     },
   };
 }

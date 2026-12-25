@@ -6,9 +6,10 @@ import { calDavRange } from "../server/connectors/direct/caldav-page.ts";
 import { connectDirectAccount, removeDirectAccountAsync } from "../server/connectors/direct/index.ts";
 import { listDirectSecrets } from "../server/connectors/direct/store.ts";
 import { digest } from "../server/broker/read-scopes.ts";
-import { chooseTasksNote, newTask, setTask, tasksPage } from "../server/pages/tasks.ts";
+import { chooseTasksNote, moveTasksToNote, newTask, setTask, tasksPage } from "../server/pages/tasks.ts";
 import { createNoteAsync, readNoteAsync, writeNoteAsync } from "../server/notes/store.ts";
-import { LOCAL_USER, resetUser } from "../server/store/db.ts";
+import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { readTile, saveTile } from "../server/tiles/store.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
 const task = "page-calendar." + "a".repeat(64);
@@ -92,8 +93,9 @@ it("keeps tasks in the to-do note", { timeout: 30_000 }, async t => {
   t.after(() => { broker.close(); resetUser(LOCAL_USER); });
   const first = await tasksPage(LOCAL_USER);
   assert.deepEqual([first.provider, first.note?.path, first.items.length], ["builtin", "To-Do.md", 2]);
-  const added = await newTask(LOCAL_USER, "Water the plants");
+  const added = await newTask(LOCAL_USER, { title: "Water the plants" });
   assert.equal(added.items[0]?.title, "Water the plants");
+  assert.equal(added.added, added.items[0]?.id);
   const [task] = added.items;
   // Someone edits the note between the page being read and the tick.
   const note = await readNoteAsync(LOCAL_USER, "To-Do.md");
@@ -107,4 +109,12 @@ it("keeps tasks in the to-do note", { timeout: 30_000 }, async t => {
   await assert.rejects(createNoteAsync(LOCAL_USER, "Home.md", "Other"), /already exists/);
   assert.deepEqual((await chooseTasksNote(LOCAL_USER, "Home.md")).items.map(item => item.title), ["Fix the door"]);
   await assert.rejects(chooseTasksNote(LOCAL_USER, "../outside.md"));
+  // Tasks typed while the note was away move into it, in the same order. One it has already is only taken off the page.
+  saveTile(LOCAL_USER, "tile_tasks", { by: "person", content: { type: "tasks", items: [
+    { id: "1", title: "Call Maya", status: "doing", due: "2026-12-24T09:00:00Z", who: "Alex", group: "Work" }, { id: "2", title: "fix the door", status: "todo" }, { id: "3", title: "Pay rent", status: "done" },
+  ] } });
+  const moved = await moveTasksToNote(LOCAL_USER);
+  assert.deepEqual(moved.items.map(({ title, status, due }) => [title, status, due]), [["Call Maya (Alex, Work)", "doing", "2026-12-24"], ["Pay rent", "done", undefined], ["Fix the door", "todo", undefined]]);
+  assert.deepEqual(readTile(user(LOCAL_USER), "tile_tasks").content, { type: "tasks", items: [] });
+  assert.deepEqual((await moveTasksToNote(LOCAL_USER)).items.length, 3, "pressing twice adds nothing");
 });

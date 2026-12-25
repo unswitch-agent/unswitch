@@ -16,10 +16,17 @@ import type { Artifact, ArtifactKind, ArtifactPart, Attachment } from "@shared/t
 import { type ComponentType, Suspense, useState } from "react";
 
 const panels = new Map<string, ComponentType>();
+const laterPanels = new Map<string, ComponentType>();
 const onInstallHandlers = new Map<string, () => void>();
 
 export function registerPluginSettings(pluginId: string, Component: ComponentType): void {
   panels.set(pluginId, Component);
+}
+
+/** For a plugin whose only screen is its settings: its `client.tsx` loads when that screen is opened. */
+export function loadPluginSettings(pluginId: string, load: () => Promise<unknown>): void {
+  const Panel = lazyImport(load, () => panels.get(pluginId)!);
+  laterPanels.set(pluginId, () => <Suspense fallback={<Spinner className="mx-auto my-6 size-5" />}><Panel /></Suspense>);
 }
 
 export function registerPluginOnInstall(pluginId: string, handler: () => void): void {
@@ -63,7 +70,7 @@ function LookupTrust({ id, name }: { id: LookupDisclosurePlugin; name: string })
 
 export function PluginSettingsSlot({ pluginId }: { pluginId: string }) {
   const t = useT();
-  const Panel = panels.get(pluginId);
+  const Panel = laterPanels.get(pluginId) ?? panels.get(pluginId);
   const plugin = useApp(s => s.plugins.find(p => p.id === pluginId));
   if (Panel) return (
     <div className="min-w-0 [overflow-wrap:anywhere]">

@@ -1,5 +1,5 @@
-// What the Calendar, Inbox and Tasks pages show from the person's own accounts and notes. The app reads this itself.
-// The assistant fills the tile behind the same page, and the two are only put together on screen.
+// What the Calendar, Inbox and Tasks pages show: the person's own accounts and to-do note. The app reads this itself, and
+// nothing else is shown there, so whatever is on a page can be opened and changed.
 import type { CalendarEvent, InboxMessage, TaskItem } from "@unswitch/cards/tiles";
 import type { AppId, ConnectedAccount, Connection } from "./types/connections.ts";
 import type { NotesProvider } from "./types/notes.ts";
@@ -35,9 +35,16 @@ export interface PageSource extends PageAccount {
   partial?: true;
 }
 /** The version of an event that was on screen. Someone else's change in between is never overwritten. */
-export type EventRef = { key: string; version: string; start: string } | { url: string; version: string };
-/** Why an event can only be looked at here: it repeats, has guests, or its calendar can't be changed from this page. */
-export type FixedEvent = "repeats" | "guests" | "calendar";
+export type EventRef = { key: string; version: string; start: string; series?: string } | { url: string; version: string; occurrence?: string };
+/** What a change to an event that repeats is for: the one on screen, or every one of them. */
+export type Which = "one" | "all";
+/** The guests who may hear about a change. The Mac's calendar only says how many there are. */
+export interface Guests { count: number; who?: string[] }
+/**
+ * Why an event can only be looked at here: it repeats in a way this account can't change, someone else invited the person,
+ * who would hear of a change isn't clear, or its calendar can't be changed from this page.
+ */
+export type FixedEvent = "repeats" | "invited" | "guests" | "calendar";
 /** An event with what the page needs to change it. What it was when it was read is part of `ref`. */
 export interface PageEvent extends CalendarEvent {
   notes?: string;
@@ -45,6 +52,9 @@ export interface PageEvent extends CalendarEvent {
   link?: string;
   untitled?: true;
   ref?: EventRef;
+  /** `alone`: one of a series that was changed by itself, so it no longer follows the others. */
+  repeats?: "series" | "alone";
+  guests?: Guests;
   fixed?: FixedEvent;
 }
 export type EventAction = "create" | "edit" | "delete";
@@ -65,8 +75,10 @@ export interface InboxPage { sources: InboxSource[] }
 export const FOLDER_ROLES = ["inbox", "starred", "drafts", "sent", "archive", "all", "junk", "trash"] as const;
 export type FolderRole = (typeof FOLDER_ROLES)[number];
 export interface MailFolder { ref: string; name: string; role?: FolderRole; unread?: number }
-/** The messages of a folder other than the inbox. They are not kept anywhere. */
-export interface FolderPage { messages: PageMessage[]; partial?: true }
+/** The messages of a folder other than the inbox, and when they were read. 0: something was changed since. */
+export interface FolderPage { messages: PageMessage[]; partial?: true; checkedAt?: number }
+/** What a search found in one account. `problem`: that account could not be searched. */
+export interface MailFound extends PageAccount { messages: PageMessage[]; problem?: true }
 
 export interface MailFile {
   name: string;
@@ -97,13 +109,17 @@ export interface OpenMessage {
   cut?: true;
 }
 
+/** `mail`: the ID of the email it was made from. */
+export interface PageTask extends TaskItem { mail?: string }
 export interface TasksPage {
   provider: NotesProvider;
   /** The note the tasks are kept in, or null while there is none. */
   note: { path: string; name: string } | null;
-  items: TaskItem[];
+  items: PageTask[];
   /** Notes to choose from. */
   notes: string[];
+  /** Lines of a list in a note that has no tasks, because none of them has a checkbox. */
+  loose?: number;
   unavailable?: true;
 }
 export interface Pages { calendar: CalendarPage; inbox: InboxPage }
@@ -113,6 +129,7 @@ export const FRESH_MS = 5 * 60_000;
 export const MAX_PAGE_EVENTS = 300;
 /** The newest messages of each account. */
 export const MAX_PAGE_MESSAGES = 50;
+export const MAX_MAIL_QUERY = 200;
 
 export const MAIL_ACTIONS = ["read", "unread", "archive", "trash", "move"] as const;
 export type MailAction = (typeof MAIL_ACTIONS)[number];
@@ -134,21 +151,22 @@ export const samePageAccount = (a: PageAccount, b: PageAccount) => a.app === b.a
 /** Reading these costs nothing and goes nowhere but the account's own server, so Start can bring them up to date too. */
 export const isFreeToRead = (app: PageApp) => app !== "google-calendar" && app !== "gmail" && app !== "outlook";
 
-const slot = ({ title, start, end }: CalendarEvent) => {
+/** What makes two events the same one, whoever brought them. */
+export const eventSlot = ({ title, start, end }: CalendarEvent) => {
   const at = (value?: string) => value && value.length > 10 ? new Date(value).getTime() : value ?? "";
   return JSON.stringify([title.toLowerCase(), at(start), at(end)]);
 };
 
 /** Every event once, even when two accounts bring the same calendar. */
-export function pageEvents(sources: readonly CalendarSource[], filled: readonly CalendarEvent[] = [], nameOf?: (source: CalendarSource) => string | undefined): PageEvent[] {
+export function pageEvents(sources: readonly CalendarSource[], nameOf?: (source: CalendarSource) => string | undefined): PageEvent[] {
   const live = sources.filter(source => source.problem !== "off");
   const own = live.flatMap(source => {
     const tag = live.length > 1 ? nameOf?.(source) : undefined;
     return tag ? source.events.map(event => ({ ...event, tag })) : source.events;
   });
   const seen = new Map<string, PageEvent>();
-  for (const event of [...own, ...filled]) {
-    const key = slot(event);
+  for (const event of own) {
+    const key = eventSlot(event);
     if (!seen.has(key)) seen.set(key, event);
   }
   return [...seen.values()];
@@ -162,7 +180,7 @@ function twice<S>(sources: readonly S[], keysOf: (source: S) => string[]): [S, S
     if ([...few].filter(key => many.has(key)).length >= few.size * 0.8) return [first, second];
   }
 }
-export const sameCalendarTwice = (sources: readonly CalendarSource[]) => twice(sources, source => source.events.map(slot));
+export const sameCalendarTwice = (sources: readonly CalendarSource[]) => twice(sources, source => source.events.map(eventSlot));
 
 const words = (value: string) => value.trim().toLowerCase();
 const post = ({ from, address, subject, at }: PageMessage) => JSON.stringify([words(address ?? from), words(subject), at ? Math.floor(Date.parse(at) / 60_000) : ""]);
@@ -172,15 +190,13 @@ export const sameMailboxTwice = (sources: readonly InboxSource[]) => twice(sourc
  * All the mail in one list, newest first. The same message sent to two of the person's addresses stays in both, but one
  * mailbox that is connected twice counts once.
  */
-export function pageMessages(sources: readonly InboxSource[], filled: readonly InboxMessage[] = [], nameOf?: (source: InboxSource) => string | undefined): InboxMessage[] {
+export function pageMessages(sources: readonly InboxSource[], nameOf?: (source: InboxSource) => string | undefined): InboxMessage[] {
   const live = sources.filter(source => source.problem !== "off");
   const own = live.flatMap((source, index) => {
     const known = new Set(live.slice(0, index).filter(other => sameMailboxTwice([other, source])).flatMap(other => other.messages.map(post)));
     const tag = live.length > 1 ? nameOf?.(source) : undefined;
     return source.messages.filter(message => !known.has(post(message))).map(message => tag ? { ...message, tag } : message);
   });
-  const brief = ({ from, subject }: InboxMessage) => JSON.stringify([words(from), words(subject)]);
-  const mine = new Set(own.map(brief));
   const when = ({ at }: InboxMessage) => at ? new Date(at).getTime() : 0;
-  return [...own, ...filled.filter(message => !mine.has(brief(message)))].sort((a, b) => when(b) - when(a));
+  return own.sort((a, b) => when(b) - when(a));
 }

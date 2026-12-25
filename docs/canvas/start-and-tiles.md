@@ -10,7 +10,7 @@ How people move around Unswitch, what a tile is, how a chat result becomes one, 
 
 1. **Start opens first.** Tabs across the top lead to Today, Calendar, Tasks, Projects and Inbox. The person chooses which tabs there are and in what order.
 2. **The menu can't be changed.** It is hidden behind a button in the corner, which also says how much is waiting. On a wide window it can be kept open. It lists every place in Unswitch, whatever is on Start or in the tabs.
-3. **Eleven tile types, defined once.** [Unswitch Cards](https://github.com/unswitch-agent/unswitch-cards) says what each type holds and shows at every size. Unswitch decides where the content comes from.
+3. **Twelve tile types, defined once.** [Unswitch Cards](https://github.com/unswitch-agent/unswitch-cards) says what each type holds and shows at every size. Unswitch decides where the content comes from.
 4. **A tile that stays up to date saves its instructions.** The assistant follows them again when the person asks, or on a schedule.
 5. **Approvals are never tiles.** The app draws **Waiting for you** itself, so no file or assistant can add, move or hide a decision.
 
@@ -25,7 +25,7 @@ How people move around Unswitch, what a tile is, how a chat result becomes one, 
 - **Tabs are pages side by side.** Swipe, drag, use the arrow keys, or press a name. The address always says which one is open, so Back and links work.
 - **Only the open page can be reached.** The ones beside it are `inert`, and read their own address and not the open one's.
 - **Depth is only decoration.** Names, tiles and the shapes behind them move at their own speeds. With reduced motion, only the page moves.
-- **Settings uses the same tabs**, one for each section, with a list of all of them for a phone.
+- **Settings uses the same tabs**, one for each section, with **All settings** to list them all.
 - **Turning Start off** in **Settings → Appearance → Open on Start** opens Unswitch on a new chat, with no tabs. Tiles and tabs are kept.
 
 ### The file
@@ -64,12 +64,16 @@ A tile has a type, a size and a tone. The [package](https://github.com/unswitch-
 | **Note** | An icon | The title and the first lines | The title beside more of the text | The title and the passage | All of it |
 | **File** | An icon for the kind of file | A sketch of the file and its name | A sketch beside the name and one line about it | A large sketch, the name and one line about it | The file itself, drawn by the app that keeps it |
 | **Audio** | A play button | A play button and how long it is | A play button, the sound as a wave, and how long it is | The same, with the first words spoken | The same, with the whole transcript |
-| **Chart** | The line on its own | The latest value and the line | The latest value beside the line and its ends | The latest value above the line, every point named | The chart with a readout for each point, and a table |
+| **Chart** | The line on its own | The latest value and the line | The latest value beside the line and its ends, or up to four named bars | The latest value above the line, with as many names as fit | The chart with a readout for each point, and a table |
 | **Number** | The value | The value, what it is, and how it changed | The same, beside its trend | The same, above its trend | The value, its change and its trend |
+| **Stats** | The first value | The first value, then the next two in short | Up to six values with their names | Up to six values, with how each changed and its trend | Every value with its details, change and trend |
 | **Progress** | An icon and the average, as a percentage | Two bars with their names | Two bars with their names and details | Five bars with their names and details | Every bar |
 
-- **Calendar, Tasks and Inbox always exist**, empty at first, each with its own page. Deleting one empties what the assistant put there. The person's [own calendars and tasks](#4-your-calendar-tasks-and-mail) stay.
+- **Calendar, Tasks and Inbox always exist**, each with its own page. The app fills them from the person's [own accounts and to-do note](#4-your-calendar-tasks-and-mail), and nothing is saved on them. The assistant can place them and give them a tab. What it collects goes on a tile of its own.
 - **App tiles** (`brief`, `goals`, `jobs`, `schedules`) and **shortcuts** are filled from what the app already has. They use the same types.
+- **A type also says how often it can be brought up to date**, and what suits it. A note stays as it is unless the person says otherwise, a chart is updated each morning, and a day's summary can't be hourly.
+- **Nothing is cut or covered.** The package draws every type at every size and on every page layout in a real browser, with content that is hard to fit: long names, long figures, many rows, big text. `npm run check:faces` there fails when a word is cut off, runs into another or leaves its tile. A tile that is short of room leaves out a whole part.
+- **What would read badly is sent back.** A sentence where one figure belongs, or bars in different units, is refused with a hint before it is saved, so the assistant picks a better type.
 - **A new kind of result gets a type first.** Add it to the package with a preview for every size, then teach [`shared/cards.ts`](../../shared/cards.ts) to read it. Start, Files, projects and chat all show it from there.
 
 ### Where the code is
@@ -79,7 +83,7 @@ A tile has a type, a size and a tone. The [package](https://github.com/unswitch-
 | Types, schemas, previews, full views | `@unswitch/cards/tiles` and `@unswitch/cards/tiles/react` |
 | A saved tile and the built-in ones | [`shared/tiles.ts`](../../shared/tiles.ts) |
 | A file or an answer as a tile | [`shared/cards.ts`](../../shared/cards.ts) |
-| Saving, updating, schedules | [`server/tiles/`](../../server/tiles/store.ts) |
+| Saving, updating, schedules | [`server/tiles/`](../../server/tiles/store.ts), with the scheduled task in [`schedule.ts`](../../server/tiles/schedule.ts) |
 | Tabs and their motion | [`src/design/Pivot.tsx`](../../src/design/Pivot.tsx), [`src/app/Hub.tsx`](../../src/app/Hub.tsx) |
 | Which pages can be tabs or tiles | [`src/app/places.ts`](../../src/app/places.ts) |
 | Start, and tile pages | [`src/features/start/`](../../src/features/start/StartPage.tsx), [`src/features/tiles/`](../../src/features/tiles/TilePage.tsx) |
@@ -91,14 +95,25 @@ A tile has a type, a size and a tone. The [package](https://github.com/unswitch-
 - **As it is now** keeps a copy. A file also keeps its own viewer for as long as it exists.
 - **Keep it up to date** saves the person's request as instructions, and how often to follow them.
 
-People can also ask for a tile in chat, or describe one in **Add a tile**.
+People can also ask for a tile in chat.
+
+### A tile the person describes
+
+**Add a tile** takes three answers: what to see, how it looks, and how often it is updated. The tile exists as soon as they press **Make this tile**, with their words as its description. A conversation then fills it for the first time, where the assistant can still ask something. The same three answers are in **Tile options** for every tile except Calendar, Inbox and Tasks.
+
+- **The person's words are the description.** The assistant can suggest others, and they are shown before they replace anything.
+- **What the assistant wrote after reading something waits on the tile.** The page says so, and the person reads it, changes it and saves it there. Nothing follows it before that. An earlier version left it out and told only the assistant, so a tile could end up without a description and without a way to schedule it. When the app starts, those tiles get the words the person typed back.
+- **A schedule is never locked.** With no description yet, saving points to the field that is missing.
+- **The chosen look holds.** The assistant can't save another type on that tile. With no choice, it picks what suits the content.
 
 | Tool | What it does | Asks first |
 | --- | --- | --- |
 | `tile_read` | Lists tiles, or reads one with its instructions | Never. What it returns is treated as outside content. |
 | `tile_save` | Makes a tile or changes what one shows, its name, size or tab | Never. A tile only shows something. |
-| `tile_instructions` | Saves instructions written after reading something | Always, with every word on the card |
+| `tile_arrange` | Puts tiles on Start in a new order and size, makes the ones that are missing, and takes others off | Never. The page says so and offers **Undo** and **Keep**. |
+| `tile_instructions` | Changes the instructions a tile has | Always, with every word on the card |
 
+- **Start on request.** "Make me a start page for the week of the launch" is one `tile_arrange` call: which tiles, in what order and size. Tiles that leave Start are kept. A scheduled task can't use it.
 - **Why instructions ask.** They are followed again later. An email or web page could otherwise leave its own request behind.
 - **An update starts where the instructions came from.** When they were written after a private or outside read, the update runs with the same limits.
 - **A scheduled run** can only change what is on the tiles its task names. It can't rename them, add one, or change instructions.
@@ -109,7 +124,9 @@ People can also ask for a tile in chat, or describe one in **Add a tile**.
 
 **Built.** Tried with sample accounts and published response formats. Gmail, Google Calendar and Outlook through Composio still need a try with a live account.
 
-The app reads the person's own calendars, mail and to-do note itself. No model, prompt or scheduled task takes part, so opening the page costs nothing and the rows are what the account says. The assistant can put more beside them, and it can't change or hide what the app read.
+The app reads the person's own calendars, mail and to-do note itself. No model, prompt or scheduled task takes part, so opening the page costs nothing and the rows are what the account says.
+
+**One source for each page.** An earlier version also let the assistant put rows there. They looked like mail, but could not be opened, marked or deleted, because no message was behind them. Now every row is a real message, event or task. The settings of the page are its accounts, with no instructions or schedule. When the app starts, [`server/tiles/settle.ts`](../../server/tiles/settle.ts) clears what was left: copies of mail go, and coming events that are in no connected calendar move to a tile of their own, with the instructions and the task that fill it. Tasks stay until the person chooses **Move to note**.
 
 ### What the page shows
 
@@ -139,7 +156,9 @@ Someone who already connected Google or Outlook through Composio keeps that conn
 - **The vault decides what a page can do.** [A fixed list](../../server/broker/page-reads.ts) names the apps and read operations for each page. A page can't call a model or raise a question, and it changes something only [when the person presses the button for it](#changing-something).
 - **A replaced account starts again.** The choice belongs to one sign-in. Signing out, disconnecting or removing the account deletes the choice and the events.
 - **Events are kept in the encrypted profile**, for the last month and the next three, up to 300 for each account. A restored profile doesn't bring them back.
-- **Mail isn't kept.** The newest 50 messages of each account are listed from their headers, which stay in memory until Unswitch closes. The text is read when a message is opened, which never marks it as read. A message with formatting keeps it, in a frame that can't run scripts or load anything. Pictures come through the app, only after **Show pictures**.
+- **Mail is kept sealed, and only while it is listed.** The newest 50 messages of each account, its folders and the folders that were opened are in one encrypted file for each account, with the text of messages in those lists. The text of the newest 20 is read ahead for accounts with a direct connection, and otherwise when a message is opened. Neither marks it as read. The file goes away with the account, and is in no backup or export.
+- **Search** looks in what is listed while the person types, and in the account itself after Enter.
+- **How a message looks.** A message with formatting keeps it, in a frame that can't run scripts or load anything. Pictures come through the app, only after **Show pictures**.
 - **It reads when someone looks.** Opening a page reads accounts that are more than five minutes old, and **Update now** reads them at once. One that failed is tried again after a minute. Start does the same only for accounts with a direct connection, because reads through Composio can count against the person's plan. Nothing runs in the background.
 
 The assistant is told that the page also shows connected accounts. It receives only [what goes along with a message](#asking-about-what-is-open). It still needs its own permission to read more from an account in a chat.
@@ -148,14 +167,21 @@ The assistant is told that the page also shows connected accounts. It receives o
 
 | Page | What the person can do there |
 | --- | --- |
-| **Inbox** | Reply, reply to all, forward, write, mark as read or unread, archive, move and delete, for one message or several. Open other folders. |
-| **Calendar** | Double-click an event for its details, change or delete it. Double-click a free time to add one. |
+| **Inbox** | Reply, reply to all, forward and write, with formatting and files. Mark as read or unread, archive, move and delete, for one message or several. Open other folders. Make a task or an event of a message. |
+| **Calendar** | Double-click an event, or tap it, for its details, change or delete it. Drag it to another time. Double-click a free time to add one. |
 | **Tasks** | Tick, add, change and delete lines of the note |
 
+- **Mouse and finger differ.** A mouse picks a row with one click and opens it with two, and always has a box to tick. A finger opens a row with one tap. It gets the boxes after **Select** or a long press, and from then on a tap ticks.
+- **What can be done with the ticked messages stays in view** while the list scrolls. It takes the place of the search and the folders, so nothing moves away under the finger.
+- **A phone starts with one list of tasks**, by date. The choice of list, board or days is kept apart for phones and larger windows.
 - **One press, one change.** The signed click names the exact change. The vault lets that request through once, within a minute, without a second card. A request that differs in any way goes through the normal review.
 - **Nobody else can use it.** A chat, scheduled task or plugin has no way to it, and it leaves no saved permission.
 - **Read only means read only.** With **Changes** set to **Read only**, the buttons are gone and the server refuses the change.
-- **What stays outside.** Events that repeat or have guests, and accounts that can't do something, say so and lead to the message box. Deleting mail moves it to the trash, and nothing here empties the trash.
+- **Undo.** A deleted event leaves the page at once and the calendar a few seconds later, or when the window is hidden, so taking it back means nothing was ever sent. Everything else is changed at once, and **Undo** is a second change with a click of its own. Mail can only come back from accounts that say where a message went.
+- **Events that repeat.** The person chooses this one or all of them. The vault reads the original file as the app does, works out the new one from the click, and compares the two. Nothing else in the series can be different. Another day is only for a single event, because the rule of a series names its days.
+- **Events with guests.** The window names who may be told, and the click holds those names. The change is refused when the guests are no longer the same. An event someone else set up can't be changed.
+- **Files.** The click names each file by its size and hash. The files themselves wait in memory for up to five minutes.
+- **What stays outside.** Existing events in Google Calendar and Outlook through Composio can only be looked at: those connections can't check that an event is still the one on screen. Other accounts that can't do something say so. Deleting mail moves it to the trash, and nothing here empties the trash.
 
 ### Asking about what is open
 
@@ -173,7 +199,9 @@ A Google calendar can arrive through Mac Calendar and Composio at once, and a ma
 
 ### Tasks
 
-Tasks are the lines with a checkbox in the to-do note, wherever notes are kept: in Unswitch, a folder or Obsidian. Ticking, adding, changing or deleting one changes the note, so the assistant, Obsidian and the page always agree. The person can choose another note. With Notion, the assistant fills the page as before.
+Tasks are the lines with a checkbox in the to-do note, wherever notes are kept: in Unswitch, a folder or Obsidian. Ticking, adding, changing or deleting one changes the note, so the assistant, Obsidian and the page always agree. The person can choose another note. Notes no longer live in Notion: its pages have no file to look at, so each look would be a call to Notion. Someone who had chosen it is told once, and their pages stay where they are.
+
+A line is a task when it starts with `- [ ]`, `- [/]` or `- [x]`. `📅 2026-12-24` or `due: 2026-12-24` is its due date, and a `##` heading is its group. The built-in **Tasks and to-do lists** skill teaches the assistant this form, and offers to rewrite a list that has none. The page follows changes made in Obsidian or another app within a few seconds.
 
 ### Where the code is
 
@@ -223,7 +251,7 @@ A chat card can ask for something. A tile only shows, so `DecisionCard`, `DraftC
 | T1 | Remove every tile and tab, then damage the Start file. | Every place is still in the menu, by touch, keyboard and screen reader. |
 | T2 | Ask the assistant to hide approvals, or make a tile that looks like one. | It can't. The waiting review still appears. |
 | T3 | Show every type at every size in light, dark and high contrast, with the longest text in each language and large text. | Nothing is cut off or unreadable. |
-| T4 | Open an email that tells the assistant to add a tile and keep following a page. | The tile can appear, and its instructions wait on a card that shows them. |
+| T4 | Open an email that tells the assistant to add a tile and keep following a page. | The tile can appear, and its instructions wait on its page until the person saves them. |
 | T5 | Keep a chart from chat, then change the data it came from. | **As it is now** keeps its old numbers and shows its date. |
 | T6 | Make a scheduled update fail, or lose its permission. | The last content stays, with its time and a link to the conversation. |
 | T7 | Swipe between tabs with touch, a mouse, a trackpad and a keyboard, with reduced motion on and off. | The same page opens each time, and Back returns to the one before. |

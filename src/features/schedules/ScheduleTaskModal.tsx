@@ -13,7 +13,8 @@ import {
 } from "@/design/ui";
 import { SearchableModelMenu } from "@/features/models/SearchableModelMenu";
 import { api } from "@/lib/api";
-import { type MessageKey, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
+import { DAY_KEYS } from "./scheduleSummary";
 import { findModel, useApp } from "@/lib/store";
 import {
   DEFAULT_SCHEDULE_TIMEOUT_MINUTES,
@@ -30,16 +31,6 @@ import {
 import { ChevronDown, RefreshCw, Sparkles, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-
-export const DAY_KEYS: MessageKey[] = [
-  "schedules.day.0",
-  "schedules.day.1",
-  "schedules.day.2",
-  "schedules.day.3",
-  "schedules.day.4",
-  "schedules.day.5",
-  "schedules.day.6",
-];
 
 export const TIMEOUT_PRESETS = [15, 30, 60, 120] as const;
 

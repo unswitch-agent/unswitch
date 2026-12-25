@@ -6,6 +6,8 @@ import { t } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { setBrowserChatTyping, setBrowserSitePermission } from "@/lib/useBrowserLogins";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useChatWaits } from "@/features/chat/useChatWaits";
+import { useBrowserShape } from "./useBrowserShape";
 import { useBrowserView } from "./useBrowserView";
 import { createBrowserRenderer, type PaintedFrame } from "./browser-frames";
 import { createInputQueue, MAX_INSERT_LENGTH, textInputEvents, type InputEventItem } from "./takeover-input";
@@ -92,14 +94,15 @@ export interface BrowserStatusPayload {
 interface BrowserStoreState {
   active: BrowserSessionView | null;
   takeoverPending: { scopeId: string; chatId: string; reason: string } | null;
-  minimized: boolean;
+  /** What the person chose. Undefined follows the width of the window. */
+  minimized: boolean | undefined;
   streamError: string | null;
 }
 
 let storeState: BrowserStoreState = {
   active: null,
   takeoverPending: null,
-  minimized: false,
+  minimized: undefined,
   streamError: null,
 };
 
@@ -132,7 +135,7 @@ export function handleBrowserPluginEvent(event: string, data: unknown): void {
   setStore({
     active: nextActive,
     takeoverPending: payload.takeoverPending ?? null,
-    ...(opening ? { minimized: false, streamError: null } : {}),
+    ...(opening ? { minimized: undefined, streamError: null } : {}),
   });
 }
 
@@ -290,6 +293,9 @@ export function useBrowserStatus() {
   };
 }
 
+/** Drops the choice to have the view open, and keeps the choice to have it out of the way. */
+const followWidth = () => { if (storeState.minimized === false) setStore({ minimized: undefined }); };
+
 export function useBrowserPanel() {
   const [state, setState] = useState<BrowserStoreState>(storeState);
   const commands = useRef(new Map<string, AbortController>());
@@ -331,24 +337,9 @@ export function useBrowserPanel() {
   const mode = active?.mode ?? null;
   const modeEpoch = active?.modeEpoch ?? 0;
 
-  // Below the split-pane breakpoint the browser covers chat. Reveal model
-  // reviews without dropping the stream or changing manual minimization.
-  const reviewId = useApp(s => active && s.messages[active.chatId]?.findLast(m => m.role === "assistant")?.parts?.find(
-    part => part.type === "approval" && part.status === "pending" && part.app === "model-provider",
-  )?.id);
-  const [reviewMinimized, setReviewMinimized] = useState(false);
-  const minimized = state.minimized || reviewMinimized;
-  useLayoutEffect(() => {
-    if (!reviewId || !viewId || mode === "takeover") return;
-    const narrow = window.matchMedia("(width < 80rem)");
-    const sync = () => setReviewMinimized(narrow.matches);
-    sync();
-    narrow.addEventListener("change", sync);
-    return () => {
-      narrow.removeEventListener("change", sync);
-      setReviewMinimized(false);
-    };
-  }, [reviewId, viewId, mode]);
+  const waits = useChatWaits(active?.chatId);
+  const { shape, narrow } = useBrowserShape({ minimized: state.minimized, ownsView, takeover: mode === "takeover", waits, forget: followWidth });
+  const minimized = shape !== "full";
 
   const docEpoch = active?.docEpoch ?? 0;
   const navigationEpoch = active?.navigationEpoch;
@@ -514,7 +505,7 @@ export function useBrowserPanel() {
       sending = true;
       try {
         const lastFrameSeq = renderer.lastFrameSeq();
-        const requestFrame = rendererRef.current === renderer && !storeState.minimized && (refresh || !lastFrameSeq);
+        const requestFrame = rendererRef.current === renderer && !!canvasRef.current && (refresh || !lastFrameSeq);
         const snap = await postBrowserJson<BrowserSessionView>("/heartbeat", {
           scopeId, visible: true, lastFrameSeq, ...(requestFrame ? { requestFrame } : {}),
         }, signal);
@@ -528,7 +519,7 @@ export function useBrowserPanel() {
     // A covered window can lose its canvas backing store without changing
     // visibility or reconnecting. Focus must repaint even on a static site.
     const onReturn = () => {
-      if (!current() || document.visibilityState === "hidden" || storeState.minimized) return;
+      if (!current() || document.visibilityState === "hidden" || !canvasRef.current) return;
       rendererRef.current?.restore();
       void heartbeat(true);
     };
@@ -539,7 +530,7 @@ export function useBrowserPanel() {
     void runStream();
     void heartbeat();
     const recovery = window.setTimeout(() => {
-      if (!renderer.lastFrameSeq() && !storeState.minimized) void heartbeat();
+      if (!renderer.lastFrameSeq() && canvasRef.current) void heartbeat();
     }, 1_500);
     const timer = window.setInterval(heartbeat, 6_000);
     window.addEventListener("focus", onReturn);
@@ -562,15 +553,15 @@ export function useBrowserPanel() {
     rendererRef.current?.advance();
   }, [docEpoch, modeEpoch]);
 
-  // Minimization keeps the stream but replaces its canvas.
+  // Each shape has a canvas of its own on the same stream. A button has none.
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || minimized || !viewId) return;
+    if (!canvas || !viewId) return;
     const restore = () => rendererRef.current?.restore();
     restore();
     canvas.addEventListener("contextrestored", restore);
     return () => canvas.removeEventListener("contextrestored", restore);
-  }, [minimized, viewId]);
+  }, [shape, viewId]);
 
   // Priority Escape key handler when panel is open and no dialog is focused.
   useEffect(() => {
@@ -730,14 +721,16 @@ export function useBrowserPanel() {
 
   const toggleMinimized = useCallback((next: boolean) => {
     if (!next && !ownsView) moveHere();
-    setReviewMinimized(false);
     setStore({ minimized: next });
   }, [ownsView, moveHere]);
 
   return {
     active,
     takeoverPending: state.takeoverPending,
-    minimized: minimized || !ownsView,
+    shape,
+    narrow,
+    ownsView,
+    waits,
     reconnect,
     pending,
     streamError: state.streamError,

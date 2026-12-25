@@ -2,7 +2,7 @@ import type { Artifact } from "@shared/types";
 import { officeFormat, officeName, type OfficeFormat } from "@shared/office";
 import { presentationToMarkdown } from "@shared/presentation/markdown.mjs";
 import { lazyImport } from "@/design/ErrorBoundary";
-import { cn, IconButton, Spinner } from "@/design/ui";
+import { cn, IconButton, Menu, MenuItem, Spinner } from "@/design/ui";
 import { downloadFromApi } from "@/lib/api";
 import { downloadBlob } from "@/lib/download";
 import { attempt } from "@/lib/store";
@@ -48,20 +48,18 @@ function saveOffice(artifact: Artifact, format: ExportFormat) {
 export function OfficeDownloads({ artifact }: { artifact: Artifact }) {
   const t = useT();
   const native = officeFormat(artifact) ?? "docx";
-  const [selected, setSelected] = useState<ExportFormat>(native);
   const [busy, setBusy] = useState(false);
   const formats: ExportFormat[] = artifact.kind === "document" ? [native, native === "pdf" ? "docx" : "pdf", "md"]
     : artifact.kind === "presentation" ? ["pptx", "md"] : ["xlsx", "csv"];
-  return <div className="flex shrink-0 items-center gap-1">
-    <select aria-label={t("artifact.downloadFormat")} value={selected} onChange={e => setSelected(e.target.value as ExportFormat)}
-      className="min-h-10 max-w-24 rounded-lg border border-line-strong bg-surface px-1 text-sm text-ink">
-      {formats.map(f => <option key={f} value={f}>{f.toUpperCase()}</option>)}
-    </select>
-    <IconButton label={t("artifact.downloadAs", { format: selected.toUpperCase() })} disabled={busy} onClick={async () => {
-      setBusy(true);
-      try { await attempt(async () => { await saveOffice(artifact, selected); }); } finally { setBusy(false); }
-    }}><Download className="size-4.5" /></IconButton>
-  </div>;
+  const save = async (format: ExportFormat) => {
+    setBusy(true);
+    try { await attempt(async () => { await saveOffice(artifact, format); }); } finally { setBusy(false); }
+  };
+  return (
+    <Menu align="end" trigger={<IconButton label={t("artifact.downloadFormat")} disabled={busy}><Download className="size-4.5" /></IconButton>}>
+      {formats.map(format => <MenuItem key={format} onSelect={() => void save(format)}>{t("artifact.downloadAs", { format: format.toUpperCase() })}</MenuItem>)}
+    </Menu>
+  );
 }
 
 function Sheet({ artifact }: { artifact: Artifact }) {

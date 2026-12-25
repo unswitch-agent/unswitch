@@ -505,6 +505,10 @@ it("binds mail changes to the locked mailbox generation and distinguishes Trash 
   await assert.rejects(changeMessage(client, "delete", { ...args, permanently_delete: true }), /already in Trash/);
   await assert.rejects(changeMessage(client, "delete", args), /destination folder changed/);
   await changeMessage(client, "delete", args, { kind: "delete", folder: trash });
+  const several = { folder: "INBOX", uids: [8, 9], uid_validity: "55" }, reviewed = { kind: "delete", folder: trash } as const;
+  const answering = (uidMap?: Map<number, number>) => Object.assign(client, { messageMove: async () => ({ path: "INBOX", destination: trash, uidValidity: 3n, uidMap }) });
+  assert.deepEqual((await changeMessage(answering(new Map([[9, 42], [8, 41]])), "delete", several, reviewed)).moved, { folder: trash, uidValidity: "3", uids: [41, 42] }, "where each one went, in the order they were named");
+  assert.equal((await changeMessage(answering(), "delete", several, reviewed)).moved, undefined, "not every server says");
   mailbox.path = trash;
   await assert.rejects(changeMessage(client, "delete", { ...args, folder: trash }), /already in Trash/);
   await changeMessage(client, "delete", { ...args, folder: trash, permanently_delete: true });

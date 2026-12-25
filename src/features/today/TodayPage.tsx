@@ -20,6 +20,7 @@ import { TodayRow } from "./TodayRow";
 import { TriggersPanel } from "./TriggersPanel";
 import { useJobs } from "./useJobs";
 import { ItemSources } from "./ItemSources";
+import { HeadButton } from "@/features/tiles/HeadButton";
 import { useBriefPlayer } from "./useBriefPlayer";
 
 /** What each kind of thing looks like in the list. */
@@ -209,12 +210,12 @@ function Feed({ view, actions, renderJob }: {
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" icon={<Plus className="size-4" />} disabled={paused || actions.busy} onClick={() => setCreating(true)}>{t("today.newGoal")}</Button>
-          <Button onClick={() => actions.change(api.checkToday)} loading={summary.running} disabled={actions.busy || paused} icon={<RefreshCw className="size-4" />}>
+          <HeadButton onClick={() => actions.change(api.checkToday)} loading={summary.running} disabled={actions.busy || paused} icon={<RefreshCw className="size-4" />}>
             {summary.running ? t("nav.working") : t("today.check")}
-          </Button>
-          <Button disabled={actions.busy} onClick={() => actions.change(() => api.updateToday({ ...settings, paused: !paused }, summary.revision))}
-            icon={paused ? <Play className="size-4" /> : <Pause className="size-4" />}>{paused ? t("today.resume") : t("today.pause")}</Button>
-          <Link to="/settings?section=today" className={buttonClass({ variant: "ghost" })}><SlidersHorizontal className="size-4" />{t("today.customize")}</Link>
+          </HeadButton>
+          <HeadButton disabled={actions.busy} onClick={() => actions.change(() => api.updateToday({ ...settings, paused: !paused }, summary.revision))}
+            icon={paused ? <Play className="size-4" /> : <Pause className="size-4" />}>{paused ? t("today.resume") : t("today.pause")}</HeadButton>
+          <Link to="/settings?section=today" className={buttonClass({ variant: "ghost", className: "max-sm:px-3" })}><SlidersHorizontal className="size-4" aria-hidden /><span className="max-sm:sr-only">{t("today.customize")}</span></Link>
           {!!projects.length && <Select className="min-w-0 sm:ml-auto sm:max-w-56" aria-label={t("nav.projects")} value={selected} onChange={setProjectId}>
             <option value="">{t("nav.allProjects")}</option>
             {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}

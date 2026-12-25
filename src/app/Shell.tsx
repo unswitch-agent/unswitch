@@ -1,7 +1,7 @@
 import { PendingPermission } from "@/features/chat/DispatchPermissions";
-import { ErrorBoundary } from "@/design/ErrorBoundary";
+import { ErrorBoundary, lazyImport } from "@/design/ErrorBoundary";
 import { Wordmark } from "@/design/icons";
-import { cn, Dot, IconButton, StatusPill, Tip, useDialogFocus } from "@/design/ui";
+import { cn, Dot, IconButton, StatusPill, useDialogFocus } from "@/design/ui";
 import { PluginSidePanels } from "@/lib/pluginUi";
 import { ProjectMark } from "@/features/projects/shared";
 import { useTodayAlerts } from "@/features/today/useTodayAlerts";
@@ -39,21 +39,15 @@ import {
   X,
 } from "lucide-react";
 import { Dialog, Popover } from "radix-ui";
-import { type DragEvent, lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { type DragEvent, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { SidebarConversations } from "./SidebarConversations";
 import { pageArrived } from "./openTile";
 import { taskWaits, useWaiting } from "./waiting";
 
-const ArtifactPanel = lazy(() =>
-  import("@/features/chat/ArtifactPanel").then((m) => ({ default: m.ArtifactPanel })),
-);
-
-const NoteSideDrawer = lazy(() =>
-  import("@/features/notes/NoteSideDrawer").then((m) => ({ default: m.NoteSideDrawer })),
-);
-
-const PageCount = lazy(() => import("@/features/pages/PageCount").then((m) => ({ default: m.PageCount })));
+const ArtifactPanel = lazyImport(() => import("@/features/chat/ArtifactPanel"), m => m.ArtifactPanel);
+const NoteSideDrawer = lazyImport(() => import("@/features/notes/NoteSideDrawer"), m => m.NoteSideDrawer);
+const PageCount = lazyImport(() => import("@/features/pages/PageCount"), m => m.PageCount);
 
 const CHAT_DRAG_MIME = "application/x-unswitch-chat";
 
@@ -93,40 +87,12 @@ function NavItem({
   icon,
   label,
   badge,
-  disabled,
-  disabledReason,
 }: {
   to: string;
   icon: React.ReactNode;
   label: string;
   badge?: React.ReactNode;
-  disabled?: boolean;
-  disabledReason?: string;
 }) {
-  if (disabled) {
-    const button = (
-      <button
-        type="button"
-        disabled
-        aria-disabled="true"
-        aria-label={disabledReason ? `${label} — ${disabledReason}` : label}
-        className="menu-item"
-      >
-        {icon}
-        <span className="flex-1 truncate">{label}</span>
-        {badge}
-      </button>
-    );
-    return disabledReason ? (
-      <Tip label={disabledReason} side="right">
-        <span className="block" title={disabledReason}>
-          {button}
-        </span>
-      </Tip>
-    ) : (
-      button
-    );
-  }
   return (
     <NavLink
       to={to}
@@ -488,7 +454,6 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
   const schedules = useApp((s) => s.schedules);
   const suggestionCount = useApp((s) => (s.memorySuggestions ?? []).length);
   const unread = useApp((s) => s.today?.unread ?? 0);
-  const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const attention = connections.filter((c) => c.state === "needs-attention").length;
@@ -605,20 +570,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
             />
             {canvas && <NavItem to="/canvas" icon={<PanelsTopLeft className="size-5" />} label={t("nav.canvas")} />}
             <NavItem to="/files" icon={<Files className="size-5" />} label={t("nav.files")} />
-            <NavItem
-              to="/notes"
-              icon={<NotebookPen className="size-5" />}
-              label={t("nav.notes")}
-              disabled={notesDisabled}
-              disabledReason={notesDisabled ? t("nav.notesDisabledNotion") : undefined}
-              badge={
-                notesDisabled ? (
-                  <span className="menu-badge">
-                    {t("notes.pref.notionTitle")}
-                  </span>
-                ) : undefined
-              }
-            />
+            <NavItem to="/notes" icon={<NotebookPen className="size-5" />} label={t("nav.notes")} />
           </NavSection>
 
           <NavSection
@@ -713,7 +665,7 @@ export function Shell() {
         </Dialog.Portal>
       </Dialog.Root>
 
-      <div className="menu-beside flex min-w-0 flex-1">
+      <div className="menu-beside">
         <main id="main" tabIndex={-1} className="safe-t flex min-w-0 flex-1 flex-col outline-none">
           <div className="relative min-h-0 flex-1">
             {!isChat && <div className="page-corner"><NavToggle /></div>}

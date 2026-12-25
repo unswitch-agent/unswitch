@@ -14,6 +14,7 @@ import { assertMailboxGeneration, formatAddressList } from "../connectors/direct
 import {
   type DirectMailAppId,
   MAIL_PROFILES,
+  MAIL_TOO_LARGE,
   resolveMailEndpoints,
   validateMailHeaderValue,
 } from "../connectors/direct/mail-rules.ts";
@@ -239,14 +240,14 @@ export async function originalFiles(client: ImapFlow, original: unknown): Promis
     const message = await client.fetchOne(String(uid), { bodyStructure: true }, { uid: true });
     if (!message || !message.bodyStructure) throw new Error("The message to forward is no longer there.");
     const { attachments } = walkMimeStructure(message.bodyStructure);
-    if (attachments.reduce((sum, item) => sum + (item.size ?? 0), 0) > MAX_MAIL_ATTACHMENT * 1.4) throw new Error("The attached files are larger than 20 MB together.");
+    if (attachments.reduce((sum, item) => sum + (item.size ?? 0), 0) > MAX_MAIL_ATTACHMENT * 1.4) throw new Error(MAIL_TOO_LARGE);
     const files: { filename: string; content: Buffer; contentType: string }[] = [];
     let total = 0;
     for (const { part, contentType } of attachments) {
       const { filename, data } = await downloadMailPart(client, Number(uid), part, String(generation));
       const content = Buffer.from(data, "base64");
       total += content.length;
-      if (total > MAX_MAIL_ATTACHMENT) throw new Error("The attached files are larger than 20 MB together.");
+      if (total > MAX_MAIL_ATTACHMENT) throw new Error(MAIL_TOO_LARGE);
       files.push({ filename: validateMailHeaderValue(downloadName(filename), "attachment filename"), content, contentType });
     }
     return files;

@@ -68,7 +68,7 @@ export function HelpSection() {
 
   return (
     <Section title={t("settings.nav.help")} description={t("settings.help.desc")}>
-      <div>
+      <div className="[@media(hover:none)]:hidden">
         <SectionTitle>{t("settings.help.shortcuts")}</SectionTitle>
         <Card className="divide-y divide-line">
           {shortcuts.map((s) => (

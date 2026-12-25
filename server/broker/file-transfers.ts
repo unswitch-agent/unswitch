@@ -1,20 +1,28 @@
 import { checkAttachment } from "./transaction.ts";
 import { authorizeProviderSend, withProviderAuthority } from "./provider-authority.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { MAX_CONNECTOR_FILE_BYTES, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
+import { MAX_CONNECTOR_FILE_BYTES } from "../../shared/connector-files.ts";
+import { mailFileLimit } from "../../shared/page-changes.ts";
 import { attachmentRecipients, FILE_CHUNK_BYTES, fileStageArgs, GOOGLE_DRIVE_FOLDER_ID_RE, type AttachmentPlan, type FileStage } from "../connectors/composio/file-stage.ts";
 
 type Provider = (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<{ text: string; structured: unknown }>;
 const invalid = () => new Error("Invalid attachment transfer.");
-const slugs = { gmail: "GMAIL_SEND_EMAIL", onedrive: "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE", "google-drive": "GOOGLEDRIVE_UPLOAD_FILE" } as const;
+const slugs = { gmail: "GMAIL_SEND_EMAIL", outlook: "OUTLOOK_SEND_EMAIL", onedrive: "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE", "google-drive": "GOOGLEDRIVE_UPLOAD_FILE" } as const;
+/** Who a message goes to, by the name each provider gives that: one address, or a list. */
+const RECIPIENTS = {
+  gmail: { recipient_email: "one", extra_recipients: "list", cc: "list", bcc: "list" },
+  outlook: { to: "one", cc_emails: "list", bcc_emails: "list" },
+} as const;
+const isMail = (app: AttachmentPlan["app"]) => app === "gmail" || app === "outlook";
+const flag = (value: unknown) => value === undefined || typeof value === "boolean";
 
 function checkedPlan(raw: unknown): AttachmentPlan {
   const p = raw as AttachmentPlan;
   if (!p || !Object.hasOwn(slugs, p.app) || typeof p.accountId !== "string" || !p.accountId ||
-      typeof p.chatId !== "string" || !p.chatId || !Number.isSafeInteger(p.connectedAt) || p.connectedAt <= 0 ||
+      (p.chatId !== undefined && (typeof p.chatId !== "string" || !p.chatId)) || !Number.isSafeInteger(p.connectedAt) || p.connectedAt <= 0 ||
       (p.selector !== "account" && p.selector !== "connected_account_id") ||
       !p.fields || typeof p.fields !== "object" || Array.isArray(p.fields) || !Array.isArray(p.files) ||
-      !p.files.length || p.files.length > (p.app === "gmail" ? 10 : 1)) throw invalid();
+      !p.files.length || p.files.length > (isMail(p.app) ? 10 : 1)) throw invalid();
   const fields = p.fields;
   if (p.app === "onedrive") {
     if (Object.keys(fields).some(k => !["folder", "conflict_behavior"].includes(k)) ||
@@ -26,25 +34,26 @@ function checkedPlan(raw: unknown): AttachmentPlan {
       throw invalid();
     }
   } else {
+    const people = RECIPIENTS[p.app], own = p.app === "gmail" ? "include_signature" : "save_to_sent_items";
     if (typeof fields.subject !== "string" || typeof fields.body !== "string" || (!fields.subject && !fields.body) ||
-        fields.include_signature !== false || Object.keys(fields).some(k =>
-      !["include_signature", "recipient_email", "extra_recipients", "cc", "bcc", "body", "subject"].includes(k))) throw invalid();
+        fields[own] !== (p.app === "outlook") || !flag(fields.is_html) || (fields.user_id !== undefined && fields.user_id !== "me") ||
+        Object.keys(fields).some(k => !["user_id", "body", "subject", "is_html", own].includes(k) && !Object.hasOwn(people, k))) throw invalid();
     let count = 0;
-    for (const field of ["recipient_email", "extra_recipients", "cc", "bcc"]) {
+    for (const [field, kind] of Object.entries(people)) {
       const value = fields[field];
       if (value === undefined) continue;
-      if (field === "recipient_email" ? typeof value !== "string" : !Array.isArray(value)) throw invalid();
+      if (kind === "one" ? typeof value !== "string" : !Array.isArray(value)) throw invalid();
       count += attachmentRecipients(value).length;
     }
     if (!count) throw invalid();
   }
   for (const f of p.files) {
-    if (!f || typeof f.file_id !== "string" || !/^art_[a-f0-9]{16}$/.test(f.file_id) ||
+    if (!f || (f.file_id !== undefined && (typeof f.file_id !== "string" || !/^art_[a-f0-9]{16}$/.test(f.file_id))) ||
         typeof f.name !== "string" || !f.name || typeof f.mimetype !== "string" ||
         !Number.isSafeInteger(f.bytes) || f.bytes < 0 || f.bytes > MAX_CONNECTOR_FILE_BYTES ||
         typeof f.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(f.sha256)) throw invalid();
   }
-  if (p.app === "gmail" && p.files.reduce((n, f) => n + f.bytes, 0) > MAX_EMAIL_ATTACHMENT_BYTES) throw invalid();
+  if (isMail(p.app) && p.files.reduce((n, f) => n + f.bytes, 0) > mailFileLimit(p.app)) throw invalid();
   return structuredClone(p);
 }
 
@@ -127,7 +136,7 @@ export class FileTransfers {
         if (!meta) throw invalid();
         return { name: meta.name, mimetype: meta.mimetype, s3key: f.key };
       });
-      const fileField = plan.app === "gmail" ? "attachment" : plan.app === "google-drive" ? "file_to_upload" : "file";
+      const fileField = isMail(plan.app) ? "attachment" : plan.app === "google-drive" ? "file_to_upload" : "file";
       return this.provider("COMPOSIO_MULTI_EXECUTE_TOOL", { session_id: session, sync_response_to_workbench: false,
         tools: [{ tool_slug: slugs[plan.app], [plan.selector]: plan.accountId,
           arguments: { ...plan.fields, [fileField]: refs.length === 1 ? refs[0] : refs } }] }, signal);

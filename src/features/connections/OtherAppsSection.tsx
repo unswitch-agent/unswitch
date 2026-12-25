@@ -2,7 +2,7 @@ import { displayOtherAppName } from "@shared/format";
 import { DISCLOSURE_POLICIES, type ComposioAppLookupResult, type DisclosurePolicy, type OtherApp, type OtherAppStatusResult } from "@shared/types";
 import { ChevronDown, ExternalLink, Plus, RefreshCw, Search, Trash2, TriangleAlert } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import { Button, Card, LinkButton, Menu, MenuItem, MenuSeparator, Modal, Notice, SectionTitle, Spinner, StatusPill, TextInput } from "@/design/ui";
+import { Button, Card, LinkButton, Menu, MenuItem, MenuSeparator, Modal, Notice, SectionTitle, Select, Spinner, StatusPill, TextInput } from "@/design/ui";
 import { api } from "@/lib/api";
 import { shortDate } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
@@ -188,18 +188,17 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
         <label htmlFor={accessId} className="mb-1.5 block text-[0.875rem] text-ink-3">
           {t("connections.otherApps.accessSelectLabel")}
         </label>
-        <select
+        <Select
           id={accessId}
           aria-label={t("connections.otherApps.accessSelectLabel")}
           value={effectiveManualAccess}
-          onChange={(e) => {
-            setManualAccess(e.target.value as OtherApp["access"]);
+          onChange={chosen => {
+            setManualAccess(chosen as OtherApp["access"]);
             setManualAccessTouched(true);
           }}
-          className="h-10 w-full rounded-xl border border-line-strong bg-surface px-3 text-sm text-ink outline-none focus:border-accent"
         >
           {manualOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
+        </Select>
       </div>
       <Button type="submit" loading={busy} disabled={!name.trim()} icon={<Plus className="size-4" aria-hidden />}>
         {t("common.add")}

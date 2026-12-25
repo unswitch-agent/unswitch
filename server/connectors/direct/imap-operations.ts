@@ -1,6 +1,6 @@
 import { authorizeProviderSend } from "../../broker/provider-authority.ts";
 import { hasCapability } from "imapflow/lib/tools.js";
-import type { ImapFlow, ListResponse } from "imapflow";
+import type { CopyResponseObject, ImapFlow, ListResponse } from "imapflow";
 
 export function formatAddressList(list?: { name?: string; address?: string }[]): string {
   if (!list?.length) return "";
@@ -42,6 +42,9 @@ export async function searchMessages(client: ImapFlow, args: Record<string, unkn
   if (typeof args.from === "string" && args.from.trim()) criteria.from = args.from.trim();
   if (typeof args.subject === "string" && args.subject.trim()) criteria.subject = args.subject.trim();
   if (typeof args.query === "string" && args.query.trim()) criteria.text = args.query.trim();
+  if (typeof args.message_id === "string" && args.message_id) criteria.header = { "message-id": args.message_id };
+  // Every one of these words, anywhere in the message. An "or" of one is how terms are joined here.
+  if (Array.isArray(args.words)) Object.assign(criteria, args.words.reduceRight<Record<string, unknown> | undefined>((rest, word) => ({ text: String(word), ...(rest ? { or: [rest] } : {}) }), undefined));
   if (typeof args.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.since.trim())) {
     criteria.since = new Date(`${args.since.trim()}T00:00:00Z`);
   }
@@ -123,14 +126,22 @@ function chosenUids(args: Record<string, unknown>): number[] {
   return valid;
 }
 
-async function confirmMutation(result: Promise<unknown>, message: string) {
-  let confirmed: unknown;
+/** Where messages are after a move, in the order they were named. Not every server says. */
+export interface MovedMail { folder: string; uidValidity: string; uids: number[] }
+function movedMail(answer: CopyResponseObject, folder: string, uids: readonly number[]): MovedMail | undefined {
+  const now = uids.flatMap(uid => answer.uidMap?.get(uid) ?? []);
+  return answer.uidValidity && now.length === uids.length ? { folder, uidValidity: String(answer.uidValidity), uids: now } : undefined;
+}
+
+async function confirmMutation<T>(result: Promise<T | false>, message: string): Promise<T> {
+  let confirmed: T | false;
   try { confirmed = await result; }
   catch (cause) { throw new Error(message, { cause }); }
   if (!confirmed) throw new Error(message);
+  return confirmed;
 }
 
-export async function changeMessage(client: ImapFlow, op: "delete" | "update", args: Record<string, unknown>, reviewed?: MailPlacement) {
+export async function changeMessage(client: ImapFlow, op: "delete" | "update", args: Record<string, unknown>, reviewed?: MailPlacement): Promise<{ note: string; moved?: MovedMail }> {
   const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
   const uids = chosenUids(args), uid = uids.join(",");
   const action = String(args.action ?? "").trim().toLowerCase();
@@ -150,16 +161,17 @@ export async function changeMessage(client: ImapFlow, op: "delete" | "update", a
       }
       if (op === "delete" && (client.mailbox && client.mailbox.path) === placement.folder) throw new Error("The message is already in Trash. Permanent deletion requires its own approval.");
       assertReviewedPlacement(placement, reviewed);
+      let answer: CopyResponseObject;
       if (hasCapability(client, "MOVE")) {
         const moved = client.messageMove(uid, placement.folder, { uid: true }).then(answer => {
           // A server that reports each moved message must name all of them.
           if (answer && answer.uidMap && answer.uidMap.size > 0 && answer.uidMap.size < uids.length) throw new Error("Some messages did not move.");
           return answer;
         });
-        await confirmMutation(moved, "Move was not confirmed. Check both folders before retrying.");
+        answer = await confirmMutation(moved, "Move was not confirmed. Check both folders before retrying.");
       } else {
         if (!hasCapability(client, "UIDPLUS")) throw new Error("This server cannot safely move an individual message.");
-        await confirmMutation(client.messageCopy(uid, placement.folder, { uid: true }), "Copy was not confirmed. Check both folders before retrying.");
+        answer = await confirmMutation(client.messageCopy(uid, placement.folder, { uid: true }), "Copy was not confirmed. Check both folders before retrying.");
         try {
           await authorizeProviderSend();
           if (!await client.messageDelete(uid, { uid: true })) throw new Error();
@@ -167,7 +179,8 @@ export async function changeMessage(client: ImapFlow, op: "delete" | "update", a
           throw new Error("The message was copied. Removal of the original was not confirmed. Check both folders before retrying.");
         }
       }
-      return { note: `Moved UID ${uid} from ${folder} to ${placement.folder}.` };
+      const moved = movedMail(answer, placement.folder, uids);
+      return { note: `Moved UID ${uid} from ${folder} to ${placement.folder}.`, ...(moved ? { moved } : {}) };
     }
     if (action === "mark_read") {
       if (!await client.messageFlagsAdd(uid, ["\\Seen"], { uid: true })) throw new Error("The flag change was not confirmed.");

@@ -1,10 +1,13 @@
 // A message shown with its own formatting, and how an answer to it starts. Both take text a stranger wrote.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { it } from "node:test";
+import { before, describe, it } from "node:test";
+import { Editor } from "@tiptap/core";
+import { JSDOM } from "jsdom";
 import { mailHtml } from "../server/pages/mail-html.ts";
-import { MAX_PICTURES } from "../shared/page-changes.ts";
+import { isWrittenHtml, MAX_PICTURES } from "../shared/page-changes.ts";
 import { addressesIn, answerDraft, answerTo, forwardDraft, looksLikeAddress } from "../src/features/pages/mailDraft.ts";
+import { linesHtml, quotedHtml, written } from "../src/features/pages/mailWords.ts";
 
 const html = value => mailHtml(value)?.html ?? "";
 
@@ -63,13 +66,43 @@ it("answers the right people", () => {
 it("starts an answer with the original under it, and a forwarded message with its files", () => {
   const answer = answerDraft(row, open(), account, false, words, "en");
   assert.deepEqual([answer.subject, answer.answers, answer.to], ["Re: Dinner", "<one@example.test>", "ana@example.test"]);
-  assert.match(answer.text, /^\n\n[^\n]*Ana Sousa\n> Eight\?\n>\n> Ana$/);
+  assert.match(answer.start, /^<p><\/p><p><\/p><p>[^<]*Ana Sousa<\/p><blockquote><p>Eight\?<\/p><p><\/p><p>Ana<\/p><\/blockquote>$/);
   assert.equal(answerDraft({ ...row, subject: "RE: Dinner" }, open(), account, false, words, "en").subject, "RE: Dinner");
   const files = [{ part: "2", name: "menu.pdf" }];
   const copy = forwardDraft(row, open({ files }), account, true, words, "en");
   assert.deepEqual([copy.subject, copy.to, copy.original, copy.filesStay, copy.answers], ["Fwd: Dinner", "", { ref: row.ref, files: 1 }, undefined, undefined]);
-  assert.match(copy.text, /Ana Sousa <ana@example\.test>[\s\S]*Eight\?/);
+  assert.match(copy.start, /Ana Sousa &lt;ana@example\.test&gt;[\s\S]*<p>Eight\?<\/p>/);
   assert.deepEqual([forwardDraft(row, open({ files }), account, false, words, "en").filesStay, forwardDraft(row, open(), account, false, words, "en").filesStay], [true, undefined], "it says when files stay behind");
+});
+
+describe("the words of a message", () => {
+  const { window } = new JSDOM("<div id=ed></div>");
+  before(() => { for (const key of ["window", "document", "Node", "Element", "HTMLElement", "DOMParser", "XMLSerializer", "MutationObserver", "getComputedStyle", "innerHeight"]) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: key === "window" ? window : window[key] }); });
+  const wordsOf = async start => {
+    const editor = new Editor({ element: null, extensions: (await import("../src/features/pages/MailWriter.tsx")).EXTENSIONS, content: start });
+    const words = editor.getJSON();
+    editor.destroy();
+    return written(words);
+  };
+
+  it("sends plain words as they are, line for line", async () => {
+    assert.deepEqual(await wordsOf(linesHtml("Hi Ana,\n\n  5 < 6 & https://example.test/a\nAlex")), { text: "Hi Ana,\n\n  5 < 6 & https://example.test/a\nAlex" });
+  });
+
+  it("carries formatting twice: as HTML the vault lets through, and as text that reads well", async () => {
+    const { text, html } = await wordsOf('<h2>Plan</h2><p><strong>Eight</strong> at <a href="https://example.test/?a=1&amp;b=2">the <em>garden</em></a>, or <a href="mailto:ana@example.test">ana@example.test</a></p><ul><li><p>bread</p></li><li><p>wine</p><ol><li><p>red</p></li></ol></li></ul><blockquote><p>Who <u>brings</u> it?</p><p></p></blockquote><p>a&nbsp;&nbsp; b<img src="https://example.test/x.png" onerror="1"></p><p onclick="1"><a href="javascript:1">x</a></p>');
+    assert.equal(text, "Plan\nEight at the garden (https://example.test/?a=1&b=2), or ana@example.test\n- bread\n- wine\n  1. red\n> Who brings it?\n>\na   b\nx");
+    assert.equal(html, '<div style="font-family:sans-serif"><h2>Plan</h2><div><strong>Eight</strong> at <a href="https://example.test/?a=1&amp;b=2">the <em>garden</em></a>, or <a href="mailto:ana@example.test">ana@example.test</a></div><ul><li>bread</li><li>wine<ol><li>red</li></ol></li></ul><blockquote type="cite"><div>Who <u>brings</u> it?</div><div><br></div></blockquote><div>a&nbsp;&nbsp; b</div><div>x</div></div>');
+    assert.ok(isWrittenHtml(html));
+  });
+
+  it("quotes someone else's layout as lines, without what was hidden in it", async () => {
+    const letter = '<style>p{color:red}</style><div style="display:none">Preview words</div><table><tr><td><table><tr><td><h1>December</h1></td></tr><tr><td>&nbsp;</td></tr><tr><td><p>Two <b>new</b> rooms.</p><p>Come by.</p></td></tr></table></td></tr><tr><td>Mon</td><td>9:00</td></tr></table><img src="https://example.test/pixel.gif" width="1">';
+    const { text, html } = await wordsOf(`<p>Hi</p><blockquote>${quotedHtml(letter)}</blockquote>`);
+    assert.equal(text, "Hi\n> December\n> Two new rooms.\n>\n> Come by.\n> Mon | 9:00");
+    assert.match(html, /Two <strong>new<\/strong> rooms\./);
+    assert.ok(isWrittenHtml(html));
+  });
 });
 
 it("leaves the page where it is while someone types", () => {

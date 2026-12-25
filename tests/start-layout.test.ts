@@ -50,9 +50,11 @@ describe("the Start file", () => {
   });
 
   it("answers quickly for a long file that is almost right", () => {
-    const start = performance.now();
+    // Processor time, so that other work on the computer does not count.
+    const start = process.cpuUsage();
     for (const text of ["```wall\n" + "\n".repeat(7_990), "# " + " \n".repeat(3_990), "\n".repeat(7_999) + "x", "```tabs\n```\n" + "\n".repeat(7_900) + "x", "```tabs\n" + "`\n".repeat(3_900)]) assert.equal(readStart(text), null);
-    assert.ok(performance.now() - start < 500);
+    const used = process.cpuUsage(start);
+    assert.ok((used.user + used.system) / 1000 < 500);
   });
 });
 
@@ -89,6 +91,14 @@ describe("Start on the server", () => {
       assert.equal(db.user().settings.startLayout, written, "a refused file changes nothing");
     }
     assert.equal((await patch({ startLayout: null })).body.startLayout, null);
+    // A way back to how it was before the assistant arranged it goes away with any change, or when it isn't wanted.
+    for (const change of [{ startLayout: null }, { startUndo: null }]) {
+      db.user().settings.startUndo = { layout: written };
+      await patch({ theme: "light", startUndo: { layout: "mine" } });
+      assert.deepEqual(db.user().settings.startUndo, { layout: written });
+      await patch(change);
+      assert.equal(db.user().settings.startUndo, null);
+    }
   });
 
   it("counts what Today's Needs you section shows, and nothing when Today is off", async () => {

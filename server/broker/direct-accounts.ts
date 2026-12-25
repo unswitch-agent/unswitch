@@ -7,6 +7,7 @@ import { macCalendarEffect } from "../connectors/direct/mac-calendar-protocol.ts
 import { calendarEffect } from "../connectors/direct/calendar-effect.ts";
 import { downloadName, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { parseSafeRecipients, smtpReceipt, type Mailbox } from "../../shared/mail-address.ts";
+import { isWrittenHtml } from "../../shared/page-changes.ts";
 import { searchMessages, changeMessage, mailPlacement, type MailPlacement, assertReviewedPlacement } from "../connectors/direct/imap-operations.ts";
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
@@ -34,7 +35,7 @@ import {
   validateMailHeaderValue,
   validateMessageId,
 } from "./direct-mail-transport.ts";
-import { parseReadUids } from "../connectors/direct/mail-rules.ts";
+import { MAIL_TOO_LARGE, parseReadUids } from "../connectors/direct/mail-rules.ts";
 import type { DirectAccountSecret } from "../connectors/direct/store.ts";
 import { EncryptedVaultStore } from "../store/credentials.ts";
 import { MAX_STANDARD_BODY_BYTES } from "../security/http-gateway.ts";
@@ -46,7 +47,7 @@ import { DIRECT_VAULT_KEY } from "../store/credentials.ts";
 const CALDAV_ALLOWED_METHODS = new Set(["PROPFIND", "REPORT", "GET", "PUT", "DELETE"]);
 const CALDAV_ALLOWED_HEADERS = new Set(["depth", "content-type", "if-match", "if-none-match", "accept"]);
 
-function calendarHeaders(params: Record<string, unknown>) {
+export function calendarHeaders(params: Record<string, unknown>) {
   const headers: Record<string, string> = {};
   if (params.headers && typeof params.headers === "object" && !Array.isArray(params.headers)) {
     for (const [k, v] of Object.entries(params.headers as Record<string, unknown>)) {
@@ -69,6 +70,13 @@ function mailBody(args: Record<string, unknown>) {
   return bodyText;
 }
 
+/** Formatted mail comes from the mail window, which writes a handful of tags. */
+function mailHtml({ html }: Record<string, unknown>) {
+  if (html === undefined) return;
+  if (typeof html !== "string" || Buffer.byteLength(html, "utf8") > MAX_STANDARD_BODY_BYTES || !isWrittenHtml(html)) throw new Error("This formatting can't be sent.");
+  return html;
+}
+
 const PROTON_AUTH_ERROR_RE = /\b(auth|login|password|credentials|535)\b|authentication failed|invalid credentials|no\b.*failed/i;
 const PROTON_UNIFORM_CONNECT_ERROR =
   "Could not connect to Proton Mail Bridge on the configured local address. Make sure Proton Mail Bridge is running and check its IMAP/SMTP ports and TLS settings.";
@@ -77,6 +85,7 @@ const PROTON_UNIFORM_CONNECT_ERROR =
 function normalizeProtonBridgeError(err: unknown): Error {
   if (isPermissionRefusal(err)) return err;
   const raw = err instanceof Error ? err.message : String(err);
+  if (raw === MAIL_TOO_LARGE) return new Error(raw);
   if (PROTON_AUTH_ERROR_RE.test(raw)) {
     return new Error("Proton Mail Bridge rejected the sign-in. Copy the Bridge email and Bridge password from the Proton Mail Bridge app (not your regular Proton account password).");
   }
@@ -124,7 +133,7 @@ function parseBrokerAttachments(raw: unknown): OutboundMailAttachment[] {
 
 /** Return only the disposition of reviewed recipients. Remote reply text may contain blind addresses. */
 export async function submitMail(transport: Pick<Transporter<SMTPTransport.SentMessageInfo>, "sendMail">,
-  message: { from: string; to: Mailbox[]; cc: Mailbox[]; bcc: Mailbox[]; subject: string; text: string; inReplyTo?: string; references?: string; attachments?: OutboundMailAttachment[] }) {
+  message: { from: string; to: Mailbox[]; cc: Mailbox[]; bcc: Mailbox[]; subject: string; text: string; html?: string; inReplyTo?: string; references?: string; attachments?: OutboundMailAttachment[] }) {
   await authorizeProviderSend();
   try {
     const info = await transport.sendMail(message);
@@ -445,7 +454,9 @@ export class DirectAccounts {
       const bccList = args.bcc ? parseSafeRecipients(args.bcc, "bcc", false) : [];
       const subject = validateMailHeaderValue(String(args.subject ?? ""), "subject");
       const inReplyTo = validateMessageId(args.in_reply_to);
+      const html = mailHtml(args);
       const attachments = [...parseBrokerAttachments(args.attachments), ...await this.forwarded(app, acct, args.forward, signal)];
+      if (attachments.reduce((sum, { content }) => sum + content.length, 0) > MAX_EMAIL_ATTACHMENT_BYTES) throw new Error(MAIL_TOO_LARGE);
       const from = validateMailHeaderValue(acct.email, "from");
       const options = buildSmtpTransportOptions(app, acct);
       await authorizeProviderSend();
@@ -453,7 +464,7 @@ export class DirectAccounts {
         const connection = await mailConnection(this.dataDir, app, options.host, options.port, signal, { protocol: "smtp" }, acct);
         const transport = nodemailer.createTransport({ ...options, connection });
         try {
-          const result = await submitMail(transport, { from, to: toList, cc: ccList, bcc: bccList, subject, text: bodyText,
+          const result = await submitMail(transport, { from, to: toList, cc: ccList, bcc: bccList, subject, text: bodyText, ...(html ? { html } : {}),
             ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
             ...(attachments.length ? { attachments } : {}) });
           const id = args.deliveryEffectId;

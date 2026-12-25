@@ -343,7 +343,7 @@ describe("an open dock", () => {
     await act(async () => app.getState().openArtifact("art_doc"));
     await shown(() => /Day one: Alfama/.test(text()), "the document is a panel");
     assert.equal(app.getState().artifactId, null, "nothing covers the dock");
-    assert.ok(document.querySelector('[data-panel] select[aria-label]'), "it can be saved from its panel");
+    assert.ok(document.querySelector('[data-panel] button[aria-label="Download"]'), "it can be saved from its panel");
     await act(async () => app.getState().openNoteDrawer("Lisbon.md"));
     await shown(() => saved(dock.id).panels.some(({ type }) => type === "note"), "the note is a panel");
     assert.equal(app.getState().noteDrawerPath, null);

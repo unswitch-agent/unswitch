@@ -16,7 +16,7 @@ import { BrokerSlackChannel } from "../slack-channel.ts";
 import type { BrokerOpenBudget } from "../openbudget.ts";
 import type { BrokerShop } from "../shop.ts";
 import type { BrokerTelebee } from "../telebee.ts";
-import { hasExplicitVerifyCredentials, type DirectAccounts } from "../direct-accounts.ts";
+import { calendarHeaders, hasExplicitVerifyCredentials, type DirectAccounts } from "../direct-accounts.ts";
 import { isDirectMailApp } from "../direct-mail-transport.ts";
 import type { HostPermissions } from "../host-permissions.ts";
 import { type BrokerHttpMcpPool, mcpServerId } from "../http-mcp.ts";
@@ -465,7 +465,11 @@ export async function dispatchVaultAndConnectorsRpc(
       if (params.verifyCredentials !== undefined && !hasExplicitVerifyCredentials(params.verifyCredentials)) {
         throw new Error("iCloud calendar verification requires explicit email and app-specific password.");
       }
-      const send = () => deps.direct.directCaldavOp(params, ctx.abort.signal);
+      const send = async () => {
+        const answer = await deps.direct.directCaldavOp(params, ctx.abort.signal);
+        if (params.method === "GET") deps.transactions.pages.seen({ ...params, headers: calendarHeaders(params) }, answer);
+        return answer;
+      };
       return {
         handled: true,
         result: await (hasExplicitVerifyCredentials(params.verifyCredentials)

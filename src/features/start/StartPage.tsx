@@ -71,6 +71,7 @@ export function StartPage() {
   const saved = useApp(s => s.tiles);
   const placeOf = usePlaces();
   const { layout, broken, save: store } = useStartLayout();
+  const before = useApp(s => s.settings.startUndo);
   const { view, problem, reload, now } = useStartToday();
   const contentOf = useAppTiles(view, problem, now);
   const [editing, setEditing] = useState(false);
@@ -133,6 +134,10 @@ export function StartPage() {
       <div className="start uc-wall-box">
         {problem && <Notice tone="bad" className="mb-4" action={<Button size="sm" onClick={() => void reload()}>{t("common.tryAgain")}</Button>}>{t("today.loadError")}</Notice>}
         {broken && <Notice tone="warn" className="mb-4" action={<Button size="sm" onClick={() => setDialog("reset")}>{t("start.reset")}</Button>}>{t("start.broken")}</Notice>}
+        {before && !broken && !editing && <Notice className="mb-4 flex-wrap" action={<span className="flex gap-2">
+          <Button size="sm" onClick={() => void useApp.getState().patchSettings({ startLayout: before.layout })}>{t("common.undo")}</Button>
+          <Button size="sm" onClick={() => void useApp.getState().patchSettings({ startUndo: null })}>{t("start.keep")}</Button>
+        </span>}>{t("start.arranged")}</Notice>}
         <Waiting view={view} now={now} />
         {shown.length ? (
           <AppTiles now={now}>

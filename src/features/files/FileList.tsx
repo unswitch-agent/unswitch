@@ -218,7 +218,8 @@ export function FileList({
                   <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                     <h3 id={title} className="line-clamp-2 row-title">{a.title}</h3>
                     <p className="mt-0.5 text-[0.875rem] text-ink-3">
-                      {[location, source, artifactLabel(a.kind, locale), shortDate(a.createdAt, locale)].filter(Boolean).join(" · ")}
+                      {/* On a phone the cover already says what it is. */}
+                      {location && <>{location} · </>}<span className="max-sm:hidden">{source} · {artifactLabel(a.kind, locale)} · </span>{shortDate(a.createdAt, locale)}
                     </p>
                     {match?.matchType === "semantic" && (
                       <p className="mt-1 flex items-center gap-1 text-xs font-medium text-accent">

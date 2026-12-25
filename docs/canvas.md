@@ -8,11 +8,12 @@ An early version of this design ships as an experiment. It is off by default, un
 
 **Decision still open.** Whether Canvas becomes a regular feature. That depends on the [feasibility prototype](#feasibility-prototype) and the demand test below. Each later capability has its own draft and its own decision.
 
+**Built since, outside Canvas.** Start, tiles, and the Calendar, Inbox and Tasks pages. See [Start and tiles](canvas/start-and-tiles.md).
+
 | Later capability | Draft |
 | --- | --- |
 | Hosted Browser, live charts, calendar and live links between panels | [Connected panels](canvas/connected-panels.md) |
 | Views written as Markdown files, with live blocks | [Markdown views](canvas/markdown-views.md) |
-| A Start screen, kinds of tile, keeping chat results, and mail and calendar records | [Start and tiles](canvas/start-and-tiles.md) |
 | Declarative recipes, templates and a public component repository | [Component library](canvas/component-library.md) |
 | Apps the assistant writes and runs in isolation | [Generated apps](canvas/generated-apps.md) |
 | Interactive views supplied by MCP servers | [MCP Apps](canvas/mcp-apps.md) |
@@ -228,7 +229,7 @@ Other paired devices only see the dock in their list.
 `dock_insert` takes the calculator panel, the result to use, the panel revision the assistant read and the note panel. The model never retypes the number.
 
 1. The runtime reads the saved value and formats it for the person's language and currency.
-2. It calls the existing `notes_write` tool in append mode through [`callAdapter`](../server/engine/session.ts), which runs the normal gate and card. This needs a narrow method on the tool context, because tools can't reach the session today.
+2. It calls the existing `notes_write` tool in append mode through [`callAdapter`](../server/engine/session.ts), which runs the normal gate and card. Tools reach it through `appendToNote` on the tool context.
 3. The wrapped call adds the calculator revision to the write's `targetIdentity`. The gate already resolves that identity again after approval and refuses if it changed. Moving the slider or editing the note while the card is open therefore stops the write.
 4. When the write is refused, say **The value changed** and offer **Review updated text**, which starts a new request.
 
@@ -284,9 +285,9 @@ Estimate the first release after this step. Any number given earlier would be a 
 
 These changes help the current app and can ship without Canvas.
 
-1. **Safe note saves.** Saves from the editor send no version, so autosave can overwrite an edit made elsewhere. The file worker can already refuse a changed file. Pass a version through [the notes route](../server/routes/notes.ts) and add a conflict choice. Reproduce the problem in a test first.
-2. **One note editor model.** The Notes page and the side drawer each have their own load, autosave and refresh logic. Replace both with one hook that takes a note path.
-3. **Reusable conversation.** `Conversation` in [ChatPage](../src/features/chat/ChatPage.tsx) already takes a chat ID. Export it with a compact header, and replace the fixed `composer-input` element ID.
+1. **Done: safe note saves.** Each save sends the version it started from through [the notes route](../server/routes/notes.ts), and the person chooses when the note changed elsewhere.
+2. **Done: one note editor model.** The Notes page, the side drawer and Canvas panels share [one hook](../src/features/notes/useNote.ts) that takes a note path.
+3. **Done: reusable conversation.** `Conversation` in [ChatPage](../src/features/chat/ChatPage.tsx) takes a chat ID and has a compact form for docks.
 4. **Voice beside content.** Let Voice Mode show a chosen panel.
 
 ### First release, in merge order

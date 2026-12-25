@@ -26,7 +26,6 @@ export function CommandPalette() {
   const chats = useApp((s) => s.chats);
   const projects = useApp((s) => s.projects);
   const tiles = useApp((s) => s.tiles);
-  const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
   const canvas = useApp((s) => s.settings.canvas === true);
   const start = useApp((s) => s.settings.start !== false);
   const navigate = useNavigate();
@@ -60,9 +59,7 @@ export function CommandPalette() {
       { id: "memory", label: t("nav.memory"), icon: <Brain className="size-4" />, group: goToGroup, run: go("/memory") },
       ...(canvas ? [{ id: "canvas", label: t("nav.canvas"), icon: <PanelsTopLeft className="size-4" />, group: goToGroup, run: go("/canvas") }] : []),
       { id: "files", label: t("nav.files"), icon: <Files className="size-4" />, group: goToGroup, run: go("/files") },
-      ...(!notesDisabled
-        ? [{ id: "notes", label: t("nav.notes"), icon: <NotebookPen className="size-4" />, group: goToGroup, run: go("/notes") }]
-        : []),
+      { id: "notes", label: t("nav.notes"), icon: <NotebookPen className="size-4" />, group: goToGroup, run: go("/notes") },
       { id: "connections", label: t("nav.connections"), icon: <Plug className="size-4" />, group: goToGroup, run: go("/connections") },
       { id: "skills", label: t("nav.skills"), icon: <Wand className="size-4" />, group: goToGroup, run: go("/skills") },
       { id: "personality", label: t("settings.nav.personality"), icon: <Sparkles className="size-4" />, group: goToGroup, run: go("/settings?section=personality") },
@@ -97,7 +94,7 @@ export function CommandPalette() {
       ...actions.filter((a) => match(a.label)),
       ...tileItems.filter((tile) => match(tile.label)),
     ];
-  }, [chats, tiles, projects, notesDisabled, canvas, start, query, navigate, locale, t]);
+  }, [chats, tiles, projects, canvas, start, query, navigate, locale, t]);
 
   useEffect(() => {
     setActive(0);

@@ -1,5 +1,5 @@
 import { Component, Fragment, lazy, type ComponentType, type ErrorInfo, type ReactNode } from "react";
-import { t } from "@/lib/i18n";
+import { t, wordsReady } from "@/lib/i18n";
 import {
   canGoHome,
   clearRecoveryRecord,
@@ -30,13 +30,13 @@ interface State {
   retryAttempt: number;
 }
 
-/** Lazy-loads a named component export with automatic recovery for Vite preload failures. */
+/** Lazy-loads a named component export and the texts it needs, with automatic recovery for Vite preload failures. */
 export function lazyImport<M, P>(
   loader: () => Promise<M>,
   pick: (mod: M) => ComponentType<P>,
   deps?: RecoveryDeps,
 ) {
-  return lazy(() => resolveLazyModule(loader, pick, deps));
+  return lazy(() => resolveLazyModule(async () => (await Promise.all([loader(), wordsReady()]))[0], pick, deps));
 }
 
 /** Catches rendering exceptions and offers reliable recovery for stale chunks, transient widgets, and failed routes. */

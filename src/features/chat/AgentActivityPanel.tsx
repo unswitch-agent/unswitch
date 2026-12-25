@@ -39,7 +39,6 @@ export function AgentActivityPanel({
   const artifacts = useApp((s) => s.artifacts);
   const chats = useApp((s) => s.chats);
   const todayEnabled = useApp((s) => Boolean(s.today?.enabled));
-  const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
   const focus = useApp((s) => s.activityFocus);
   const [filter, setFilter] = useState<ActivityFilter>("all");
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -67,6 +66,7 @@ export function AgentActivityPanel({
     memoryMap: t("memory.tab.map"),
     schedules: t("nav.schedules"),
     tile: t("tile.keep.open"),
+    start: t("nav.start"),
     connections: t("nav.connections"),
     skills: t("nav.skills"),
   };
@@ -235,7 +235,6 @@ export function AgentActivityPanel({
                 artifacts,
                 chats,
                 todayEnabled,
-                notesDisabled,
                 siblingTools: turn.siblingTools,
               };
               const showDivider = visibleTurns.length > 1;

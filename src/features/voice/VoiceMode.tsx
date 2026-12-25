@@ -4,7 +4,7 @@ import { ArtifactPanel } from "@/features/chat/ArtifactPanel";
 import { AssistantMessage } from "@/features/chat/MessageView";
 import { ArtifactIcon } from "@/design/icons";
 import { ErrorBoundary } from "@/design/ErrorBoundary";
-import { Button, cn, IconButton, Spinner } from "@/design/ui";
+import { Button, cn, IconButton, Select, Spinner } from "@/design/ui";
 import { api } from "@/lib/api";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { hasArtifactRenderer, PluginArtifactVoice, PluginComposerActions, PluginSidePanels } from "@/lib/pluginUi";
@@ -262,28 +262,27 @@ function VoiceSession({
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1">
           {!live.active && !s.approval && (
-            <select aria-label={t("voice.inputLanguage")} title={t("voice.inputLanguage")} value={s.speechLanguage}
-              onChange={e => s.chooseSpeechLanguage(e.target.value)} className="h-10 max-w-28 rounded-lg border border-line-strong bg-surface px-1 text-xs text-ink">
+            <Select aria-label={t("voice.inputLanguage")} value={s.speechLanguage} onChange={s.chooseSpeechLanguage} className="max-w-40">
               <option value="default">{t("voice.inputDefault")}</option>
               <option value="auto">{t("voice.inputAuto")}</option>
               {SPEECH_LANGUAGES.map(code => (
                 <option key={code} value={code}>{new Intl.DisplayNames([code], { type: "language" }).of(code)}</option>
               ))}
-            </select>
+            </Select>
           )}
           {!live.active && s.ready && s.engine && s.compatibleVoices.length > 1 && (
-            <select
+            <Select
               value={s.voice || s.compatibleVoices[0]?.id || ""}
-              onChange={(e) => s.chooseVoice(e.target.value)}
+              onChange={s.chooseVoice}
               aria-label={t("voice.selectVoiceAria")}
-              className="h-10 max-w-36 rounded-lg border border-line-strong bg-surface px-2 text-[0.875rem] text-ink-2 hover:border-line-strong sm:max-w-44"
+              className="max-w-36 sm:max-w-44"
             >
               {s.compatibleVoices.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.name}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
           <Dialog.Close asChild>
             <IconButton label={t("voice.close")} tip={false} size="lg">

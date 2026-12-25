@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { MailPlace } from "../../../shared/page-changes.ts";
 import { getBrokerClient } from "../../broker/client.ts";
 import { mailEffect, type DirectAuthorization } from "../../broker/direct-effect.ts";
-import type { downloadMailPart, ReadMailBodyResult } from "../../broker/direct-mail-transport.ts";
+import type { downloadMailPart, ReadMailBatchEntry, ReadMailBodyResult } from "../../broker/direct-mail-transport.ts";
 import type { MailRequest } from "../../broker/page-changes.ts";
 import type { MailPlacement, searchMessages } from "./imap-operations.ts";
 import type { DirectMailAppId } from "./mail-rules.ts";
@@ -32,11 +32,16 @@ const once = <T>(app: DirectMailAppId, account: DirectAccountSecret, op: string,
   request<T>(app, { app, accountId: account.id, connectedAt: account.connectedAt, op, args });
 const at = ({ folder, uid, uidValidity }: Place) => ({ folder, uid, uid_validity: uidValidity });
 
-export const newestMail = (app: DirectMailAppId, account: DirectAccountSecret, limit: number, folder = "INBOX") =>
-  once<Awaited<ReturnType<typeof searchMessages>>>(app, account, "search", { folder, limit });
+/** The newest messages of a folder, or the newest that hold every one of these words, or the one with this ID. */
+export const newestMail = (app: DirectMailAppId, account: DirectAccountSecret, limit: number, folder = "INBOX", { words, messageId }: { words?: string[]; messageId?: string } = {}) =>
+  once<Awaited<ReturnType<typeof searchMessages>>>(app, account, "search", { folder, limit, ...(words ? { words } : {}), ...(messageId ? { message_id: messageId } : {}) });
 
 export const oneMessage = (app: DirectMailAppId, account: DirectAccountSecret, place: Place) =>
   once<ReadMailBodyResult>(app, account, "read", at(place));
+
+/** Several messages of one folder over a single connection. One that can't be read leaves the others alone. */
+export const someMessages = (app: DirectMailAppId, account: DirectAccountSecret, folder: string, uidValidity: string, uids: number[]) =>
+  once<ReadMailBatchEntry[]>(app, account, "readBatch", { folder, uids, uid_validity: uidValidity });
 
 export const oneFile = (app: DirectMailAppId, account: DirectAccountSecret, place: Place, part: string) =>
   once<Awaited<ReturnType<typeof downloadMailPart>>>(app, account, "attachment", { ...at(place), part });

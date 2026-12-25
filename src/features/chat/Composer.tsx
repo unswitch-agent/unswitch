@@ -35,7 +35,8 @@ export function Composer({
   modelSlot?: ReactNode;
   autoFocus?: boolean;
   /** What the page shows, which goes along with the message. */
-  about?: { label: string; on: boolean; onToggle: () => void };
+  /** `whole` is the page as it is, and not something the person picked on it. */
+  about?: { label: string; on: boolean; whole?: boolean; onToggle: () => void };
 }) {
   const t = useT();
   const draft = useApp((s) => s.drafts[draftKey] ?? "");
@@ -131,11 +132,16 @@ export function Composer({
       )}
 
       {about && (
-        <button type="button" role="switch" aria-checked={about.on} aria-label={t("chat.about", { what: about.label })} className="composer-about" onMouseDown={e => e.preventDefault()} onClick={about.onToggle}>
+        <button type="button" role="switch" aria-checked={about.on} aria-label={t("chat.about", { what: about.label })} className="composer-about" data-whole={about.whole || undefined} onMouseDown={e => e.preventDefault()} onClick={about.onToggle}>
           {about.on ? <Link2 className="size-4 shrink-0" aria-hidden /> : <Plus className="size-4 shrink-0" aria-hidden />}<bdi className="truncate">{about.label}</bdi>{about.on && <X className="size-3.5 shrink-0" aria-hidden />}
         </button>
       )}
-      <div className="composer-row" onClick={(e) => e.target === e.currentTarget && ref.current?.focus()}>
+      <div
+        className="composer-row"
+        // A press on a button leaves the focus where it is. On a narrow page the box grows with it, and the button would move away under the pointer.
+        onMouseDown={(e) => { if (e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest("button")) e.preventDefault(); }}
+        onClick={(e) => e.target === e.currentTarget && ref.current?.focus()}
+      >
         <Logo className="composer-mark" />
         <label htmlFor={id} className="sr-only">
           {t("chat.composerLabel")}

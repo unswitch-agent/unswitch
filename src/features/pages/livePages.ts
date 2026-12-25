@@ -1,32 +1,41 @@
-// Calendar, Inbox and Tasks show two things together: what the app reads from the person's own accounts and note, and what the
-// assistant put on the tile. They are joined here, on screen, and nowhere else.
+// What Calendar, Inbox and Tasks show: the person's own accounts and to-do note, as the app reads them. Nothing else is put
+// beside them, so every row can be opened, changed and deleted. Tasks typed while the note was away show until they are moved.
+import type { TaskItem } from "@unswitch/cards/tiles";
 import { useEffect } from "react";
 import { type AccountPage, isFreeToRead, pageEvents, pageMessages, type PageSource, samePageAccount, type TasksPage } from "@shared/pages";
 import type { SavedTile } from "@shared/tiles";
 import { api } from "@/lib/api";
 import { attempt, useApp } from "@/lib/store";
+import { useNotesLive } from "@/features/notes/notesLive";
+import { useHeldEvents } from "./heldEvents";
 import { pageAccounts, setPage } from "./pageAccounts";
 
 const words = (title: string) => title.trim().toLowerCase();
+/** Tasks that wait on the page itself, because the note couldn't be reached or an earlier version put them there. */
+export function notInNote(items: readonly TaskItem[], own: readonly TaskItem[]): TaskItem[] {
+  const known = new Set(own.map(item => words(item.title)));
+  return items.filter(item => !known.has(words(item.title)));
+}
 
 export function useLiveTile(): (tile: SavedTile) => SavedTile {
   const { sources } = useApp(s => s.pages.calendar);
   const { sources: mailboxes } = useApp(s => s.pages.inbox);
   const connections = useApp(s => s.connections);
   const own = useApp(s => s.tasksPage?.items);
+  const held = useHeldEvents();
   return tile => {
     const { id, content } = tile;
     if (id === "tile_calendar" && content.type === "calendar" && sources.length) {
       const names = pageAccounts("calendar", connections, sources);
-      return { ...tile, content: { ...content, events: pageEvents(sources, content.events, source => names.find(({ known }) => samePageAccount(known, source))?.name) } };
+      const events = pageEvents(sources, source => names.find(({ known }) => samePageAccount(known, source))?.name);
+      return { ...tile, content: { ...content, events: held.size ? events.filter(event => !held.has(event.id)) : events } };
     }
     if (id === "tile_inbox" && content.type === "inbox" && mailboxes.length) {
       const names = pageAccounts("inbox", connections, mailboxes);
-      return { ...tile, content: { ...content, messages: pageMessages(mailboxes, content.messages, source => names.find(({ known }) => samePageAccount(known, source))?.name) } };
+      return { ...tile, content: { ...content, messages: pageMessages(mailboxes, source => names.find(({ known }) => samePageAccount(known, source))?.name) } };
     }
     if (id === "tile_tasks" && content.type === "tasks" && own?.length) {
-      const known = new Set(own.map(item => words(item.title)));
-      return { ...tile, content: { ...content, items: [...own, ...content.items.filter(item => !known.has(words(item.title)))] } };
+      return { ...tile, content: { ...content, items: [...own, ...notInNote(content.items, own)] } };
     }
     return tile;
   };
@@ -60,6 +69,7 @@ async function readTasks() {
 }
 
 export function useTasksCurrent(enabled: boolean) {
+  useNotesLive(enabled);
   const version = useApp(s => s.notesVersion);
   useEffect(() => {
     if (!enabled) return;
@@ -69,18 +79,20 @@ export function useTasksCurrent(enabled: boolean) {
 }
 
 /** Saves one change to the note. The answer is the note as it is now, so it replaces whatever was on its way. */
-export async function changeTasks(work: () => Promise<TasksPage>): Promise<boolean> {
+export async function changeTasks<T extends TasksPage>(work: () => Promise<T>): Promise<T | undefined> {
   const turn = ++asked;
   const page = await attempt(work);
   if (page && turn === asked) useApp.setState({ tasksPage: page });
-  return !!page;
+  return page;
 }
 
-/** Ticks a task in the note at once, and takes it back if the note could not be changed. False when it isn't one of the note's. */
-export function tickInNote(id: string, status: "todo" | "doing" | "done"): boolean {
+/** Ticks a task in the note at once, and takes it back if the note could not be changed. Nothing when it isn't one of the note's. */
+export function tickInNote(id: string, status: "todo" | "doing" | "done"): Promise<boolean> | undefined {
   const before = useApp.getState().tasksPage;
-  if (!before?.items.some(item => item.id === id)) return false;
+  if (!before?.items.some(item => item.id === id)) return;
   useApp.setState({ tasksPage: { ...before, items: before.items.map(item => item.id === id ? { ...item, status } : item) } });
-  void changeTasks(() => api.setPageTask(id, status)).then(done => { if (!done) void readTasks().catch(() => useApp.setState({ tasksPage: before })); });
-  return true;
+  return changeTasks(() => api.setPageTask(id, status)).then(done => {
+    if (!done) void readTasks().catch(() => useApp.setState({ tasksPage: before }));
+    return !!done;
+  });
 }

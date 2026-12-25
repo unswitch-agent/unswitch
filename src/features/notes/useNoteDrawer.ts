@@ -4,13 +4,12 @@ import { useNote } from "./useNote";
 
 export function useNoteDrawer() {
   const path = useApp((s) => s.noteDrawerPath);
-  const isNotion = useApp((s) => s.settings.notes?.provider === "notion");
-  const note = useNote(isNotion ? null : path);
+  const note = useNote(path);
   const { saveNow } = note;
   const [editing, setEditing] = useState(false);
   const close = useCallback(() => useApp.getState().closeNoteDrawer(), []);
 
-  useEffect(() => setEditing(false), [path, isNotion]);
+  useEffect(() => setEditing(false), [path]);
 
   useEffect(() => {
     if (!path) return;
@@ -26,5 +25,5 @@ export function useNoteDrawer() {
     setEditing((v) => !v);
   }, [editing, saveNow]);
 
-  return { ...note, path, isNotion, editing: editing || note.save === "conflict", toggleEdit: () => void toggleEdit(), close };
+  return { ...note, path, editing: editing || note.save === "conflict", toggleEdit: () => void toggleEdit(), close };
 }

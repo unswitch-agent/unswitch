@@ -210,7 +210,7 @@ it("shows an event once when two accounts bring it, and notices the same calenda
   const mac: CalendarSource = { app: "mac-calendar", accountId: "one", events };
   // The same instants, written with an offset.
   const google: CalendarSource = { app: "google-calendar", accountId: "two", events: events.map(event => ({ ...event, id: "g" + event.id, start: event.start.replace(".000Z", "+00:00"), end: event.end.replace(".000Z", "+00:00") })) };
-  assert.equal(pageEvents([mac, google], [{ id: "x", title: "Added by the assistant", start: soon(1, "") }]).length, 6);
+  assert.equal(pageEvents([mac, google]).length, 5);
   assert.deepEqual(sameCalendarTwice([mac, google])?.map(source => source.app), ["mac-calendar", "google-calendar"]);
   assert.equal(sameCalendarTwice([mac, { ...google, events: google.events.slice(0, 3) }]), undefined, "a few shared meetings are normal");
   assert.equal(pageEvents([{ ...mac, problem: "off" }]).length, 0);

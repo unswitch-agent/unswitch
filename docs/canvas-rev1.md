@@ -1,6 +1,8 @@
 # Unswitch Canvas
 
-**Product and engineering specification · Draft for review · Revision 1**
+**Product and engineering specification · Revision 1**
+
+Replaced by [Revision 2](canvas.md) and kept for reference. An early version of Canvas now ships as an experiment, and the sidebar named below is now a menu that opens from a button.
 
 This proposal targets Unswitch v0.1.18 at `2119e50`. It describes a future feature. The [security model](../SECURITY.md) and [runtime architecture](architecture.md) govern every release.
 

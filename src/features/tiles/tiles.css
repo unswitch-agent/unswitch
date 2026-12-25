@@ -17,7 +17,7 @@
 .tile-size-name { color: var(--ink-2); font-size: 0.8125rem; }
 
 /* What a new tile can be, each shown with an example. */
-.tile-types { display: grid; gap: 0.75rem; margin-top: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(calc(50% - 0.375rem), 10.5rem), 1fr)); }
+.tile-types { display: grid; gap: 0.75rem; margin-top: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(calc(50% - 0.375rem), 10.5rem), 1fr)); }
 .tile-types button { display: grid; width: 100%; gap: 0.375rem; padding: 0.375rem; text-align: start; }
 .tile-types button:hover { background: var(--hover); }
 .tile-types button[aria-pressed="true"] { outline: 2px solid var(--accent); }

@@ -203,6 +203,16 @@ describe("editing tiles", () => {
     assert.ok(named("Edit tiles"));
   });
 
+  it("offers a way back when the assistant arranged it", async t => {
+    const before = writeStart(STARTER_LAYOUT), startLayout = writeStart({ tabs: ["start"], tiles: [{ name: "chat", size: "medium" }] });
+    await openStart(t, { settings: { startLayout, startUndo: { layout: before } } });
+    assert.ok(main().includes("Unswitch arranged this page"));
+    await press("Undo");
+    assert.equal(db.user().settings.startLayout, before);
+    assert.equal(db.user().settings.startUndo, null);
+    assert.ok(!main().includes("Unswitch arranged this page"));
+  });
+
   it("puts a tile back when saving fails", async t => {
     await edit(t);
     t.mock.method(api, "patchSettings", async () => { throw new Error("offline"); });

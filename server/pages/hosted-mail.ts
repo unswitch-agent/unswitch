@@ -3,17 +3,11 @@ import type { FolderRole, MailApp, MailFolder } from "../../shared/pages.ts";
 import { record } from "../connectors/composio/batch-result.ts";
 import { gmailParts } from "../connectors/composio/payload.ts";
 import { type HostedRead, list, type Row, text } from "./hosted.ts";
+import type { MailText } from "./mail-store.ts";
 
 type HostedMailApp = Extract<MailApp, "gmail" | "outlook">;
 /** One message as its account lists it. `sender` and `to` may be a name, an address, or both. */
 export interface MailRow { ref: string; sender: string; subject: string; at?: string; unread?: boolean; preview?: string; to?: string }
-export interface MailText {
-  plain: string; html: string; to: string; cc?: string; replyTo?: string; messageId?: string;
-  files: { name: string; type?: string; size?: number; part?: string }[];
-  hasFiles?: boolean;
-  /** Pictures inside the message, by the ID its text uses for them. */
-  pictures?: { part: string; cid: string }[];
-}
 
 const incomplete = () => new Error("The mailbox did not answer completely.");
 const moment = (value: unknown) => {
@@ -26,9 +20,12 @@ const person = (value: unknown) => {
 };
 const people = (data: Row, name: string) => (list(data, name) ?? []).map(person).join(", ");
 
-async function gmail(read: HostedRead, limit: number, folder = "INBOX"): Promise<MailRow[]> {
+/** Which messages: the newest of a folder, or those that match `query`, there or in the whole mailbox. `messageId`: that one, wherever it is. */
+export interface MailWish { folder?: string; query?: string; messageId?: string }
+
+async function gmail(read: HostedRead, limit: number, { folder, messageId, query = messageId && `rfc822msgid:${messageId.slice(1, -1)}` }: MailWish): Promise<MailRow[]> {
   // Without `verbose` Gmail answers with who, what, when and the labels, and leaves the text out.
-  const [data = {}] = await read([{ slug: "GMAIL_FETCH_EMAILS", args: { user_id: "me", label_ids: [folder], max_results: limit, verbose: false, include_payload: false } }]);
+  const [data = {}] = await read([{ slug: "GMAIL_FETCH_EMAILS", args: { user_id: "me", ...(query ? { query } : {}), ...(folder || !query ? { label_ids: [folder ?? "INBOX"] } : {}), max_results: limit, verbose: false, include_payload: false } }]);
   const rows = list(data, "messages");
   if (!rows) throw incomplete();
   return rows.flatMap((row): MailRow[] => {
@@ -40,8 +37,10 @@ async function gmail(read: HostedRead, limit: number, folder = "INBOX"): Promise
 }
 
 const OUTLOOK_FIELDS = ["id", "subject", "from", "receivedDateTime", "isRead", "isDraft", "bodyPreview"];
-async function outlook(read: HostedRead, limit: number, folder?: string): Promise<MailRow[]> {
-  const [data = {}] = await read([folder === undefined
+async function outlook(read: HostedRead, limit: number, { folder, query, messageId }: MailWish): Promise<MailRow[]> {
+  // Outlook searches without an order, so the page sorts what comes back.
+  const [data = {}] = await read([messageId ? { slug: "OUTLOOK_LIST_MESSAGES", args: { user_id: "me", folder: "allfolders", filter: `internetMessageId eq '${messageId.replaceAll("'", "''")}'`, top: limit, select: [...OUTLOOK_FIELDS, "toRecipients"] } }
+    : query ? { slug: "OUTLOOK_LIST_MESSAGES", args: { user_id: "me", folder: folder ?? "allfolders", search: query, top: limit, select: [...OUTLOOK_FIELDS, "toRecipients"] } } : folder === undefined
     ? { slug: "OUTLOOK_LIST_MESSAGES", args: { user_id: "me", folder: "inbox", top: limit, orderby: ["receivedDateTime desc"], select: OUTLOOK_FIELDS } }
     : { slug: "OUTLOOK_LIST_MAIL_FOLDER_MESSAGES", args: { user_id: "me", mail_folder_id: folder, top: limit, orderby: "receivedDateTime desc", select: [...OUTLOOK_FIELDS, "toRecipients"] } }]);
   const rows = list(data, "value", "messages");
@@ -53,7 +52,7 @@ async function outlook(read: HostedRead, limit: number, folder?: string): Promis
   });
 }
 
-export const hostedMail = (app: HostedMailApp, read: HostedRead, limit: number, folder?: string) => app === "outlook" ? outlook(read, limit, folder) : gmail(read, limit, folder);
+export const hostedMail = (app: HostedMailApp, read: HostedRead, limit: number, wish: MailWish = {}) => app === "outlook" ? outlook(read, limit, wish) : gmail(read, limit, wish);
 
 const GMAIL_ROLES: Record<string, FolderRole> = { INBOX: "inbox", STARRED: "starred", DRAFT: "drafts", SENT: "sent", SPAM: "junk", TRASH: "trash" };
 const OUTLOOK_ROLES: Record<string, FolderRole> = { inbox: "inbox", drafts: "drafts", "sent items": "sent", archive: "archive", "junk email": "junk", "deleted items": "trash" };

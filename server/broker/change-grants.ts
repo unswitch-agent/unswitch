@@ -63,6 +63,8 @@ function calendarChange(params: Record<string, unknown>, kind: ActionKind) {
 }
 
 function macChange(mac: Record<string, unknown>, account: string) {
+  // A saved choice was made for one event without guests.
+  if (mac.span !== undefined || mac.guests !== undefined) return;
   return mac.op === "create" ? scoped("calendarPublish", account)
     : mac.op === "edit" ? scoped("calendarUpdate", mac.key) : mac.op === "delete" ? scoped("calendarDelete", mac.key) : undefined;
 }

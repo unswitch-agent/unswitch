@@ -26,6 +26,20 @@ describe("a tile's page", () => {
     assert.equal(window.localStorage.getItem(`unswitch-tile-view:${id}`), "board");
   });
 
+  it("starts a phone with one list by date, and keeps its choice apart from a larger window's", async t => {
+    window.localStorage.clear();
+    window.localStorage.setItem(`unswitch-tile-view:${id}`, "board");
+    const media = window.matchMedia;
+    window.matchMedia = query => ({ matches: query === "(width < 48rem)", media: query, addEventListener() {}, removeEventListener() {} });
+    const wide = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 358 });
+    t.after(() => { window.matchMedia = media; if (wide) Object.defineProperty(window.HTMLElement.prototype, "clientWidth", wide); else delete window.HTMLElement.prototype.clientWidth; });
+    await openTile(t, tile(tasks));
+    await until(() => named("List")?.getAttribute("aria-pressed") === "true", "the list comes first");
+    await press("Days");
+    assert.deepEqual(["", ":phone"].map(end => window.localStorage.getItem(`unswitch-tile-view:${id}${end}`)), ["board", "days"]);
+  });
+
   it("shows a tick at once, and takes it back when it can't be saved", async t => {
     window.localStorage.clear();
     let fail;
@@ -80,6 +94,85 @@ describe("a tile's page", () => {
     assert.doesNotMatch($("#main").textContent, /Fly home/);
   });
 
+  const box = () => $('[role="dialog"]');
+  const pick = (select, value) => act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set.call(select, value);
+    select.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  const labelled = words => { const label = [...box().querySelectorAll("label")].find(node => node.textContent === words); return label && document.getElementById(label.htmlFor); };
+  const mocks = (t, saved) => {
+    const done = [];
+    t.mock.method(api, "updateTile", async (_, patch) => { done.push(patch); return tile(saved.content, { ...saved, ...patch }); });
+    t.mock.method(api, "scheduleTile", async (_, refresh) => { done.push(refresh); return { schedule: null }; });
+    t.mock.method(api, "refreshTile", async () => { done.push("again"); return saved; });
+    return done;
+  };
+
+  it("lets any tile be kept up to date, and asks for a description only then", async t => {
+    const saved = tile({ type: "chart", value: "81", label: "Score", points: [{ value: 80 }, { value: 81 }] });
+    const done = mocks(t, saved);
+    await openTile(t, saved);
+    await press("Choose how it stays up to date");
+    assert.deepEqual([labelled("Keep it up to date").disabled, labelled("Keep it up to date").value, labelled("Time")], [false, "manual", undefined]);
+    assert.deepEqual([...labelled("Keep it up to date").options].map(option => option.value), ["manual", "hourly", "daily", "weekdays", "weekly"]);
+    await pick(labelled("Keep it up to date"), "weekly");
+    await type(labelled("Time"), "18:30");
+    await pick(labelled("Day"), "5");
+    await press("Save", box());
+    assert.match(box().querySelector('[role="alert"]').textContent, /Say what it shows/);
+    assert.equal(document.activeElement, labelled("What it shows"));
+    assert.deepEqual(done, [], "nothing is half saved");
+    await type(labelled("What it shows"), "My score each night.");
+    await press("Save", box());
+    await until(() => !box(), "the settings are saved");
+    assert.deepEqual(done, [{ instructions: "My score each night." }, { every: "weekly", at: "18:30", on: 5 }]);
+  });
+
+  it("says how it is kept up to date, and keeps a schedule it can't show", async t => {
+    const saved = tile(tasks, { instructions: "Open tasks." });
+    const done = mocks(t, saved);
+    const schedules = [{ id: "s1", name: "Trip", prompt: `Update ${id}.`, schedule: { kind: "weekly", time: "08:00", daysOfWeek: [1, 4] }, enabled: true, createdAt: now, updatedAt: now, nextRunAt: null, lastRunAt: null, lastRunStatus: "idle", lastRunChatId: null, runCount: 0, model: null, projectId: null }];
+    await openTile(t, saved, { schedules });
+    await press("Mon, Thu at 08:00");
+    assert.equal(labelled("Keep it up to date").value, "custom");
+    await type(labelled("Name"), "Lisbon");
+    await press("Save", box());
+    await until(() => !box(), "the settings are saved");
+    assert.deepEqual(done, [{ title: "Lisbon" }], "only what was changed");
+  });
+
+  it("asks the person to check what the assistant wrote, and uses it once they save it", async t => {
+    const saved = tile(tasks, { proposed: { instructions: "Open tasks from my notes.", private: true } });
+    const done = mocks(t, saved);
+    await openTile(t, saved);
+    assert.ok(!named("Update now"), "nothing follows it yet");
+    await press("Check it");
+    assert.equal(labelled("What it shows").value, "Open tasks from my notes.");
+    assert.match(box().textContent, /Check it before you save/);
+    await press("Save", box());
+    await until(() => !box(), "the settings are saved");
+    assert.deepEqual(done, [{ instructions: "Open tasks from my notes." }]);
+  });
+
+  it("fills the tile again when the person picks another look, with the times that look allows", async t => {
+    const saved = tile(tasks, { instructions: "Open tasks." });
+    const done = mocks(t, saved);
+    await openTile(t, saved);
+    await press("Tile options");
+    await pick(labelled("Keep it up to date"), "hourly");
+    await pick(labelled("How it looks"), "today");
+    assert.deepEqual([...labelled("Keep it up to date").options].map(option => option.value), ["manual", "daily", "weekdays"]);
+    assert.equal(labelled("Keep it up to date").value, "daily");
+    await press("Save", box());
+    await until(() => !box(), "the settings are saved");
+    assert.deepEqual(done, [{ look: "today" }, { every: "daily", at: "07:00" }, "again"]);
+  });
+
+  it("shows what the person asked for while there is nothing on it", async t => {
+    await openTile(t, tile({ type: "list", items: [] }, { instructions: "Restaurants friends like", look: "list", updatedBy: "person" }));
+    assert.match($("#main").textContent, /Nothing here yetRestaurants friends like/);
+  });
+
   it("offers to collect tasks while there are none, and never shows made-up ones", async t => {
     const send = t.mock.fn(async () => "c2");
     await open(t, { path: "/tasks", send, messages: { c2: [] }, loaded: { c2: true }, openChat: async () => {} });
@@ -88,7 +181,7 @@ describe("a tile's page", () => {
     await press("Find my open tasks");
     const [chatId, text] = send.mock.calls[0].arguments;
     assert.equal(chatId, null);
-    assert.match(text, /tile_tasks/, "the request names the tile to fill");
+    assert.match(text, /to-do note/, "they end up where the page looks");
   });
 
   it("sends along what is open, unless the person takes it out", async t => {
@@ -157,7 +250,7 @@ describe("keeping something from a chat", () => {
     await until(() => schedule.mock.callCount() === 1, "the schedule is saved");
     const [input] = create.mock.calls[0].arguments;
     assert.deepEqual([input.instructions, input.source], ["Last night's sleep.", { chatId: "c2", messageId: "m2" }]);
-    assert.equal(schedule.mock.calls[0].arguments[0], id);
+    assert.deepEqual(schedule.mock.calls[0].arguments, [id, { every: "daily", at: "07:00" }]);
   });
 
   it("is not offered while Start is off, for a file that is gone, or on an approval", async t => {
@@ -178,18 +271,24 @@ describe("keeping something from a chat", () => {
 });
 
 describe("making a new tile", () => {
-  it("asks for it in a new chat, naming the kind that was chosen", async t => {
-    const send = t.mock.fn(async () => "c2");
-    await openStart(t, { send, messages: { c2: [] }, loaded: { c2: true }, openChat: async () => {} });
+  it("makes it at once with the person's words, look and times, and opens the chat that fills it", async t => {
+    const made = tile({ type: "list", items: [] }, { title: "Steps this week", instructions: "Steps this week", look: "chart", updateChatId: "c2" });
+    const create = t.mock.method(api, "createTile", async () => made);
+    await openStart(t, { chats: [{ ...chat, id: "c2", title: "Steps this week" }], messages: { c2: [] }, loaded: { c2: true }, openChat: async () => {} });
     await press("Edit tiles");
     await press("Add a tile");
     await until(() => $('[role="dialog"] textarea'), "the dialog is open");
-    const dialog = $('[role="dialog"]');
+    const dialog = $('[role="dialog"]'), often = () => dialog.querySelector("select");
     assert.equal(named("Make this tile", dialog).disabled, true);
     await type(dialog.querySelector("textarea"), "Steps this week");
-    await act(async () => [...dialog.querySelectorAll(".tile-types button")].find(node => node.textContent.trim().endsWith("Chart")).click());
+    const kind = name => act(async () => [...dialog.querySelectorAll(".tile-types button")].find(node => node.textContent.trim().endsWith(name)).click());
+    await kind("Note");
+    assert.equal(often().value, "manual", "each kind starts with what suits it");
+    await kind("Chart");
+    assert.equal(often().value, "daily");
+    await type(dialog.querySelector('input[type="time"]'), "21:00");
     await press("Make this tile", dialog);
-    await until(() => send.mock.callCount() === 1, "the chat has started");
-    assert.match(send.mock.calls[0].arguments[1], /Steps this week[\s\S]*chart/i);
+    await until(() => !$('[role="dialog"]') && !$(".start") && $("#main").textContent.includes("Steps this week"), "the chat is open");
+    assert.deepEqual(create.mock.calls[0].arguments, [{ ask: "Steps this week", look: "chart", refresh: { every: "daily", at: "21:00" } }]);
   });
 });

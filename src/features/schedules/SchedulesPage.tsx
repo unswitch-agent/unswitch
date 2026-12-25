@@ -17,7 +17,6 @@ import {
   DEFAULT_SCHEDULE_TIMEOUT_MINUTES,
   resolveScheduleTimeoutMinutes,
   type ScheduledTask,
-  type ScheduleSpec,
 } from "@shared/types";
 import {
   CalendarClock,
@@ -34,26 +33,11 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import {
   buildScheduleFromDraft,
-  DAY_KEYS,
   type DraftState,
   emptyDraft,
   ScheduleTaskModal,
 } from "./ScheduleTaskModal";
-
-function formatNextRun(ms: number | null, locale: string): string | null {
-  if (!ms) return null;
-  try {
-    return new Date(ms).toLocaleString(locale, {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  } catch {
-    return new Date(ms).toLocaleString();
-  }
-}
+import { formatNextRun, useScheduleSummary } from "./scheduleSummary";
 
 export function SchedulesPage() {
   const t = useT();
@@ -71,32 +55,7 @@ export function SchedulesPage() {
   const [runningId, setRunningId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
 
-  const scheduleSummary = (spec: ScheduleSpec): string => {
-    switch (spec.kind) {
-      case "daily":
-        return t("schedules.summary.daily", { time: spec.time ?? "08:00" });
-      case "weekdays":
-        return t("schedules.summary.weekdays", { time: spec.time ?? "08:00" });
-      case "weekly": {
-        const days = (spec.daysOfWeek ?? [1]).map((d) => t(DAY_KEYS[d] ?? "schedules.day.1")).join(", ");
-        return t("schedules.summary.weekly", { days, time: spec.time ?? "08:00" });
-      }
-      case "monthly":
-        return t("schedules.summary.monthly", { day: spec.dayOfMonth ?? 1, time: spec.time ?? "08:00" });
-      case "interval": {
-        const mins = spec.intervalMinutes ?? 60;
-        if (mins % 60 === 0) {
-          const hrs = mins / 60;
-          return hrs === 1 ? t("schedules.summary.hourly") : t("schedules.summary.everyHours", { count: hrs });
-        }
-        return t("schedules.summary.everyMinutes", { count: mins });
-      }
-      case "once":
-        return t("schedules.summary.once", { when: formatNextRun(spec.runAt ?? null, locale) ?? "—" });
-      case "cron":
-        return t("schedules.summary.cron", { expr: spec.cron ?? "" });
-    }
-  };
+  const scheduleSummary = useScheduleSummary();
 
   const openCreate = (seed?: Partial<DraftState>) => {
     setEditing({ mode: "create", seed: seed ? { ...emptyDraft(), ...seed } : undefined });

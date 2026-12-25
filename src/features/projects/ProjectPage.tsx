@@ -8,6 +8,7 @@ import { useApp } from "@/lib/store";
 import { AddExistingChatsModal } from "./MoveChatModals";
 import { DeleteProjectModal, RenameProjectModal } from "./ProjectModals";
 import { ProjectFilesTab } from "@/features/files/ProjectFilesTab";
+import { HeadButton } from "@/features/tiles/HeadButton";
 import { ChatsTab } from "./tabs/ChatsTab";
 import { InstructionsTab } from "./tabs/InstructionsTab";
 import { MemoryTab } from "./tabs/MemoryTab";
@@ -77,9 +78,9 @@ function ProjectView({ project }: { project: Project }) {
       back={<Link to="/projects"><ArrowLeft className="size-4" aria-hidden />{t("nav.projects")}</Link>}
       actions={
         <>
-          <Button variant="secondary" icon={<FolderInput className="size-4" aria-hidden />} onClick={() => setAddingChats(true)}>
+          <HeadButton variant="secondary" icon={<FolderInput className="size-4" aria-hidden />} onClick={() => setAddingChats(true)}>
             {t("projects.addExistingAction")}
-          </Button>
+          </HeadButton>
           <Button variant="primary" icon={<SquarePen className="size-4" aria-hidden />} onClick={newChat}>
             {t("nav.newChat")}
           </Button>

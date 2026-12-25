@@ -173,8 +173,10 @@ export function parseReadUids(args: Record<string, unknown>): number[] {
 const mailRejected = "The mail server rejected sign-in. Check your account and confirm IMAP and SMTP access are enabled.";
 const mailUnavailable = "Could not verify both mail servers. Check the IMAP and SMTP hosts, ports and TLS settings.";
 const mailUnconfirmed = "The mail operation could not be confirmed. Check the original mailbox before retrying.";
+export const MAIL_TOO_LARGE = "The attached files are larger than 20 MB together.";
+
 export function normalizeImapError(error: unknown, verifying = false): Error {
-  if (isPermissionRefusal(error)) return error;
+  if (isPermissionRefusal(error) || error instanceof Error && error.message === MAIL_TOO_LARGE) return error;
   if (error instanceof Error && (error.message === "Could not renew Microsoft mail access. Reconnect the account in Connections." ||
       error.message === "The mail connection changed. Select the account again.")) return new Error(error.message);
   const auth = error && typeof error === "object" && (

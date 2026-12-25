@@ -16,7 +16,7 @@ window.HTMLElement.prototype.scrollTo ??= () => {};
 window.HTMLElement.prototype.scrollIntoView ??= () => {};
 window.PointerEvent ??= window.MouseEvent;
 for (const key of ["window", "document", "Element", "DocumentFragment", "HTMLElement", "HTMLButtonElement", "HTMLDivElement", "HTMLFormElement", "HTMLInputElement",
-  "HTMLTextAreaElement", "Node", "NodeFilter", "MutationObserver", "CustomEvent", "Event", "MouseEvent", "KeyboardEvent", "PointerEvent", "DOMRect", "getComputedStyle",
+  "HTMLTextAreaElement", "DOMParser", "XMLSerializer", "Text", "Range", "Selection", "Node", "NodeFilter", "MutationObserver", "CustomEvent", "Event", "MouseEvent", "KeyboardEvent", "PointerEvent", "DOMRect", "getComputedStyle",
   "requestAnimationFrame", "cancelAnimationFrame", "localStorage", "sessionStorage"]) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: window[key] });
 globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;

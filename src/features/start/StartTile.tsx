@@ -58,10 +58,10 @@ function Saved({ place, size, tile }: { place: Found; size: TileSize; tile: Save
   const shown = useShownContent();
   const { state } = useTileProgress(tile);
   const content = shown(tile, size);
-  const source = state === "idle" ? undefined : t(`tile.${state}`);
+  const status = state === "idle" ? undefined : t(`tile.${state}`), source = state === "failed" ? t("tile.notUpdated") : status;
   return (
     <>
-      <Link to={place.to} className="uc-open" draggable={false} aria-label={[place.name, source].filter(Boolean).join(", ")} />
+      <Link to={place.to} className="uc-open" draggable={false} aria-label={[place.name, status].filter(Boolean).join(", ")} />
       {content.type === "audio" && tile.artifactId
         ? <TileAudio artifactId={tile.artifactId}>{player => <TileFace content={content} size={size} name={place.name} source={source} player={player} />}</TileAudio>
         : <TileFace content={content} size={size} name={place.name} source={source} />}

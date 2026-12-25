@@ -302,14 +302,15 @@ export function verifiedBody(c: Context, bytes: Uint8Array) {
   return !digest || createHash("sha256").update(bytes).digest("hex") === digest;
 }
 
-export function isStreamingBinaryUploadRoute(method: string, pathname: string): boolean {
-  return (
-    method.toUpperCase() === "POST" &&
-    (pathname === "/api/voice/transcribe" ||
-      /^\/api\/chats\/[^/]+\/files$/.test(pathname) ||
-      pathname === "/api/import")
-  );
+/** The few addresses that take something other than JSON, and what each one takes. */
+function uploadType(method: string, pathname: string): string | undefined {
+  if (method.toUpperCase() !== "POST") return;
+  if (pathname === "/api/voice/transcribe") return "audio/wav";
+  if (pathname === "/api/import") return "application/zip";
+  if (pathname === "/api/pages/inbox/files" || /^\/api\/chats\/[^/]+\/files$/.test(pathname)) return "application/octet-stream";
 }
+
+export const isStreamingBinaryUploadRoute = (method: string, pathname: string): boolean => uploadType(method, pathname) !== undefined;
 
 export function isRouteOwnedSignedCommit(method: string, pathname: string): boolean {
   const upper = method.toUpperCase();
@@ -680,11 +681,7 @@ export const sameOriginOnly: MiddlewareHandler = async (c, next) => {
     const hasBody = length > 0 || c.req.header("transfer-encoding") !== undefined;
     if (hasBody) {
       const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-      const pathname = new URL(c.req.url).pathname;
-      const audio = method === "POST" && type === "audio/wav" && pathname === "/api/voice/transcribe";
-      const file = method === "POST" && type === "application/octet-stream" && /^\/api\/chats\/[^/]+\/files$/.test(pathname);
-      const importArchive = method === "POST" && type === "application/zip" && pathname === "/api/import";
-      if (type !== "application/json" && !audio && !file && !importArchive) return refuse(c, 415, "Send JSON.");
+      if (type !== "application/json" && type !== uploadType(method, new URL(c.req.url).pathname)) return refuse(c, 415, "Send JSON.");
     }
   }
   if (method === "OPTIONS") return refuse(c, 403, "Not allowed.");

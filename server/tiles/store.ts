@@ -1,10 +1,11 @@
 // Saved tiles. They live in the encrypted profile, so backups, copies and a reset include them without anything extra.
 // Every change, from the person or the assistant, goes through saveTile and is checked against the package's own shapes.
-import { tileToMarkdown, validateTile, type TileContent, type TileSize } from "@unswitch/cards/tiles";
+import { createHash } from "node:crypto";
+import { TILE_CATALOG, tileToMarkdown, validateTile, type TileContent, type TileSize, type TileType } from "@unswitch/cards/tiles";
 import { answerTile, fileTile } from "../../shared/cards.ts";
 import { isRecord } from "../../shared/record.ts";
-import { MAX_TABS, readStart, STARTER_LAYOUT, type StartLayout, writeStart } from "../../shared/start-layout.ts";
-import { BUILT_IN_TILES, isBuiltInTile, isTileId, MAX_TILE_INSTRUCTIONS, MAX_TILE_TITLE, MAX_TILES, type SavedTile, type TileId, type TileSource } from "../../shared/tiles.ts";
+import { isAppTab, isAppTile, MAX_TABS, readStart, sizesOf, STARTER_LAYOUT, type StartLayout, type StartTab, type StartTile, writeStart } from "../../shared/start-layout.ts";
+import { accountPageOf, BUILT_IN_TILES, isBuiltInTile, isTileId, MAX_TILE_INSTRUCTIONS, MAX_TILE_TITLE, MAX_TILES, type SavedTile, type TileId, type TileSource } from "../../shared/tiles.ts";
 import type { Artifact, Chat } from "../../shared/types.ts";
 import { chatDisclosureEvidence } from "../disclosure/model-transfer.ts";
 import { matchingPrivateTokens } from "../disclosure/precheck.ts";
@@ -54,7 +55,7 @@ function recordEvidence(state: UserState, tile: SavedTile, chat: Chat) {
   const evidence = chatDisclosureEvidence(state, chat, true);
   (state.tileEvidence ??= {})[tile.id] = {
     sources: [...chat.privateSources ?? []], metadata: [...chat.modelMetadataSources ?? []],
-    tokens: matchingPrivateTokens([tile.title, tile.instructions ?? "", tileToMarkdown(tile.content)], evidence.privateTokens ?? []),
+    tokens: matchingPrivateTokens([tile.title, tile.instructions ?? "", tile.proposed?.instructions ?? "", tileToMarkdown(tile.content)], evidence.privateTokens ?? []),
     incomplete: !evidence.allowed(),
   };
 }
@@ -69,6 +70,9 @@ export interface TileChange {
   title?: string;
   content?: TileContent;
   instructions?: string;
+  /** Instructions that wait for the person to read them. Saving any instructions replaces them. */
+  proposed?: string;
+  look?: TileType | null;
   /** The conversation the change comes from. Its privacy marks stay with the tile. */
   chat?: Chat;
   /** The saved file this content was read from, or null when it no longer shows one. */
@@ -79,6 +83,12 @@ export interface TileChange {
   by: SavedTile["updatedBy"];
 }
 
+/** Calendar, Inbox and Tasks show the person's accounts and note. Only a task they typed while the note was away waits here. */
+function refuseOnPage(id: SavedTile["id"], { by, title, instructions }: TileChange) {
+  if (accountPageOf(id)) throw new TileError("denied", "This page shows the person's own accounts, which the app reads by itself. Nothing can be saved on it. Make a new tile instead.");
+  if (id === "tile_tasks" && (by === "assistant" || title !== undefined || instructions !== undefined)) throw new TileError("denied", "The Tasks page shows the person's to-do note, which the app reads by itself. Change the note instead, or make a new tile.");
+}
+
 const clean = (value: string, max: number) => value.replace(/\s+/g, " ").trim().slice(0, max);
 
 /** Creates a tile when `id` is missing. Otherwise changes only what is given. */
@@ -87,6 +97,7 @@ export function saveTile(userId: string, id: string | undefined, change: TileCha
   const saved = state.tiles ??= [];
   const before = id === undefined ? undefined : readTile(state, id);
   if (before && change.revision !== undefined && change.revision !== before.revision) throw new TileError("stale", "The tile changed since it was read. Read it again first.");
+  if (before) refuseOnPage(before.id, change);
   const content = change.content ?? before?.content;
   const title = change.title === undefined ? before?.title ?? "" : clean(change.title, MAX_TILE_TITLE);
   if (!content) throw new TileError("invalid", "Say what the tile shows.");
@@ -95,9 +106,11 @@ export function saveTile(userId: string, id: string | undefined, change: TileCha
   if (!before && saved.filter(tile => !isBuiltInTile(tile.id)).length >= MAX_TILES) throw new TileError("invalid", `You can keep up to ${MAX_TILES} tiles. Remove one first.`);
   const instructions = change.instructions === undefined ? before?.instructions : change.instructions.trim().slice(0, MAX_TILE_INSTRUCTIONS) || undefined;
   const rewritten = change.instructions !== undefined && instructions !== before?.instructions;
-  const after = rewritten
-    ? change.chat && { private: !!change.chat.privateSources?.length, untrusted: change.chat.untrustedContentRead === true }
-    : before?.instructionsAfterReading;
+  const read = change.chat && { private: !!change.chat.privateSources?.length, untrusted: change.chat.untrustedContentRead === true };
+  // What the person saves in place of a proposal may still have its words, so it keeps the proposal's limits.
+  const after = rewritten ? read ?? before?.proposed : before?.instructionsAfterReading;
+  const proposed = change.proposed ? { instructions: change.proposed.trim().slice(0, MAX_TILE_INSTRUCTIONS), ...read } : change.instructions === undefined ? before?.proposed : undefined;
+  const look = change.look === undefined ? before?.look : change.look ?? undefined;
   const artifactId = change.artifactId === undefined ? (change.content ? undefined : before?.artifactId) : change.artifactId ?? undefined;
   const chatId = change.content && change.chat ? change.chat.id : before?.chatId;
   const updateChatId = change.updateChatId ?? before?.updateChatId;
@@ -107,7 +120,8 @@ export function saveTile(userId: string, id: string | undefined, change: TileCha
   const tile: SavedTile = {
     id: fresh, title, content,
     ...(instructions ? { instructions } : {}),
-    ...(instructions && after && (after.private || after.untrusted) ? { instructionsAfterReading: after } : {}),
+    ...(instructions && after && (after.private || after.untrusted) ? { instructionsAfterReading: { private: after.private, untrusted: after.untrusted } } : {}),
+    ...(proposed ? { proposed } : {}), ...(look ? { look } : {}),
     ...(chatId ? { chatId } : {}), ...(artifactId ? { artifactId } : {}), ...(updateChatId ? { updateChatId } : {}),
     createdAt: before?.createdAt || now, updatedAt: shown ? now : before?.updatedAt ?? now,
     updatedBy: shown ? change.by : before?.updatedBy ?? change.by,
@@ -171,6 +185,46 @@ function changeStart(userId: string, change: (layout: StartLayout) => StartLayou
   return true;
 }
 
+/** The layout as it is now, with a mark that tells whether it changed since. */
+export function startNow(userId: string): { layout: StartLayout; mark: string } | undefined {
+  const { startLayout } = user(userId).settings;
+  const layout = startLayout ? readStart(startLayout) : STARTER_LAYOUT;
+  return layout ? { layout, mark: createHash("sha256").update(writeStart(layout)).digest("hex").slice(0, 8) } : undefined;
+}
+
+export interface Arrangement { mark: string; tiles: readonly { name: string; size?: TileSize }[]; tabs?: readonly string[] }
+/** Arranges the whole page at once, as the person asked. How it was before stays until they keep the new one or change it. */
+export function arrangeStart(userId: string, { mark, tiles, tabs }: Arrangement): StartLayout {
+  const state = user(userId), now = startNow(userId);
+  if (!now) throw new TileError("unavailable", "Start's layout could not be read. The person can reset it on Start with Edit tiles.");
+  if (mark !== now.mark) throw new TileError("stale", "Start changed since you looked. Call tile_read again without a tile_id.");
+  const own = new Set(listTiles(state).map(tile => tile.id));
+  const there = (name: string): name is TileId => isTileId(name) && own.has(name);
+  const once = (names: readonly string[]) => { if (new Set(names).size < names.length) throw new TileError("invalid", "Name each one only once."); };
+  once(tiles.map(tile => tile.name));
+  const wall = tiles.map(({ name, size }): StartTile => {
+    if (!isAppTile(name) && !there(name)) throw new TileError("invalid", `There is no tile called ${name.slice(0, 40)}. tile_read lists them all.`);
+    const sizes = sizesOf(name), kept = now.layout.tiles.find(tile => tile.name === name)?.size;
+    if (size && !sizes.includes(size)) throw new TileError("invalid", `${name} can only be ${sizes.join(" or ")}.`);
+    return { name, size: size ?? kept ?? (isAppTile(name) ? sizes[0] ?? "small" : TILE_CATALOG[readTile(state, name).content.type].startsAt) };
+  });
+  if (!wall.length) throw new TileError("invalid", "Leave at least one tile.");
+  if (state.settings.canvas !== true && [...tiles.map(tile => tile.name), ...tabs ?? []].includes("canvas")) throw new TileError("invalid", "canvas is turned off in Settings.");
+  const across = (tabs ?? now.layout.tabs).filter(name => name !== "start").map((name): StartTab => {
+    if (!isAppTab(name) && !there(name)) throw new TileError("invalid", `There is no page called ${name.slice(0, 40)}. tile_read lists them all.`);
+    return name;
+  });
+  once(across);
+  if (across.length >= MAX_TABS) throw new TileError("invalid", `There is room for ${MAX_TABS} tabs, Start included.`);
+  const next: StartLayout = { tabs: ["start", ...across], tiles: wall };
+  const { settings } = state, before = settings.startUndo ?? { layout: settings.startLayout ?? null };
+  if (writeStart(next) !== writeStart(now.layout)) {
+    commitPermission(settings, { startLayout: writeStart(next), startUndo: before });
+    emit(userId, { type: "settings", settings });
+  }
+  return next;
+}
+
 /** Puts a tile on the wall, or changes its size there. */
 export const placeTile = (userId: string, id: TileId, size: TileSize) => changeStart(userId, ({ tabs, tiles }) => ({
   tabs, tiles: tiles.some(tile => tile.name === id) ? tiles.map(tile => tile.name === id ? { name: id, size } : tile) : [...tiles, { name: id, size }],
@@ -187,17 +241,22 @@ export function addTab(userId: string, id: TileId): boolean {
   return read && added;
 }
 
-/** Removes a tile everywhere. A built-in one is emptied instead, because its page is part of the app. */
+/** Takes a tile out of the profile. Its privacy marks go too, or stay with the tile that takes its place. */
+export function takeOut(state: UserState, id: TileId, next?: SavedTile) {
+  const marks = state.tileEvidence?.[id];
+  state.tiles = [...(state.tiles ?? []).filter(item => item.id !== id), ...(next ? [next] : [])];
+  if (!marks || !state.tileEvidence) return;
+  delete state.tileEvidence[id];
+  if (next) state.tileEvidence[next.id] = marks;
+}
+
+/** Removes a tile everywhere. */
 export function deleteTile(userId: string, id: string): void {
   const state = user(userId);
   const tile = readTile(state, id);
-  state.tiles = (state.tiles ?? []).filter(item => item.id !== tile.id);
-  if (state.tileEvidence) delete state.tileEvidence[tile.id];
+  if (isBuiltInTile(tile.id)) throw new TileError("denied", "That page is part of the app.");
+  takeOut(state, tile.id);
   save();
-  if (isBuiltInTile(tile.id)) {
-    emit(userId, { type: "tile", tile: builtIn(tile.id) });
-    return;
-  }
   emit(userId, { type: "tile.removed", id: tile.id });
   changeStart(userId, layout => ({ tabs: layout.tabs.filter(tab => tab !== tile.id), tiles: layout.tiles.filter(item => item.name !== tile.id) }));
 }

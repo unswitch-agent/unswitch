@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { TELEBEE_LANGUAGES, TELEBEE_VOICES, type TelebeeContactGroup, type TelebeeLanguage, type TelebeeVoice } from "@shared/telebee";
-import { Button, Switch } from "@/design/ui";
+import { Button, Select, Switch } from "@/design/ui";
 import { usePluginStatus } from "@/features/skills/usePluginStatus";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -116,19 +116,18 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
         <div className="space-y-2.5">
           <label className="block space-y-1 text-xs font-medium text-ink">
             <span>{t("telebee.groups.select")}</span>
-            <select
+            <Select
               value={selectedId}
-              onChange={(e) => {
+              onChange={chosen => {
                 setMsg(undefined);
                 setError(undefined);
-                loadIntoForm(groups.find((g) => g.id === e.target.value));
+                loadIntoForm(groups.find((g) => g.id === chosen));
               }}
-              className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
             >
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>{g.name}</option>
               ))}
-            </select>
+            </Select>
           </label>
 
           {isPassthrough ? (
@@ -147,23 +146,21 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                 </label>
                 <label className="space-y-1 text-xs text-ink">
                   <span>{t("telebee.groups.voice")}</span>
-                  <select
+                  <Select
                     value={voice}
-                    onChange={(e) => setVoice(e.target.value as TelebeeVoice)}
-                    className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
+                    onChange={chosen => setVoice(chosen as TelebeeVoice)}
                   >
                     {TELEBEE_VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
-                  </select>
+                  </Select>
                 </label>
                 <label className="space-y-1 text-xs text-ink">
                   <span>{t("telebee.groups.language")}</span>
-                  <select
+                  <Select
                     value={language}
-                    onChange={(e) => setLanguage(e.target.value as TelebeeLanguage)}
-                    className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
+                    onChange={chosen => setLanguage(chosen as TelebeeLanguage)}
                   >
                     {TELEBEE_LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
-                  </select>
+                  </Select>
                 </label>
               </div>
 

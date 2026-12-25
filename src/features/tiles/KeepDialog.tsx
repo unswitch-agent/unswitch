@@ -9,10 +9,10 @@ import { mainChatText } from "@/features/chat/activityModel";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
+import { type Refresh, RefreshFields, refreshFor } from "./RefreshFields";
 import { changeTile } from "./savedTiles";
 import { SizePreviews } from "./SizePreviews";
 import { useMinute } from "./useMinute";
-import { isRepeat, RepeatSelect, repeatSpec } from "./TileDetails";
 
 /** What a result looks like at every size, what to call it, and whether the assistant keeps it up to date. */
 export function KeepDialog({ message, artifactId, onClose }: { message: ChatMessage; artifactId?: string; onClose: () => void }) {
@@ -30,7 +30,8 @@ export function KeepDialog({ message, artifactId, onClose }: { message: ChatMess
   const [size, setSize] = useState<TileSize>(TILE_CATALOG[content.type].startsAt);
   const [keep, setKeep] = useState<"now" | "current">("now");
   const [instructions, setInstructions] = useState(mainChatText(asked?.parts ?? []).trim().slice(0, MAX_TILE_INSTRUCTIONS));
-  const [repeat, setRepeat] = useState("morning");
+  const [chosen, setRefresh] = useState<Refresh>({ every: "daily", at: "07:00" });
+  const refresh = refreshFor(content.type, chosen);
   const [busy, setBusy] = useState(false);
   const now = useMinute();
   const written = instructions.trim();
@@ -41,7 +42,7 @@ export function KeepDialog({ message, artifactId, onClose }: { message: ChatMess
       title: title.trim(), size, source: artifactId ? { artifactId } : { chatId: message.chatId, messageId: message.id },
       ...(keep === "current" ? { instructions: written } : {}),
     }));
-    if (tile && keep === "current" && isRepeat(repeat)) await attempt(() => api.scheduleTile(tile.id, repeatSpec(repeat)));
+    if (tile && keep === "current" && refresh !== "custom") await attempt(() => api.scheduleTile(tile.id, refresh));
     setBusy(false);
     if (!tile) return;
     useApp.getState().toast(t("tile.keep.done", { name: tile.title }), "ok");
@@ -63,7 +64,7 @@ export function KeepDialog({ message, artifactId, onClose }: { message: ChatMess
           <Field label={t("tile.shows")} hint={t("tile.showsHint")} htmlFor={`${field}-shows`}>
             <TextArea id={`${field}-shows`} rows={3} value={instructions} maxLength={MAX_TILE_INSTRUCTIONS} onChange={event => setInstructions(event.target.value)} />
           </Field>
-          <Field label={t("tile.repeat")} htmlFor={`${field}-repeat`}><RepeatSelect id={`${field}-repeat`} value={repeat} onChange={setRepeat} /></Field>
+          <RefreshFields id={`${field}-repeat`} type={content.type} value={refresh} hint={t("tile.repeatHint")} onChange={setRefresh} />
         </>}
         <section aria-label={t("start.size")}>
           <h3 className="ui-label mb-2">{t("start.size")}</h3>

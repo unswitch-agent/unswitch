@@ -13,7 +13,7 @@ import {
 import { Check, ChevronDown, ExternalLink, Info, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { ProviderMark } from "@/design/icons";
-import { Button, Card, Modal, Notice, SectionTitle, Segmented, SettingRow, StatusPill } from "@/design/ui";
+import { Button, Card, Modal, Notice, SectionTitle, Segmented, Select, SettingRow, StatusPill } from "@/design/ui";
 import { EFFORT_LABEL_KEY } from "@/features/chat/ModelPicker";
 import { groupProviders, type ProviderGroup } from "@/features/models/ProviderList";
 import { SearchableModelMenu } from "@/features/models/SearchableModelMenu";
@@ -88,20 +88,20 @@ export function ModelSection() {
           </SettingRow>
 
           <SettingRow title={t("watch.route")} description={t("watch.routeHelp")}>
-            <select aria-label={t("watch.route")} className="max-w-full rounded-lg border border-line-strong bg-surface p-2 text-sm"
+            <Select aria-label={t("watch.route")}
               value={routing?.autoRoutingEnabled ? routing.preference : "off"}
-              onChange={e => {
-                const value = e.target.value;
+              onChange={chosen => {
+                const value = chosen;
                 void useApp.getState().patchSettings({routing: {
                   ...routing, autoRoutingEnabled: value !== "off",
                   preference: value === "private" || value === "best-quality" ? value : "balanced",
                 }});
-              }}>
+              }} className="max-w-full">
               <option value="off">{t("watch.off")}</option>
               <option value="private">{t("watch.private")}</option>
               <option value="balanced">{t("watch.balanced")}</option>
               <option value="best-quality">{t("watch.quality")}</option>
-            </select>
+            </Select>
           </SettingRow>
           {providers.some(p => p.id === "local" && p.status === "ready" && p.models.length >= 2) &&
             <SettingRow stack title={t("watch.compare")} description={t("watch.compareHelp")}>

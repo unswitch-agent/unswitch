@@ -1,8 +1,8 @@
-// The folders of every mail account on the page. They are looked up when the person opens the menu, and kept for this visit.
-import { Archive, ChevronDown, File, Folder, FolderInput, Inbox, Mails, Send, ShieldAlert, Star, Trash2 } from "lucide-react";
+// The folders of every mail account on the page. The menu shows the ones from last time at once and looks them up behind it.
+import { Archive, ChevronDown, File, Folder, Inbox, Mails, Send, ShieldAlert, Star, Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { MailFolder, PageAccount } from "@shared/pages";
-import { Button, IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Spinner } from "@/design/ui";
+import { Button, Menu, MenuItem, MenuLabel, MenuSeparator, Spinner } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { pageApi } from "./pageApi";
 import type { ShownAccount } from "./pageAccounts";
@@ -25,7 +25,10 @@ export function useFolders() {
       const key = accountKey(account);
       if (known[key] !== undefined && known[key] !== "failed" && !again) continue;
       if (known[key] === undefined || known[key] === "failed") setKnown(all => ({ ...all, [key]: "wait" }));
-      void pageApi.folders(account).then(({ folders }) => folders.toSorted((a, b) => rank(a) - rank(b)), () => "failed" as const).then(found => setKnown(all => ({ ...all, [key]: found })));
+      const show = ({ folders }: { folders: MailFolder[] }) => setKnown(all => ({ ...all, [key]: folders.toSorted((a, b) => rank(a) - rank(b)) }));
+      const ask = (kept: boolean) => pageApi.folders(account, kept);
+      // Folders that are on screen stay there when the second look fails.
+      void ask(!again || !Array.isArray(known[key])).then(found => { show(found); return found.kept && ask(false).then(show, () => undefined); }, () => setKnown(all => Array.isArray(all[key]) ? all : { ...all, [key]: "failed" }));
     }
   };
   return { of: (account: PageAccount) => known[accountKey(account)], look };
@@ -76,10 +79,10 @@ export function FolderMenu({ accounts, folders, place, onPlace }: { accounts: re
 /** Messages can't go to a folder that is only a view of others, or that the account fills by itself. */
 const NOT_A_PLACE = new Set(["starred", "drafts", "sent", "all"]);
 
-export function MoveMenu({ account, folders, from, onMove }: { account: PageAccount; folders: Folders; from?: string; onMove: (folder: MailFolder) => void }) {
+export function MoveMenu({ account, folders, from, onMove, trigger }: { account: PageAccount; folders: Folders; from?: string; onMove: (folder: MailFolder) => void; trigger: ReactNode }) {
   const t = usePageT();
   return (
-    <Menu align="end" contentClassName="w-64" onOpenChange={open => { if (open) folders.look([account]); }} trigger={<IconButton size="lg" label={t("mail.move")}><FolderInput className="size-5" /></IconButton>}>
+    <Menu align="end" contentClassName="w-64" onOpenChange={open => { if (open) folders.look([account]); }} trigger={trigger}>
       <MenuLabel>{t("mail.move")}</MenuLabel>
       <Items found={folders.of(account)} onRetry={() => folders.look([account])} onPick={onMove}
         leave={folder => folder.ref === from || !from && folder.role === "inbox" || folder.role !== undefined && NOT_A_PLACE.has(folder.role)} />

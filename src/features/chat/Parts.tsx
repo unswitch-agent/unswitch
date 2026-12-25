@@ -3,7 +3,7 @@ import { otherAppAccessLabel } from "@/features/connections/shared";
 import { isBrowserModelSwitch } from "@/features/voice/voiceApproval";
 import { sendApproval } from "@/lib/disclosureDecision";
 import { acceptDecisionClick } from "@/lib/decisionGuard";
-import { ErrorBoundary } from "@/design/ErrorBoundary";
+import { ErrorBoundary, lazyImport } from "@/design/ErrorBoundary";
 import { AppIcon, ArtifactIcon } from "@/design/icons";
 import { Button, buttonClass, cn, Segmented, StatusPill } from "@/design/ui";
 import { rememberApproval, type RememberChoice } from "@/lib/webApproval";
@@ -15,7 +15,7 @@ import { safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
 import type { ApprovalPart, ArtifactPart, ChatMessage, ConnectPart, LinkPart, MemoryPart } from "@shared/types";
 import { Brain, Check, CircleAlert, CircleSlash, Play, Undo2, X } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { Suspense, useState } from "react";
 import { Link, Navigate, useInRouterContext } from "react-router";
 import { resolveApprovalPresentation } from "./approvalPresentation";
 import { ApprovalCardBody } from "./ApprovalCardBody";
@@ -25,7 +25,7 @@ import { ScheduleApprovalDetails } from "./ScheduleApprovalDetails";
 import { AudioPlayer } from "./AudioPlayer";
 import { useAudioUrl } from "./useAudioUrl";
 
-const FileCover = lazy(() => import("@/features/files/FileCover").then((m) => ({ default: m.FileCover })));
+const FileCover = lazyImport(() => import("@/features/files/FileCover"), m => m.FileCover);
 
 // ---------- Review before acting ----------
 

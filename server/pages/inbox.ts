@@ -1,28 +1,27 @@
-// The Inbox page's mail: who wrote, about what and when, for the newest messages of each account. A message's text is read
-// when the person opens it, and goes straight to their window. Nothing here is saved, and reading never marks anything as read.
+// The Inbox page's mail: who wrote, about what and when, for the newest messages of each account, and the text of one the
+// person opens. mail-store.ts keeps what was read, so the next look at it is immediate. Reading never marks anything as read.
 import { createHash } from "node:crypto";
 import { mailRef, readMailRef, type MailPlace } from "../../shared/page-changes.ts";
-import { accountOnly, type FolderPage, type FolderRole, type InboxSource, isMailApp, type MailFolder, MAX_PAGE_MESSAGES, type OpenMessage, type PageAccount, type PageMessage, samePageAccount } from "../../shared/pages.ts";
+import { accountOnly, type FolderPage, type FolderRole, type InboxSource, isFreeToRead, isMailApp, type MailFolder, type MailFound, MAX_MAIL_QUERY, MAX_PAGE_MESSAGES, type OpenMessage, type PageAccount, type PageMessage, samePageAccount } from "../../shared/pages.ts";
 import { translator } from "../../shared/messages.ts";
-import { mailFolders, newestMail, oneFile, oneMessage } from "../connectors/direct/mail-page.ts";
-import type { DirectMailAppId } from "../connectors/direct/mail-rules.ts";
+import { mailFolders, newestMail, oneFile, oneMessage, someMessages } from "../connectors/direct/mail-page.ts";
+import type { ReadMailBodyResult } from "../broker/direct-mail-transport.ts";
+import { type DirectMailAppId, MAX_MAIL_READ_BATCH } from "../connectors/direct/mail-rules.ts";
 import { listDirectSecrets } from "../connectors/direct/store.ts";
 import { emailForPerson } from "../html-text.ts";
 import { user, type UserState } from "../store/db.ts";
 import { hostedReader } from "./hosted.ts";
-import { hostedFolders, hostedMail, hostedMessage, type MailRow, type MailText } from "./hosted-mail.ts";
+import { hostedFolders, hostedMail, hostedMessage, type MailRow, type MailWish } from "./hosted-mail.ts";
 import { mailHtml } from "./mail-html.ts";
+import { findByMessageId, findMail, keepFolders, keepList, keepText, mailBox, type MailText } from "./mail-store.ts";
 import { PageError } from "./page-error.ts";
 import { type Look, lookAt, pageRefresher } from "./refresh.ts";
 import { connected, inboxShelf } from "./shown-accounts.ts";
 
 const MAX_TEXT = 200_000, MAX_FOLDERS = 100;
+/** How many of the newest messages have their text read ahead, where that costs nothing. */
+const AHEAD = 20;
 const clean = (value: string, length: number) => value.replace(/\p{Cf}/gu, "").replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, length);
-
-/** Where each listed message is, by the ID its row has. A folder's list replaces the one it had before. */
-type Known = { account: PageAccount; ref: string; folder: string };
-const places = new WeakMap<UserState, Map<string, Known>>();
-const INBOX = "";
 
 /** A name that looks like an address could pretend to be someone else, so then the real address is shown. */
 function sender(value: string): { from: string; address?: string } {
@@ -45,11 +44,11 @@ function ownAddress(state: UserState, account: PageAccount): string | undefined 
   return label && /^[^\s@]+@[^\s@]+$/.test(label) ? label : undefined;
 }
 
-async function newest(userId: string, { account, signal, run }: Look, folder?: string): Promise<MailRow[]> {
+async function newest(userId: string, { account, signal, run }: Look, { folder, query, messageId }: MailWish = {}): Promise<MailRow[]> {
   const { app } = account;
   if (!isMailApp(app)) throw new Error("This account has no mail.");
-  if (app === "gmail" || app === "outlook") return run(() => hostedMail(app, hostedReader(userId, account.accountId, signal), MAX_PAGE_MESSAGES, folder));
-  const { authorize, read } = newestMail(app, secretOf(app, account), MAX_PAGE_MESSAGES, folder);
+  if (app === "gmail" || app === "outlook") return run(() => hostedMail(app, hostedReader(userId, account.accountId, signal), MAX_PAGE_MESSAGES, { folder, query, messageId }));
+  const { authorize, read } = newestMail(app, secretOf(app, account), MAX_PAGE_MESSAGES, folder, { words: query?.split(" ").slice(0, 8), messageId });
   return (await run(read, authorize)).map(({ uid, uidValidity, from, to, subject, receivedAt, unread }) => ({
     ref: mailRef({ folder: folder ?? "INBOX", uid, uidValidity }), unread, ...(receivedAt ? { at: new Date(receivedAt).toISOString() } : {}), to,
     // The assistant's tools name what is missing in English. The page says it in the person's language.
@@ -57,16 +56,12 @@ async function newest(userId: string, { account, signal, run }: Look, folder?: s
   }));
 }
 
-/** Rows for the window, and a note of where each message is so it can be opened. */
-function listed(userId: string, source: PageAccount, folder: string, rows: readonly MailRow[]): PageMessage[] {
+/** Rows for the window. `ref` says where a message is, so it can be opened. */
+function listed(userId: string, source: PageAccount, rows: readonly MailRow[], inbox = false): PageMessage[] {
   const state = user(userId), account = accountOnly(source), t = translator(state.settings.locale);
-  const known = places.get(state) ?? new Map<string, Known>();
-  for (const [id, place] of known) if (place.folder === folder && samePageAccount(place.account, account)) known.delete(id);
-  places.set(state, known);
-  const own = folder ? ownAddress(state, account)?.toLowerCase() : undefined;
+  const own = inbox ? undefined : ownAddress(state, account)?.toLowerCase();
   return rows.slice(0, MAX_PAGE_MESSAGES).map((row): PageMessage => {
     const id = createHash("sha256").update(JSON.stringify([account, row.ref])).digest("hex").slice(0, 24);
-    known.set(id, { account, ref: row.ref, folder });
     const { from, address } = sender(row.sender), preview = clean(row.preview ?? "", 300);
     // In Sent and Drafts every sender is the person. Whom they wrote to says more.
     const to = own && address?.toLowerCase() === own && row.to ? clean(sender(/^[^<]*<[^<>]+>/.exec(row.to)?.[0] ?? row.to.split(",")[0] ?? "").from, 120) : "";
@@ -78,41 +73,98 @@ function listed(userId: string, source: PageAccount, folder: string, rows: reado
 }
 
 export const refreshInbox = pageRefresher(inboxShelf, async (userId, look): Promise<InboxSource> =>
-  ({ ...accountOnly(look.account), messages: listed(userId, look.account, INBOX, await newest(userId, look)) }));
+  ({ ...accountOnly(look.account), messages: listed(userId, look.account, await newest(userId, look), true) }));
 
 const ROLES: Record<string, FolderRole> = { "\\Inbox": "inbox", "\\Flagged": "starred", "\\Drafts": "drafts", "\\Sent": "sent", "\\Archive": "archive", "\\All": "all", "\\Junk": "junk", "\\Trash": "trash" };
 
-/** One account's folders, looked up when the person asks for them. */
-export async function inboxFolders(userId: string, account: PageAccount): Promise<{ folders: MailFolder[] }> {
+async function foldersOf(userId: string, { account, signal, run }: Look): Promise<MailFolder[]> {
   const { app } = account;
-  if (!isMailApp(app)) throw new PageError(404, "This account has no mail.");
-  const answer = await lookAt(inboxShelf, userId, account, async ({ signal, run }): Promise<MailFolder[]> => {
-    if (app === "gmail" || app === "outlook") return run(() => hostedFolders(app, hostedReader(userId, account.accountId, signal)));
-    const { authorize, read } = mailFolders(app, secretOf(app, account));
-    return (await run(read, authorize)).map(({ path, specialUse, unseen }) => {
-      const role = path.toUpperCase() === "INBOX" ? "inbox" : specialUse ? ROLES[specialUse] : undefined;
-      // Some servers keep every folder below the inbox. That says nothing to a person.
-      const name = path.replace(/^(?:INBOX[./](?=.)|\[(?:Gmail|Google Mail)\]\/)/i, "").replace(/[/]/g, " / ");
-      return { ref: path, name: clean(name, 120) || path, ...(role ? { role } : {}), ...(unseen && role !== "trash" && role !== "junk" ? { unread: unseen } : {}) };
-    });
+  if (!isMailApp(app)) throw new Error("This account has no mail.");
+  if (app === "gmail" || app === "outlook") return run(() => hostedFolders(app, hostedReader(userId, account.accountId, signal)));
+  const { authorize, read } = mailFolders(app, secretOf(app, account));
+  return (await run(read, authorize)).map(({ path, specialUse, unseen }) => {
+    const role = path.toUpperCase() === "INBOX" ? "inbox" : specialUse ? ROLES[specialUse] : undefined;
+    // Some servers keep every folder below the inbox. That says nothing to a person.
+    const name = path.replace(/^(?:INBOX[./](?=.)|\[(?:Gmail|Google Mail)\]\/)/i, "").replace(/[/]/g, " / ");
+    return { ref: path, name: clean(name, 120) || path, ...(role ? { role } : {}), ...(unseen && role !== "trash" && role !== "junk" ? { unread: unseen } : {}) };
   });
+}
+
+/** What is kept of an account, as long as the page shows it. */
+function keptOf(userId: string, account: PageAccount) {
+  const state = user(userId);
+  if (!inboxShelf.read(state).some(source => samePageAccount(source, account))) throw new PageError(404, "This account is not shown here.");
+  return mailBox(state, account);
+}
+
+/** One account's folders. `kept`: as they were last time, when they are known. */
+export async function inboxFolders(userId: string, account: PageAccount, kept = false): Promise<{ folders: MailFolder[]; kept?: true }> {
+  const known = keptOf(userId, account).folders;
+  if (kept && known) return { folders: known, kept: true };
+  const answer = await lookAt(inboxShelf, userId, account, look => foldersOf(userId, look));
   if (!answer) throw new PageError(409, "The folders could not be read.");
-  return { folders: answer.found.slice(0, MAX_FOLDERS) };
+  const folders = answer.found.slice(0, MAX_FOLDERS);
+  keepFolders(user(userId), account, folders);
+  return { folders };
 }
 
-/** The newest messages of one folder. They go to the window and are not kept. */
-export async function folderMessages(userId: string, account: PageAccount, folder: string): Promise<FolderPage> {
-  const answer = await lookAt(inboxShelf, userId, account, look => newest(userId, look, folder));
+/** The newest messages of one folder. `kept`: as they were last time, when they are known. */
+export async function folderMessages(userId: string, account: PageAccount, folder: string, kept = false): Promise<FolderPage> {
+  const known = keptOf(userId, account).lists.get(folder);
+  if (kept && known) return known;
+  const answer = await lookAt(inboxShelf, userId, account, look => newest(userId, look, { folder }));
   if (!answer) throw new PageError(409, "This folder could not be read.");
-  return { messages: listed(userId, account, folder, answer.found), ...(answer.found.length >= MAX_PAGE_MESSAGES ? { partial: true } : {}) };
+  const page: FolderPage = { messages: listed(userId, account, answer.found), ...(answer.found.length >= MAX_PAGE_MESSAGES ? { partial: true } : {}), checkedAt: Date.now() };
+  keepList(user(userId), account, folder, page);
+  return page;
 }
 
-function placeOf(userId: string, id: string): { account: PageAccount; app: PageAccount["app"]; place: MailPlace } {
-  const known = places.get(user(userId))?.get(id);
-  const place = known && readMailRef(known.account.app, known.ref);
-  if (!known || !place || !inboxShelf.read(user(userId)).some(source => samePageAccount(source, known.account))) throw new PageError(404, "This message is no longer here.");
-  return { account: known.account, app: known.account.app, place };
+/** Where to look when no folder is named. A mail server searches one folder at a time, so the ones people file things in come first. */
+async function searchedFolders(userId: string, look: Look): Promise<(string | undefined)[]> {
+  if (look.account.app === "gmail" || look.account.app === "outlook") return [undefined];
+  let { folders } = mailBox(user(userId), look.account);
+  if (!folders) keepFolders(user(userId), look.account, folders = (await foldersOf(userId, look)).slice(0, MAX_FOLDERS));
+  const of = (role: FolderRole) => folders.find(folder => folder.role === role)?.ref;
+  const all = of("all");
+  return all ? [all] : ["INBOX", of("archive"), of("sent")].filter(folder => folder !== undefined);
 }
+
+/** Looks in every account on the page, or in the folder that is open. An account that fails leaves the others alone. */
+async function lookFor(userId: string, wish: Omit<MailWish, "folder">, only?: { account: PageAccount; folder: string }): Promise<{ found: MailFound[] }> {
+  const accounts = inboxShelf.read(user(userId)).filter(source => source.problem !== "off" && (!only || samePageAccount(source, only.account))).map(accountOnly);
+  return { found: await Promise.all(accounts.map(async (account): Promise<MailFound> => {
+    const answer = await lookAt(inboxShelf, userId, account, async look => {
+      const rows: MailRow[] = [];
+      for (const folder of only ? [only.folder] : await searchedFolders(userId, look)) rows.push(...await newest(userId, look, { folder, ...wish }));
+      return rows.sort((a, b) => Date.parse(b.at ?? "") - Date.parse(a.at ?? "") || 0);
+    });
+    if (!answer) return { ...account, messages: [], problem: true };
+    const messages = listed(userId, account, answer.found);
+    keepList(user(userId), account, null, { messages });
+    return { ...account, messages };
+  })) };
+}
+
+export async function searchMail(userId: string, words: string, only?: { account: PageAccount; folder: string }): Promise<{ found: MailFound[] }> {
+  const query = clean(words, MAX_MAIL_QUERY);
+  if (!query) throw new PageError(400, "Say what to look for.");
+  return lookFor(userId, { query }, only);
+}
+/** The email that a task or an event links to. */
+export async function linkedMessage(userId: string, messageId: string): Promise<{ found: MailFound[] }> {
+  const known = findByMessageId(user(userId), messageId);
+  return known ? { found: [{ ...accountOnly(known.account), messages: [known.message] }] } : lookFor(userId, { messageId });
+}
+
+function placeOf(userId: string, id: string): { account: PageAccount; app: PageAccount["app"]; place: MailPlace; message: PageMessage } {
+  const known = findMail(user(userId), id);
+  const place = known && readMailRef(known.account.app, known.message.ref);
+  if (!known || !place) throw new PageError(404, "This message is no longer here.");
+  return { ...known, app: known.account.app, place };
+}
+
+const directText = ({ text, html, to, cc, replyTo, messageId, attachments, pictures }: ReadMailBodyResult): MailText =>
+  ({ plain: text, html, to, cc, replyTo, messageId, pictures, files: attachments.map(({ part, filename = "", contentType, size }) => ({ name: filename, type: contentType, size, part })) });
 
 async function textOf(userId: string, { account, signal, run }: Look, place: MailPlace): Promise<MailText> {
   const { app } = account;
@@ -123,29 +175,49 @@ async function textOf(userId: string, { account, signal, run }: Look, place: Mai
   }
   if ("id" in place) throw new Error("This message is no longer here.");
   const { authorize, read } = oneMessage(app, secretOf(app, account), place);
-  const { text, html, to, cc, replyTo, messageId, attachments, pictures } = await run(read, authorize);
-  return { plain: text, html, to, cc, replyTo, messageId, pictures, files: attachments.map(({ part, filename = "", contentType, size }) => ({ name: filename, type: contentType, size, part })) };
+  return directText(await run(read, authorize));
 }
 
-/** Messages the person is on, with where each one is. A folder is not kept, so its list is looked up again. */
-export async function messagesOnPage(userId: string, ids: readonly string[]): Promise<{ account: PageAccount; place: MailPlace; message: PageMessage }[]> {
-  const known = places.get(user(userId)), wanted = ids.flatMap(id => known?.get(id) ?? []);
-  const lists = [...new Map(wanted.map(place => [JSON.stringify([place.account, place.folder]), place])).values()];
-  const rows = (await Promise.all(lists.map(async ({ account, folder }) => folder === INBOX
-    ? inboxShelf.read(user(userId)).find(source => samePageAccount(source, account))?.messages ?? []
-    : (await folderMessages(userId, account, folder)).messages))).flat();
-  return ids.flatMap(id => {
-    const message = rows.find(row => row.id === id);
-    return message && places.get(user(userId))?.has(id) ? [{ ...placeOf(userId, id), message }] : [];
-  });
+const reading = new Set<string>();
+/** Reads the text of the newest messages before anyone opens them, from accounts where that costs nothing. */
+export async function readAhead(userId: string): Promise<void> {
+  const state = user(userId);
+  await Promise.all(inboxShelf.read(state).map(async source => {
+    const { app } = source, account = accountOnly(source), key = JSON.stringify(account);
+    if (source.problem || reading.has(key) || !isFreeToRead(app) || !isMailApp(app)) return;
+    const { texts } = mailBox(state, account);
+    const missing = source.messages.slice(0, AHEAD).flatMap(({ ref }) => { const place = texts.has(ref) ? undefined : readMailRef(app, ref); return place && "uid" in place ? [place] : []; });
+    reading.add(key);
+    try {
+      for (let index = 0; index < missing.length; index += MAX_MAIL_READ_BATCH) {
+        const some = missing.slice(index, index + MAX_MAIL_READ_BATCH), [{ folder, uidValidity } = { folder: "INBOX", uidValidity: "" }] = some;
+        // Nobody asked for this, so a failure is not theirs to see. The message is read again when they open it.
+        const answer = await lookAt(inboxShelf, userId, account, ({ run }) => {
+          const { authorize, read } = someMessages(app, secretOf(app, account), folder, uidValidity, some.map(({ uid }) => uid));
+          return run(read, authorize);
+        }, { quiet: true });
+        if (!answer) return;
+        for (const item of answer.found) if (item.ok) keepText(user(userId), account, mailRef({ folder, uid: item.uid, uidValidity }), directText(item.message));
+      }
+    } finally { reading.delete(key); }
+  }));
 }
 
-/** Reads one message of the list for the person who opened it. */
+/** Messages the person is on, with where each one is. */
+export const messagesOnPage = (userId: string, ids: readonly string[]) =>
+  ids.flatMap(id => findMail(user(userId), id) ? [placeOf(userId, id)] : []);
+
+/** One message of a list, for the person who opened it. */
 export async function openMessage(userId: string, id: string): Promise<OpenMessage> {
-  const { account, place } = placeOf(userId, id);
-  const answer = await lookAt(inboxShelf, userId, account, look => textOf(userId, look, place));
-  if (!answer) throw new PageError(409, "This message could not be read.");
-  const { plain, html, to, cc = "", replyTo = "", messageId = "", files, hasFiles, pictures = [] } = answer.found;
+  const { account, place, message } = placeOf(userId, id);
+  let found = mailBox(user(userId), account).texts.get(message.ref);
+  if (!found) {
+    const answer = await lookAt(inboxShelf, userId, account, look => textOf(userId, look, place));
+    if (!answer) throw new PageError(409, "This message could not be read.");
+    found = answer.found;
+    keepText(user(userId), account, message.ref, found);
+  }
+  const { plain, html, to, cc = "", replyTo = "", messageId = "", files, hasFiles, pictures = [] } = found;
   const { text, links } = emailForPerson(plain, html);
   const rich = mailHtml(html);
   const inside = rich?.inside.map(cid => pictures.find(item => item.cid === cid)?.part ?? null) ?? [];

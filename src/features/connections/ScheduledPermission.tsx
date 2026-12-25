@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { SCHEDULED_READ_CHOICES, type ScheduledReadChoice } from "@shared/scheduled-connectors";
 import type { ReusableConsentKind } from "@shared/consent-registry";
+import { Select } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { attempt } from "@/lib/store";
 import { InactiveScheduledGrant } from "./InactiveScheduledGrant";
@@ -51,11 +52,10 @@ export function ScheduledPermissionSelect({ choice, unconfirmed }: { choice: Sch
         {!usable ? (
           <InactiveScheduledGrant label={label} reason={choice.inactive} disabled={saving} onRevoke={() => void change("revoke")} />
         ) : (
-          <select aria-label={label} value={value} disabled={saving}
-            onChange={event => { const next = options.find(o => o.value === event.target.value); if (next && !next.disabled) void change(next.value); }}
-            className="min-h-11 w-full shrink-0 rounded-lg border border-line-strong bg-surface px-2.5 text-sm text-ink sm:w-auto sm:min-w-44 sm:max-w-[55%]">
+          <Select aria-label={label} value={value} disabled={saving}
+            onChange={chosen => { const next = options.find(o => o.value === chosen); if (next && !next.disabled) void change(next.value); }} className="w-full shrink-0 sm:w-auto sm:min-w-44 sm:max-w-[55%]">
             {options.map(o => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
-          </select>
+          </Select>
         )}
       </div>
       {usable && <p className="text-xs text-ink-3">{unconfirmed ? t("schedules.unconfirmed") : choice.hints[value]}</p>}

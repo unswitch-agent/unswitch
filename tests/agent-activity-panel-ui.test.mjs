@@ -343,7 +343,6 @@ test("resolveActivityLinks maps thoughts and tools to Today, Projects, Artifacts
     artifacts: [{ id: "art_abcdef0123456789", chatId: "chat-fixture-1", projectId: "proj-finance", kind: "document", title: "Q4 Report", createdAt: 1 }],
     chats: [sampleChat(), sampleChat({ id: "chat-other", title: "Budget notes" })],
     todayEnabled: true,
-    notesDisabled: false,
     siblingTools: new Set(["openbudget_list_accounts", "today_create_goal", "notes_read", "inspect_memory_map"]),
   };
 

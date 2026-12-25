@@ -1,7 +1,4 @@
-import { AppIcon } from "@/design/icons";
 import { Button, cn, Notice, Spinner, StatusPill } from "@/design/ui";
-import { ComposioAccount } from "@/features/connections/ComposioAccount";
-import { activeAccountsOf, displayAccount } from "@/features/connections/shared";
 import { FolderPermission, FolderPicker, folderPermissionPatch, type FolderPermissionMode } from "@/features/folders/FolderShare";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -10,6 +7,7 @@ import type { NotesProvider, NotesWorkspace } from "@shared/types";
 import { Brain, Check, FolderOpen, NotebookPen, TriangleAlert } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
+import { MovedFromNotion } from "./MovedFromNotion";
 import { vaultIssueHints } from "./vaultStatus";
 
 type WorkspaceStatus = Pick<NotesWorkspace, "provider" | "rootPath" | "vaultIssue"> & { error?: string };
@@ -73,8 +71,6 @@ export function NotesPreference() {
   const t = useT();
   const saved = useApp((s) => s.settings.notes);
   const folders = useApp((s) => s.folders);
-  const notion = useApp((s) => s.connections.find((c) => c.app === "notion"));
-  const composioLive = useApp((s) => Boolean(s.runtime?.composioConnected));
   const [selected, setSelected] = useState<NotesProvider>(saved?.provider ?? "builtin");
   const [rootPath, setRootPath] = useState<string>(saved?.path ?? "");
   const [workspace, setWorkspace] = useState<WorkspaceStatus | null>(null);
@@ -153,11 +149,6 @@ export function NotesPreference() {
     if (saved?.provider === "obsidian" && saved.path) return;
   };
 
-  const selectNotion = () => {
-    setSelected("notion");
-    if (saved?.provider !== "notion") void savePreference("notion");
-  };
-
   const obsidianGrant = obsidianPath ? folders.find((f) => f.path === obsidianPath) : undefined;
   const checkedVault = workspace?.provider === "obsidian" && workspace.rootPath === obsidianPath ? workspace : null;
   const vaultError = error || checkedVault?.error || (checkedVault?.vaultIssue
@@ -168,22 +159,15 @@ export function NotesPreference() {
     const next = await attempt(() => api.patchFolder(obsidianGrant.id, folderPermissionPatch(mode)));
     if (next) useApp.getState().set({ folders: next });
   };
-  const notionReady = notion?.state === "ready";
-  const notionAccounts = notion ? activeAccountsOf(notion) : [];
-  const notionSubtitle = notionReady
-    ? notionAccounts.length > 0
-      ? notionAccounts.map(displayAccount).join(", ")
-      : (notion?.account ?? t("connections.connected"))
-    : t("notes.pref.notionConnectHint");
 
   const handleProviderChange = (value: string) => {
     if (value === "builtin") selectBuiltIn();
     else if (value === "obsidian") selectObsidian();
-    else if (value === "notion") selectNotion();
   };
 
   return (
     <div className="space-y-3">
+      <MovedFromNotion />
       <RadioGroup.Root value={selected} onValueChange={handleProviderChange} aria-label={t("notes.pref.groupAria")} className="space-y-3">
       <OptionCard
         value="builtin"
@@ -271,40 +255,6 @@ export function NotesPreference() {
               />
             </div>
           )}
-        </div>
-      </OptionCard>
-
-      <OptionCard
-        value="notion"
-        selected={selected === "notion"}
-        saving={saving === "notion"}
-        icon={<AppIcon app="notion" size="md" />}
-        title={t("notes.pref.notionTitle")}
-        description={t("notes.pref.notionDesc")}
-      >
-        <div className="space-y-3">
-          {!composioLive && <ComposioAccount compact />}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-sunken px-3.5 py-2.5">
-            <div className="min-w-0 flex-1">
-              <p className="text-[0.875rem] font-medium text-ink">{notion?.name ?? "Notion"}</p>
-              <p className="mt-0.5 truncate text-xs text-ink-3">{notionSubtitle}</p>
-            </div>
-            {notionReady ? (
-              <StatusPill tone="ok">{t("connections.connected")}</StatusPill>
-            ) : (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => useApp.getState().set({ connectApp: "notion", connectAddAnother: false })}
-              >
-                {notion?.state === "disabled"
-                  ? t("common.turnOn")
-                  : notion?.state === "needs-attention"
-                    ? t("connections.reconnect")
-                    : t("connections.connect")}
-              </Button>
-            )}
-          </div>
         </div>
       </OptionCard>
       </RadioGroup.Root>
