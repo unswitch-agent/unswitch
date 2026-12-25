@@ -269,7 +269,7 @@ No new listener, outbound connection, host access or standing consent is needed.
 
 ### Feasibility prototype
 
-A throwaway internal build. It answers these questions and then stops:
+A throwaway internal build. It answers these questions and then stops. The build and its findings are in [prototypes/canvas](../prototypes/canvas/README.md).
 
 | Question | Passes when |
 | --- | --- |
