@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { SourceFile } from "typescript/unstable/ast";
-import { API } from "typescript/unstable/sync";
+import type { SourceFile } from "typescript/ast";
+import { API } from "typescript/sync";
 import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS, LOOKUP_DISCLOSURE_PLUGINS, PLUGIN_READ_POLICIES } from "../shared/consent-registry.ts";
 import { checkNoPiiInRepo } from "./pii-guard.mjs";
 import { mountedLookupDisclosures } from "./read-consent-check.ts";
@@ -76,10 +76,11 @@ function lookupMounts(rootDir: string) {
   if (!fs.existsSync(config) || !fs.existsSync(path.join(rootDir, core))) return [];
   const api = new API();
   try {
-    const project = api.updateSnapshot({ openProjects: [config] }).getProject(config);
+    const project = api.createSnapshot({ openProjects: [config] }).getConfiguredProject(config);
+    if (!project) throw new Error("Could not open tsconfig.server.json.");
     const files = new Map<string, SourceFile>();
     for (const file of [core, ...LOOKUP_DISCLOSURE_PLUGINS.map(id => "plugins/" + id + "/server.ts")]) {
-      const sf = project?.program.getSourceFile(path.resolve(rootDir, file));
+      const sf = project.program.getSourceFile(path.resolve(rootDir, file));
       if (sf) files.set(file, sf);
     }
     return mountedLookupDisclosures(files);

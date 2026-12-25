@@ -1,5 +1,5 @@
-import * as ts from "typescript/unstable/ast";
-import type { Project } from "typescript/unstable/sync";
+import * as ts from "typescript/ast";
+import type { Project } from "typescript/sync";
 
 export interface OwnershipViolation {
   rule: "permission-ownership" | "permission-schema-guard" | "permission-revocation-invalidation" | "no-raw-save-permissions";
