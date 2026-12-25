@@ -20,25 +20,32 @@ function resolveQuintBin() {
   return "quint";
 }
 
+// Quint exits without waiting for a pipe to drain, so a slow reader loses the end of
+// its output and the exit code still says success. Writes to a file are never cut short.
 function runQuint(bin, args) {
+  const outputPath = path.join(tmpDir, "quint-output.txt");
+  const outputFile = fs.openSync(outputPath, "w");
   try {
-    return execFileSync(bin, args, {
+    execFileSync(bin, args, {
       cwd: ROOT,
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", outputFile, "pipe"],
     });
+    return fs.readFileSync(outputPath, "utf8");
   } catch (err) {
     const e = err;
     if (e && typeof e === "object" && "code" in e && e.code === "ENOENT") {
       console.error("Quint CLI not found. Install Quint with: npm install -g @informalsystems/quint@0.35.0");
       process.exit(1);
     }
-    const stdout = e && typeof e === "object" && "stdout" in e ? String(e.stdout ?? "") : "";
+    const stdout = fs.readFileSync(outputPath, "utf8");
     const stderr = e && typeof e === "object" && "stderr" in e ? String(e.stderr ?? "") : "";
     console.error(`Command failed: ${bin} ${args.join(" ")}`);
     if (stdout) console.error(stdout);
     if (stderr) console.error(stderr);
     process.exit(1);
+  } finally {
+    fs.closeSync(outputFile);
   }
 }
 

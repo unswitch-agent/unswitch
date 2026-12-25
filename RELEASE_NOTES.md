@@ -1,13 +1,13 @@
 # Release Notes
 
-## Unreleased
+## v0.1.20
 
 - **A new design around Start.** Unswitch opens on a page of tiles, with what needs your decision first and tabs across the top. Choose your own tabs and tiles, or ask Unswitch to arrange them. The menu waits behind a button in the corner, and the sections of Settings are pages side by side. To open on a new chat instead, turn off **Settings → Appearance → Open on Start**.
 - **Calendar, Inbox and Tasks pages.** See your own calendars, mail and to-do note without a chat model or a scheduled task. Reply, forward, attach files, search, archive and delete mail, add and move events, and turn a message into a task or an event. What is open or selected goes along when you write to Unswitch. What you can change depends on the account.
 - **Tiles you describe.** Say what a tile should show, choose how it looks and how often it updates, or use **Keep on Start** on a chart, file or recording from a chat. Twelve kinds of tiles each have a small, medium, wide and large view.
 - **Notes stay in step.** A note that changes elsewhere updates while it is open, and a conflict is shown before anything is replaced. Notes are kept in Unswitch or in an Obsidian vault. Notion is no longer a place for notes, and its pages can still be read and edited in chats.
 - **Canvas (experimental).** Keep a chat, notes, files and charts side by side in a dock. Turn it on in **Settings → Appearance**.
-- **Fixes.** Other apps' Markdown stays intact in the note editor, Telebee settings load again, and Garmin and Oura reads respect their date limits.
+- **Fixes.** Pairing works in Safari. A tall approval card stops with its top in view. Taking control of a Hosted Browser page keeps working when the page changes under the pointer. Other apps' Markdown stays intact in the note editor, Telebee settings load again, and Garmin and Oura reads respect their date limits.
 
 ## v0.1.19
 
