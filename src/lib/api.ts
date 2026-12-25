@@ -166,6 +166,16 @@ const hex = (bytes: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(bytes
 
 const STALE_PROOF_EPOCH = Symbol("stale-proof-epoch");
 
+// WebKit sends Origin: null on same-origin POSTs under the page's no-referrer
+// policy. The gate requires the exact origin. Share only that origin with the
+// local API, never the page path, query or pairing fragment.
+const apiTransport = {
+  mode: "same-origin",
+  credentials: "same-origin",
+  redirect: "error",
+  referrerPolicy: "strict-origin",
+} as const;
+
 async function prove(
   key: string,
   generation: number,
@@ -176,7 +186,7 @@ async function prove(
 ) {
   const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
   const result = await fetch("/api/session/prove", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ nonce, version: 2 }), signal, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" });
+    body: JSON.stringify({ nonce, version: 2 }), signal, ...apiTransport, cache: "no-store" });
   if (!result.ok) {
     let code: string | undefined;
     try {
@@ -284,7 +294,7 @@ export async function apiFetch(url: string, options: RequestInit = {}) {
 
       for (let retry = 0; retry < 3; retry++) {
         headers.set(REQUEST_KEY_HEADER, await signRequest());
-        const res = await fetch(normalizedTarget, { ...options, method, body: effectiveBody, headers, mode: "same-origin", credentials: "same-origin", redirect: "error" });
+        const res = await fetch(normalizedTarget, { ...options, method, body: effectiveBody, headers, ...apiTransport });
         if (res.status !== 401) return res;
         // A transiently evicted or expired challenge returns `challenge-expired`: retry without
         // unpairing the browser (`F134`), and never wipe the stored request key on expiry.
@@ -306,7 +316,7 @@ export async function apiFetch(url: string, options: RequestInit = {}) {
         return res;
       }
     }
-    const res = await fetch(normalizedTarget, { ...options, method, body: effectiveBody, headers, mode: "same-origin", credentials: "same-origin", redirect: "error" });
+    const res = await fetch(normalizedTarget, { ...options, method, body: effectiveBody, headers, ...apiTransport });
     if (res.status === 401) {
       if (proofMarker() !== key) throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
       invalidateListenerProof();

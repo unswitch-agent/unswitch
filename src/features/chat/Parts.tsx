@@ -67,7 +67,7 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
   const presentation = resolveApprovalPresentation(part, connection, t);
 
   return (
-    <section aria-label={part.title} className="my-2 animate-rise overflow-hidden rounded-2xl bg-surface">
+    <section data-pending-review={part.id} aria-label={part.title} className="my-2 animate-rise overflow-hidden rounded-2xl bg-surface">
       <header className="flex items-start gap-3 px-4 pt-4">
         <AppIcon app={part.app} size="sm" />
         <div className="min-w-0 flex-1">
@@ -143,7 +143,7 @@ export function ConnectCard({ part, chatId }: { part: ConnectPart; chatId: strin
         : t("parts.connect.connect", { name });
 
   return (
-    <section aria-label={action} className="my-2 flex animate-rise flex-col gap-4 rounded-2xl bg-surface p-4 sm:flex-row sm:items-center">
+    <section data-pending-review={part.id} aria-label={action} className="my-2 flex animate-rise flex-col gap-4 rounded-2xl bg-surface p-4 sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <AppIcon app={part.app} />
         <div className="min-w-0">

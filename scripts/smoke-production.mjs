@@ -78,6 +78,7 @@ execFileSync(
 );
 const backup = join(home, "encrypted-backup");
 const restored = join(home, "restored");
+const webkitCheck = join(home, "check-webkit-pairing");
 function maintenance(...args) {
   execFileSync(
     process.execPath,
@@ -190,6 +191,18 @@ async function runProduction(first) {
       assert.equal(note.status, 200);
       assert.match((await note.json()).content, /A note from disk/);
       console.log("Production startup, file sandbox, folder reconciliation, UI policy and session gate passed.");
+      if (first && process.platform === "darwin") {
+        // Exercise the built page in Safari's engine. Node's fetch can't reproduce
+        // WebKit applying the document referrer policy to the Origin header.
+        const link = await signed("/api/session/pair", "POST", JSON.stringify({ target: "local" }));
+        assert.equal(link.status, 200);
+        const { url } = await link.json();
+        const webkit = spawn(webkitCheck, { stdio: ["pipe", "ignore", "inherit"], timeout: 30_000 });
+        webkit.stdin.end(url);
+        const [code] = await once(webkit, "exit");
+        assert.equal(code, 0, "WebKit must open a fresh pairing link and reach setup");
+        console.log("WebKit pairing passed.");
+      }
     }
   } finally {
     if (child.exitCode === null && !child.signalCode) child.kill("SIGTERM");
@@ -197,6 +210,8 @@ async function runProduction(first) {
   }
 }
 try {
+  // Compile before starting the broker so compilation can't outlast a one-time link.
+  if (process.platform === "darwin") execFileSync("swiftc", ["tests/WebKitPairing.swift", "-o", webkitCheck]);
   await runProduction(true);
   if (process.platform !== "win32") {
     const keys = await readFile(keyringFile);

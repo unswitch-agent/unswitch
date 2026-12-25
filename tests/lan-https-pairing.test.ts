@@ -752,6 +752,16 @@ describe("live Tailscale HTTPS proxy, security gate, and launcher pairing integr
     const tlsHost = `${activeHost}:${httpsPort}`;
 
     // 3. Redeem pairing link over live TLS proxy, check leaf SAN + Secure cookie + v2 proof + SSE ticket.
+    const opaqueOrigin = await httpsReq({
+      port: httpsPort,
+      ca: ca.caCertPem,
+      servername: activeHost,
+      method: "POST",
+      path: "/api/session",
+      headers: { host: tlsHost, origin: "null", "sec-fetch-site": "same-origin", "content-type": "application/json" },
+      body: JSON.stringify({ k: remoteToken }),
+    });
+    assert.equal(opaqueOrigin.status, 403, "a null origin must not redeem even a valid link");
     const redeemRes = await httpsReq({
       port: httpsPort,
       ca: ca.caCertPem,
@@ -916,7 +926,7 @@ describe("live Tailscale HTTPS proxy, security gate, and launcher pairing integr
     assert.equal(localBody.proof, hmacHex(launcherSecret, `reply:${n2}:${localBody.token}`));
   });
 
-  it("drives real src/lib/api.ts pairing flow through createRuntimeApp(), honors 90s cert TTL, and maps expired commits to 409", async (t) => {
+  it("pairs under WebKit's referrer rules, honors 90s cert TTL, and maps expired commits to 409", async (t) => {
     // Single-source-of-truth invariant for route-owned signed commits.
     assert.equal(gate.isRouteOwnedSignedCommit("POST", "/api/session/pair"), true);
     assert.equal(gate.isRouteOwnedSignedCommit("POST", "/api/reset"), true);
@@ -1006,7 +1016,14 @@ describe("live Tailscale HTTPS proxy, security gate, and launcher pairing integr
           ? input
           : new URL(typeof input === "string" ? input : input.url, runtimeOrigin);
       const headers = new Headers(init.headers);
-      headers.set("origin", runtimeOrigin);
+      assert.equal(init.mode, "same-origin");
+      assert.equal(init.credentials, "same-origin");
+      assert.equal(init.redirect, "error");
+      const policy = init.referrerPolicy || "no-referrer";
+      assert.ok(policy === "strict-origin" || policy === "no-referrer", "never send the page path or query to the API");
+      headers.set("sec-fetch-site", "same-origin");
+      // WebKit applies the page's no-referrer policy to Origin on same-origin POSTs.
+      if (init.method === "POST") headers.set("origin", policy === "no-referrer" ? "null" : runtimeOrigin);
       if (cookieJar) headers.set("cookie", cookieJar);
       const { mode: _mode, credentials: _creds, ...rest } = init;
       const res = await origFetch(target.toString(), { ...rest, headers });

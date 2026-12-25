@@ -109,7 +109,7 @@ function PermissionReview({ permission }: { permission: DispatchPermission }) {
   };
   return (
     <div className={permission.chatId ? "w-full" : "mx-auto w-full max-w-[46rem] shrink-0 p-2 sm:px-6"}>
-      <Card data-pending-permission={permission.id} className={permission.chatId ? "my-2 overflow-hidden border-accent/30" : "flex max-h-[min(80dvh,max(16rem,55dvh))] flex-col overflow-hidden border-accent/30"} role="region" aria-label={t("dispatch.ask")}>
+      <Card data-pending-review={permission.id} className={permission.chatId ? "my-2 overflow-hidden border-accent/30" : "flex max-h-[min(80dvh,max(16rem,55dvh))] flex-col overflow-hidden border-accent/30"} role="region" aria-label={t("dispatch.ask")}>
         <div className="min-h-0 space-y-2 overflow-y-auto px-4 py-3 text-sm">
           <h2 className="font-semibold" role="status">{t("dispatch.ask")}</h2>
           <PermissionScope permission={permission} />
