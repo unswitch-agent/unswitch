@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript/unstable/ast";
-import { API } from "typescript/unstable/sync";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 import { SUPPORTED_LOCALES } from "../shared/brand.ts";
 import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
 import { inspectStorageWriter } from "./storage-ownership.ts";
@@ -504,10 +504,11 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
 
   try {
     if (api && tsconfigs.length > 0) {
-      const snap = api.updateSnapshot({ openProjects: tsconfigs });
+      const snap = api.createSnapshot({ openProjects: tsconfigs });
       for (const cfg of tsconfigs) {
-        const proj = snap.getProject(cfg);
-        if (!proj) continue;
+        const proj = snap.getConfiguredProject(cfg);
+        // Skipping a project here would report success without having checked it.
+        if (!proj) throw new Error(`Could not open ${path.basename(cfg)}.`);
         const { program, checker } = proj;
         if (path.basename(cfg) === "tsconfig.server.json") {
           const ownResult = checkPermissionOwnershipInProgram(program, checker, (filename) =>
@@ -520,7 +521,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
           const relPath = normalizeRel(rootDir, filename);
           if (seenTsFiles.has(relPath) || !isProdPath(relPath)) continue;
           const sf = program.getSourceFile(filename);
-          if (!sf) continue;
+          if (!sf) throw new Error(`Could not read ${relPath}.`);
           seenTsFiles.add(relPath);
           readConsent.files.set(relPath, sf);
           const inspectPermissionUi = permissionUiInspector(relPath, sf, violations);
