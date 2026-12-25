@@ -56,7 +56,7 @@ const mutations = [
     "server/connectors/permission-receipt.ts", 'allow ? "allow" : "each", receipt.policyKey', '"each", receipt.policyKey'],
   // Saving only what the first request contained is how the same model came to ask again and again.
   ["trust", oneModel, "server/broker/grants.ts", "intent, remember: { scope: whole } }", "intent }"],
-  ["trust", oneModel, "server/broker/grants.ts",
+  ["trust", oneModel, "server/broker/known-scopes.ts",
     'const wholeModel = ({ provider, model }: Scope): Scope => ({ provider, model,', 'const wholeModel = ({ provider }: Scope): Scope => ({ provider,'],
   ["coverage", scheduledRun, session, "this.scheduled ? scheduledConnections(this.state) : this.state.connections", "this.state.connections"],
   ["schedule", scheduleLaw, "server/schedules/connectors.ts",
