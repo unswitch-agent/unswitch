@@ -1025,242 +1025,54 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
     }
   });
 
-  it("disables the Notes tab, Command Palette entry, and /notes editor while Notion is active and re-enables them on switch", async (t) => {
+  it("shows what another program changes while a note is open, and stops looking when nobody can see it", async (t) => {
     const window = setupDom(t);
-    const prevResize = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
-    const prevPointer = Object.getOwnPropertyDescriptor(globalThis, "PointerEvent");
-    const prevFetch = globalThis.fetch;
-    class ShimPointerEvent extends window.MouseEvent {
-      constructor(type, params = {}) {
-        super(type, params);
-        this.pointerType = params.pointerType ?? "mouse";
-        this.pointerId = params.pointerId ?? 1;
-      }
-    }
-    Object.defineProperty(window, "PointerEvent", { configurable: true, value: ShimPointerEvent });
-    Object.defineProperty(globalThis, "PointerEvent", { configurable: true, value: ShimPointerEvent });
-    window.requestAnimationFrame = globalThis.requestAnimationFrame;
-    window.cancelAnimationFrame = globalThis.cancelAnimationFrame;
-    Object.defineProperty(globalThis, "ResizeObserver", {
-      configurable: true,
-      value: class ResizeObserver {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    });
-    window.matchMedia = () => ({
-      matches: false,
-      media: "",
-      onchange: null,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-      dispatchEvent: () => false,
-    });
-    let notesFetches = 0;
-    globalThis.fetch = async (url) => {
-      const u = String(url);
-      if (u.includes("/notes/file")) {
-        return new Response(
-          JSON.stringify({ path: "To-Do.md", content: "# To-Do\n\n- [ ] Ship feature\n", updatedAt: 1 }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      if (u.includes("/notes")) {
-        notesFetches++;
-        return new Response(
-          JSON.stringify({
-            config: { provider: "builtin" },
-            workspace: {
-              provider: "builtin",
-              rootPath: "/Users/alice/Notes",
-              tree: [{ kind: "note", name: "To-Do.md", path: "To-Do.md" }],
-            },
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
-    };
-    t.after(() => {
-      globalThis.fetch = prevFetch;
-      if (prevResize) Object.defineProperty(globalThis, "ResizeObserver", prevResize);
-      else delete globalThis.ResizeObserver;
-      if (prevPointer) Object.defineProperty(globalThis, "PointerEvent", prevPointer);
-      else delete globalThis.PointerEvent;
-    });
-
     const { act, createElement: el } = await import("react");
     const { createRoot } = await import("react-dom/client");
-    const { MemoryRouter, Route, Routes, useLocation } = await import("react-router");
-    const { Tooltip } = await import("radix-ui");
-    const { useApp } = await import("../src/lib/store.ts");
-    const { Shell } = await import("../src/app/Shell.tsx");
-    const { CommandPalette } = await import("../src/app/CommandPalette.tsx");
-    const { NotesPage } = await import("../src/features/notes/NotesPage.tsx");
+    const { api } = await import("../src/lib/api.ts");
+    const { useNote } = await import("../src/features/notes/useNote.ts");
+    let disk = "one", hidden = false, failing = false;
+    const doc = () => ({ path: "a.md", name: "a", content: disk, updatedAt: 1, version: disk });
+    t.mock.method(api, "readNote", async () => doc());
+    const looks = t.mock.method(api, "notesFingerprint", async () => { if (failing) throw new Error("offline"); return { fingerprint: disk }; });
+    Object.defineProperty(window.document, "hidden", { configurable: true, get: () => hidden });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    t.after(() => t.mock.timers.reset());
 
-    const prevState = useApp.getState();
-    t.after(() => {
-      useApp.setState({
-        settings: prevState.settings,
-        navOpen: prevState.navOpen,
-        navCollapsed: prevState.navCollapsed,
-        paletteOpen: prevState.paletteOpen,
-      });
-    });
+    const seen = [];
+    const Probe = ({ name }) => { const note = useNote("a.md"); seen[name] = note.content; return null; };
+    const root = createRoot(window.document.querySelector("#root"));
+    const settle = () => act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    const later = async (ms = 2_000) => { await act(async () => t.mock.timers.tick(ms)); await settle(); };
+    const see = async (value) => { hidden = value; await act(async () => window.document.dispatchEvent(new window.Event("visibilitychange"))); await settle(); };
+    await act(async () => root.render([el(Probe, { key: 1, name: 0 }), el(Probe, { key: 2, name: 1 })]));
+    await settle();
+    assert.deepEqual([[...seen], looks.mock.callCount()], [["one", "one"], 1], "two views share one look");
 
-    const setNotesProvider = async (notes) => {
-      await act(async () => {
-        useApp.setState((s) => ({ settings: { ...s.settings, locale: "en", notes } }));
-      });
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 20));
-      });
-    };
+    disk = "two";
+    await later();
+    assert.deepEqual([...seen], ["two", "two"]);
+    failing = true;
+    disk = "three";
+    await later();
+    assert.deepEqual([...seen], ["two", "two"]);
+    failing = false;
+    await later();
+    assert.deepEqual([...seen], ["three", "three"], "a look that failed is made up for");
 
-    function PathMarker() {
-      const loc = useLocation();
-      return el("div", { "data-testid": "current-path" }, `${loc.pathname}${loc.search}`);
-    }
+    await see(true);
+    await later();
+    const quiet = looks.mock.callCount();
+    disk = "four";
+    await later(60_000);
+    assert.equal(looks.mock.callCount(), quiet, "a hidden window does not look");
+    await see(false);
+    assert.deepEqual([...seen], ["four", "four"], "coming back looks at once");
 
-    const container = window.document.getElementById("root");
-    const root = createRoot(container);
-    let directContainer = null;
-    let directRoot = null;
-    try {
-      await act(async () => {
-        useApp.setState((s) => ({
-          settings: { ...s.settings, locale: "en", notes: { provider: "builtin" } },
-          navOpen: false,
-          navCollapsed: false,
-          paletteOpen: false,
-        }));
-        root.render(
-          el(
-            Tooltip.Provider,
-            { delayDuration: 0, skipDelayDuration: 0 },
-            el(
-              MemoryRouter,
-              { initialEntries: ["/"] },
-              el(
-                Routes,
-                null,
-                el(
-                  Route,
-                  { element: el(Shell) },
-                  el(Route, { index: true, element: el(PathMarker) }),
-                  el(Route, { path: "notes", element: el("div", null, el(PathMarker), el(NotesPage)) }),
-                  el(Route, { path: "settings", element: el(PathMarker) }),
-                ),
-              ),
-              el(CommandPalette),
-            ),
-          ),
-        );
-      });
-
-      // 1. Default (built-in Notes): Notes tab is an active link in the sidebar.
-      assert.ok(window.document.querySelector('a[href="/notes"]'), "Notes tab should be an enabled link for built-in Notes");
-      assert.equal(
-        window.document.querySelector('button[disabled][aria-label*="Notes"]'),
-        null,
-        "Notes tab should not be disabled for built-in Notes",
-      );
-
-      // 2. Switch to Notion: Notes tab becomes disabled in BOTH desktop sidebar and mobile drawer.
-      await setNotesProvider({ provider: "notion" });
-      await act(async () => {
-        useApp.setState({ navOpen: true });
-      });
-      assert.equal(window.document.querySelector('a[href="/notes"]'), null, "Notes link must not render while Notion is active");
-      const disabledBtns = [...window.document.querySelectorAll('button[disabled][aria-disabled="true"]')].filter((b) =>
-        b.textContent?.includes("Notes"),
-      );
-      assert.equal(disabledBtns.length, 2, "Both desktop sidebar and mobile drawer should render a disabled Notes button");
-      for (const btn of disabledBtns) {
-        assert.ok(btn.textContent?.includes("Notion"), "Disabled Notes button should show the Notion badge");
-        assert.match(btn.getAttribute("aria-label") ?? "", /disabled while Notion/i);
-      }
-      await act(async () => {
-        disabledBtns[0].click();
-      });
-      assert.equal(window.document.querySelector('[data-testid="current-path"]')?.textContent, "/");
-
-      // 3. Command Palette omits Notes while Notion is active, and restores it for Obsidian / Built-in.
-      await act(async () => {
-        useApp.setState({ navOpen: false, paletteOpen: true });
-      });
-      const paletteInput = window.document.querySelector('input[placeholder]');
-      assert.ok(paletteInput, "Command palette input should be open");
-      const setInputValue = (input, value) => {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-        setter.call(input, value);
-        input.dispatchEvent(new window.Event("input", { bubbles: true }));
-      };
-      await act(async () => {
-        setInputValue(paletteInput, "Notes");
-      });
-      const paletteButtonsNotion = [...window.document.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent ?? "");
-      assert.equal(paletteButtonsNotion.some((txt) => txt.trim() === "Notes"), false, "Command palette must omit Notes while Notion is active");
-
-      // 4. Switch to Obsidian: Notes tab and Command Palette entry immediately re-enable.
-      await setNotesProvider({ provider: "obsidian", path: "/Users/alice/Vault" });
-      assert.ok(window.document.querySelector('a[href="/notes"]'), "Notes tab must re-enable when switching to Obsidian");
-      const paletteButtonsObsidian = [...window.document.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent ?? "");
-      assert.equal(paletteButtonsObsidian.some((txt) => txt.trim() === "Notes"), true, "Command palette must restore Notes for Obsidian");
-      await act(async () => {
-        useApp.setState({ paletteOpen: false });
-      });
-
-      // 5. Direct /notes route under Notion shows disabled notice with Settings link and skips GET /notes; switching back to Built-in loads editor.
-      await setNotesProvider({ provider: "notion" });
-      directContainer = window.document.createElement("div");
-      window.document.body.appendChild(directContainer);
-      directRoot = createRoot(directContainer);
-      notesFetches = 0;
-      await act(async () => {
-        directRoot.render(
-          el(
-            Tooltip.Provider,
-            { delayDuration: 0, skipDelayDuration: 0 },
-            el(
-              MemoryRouter,
-              { initialEntries: ["/notes"] },
-              el(
-                Routes,
-                null,
-                el(Route, { path: "/notes", element: el(NotesPage) }),
-                el(Route, { path: "/settings", element: el(PathMarker) }),
-              ),
-            ),
-          ),
-        );
-      });
-      assert.equal(notesFetches, 0, "NotesPage must not fetch local notes while Notion is active");
-      assert.ok(directContainer.textContent?.includes("Notes editor is unavailable with Notion"));
-      assert.ok(directContainer.querySelector('a[href="/settings?section=notes"]'), "Disabled page should link to Notes settings");
-      assert.equal(directContainer.querySelector('aside[aria-label="Notes folders and files"]'), null, "Editor tree must not mount while Notion is active");
-
-      // Switch back to Built-in Notes: NotesPage immediately loads and re-enables the editor.
-      await setNotesProvider({ provider: "builtin" });
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 40));
-      });
-      assert.ok(notesFetches >= 1, "NotesPage should fetch notes once switched back to Built-in Notes");
-      assert.ok(directContainer.querySelector('aside[aria-label="Notes folders and files"]'), "Notes editor tree should mount once re-enabled");
-    } finally {
-      await act(async () => {
-        directRoot?.unmount();
-        root.unmount();
-      });
-      // Drain any pending TipTap / Radix microtasks or timers before setupDom tears down globalThis.window.
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 50));
-      });
-      directContainer?.remove();
-    }
+    await act(async () => root.unmount());
+    const last = looks.mock.callCount();
+    await later(60_000);
+    assert.equal(looks.mock.callCount(), last);
   });
 
   // A note as another app might write it. Each part is something the editor has no formatting button for.

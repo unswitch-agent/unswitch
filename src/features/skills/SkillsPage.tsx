@@ -155,7 +155,7 @@ function SemanticSearchStrip() {
                 aria-valuemax={100}
                 aria-valuenow={percent}
                 aria-label={t("skills.semantic.title")}
-                className="h-1.5 w-24 overflow-hidden rounded-full bg-sunken"
+                className="h-1.5 w-24 overflow-hidden rounded-md bg-sunken"
               >
                 <div className="h-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
               </div>
@@ -468,7 +468,7 @@ export function SkillsPage() {
                             <GroupIcon className="size-4" strokeWidth={1.9} />
                           </span>
                           <span className="min-w-0 flex-1 text-sm font-semibold text-ink">{group.label}</span>
-                          <span className="shrink-0 rounded-full bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
+                          <span className="shrink-0 rounded-md bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
                             {t("skills.categoryCount", { active: group.readyCount, total: group.items.length })}
                           </span>
                           {!autoExpand &&
@@ -561,7 +561,7 @@ function ExtensionRow({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:flex-nowrap">
         <div className="min-w-0 flex-1 basis-40">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="text-[0.9375rem] font-semibold text-ink">
+            <h3 className="row-title">
               <button type="button" onClick={onDetails}
                 className="rounded-md text-left [overflow-wrap:anywhere] underline-offset-4 hover:text-accent hover:underline">
                 {item.name}
@@ -569,7 +569,7 @@ function ExtensionRow({
             </h3>
             {showCategory && <span className="text-xs text-ink-3">{item.category}</span>}
             {item.source === "user" && (
-              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-medium text-accent">{t("skills.sourceUser")}</span>
+              <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[0.75rem] font-medium text-accent">{t("skills.sourceUser")}</span>
             )}
             {item.requires.length > 0 && (
               <span className="inline-flex items-center gap-1 text-xs text-ink-3">
@@ -583,7 +583,7 @@ function ExtensionRow({
               </span>
             )}
           </div>
-          <p className="mt-1 line-clamp-2 text-[0.8125rem] leading-relaxed text-ink-2">{item.description}</p>
+          <p className="mt-1 line-clamp-2 text-[0.875rem] leading-relaxed text-ink-2">{item.description}</p>
         </div>
 
         <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">

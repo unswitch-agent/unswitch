@@ -1,0 +1,46 @@
+// Finding mail. Typing narrows the list on screen at once. Enter looks through the accounts, or the folder that is open.
+import type { InboxMessage } from "@unswitch/cards/tiles";
+import { Search, X } from "lucide-react";
+import { type MailFound, MAX_MAIL_QUERY, type PageAccount, type PageMessage, pageMessages, samePageAccount } from "@shared/pages";
+import { Button, IconButton, Spinner, TextInput } from "@/design/ui";
+import type { ShownAccount } from "./pageAccounts";
+import { usePageT } from "./usePageT";
+
+/** `tag` names the account when there are several. */
+export interface Row { account: PageAccount; message: PageMessage; tag?: string }
+export interface Found { rows: Row[]; busy?: true; missed: string[] }
+
+const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** Messages of a list that hold every word where the list shows it. */
+export function matching(messages: readonly InboxMessage[], query: string): readonly InboxMessage[] {
+  const words = wordsOf(query);
+  if (!words.length) return messages;
+  return messages.filter(message => {
+    const text = [message.from, "address" in message ? message.address : "", message.subject, message.preview].join(" ").toLowerCase();
+    return words.every(word => text.includes(word));
+  });
+}
+
+/** What every account found, as one list with the newest first. */
+export function foundRows(found: readonly MailFound[], accounts: readonly ShownAccount[]): Found {
+  const nameOf = (account: PageAccount) => accounts.find(({ known }) => samePageAccount(known, account))?.name ?? "";
+  const rows = new Map(found.flatMap(({ messages, problem: _problem, ...account }) => messages.map(message => [message.id, { account, message }] as const)));
+  const list = pageMessages(found.map(({ problem: _problem, ...source }) => source), nameOf);
+  return { rows: list.flatMap(({ id, tag }) => { const row = rows.get(id); return row ? [{ ...row, ...(tag ? { tag } : {}) }] : []; }), missed: found.filter(item => item.problem).map(nameOf) };
+}
+
+export function MailSearch({ query, folder, onType, onLook, found }: { query: string; folder: boolean; onType: (query: string) => void; onLook: (query: string) => void; found?: Found }) {
+  const t = usePageT(), ready = !!query.trim();
+  return (
+    <form role="search" className="mail-search" onSubmit={event => { event.preventDefault(); if (ready) onLook(query.trim()); }}>
+      <Search className="size-4" aria-hidden />
+      <TextInput type="text" inputMode="search" enterKeyHint="search" value={query} maxLength={MAX_MAIL_QUERY} aria-label={t("mail.search")} placeholder={t("mail.search")} onChange={event => onType(event.target.value)}
+        onKeyDown={event => { if (event.key === "Escape" && query) { event.stopPropagation(); onType(""); } }} />
+      {query && <IconButton label={t("mail.searchClear")} onClick={() => onType("")}><X className="size-4" /></IconButton>}
+      {ready && !found && <Button type="submit" size="sm">{t(folder ? "mail.searchFolder" : "mail.searchAll")}</Button>}
+      {found && <p role="status">{found.busy ? <><Spinner className="size-4" />{t("mail.searching")}</> : t("mail.found", { count: found.rows.length })}</p>}
+      {!!found?.missed.length && <p className="text-warn">{found.missed.some(Boolean) ? t("mail.searchMissed", { names: found.missed.join(", ") }) : t("mail.searchFailed")}</p>}
+    </form>
+  );
+}

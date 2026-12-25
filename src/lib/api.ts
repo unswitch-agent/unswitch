@@ -1,3 +1,4 @@
+import type { TileRefresh } from "@unswitch/cards/tiles";
 import type { ScheduledReadChoice } from "../../shared/scheduled-connectors.ts";
 import type { DispatchChoice, DispatchPermission, DispatchPermissions } from "../../shared/dispatch-permissions.ts";
 import type { SensitiveChange } from "../../shared/sensitive-changes.ts";
@@ -73,6 +74,8 @@ import type {
   SignInState,
   VerifyResult,
 } from "../../shared/types.ts";
+import type { AccountPage, PageAccount, Pages, TasksPage } from "../../shared/pages.ts";
+import type { NewTileInput, SavedTile, TilePatch } from "../../shared/tiles.ts";
 import { currentLiveOwner } from "./live-owner.ts";
 import { downloadBlob } from "./download.ts";
 import { proofKey, proofMarker, removeProof, saveProof, upgradeProof } from "./browserProof.ts";
@@ -670,6 +673,7 @@ export const api = {
   setDockEditing: (id: string, body: { panelId: string; windowId: string; active: boolean }) =>
     apiRequest<{ ok: boolean }>("PUT", `/docks/${encodeURIComponent(id)}/editing`, body),
 
+  notesFingerprint: () => apiRequest<{ fingerprint: string }>("GET", "/notes/fingerprint"),
   getNotes: () => apiRequest<{ config: NotesConfig; workspace: NotesWorkspace }>("GET", "/notes"),
   readNote: (path: string) => apiRequest<NoteDocument>("GET", `/notes/file?path=${encodeURIComponent(path)}`),
   /** `version` is the one the edit started from. The save is refused if the note has changed since. */
@@ -705,6 +709,17 @@ export const api = {
     apiRequest<TodayView & { deletedCount: number }>("POST", "/today/earlier/batch-delete", { itemIds }),
   deleteTodayRuns: (runIds: string[]) =>
     apiRequest<TodayView & { deletedCount: number; deletedItemCount: number }>("POST", "/today/runs/batch-delete", { runIds }),
+  showOnPage: <P extends AccountPage>(page: P, accounts: PageAccount[], show: boolean) => apiRequest<Pages[P]>("PUT", `/pages/${page}/accounts`, { accounts, show }),
+  refreshPage: <P extends AccountPage>(page: P, options: { force?: boolean; free?: boolean }) => apiRequest<Pages[P]>("POST", `/pages/${page}/refresh`, options),
+  tasksPage: () => apiRequest<TasksPage>("GET", "/pages/tasks"),
+  addPageTask: (title: string) => apiRequest<TasksPage>("POST", "/pages/tasks", { title }),
+  setPageTask: (id: string, status: "todo" | "doing" | "done") => apiRequest<TasksPage>("PATCH", `/pages/tasks/${encodeURIComponent(id)}`, { status }),
+  chooseTasksNote: (path: string) => apiRequest<TasksPage>("PUT", "/pages/tasks/note", { path }),
+  createTile: (body: NewTileInput) => apiRequest<SavedTile>("POST", "/tiles", body),
+  updateTile: (id: string, body: TilePatch) => apiRequest<SavedTile>("PATCH", `/tiles/${encodeURIComponent(id)}`, body),
+  refreshTile: (id: string) => apiRequest<SavedTile>("POST", `/tiles/${encodeURIComponent(id)}/update`, {}),
+  scheduleTile: (id: string, refresh: TileRefresh) => apiRequest<{ schedule: ScheduledTask | null }>("PUT", `/tiles/${encodeURIComponent(id)}/schedule`, { refresh }),
+  deleteTile: (id: string) => apiRequest<{ ok: boolean }>("DELETE", `/tiles/${encodeURIComponent(id)}`),
   createSchedule: (body: ScheduledTaskInput) => apiRequest<ScheduledTask>("POST", "/schedules", body),
   updateSchedule: (id: string, patch: Partial<ScheduledTaskInput>) =>
     apiRequest<ScheduledTask>("PATCH", `/schedules/${encodeURIComponent(id)}`, patch),

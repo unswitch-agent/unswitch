@@ -30,6 +30,8 @@ import { STANDUP_MANIFEST } from "../plugins/standup/manifest.ts";
 import { VISUALS_MANIFEST } from "../plugins/visuals/manifest.ts";
 import { en } from "../src/locales/en.ts";
 import { hasCatalog, uiCatalog, uiLabels } from "../src/locales/index.ts";
+import { pageWords } from "../src/locales/pages/index.ts";
+import { pagesEn } from "../src/locales/pages/en.ts";
 import { labelVariables, RUNTIME_CATALOGS } from "../shared/messages.ts";
 import { auditCatalog } from "./locale-audit.ts";
 import { auditSkillConnectionCopy, auditSkillRequirements } from "./skill-connection-audit.ts";
@@ -68,13 +70,15 @@ for (const { code, label, languageName } of SUPPORTED_LOCALES) {
     errors++;
   }
   seen.add(code);
-  if (!hasCatalog(code) || !RUNTIME_CATALOGS[code]) {
+  const pages = pageWords(code);
+  if (!hasCatalog(code) || !RUNTIME_CATALOGS[code] || !pages) {
     console.error(`[FAIL] Missing UI or runtime catalog for ${code}`);
     errors++;
     continue;
   }
   for (const [name, base, catalog, labels, max] of [
     ["UI", en, uiCatalog(code), uiLabels(code), MAX_UI_COPY_CHARS],
+    ["Pages", pagesEn, pages, uiLabels(code), MAX_UI_COPY_CHARS],
     ["Runtime", RUNTIME_CATALOGS.en, RUNTIME_CATALOGS[code], labelVariables(code), undefined],
   ] as const) {
     const issues = auditCatalog(base, catalog, labels, max);

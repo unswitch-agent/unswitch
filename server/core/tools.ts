@@ -174,6 +174,8 @@ export interface ToolOutcome {
   notePaths?: string[];
   /** A Canvas dock the person can open from the reply. */
   dockId?: string;
+  /** A saved tile the person can open from the reply. */
+  tileId?: import("../../shared/tiles.ts").TileId;
   /** The dock panel that now shows `artifactId`. The chat then gives it one line. */
   panel?: ArtifactPart["panel"];
   /** Set only by adapters that positively verified the requested side effect. */

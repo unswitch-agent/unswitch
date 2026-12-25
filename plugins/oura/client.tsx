@@ -158,11 +158,11 @@ function OuraSettingsPanel() {
     <section className="space-y-3.5">
       <div>
         <h3 className="text-sm font-semibold text-ink">{t("oura.sectionTitle")}</h3>
-        <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("oura.sectionHint")}</p>
+        <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t("oura.sectionHint")}</p>
       </div>
 
       {connected && (
-        <div className="rounded-2xl border border-line bg-surface px-4 py-3.5">
+        <div className="rounded-2xl bg-surface px-4 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="flex items-center gap-2 text-sm font-medium text-ink">
@@ -197,7 +197,7 @@ function OuraSettingsPanel() {
       )}
 
       {showSetup && (
-        <div className="space-y-4 rounded-2xl border border-line bg-surface p-4">
+        <div className="space-y-4 rounded-2xl bg-surface p-4">
           <div className="rounded-xl bg-sunken/70 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
@@ -217,10 +217,10 @@ function OuraSettingsPanel() {
               )}
             </div>
             <p className="mt-2 text-xs leading-relaxed text-ink-3">{t("oura.patRetiredNote")}</p>
-            <ol className="mt-2.5 space-y-1.5 text-[0.8125rem] leading-relaxed text-ink-2">
+            <ol className="mt-2.5 space-y-1.5 text-[0.875rem] leading-relaxed text-ink-2">
               {steps.map((step, i) => (
                 <li key={step} className="flex items-start gap-2">
-                  <span className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full bg-surface text-[0.6875rem] font-semibold text-ink-2 ring-1 ring-line">
+                  <span className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full bg-surface text-[0.75rem] font-semibold text-ink-2 ring-1 ring-line">
                     {i + 1}
                   </span>
                   <span>{step}</span>
@@ -229,7 +229,7 @@ function OuraSettingsPanel() {
             </ol>
 
             <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-2">
-              <span className="text-[0.6875rem] font-medium text-ink-3">{t("oura.redirectUriLabel")}</span>
+              <span className="text-[0.75rem] font-medium text-ink-3">{t("oura.redirectUriLabel")}</span>
               <code className="min-w-0 flex-1 truncate font-mono text-xs text-ink">{status.redirectUri}</code>
               <button
                 type="button"

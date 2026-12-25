@@ -124,8 +124,8 @@ describe("Knowledge Map extraction, backfill, and assistant updates", () => {
     assert.equal(state.graph.entities.some((e) => /sk-|https?:|secret\.example/i.test(e.name)), false);
 
     // 6. Notes setup memory creates graph entities automatically
-    await configureNotesPreferenceAsync(LOCAL_USER, { provider: "notion" });
-    assert.ok(state.graph.entities.some((e) => /Notion/i.test(e.name)), "Notes setup memory must map Notion onto the graph");
+    await configureNotesPreferenceAsync(LOCAL_USER, { provider: "builtin" });
+    assert.ok(state.graph.entities.some((e) => /Notes/i.test(e.name)), "Notes setup memory must map Notes onto the graph");
   });
 
   it("populates map from remember and suggest_memory (explicit, omitted fallback, edited accept, and security filtering)", async () => {

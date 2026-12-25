@@ -1,6 +1,6 @@
 import { BRAND, brandCopy, type Locale } from "@shared/brand";
 import type { ArtifactKind, SourceId } from "@shared/types";
-import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, LayoutDashboard, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Phone, Plug, Presentation, Send, Server, Shield, ShoppingBag, Sun, Table, UsersRound, Video } from "lucide-react";
+import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, LayoutDashboard, LayoutGrid, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Phone, Plug, Presentation, Send, Server, Shield, ShoppingBag, Sun, Table, UsersRound, Video } from "lucide-react";
 import type { CSSProperties } from "react";
 import { type MessageKey, t, useLocale } from "@/lib/i18n";
 import { cn } from "./ui";
@@ -9,7 +9,7 @@ import { cn } from "./ui";
 function tint(hue: string): CSSProperties {
   return {
     background: `color-mix(in oklab, ${hue} 13%, var(--surface))`,
-    color: `color-mix(in oklab, ${hue} 72%, var(--ink))`,
+    color: `color-mix(in oklab, ${hue} 58%, var(--ink))`,
   };
 }
 
@@ -42,6 +42,7 @@ const APP: Record<SourceId, { icon: typeof Mail; hue: string }> = {
   "local-files": { icon: FolderOpen, hue: "#8a6a1f" },
   notes: { icon: NotebookPen, hue: "#2a7a4c" },
   canvas: { icon: LayoutDashboard, hue: "#3b6ea5" },
+  tiles: { icon: LayoutGrid, hue: "#185ccc" },
   schedules: { icon: CalendarClock, hue: "#7c3aed" },
   today: { icon: Sun, hue: "#b06a12" },
   desktop: { icon: Monitor, hue: "#3b6ea5" },
@@ -90,7 +91,7 @@ export function ProviderMark({ id, size = "md", className }: { id: string; size?
   const p = PROVIDER[id] ?? { mark: id.slice(0, 1).toUpperCase(), hue: "#5d574e" };
   return (
     <span
-      className={cn("grid shrink-0 place-items-center font-bold", s.box, size === "xs" ? "text-[0.6875rem]" : size === "sm" ? "text-sm" : "text-base", className)}
+      className={cn("grid shrink-0 place-items-center font-bold", s.box, size === "xs" ? "text-[0.75rem]" : size === "sm" ? "text-sm" : "text-base", className)}
       style={tint(p.hue)}
       aria-hidden
     >

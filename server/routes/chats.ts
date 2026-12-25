@@ -20,6 +20,8 @@ import { scrubLearningForDeletedSource } from "../learning/store.ts";
 import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts";
 import { resolveRequestOrigin, verifiedSessionId, commitSignedBrokerAction, discardSignedBrokerAction, SignedActionExpired } from "../security/gate.ts";
 import { emit, findChat, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
+import { readChatAbout } from "../../shared/chat-about.ts";
+import { pageContext } from "../pages/context.ts";
 import { oneOf, optionalJsonObject, parseJsonObject } from "./validation.ts";
 
 const uid = LOCAL_USER;
@@ -311,13 +313,16 @@ chatRoutes.post("/chats/:id/messages", async (c) => {
       ? { dock: { dockId: raw.dock.dockId, ...(typeof raw.dock.panelId === "string" ? { panelId: raw.dock.panelId } : {}) } } : {}),
     ...(raw.card === undefined ? {} : { card: String(raw.card) }),
   };
+  const about = readChatAbout(raw.about);
+  if (raw.about !== undefined && !about) return c.json({ error: "That page can't be sent along." }, 400);
   await commitSignedBrokerAction(c);
-  const result = sendMessage(uid, c.req.param("id"), body);
+  const page = about && await pageContext(uid, about);
+  const result = sendMessage(uid, c.req.param("id"), body, page ? { page } : {});
   if (!result.ok) return c.json({ error: result.error }, result.status as 400);
   return c.json({ ok: true }, 202);
 });
 
-chatRoutes.post("/chats/:id/retry", (c) => {
+chatRoutes.post("/chats/:id/retry", async (c) => {
   const id = c.req.param("id");
   // A Today run is repeated in a new chat, where any permission card can be answered.
   const runs = user(uid).today?.runs;
@@ -330,7 +335,8 @@ chatRoutes.post("/chats/:id/retry", (c) => {
       return c.json({ error: message(user(uid).settings.locale, "today.reviewGone") }, 409);
     }
   }
-  const result = retry(uid, id);
+  const about = user(uid).messages[id]?.findLast(item => item.role === "user")?.about;
+  const result = retry(uid, id, about && await pageContext(uid, about));
   if (!result.ok) return c.json({ error: result.error }, result.status as 400);
   return c.json({ ok: true }, 202);
 });

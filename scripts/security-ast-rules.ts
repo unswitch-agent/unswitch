@@ -1,5 +1,5 @@
-import * as ts from "typescript/unstable/ast";
-import { SymbolFlags, TypeFlags, type Project } from "typescript/unstable/sync";
+import * as ts from "typescript/ast";
+import { SymbolFlags, TypeFlags, type Project } from "typescript/sync";
 import { PLUGIN_IDS } from "../shared/capabilities.ts";
 import { ONE_TIME_ONLY_REASONS, type OneTimeOnlyReason } from "../shared/consent-registry.ts";
 

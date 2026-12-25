@@ -1,4 +1,4 @@
-import * as ts from "typescript/unstable/ast";
+import * as ts from "typescript/ast";
 import type { InvariantViolation } from "./check-invariants.ts";
 
 // Reuse the editor from other screens. The explicit secondary entry points below

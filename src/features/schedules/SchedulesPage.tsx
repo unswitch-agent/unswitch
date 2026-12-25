@@ -17,7 +17,6 @@ import {
   DEFAULT_SCHEDULE_TIMEOUT_MINUTES,
   resolveScheduleTimeoutMinutes,
   type ScheduledTask,
-  type ScheduleSpec,
 } from "@shared/types";
 import {
   CalendarClock,
@@ -34,26 +33,11 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import {
   buildScheduleFromDraft,
-  DAY_KEYS,
   type DraftState,
   emptyDraft,
   ScheduleTaskModal,
 } from "./ScheduleTaskModal";
-
-function formatNextRun(ms: number | null, locale: string): string | null {
-  if (!ms) return null;
-  try {
-    return new Date(ms).toLocaleString(locale, {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  } catch {
-    return new Date(ms).toLocaleString();
-  }
-}
+import { formatNextRun, useScheduleSummary } from "./scheduleSummary";
 
 export function SchedulesPage() {
   const t = useT();
@@ -71,32 +55,7 @@ export function SchedulesPage() {
   const [runningId, setRunningId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
 
-  const scheduleSummary = (spec: ScheduleSpec): string => {
-    switch (spec.kind) {
-      case "daily":
-        return t("schedules.summary.daily", { time: spec.time ?? "08:00" });
-      case "weekdays":
-        return t("schedules.summary.weekdays", { time: spec.time ?? "08:00" });
-      case "weekly": {
-        const days = (spec.daysOfWeek ?? [1]).map((d) => t(DAY_KEYS[d] ?? "schedules.day.1")).join(", ");
-        return t("schedules.summary.weekly", { days, time: spec.time ?? "08:00" });
-      }
-      case "monthly":
-        return t("schedules.summary.monthly", { day: spec.dayOfMonth ?? 1, time: spec.time ?? "08:00" });
-      case "interval": {
-        const mins = spec.intervalMinutes ?? 60;
-        if (mins % 60 === 0) {
-          const hrs = mins / 60;
-          return hrs === 1 ? t("schedules.summary.hourly") : t("schedules.summary.everyHours", { count: hrs });
-        }
-        return t("schedules.summary.everyMinutes", { count: mins });
-      }
-      case "once":
-        return t("schedules.summary.once", { when: formatNextRun(spec.runAt ?? null, locale) ?? "—" });
-      case "cron":
-        return t("schedules.summary.cron", { expr: spec.cron ?? "" });
-    }
-  };
+  const scheduleSummary = useScheduleSummary();
 
   const openCreate = (seed?: Partial<DraftState>) => {
     setEditing({ mode: "create", seed: seed ? { ...emptyDraft(), ...seed } : undefined });
@@ -153,7 +112,6 @@ export function SchedulesPage() {
     <Page
       title={t("schedules.title")}
       description={t("schedules.description")}
-      width="max-w-4xl"
       actions={schedules.length > 0 && (
         <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => openCreate()}>
           {t("schedules.newTask")}
@@ -176,10 +134,10 @@ export function SchedulesPage() {
           </EmptyState>
 
           <div>
-            <p className="mb-2.5 text-xs font-semibold tracking-wide text-ink-3 uppercase">
+            <p className="mb-2.5 text-sm text-ink-2">
               {t("schedules.templatesHeading")}
             </p>
-            <div className="divide-y divide-line rounded-2xl border border-line bg-surface">
+            <div className="divide-y divide-line rounded-2xl bg-surface">
               {templates.map((tpl) => {
                 const name = t(tpl.titleKey);
                 const prompt = t(tpl.promptKey);
@@ -191,12 +149,12 @@ export function SchedulesPage() {
                     className="flex w-full flex-col gap-1 px-4 py-3 text-left first:rounded-t-2xl last:rounded-b-2xl hover:bg-hover"
                   >
                     <span className="flex w-full flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                      <span className="text-[0.9375rem] font-medium text-ink">{name}</span>
-                      <span className="text-[0.8125rem] text-ink-2">
+                      <span className="row-title">{name}</span>
+                      <span className="text-[0.875rem] text-ink-2">
                         {scheduleSummary(buildScheduleFromDraft({ ...emptyDraft(), ...tpl.seed }))}
                       </span>
                     </span>
-                    <span className="line-clamp-2 text-[0.8125rem] leading-relaxed text-ink-2">{prompt}</span>
+                    <span className="line-clamp-2 text-[0.875rem] leading-relaxed text-ink-2">{prompt}</span>
                   </button>
                 );
               })}
@@ -216,8 +174,8 @@ export function SchedulesPage() {
               <article
                 key={task.id}
                 className={cn(
-                  "rounded-2xl border bg-surface px-4 py-3.5 transition-colors sm:px-5",
-                  task.enabled ? "border-line" : "border-line/70 opacity-80",
+                  "rounded-2xl bg-surface px-4 py-3.5 sm:px-5",
+                  !task.enabled && "opacity-80",
                 )}
               >
                 <div className="flex flex-wrap items-start gap-3">
@@ -231,25 +189,25 @@ export function SchedulesPage() {
                     <CalendarClock className="size-5" />
                   </span>
 
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 basis-52">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="truncate font-semibold text-ink">{task.name}</h2>
-                      <span className="inline-flex items-center gap-1 rounded-full bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
+                      <h2 className="min-w-0 row-title [overflow-wrap:anywhere]">{task.name}</h2>
+                      <span className="inline-flex items-center gap-1 rounded-md bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
                         <Clock className="size-3 text-ink-3" aria-hidden />
                         {scheduleSummary(task.schedule)}
                       </span>
-                      <span className="inline-flex items-center gap-1 rounded-full bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
+                      <span className="inline-flex items-center gap-1 rounded-md bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
                         <Cpu className="size-3 text-ink-3" aria-hidden />
                         {taskModel ? taskModel.name : t("schedules.defaultModelBadge")}
                       </span>
                       {project && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
                           <FolderClosed className="size-3 text-ink-3" aria-hidden />
                           {project.name}
                         </span>
                       )}
                       {taskTimeoutMinutes !== DEFAULT_SCHEDULE_TIMEOUT_MINUTES && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
                           {t("schedules.timeoutBadge", { minutes: taskTimeoutMinutes })}
                         </span>
                       )}

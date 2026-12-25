@@ -76,7 +76,7 @@ function sortByUrgency<T>(arr: T[], dueFn: (x: T) => number | undefined, created
  * Needs you, Working, Waiting, Ready, and Completed.
  * Deduplicates by `(occurrenceId, decisionId)` and sorts urgent decisions by deadline then age.
  */
-export function classifyTodayInbox(view: TodayView, now = Date.now()): TodayInboxBuckets {
+export function classifyTodayInbox(view: Pick<TodayView, "items" | "goals" | "jobs">, now = Date.now()): TodayInboxBuckets {
   const buckets: TodayInboxBuckets = {
     needsYou: { items: [], goals: [], jobs: [] },
     working: { goals: [], jobs: [] },

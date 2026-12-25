@@ -119,6 +119,8 @@ checklist. A line where the transcript itself asks for a change (set a stage, am
 
 One artifact: summary, email draft preview + link, internal summary
 preview, the CRM update set (landed or checklist), our commitments list.
+When the user wants our commitments kept as tasks, load `task-management`
+first: it has the format their Tasks page reads.
 
 ## How it adapts (guidance for the assistant; never show these labels to the user)
 

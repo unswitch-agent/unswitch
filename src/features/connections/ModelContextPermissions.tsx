@@ -8,7 +8,7 @@ import {
   type ModelContextPermission,
   type ModelDisclosurePolicy,
 } from "@shared/types";
-import { Button, Card, SectionTitle, Segmented, SettingRow } from "@/design/ui";
+import { Button, Card, SectionTitle, Segmented, Select, SettingRow } from "@/design/ui";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
@@ -44,10 +44,10 @@ export function ModelContextPermissions({ destination }: { destination?: string 
   return (
     <div>
       {!destination && providers.length > 1 && (
-        <select aria-label={t("disclosure.modelPermissions")} className="mb-2 max-w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm"
-          value={provider} onChange={event => setSelected(event.target.value)}>
+        <Select aria-label={t("disclosure.modelPermissions")}
+          value={provider} onChange={chosen => setSelected(chosen)} className="mb-2 max-w-full">
           {providers.map(id => <option key={id} value={id}>{id}</option>)}
-        </select>
+        </Select>
       )}
       <ProviderPermissions key={provider} provider={provider} />
     </div>

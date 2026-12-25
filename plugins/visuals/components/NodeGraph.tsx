@@ -10,7 +10,7 @@ export function NodeGraph({ block, theme }: { block: GraphBlock; theme?: VisualH
   const { viewX, viewY, viewW, viewH } = graphViewBox(block.direction, layout);
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-sunken/60 p-2">
+    <div className="overflow-x-auto rounded-xl bg-sunken p-2">
       <svg
         viewBox={`${viewX} ${viewY} ${viewW} ${viewH}`}
         width={viewW}

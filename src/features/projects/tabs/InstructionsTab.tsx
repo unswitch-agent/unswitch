@@ -58,7 +58,7 @@ export function InstructionsTab({ project }: { project: Project }) {
             placeholder={t("projects.instructionsPlaceholder")}
           />
         </Field>
-        <p className="mt-1 flex h-5 items-center gap-1.5 text-[0.8125rem] text-ok" role="status" aria-live="polite">
+        <p className="mt-1 flex h-5 items-center gap-1.5 text-[0.875rem] text-ok" role="status" aria-live="polite">
           {saved && (
             <>
               <Check className="size-3.5" strokeWidth={2.5} aria-hidden />
@@ -100,7 +100,7 @@ export function InstructionsTab({ project }: { project: Project }) {
             />
           </SettingRow>
         </Card>
-        <p className="mt-2.5 text-[0.8125rem] text-ink-3">
+        <p className="mt-2.5 text-[0.875rem] text-ink-3">
           {t("projects.styleNoticePrefix")}
           <Link to="/settings?section=personality" className="font-medium text-accent underline underline-offset-2">
             {t("projects.styleNoticeLink")}

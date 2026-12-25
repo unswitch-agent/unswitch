@@ -14,7 +14,7 @@ Read-only integration with the official **Oura Cloud API v2** (`https://api.oura
 ## Permissions
 
 - **Health data reads:** Defaults to **Ask once per chat** (revocable under **Connections → Chats with access to health data**). Once connected, you can switch to **Allow without asking** in **Skills & Plugins → Oura Ring → Details**.
-- **Scheduled tasks:** Off by default. Enable **Allow in scheduled tasks** (here or under **Connections → Scheduled task access → Tools → Oura**) and choose **Same as chat**, **Ask before reading**, or **Allow reads without asking**. Reconnecting or disconnecting resets both permissions back to asking.
+- **Scheduled tasks:** Off by default. Enable **Allow in scheduled tasks** (here or under **Connections → Scheduled task access → Tools → Oura**) and choose **Same as chat**, **Ask first** or **Always allow**. Reconnecting or disconnecting resets both permissions back to asking.
 
 ## Tools
 

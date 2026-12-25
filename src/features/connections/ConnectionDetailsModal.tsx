@@ -2,10 +2,12 @@ import { isAttachmentStorageApp, verifiedStorageAccount } from "../../../shared/
 import type { AccessLevel, AppId, ConnectedAccount, Connection } from "@shared/types";
 import { Check, ExternalLink, Pencil, Plus, RefreshCw, Trash2, TriangleAlert, Unplug, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { Button, Card, Choices, Modal, Notice, SectionTitle, StatusPill, TextInput } from "@/design/ui";
+import { Button, Card, Choices, Modal, Notice, SectionTitle, SettingRow, StatusPill, Switch, TextInput } from "@/design/ui";
 import { api } from "@/lib/api";
 import { relativeTime, shortDate } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
+import { type ShownAccount, showOnPage, usePageAccounts } from "@/features/pages/pageAccounts";
+import type { AccountPage } from "@shared/pages";
 import { attempt, useApp } from "@/lib/store";
 import { useSavedPermissions } from "@/lib/useSavedPermissions";
 import { consentControlId, disclosureTrustControlId } from "./consentControls";
@@ -112,7 +114,7 @@ function AccountListRow({ conn, account, mixed }: { conn: Connection; account: C
           {account.status === "needs-attention" && <StatusPill tone="warn">{t("connections.accountNeedsAttention")}</StatusPill>}
           {account.status === "inactive" && <StatusPill tone="neutral">{t("connections.accountInactive")}</StatusPill>}
         </div>
-        {subParts.length > 0 && <p className="mt-0.5 text-[0.8125rem] text-ink-3 [overflow-wrap:anywhere]">{subParts.join(" · ")}</p>}
+        {subParts.length > 0 && <p className="mt-0.5 text-[0.875rem] text-ink-3 [overflow-wrap:anywhere]">{subParts.join(" · ")}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <Button
@@ -139,6 +141,31 @@ function AccountListRow({ conn, account, mixed }: { conn: Connection; account: C
         )}
       </div>
     </div>
+  );
+}
+
+/** Which of this app's accounts a page reads by itself. Apart from what a chat may read. */
+function PageAccounts({ conn, page }: { conn: Connection; page: AccountPage }) {
+  const t = useT();
+  const accounts = usePageAccounts(page).filter(item => item.conn.app === conn.app);
+  const [busy, setBusy] = useState(false);
+  const change = async (item: ShownAccount, on: boolean) => {
+    setBusy(true);
+    await showOnPage(page, [item], on);
+    setBusy(false);
+  };
+  if (!accounts.length) return null;
+  return (
+    <section data-consent-control={consentControlId("account-read-page")} data-page={page}>
+      <SectionTitle hint={t("pages.direct")}>{t(`pages.${page}.showOn`)}</SectionTitle>
+      <Card className="divide-y divide-line">
+        {accounts.map(item => (
+          <SettingRow key={JSON.stringify(item.known)} title={<bdi className="[overflow-wrap:anywhere]">{item.name}</bdi>}>
+            <Switch checked={!!item.source} disabled={busy || !item.source && (conn.state !== "ready" || item.account.status !== "active")} label={t(`pages.${page}.showNamed`, { name: item.name })} onChange={on => void change(item, on)} />
+          </SettingRow>
+        ))}
+      </Card>
+    </section>
   );
 }
 
@@ -265,7 +292,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
                   href="https://connect.composio.dev"
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[0.8125rem] font-semibold text-ink-2 hover:bg-hover hover:text-ink"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[0.875rem] font-semibold text-ink-2 hover:bg-hover hover:text-ink"
                 >
                   {t("connections.manageInComposio")}
                   <ExternalLink className="size-3.5" aria-hidden />
@@ -278,7 +305,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
               {conn.attention}
             </Notice>
           )}
-          <p className="mt-2.5 text-[0.8125rem] text-ink-3">
+          <p className="mt-2.5 text-[0.875rem] text-ink-3">
             {conn.app === "mac-calendar" ? t("serverAccount.macLimits") : isDirect
               ? conn.app === "icloud-drive"
                 ? t("connections.directDriveNote")
@@ -320,6 +347,9 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             </div>;
           })}
         </section>
+
+        <PageAccounts conn={conn} page="inbox" />
+        <PageAccounts conn={conn} page="calendar" />
 
         {isAttachmentStorageApp(conn.app) && (() => {
           const storageApp = conn.app;
@@ -367,7 +397,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             <SectionTitle>{t("connections.disconnect")}</SectionTitle>
             {confirming ? (
               <div className="rounded-2xl border border-line bg-bad-soft px-4 py-4">
-                <p className="text-[0.9375rem] font-medium text-ink">{t("connections.disconnectConfirmTitle", { name: conn.name })}</p>
+                <p className="row-title">{t("connections.disconnectConfirmTitle", { name: conn.name })}</p>
                 <p className="mt-1 text-sm text-ink-2">
                   {isDirect ? t("connections.disconnectConfirmBody") : t("connections.disconnectConfirmBodyComposio")}
                 </p>

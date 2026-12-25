@@ -4,7 +4,7 @@ import { BUILT_IN_CONNECTOR_IDS, type AppId, type Connection } from "@shared/typ
 import { Search, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { CategoryPill } from "@/design/CategoryPill";
-import { Button, EmptyState, IconButton, TextInput } from "@/design/ui";
+import { Button, EmptyState, IconButton, Select, TextInput } from "@/design/ui";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { useTelegramConnection } from "./MessengerRow";
@@ -125,10 +125,9 @@ export function DirectoryFilters({
             onClick={() => setCategory(category === id ? "all" : id)} />
         ))}
       </div>
-      <select value={category} aria-label={t("skills.categoriesAria")} onChange={(e) => setCategory(e.target.value as Category)}
-        className="h-11 w-full rounded-xl border border-line-strong bg-surface px-3 text-sm text-ink sm:hidden">
+      <Select value={category} aria-label={t("skills.categoriesAria")} onChange={chosen => setCategory(chosen as Category)} className="sm:hidden">
         {categoryIds.map((id) => <option key={id} value={id}>{t(categories[id])} ({counts[id]})</option>)}
-      </select>
+      </Select>
       {(category !== "all" || query) && (
         <div role="status">
           {empty ? (

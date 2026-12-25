@@ -2,7 +2,7 @@
 
 **Deferred draft · Not approved for implementation**
 
-[Canvas](../canvas.md) · Next: [Component library](component-library.md)
+[Canvas](../canvas.md) · Next: [Markdown views](markdown-views.md)
 
 Add Hosted Browser, charts and calendar to a dock, then let a panel follow a value in another one. This is the expected next step if the first release passes its two-week test. Browser and charts come first. Calendar follows because it needs more new groundwork.
 
@@ -12,8 +12,8 @@ Add Hosted Browser, charts and calendar to a dock, then let a panel follow a val
 | --- | --- |
 | The first Canvas release passes its [continue rule](../canvas.md#9-when-to-stop) | These panels only matter if people come back to docks. |
 | Private events for one window | The [event stream](../../server/routes/session.ts) sends ordinary events to every paired client. Live panels need delivery to one window, as Live Desktop already has. |
-| A review path without a model turn, for calendar | A [`RunSession`](../../server/engine/session.ts) belongs to a chat run. Dragging an event has no run to attach its approval to. |
-| One calendar event format | Google Calendar, Outlook, Mac Calendar and CalDAV each return their own shape today. |
+| A review path without a model turn, for calendar | A [`RunSession`](../../server/engine/session.ts) belongs to a chat run. Dragging an event has no run to attach its approval to. **Built for the Calendar page**, where a press permits [one exact change](../../server/broker/page-changes.ts). |
+| One calendar event format | Google Calendar, Outlook, Mac Calendar and CalDAV each return their own shape. **Done** in [shared/pages.ts](../../shared/pages.ts). |
 
 The rules in [Canvas section 7](../canvas.md#7-security-and-privacy) apply to every panel here. Each effect keeps its existing tool, permission and card. Add no general “act on any panel” tool.
 
@@ -36,7 +36,7 @@ The rules in [Canvas section 7](../canvas.md#7-security-and-privacy) apply to ev
 ## Calendar
 
 - **View.** Agenda, day, week and month, with agenda first on phones. Show the account, calendar, time zone, conflicts and freshness. Mark results as partial when one account fails, and never treat a failed read as free time.
-- **Changes.** Dragging an event creates a proposal, never an edit. Send it through the connector and review that chat uses. Permission to change a title doesn't cover inviting guests.
+- **Changes.** In a dock, dragging an event creates a proposal, never an edit. On the Calendar page a drag is the person's own change. Send it through the connector and review that chat uses. Permission to change a title doesn't cover inviting guests.
 - **Time.** Resolve relative dates and daylight-saving changes in the zone on screen. Show both zones when they differ. Ask when a time is ambiguous or when an edit could mean one occurrence or the whole series.
 - **Review.** Show the account, time, audience, changed guests and notifications. Check the event version again before saving. Respect [provider limits](../connecting-apps.md#caldav-calendars).
 - **Order.** Ship one provider completely before adding the next.
@@ -66,4 +66,4 @@ The first release copies a value once. A live link keeps a panel up to date with
 
 - Which of the three did people ask for in the first release test?
 - Do links need more than one value or table to be useful?
-- Can calendar changes start from chat only at first? That would remove the need for a review path without a model.
+- The Calendar page can already change events. Does a dock need more than looking?

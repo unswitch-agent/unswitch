@@ -8,7 +8,7 @@ import { ArrowUpRight, Bell, ChevronDown, Sun } from "lucide-react";
 import { AppIcon } from "@/design/icons";
 import { Button, Card, Checkbox, cn, Field, Notice, SectionTitle, SettingRow, Spinner, Switch, TextInput } from "@/design/ui";
 import { SearchableModelMenu } from "@/features/models/SearchableModelMenu";
-import { DAY_KEYS } from "@/features/schedules/ScheduleTaskModal";
+import { DAY_KEYS } from "@/features/schedules/scheduleSummary";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
@@ -39,7 +39,7 @@ function useSources() {
     };
   }));
   const memoryAllowed = allowed("memory") && preferences.memoryEnabled;
-  const notesAllowed = allowed("notes") && preferences.notes?.provider !== "notion";
+  const notesAllowed = allowed("notes");
   return { accounts, projects, memoryAllowed, notesAllowed };
 }
 
@@ -166,7 +166,7 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
   return (
     <form onSubmit={event => { event.preventDefault(); void save(); }} className="space-y-6">
       {onboarding ? (
-        <div className="rounded-2xl border border-accent-line bg-gradient-to-br from-accent-soft to-surface p-5">
+        <div className="rounded-2xl bg-accent-soft p-5">
           <Sun aria-hidden className="mb-4 size-6 text-accent" />
           <h2 className="font-display text-2xl text-ink">{t("today.welcome")}</h2>
           <p className="mt-2 max-w-lg text-sm leading-relaxed text-ink-2">{t("today.welcomeHint")}</p>

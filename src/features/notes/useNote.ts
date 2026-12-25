@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { registerLogoutCleanup, useApp } from "@/lib/store";
+import { useNotesLive } from "./notesLive";
 
 const AUTOSAVE_MS = 600;
 
@@ -36,6 +37,7 @@ const saveState = (note: OpenNote): NoteSaveState => note.conflict ? "conflict" 
 export function useNote(path: string | null) {
   const t = useT();
   const changes = useApp(s => s.notesVersion);
+  useNotesLive(!!path);
   const open = useRef<OpenNote | null>(null);
   const [view, setView] = useState<View>({ status: "loading", content: "", revision: 0, save: "saved", gone: false });
 

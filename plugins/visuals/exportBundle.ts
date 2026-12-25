@@ -29,7 +29,8 @@ import {
 } from "./catalog.ts";
 import { buildBarOption, buildCandlestickOption, buildDonutOption, buildLineOption, renderEChartToSvg } from "./charts.ts";
 import { computeGraphLayout, edgeLabelPill, graphViewBox, truncateGraphText } from "./components/graphLayout.ts";
-import { formatVisualValue, LIGHT_HUES } from "./components/palette.ts";
+import { LIGHT_HUES } from "./components/palette.ts";
+import { formatCardValue } from "../../shared/cards.ts";
 import { resolveRenderSpec } from "./validate.ts";
 import { buildZip } from "./zip.ts";
 
@@ -238,7 +239,7 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
             md(lp.labels[i]),
             ...lp.series.map((s) => {
               const v = s.values[i];
-              return typeof v === "number" && Number.isFinite(v) ? md(formatVisualValue(v, lp.unit)) : "—";
+              return typeof v === "number" && Number.isFinite(v) ? md(formatCardValue(v, lp.unit)) : "—";
             }),
           ];
           lines.push(`| ${row.join(" | ")} |`);
@@ -265,13 +266,13 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
           lines.push("", `| ${headers.join(" | ")} |`, `| ${headers.map(() => "---").join(" | ")} |`);
           for (let i = 0; i < bp.labels.length; i++) {
             lines.push(
-              `| ${[md(bp.labels[i]), ...bp.series.map((s) => (i < s.values.length ? md(formatVisualValue(s.values[i], bp.unit)) : "—"))].join(" | ")} |`,
+              `| ${[md(bp.labels[i]), ...bp.series.map((s) => (i < s.values.length ? md(formatCardValue(s.values[i], bp.unit)) : "—"))].join(" | ")} |`,
             );
           }
         } else if (bp.bars?.length) {
           lines.push("", "| Item | Value |", "| --- | --- |");
           for (const b of bp.bars) {
-            lines.push(`| ${md(b.label)} | ${md(formatVisualValue(b.value, bp.unit))} |`);
+            lines.push(`| ${md(b.label)} | ${md(formatCardValue(b.value, bp.unit))} |`);
           }
         }
         sections.push(lines.join("\n").trim());
@@ -293,7 +294,7 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
         lines.push("", "| Segment | Value | Share |", "| --- | --- | --- |");
         for (const s of dp.slices) {
           const pct = total > 0 ? `${Math.round((s.value / total) * 100)}%` : "0%";
-          lines.push(`| ${md(s.label)} | ${md(formatVisualValue(s.value, dp.unit))} | ${pct} |`);
+          lines.push(`| ${md(s.label)} | ${md(formatCardValue(s.value, dp.unit))} | ${pct} |`);
         }
         sections.push(lines.join("\n").trim());
         return;
@@ -318,11 +319,11 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
           lines.push(
             `| ${[
               md(cp.dates[i]),
-              md(formatVisualValue(o, cp.unit)),
-              md(formatVisualValue(c, cp.unit)),
-              md(formatVisualValue(l, cp.unit)),
-              md(formatVisualValue(h, cp.unit)),
-              ...overlays.map((ov) => (typeof ov.values[i] === "number" ? md(formatVisualValue(ov.values[i]!, cp.unit)) : "—")),
+              md(formatCardValue(o, cp.unit)),
+              md(formatCardValue(c, cp.unit)),
+              md(formatCardValue(l, cp.unit)),
+              md(formatCardValue(h, cp.unit)),
+              ...overlays.map((ov) => (typeof ov.values[i] === "number" ? md(formatCardValue(ov.values[i]!, cp.unit)) : "—")),
             ].join(" | ")} |`,
           );
         }
@@ -340,7 +341,7 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
         for (const it of pp.items) {
           const max = it.max ?? 100;
           const pct = Math.max(0, Math.min(100, Math.round((it.value / max) * 100)));
-          const val = it.displayValue ?? `${formatVisualValue(it.value)} / ${formatVisualValue(max)}`;
+          const val = it.displayValue ?? `${formatCardValue(it.value)} / ${formatCardValue(max)}`;
           lines.push(`| ${md(it.label)} | ${md(val)} | ${pct}% |`);
         }
         sections.push(lines.join("\n").trim());

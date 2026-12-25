@@ -334,7 +334,7 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
     <Modal open onOpenChange={(open) => !open && !busy && !removing && close()} title={title} footer={footer}>
       {step === "configure" && (
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sunken/60 px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sunken px-3.5 py-2.5">
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface text-ink-2" aria-hidden>
                 <Plug className="size-4" />
@@ -421,7 +421,7 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
               <div className="space-y-2" data-consent-control={disclosureTrustControlId("other-app")}>
                 <div>
                   <p className="text-sm font-medium text-ink">{t("disclosure.sensitiveCheck")}</p>
-                  <p className="text-[0.8125rem] text-ink-3">{t("disclosure.sensitiveCheckHint")}</p>
+                  <p className="text-[0.875rem] text-ink-3">{t("disclosure.sensitiveCheckHint")}</p>
                 </div>
                 <DisclosurePolicyControl
                   label={t("disclosure.sensitiveCheck")}
@@ -432,10 +432,10 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
                 />
               </div>
 
-              <div className="flex items-start justify-between gap-4 rounded-2xl border border-line bg-surface px-4 py-3">
+              <div className="flex items-start justify-between gap-4 rounded-2xl bg-surface px-4 py-3">
                 <label htmlFor={scheduledId} className="min-w-0 flex-1 cursor-pointer">
                   <span className="block text-sm font-medium text-ink">{t("otherAppDialog.scheduledLabel")}</span>
-                  <span className="mt-0.5 block text-[0.8125rem] text-ink-3">
+                  <span className="mt-0.5 block text-[0.875rem] text-ink-3">
                     {scheduledHint}
                   </span>
                 </label>
@@ -454,7 +454,7 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
             <section className="space-y-2.5 border-t border-line pt-4">
               <div>
                 <p className="text-sm font-medium text-ink">{t("connections.otherApps.chatGrantsTitle")}</p>
-                <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("connections.otherApps.chatGrantsHint")}</p>
+                <p className="mt-0.5 text-[0.875rem] text-ink-3">{t("connections.otherApps.chatGrantsHint")}</p>
               </div>
               <div className="divide-y divide-line rounded-xl border border-line bg-sunken/40">
                 {chatGrants.map((g) => {
@@ -484,7 +484,7 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
             <section className="border-t border-line pt-4">
               {confirmingRemove ? (
                 <div className="space-y-3 rounded-2xl border border-line bg-bad-soft px-4 py-4">
-                  <p className="text-[0.9375rem] font-medium text-ink">
+                  <p className="row-title">
                     {t("connections.otherApps.removeConfirmTitle", { name: displayName })}
                   </p>
                   <p className="text-sm text-ink-2">
@@ -532,7 +532,7 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0 flex-1 basis-52">
                     <p className="text-sm font-medium text-ink">{t("connections.otherApps.removeSectionTitle")}</p>
-                    <p className="mt-0.5 text-[0.8125rem] text-ink-3">
+                    <p className="mt-0.5 text-[0.875rem] text-ink-3">
                       {t("connections.otherApps.removeSectionDesc", { name: displayName })}
                     </p>
                   </div>
@@ -606,7 +606,7 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
           <Notice tone="bad" icon={<TriangleAlert className="size-4.5" aria-hidden />} title={t("connectDialog.notCompletedTitle")}>
             {t("connectDialog.notCompletedBody", { error: error ?? t("connectDialog.somethingWrong") })}
           </Notice>
-          <p className="text-[0.8125rem] text-ink-2">{t("otherAppDialog.errorSavedHint")}</p>
+          <p className="text-[0.875rem] text-ink-2">{t("otherAppDialog.errorSavedHint")}</p>
           <LinkButton href="https://connect.composio.dev" target="_blank" rel="noreferrer noopener" variant="secondary">
             <ExternalLink className="size-4" aria-hidden />
             {t("connectDialog.openComposio")}

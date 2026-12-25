@@ -13,6 +13,8 @@ import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { FolderGrant, NoteTreeNode } from "../../shared/types.ts";
 import { registerToolProvider, type Review, type ToolContext, type ToolSpec } from "../core/tools.ts";
 import { folderWriteOffer, resolveShared, type EffectiveFolderGrant } from "../files/grants.ts";
+import { isTasksNote } from "../pages/tasks-note.ts";
+import { readAsTasks } from "../pages/todo-note.ts";
 import { recordSelfNoteWrite } from "../triggers/note-diff.ts";
 import { decideHostWrite, norm, type HostWriteOptions } from "../files/rules.mjs";
 import { emit, user } from "../store/db.ts";
@@ -174,6 +176,8 @@ function planMove(
 }
 
 export function buildNotesTools(userId: string): ToolSpec[] {
+  /** Only counts, never words of the note, so the assistant sees at once when a line was not written as a task. */
+  const asTasks = (path: string, content: string) => isTasksNote(user(userId), path) ? ` ${readAsTasks(content)}` : "";
   const readOnlyReview = (ctx: ToolContext): Review => {
     const access = tryNotesAccess(userId, "read", { scheduled: ctx.scheduled });
     return access.ok ? { outcome: "allow" } : { outcome: "refuse", reason: access.reason };
@@ -260,7 +264,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
           failIfTooLarge: true,
         });
         return {
-          text: wrapUntrusted("note", `# ${rel}\n\n${out.text}`, "your notes"),
+          text: wrapUntrusted("note", `# ${rel}\n\n${out.text}`, "your notes") + asTasks(rel, out.text),
           citationKeys: [rel],
           noteCitations: new Map([[0, { path: rel }]]),
           notePaths: [rel],
@@ -277,7 +281,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
       readsPrivateData: true,
       readsUntrustedExternal: false,
       description:
-        'Create or update a Markdown (.md) note or to-do list. Parent folders are created automatically (e.g. "Projects/Alpha.md"). Use mode "append" to add new items to an existing note like To-Do.md, or "replace" (default) to write the full Markdown content.',
+        'Create or update a Markdown (.md) note or to-do list. Parent folders are created automatically (e.g. "Projects/Alpha.md"). Use mode "append" to add new items to an existing note like To-Do.md, or "replace" (default) to write the full Markdown content. A task is one line, "- [ ] Title 📅 YYYY-MM-DD" ([/] in progress, [x] done). Load the skill task-management before you write or reorganize a to-do list.',
       parameters: obj({
         path: str({ description: 'Relative path inside the notes folder, e.g. "To-Do.md" or "Work/Meeting Notes.md".' }),
         content: str({ description: "Markdown text to write or append." }),
@@ -385,7 +389,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
         emit(userId, { type: "notes.changed", path: rel });
         scheduleNotesIndexSync(userId);
         return {
-          text: `Saved "${rel}" (${finalContent.length} chars). It is now visible live in the Notes menu.`,
+          text: `Saved "${rel}" (${finalContent.length} chars). It is now visible live in the Notes menu.${asTasks(rel, finalContent)}`,
           confirmedAction: true,
           notePaths: [rel],
           summary: `Saved ${rel}`,

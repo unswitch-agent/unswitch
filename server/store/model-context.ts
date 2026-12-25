@@ -39,7 +39,7 @@ const toolSources = new Set<string>([
 
 export function modelCategoriesForSource(source: string): readonly ModelDisclosureCategory[] | undefined {
   const key = source.trim();
-  if (["older-chat", "scheduled-task", "schedules", "today", "search_chats", "search_saved_files", "search_tool_output"].includes(key)) return MODEL_DISCLOSURE_CATEGORIES;
+  if (["older-chat", "scheduled-task", "schedules", "today", "tiles", "search_chats", "search_saved_files", "search_tool_output"].includes(key)) return MODEL_DISCLOSURE_CATEGORIES;
   if (["memory", "personalization", "project", "recall", "inspect_memory_map"].includes(key)) return ["memory"];
   if (["local-files", "notes", "canvas", "attachment", "read_chat_file"].includes(key)) return ["files"];
   return toolSources.has(key.split(/[:/]/)[0] ?? "") ? ["tools"] : undefined;

@@ -28,6 +28,10 @@ function reviewedState(original: UserState): UserState {
   clean.transcripts = original.transcripts ?? {};
   clean.disclosureEvidence = original.disclosureEvidence;
   clean.scheduleEvidence = original.scheduleEvidence;
+  clean.tiles = original.tiles;
+  clean.tileEvidence = original.tileEvidence;
+  // What the Calendar page read from an account stays behind: the restored profile has no permission for it yet.
+  if (original.pages?.tasksNote) clean.pages = { tasksNote: original.pages.tasksNote };
   clean.projects = original.projects ?? [];
   clean.memories = original.memories ?? [];
   clean.memorySuggestions = original.memorySuggestions ?? [];
@@ -108,6 +112,7 @@ function reviewedState(original: UserState): UserState {
     };
   }
   clean.settings.locale = original.settings.locale ?? clean.settings.locale;
+  clean.settings.startLayout = original.settings.startLayout;
   return clean;
 }
 

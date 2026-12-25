@@ -82,8 +82,8 @@ export function CalculatorPanel({ panel, dock }: { panel: Extract<DockPanel, { t
                     <input type="radio" name={`${panel.id}-option`} checked={chosen} onChange={() => setCalculator(panel.id, { selected: cost.id })} className="size-4 shrink-0 accent-[var(--accent)]" />
                     <span className="min-w-0 flex-1">
                       <span className={cn("block text-ink [overflow-wrap:anywhere]", chosen && "font-semibold")}>{cost.label}</span>
-                      <span aria-hidden className="mt-1 block h-1.5 overflow-hidden rounded-full bg-sunken">
-                        <span className={cn("block h-full rounded-full", chosen ? "bg-accent" : "bg-line-strong")} style={{ width: `${Math.max(1, cost.totalMinor / most * 100)}%` }} />
+                      <span aria-hidden className="mt-1 block h-1.5 overflow-hidden rounded-md bg-sunken">
+                        <span className={cn("block h-full rounded-md", chosen ? "bg-accent" : "bg-line-strong")} style={{ width: `${Math.max(1, cost.totalMinor / most * 100)}%` }} />
                       </span>
                     </span>
                   </label>

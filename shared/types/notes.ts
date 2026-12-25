@@ -1,6 +1,6 @@
 // Built-in hierarchical Markdown notes & to-do workspace types.
 
-export type NotesProvider = "builtin" | "obsidian" | "notion";
+export type NotesProvider = "builtin" | "obsidian";
 
 export interface NotesConfig {
   provider: NotesProvider;
@@ -8,6 +8,8 @@ export interface NotesConfig {
   path?: string;
   /** ID of the automatically managed always-in-mind memory describing where notes & to-dos live. */
   memoryId?: string;
+  /** They were kept in Notion before that stopped being a choice, and the person has not been told yet. */
+  fromNotion?: true;
 }
 
 export type NoteNodeKind = "folder" | "note";

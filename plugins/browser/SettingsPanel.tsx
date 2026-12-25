@@ -123,14 +123,14 @@ export function BrowserSettingsPanel() {
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-label={t("browser.settings.installing")}
-                  className="h-2 w-full overflow-hidden rounded-full bg-sunken"
+                  className="h-2 w-full overflow-hidden rounded-md bg-sunken"
                 >
                   <div
-                    className="h-full rounded-full bg-accent transition-[width] duration-300"
+                    className="h-full rounded-md bg-accent transition-[width] duration-300"
                     style={{ width: `${Math.max(4, pct)}%` }}
                   />
                 </div>
-                <p className="text-[0.6875rem] text-ink-3">{t("browser.settings.sandboxedSetupNote")}</p>
+                <p className="text-[0.75rem] text-ink-3">{t("browser.settings.sandboxedSetupNote")}</p>
               </div>
             )}
 

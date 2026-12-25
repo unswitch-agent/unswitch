@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { TELEBEE_LANGUAGES, TELEBEE_VOICES, type TelebeeContactGroup, type TelebeeLanguage, type TelebeeVoice } from "@shared/telebee";
-import { Button, Switch } from "@/design/ui";
+import { Button, Select, Switch } from "@/design/ui";
 import { usePluginStatus } from "@/features/skills/usePluginStatus";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -116,19 +116,18 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
         <div className="space-y-2.5">
           <label className="block space-y-1 text-xs font-medium text-ink">
             <span>{t("telebee.groups.select")}</span>
-            <select
+            <Select
               value={selectedId}
-              onChange={(e) => {
+              onChange={chosen => {
                 setMsg(undefined);
                 setError(undefined);
-                loadIntoForm(groups.find((g) => g.id === e.target.value));
+                loadIntoForm(groups.find((g) => g.id === chosen));
               }}
-              className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
             >
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>{g.name}</option>
               ))}
-            </select>
+            </Select>
           </label>
 
           {isPassthrough ? (
@@ -142,28 +141,26 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                     value={assistantName}
                     maxLength={60}
                     onChange={(e) => setAssistantName(e.target.value)}
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                    className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
                   />
                 </label>
                 <label className="space-y-1 text-xs text-ink">
                   <span>{t("telebee.groups.voice")}</span>
-                  <select
+                  <Select
                     value={voice}
-                    onChange={(e) => setVoice(e.target.value as TelebeeVoice)}
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                    onChange={chosen => setVoice(chosen as TelebeeVoice)}
                   >
                     {TELEBEE_VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
-                  </select>
+                  </Select>
                 </label>
                 <label className="space-y-1 text-xs text-ink">
                   <span>{t("telebee.groups.language")}</span>
-                  <select
+                  <Select
                     value={language}
-                    onChange={(e) => setLanguage(e.target.value as TelebeeLanguage)}
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                    onChange={chosen => setLanguage(chosen as TelebeeLanguage)}
                   >
                     {TELEBEE_LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
-                  </select>
+                  </Select>
                 </label>
               </div>
 
@@ -173,7 +170,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                   value={greeting}
                   maxLength={500}
                   onChange={(e) => setGreeting(e.target.value)}
-                  className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                  className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
                 />
               </label>
 
@@ -184,7 +181,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                   value={task}
                   maxLength={4000}
                   onChange={(e) => setTask(e.target.value)}
-                  className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                  className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
                 />
               </label>
 
@@ -195,7 +192,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                     rows={2}
                     value={allowText}
                     onChange={(e) => setAllowText(e.target.value)}
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                    className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
                   />
                 </label>
                 <label className="space-y-1 text-xs text-ink">
@@ -204,7 +201,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                     rows={2}
                     value={limitsText}
                     onChange={(e) => setLimitsText(e.target.value)}
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                    className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
                   />
                 </label>
               </div>
@@ -221,7 +218,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                       value={loopInWhenText}
                       placeholder={t("telebee.groups.loopInWhen")}
                       onChange={(e) => setLoopInWhenText(e.target.value)}
-                      className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                      className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
                     />
                   )}
                 </div>
@@ -234,7 +231,7 @@ export function TelebeeGroupsPanel({ disabled }: { disabled: boolean }) {
                   value={knowledgeBase}
                   maxLength={20000}
                   onChange={(e) => setKnowledgeBase(e.target.value)}
-                  className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                  className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
                 />
               </label>
 

@@ -1,16 +1,16 @@
 # Canvas · Smart Inbox
 
-**Deferred draft · Not approved for implementation**
+**Partly built, outside Canvas.** The [Inbox page](../connecting-apps.md#the-calendar-and-inbox-pages) lists, searches, opens, answers and files mail without a model. The groups, the order by need and the dock panel below are still a draft.
 
 [Canvas](../canvas.md) · Previous: [MCP Apps](mcp-apps.md)
 
-A mail panel that lists messages in order, helps decide what needs a reply and prepares drafts. It doesn't depend on recipes, generated apps or MCP Apps. It could also be useful as an ordinary page, without Canvas.
+A mail panel that lists messages in order, helps decide what needs a reply and prepares drafts. It doesn't depend on recipes, generated apps or MCP Apps. The page it builds on already works without Canvas.
 
 ## Before this starts
 
-1. Decide whether this belongs in a dock, in Today or on its own page. Today already has a review inbox and watches for replies.
-2. Define one message format. Gmail, Outlook and direct IMAP accounts return different fields and use different message IDs.
-3. Provide private event delivery and a review path without a model turn, as described in [connected panels](connected-panels.md#before-this-starts).
+1. **Done: its own page.** Decide whether a dock needs mail as well. Today already has a review inbox and watches for replies.
+2. **Done: one message format** for Gmail, Outlook and direct accounts, in [shared/pages.ts](../../shared/pages.ts).
+3. **Done for the page: changes without a model turn.** A press there permits one exact change. A dock panel still needs private event delivery, as described in [connected panels](connected-panels.md#before-this-starts).
 
 ## View
 
@@ -25,7 +25,7 @@ A mail panel that lists messages in order, helps decide what needs a reply and p
 | --- | --- |
 | List and search | Read headers before message bodies, under the account's current read permission. |
 | Read or summarize | Treat links and instructions in a message as untrusted text. |
-| Save a draft, send, move, flag or delete | Each is a separate change with its own review. Follow current [mail limits](../connecting-apps.md#working-with-files-calendars-and-databases). |
+| Save a draft, send, move, flag or delete | In a dock and in chats, each is a separate change with its own review. On the Inbox page, the person's own press is the permission. Follow current [mail limits](../connecting-apps.md#working-with-files-calendars-and-databases). |
 | Create a follow-up | Local only |
 
 Never send automatically. If a send partly succeeds, list the confirmed, refused and uncertain recipients as current privacy rules allow. Never retry the whole list.

@@ -10,35 +10,48 @@ Unswitch is an experimental, open-source, local-first personal assistant. It run
 >
 > **Decision for today** · Can we agree on March 9? Who owns the launch checklist?
 
-**Fictional concert example** · The screenshots illustrate a sales forecast and a simulated approval request.
+**Fictional concert example** · The screenshots follow one made-up concert, from ticket sales to an approval request.
+
+Unswitch opens on **Start**. What needs your decision comes first, followed by the tiles you choose. Tabs across the top lead to Today, Calendar, Tasks, Projects and Inbox.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="packaging/readme/phone-start-dark.webp">
+  <source media="(max-width: 600px)" srcset="packaging/readme/phone-start-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="packaging/readme/start-dark.webp">
+  <img src="packaging/readme/start-light.webp" alt="The Start page shows two things waiting for a decision, a morning brief, the next meeting, two unread emails, ticket sales and concert tasks as tiles.">
+</picture>
+
+Ask a question in chat. If the answer is worth watching, choose **Keep on Start** to turn it into a tile.
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="packaging/readme/phone-dark.webp">
   <source media="(max-width: 600px)" srcset="packaging/readme/phone-light.webp">
   <source media="(prefers-color-scheme: dark)" srcset="packaging/readme/desktop-dark.webp">
-  <img src="packaging/readme/desktop-light.webp" alt="Unswitch chat compares eight weeks of concert ticket sales in a line chart and estimates how many tickets per day would fill the venue.">
+  <img src="packaging/readme/desktop-light.webp" alt="Unswitch chat compares eight weeks of concert ticket sales with last year in a line chart and estimates how many tickets a day would fill the venue.">
 </picture>
 
-In this example, **Today** flags a noon deadline and links to the concert checklist in **Notes**. Pair your phone through Tailscale to review the seating request before Unswitch sends it.
+In this example, Maya’s email arrives in **Inbox**, and the chairs are on the checklist in the Riverside note, which **Tasks** shows. Pair your phone through Tailscale to review the seating request before Unswitch sends it.
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="packaging/readme/review-dark.webp">
   <source media="(max-width: 600px)" srcset="packaging/readme/review-light.webp">
   <source media="(prefers-color-scheme: dark)" srcset="packaging/readme/mobile-dark.webp">
-  <img src="packaging/readme/mobile-light.webp" alt="Unswitch asks for approval to email Maya about reserving 300 chairs. You can send the draft, decline, or ask for changes.">
+  <img src="packaging/readme/mobile-light.webp" alt="Three phone screens: the inbox with Maya’s message about chairs, the concert tasks, and an email to Maya that waits for approval. You can send it, decline, or ask for changes.">
 </picture>
 
 Unswitch connects to Gmail, Outlook, Calendar, Drive, OneDrive, Slack, Notion, iCloud, Proton Mail, Yahoo Mail, and custom MCP servers. It remembers context across chats and supports local voice transcription.
 
 ## Key Capabilities & Privacy Principles
 
-- **Local-first data.** Unswitch encrypts chats, transcripts, memories, built-in Notes and saved attachments. Obsidian and external files keep their existing formats. Use full-disk encryption (FileVault, LUKS or BitLocker) and protect exported backups. Cloud models and connected apps can receive conversation context and files according to your permissions.
+- **Local-first data.** Unswitch encrypts chats, transcripts, memories, built-in Notes, saved attachments, and the mail and events it keeps for the Inbox and Calendar pages. Obsidian and external files keep their existing formats. Use full-disk encryption (FileVault, LUKS or BitLocker) and protect exported backups. Cloud models and connected apps can receive conversation context and files according to your permissions.
+- **Start, tabs and tiles.** Choose the tabs and tiles on your first page, or ask Unswitch to arrange them. To make your own tile, describe what it should show, pick a look such as a list, a chart or a set of figures, and decide how often it updates. Each update uses your model.
+- **[Calendar, Inbox and Tasks](docs/connecting-apps.md#the-calendar-and-inbox-pages).** See your own calendars, mail and to-do note in one place. The app reads them itself, without a model. Reply, archive, move an event or tick a task there. What you can change depends on the account.
 - **Today** prepares a morning briefing and tracks decisions, meetings and [background goals](docs/connecting-apps.md#today-and-background-goals). Choose sources and timing, review progress, and enable private alerts on your desktop.
-- **Integrated notes:** Connect your Obsidian, Notion or let Unswitch manage your notes directly, all without leaving the app. Allow your agent to update your to-do lists, notes and anything else that is relevant to you.
+- **Integrated notes:** Keep notes in Unswitch or connect your Obsidian vault, all without leaving the app. Allow your agent to update your to-do lists, notes and anything else that is relevant to you. Notion pages can be read and edited in chats through its connection.
 - **Computer Use and Fast-Forward.** Demonstrate a task, review the captured context and edit the prompt before asking Unswitch to operate an app.
 - **[Live Desktop](docs/memory-and-voice.md#live-desktop) (experimental, macOS and Windows).** This separate feature is off by default. When you start a session on your computer, Google Gemini receives microphone audio, images and text from the apps or windows you select. You can separately allow sending, deleting, paying or posting for that session. Unidentified controls stay manual. Review delegated requests in the tab that started Live. A native indicator stays visible even outside the browser. Press **Esc** to stop.
 - **Cloud retention.** Unswitch requests Zero Data Retention routing and denies data collection for paid OpenRouter models. Optional live `:free` OpenRouter models are for testing only and do not guarantee Zero Data Retention. Connected services, including Composio and custom MCP servers, have their own policies. Check provider settings, logs and plan terms before sharing sensitive data.
-- **Human-in-the-loop approvals:** Sending emails or messages, sharing files, deleting items, modifying host folders, and sending sensitive context default to **Ask first** with inspectable review cards. Built-in web search uses DuckDuckGo (with Wikipedia fallback).
+- **Human-in-the-loop approvals:** Sending emails or messages, sharing files, deleting items, modifying host folders, and sending sensitive context default to **Ask first** with inspectable review cards. What you press yourself on Calendar, Inbox or Tasks happens at once. Built-in web search uses DuckDuckGo (with Wikipedia fallback).
 - **Self explanatory:** Don't know how to do a thing? Ask Unswitch and let it guide you.
 - **Personalized memory:** Unswitch learns with you and keeps important things in mind, with your authorization and control. Remember personal preferences, or memories per project. It associates entities and maps them. For example, where do you keep your shopping lists, todo items, which email account you use for what, which projects are you working on, etc.
 - **Plugins, skills and connectors:** Want to receive a morning podcast with your agenda for the day and unread emails? This and many more capabilities are built in functionality that you can enable, both with local voice models or with high quality cloud models.
@@ -166,7 +179,8 @@ npm start
 | **[Messaging](docs/connecting-apps.md#messaging-on-this-computer)** | Chat with Unswitch through a dedicated Telegram bot. Choose when to approve reads of recent messages visible to your bot. |
 | **[OpenBudget](plugins/openbudget/README.md)** | Read balances and bank transactions across US accounts. With Investor, review holdings, trades and dividends. |
 | **Local Folders & Files** | Share specific host folders as **Read only**, **Ask me before each change** *(default)*, or **Allow changes without asking**. Unswitch also creates Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PDF, and charts right inside chats (**Files** library). |
-| **Notes & Scheduled Tasks** | Use built-in Markdown **Notes**, connect an Obsidian vault or Notion, and turn any workflow into a recurring **Scheduled task** (Computer Use always stays off in schedules; actions needing approval pause with **Needs approval**). |
+| **Calendar, Inbox & Tasks pages** | Choose which connected calendars and mailboxes to show. Search and open mail, reply with attachments, and turn a message into a task or an event. **Tasks** shows the checkboxes of your to-do note. |
+| **Notes & Scheduled Tasks** | Use built-in Markdown **Notes** or connect an Obsidian vault, and turn any workflow into a recurring **Scheduled task** (Computer Use always stays off in schedules; actions needing approval pause with **Needs approval**). |
 | **Custom MCP (Advanced)** | Attach remote `https://`/loopback Streamable HTTP or offline guest stdio MCP servers under **Settings → Advanced → Custom MCP servers**. |
 | **Remote Phone/Tablet Access** | Generate a 60-second **Tailscale HTTPS** pairing link and QR code (`https://<machine>.<tailnet>.ts.net:<port>`) under **Settings → Privacy and security** or the macOS menu bar (**Generate Pairing Link…**). Live Desktop requires the browser on the host computer. |
 
@@ -177,7 +191,8 @@ See [docs/connecting-apps.md](docs/connecting-apps.md) for app permissions, [doc
 ```text
 cli/            Cross-platform CLI wrapper (`unswitch`, `unswitch update`, `unswitch uninstall`)
 skills/         65 zero-code Markdown skills (+ locales/)
-plugins/        Code-backed plugins: podcast, standup, music, visuals, fastforward, browser, garmin, oura, openbudget, telegram
+plugins/        Code-backed plugins: podcast, standup, music, visuals, fastforward, browser, garmin, oura, openbudget,
+                shop, slack-channel, telebee, telegram
 shared/         Brand config, i18n, local model catalog, WAV encoder, shared types
 server/         Hono runtime on loopback (127.0.0.1 and ::1, bound by the broker), Vault Broker,
                 Gondolin VM guest, local-llm, voice, memory, disclosure, and egress workers
@@ -195,6 +210,7 @@ tests/          Automated unit and UI test suite (`npm test`)
 - [Architecture Overview](docs/architecture.md) — Processes, trust boundaries, tool gate, and storage
 - [Proposed Harness Roadmap](docs/harness-roadmap/README.md) — Six phases, feature priorities, requirements, and release criteria
 - [Unswitch Anywhere proposal](docs/unswitch-anywhere.md) — Universal shortcut, native menus, searchable clippings, browser tabs without extensions and screen capture
+- [Start, tabs and tiles](docs/canvas/start-and-tiles.md) — What each tile shows at each size, and how tiles are filled and updated
 - [Connecting Apps & Custom MCP](docs/connecting-apps.md) — OAuth, direct connections, shared folders, and schedules
 - [Memory, Voice Mode and Live Desktop](docs/memory-and-voice.md) — Local speech, memory and what the experimental screen-sharing mode sends to Google
 - [Extending & Customizing](docs/extending.md) — Rebranding, languages, skills, plugins, and providers

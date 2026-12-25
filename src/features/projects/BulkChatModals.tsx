@@ -263,7 +263,7 @@ export function DeleteChatsModal({
       }
     >
       <div className="space-y-3">
-        <ul className="space-y-1 rounded-xl border border-line bg-sunken/50 px-3 py-2 text-sm text-ink-2">
+        <ul className="space-y-1 rounded-xl bg-sunken px-3 py-2 text-sm text-ink-2">
           {preview.map((chat) => (
             <li key={chat.id} className="truncate font-medium text-ink">
               {chat.title}

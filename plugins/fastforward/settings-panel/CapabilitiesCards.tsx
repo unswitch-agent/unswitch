@@ -63,12 +63,12 @@ export function ComputerUseCard({
           <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
             <Monitor className="size-4 text-accent" aria-hidden />
             {t("fastforward.cuTitle")}
-            <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[0.6875rem] font-medium text-warn">
+            <span className="rounded-md bg-warn-soft px-2 py-0.5 text-[0.75rem] font-medium text-warn">
               {t("fastforward.cuExperimental")}
             </span>
             <StatusPill className="h-auto! min-h-6 max-w-full whitespace-normal! py-1" tone="neutral" dot={false}>{t("fastforward.cuStopHint")}</StatusPill>
           </h3>
-          <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.cuDesc")}</p>
+          <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t("fastforward.cuDesc")}</p>
         </div>
         <Switch
           checked={s.computerUseEnabled}
@@ -95,7 +95,7 @@ export function ComputerUseCard({
       {s.computerUseEnabled && (
         <div className="mt-4 space-y-4 border-t border-line pt-4">
           <div>
-            <p className="mb-2 text-xs font-semibold tracking-wide text-ink-3 uppercase">{t("fastforward.accessLabel")}</p>
+            <p className="mb-2 text-xs font-semibold text-ink-3">{t("fastforward.accessLabel")}</p>
             <RadioGroup.Root
               value={s.computerUseAccess}
               onValueChange={(v) => void onSavePatch({ computerUseAccess: v as ComputerUseAccess })}
@@ -112,7 +112,7 @@ export function ComputerUseCard({
                 value="read-only"
                 title={t("fastforward.accessReadOnlyTitle")}
                 badge={
-                  <span className="rounded-full bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2 group-data-[state=checked]:bg-surface">
+                  <span className="rounded-md bg-sunken px-2 py-0.5 text-xs font-medium text-ink-2 group-data-[state=checked]:bg-surface">
                     {t("common.default")}
                   </span>
                 }
@@ -130,7 +130,7 @@ export function ComputerUseCard({
             <div className="space-y-2 rounded-xl bg-sunken/70 px-3 py-2.5">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-ink">{t("fastforward.commitGateTitle")}</p>
-                <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.commitGateDesc")}</p>
+                <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t("fastforward.commitGateDesc")}</p>
               </div>
             </div>
           )}
@@ -140,7 +140,7 @@ export function ComputerUseCard({
               <label htmlFor={cuModelSelectId} className="block text-sm font-medium text-ink">
                 {t("fastforward.cuModelLabel")}
               </label>
-              <p className="mb-1.5 text-[0.8125rem] leading-relaxed text-ink-3">
+              <p className="mb-1.5 text-[0.875rem] leading-relaxed text-ink-3">
                 {recommendedCu
                   ? t("fastforward.cuModelHint", {
                       model: recommendedCu.modelName,
@@ -178,7 +178,7 @@ export function ComputerUseCard({
             {cuThinkingLevels && cuThinkingLevels.length > 0 && effectiveCuEffort && (
               <div>
                 <p className="mb-1 text-sm font-medium text-ink">{t("fastforward.cuThinkingLabel")}</p>
-                <p className="mb-2 text-[0.8125rem] text-ink-3">{t("fastforward.cuThinkingHint")}</p>
+                <p className="mb-2 text-[0.875rem] text-ink-3">{t("fastforward.cuThinkingHint")}</p>
                 <Segmented
                   value={effectiveCuEffort}
                   onChange={(v) => void onSavePatch({ computerUseThinkingEffort: v })}
@@ -197,7 +197,7 @@ export function ComputerUseCard({
                 <label htmlFor={cuEscalationSelectId} className="block text-sm font-medium text-ink">
                   {t("fastforward.cuEscalationLabel")}
                 </label>
-                <p className="mb-1.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.cuEscalationHint")}</p>
+                <p className="mb-1.5 text-[0.875rem] leading-relaxed text-ink-3">{t("fastforward.cuEscalationHint")}</p>
                 <Select
                   id={cuEscalationSelectId}
                   value={selectedEscalationKey}
@@ -230,7 +230,7 @@ export function ComputerUseCard({
                   <StatusPill className="h-auto! min-h-6 max-w-full whitespace-normal! py-1" tone="warn">{t("fastforward.physicalInputRecommended")}</StatusPill>
                 )}
               </div>
-              <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t(s.computerUseAccess === "read-only" ? "fastforward.physicalInputInactive" : "fastforward.physicalInputDesc")}</p>
+              <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t(s.computerUseAccess === "read-only" ? "fastforward.physicalInputInactive" : "fastforward.physicalInputDesc")}</p>
             </div>
             <Switch
               checked={s.computerUseAccess !== "read-only" && s.allowPhysicalInput}
@@ -241,13 +241,13 @@ export function ComputerUseCard({
           </div>
 
           {status.platform !== "linux" && (
-            <div className="flex items-start justify-between gap-3 rounded-xl border border-line bg-sunken/50 px-3 py-2.5">
+            <div className="flex items-start justify-between gap-3 rounded-xl bg-sunken px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <Radio className="size-3.5 text-accent" aria-hidden />
                   <p className="text-sm font-medium text-ink">{t("fastforward.liveStreamTitle")}</p>
                 </div>
-                <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.liveStreamDesc")}</p>
+                <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t("fastforward.liveStreamDesc")}</p>
                 {s.computerUseAccess !== "full-control" ? (
                   <p className="mt-1 text-xs text-warn">{t("fastforward.liveStreamNeedsFullControl")}</p>
                 ) : !googleReady && (
@@ -308,7 +308,7 @@ export function PromptPrepCard({
             <FastForward className="size-4 text-accent" aria-hidden />
             {t("fastforward.prepTitle")}
           </h3>
-          <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{prepDescText}</p>
+          <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{prepDescText}</p>
         </div>
         <Switch
           checked={s.promptPrepEnabled}
@@ -336,7 +336,7 @@ export function PromptPrepCard({
         title={t("fastforward.privacyTitle")}
         className="mt-3"
       >
-        <p className="text-[0.8125rem] leading-relaxed">
+        <p className="text-[0.875rem] leading-relaxed">
           {isMac ? t("fastforward.privacyBody") : t("fastforward.privacyBodyDesktop")}
         </p>
       </Notice>
@@ -372,7 +372,7 @@ export function PromptPrepCard({
             <p className="mb-1.5 text-sm font-medium text-ink">
               {isMac ? t("fastforward.hotkeyLabel") : isWin ? t("fastforward.hotkeyLabelWin") : t("fastforward.hotkeyLabelLinux")}
             </p>
-            <p className="mb-2 text-[0.8125rem] text-ink-3">
+            <p className="mb-2 text-[0.875rem] text-ink-3">
               {isMac ? t("fastforward.hotkeyHint") : isWin ? t("fastforward.hotkeyHintWin") : t("fastforward.hotkeyHintLinux")}
             </p>
             {isMac ? (
@@ -403,7 +403,7 @@ export function PromptPrepCard({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-ink">{t("fastforward.focusOnHotkeyTitle")}</p>
-                <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("fastforward.focusOnHotkeyDesc")}</p>
+                <p className="mt-0.5 text-[0.875rem] text-ink-3">{t("fastforward.focusOnHotkeyDesc")}</p>
               </div>
               <Switch
                 checked={s.focusOnHotkey}
@@ -462,7 +462,7 @@ export function PromptPrepCard({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-ink">{t("fastforward.shareTypedTitle")}</p>
-              <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("fastforward.shareTypedDesc")}</p>
+              <p className="mt-0.5 text-[0.875rem] text-ink-3">{t("fastforward.shareTypedDesc")}</p>
             </div>
             <Switch
               checked={s.shareTypedContext}
@@ -508,7 +508,7 @@ export function GhostWriterCard({
             <Sparkles className="size-4 text-accent" aria-hidden />
             {t("fastforward.ghostTitle")}
           </h3>
-          <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.ghostDesc")}</p>
+          <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t("fastforward.ghostDesc")}</p>
         </div>
         <Switch
           checked={s.ghostTextEnabled}
@@ -524,7 +524,7 @@ export function GhostWriterCard({
         title={isMac ? t("fastforward.ghostPrivacyTitle") : t("fastforward.ghostPrivacyTitleOther")}
         className="mt-3"
       >
-        <p className="text-[0.8125rem] leading-relaxed">
+        <p className="text-[0.875rem] leading-relaxed">
           {isMac ? t("fastforward.ghostPrivacyBody") : t("fastforward.ghostMacOnly")}
         </p>
       </Notice>
@@ -539,7 +539,7 @@ export function GhostWriterCard({
                   {status.native.onDeviceModelAvailable ? t("fastforward.available") : t("fastforward.unavailable")}
                 </StatusPill>
               </div>
-              <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("fastforward.ghostAppleModelDesc")}</p>
+              <p className="mt-0.5 text-[0.875rem] text-ink-3">{t("fastforward.ghostAppleModelDesc")}</p>
             </div>
             <Switch
               checked={s.onDeviceCompletions}
@@ -552,7 +552,7 @@ export function GhostWriterCard({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-ink">{t("fastforward.ghostDictTitle")}</p>
-              <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("fastforward.ghostDictDesc")}</p>
+              <p className="mt-0.5 text-[0.875rem] text-ink-3">{t("fastforward.ghostDictDesc")}</p>
             </div>
             <Switch
               checked={s.dictionaryCompletions}
@@ -566,7 +566,7 @@ export function GhostWriterCard({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-ink">{t("fastforward.ghostLocalLlmTitle")}</p>
-                <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("fastforward.ghostLocalLlmDesc")}</p>
+                <p className="mt-0.5 text-[0.875rem] text-ink-3">{t("fastforward.ghostLocalLlmDesc")}</p>
               </div>
               <Switch
                 checked={s.localLLMEnabled}
@@ -658,11 +658,11 @@ export function BlockedAppsCard({
         <Shield className="size-4 text-accent" aria-hidden />
         {t("fastforward.blockedTitle")}
       </h3>
-      <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.blockedDesc")}</p>
+      <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t("fastforward.blockedDesc")}</p>
 
       <div className="mt-3 flex flex-wrap gap-1.5">
         {status.defaultBlockedBundleIds.map((id) => (
-          <span key={id} className="rounded-full bg-sunken px-2.5 py-0.5 font-mono text-[0.6875rem] text-ink-3">
+          <span key={id} className="rounded-md bg-sunken px-2.5 py-0.5 font-mono text-[0.75rem] text-ink-3">
             {id}
           </span>
         ))}
@@ -673,7 +673,7 @@ export function BlockedAppsCard({
           {s.extraBlockedBundleIds.map((id) => (
             <span
               key={id}
-              className="inline-flex items-center gap-1 rounded-full border border-line-strong bg-surface px-2.5 py-0.5 font-mono text-xs text-ink"
+              className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-surface px-2.5 py-0.5 font-mono text-xs text-ink"
             >
               {id}
               <button

@@ -1,0 +1,57 @@
+import { useState } from "react";
+import { useNavigate } from "react-router";
+import type { ChatAbout } from "@shared/chat-about";
+import type { Attachment } from "@shared/types";
+import { useApp } from "@/lib/store";
+import { Composer } from "./Composer";
+import { ModelPicker } from "./ModelPicker";
+
+/** The message box that starts a chat, on the New chat screen and on Start. Both share one draft and one model choice. On a tile's page, what the person is on goes along, unless they take it out. */
+export function NewChatComposer({ projectId = null, about, placeholder, autoFocus }: { projectId?: string | null; about?: ChatAbout; placeholder: string; autoFocus?: boolean }) {
+  const navigate = useNavigate();
+  const voiceKey = projectId ? `new:${projectId}` : "new";
+  const draftKey = about?.tile ?? voiceKey;
+  // Taking out the whole page lasts while it is open, whatever arrives on it. The next message or event someone picks goes along again.
+  const what = about?.whole || !about?.ids ? "page" : about.ids.join();
+  const [without, setWithout] = useState<string>();
+  const along = without === what ? undefined : about;
+  const pending = useApp((s) => s.pendingModels[draftKey] ?? null);
+  const pendingEffort = useApp((s) => s.pendingEfforts[draftKey] ?? null);
+
+  const start = async (text: string, attachments: Attachment[] = []) => {
+    const app = useApp.getState();
+    const id = await app.send(null, text, {
+      about: along,
+      attachments,
+      projectId,
+      model: app.pendingModels[draftKey] ?? null,
+      thinkingEffort: app.pendingEfforts[draftKey] ?? null,
+    });
+    if (!id) return false;
+    useApp.getState().setPendingModel(draftKey, null);
+    useApp.getState().setPendingEffort(draftKey, null);
+    navigate(`/chat/${id}`);
+    return true;
+  };
+
+  return (
+    <Composer
+      key={draftKey}
+      id={about && `composer-${about.tile}`}
+      about={about && { label: about.label, on: !!along, whole: what === "page", onToggle: () => setWithout(along ? what : undefined) }}
+      draftKey={draftKey}
+      autoFocus={autoFocus}
+      placeholder={placeholder}
+      onSend={start}
+      onVoice={() => useApp.getState().set({ voiceFor: voiceKey, voiceNewChatOptions: { model: pending, thinkingEffort: pendingEffort, about: along } })}
+      modelSlot={
+        <ModelPicker
+          pending={pending}
+          onPending={(m) => useApp.getState().setPendingModel(draftKey, m)}
+          pendingEffort={pendingEffort}
+          onPendingEffort={(e) => useApp.getState().setPendingEffort(draftKey, e)}
+        />
+      }
+    />
+  );
+}

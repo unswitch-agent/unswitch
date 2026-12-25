@@ -102,7 +102,7 @@
     "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
-    "@unswitch/cards": "https://github.com/unswitch-agent/unswitch-cards/releases/download/v0.1.0/unswitch-cards-0.1.0.tgz",
+    "@unswitch/cards": "https://github.com/unswitch-agent/unswitch-cards/releases/download/v0.2.0/unswitch-cards-0.2.0.tgz",
     "better-sqlite3": "^12.11.1",
     "clsx": "^2.1.1",
     "cmu-pronouncing-dictionary": "^3.0.0",
@@ -163,7 +163,7 @@
     "knip": "^6.57.0",
     "oxlint": "^1.98.0",
     "tailwindcss": "^4.3.5",
-    "typescript": "~7.0.2",
+    "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "yaml": "2.9.1"
   }

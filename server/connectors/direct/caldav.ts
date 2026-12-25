@@ -69,7 +69,7 @@ function listedEventKey(chatId: string, href: string, account: DirectAccountSecr
   return JSON.stringify([chatId, account.app, account.id, account.connectedAt, href]);
 }
 
-function eventUrlFor(account: DirectAccountSecret, href: string) {
+export function eventUrlFor(account: DirectAccountSecret, href: string) {
   return account.app === "caldav-calendar" ? assertCalDavEventUrl(account.caldavUrl, href) : assertICloudEventUrl(href);
 }
 
@@ -134,7 +134,7 @@ function notificationFields(audience: Exclude<SchedulingAudience, { role: "unkno
   return { [label]: audience.recipients };
 }
 
-function veventComponents(ics: string): ICAL.Component[] {
+export function veventComponents(ics: string): ICAL.Component[] {
   return new ICAL.Component(ICAL.parse(ics)).getAllSubcomponents("vevent");
 }
 
@@ -224,7 +224,7 @@ export function buildVEventIcs(opts: {
 
 const editTargets = new Map<string, { chatId: string; event: CalDavEvent; audience: SchedulingAudience; etag: string; app: string; account: string; connectedAt: number }>();
 
-function eventQuery(args: Record<string, unknown>) {
+export function eventQuery(args: Record<string, unknown>) {
   const now = new Date();
   const start = typeof args.start === "string" && args.start.trim() ? new Date(args.start.trim()) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   if (Number.isNaN(start.getTime())) throw new Error("Invalid `start` date. Use ISO 8601 format (e.g. 2026-05-01T00:00:00Z).");
@@ -306,7 +306,7 @@ async function queryCalendarEvents(chatId: string, secret: DirectAccountSecret, 
   return events;
 }
 
-function pickCalendar(calendars: CalDavCalendar[], requested?: string): CalDavCalendar {
+export function pickCalendar(calendars: CalDavCalendar[], requested?: string): CalDavCalendar {
   const first = calendars[0];
   if (!first) throw new Error("No calendars were found in this account.");
   if (requested?.trim()) {
@@ -341,13 +341,13 @@ function reviewedCalendar(identity: string | undefined, account: DirectAccountSe
   return { name: cal.name, url: cal.url };
 }
 
-type CalendarApp = "icloud-calendar" | "caldav-calendar";
+export type CalendarApp = "icloud-calendar" | "caldav-calendar";
 
 function requestedAttendees(args: Record<string, unknown>) {
   return Array.isArray(args.attendees) ? args.attendees.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0) : [];
 }
 
-function createRequest(acct: DirectAccountSecret, calendar: string, args: Record<string, unknown>, uid: string, stamp?: string) {
+export function createRequest(acct: DirectAccountSecret, calendar: string, args: Record<string, unknown>, uid: string, stamp?: string) {
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}@unswitch$/.test(uid)) throw calendarMismatch();
   const url = calendarUrl(acct, `${uid}.ics`, calendar.endsWith("/") ? calendar : `${calendar}/`);
   const body = buildVEventIcs({

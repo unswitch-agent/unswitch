@@ -1,10 +1,11 @@
 import { type ReactNode, useMemo, useState } from "react";
-import { Check, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import type { TodayItem } from "@shared/types";
-import { Button, Card, cn, Modal, StatusPill } from "@/design/ui";
+import { Button, Card, Modal } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
+import { TodayChoice } from "./TodayRow";
 import { useMultiSelect } from "./useMultiSelect";
 import type { TodayActions } from "./useToday";
 
@@ -85,15 +86,15 @@ export function EarlierSection({
         }
       }}
     >
-      <summary className="cursor-pointer text-sm font-medium text-ink-2">
+      <summary className="today-more">
         {t("today.earlier")}
-        <span className="ml-1.5 text-xs font-medium text-ink-3 tabular-nums">{items.length}</span>
+        <span className="ml-2 text-base font-normal tracking-normal text-ink-3 tabular-nums">{items.length}</span>
       </summary>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         {showSelecting ? (
           <>
-            <div className="flex items-center gap-3 text-xs">
+            <div className="flex items-center gap-3 text-sm">
               <button
                 type="button"
                 onClick={toggleAll}
@@ -137,50 +138,20 @@ export function EarlierSection({
         )}
       </div>
 
-      <div className="mt-3 space-y-3">
+      <div className="mt-3 today-list">
         {items.map((item) => {
           if (showSelecting) {
             const checked = selectedIdSet.has(item.id);
             const project = projects.find((p) => p.id === item.projectId);
             const snoozed = (item.snoozedUntil ?? 0) > actions.now;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="checkbox"
-                aria-checked={checked}
-                onClick={(e) => toggleRow(item.id, e.shiftKey)}
-                className={cn(
-                  "flex w-full items-start gap-3 rounded-2xl border p-4 text-left text-sm transition-colors [overflow-wrap:anywhere] sm:p-5",
-                  checked ? "border-accent-line bg-accent-soft/50" : "border-line bg-surface hover:bg-hover",
-                )}
-              >
-                <span
-                  className={cn(
-                    "mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-md border transition-colors",
-                    checked ? "border-accent bg-accent text-accent-ink" : "border-line-strong bg-surface",
-                  )}
-                  aria-hidden
-                >
-                  {checked && <Check className="size-3" strokeWidth={3} />}
-                </span>
-                <span className="min-w-0 flex-1 space-y-1.5">
-                  <span className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
-                    {item.status === "dismissed" && (
-                      <StatusPill tone="neutral">{t("today.dismissed")}</StatusPill>
-                    )}
-                    <span className="font-medium">{t(`today.item.${item.kind}`)}</span>
-                    {project && <span>· {project.name}</span>}
-                    <span>{formatTime(item.dueAt ?? item.createdAt)}</span>
-                    {snoozed && item.snoozedUntil && (
-                      <span>{t("today.until", { time: formatTime(item.snoozedUntil) })}</span>
-                    )}
-                  </span>
-                  <span className="block font-medium text-ink">{item.title}</span>
-                  {item.detail && <span className="line-clamp-2 block text-ink-2">{item.detail}</span>}
-                </span>
-              </button>
-            );
+            return <TodayChoice key={item.id} checked={checked} onToggle={shift => toggleRow(item.id, shift)} title={item.title} detail={item.detail}
+              meta={<>
+                {item.status === "dismissed" && <span>{t("today.dismissed")}</span>}
+                <span>{t(`today.item.${item.kind}`)}</span>
+                {project && <span>{project.name}</span>}
+                <span>{formatTime(item.dueAt ?? item.createdAt)}</span>
+                {snoozed && item.snoozedUntil && <span>{t("today.until", { time: formatTime(item.snoozedUntil) })}</span>}
+              </>} />;
           }
           return renderItem(item, () => openSingleDelete(item));
         })}

@@ -15,8 +15,8 @@ const DIAL = "w-full [&>button]:h-10 [&>button]:px-1 sm:[&>button]:px-3";
 function Dial({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <p className="text-[0.9375rem] font-medium text-ink">{title}</p>
-      <p className="mt-0.5 mb-2.5 text-[0.8125rem] text-ink-3">{hint}</p>
+      <p className="row-title">{title}</p>
+      <p className="mt-0.5 mb-2.5 text-[0.875rem] text-ink-3">{hint}</p>
       {children}
     </div>
   );
@@ -68,10 +68,10 @@ export function PersonalitySection() {
             <RadioGroup.Item
               key={p.id}
               value={p.id}
-              className="group flex min-h-24 flex-col items-start rounded-2xl border border-line bg-surface p-4 text-left transition-colors hover:border-line-strong data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft"
+              className="group flex min-h-24 flex-col items-start rounded-2xl border-2 border-transparent bg-surface p-4 text-left transition-colors hover:border-line-strong data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft"
             >
               <span className="flex w-full items-center justify-between gap-2">
-                <span className="text-[0.9375rem] font-semibold text-ink">{t(p.nameKey)}</span>
+                <span className="row-title">{t(p.nameKey)}</span>
                 <span
                   aria-hidden
                   className="grid size-5 shrink-0 place-items-center rounded-full border border-line-strong text-transparent group-data-[state=checked]:border-accent group-data-[state=checked]:bg-accent group-data-[state=checked]:text-accent-ink"
@@ -79,11 +79,11 @@ export function PersonalitySection() {
                   <Check className="size-3" strokeWidth={3} />
                 </span>
               </span>
-              <span className="mt-1.5 text-[0.8125rem] leading-snug text-ink-3 group-data-[state=checked]:text-ink-2">{t(p.blurbKey)}</span>
+              <span className="mt-1.5 text-[0.875rem] leading-snug text-ink-3 group-data-[state=checked]:text-ink-2">{t(p.blurbKey)}</span>
             </RadioGroup.Item>
           ))}
         </RadioGroup.Root>
-        {personality.preset === "custom" && <p className="mt-2.5 text-[0.8125rem] text-ink-3">{t("memory.personality.customNote")}</p>}
+        {personality.preset === "custom" && <p className="mt-2.5 text-[0.875rem] text-ink-3">{t("memory.personality.customNote")}</p>}
       </section>
 
       <section aria-label={t("memory.personality.fineTuneAria")}>
@@ -154,7 +154,7 @@ export function PersonalitySection() {
             label={
               <span className="flex items-center justify-between gap-3">
                 {t("memory.personality.instructionsTitle")}
-                <span role="status" className={cn("inline-flex items-center gap-1 text-[0.8125rem] font-normal text-ink-3 transition-opacity", saved ? "opacity-100" : "opacity-0")}>
+                <span role="status" className={cn("inline-flex items-center gap-1 text-[0.875rem] font-normal text-ink-3 transition-opacity", saved ? "opacity-100" : "opacity-0")}>
                   <Check className="size-3.5" aria-hidden />
                   {saved ? t("common.saved") : ""}
                 </span>

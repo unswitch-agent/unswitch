@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
-import { CalendarClock, Check, Clock, Headphones, MessageCircle, MessagesSquare, MoreHorizontal, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Square, Sun, Target, Trash2, TriangleAlert, Volume2 } from "lucide-react";
+import { CalendarClock, Check, Clock, Headphones, MessageCircle, MessagesSquare, MoreHorizontal, Pause, Play, Plus, RefreshCw, Reply, SlidersHorizontal, Split, Square, Sun, Trash2, TriangleAlert, Volume2 } from "lucide-react";
 import type { TodayItem, TodayItemCommand, TodayView } from "@shared/types";
 import { classifyTodayInbox, todayItemState, type InboxJobEntry } from "@shared/today-inbox";
 import { validNotePath } from "@shared/today-source";
-import { Button, buttonClass, Card, cn, Dot, IconButton, Menu, MenuItem, MenuSeparator, Notice, Page, Select, Spinner, StatusPill } from "@/design/ui";
+import { Button, buttonClass, IconButton, Menu, MenuItem, MenuSeparator, Notice, Page, Select, Spinner, StatusPill } from "@/design/ui";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { api } from "@/lib/api";
@@ -16,10 +16,22 @@ import { CompletedSection } from "./CompletedSection";
 import { EarlierSection } from "./EarlierSection";
 import { ActivitySection } from "./ActivitySection";
 import { JobInboxCard } from "./JobInboxCard";
+import { TodayRow } from "./TodayRow";
 import { TriggersPanel } from "./TriggersPanel";
 import { useJobs } from "./useJobs";
 import { ItemSources } from "./ItemSources";
+import { HeadButton } from "@/features/tiles/HeadButton";
 import { useBriefPlayer } from "./useBriefPlayer";
+
+/** What each kind of thing looks like in the list. */
+const KINDS: Record<TodayItem["kind"], [ReactNode, ("hot" | "accent" | "deep")?]> = {
+  brief: [<Sun key="i" className="size-5.5" />, "accent"],
+  decision: [<Split key="i" className="size-5.5" />, "hot"],
+  attention: [<TriangleAlert key="i" className="size-5.5" />, "hot"],
+  meeting: [<CalendarClock key="i" className="size-5.5" />, "deep"],
+  "follow-up": [<Reply key="i" className="size-5.5" />, "accent"],
+  completed: [<Check key="i" className="size-5.5" />],
+};
 
 const time = (ts: number, locale: string) =>
   new Date(ts).toLocaleString(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -43,112 +55,107 @@ function ItemCard({ item, actions, listen, reviewable, onDelete }: {
   const state = todayItemState(item, actions.now);
   const closed = state === "deferred" || state === "done";
   const send = (command: TodayItemCommand, until?: number) => actions.change(() => api.updateTodayItem(item.id, command, actions.revision, until));
+  const [icon, tone] = KINDS[item.kind];
+  const actionsRow = (
+    <>
+      {closed ? (
+        <>
+          <Button disabled={actions.busy} onClick={() => send("restore")}>{t("today.restore")}</Button>
+          {onDelete && <Button variant="ghost" disabled={actions.busy} onClick={onDelete} icon={<Trash2 className="size-4" aria-hidden />}>{t("common.delete")}</Button>}
+          <Menu
+            align="end"
+            trigger={
+              <IconButton label={t("today.itemActions")} disabled={actions.busy} tip={false}>
+                <MoreHorizontal className="size-5" aria-hidden />
+              </IconButton>
+            }
+          >
+            <MenuItem icon={<MessagesSquare className="size-4" aria-hidden />} onSelect={() => navigate(`/chat/${item.chatId}`)}>
+              {t("today.history")}
+            </MenuItem>
+          </Menu>
+        </>
+      ) : (
+        <>
+          {attention
+            ? reviewable
+              ? <Button variant="soft" disabled={actions.busy} onClick={() => send("review")} icon={<MessageCircle className="size-4" aria-hidden />}>{t("today.reviewChat")}</Button>
+              : <Link to={`/chat/${item.chatId}`} className={buttonClass({})}><MessagesSquare className="size-4" aria-hidden />{t("today.history")}</Link>
+            : <Button variant="soft" disabled={actions.busy} onClick={() => send("discuss")} icon={<MessageCircle className="size-4" aria-hidden />}>{t("today.discuss")}</Button>}
+          {state === "active" && (
+            <Button variant="ghost" disabled={actions.busy} onClick={() => send("done")} icon={<Check className="size-4" aria-hidden />}>{t("today.markDone")}</Button>
+          )}
+          {listen}
+          {onDelete && <Button variant="ghost" disabled={actions.busy} onClick={onDelete} icon={<Trash2 className="size-4" aria-hidden />}>{t("common.delete")}</Button>}
+          <Menu
+            align="end"
+            trigger={
+              <IconButton label={t("today.itemActions")} disabled={actions.busy} tip={false}>
+                <MoreHorizontal className="size-5" aria-hidden />
+              </IconButton>
+            }
+          >
+            {brief && podcast && (
+              <MenuItem icon={<Headphones className="size-4" aria-hidden />} onSelect={() => send("podcast")}>
+                {t("today.podcast")}
+              </MenuItem>
+            )}
+            {!item.read && (
+              <MenuItem icon={<Check className="size-4" aria-hidden />} onSelect={() => send("read")}>
+                {t("today.read")}
+              </MenuItem>
+            )}
+            {!brief && item.kind !== "completed" && (
+              <MenuItem icon={<Clock className="size-4" aria-hidden />} onSelect={() => send("snooze", Date.now() + 3_600_000)}>
+                {t("today.snooze")}
+              </MenuItem>
+            )}
+            {!(attention && !reviewable) && (
+              <MenuItem icon={<MessagesSquare className="size-4" aria-hidden />} onSelect={() => navigate(`/chat/${item.chatId}`)}>
+                {t("today.history")}
+              </MenuItem>
+            )}
+            <MenuSeparator />
+            <MenuItem danger onSelect={() => send("dismiss")}>
+              {t("common.dismiss")}
+            </MenuItem>
+          </Menu>
+        </>
+      )}
+    </>
+  );
   return (
-    <Card data-today-item={item.kind} className={cn("space-y-3 p-4 text-sm [overflow-wrap:anywhere] sm:p-5",
-      brief && !closed && "border-accent-line bg-gradient-to-br from-accent-soft to-surface sm:p-6")}>
-      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
-        {brief && <Sun className="size-4 text-accent" aria-hidden />}
-        {attention && <TriangleAlert className="size-4 text-warn" aria-hidden />}
-        {!item.read && !closed && <Dot tone="accent" />}
-        <span className="font-medium">{t(`today.item.${item.kind}`)}</span>
-        {project && <span>· {project.name}</span>}
-        {item.dueAt && <span className="font-medium text-ink">{time(item.dueAt, locale)}</span>}
-        {!item.dueAt && <span>{time(item.createdAt, locale)}</span>}
+    <TodayRow kind={item.kind} icon={icon} tone={closed ? undefined : tone} unread={!item.read && !closed} closed={closed} title={item.title} actions={actionsRow}
+      meta={<>
+        <span>{t(`today.item.${item.kind}`)}</span>
+        {project && <span>{project.name}</span>}
+        <span className={item.dueAt ? "font-medium text-ink" : undefined}>{time(item.dueAt ?? item.createdAt, locale)}</span>
         {snoozed && item.snoozedUntil && <span>{t("today.until", { time: time(item.snoozedUntil, locale) })}</span>}
-      </div>
-      <div>
-        <h3 className={brief ? "font-display text-xl leading-tight text-ink sm:text-2xl" : "text-base font-semibold text-ink"}>{item.title}</h3>
-        <p className="mt-1.5 leading-relaxed whitespace-pre-wrap text-ink-2">{item.detail}</p>
-      </div>
-      {item.draft && <details className="rounded-xl bg-sunken p-3">
-        <summary className="cursor-pointer font-medium">{t("today.draft")}</summary>
+      </>}>
+      {item.detail && <p className="whitespace-pre-wrap">{item.detail}</p>}
+      {item.draft && <details className="rounded-sm bg-sunken p-3">
+        <summary className="font-medium">{t("today.draft")}</summary>
         <div className="mt-3 space-y-2">
           <p className="whitespace-pre-wrap text-ink-2">{item.draft}</p>
-          <Button size="sm" onClick={async () => {
+          <Button onClick={async () => {
             if (item.draft && !await copy(item.draft)) useApp.getState().toast(t("chat.copyBlocked"), "bad");
           }}>{copied ? t("common.copied") : t("common.copy")}</Button>
         </div>
       </details>}
       {(item.sources.length > 0 || noteSuggestions.length > 0) && <ItemSources item={item} suggestions={noteSuggestions} />}
-      {attention && !closed && reviewable && <p className="text-xs text-ink-3">{t("today.reviewHint")}</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        {closed ? (
-          <>
-            <Button size="sm" disabled={actions.busy} onClick={() => send("restore")}>{t("today.restore")}</Button>
-            {onDelete && <Button size="sm" variant="ghost" disabled={actions.busy} onClick={onDelete} icon={<Trash2 className="size-3.5" aria-hidden />}>{t("common.delete")}</Button>}
-            <Menu
-              align="end"
-              trigger={
-                <IconButton size="sm" label={t("today.itemActions")} disabled={actions.busy} tip={false} className="ml-auto">
-                  <MoreHorizontal className="size-4" aria-hidden />
-                </IconButton>
-              }
-            >
-              <MenuItem icon={<MessagesSquare className="size-4" aria-hidden />} onSelect={() => navigate(`/chat/${item.chatId}`)}>
-                {t("today.history")}
-              </MenuItem>
-            </Menu>
-          </>
-        ) : (
-          <>
-            {attention
-              ? reviewable
-                ? <Button size="sm" variant="soft" disabled={actions.busy} onClick={() => send("review")} icon={<MessageCircle className="size-3.5" aria-hidden />}>{t("today.reviewChat")}</Button>
-                : <Link to={`/chat/${item.chatId}`} className={buttonClass({ size: "sm" })}><MessagesSquare className="size-3.5" aria-hidden />{t("today.history")}</Link>
-              : <Button size="sm" variant="soft" disabled={actions.busy} onClick={() => send("discuss")} icon={<MessageCircle className="size-3.5" aria-hidden />}>{t("today.discuss")}</Button>}
-            {state === "active" && (
-              <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => send("done")} icon={<Check className="size-3.5" aria-hidden />}>{t("today.markDone")}</Button>
-            )}
-            {listen}
-            {onDelete && <Button size="sm" variant="ghost" disabled={actions.busy} onClick={onDelete} icon={<Trash2 className="size-3.5" aria-hidden />}>{t("common.delete")}</Button>}
-            <Menu
-              align="end"
-              trigger={
-                <IconButton size="sm" label={t("today.itemActions")} disabled={actions.busy} tip={false} className="ml-auto">
-                  <MoreHorizontal className="size-4" aria-hidden />
-                </IconButton>
-              }
-            >
-              {brief && podcast && (
-                <MenuItem icon={<Headphones className="size-4" aria-hidden />} onSelect={() => send("podcast")}>
-                  {t("today.podcast")}
-                </MenuItem>
-              )}
-              {!item.read && (
-                <MenuItem icon={<Check className="size-4" aria-hidden />} onSelect={() => send("read")}>
-                  {t("today.read")}
-                </MenuItem>
-              )}
-              {!brief && item.kind !== "completed" && (
-                <MenuItem icon={<Clock className="size-4" aria-hidden />} onSelect={() => send("snooze", Date.now() + 3_600_000)}>
-                  {t("today.snooze")}
-                </MenuItem>
-              )}
-              {!(attention && !reviewable) && (
-                <MenuItem icon={<MessagesSquare className="size-4" aria-hidden />} onSelect={() => navigate(`/chat/${item.chatId}`)}>
-                  {t("today.history")}
-                </MenuItem>
-              )}
-              <MenuSeparator />
-              <MenuItem danger onSelect={() => send("dismiss")}>
-                {t("common.dismiss")}
-              </MenuItem>
-            </Menu>
-          </>
-        )}
-      </div>
-    </Card>
+      {attention && !closed && reviewable && <p className="text-sm text-ink-3">{t("today.reviewHint")}</p>}
+    </TodayRow>
   );
 }
 
-function Section({ icon, title, empty, children }: { icon: ReactNode; title: string; empty?: string; children: ReactNode[] }) {
+function Section({ title, empty, children }: { title: string; empty?: string; children: ReactNode[] }) {
   if (!children.length && !empty) return null;
   return (
     <section>
-      <h2 className="mb-3 flex items-center gap-2 text-base font-semibold">{icon}{title}
-        {children.length > 0 && <span className="text-xs font-medium text-ink-3">{children.length}</span>}
+      <h2 className="mb-3 flex items-baseline gap-2.5 ui-heading">{title}
+        {children.length > 0 && <span className="text-base font-normal tracking-normal text-ink-3">{children.length}</span>}
       </h2>
-      {children.length ? <div className="space-y-3">{children}</div> : <p className="text-sm text-ink-3">{empty}</p>}
+      {children.length ? <div className="today-list">{children}</div> : <p className="text-ink-2">{empty}</p>}
     </section>
   );
 }
@@ -182,8 +189,8 @@ function Feed({ view, actions, renderJob }: {
     ? goals.some(g => g.id === item.goalId && g.lastChatId === item.chatId && canReviewGoal(g, actions.now))
     : view.runs.some(r => r.chatId === item.chatId && r.kind !== "goal" && r.status !== "running"));
   const itemCard = (i: TodayItem, onDelete?: () => void) => <ItemCard key={i.id} item={i} actions={actions} onDelete={onDelete} reviewable={i.kind === "attention" && reviewable(i)} listen={i.kind === "brief" && (
-    <Button size="sm" disabled={voiceOpen} onClick={() => speak(i.id, i.detail)}
-      icon={active === i.id ? <Square aria-hidden className="size-3.5" /> : <Volume2 aria-hidden className="size-3.5" />}>
+    <Button disabled={voiceOpen} onClick={() => speak(i.id, i.detail)}
+      icon={active === i.id ? <Square aria-hidden className="size-4" /> : <Volume2 aria-hidden className="size-4" />}>
       {active === i.id ? t("common.stop") : t("today.listen")}
     </Button>
   )} />;
@@ -199,42 +206,42 @@ function Feed({ view, actions, renderJob }: {
   const current = latestBrief ? briefings.filter(b => new Date(b.createdAt).toDateString() === new Date(latestBrief.createdAt).toDateString()) : [];
   const earlierItems = [...deferred, ...briefings.filter(i => !current.includes(i))];
   return (
-    <div className="space-y-7">
+    <div className="space-y-9">
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="primary" icon={<Plus className="size-3.5" />} disabled={paused || actions.busy} onClick={() => setCreating(true)}>{t("today.newGoal")}</Button>
-          <Button size="sm" onClick={() => actions.change(api.checkToday)} loading={summary.running} disabled={actions.busy || paused} icon={<RefreshCw className="size-3.5" />}>
+          <Button variant="primary" icon={<Plus className="size-4" />} disabled={paused || actions.busy} onClick={() => setCreating(true)}>{t("today.newGoal")}</Button>
+          <HeadButton onClick={() => actions.change(api.checkToday)} loading={summary.running} disabled={actions.busy || paused} icon={<RefreshCw className="size-4" />}>
             {summary.running ? t("nav.working") : t("today.check")}
-          </Button>
-          <Button size="sm" disabled={actions.busy} onClick={() => actions.change(() => api.updateToday({ ...settings, paused: !paused }, summary.revision))}
-            icon={paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}>{paused ? t("today.resume") : t("today.pause")}</Button>
-          <Link to="/settings?section=today" className={buttonClass({ variant: "ghost", size: "sm" })}><SlidersHorizontal className="size-3.5" />{t("today.customize")}</Link>
+          </HeadButton>
+          <HeadButton disabled={actions.busy} onClick={() => actions.change(() => api.updateToday({ ...settings, paused: !paused }, summary.revision))}
+            icon={paused ? <Play className="size-4" /> : <Pause className="size-4" />}>{paused ? t("today.resume") : t("today.pause")}</HeadButton>
+          <Link to="/settings?section=today" className={buttonClass({ variant: "ghost", className: "max-sm:px-3" })}><SlidersHorizontal className="size-4" aria-hidden /><span className="max-sm:sr-only">{t("today.customize")}</span></Link>
           {!!projects.length && <Select className="min-w-0 sm:ml-auto sm:max-w-56" aria-label={t("nav.projects")} value={selected} onChange={setProjectId}>
             <option value="">{t("nav.allProjects")}</option>
             {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </Select>}
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-3" aria-live="polite">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-2" aria-live="polite">
           {paused && <StatusPill tone="warn">{t("schedules.paused")}</StatusPill>}
           {summary.lastCheckAt && <span>{t("today.last", { time: time(summary.lastCheckAt, locale) })}</span>}
           {!paused && summary.nextCheckAt && <span>{t("today.next", { time: time(summary.nextCheckAt, locale) })}</span>}
         </div>
       </div>
       {!decisions.length && current.map(i => itemCard(i))}
-      <Section icon={<TriangleAlert className="size-4 text-warn" aria-hidden />} title={t("today.needs")} empty={t("today.nothing")}>
+      <Section title={t("today.needs")} empty={t("today.nothing")}>
         {decisions}
       </Section>
       {decisions.length > 0 && current.map(i => itemCard(i))}
-      <Section icon={<Check className="size-4 text-ok" aria-hidden />} title={t("today.ready")}>
+      <Section title={t("today.ready")}>
         {[...inbox.ready.items.map(i => itemCard(i)), ...inbox.ready.jobs.map(renderJob)]}
       </Section>
-      <Section icon={<CalendarClock className="size-4 text-accent" aria-hidden />} title={t("today.upcoming")} empty={t("today.noMeetings")}>
+      <Section title={t("today.upcoming")} empty={t("today.noMeetings")}>
         {open.filter(i => i.kind === "meeting").sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0)).map(i => itemCard(i))}
       </Section>
-      <Section icon={<Target className="size-4 text-accent" aria-hidden />} title={t("today.working")} empty={t("today.emptyWork")}>
+      <Section title={t("today.working")} empty={t("today.emptyWork")}>
         {[...inbox.working.goals.map(g => goalCard(g)), ...inbox.working.jobs.map(renderJob)]}
       </Section>
-      <Section icon={<Clock className="size-4 text-ink-2" aria-hidden />} title={t("today.waiting")}>
+      <Section title={t("today.waiting")}>
         {[...inbox.waiting.goals.map(g => goalCard(g)), ...inbox.waiting.jobs.map(renderJob)]}
       </Section>
       <CompletedSection
@@ -287,7 +294,7 @@ export function TodayPage() {
     );
   };
   return (
-    <Page title={t("nav.today")} description={view?.settings.enabled ? date : undefined}>
+    <Page title={t("nav.today")} description={view?.settings.enabled ? <span className="page-date">{date}</span> : undefined}>
       {problem && <Notice className="mb-4" tone="bad" action={<Button size="sm" onClick={reload}>{t("common.tryAgain")}</Button>}>{t("today.loadError")}</Notice>}
       {!view ? !problem && <div className="flex items-center gap-2 text-sm text-ink-3"><Spinner />{t("common.loading")}</div>
         : view.settings.enabled ? (
@@ -301,7 +308,7 @@ export function TodayPage() {
         ) : localJobs.length > 0 || !!view.triggers?.length ? (
           <div className="space-y-6">
             {jobActions.error && <Notice tone="bad">{jobActions.error}</Notice>}
-            {localJobs.map(renderJob)}
+            <div className="today-list">{localJobs.map(renderJob)}</div>
             <TriggersPanel triggers={view.triggers ?? []} onChanged={reload} />
             <TodaySetup view={view} actions={actions} onboarding />
           </div>

@@ -1,6 +1,7 @@
 // Chat, message parts, artifacts, and run request types.
 
 import type { SensitiveScope } from "../sensitive-changes.ts";
+import type { TileId } from "../tiles.ts";
 import {
   type ChatGrantTarget,
   type DisclosureTrustTarget,
@@ -246,6 +247,8 @@ export interface ActivityPart {
   notePaths?: string[];
   /** The Canvas dock this step created or found, for an Open dock button. */
   dockId?: string;
+  /** The tile this step saved, for an Open tile button. */
+  tileId?: TileId;
   trace?: { args: unknown; result?: string; sharedWithModel?: boolean; durationMs?: number };
 }
 
@@ -445,6 +448,8 @@ export interface ChatMessage {
   createdAt: number;
   text?: string;
   attachments?: Attachment[];
+  /** What was open on the page this was written on. Only its place is kept, so trying again looks it up again. */
+  about?: import("../chat-about.ts").ChatAbout;
   viaVoice?: boolean;
   parts?: Part[];
   model?: ModelInfo;
@@ -475,6 +480,8 @@ export interface SendMessageBody {
   dock?: import("../docks.ts").DockFocus;
   /** The saved chart whose card wrote this text, when the person pressed its button instead of typing. */
   card?: string;
+  /** What the page it was written on showed. */
+  about?: import("../chat-about.ts").ChatAbout;
 }
 
 export interface DecisionBody {

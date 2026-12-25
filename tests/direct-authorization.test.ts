@@ -192,7 +192,7 @@ it("authorizes batched mail reads with readBatch, observes attachments, and trun
         uid: 10,
         ok: true,
         message: {
-          from: "sender@example.test", to: email, cc: "", subject: "Long report", date: "2026-12-01T10:00:00Z",
+          from: "sender@example.test", replyTo: "", to: email, cc: "", subject: "Long report", date: "2026-12-01T10:00:00Z",
           messageId: "<m10@example.test>", text: "A".repeat(5_000), html: "", uidValidity: "3",
           attachments: [{ part: "2", filename: "report.pdf", contentType: "application/pdf", size: 128 }],
         },
@@ -201,7 +201,7 @@ it("authorizes batched mail reads with readBatch, observes attachments, and trun
         uid: 11,
         ok: true,
         message: {
-          from: "other@example.test", to: email, cc: "", subject: "Short note", date: "2026-12-01T11:00:00Z",
+          from: "other@example.test", replyTo: "", to: email, cc: "", subject: "Short note", date: "2026-12-01T11:00:00Z",
           messageId: "<m11@example.test>", text: "Quick update.", html: "", uidValidity: "3",
           attachments: [{ part: "2", filename: "note.txt", contentType: "text/plain", size: 16 }],
         },

@@ -16,6 +16,7 @@ import {
   FolderClosed,
   Hourglass,
   Landmark,
+  LayoutGrid,
   MessageSquare,
   NotebookPen,
   Plug,
@@ -40,6 +41,7 @@ const LINK_ICON: Record<SystemLinkKind, typeof Sun> = {
   memory: Brain,
   "memory-map": Brain,
   schedules: CalendarClock,
+  tile: LayoutGrid,
   connections: Plug,
   skills: Wand,
   chat: MessageSquare,
@@ -62,7 +64,7 @@ function SystemLinkChips({ links, onNavigate }: { links: readonly SystemLink[]; 
       {links.map((link) => {
         const Icon = LINK_ICON[link.kind];
         const chipClass =
-          "inline-flex max-w-full items-center gap-1 rounded-full border border-line/90 bg-sunken/70 px-2 py-0.5 text-[0.6875rem] font-medium text-ink-2 transition-colors hover:border-accent/40 hover:bg-accent-soft/60 hover:text-accent";
+          "inline-flex max-w-full items-center gap-1 rounded-md bg-sunken px-2 py-0.5 text-[0.75rem] font-medium text-ink-2 transition-colors hover:border-accent/40 hover:bg-accent-soft/60 hover:text-accent";
         if (link.artifactId) {
           const artifactId = link.artifactId;
           return (
@@ -124,7 +126,7 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
             return (
               <div key={idx} className="overflow-hidden rounded-xl border border-line/85 bg-sunken/35">
                 {block.heading && (
-                  <p className="border-b border-line/70 px-2.5 py-1.5 text-[0.6875rem] font-semibold text-ink-2">
+                  <p className="border-b border-line/70 px-2.5 py-1.5 text-[0.75rem] font-semibold text-ink-2">
                     {block.heading}
                   </p>
                 )}
@@ -141,7 +143,7 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
                       <div className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-ink">{acct.name}</span>
                         {(acct.mask || acct.institution) && (
-                          <span className="block truncate text-[0.6875rem] text-ink-3">
+                          <span className="block truncate text-[0.75rem] text-ink-3">
                             {[acct.institution, acct.mask].filter(Boolean).join(" · ")}
                           </span>
                         )}
@@ -149,7 +151,7 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
                       {acct.balance && (
                         <span
                           className={cn(
-                            "shrink-0 font-mono text-[0.6875rem] font-semibold tabular-nums",
+                            "shrink-0 font-mono text-[0.75rem] font-semibold tabular-nums",
                             acct.negative ? "text-bad" : "text-ok",
                           )}
                         >
@@ -160,7 +162,7 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
                   ))}
                 </ul>
                 {block.omitted ? (
-                  <p className="border-t border-line/60 px-2.5 py-1 text-[0.6875rem] text-ink-3">
+                  <p className="border-t border-line/60 px-2.5 py-1 text-[0.75rem] text-ink-3">
                     {t("chat.activity.moreItems", { count: block.omitted })}
                   </p>
                 ) : null}
@@ -170,7 +172,7 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
             return (
               <div key={idx} className="overflow-hidden rounded-xl border border-line/85 bg-sunken/35">
                 {block.heading && (
-                  <p className="border-b border-line/70 px-2.5 py-1.5 text-[0.6875rem] font-semibold text-ink-2">
+                  <p className="border-b border-line/70 px-2.5 py-1.5 text-[0.75rem] font-semibold text-ink-2">
                     {block.heading}
                   </p>
                 )}
@@ -191,13 +193,13 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
                           <span className="block font-medium text-ink [overflow-wrap:anywhere]">{row.title}</span>
                         )}
                         {row.subtitle && (
-                          <span className="block text-[0.6875rem] text-ink-3 [overflow-wrap:anywhere]">{row.subtitle}</span>
+                          <span className="block text-[0.75rem] text-ink-3 [overflow-wrap:anywhere]">{row.subtitle}</span>
                         )}
                       </div>
                       {row.value && (
                         <span
                           className={cn(
-                            "shrink-0 font-mono text-[0.6875rem] tabular-nums",
+                            "shrink-0 font-mono text-[0.75rem] tabular-nums",
                             row.valueTone === "ok"
                               ? "font-semibold text-ok"
                               : row.valueTone === "bad"
@@ -212,7 +214,7 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
                   ))}
                 </ul>
                 {block.omitted ? (
-                  <p className="border-t border-line/60 px-2.5 py-1 text-[0.6875rem] text-ink-3">
+                  <p className="border-t border-line/60 px-2.5 py-1 text-[0.75rem] text-ink-3">
                     {t("chat.activity.moreItems", { count: block.omitted })}
                   </p>
                 ) : null}
@@ -220,14 +222,14 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
             );
           case "goal":
             return (
-              <div key={idx} className="rounded-xl border border-line/85 bg-sunken/40 p-2.5 text-xs">
+              <div key={idx} className="rounded-xl bg-sunken p-2.5 text-xs">
                 <p className="font-medium text-ink [overflow-wrap:anywhere]">{block.title}</p>
                 {block.badges.length > 0 && (
                   <div className="mt-1.5 flex flex-wrap gap-1">
                     {block.badges.map((badge, i) => (
                       <span
                         key={i}
-                        className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-[0.6875rem] font-medium", TONE_PILL[badge.tone])}
+                        className={cn("inline-flex items-center rounded-md px-2 py-0.5 text-[0.75rem] font-medium", TONE_PILL[badge.tone])}
                       >
                         {badge.label}
                       </span>
@@ -235,7 +237,7 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
                   </div>
                 )}
                 {block.steps && block.steps.length > 0 && (
-                  <ol className="mt-2 space-y-1 text-[0.6875rem] text-ink-2">
+                  <ol className="mt-2 space-y-1 text-[0.75rem] text-ink-2">
                     {block.steps.map((step, i) => (
                       <li key={i} className="flex gap-1.5 [overflow-wrap:anywhere]">
                         <span className="shrink-0 font-mono text-ink-3">{i + 1}.</span>
@@ -245,30 +247,30 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
                   </ol>
                 )}
                 {block.note && (
-                  <p className="mt-1.5 text-[0.6875rem] leading-relaxed text-ink-3 [overflow-wrap:anywhere]">{block.note}</p>
+                  <p className="mt-1.5 text-[0.75rem] leading-relaxed text-ink-3 [overflow-wrap:anywhere]">{block.note}</p>
                 )}
               </div>
             );
           case "kv":
             return (
-              <dl key={idx} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-xl border border-line/85 bg-sunken/35 px-2.5 py-2 text-xs">
+              <dl key={idx} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-xl bg-sunken px-2.5 py-2 text-xs">
                 {block.items.map((kv, i) => (
                   <div key={i} className="contents">
-                    <dt className="text-[0.6875rem] font-medium text-ink-3">{kv.label}</dt>
-                    <dd className="text-[0.6875rem] text-ink [overflow-wrap:anywhere]">{kv.value}</dd>
+                    <dt className="text-[0.75rem] font-medium text-ink-3">{kv.label}</dt>
+                    <dd className="text-[0.75rem] text-ink [overflow-wrap:anywhere]">{kv.value}</dd>
                   </div>
                 ))}
               </dl>
             );
           case "empty":
             return (
-              <div key={idx} className="rounded-xl border border-line/85 bg-sunken/35 px-2.5 py-2 text-xs">
+              <div key={idx} className="rounded-xl bg-sunken px-2.5 py-2 text-xs">
                 <p className="flex items-center gap-1.5 font-medium text-ink-2">
                   <CircleSlash className="size-3.5 shrink-0 text-ink-3" aria-hidden />
                   <span>{block.title}</span>
                 </p>
-                {block.detail && <p className="mt-0.5 pl-5 text-[0.6875rem] text-ink-3 [overflow-wrap:anywhere]">{block.detail}</p>}
-                {block.note && <p className="mt-1 pl-5 text-[0.6875rem] text-ink-3 [overflow-wrap:anywhere]">{block.note}</p>}
+                {block.detail && <p className="mt-0.5 pl-5 text-[0.75rem] text-ink-3 [overflow-wrap:anywhere]">{block.detail}</p>}
+                {block.note && <p className="mt-1 pl-5 text-[0.75rem] text-ink-3 [overflow-wrap:anywhere]">{block.note}</p>}
               </div>
             );
           case "notice":
@@ -276,7 +278,7 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
               <p
                 key={idx}
                 className={cn(
-                  "rounded-xl px-2.5 py-2 text-[0.6875rem] leading-relaxed [overflow-wrap:anywhere]",
+                  "rounded-xl px-2.5 py-2 text-[0.75rem] leading-relaxed [overflow-wrap:anywhere]",
                   block.tone === "bad"
                     ? "bg-bad-soft text-bad"
                     : block.tone === "warn"
@@ -291,7 +293,7 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
             );
           case "list":
             return (
-              <ul key={idx} className="space-y-1 rounded-xl border border-line/85 bg-sunken/35 px-2.5 py-2 text-[0.6875rem] text-ink-2">
+              <ul key={idx} className="space-y-1 rounded-xl bg-sunken px-2.5 py-2 text-[0.75rem] text-ink-2">
                 {block.items.map((entry, i) => (
                   <li key={i} className="flex gap-1.5 [overflow-wrap:anywhere]">
                     <span className="text-ink-3" aria-hidden>•</span>
@@ -305,7 +307,7 @@ function FormattedBlocksView({ blocks }: { blocks: readonly FormattedBlock[] }) 
             );
           case "markdown":
             return (
-              <p key={idx} className="whitespace-pre-line rounded-xl border border-line/80 bg-sunken/35 px-2.5 py-2 text-[0.6875rem] leading-relaxed text-ink-2 [overflow-wrap:anywhere]">
+              <p key={idx} className="whitespace-pre-line rounded-xl bg-sunken px-2.5 py-2 text-[0.75rem] leading-relaxed text-ink-2 [overflow-wrap:anywhere]">
                 {block.text}
               </p>
             );
@@ -348,7 +350,7 @@ function TechnicalJsonDisclosure({
     <details
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
-      className="mt-2 border-t border-line/70 pt-1.5 text-[0.6875rem]"
+      className="mt-2 border-t border-line/70 pt-1.5 text-[0.75rem]"
     >
       <summary className="flex cursor-pointer list-none items-center gap-1 rounded py-0.5 font-medium text-ink-3 outline-none transition-colors hover:text-ink-2 focus-visible:ring-2 focus-visible:ring-accent">
         <ChevronRight className={cn("size-3 shrink-0 transition-transform duration-150", open && "rotate-90")} aria-hidden />
@@ -360,7 +362,7 @@ function TechnicalJsonDisclosure({
             <button
               type="button"
               onClick={() => void copyAll()}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.6875rem] font-medium text-ink-3 hover:bg-hover hover:text-ink"
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.75rem] font-medium text-ink-3 hover:bg-hover hover:text-ink"
             >
               {copied ? <Check className="size-3 text-ok" aria-hidden /> : <Copy className="size-3" aria-hidden />}
               <span>{copied ? t("common.copied") : t("common.copy")}</span>
@@ -368,20 +370,20 @@ function TechnicalJsonDisclosure({
           </div>
           {hasArgs && (
             <div>
-              <p className="mb-1 text-[0.625rem] font-semibold tracking-wider text-ink-3 uppercase">
+              <p className="mb-1 text-[0.625rem] font-semibold text-ink-3">
                 {t("chat.activity.inputLabel")}
               </p>
-              <pre className="max-h-40 overflow-auto rounded-lg border border-line/80 bg-sunken/70 p-2 font-mono text-[0.6875rem] leading-relaxed whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
+              <pre className="max-h-40 overflow-auto rounded-lg bg-sunken p-2 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
                 {argsText}
               </pre>
             </div>
           )}
           {hasResult && (
             <div>
-              <p className="mb-1 text-[0.625rem] font-semibold tracking-wider text-ink-3 uppercase">
+              <p className="mb-1 text-[0.625rem] font-semibold text-ink-3">
                 {t("chat.activity.outputLabel")}
               </p>
-              <pre className="max-h-48 overflow-auto rounded-lg border border-line/80 bg-sunken/70 p-2 font-mono text-[0.6875rem] leading-relaxed whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
+              <pre className="max-h-48 overflow-auto rounded-lg bg-sunken p-2 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
                 {rawResult}
               </pre>
             </div>
@@ -396,7 +398,7 @@ function NodeIcon({ item }: { item: ActivityItem }) {
   if (item.kind === "thought") {
     return (
       <span
-        className="grid size-7 shrink-0 place-items-center rounded-full bg-purple-500/15 text-purple-700 ring-2 ring-surface dark:bg-purple-400/20 dark:text-purple-300"
+        className="grid size-7 shrink-0 place-items-center rounded-md bg-accent-soft text-accent ring-2 ring-surface"
         aria-hidden
       >
         <Brain className="size-3.5" strokeWidth={2} />
@@ -406,7 +408,7 @@ function NodeIcon({ item }: { item: ActivityItem }) {
   if (item.kind === "goal") {
     return (
       <span
-        className="grid size-7 shrink-0 place-items-center rounded-full bg-amber-500/18 text-amber-700 ring-2 ring-surface dark:bg-amber-400/20 dark:text-amber-300"
+        className="grid size-7 shrink-0 place-items-center rounded-md bg-warn-soft text-warn ring-2 ring-surface"
         aria-hidden
       >
         <Target className="size-3.5" strokeWidth={2} />
@@ -425,7 +427,7 @@ function NodeIcon({ item }: { item: ActivityItem }) {
   }
   return (
     <span
-      className="grid size-7 shrink-0 place-items-center rounded-full bg-teal-500/15 text-teal-700 ring-2 ring-surface dark:bg-teal-400/20 dark:text-teal-300"
+      className="grid size-7 shrink-0 place-items-center rounded-md bg-ok-soft text-ok ring-2 ring-surface"
       aria-hidden
     >
       <Wrench className="size-3.5" strokeWidth={2} />
@@ -498,8 +500,8 @@ export function ActivityStepCard({
           {!isLast && <span className="mt-1 w-px flex-1 bg-line" aria-hidden />}
         </div>
         <div className={cn("mb-3 min-w-0 flex-1 rounded-xl border bg-surface px-3 py-2.5 shadow-soft transition-[border-color,box-shadow]", cardHighlight)}>
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.6875rem]">
-            <span className="font-semibold tracking-[0.04em] text-purple-700 uppercase dark:text-purple-300">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.75rem]">
+            <span className="font-semibold text-accent">
               {t("chat.activity.thoughtKicker")}
             </span>
             {timeText && <span className="text-ink-3">· {timeText}</span>}
@@ -516,7 +518,7 @@ export function ActivityStepCard({
             <button
               type="button"
               onClick={() => setBodyExpanded((v) => !v)}
-              className="mt-1 text-[0.6875rem] font-medium text-accent hover:underline"
+              className="mt-1 text-[0.75rem] font-medium text-accent hover:underline"
             >
               {bodyExpanded ? t("chat.activity.showLess") : t("chat.activity.showMore")}
             </button>
@@ -548,9 +550,9 @@ export function ActivityStepCard({
         >
           <StepStatusIcon status={item.status} />
           <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">{item.part.label}</span>
-          {durText && <span className="shrink-0 font-mono text-[0.6875rem] text-ink-3 tabular-nums">{durText}</span>}
+          {durText && <span className="shrink-0 font-mono text-[0.75rem] text-ink-3 tabular-nums">{durText}</span>}
           {compact && formatted?.badge && (
-            <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[0.625rem] font-medium", TONE_PILL[formatted.badge.tone])}>
+            <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-[0.625rem] font-medium", TONE_PILL[formatted.badge.tone])}>
               {formatted.badge.label}
             </span>
           )}
@@ -559,12 +561,12 @@ export function ActivityStepCard({
         {!compact && formatted && (
           <>
             {formatted.inputSummary && (
-              <p className="mt-1 text-[0.6875rem] text-ink-3 [overflow-wrap:anywhere]">{formatted.inputSummary}</p>
+              <p className="mt-1 text-[0.75rem] text-ink-3 [overflow-wrap:anywhere]">{formatted.inputSummary}</p>
             )}
             <FormattedBlocksView blocks={formatted.blocks} />
             {formatted.badge && (
               <div className="mt-2">
-                <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.6875rem] font-medium", TONE_PILL[formatted.badge.tone])}>
+                <span className={cn("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[0.75rem] font-medium", TONE_PILL[formatted.badge.tone])}>
                   {formatted.badge.tone === "ok" && <Check className="size-3" strokeWidth={2.5} aria-hidden />}
                   {formatted.badge.label}
                 </span>

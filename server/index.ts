@@ -47,6 +47,7 @@ import "./schedules/tools.ts";
 import { settleMemorySearch } from "./memory/search.ts";
 import { expireStaleMemories } from "./memory/store.ts";
 import { checkNotesChangesAndReindex } from "./notes/search.ts";
+import { bringNotesHome } from "./notes/store.ts";
 import { adoptDefaultModel } from "./routes/providers.ts";
 import { announcePermission, runtimeStatus } from "./routes/session.ts";
 import { recoverToday } from "./today/store.ts";
@@ -62,6 +63,9 @@ import {
 } from "./security/gate.ts";
 import { keyringStatus, setBrokerVaultStatus } from "./store/credentials.ts";
 import type { KeyringStatus } from "./store/keyring/index.ts";
+import { keepOnly } from "./pages/mail-store.ts";
+import { forgetDisconnected } from "./pages/shown-accounts.ts";
+import { settleTiles } from "./tiles/settle.ts";
 import { DATA_DIR, emit, flushIfDirty, LOCAL_USER, subscribe, user } from "./store/db.ts";
 import { privateDir, scrubLogMessage } from "./store/private.ts";
 import "./tools/index.ts";
@@ -106,6 +110,11 @@ if (user(uid).checkRetainedAccounts || user(uid).checkRetainedConnectors?.length
   await recoverAccountPolicy(user(uid), { direct: direct.map(a => a.app), hosted: Boolean(hosted?.signedIn || hosted?.stillSignedIn), locked: vaultStatus.locked },
     () => getBrokerClient().call<void>("composio.signOut"));
 }
+// Mail that an earlier profile kept here is not this one's.
+keepOnly(user(uid), user(uid).pages?.inbox ?? []);
+// An account that was disconnected takes what a page read from it along.
+subscribe(uid, event => { if (event.type === "connections") forgetDisconnected(uid); });
+settleTiles(uid);
 if (!vaultStatus.locked) {
   const apps = () => installedWebConnectors(user(uid).connections).map(c => c.app);
   const authoritative = await getBrokerClient().call<WebPolicyState>(
@@ -149,6 +158,7 @@ onSignInAttention((id) => {
 });
 expireStaleMemories(uid);
 settleMemorySearch(uid);
+await bringNotesHome(uid);
 if (!user(uid).settings.memorySearch) void checkNotesChangesAndReindex(uid);
 await getBrokerClient().call("runtime.storageReady");
 tryWarmupLocalModel(user(uid).settings.defaultModel);

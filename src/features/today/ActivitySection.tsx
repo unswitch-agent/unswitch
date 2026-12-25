@@ -120,16 +120,16 @@ export function ActivitySection({
         }
       }}
     >
-      <summary className="cursor-pointer text-sm font-medium text-ink-2">
+      <summary className="today-more">
         {t("today.activity")}
-        <span className="ml-1.5 text-xs font-medium text-ink-3 tabular-nums">{runs.length}</span>
+        <span className="ml-2 text-base font-normal tracking-normal text-ink-3 tabular-nums">{runs.length}</span>
       </summary>
 
       {deletableRunIds.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           {showSelecting ? (
             <>
-              <div className="flex items-center gap-3 text-xs">
+              <div className="flex items-center gap-3 text-sm">
                 <button
                   type="button"
                   onClick={toggleAll}
@@ -179,7 +179,7 @@ export function ActivitySection({
           const isRunning = r.status === "running";
           const title = runTitle(r);
           const usage = (r.tokens || r.cost) ? (
-            <span className="mt-1 block text-xs text-ink-3">
+            <span className="mt-1 block text-sm text-ink-3">
               {t("chat.usageTokens", { tokens: (r.tokens ?? 0).toLocaleString(locale) })}
               {!!r.cost && ` · ${r.cost.toLocaleString(locale, { style: "currency", currency: "USD", maximumFractionDigits: 4 })}`}
             </span>
@@ -188,10 +188,10 @@ export function ActivitySection({
           if (showSelecting) {
             if (isRunning) {
               return (
-                <li key={r.id} className="py-3 text-sm opacity-60 [overflow-wrap:anywhere]">
+                <li key={r.id} className="py-3 text-base opacity-60 [overflow-wrap:anywhere]">
                   <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <span className="inline-flex min-w-0 items-center gap-1 font-medium">{title}</span>
-                    <span className="text-xs text-ink-3">{formatTime(r.startedAt)} · {t(runState[r.status])}</span>
+                    <span className="text-sm text-ink-3">{formatTime(r.startedAt)} · {t(runState[r.status])}</span>
                   </div>
                   {usage}
                   {r.error && <span className="mt-1 block text-sm text-bad">{r.error}</span>}
@@ -207,7 +207,7 @@ export function ActivitySection({
                   aria-checked={checked}
                   onClick={(e) => toggleRow(r.id, e.shiftKey)}
                   className={cn(
-                    "flex w-full items-start gap-3 rounded-xl px-2.5 py-2.5 text-left text-sm transition-colors [overflow-wrap:anywhere]",
+                    "flex w-full items-start gap-3 rounded-xl px-2.5 py-2.5 text-left text-base transition-colors [overflow-wrap:anywhere]",
                     checked ? "bg-accent-soft/50" : "hover:bg-hover",
                   )}
                 >
@@ -223,7 +223,7 @@ export function ActivitySection({
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                       <span className="font-medium text-ink">{title}</span>
-                      <span className="text-xs text-ink-3">{formatTime(r.startedAt)} · {t(runState[r.status])}</span>
+                      <span className="text-sm text-ink-3">{formatTime(r.startedAt)} · {t(runState[r.status])}</span>
                     </span>
                     {usage}
                     {r.error && <span className="mt-1 block text-sm text-bad">{r.error}</span>}
@@ -234,17 +234,17 @@ export function ActivitySection({
           }
 
           return (
-            <li key={r.id} className="flex items-start gap-2 py-3 text-sm [overflow-wrap:anywhere]">
+            <li key={r.id} className="flex items-start gap-2 py-3 text-base [overflow-wrap:anywhere]">
               <div className="min-w-0 flex-1">
                 <Link to={`/chat/${r.chatId}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 hover:text-accent">
                   <span className="inline-flex min-w-0 items-center gap-1 font-medium">
                     {title}
                     <ArrowUpRight className="size-4 shrink-0" />
                   </span>
-                  <span className="text-xs text-ink-3">{formatTime(r.startedAt)} · {t(runState[r.status])}</span>
+                  <span className="text-sm text-ink-3">{formatTime(r.startedAt)} · {t(runState[r.status])}</span>
                 </Link>
                 {(r.tokens || r.cost) ? (
-                  <p className="mt-1 text-xs text-ink-3">
+                  <p className="mt-1 text-sm text-ink-3">
                     {t("chat.usageTokens", { tokens: (r.tokens ?? 0).toLocaleString(locale) })}
                     {!!r.cost && ` · ${r.cost.toLocaleString(locale, { style: "currency", currency: "USD", maximumFractionDigits: 4 })}`}
                   </p>

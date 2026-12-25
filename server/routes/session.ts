@@ -1,6 +1,7 @@
 // Health, session cookie exchange, bootstrap payload, and SSE event stream routes.
 
 import type { DispatchPermission, DispatchPermissions, ReadReceipt } from "../../shared/dispatch-permissions.ts";
+import { isRecord } from "../../shared/record.ts";
 import { applyPermissionReceipt } from "../connectors/permission-receipt.ts";
 import { PI_AI_VERSION } from "@earendil-works/pi-ai";
 import { Hono } from "hono";
@@ -9,13 +10,15 @@ import { brandCopy, envName } from "../../shared/brand.ts";
 import type { Bootstrap, RuntimeStatus, ServerEvent } from "../../shared/types.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import type { TailscalePrepareResult, TailscaleStatusSummary } from "../broker/tailscale.ts";
-import { permissionAccountName, unconfirmedReads } from "../connectors/unconfirmed-reads.ts";
+import { permissionAccountName, rowAccount, shortId, unconfirmedReads } from "../connectors/unconfirmed-reads.ts";
 import { connectSignedIn } from "../connectors/composio/oauth.ts";
 import { getObservedOtherAppStatuses } from "../connectors/composio/status.ts";
 import { listExtensions } from "../core/plugins.ts";
 import { computeJobInboxSummary } from "../jobs/store.ts";
 import { getLearningSnapshot } from "../learning/store.ts";
 import { listProviders } from "../core/providers.ts";
+import { forgetAccounts, isPagePermission, shownPages } from "../pages/shown-accounts.ts";
+import { listTiles } from "../tiles/store.ts";
 import { attachLiveOwner } from "../desktop/live-owner.ts";
 import { signInAttention, warmSignIns } from "../engine/renewal.ts";
 import { sandboxStatus } from "../files/sandbox/index.ts";
@@ -109,6 +112,8 @@ export async function bootstrap(): Promise<Bootstrap> {
     artifacts: state.artifacts,
     folders: state.folders,
     schedules: state.schedules,
+    tiles: listTiles(state),
+    pages: shownPages(state),
     today: todaySummary(state),
     jobs: computeJobInboxSummary(state),
     learning: getLearningSnapshot(uid),
@@ -132,6 +137,11 @@ sessionRoutes.post("/permissions/dispatch", async c => {
   const receipt = c.get("readReceipt");
   if (receipt && (body?.action === "always" || body?.action === "revoke")) {
     await applyPermissionReceipt(uid, receipt, body.action === "always");
+  }
+  if (body?.action === "revoke" && isRecord(body.permission) && body.permission.reach === "pages") {
+    // What the page read with this permission is deleted with it.
+    const { saved } = await getBrokerClient().call<DispatchPermissions>("permissions.list", {});
+    forgetAccounts(uid, (page, source) => saved.some(row => isPagePermission(page, row) && row.app === source.app && rowAccount(row).id === shortId(source.accountId)));
   }
   return c.json({ ok: true });
 });

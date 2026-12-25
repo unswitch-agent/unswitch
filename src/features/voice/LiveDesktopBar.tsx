@@ -46,7 +46,7 @@ export function LiveDesktopIndicatorBar({
         <div className="flex min-w-0 grow basis-64 items-center gap-2">
           <span
             className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold whitespace-nowrap uppercase tracking-wide",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-[0.75rem] font-semibold whitespace-nowrap uppercase tracking-wide",
               isPaused ? "bg-sunken text-ink-2" : "bg-bad text-white",
             )}
           >
@@ -193,9 +193,9 @@ export function LiveDesktopConsentModal({
       role="dialog"
       aria-modal="true"
       aria-label={t("voice.liveDesktop.consentTitle")}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-3 backdrop-blur-xs sm:rounded-[2rem]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-3"
     >
-      <div className="flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-overlay sm:max-h-[min(90dvh,100%)]">
+      <div className="flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-line-strong bg-surface shadow-overlay sm:max-h-[min(90dvh,100%)]">
         <header className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3">
           <ShieldCheck className="size-4 text-warn" aria-hidden />
           <h3 className="text-sm font-semibold text-ink">{t("voice.liveDesktop.consentTitle")}</h3>

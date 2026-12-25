@@ -35,7 +35,7 @@ Organize collections of notes (tasks, projects, reading lists, contacts, meeting
 
 ## Adapt to the User's Workspace
 
-### Mode A: Unswitch Built-in Notes (or Notion)
+### Mode A: Unswitch Built-in Notes
 When the user is not using an Obsidian vault:
 1. Give each individual item note consistent YAML frontmatter (`title`, `status`, `owner`, `priority`, `due`, `tags`) or organize items cleanly in a dedicated tracker note.
 2. Create or update an index/tracker `.md` note (e.g., `Projects/Tracker.md` or `Reading List.md`) with:

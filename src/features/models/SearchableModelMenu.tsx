@@ -47,7 +47,7 @@ export function ModelSearchBox({
           }}
           placeholder={t("models.searchPlaceholder")}
           aria-label={t("models.searchAria")}
-          className="h-9 w-full rounded-lg border border-line bg-surface pr-8 pl-8 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+          className="h-9 w-full rounded-lg border border-line-strong bg-surface pr-8 pl-8 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
         />
         {query && (
           <button
@@ -245,7 +245,7 @@ export function SearchableModelMenu({
               <div>
                 <div className="mt-1 border-t border-line/70 px-2.5 pt-2 pb-1">
                   <p className="text-xs font-semibold text-ink-2">{t("models.freeSectionTitle")}</p>
-                  <p className="mt-0.5 text-[0.6875rem] leading-snug text-ink-3">{t("models.freeDisclaimer")}</p>
+                  <p className="mt-0.5 text-[0.75rem] leading-snug text-ink-3">{t("models.freeDisclaimer")}</p>
                 </div>
                 {g.freeModels.map((m) => {
                   const checked = Boolean(selectedRef && selectedRef.provider === g.provider.id && selectedRef.id === m.id);

@@ -50,6 +50,8 @@ test("saved permissions are grouped by service, and one model or account is one 
     { id: "b1", provider: "OpenBudget", purpose: "Read", category: "Bank records", reach: "everywhere" },
     { id: "b2", provider: "OpenBudget", purpose: "Read", category: "Investment records", reach: "everywhere" },
     { id: "h1", provider: "http.oura", purpose: "Read", category: "Account data", app: "oura", reach: "schedules" },
+    { id: "c1", ...read, provider: "mac-calendar", app: "mac-calendar", account: "mac-calendar · #0123456789", accountName: "Family", reach: "everywhere" },
+    { id: "c2", ...read, provider: "mac-calendar", app: "mac-calendar", account: "mac-calendar · #0123456789", accountName: "Family", category: "Calendar", reach: "pages" },
     { id: "w1", provider: "https://portal.example", purpose: "Website", category: "typing", app: "browser" },
   ];
   let saved = all;
@@ -67,16 +69,17 @@ test("saved permissions are grouped by service, and one model or account is one 
   for (const [locale, copy] of locales) {
     saved = all;
     await act(async () => {
-      useApp.setState(s => ({ settings: { ...s.settings, locale }, connections: [{ app: "gmail", name: "Gmail", connector: "composio", standing: [], reviewActions: [], notes: [] }],
+      useApp.setState(s => ({ settings: { ...s.settings, locale }, connections: [{ app: "gmail", name: "Gmail", connector: "composio", standing: [], reviewActions: [], notes: [] },
+        { app: "mac-calendar", name: "Mac Calendar", connector: "direct", standing: [], reviewActions: [], notes: [] }],
         schedules: [{ id: "sched_fixture", name: "Morning summary" }], providers: [{ id: "openrouter", name: "OpenRouter" }], permissionRevision: (s.permissionRevision ?? 0) + 1 }));
       root.render(createElement(SavedPermissions, { key: locale }));
     });
     assert.deepEqual(Object.fromEntries(Object.entries(groups()).map(([id, rows]) => [id, rows.length])),
-      { "model:openrouter": 2, gmail: 4, openbudget: 2, oura: 1, browser: 1 });
+      { "model:openrouter": 2, gmail: 4, openbudget: 2, oura: 1, "mac-calendar": 2, browser: 1 });
     assert.deepEqual([...document.querySelectorAll("h3 bdi")].map(el => el.textContent),
-      ["OpenRouter", "Gmail", copy["schedules.connector.openbudget"], copy["schedules.connector.oura"], copy["schedules.connector.browser"]]);
+      ["OpenRouter", "Gmail", copy["schedules.connector.openbudget"], copy["schedules.connector.oura"], "Mac Calendar", copy["schedules.connector.browser"]]);
     const text = document.body.textContent;
-    for (const key of ["dispatch.everywhere", "dispatch.schedulesOnly", "dispatch.interactive", "dispatch.wholeModel", "openbudget.bankReads"]) assert.ok(text.includes(copy[key]), key);
+    for (const key of ["dispatch.everywhere", "dispatch.schedulesOnly", "dispatch.calendarPage", "dispatch.interactive", "dispatch.wholeModel", "openbudget.bankReads"]) assert.ok(text.includes(copy[key]), key);
     for (const word of ["one@example.test", "shared@example.test", "Morning summary", "https://portal.example"]) assert.ok(text.includes(word), word);
     assert.doesNotMatch(text, /#0123456789|GMAIL_FETCH|http\.oura/, "internal IDs stay out of the list");
 
@@ -85,6 +88,8 @@ test("saved permissions are grouped by service, and one model or account is one 
     assert.equal(groups()["model:openrouter"].length, 1);
     await act(async () => { groups().gmail[0].click(); });
     assert.deepEqual(revoked.splice(0), ["g1", "g2"]);
+    await act(async () => { groups()["mac-calendar"][1].click(); });
+    assert.deepEqual(revoked.splice(0), ["c2"], "what chats may read stays when the Calendar page loses its choice");
   }
 });
 

@@ -5,7 +5,7 @@ import { displayOtherAppName } from "@shared/format";
 import { BUILT_IN_SCHEDULE_IDS, isScheduledCapabilityLocked, PLUGIN_CAPABILITY_META } from "@shared/capabilities";
 import { scheduledConnectorEnabled, scheduledPermission, type ScheduledPermission, type ScheduledReadChoice } from "@shared/scheduled-connectors";
 import { BUILT_IN_CONNECTOR_IDS, type FolderGrant, type HealthProvider, type ScheduledFolderPolicy, type Settings } from "@shared/types";
-import { Card, Modal, SectionTitle, Switch, Tip } from "@/design/ui";
+import { Card, Modal, SectionTitle, Select, Switch, Tip } from "@/design/ui";
 import { api, type HealthProviderPolicyStatus, type OpenBudgetReads } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
@@ -212,20 +212,18 @@ function ScheduledFolderSetting({ folder }: { folder: FolderGrant }) {
           </p>
         </div>
         {!folder.requiresReauthorization && (
-          <select
+          <Select
             id={fieldId}
             aria-label={t("schedules.folder.aria", { name: folder.name })}
             value={policy}
             disabled={saving}
-            onChange={(e) => void change(e.target.value as ScheduledFolderPolicy)}
-            className="min-h-11 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 text-sm text-ink sm:w-auto sm:min-w-44 sm:max-w-[55%]"
-          >
+            onChange={chosen => void change(chosen as ScheduledFolderPolicy)} className="w-full shrink-0 sm:w-auto sm:min-w-44 sm:max-w-[55%]">
             {options.map((opt) => (
               <option key={opt} value={opt}>
                 {t(`schedules.folder.policy.${opt}`)}
               </option>
             ))}
-          </select>
+          </Select>
         )}
       </div>
       {folder.requiresReauthorization ? (
@@ -270,7 +268,7 @@ export function ScheduledAccessCard() {
           className="flex w-full items-center gap-3 rounded-2xl px-4 py-4 text-left hover:bg-sunken sm:px-5">
           <CalendarClock className="size-5 shrink-0 text-ink-2" aria-hidden />
           <span className="min-w-0 flex-1">
-            <span id={titleId} className="block text-[0.9375rem] font-semibold text-ink">{title}</span>
+            <span id={titleId} className="block row-title">{title}</span>
             <span id={hintId} className="mt-0.5 block text-sm text-ink-2">{description}</span>
           </span>
           <ChevronRight className="size-4 shrink-0 text-ink-3" aria-hidden />

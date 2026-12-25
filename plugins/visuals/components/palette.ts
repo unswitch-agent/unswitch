@@ -89,22 +89,3 @@ export function resolveSwatch(opts: { hue?: VisualHue; tone?: VisualTone; fallba
   if (opts.tone === "neutral") return toneSwatch("neutral");
   return hueSwatch(opts.fallbackHue ?? "blue");
 }
-
-/** Formats numeric chart values concisely with optional unit prefix/suffix. */
-export function formatVisualValue(value: number, unit?: string): string {
-  const abs = Math.abs(value);
-  let numStr: string;
-  if (abs >= 1_000_000) {
-    numStr = `${(value / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1).replace(/\.0$/, "")}M`;
-  } else if (abs >= 10_000) {
-    numStr = `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
-  } else if (Number.isInteger(value)) {
-    numStr = value.toLocaleString();
-  } else {
-    numStr = (Math.round(value * 100) / 100).toLocaleString();
-  }
-  if (!unit) return numStr;
-  if (unit === "$" || unit === "€" || unit === "£" || unit === "R$") return `${unit}${numStr}`;
-  if (unit === "%") return `${numStr}%`;
-  return `${numStr} ${unit}`;
-}

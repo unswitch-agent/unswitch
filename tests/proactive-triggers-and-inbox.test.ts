@@ -34,7 +34,7 @@ describe("Phase 3 proactive inbox, triggers, and notifications (A1-A4)", () => {
     });
 
     const view: TodayView = {
-      summary: { enabled: false, paused: false, unread: 0, running: false, revision: 1 },
+      summary: { enabled: false, paused: false, unread: 0, needsYou: 0, running: false, revision: 1 },
       settings: {
         enabled: false, paused: false, accounts: [], projectIds: [], notes: false, memory: false,
         days: [1, 2, 3, 4, 5], briefTime: "08:00", startTime: "08:00", endTime: "18:00",

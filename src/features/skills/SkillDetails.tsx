@@ -91,7 +91,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
   return (
     <Modal open onOpenChange={(open) => !open && onClose()} title={plugin.name} description={plugin.description} scrollDescription footer={footer}>
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[0.8125rem] text-ink-3">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[0.875rem] text-ink-3">
           {plugin.state === "ready" && plugin.needsSetup ? (
             <StatusPill tone="warn">{t("skills.needsSetup")}</StatusPill>
           ) : plugin.state === "ready" ? (
@@ -115,7 +115,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-xl bg-sunken px-3.5 py-2.5 text-xs text-ink-2">
             {resolvedAttribution && <span className="min-w-0 flex-1">{resolvedAttribution}</span>}
             {resolvedLicense && (
-              <span className="shrink-0 rounded-full border border-line bg-surface px-2 py-0.5 text-[0.6875rem] font-medium text-ink-2">
+              <span className="shrink-0 rounded-md border border-line bg-surface px-2 py-0.5 text-[0.75rem] font-medium text-ink-2">
                 {t("skills.details.license")}: {resolvedLicense}
               </span>
             )}
@@ -125,7 +125,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
         {resolvedTags.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {resolvedTags.map((tag) => (
-              <span key={tag} className="rounded-full bg-sunken px-2.5 py-0.5 text-xs text-ink-3">
+              <span key={tag} className="rounded-md bg-sunken px-2.5 py-0.5 text-xs text-ink-3">
                 #{tag}
               </span>
             ))}
@@ -163,7 +163,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
                       <button
                         type="button"
                         onClick={() => tryIt(example)}
-                        className="group flex w-full items-center gap-2.5 rounded-xl border border-line bg-surface px-3 py-2.5 text-left text-sm text-ink-2 transition-colors hover:border-line-strong hover:bg-hover hover:text-ink"
+                        className="group flex w-full items-center gap-2.5 rounded-xl bg-surface px-3 py-2.5 text-left text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink"
                       >
                         <MessageSquareText className="size-4 shrink-0 text-ink-3" aria-hidden />
                         <span className="min-w-0 flex-1">{example}</span>
@@ -172,7 +172,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
                         </span>
                       </button>
                     ) : (
-                      <p className="flex items-center gap-2.5 rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink-2">
+                      <p className="flex items-center gap-2.5 rounded-xl bg-surface px-3 py-2.5 text-sm text-ink-2">
                         <MessageSquareText className="size-4 shrink-0 text-ink-3" aria-hidden />
                         {example}
                       </p>
@@ -209,7 +209,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
                 ))}
               </ul>
             )}
-            {plugin.requires.length > 0 && <p className="mt-2 text-[0.8125rem] text-ink-3">{t("skills.details.connectionsNote")}</p>}
+            {plugin.requires.length > 0 && <p className="mt-2 text-[0.875rem] text-ink-3">{t("skills.details.connectionsNote")}</p>}
           </section>}
         </div>
 
@@ -221,12 +221,12 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
         )}
 
         {hasInstructionsSection && (
-          <details className="group rounded-2xl border border-line bg-surface">
+          <details className="group rounded-2xl bg-surface">
             <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-3 select-none [&::-webkit-details-marker]:hidden">
               <ChevronRight className="size-4 shrink-0 text-ink-3 transition-transform duration-150 group-open:rotate-90" aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium text-ink">{t("skills.details.instructionsTitle")}</span>
-                <span className="block text-[0.8125rem] text-ink-3">{t("skills.details.instructionsHint")}</span>
+                <span className="block text-[0.875rem] text-ink-3">{t("skills.details.instructionsHint")}</span>
               </span>
             </summary>
             <div className="border-t border-line px-4 py-3.5">
@@ -243,11 +243,11 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
                   </Button>
                 </div>
               ) : (
-                <p className="max-h-80 overflow-y-auto rounded-xl bg-sunken p-3.5 text-[0.8125rem] leading-relaxed whitespace-pre-wrap break-words text-ink-2">
+                <p className="max-h-80 overflow-y-auto rounded-xl bg-sunken p-3.5 text-[0.875rem] leading-relaxed whitespace-pre-wrap break-words text-ink-2">
                   {resolvedInstructions}
                 </p>
               )}
-              <p className="mt-2.5 text-[0.8125rem] text-ink-3">
+              <p className="mt-2.5 text-[0.875rem] text-ink-3">
                 {plugin.adds ? t("skills.details.instructionsPluginNote") : t("skills.details.instructionsSkillNote")}
               </p>
             </div>
@@ -255,7 +255,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
         )}
 
         {resolvedReferences.length > 0 && (
-          <details className="group rounded-2xl border border-line bg-surface">
+          <details className="group rounded-2xl bg-surface">
             <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-3 select-none [&::-webkit-details-marker]:hidden">
               <ChevronRight className="size-4 shrink-0 text-ink-3 transition-transform duration-150 group-open:rotate-90" aria-hidden />
               <BookMarked className="size-4 shrink-0 text-ink-3" aria-hidden />
@@ -263,7 +263,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
                 <span className="block text-sm font-medium text-ink">
                   {t("skills.details.referencesTitle", { count: resolvedReferences.length })}
                 </span>
-                <span className="block text-[0.8125rem] text-ink-3">{t("skills.details.referencesHint")}</span>
+                <span className="block text-[0.875rem] text-ink-3">{t("skills.details.referencesHint")}</span>
               </span>
             </summary>
             <div className="space-y-2.5 border-t border-line px-4 py-3.5">

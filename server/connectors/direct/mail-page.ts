@@ -1,0 +1,59 @@
+// Mail for the Inbox page. Each step is a single request with a check that allows no other, and looking at a message never
+// marks it as read. The person's own changes are planned in server/broker/page-changes.ts, where the vault finds the same plan.
+import { isDeepStrictEqual } from "node:util";
+import type { MailPlace } from "../../../shared/page-changes.ts";
+import { getBrokerClient } from "../../broker/client.ts";
+import { mailEffect, type DirectAuthorization } from "../../broker/direct-effect.ts";
+import type { downloadMailPart, ReadMailBatchEntry, ReadMailBodyResult } from "../../broker/direct-mail-transport.ts";
+import type { MailRequest } from "../../broker/page-changes.ts";
+import type { MailPlacement, searchMessages } from "./imap-operations.ts";
+import type { DirectMailAppId } from "./mail-rules.ts";
+import { explainMailError } from "./mail.ts";
+import type { DirectAccountSecret } from "./store.ts";
+
+const method = "direct.mailOp";
+type Place = Exclude<MailPlace, { id: string }>;
+
+function request<T>(app: DirectMailAppId, request: { op: string; args: Record<string, unknown> } & Record<string, unknown>) {
+  let used = false;
+  const authorize: DirectAuthorization = (name, params) => {
+    if (used || name !== method || !isDeepStrictEqual(request, params)) throw new Error("The mail request does not match this page.");
+    used = true;
+    return mailEffect(request.op, request.args);
+  };
+  const read = async () => {
+    try { return await getBrokerClient().call<T>(method, request); }
+    catch (err) { throw explainMailError(app, err); }
+  };
+  return { authorize, read };
+}
+
+const once = <T>(app: DirectMailAppId, account: DirectAccountSecret, op: string, args: Record<string, unknown>) =>
+  request<T>(app, { app, accountId: account.id, connectedAt: account.connectedAt, op, args });
+const at = ({ folder, uid, uidValidity }: Place) => ({ folder, uid, uid_validity: uidValidity });
+
+/** The newest messages of a folder, or the newest that hold every one of these words, or the one with this ID. */
+export const newestMail = (app: DirectMailAppId, account: DirectAccountSecret, limit: number, folder = "INBOX", { words, messageId }: { words?: string[]; messageId?: string } = {}) =>
+  once<Awaited<ReturnType<typeof searchMessages>>>(app, account, "search", { folder, limit, ...(words ? { words } : {}), ...(messageId ? { message_id: messageId } : {}) });
+
+export const oneMessage = (app: DirectMailAppId, account: DirectAccountSecret, place: Place) =>
+  once<ReadMailBodyResult>(app, account, "read", at(place));
+
+/** Several messages of one folder over a single connection. One that can't be read leaves the others alone. */
+export const someMessages = (app: DirectMailAppId, account: DirectAccountSecret, folder: string, uidValidity: string, uids: number[]) =>
+  once<ReadMailBatchEntry[]>(app, account, "readBatch", { folder, uids, uid_validity: uidValidity });
+
+export const oneFile = (app: DirectMailAppId, account: DirectAccountSecret, place: Place, part: string) =>
+  once<Awaited<ReturnType<typeof downloadMailPart>>>(app, account, "attachment", { ...at(place), part });
+
+export const mailFolders = (app: DirectMailAppId, account: DirectAccountSecret) =>
+  once<{ path: string; specialUse?: string; unseen?: number; messages?: number }[]>(app, account, "listFolders", {});
+
+/** Which folder a message would go to. The vault finds it again and compares before it moves anything. */
+export const placementOf = (app: DirectMailAppId, account: DirectAccountSecret, action: string, to?: string) =>
+  once<MailPlacement>(app, account, "placement", { action, ...(to === undefined ? {} : { destination_folder: to }) });
+
+/** Carries out a planned change exactly as it is. */
+export function plannedMail<T>(app: DirectMailAppId, plan: MailRequest, placement?: MailPlacement) {
+  return request<T>(app, { ...plan, args: { ...plan.args, ...(placement ? { reviewedPlacement: placement } : {}) } });
+}

@@ -102,7 +102,7 @@ Quit Unswitch from the menu bar, then run the new installer. Your data stays whe
 
 ## Mac Calendar
 
-**Connections → Mac Calendar** uses Apple EventKit on macOS 14 or later. It works independently of direct CalDAV, Google client registration and Composio. Users add accounts in Apple Calendar and [confirm each writable calendar in Unswitch](../../docs/connecting-apps.md#mac-calendar). The Mac grants full calendar access. Unswitch limits each connection to the calendar confirmed in a separate Mac dialog. Users can list events and create, edit or delete individual personal events. Apple Calendar handles invitations and recurring event changes.
+**Connections → Mac Calendar** uses Apple EventKit on macOS 14 or later. It works independently of direct CalDAV, Google client registration and Composio. Users add accounts in Apple Calendar and [confirm each writable calendar in Unswitch](../../docs/connecting-apps.md#mac-calendar). The Mac grants full calendar access. Unswitch limits each connection to the calendar confirmed in a separate Mac dialog. In a chat, users can list events and create, edit or delete individual personal events. The Calendar page also changes repeating events and events with guests. Apple Calendar handles invitations.
 
 The Mac installer builds `unswitch-calendar` from `Calendar.swift` and embeds the privacy descriptions from `Calendar-Info.plist`. The signed helper uses the identifier `com.unswitch.calendar`. The app seals the final signed executable with `calendar.sha256`. For a source checkout, run `bash packaging/mac/build-calendar.sh` to build the standalone helper and digest under `server/calendar/build/`. Checking availability does not access events or request macOS permission.
 

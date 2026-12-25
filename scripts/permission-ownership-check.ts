@@ -1,5 +1,5 @@
-import * as ts from "typescript/unstable/ast";
-import type { Project } from "typescript/unstable/sync";
+import * as ts from "typescript/ast";
+import type { Project } from "typescript/sync";
 
 export interface OwnershipViolation {
   rule: "permission-ownership" | "permission-schema-guard" | "permission-revocation-invalidation" | "no-raw-save-permissions";
@@ -61,7 +61,8 @@ export const PERMISSION_OWNERS: Readonly<Record<string, Readonly<Record<string, 
     checkRetainedAccounts: ["server/connectors/connection-permissions.ts"],
     checkRetainedConnectors: ["server/connectors/connection-permissions.ts"],
     composioSignOutPending: ["server/connectors/composio/oauth.ts"],
-    disclosureEvidence: ["server/store/profile-restore.ts", "server/today/store.ts", "server/engine/session.ts", "server/routes/chats.ts", "server/schedules/runner.ts"],
+    disclosureEvidence: ["server/store/profile-restore.ts", "server/today/store.ts", "server/engine/session.ts", "server/routes/chats.ts", "server/schedules/runner.ts", "server/tiles/update.ts"],
+    tileEvidence: ["server/store/profile-restore.ts", "server/tiles/store.ts"],
     scheduleEvidence: ["server/store/profile-restore.ts", "server/schedules/store.ts"],
     webPermissionLabels: ["server/store/web-permissions.ts"],
   },

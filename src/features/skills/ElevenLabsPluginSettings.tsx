@@ -60,12 +60,12 @@ export function ElevenLabsPluginSettings({
     <section className="space-y-3">
       <div>
         <h3 className="text-sm font-semibold text-ink">{t(titleKey)}</h3>
-        <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t(hintKey)}</p>
+        <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t(hintKey)}</p>
         {extraNoteKey && <p className="mt-1 text-xs leading-relaxed text-ink-3">{t(extraNoteKey)}</p>}
       </div>
 
       {!connected && status.disclosurePolicy === "trust" && (
-        <div data-consent-control={disclosureTrustControlId("plugin")} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
+        <div data-consent-control={disclosureTrustControlId("plugin")} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface px-4 py-3.5">
           <div className="min-w-0 flex-1 basis-48">
             <p className="text-sm font-medium text-ink">ElevenLabs · {t("disclosure.sensitiveCheck")}</p>
             <p className="text-xs text-ink-3">{t("disclosure.audioPluginHint")}</p>
@@ -85,7 +85,7 @@ export function ElevenLabsPluginSettings({
         </div>
       )}
 
-      <div className="rounded-2xl border border-line bg-surface px-4 py-3.5">
+      <div className="rounded-2xl bg-surface px-4 py-3.5">
         {connected ? (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -166,7 +166,7 @@ export function ElevenLabsPluginSettings({
                   <ExternalLink className="size-3" aria-hidden />
                 </a>
               </div>
-              <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("elevenlabsPlugin.keyHelp")}</p>
+              <p className="mt-0.5 text-[0.875rem] text-ink-3">{t("elevenlabsPlugin.keyHelp")}</p>
               <div className="mt-2.5 flex flex-wrap gap-2">
                 <div className="min-w-0 flex-1 basis-56">
                   <SecretInput

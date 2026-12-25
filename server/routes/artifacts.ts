@@ -1,10 +1,9 @@
-import { cookieOf, mintAudioTicket, resolveRequestOrigin, verifiedBody } from "../security/gate.ts";
+import { cookieOf, mintAudioTicket, resolveRequestOrigin } from "../security/gate.ts";
 // Audio artifact streaming route with HTTP Range seeking support.
 
 import { existsSync } from "node:fs";
 import { Hono } from "hono";
 import { OFFICE_MIME, officeFormat, officeName } from "../../shared/office.ts";
-import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { audioFile, openAudioFile } from "../store/audio.ts";
 import { removeArtifact } from "../store/artifacts.ts";
 import { MAX_CONNECTOR_FILE_BYTES } from "../../shared/connector-files.ts";
@@ -13,6 +12,7 @@ import { evictArtifactSearchText, searchArtifacts } from "../files/artifact-sear
 import { scrubLearningForDeletedSource } from "../learning/store.ts";
 import { availableFileBytes, chatFilePath, FileQuotaError, openChatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
 import { emit, flush, flushIfDirty, LOCAL_USER, save, user } from "../store/db.ts";
+import { readUpload } from "./uploads.ts";
 import { parseJsonObject } from "./validation.ts";
 
 const uid = LOCAL_USER;
@@ -32,10 +32,6 @@ function parseIdList(raw: unknown): string[] | null {
   }
   return out.length > 0 ? out : null;
 }
-
-// Bound in-flight bodies as well as the files that have finished writing.
-let pendingUploadBytes = 0, pendingUploads = 0;
-const MAX_PENDING_UPLOAD_BYTES = 2 * MAX_CONNECTOR_FILE_BYTES;
 
 export const artifactRoutes = new Hono();
 
@@ -125,22 +121,9 @@ artifactRoutes.post("/chats/:id/files", async (c) => {
   const remaining = availableFileBytes(state, chatId);
   if (remaining < 0) return c.json({ error: "Attachment storage limit reached." }, 413);
 
-  const limit = c.req.header("content-length") !== undefined && Number.isSafeInteger(declared) && declared >= 0
-    ? Math.min(remaining, declared) : remaining;
-  if (pendingUploads >= 16 || pendingUploadBytes + limit > MAX_PENDING_UPLOAD_BYTES) {
-    return c.json({ error: "Other uploads are in progress. Try again when one finishes." }, 429);
-  }
-  pendingUploads++;
-  pendingUploadBytes += limit;
-  let data;
-  try {
-    data = await readBoundedStream(c.req.raw.body, limit);
-  } finally {
-    pendingUploadBytes -= limit;
-    pendingUploads--;
-  }
-  if (!data) return c.json({ error: "File exceeds the allowed upload size limit." }, 413);
-  if (!verifiedBody(c, data)) return c.json({ error: "The authenticated request body changed." }, 401);
+  const upload = await readUpload(c, remaining);
+  if ("refused" in upload) return upload.refused;
+  const { data } = upload;
   const freshState = user(uid);
   if (!freshState.chats.some((chat) => chat.id === chatId)) return c.json({ error: "Chat unavailable." }, 404);
   if (originalProject && !freshState.projects.some(project => project.id === originalProject)) {

@@ -52,7 +52,7 @@ export function ComputerUseTimings() {
             <Timer className="size-3.5 text-ink-3" aria-hidden />
             {t("fastforward.timingTitle")}
           </p>
-          <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.timingDesc")}</p>
+          <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t("fastforward.timingDesc")}</p>
         </div>
         <div className="flex gap-2">
           <Button size="sm" variant="secondary" onClick={() => void load()} disabled={loading}>
@@ -68,10 +68,10 @@ export function ComputerUseTimings() {
       <div aria-live="polite">
         {failed && <Notice tone="warn" className="mt-2">{t("fastforward.timingFailed")}</Notice>}
         {!failed && report && rows.length === 0 && (
-          <p className="mt-2 text-[0.8125rem] text-ink-3">{t("fastforward.timingEmpty")}</p>
+          <p className="mt-2 text-[0.875rem] text-ink-3">{t("fastforward.timingEmpty")}</p>
         )}
         {!failed && rows.length > 0 && (
-          <dl className="mt-2 space-y-1.5 text-[0.8125rem]">
+          <dl className="mt-2 space-y-1.5 text-[0.875rem]">
             {rows.map(({ stage, label, stats }) => (
               <div key={stage} className="flex flex-wrap items-baseline justify-between gap-x-3">
                 <dt className="min-w-0 text-ink-2">{t(label)}</dt>

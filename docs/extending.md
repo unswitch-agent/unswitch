@@ -42,7 +42,7 @@ To fork and rebrand the harness:
 
 ## 2. Adding a New Language (Locale)
 
-Use the English `en.ts` files as the key lists and the corresponding `pt-BR.ts` files as complete translation examples. Bulgarian (`bg`) also shows Cyrillic copy and local voice fallback. The steps below use French (`fr`) as an example. Run these commands from the repository root after installing dependencies with `npm ci`.
+Use the English files as the key lists and the corresponding `pt-BR.ts` files as complete translation examples. The interface keys are in `src/locales/en/startup.ts`, `src/locales/en/later.ts` and `src/locales/pages/en.ts`. Bulgarian (`bg`) also shows Cyrillic copy and local voice fallback. The steps below use French (`fr`) as an example. Run these commands from the repository root after installing dependencies with `npm ci`.
 
 | Command | What it checks |
 | --- | --- |
@@ -55,9 +55,9 @@ All three work without a guest build, reviewer binary, running app or connected 
 ### Translation checklist
 
 1. **Choose a canonical BCP 47 tag.** In [shared/brand.ts](../shared/brand.ts), add `{ code: "fr", label: "Français", languageName: "French" }` to `SUPPORTED_LOCALES` and provide all four fields of `BRAND.copy.fr`. Use the language's own name for the menu and its English name for assistant instructions. The `Locale` type, settings, Setup and normalization follow this list. Exact tags win, then parent tags, then the first registered variant of the same language, then English.
-2. **Translate runtime messages.** Copy the Portuguese files to `shared/locales/connectors/fr.ts`, `shared/locales/plugins/fr.ts` and `shared/locales/fr.ts`. Rename the exported `ptBR` constants to `fr` and update imports to use the new files. Keep the type checks against English. The top-level file includes shared labels, skill categories, model descriptions, speech text and starter notes. Keep the two starter filenames distinct, with a single filename ending in `.md` for each.
+2. **Translate runtime messages.** Copy the Portuguese files to `shared/locales/connectors/fr.ts`, `shared/locales/plugins/fr.ts`, `shared/locales/today/fr.ts` and `shared/locales/fr.ts`. Rename the exported `ptBR` constants to `fr` and update imports to use the new files. Keep the type checks against English. The top-level file includes shared labels, skill categories, model descriptions, speech text and starter notes. Keep the two starter filenames distinct, with a single filename ending in `.md` for each.
 3. **Register the runtime and shared labels.** In [shared/messages.ts](../shared/messages.ts), import `{ fr, labels as frLabels }` from `./locales/fr.ts`. Add `fr` to `RUNTIME_CATALOGS` and `fr: frLabels` to `LABELS`. The browser only needs the shared labels from this file.
-4. **Translate the interface.** Copy [src/locales/pt-BR.ts](../src/locales/pt-BR.ts) to `src/locales/fr.ts`. Import `labels as runtime` from `../../shared/locales/fr.ts`, export `fr` and retain `satisfies Messages`. Keep the existing `runtime[...]` references. Register `fr: async () => (await import("./fr.ts")).fr` in [src/locales/index.ts](../src/locales/index.ts). The browser fetches this catalog when selected.
+4. **Translate the interface.** Copy [src/locales/pt-BR.ts](../src/locales/pt-BR.ts) to `src/locales/fr.ts`. Import `labels as runtime` from `../../shared/locales/fr.ts`, export `fr` and retain `satisfies Messages`. Keep the existing `runtime[...]` references. Register `fr: async () => (await import("./fr.ts")).fr` in [src/locales/index.ts](../src/locales/index.ts). The browser fetches this catalog when selected. The Calendar, Inbox and Tasks pages have their own words: copy `src/locales/pages/pt-BR.ts` to `src/locales/pages/fr.ts`, rename its export and register it in [src/locales/pages/index.ts](../src/locales/pages/index.ts).
 5. **Translate the built-in skill and plugin listings.** Add `locales/fr.json` alongside every `skills/<id>/SKILL.md` and `plugins/<id>/manifest.ts`, including `skills/unswitch-guide`. Start with the Portuguese overlays. Translate names, descriptions, categories, tags, details, examples and other display fields. Keep IDs and tool names stable. Use the same category labels as `category.*` in the runtime catalog. All built-in manifests discover JSON files at startup. Restart the server to pick up new files. See the [skill](../skills/README.md) and [plugin](../plugins/README.md) formats.
 6. **Check voice and help.** Keep Yes, No and each voice action distinct where they represent different decisions, and use one word for each. Test a spoken approval and rejection, the full on-screen review, sample playback and resuming after sign-in. Update [the guide](../skills/unswitch-guide/references/settings-map.md) with the translated navigation and Settings labels. Review language-specific memory and desktop safety vocabulary in `server/memory/guard.ts`, `server/desktop/action-phrases.ts` and `server/desktop/guardrails.ts`. Exercise the phrases in `tests/memory-guard.test.ts` and `tests/fastforward-plugin.test.ts`. Translations alone do not extend those rules.
 7. **Validate and preview.** Run the three commands above. Switch languages in Setup and Settings → Appearance, reload, and check a short and long approval, skill search, plugins, schedules and count messages on desktop and a narrow phone with the keyboard open. Run the [full contributor checks](../CONTRIBUTING.md) before merging.
@@ -91,7 +91,7 @@ See [`skills/README.md`](../skills/README.md) for the full frontmatter schema an
 
 ## 4. Building a Code-Backed Plugin
 
-Create a folder under `plugins/<id>/` implementing `HarnessPlugin` (`manifest`, `instructions`, `tools`, `routes`, lifecycle hooks, and optional React settings UI via `registerPluginSettings`).
+Create a folder under `plugins/<id>/` implementing `HarnessPlugin` (`manifest`, `instructions`, `tools`, `routes`, lifecycle hooks, and optional React settings UI via `registerPluginSettings`). List a settings screen with `loadPluginSettings` in [src/app/plugins.ts](../src/app/plugins.ts).
 See [`plugins/README.md`](../plugins/README.md) and study [`plugins/podcast/`](../plugins/podcast/README.md) as a complete reference.
 
 ## 5. Adding a Model Provider
@@ -99,7 +99,7 @@ See [`plugins/README.md`](../plugins/README.md) and study [`plugins/podcast/`](.
 The provider registry and built-in registrations serve different purposes.
 1. [`server/core/providers.ts`](../server/core/providers.ts) — Provider registration, discovery and dispatch.
 2. [`server/engine/models.ts`](../server/engine/models.ts) — Built-in provider definitions, available models, verification and broker-backed authentication.
-3. Add a provider mark color/initial in [`src/design/icons.tsx`](../src/design/icons.tsx) and subtitle string in `src/locales/*.ts`.
+3. Add a provider mark color/initial in [`src/design/icons.tsx`](../src/design/icons.tsx) and a `models.sub.<id>` text in every UI catalog, listed in `SUBTITLE_KEY` in [`src/features/models/ProviderList.tsx`](../src/features/models/ProviderList.tsx).
 
 ## Connector permissions and schedules
 

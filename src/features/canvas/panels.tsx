@@ -4,7 +4,7 @@ import { FileQuestion, MessageSquare, NotebookPen, Undo2 } from "lucide-react";
 import { memo, Suspense, useState } from "react";
 import { ErrorBoundary, lazyImport } from "@/design/ErrorBoundary";
 import { ArtifactIcon, artifactLabel } from "@/design/icons";
-import { Button, EmptyState, IconButton, Notice, Spinner } from "@/design/ui";
+import { Button, EmptyState, IconButton, Spinner } from "@/design/ui";
 import { ArtifactBody, ArtifactSave } from "@/features/chat/ArtifactPanel";
 import { Conversation } from "@/features/chat/ChatPage";
 import { Composer } from "@/features/chat/Composer";
@@ -50,11 +50,9 @@ function Missing({ panel, title, body }: { panel: PanelOf<"note"> | PanelOf<"fil
 function NotePanel({ panel }: { panel: PanelOf<"note"> }) {
   const t = useT();
   const title = usePanelTitle()(panel);
-  const notion = useApp(s => s.settings.notes?.provider === "notion");
-  const note = useNote(notion ? null : panel.path);
+  const note = useNote(panel.path);
   // The assistant can't close a panel while it holds text that isn't saved.
   useEditing(panel.id, note.save !== "saved");
-  if (notion) return <div className="p-5"><Notice>{t("notes.drawer.notionNotice")}</Notice></div>;
   if (!panel.path) return <Missing panel={panel} title={t("canvas.note.empty")} body={t("canvas.note.emptyBody")} />;
   if (note.status === "loading") return <Loading />;
   if (note.status === "failed") return <Missing panel={panel} title={t("canvas.note.missing")} body={panel.path} />;
@@ -122,12 +120,12 @@ function NewConversation({ dock }: { dock: Dock }) {
     return true;
   };
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-bg">
       <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto p-5">
         <div className="max-w-xs text-center text-sm text-ink-3"><MessageSquare className="mx-auto mb-2 size-5" aria-hidden />{t("canvas.chat.empty")}</div>
       </div>
       <PendingPermission />
-      <div className="safe-b mx-auto w-full max-w-[46rem] shrink-0 px-3 pb-3">
+      <div className="page-foot">
         <Composer draftKey={draftKey} placeholder={t("canvas.chat.placeholder")} onSend={send}
           onVoice={() => void start().then(chat => { if (chat) useApp.getState().set({ voiceFor: chat.id }); })}
           modelSlot={<ModelPicker pending={pending} onPending={model => useApp.getState().setPendingModel(draftKey, model)}

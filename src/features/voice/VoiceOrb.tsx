@@ -45,7 +45,7 @@ export function VoiceOrb({
             {[0.9, 1.4, 1.1, 1.6, 1.0].map((d, i) => (
               <span
                 key={i}
-                className={cn("h-full origin-center rounded-full bg-accent-ink", compact ? "w-0.5" : "w-1.5")}
+                className={cn("h-full origin-center rounded-md bg-accent-ink", compact ? "w-0.5" : "w-1.5")}
                 style={{ animation: `bar ${d * 0.55}s ${i * 0.07}s ease-in-out infinite` }}
               />
             ))}

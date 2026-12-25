@@ -106,7 +106,7 @@ export function TelebeeInboundPanel({
       </div>
 
       {inboundAllowed && draft.mode === "live-lookups" && (
-        <div className="space-y-3 rounded-xl border border-line bg-sunken/50 p-3">
+        <div className="space-y-3 rounded-xl bg-sunken p-3">
           <p className="text-xs text-ink-2">{t("telebee.inbound.reviewRule")}</p>
 
           <div className="space-y-1.5">
@@ -154,7 +154,7 @@ export function TelebeeInboundPanel({
                       setSaved(false);
                       setDraft((d) => ({ ...d, calendarAvailability: { ...d.calendarAvailability, horizonDays: val } }));
                     }}
-                    className="w-16 rounded-md border border-line bg-surface px-2 py-0.5 text-ink"
+                    className="w-16 rounded-md border border-line-strong bg-surface px-2 py-0.5 text-ink"
                   />
                 </label>
               </div>

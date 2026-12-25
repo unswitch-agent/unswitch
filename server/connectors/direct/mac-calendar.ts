@@ -97,6 +97,23 @@ async function execute(request: MacRequest) {
   return result.body;
 }
 
+/** One calendar for the Calendar page: the single request it needs, and a check that allows no other. */
+export function macCalendarRange(account: DirectAccountSecret, from: Date, to: Date) {
+  const { authorize, read } = macOnce(listRequest(account, { start: from.toISOString(), end: to.toISOString() }));
+  return { authorize, read: async () => macEvents(JSON.parse(await read())) };
+}
+
+/** One request to the Mac's calendar, and a check that allows no other. */
+export function macOnce(request: MacRequest) {
+  let used = false;
+  const authorize: DirectAuthorization = (method, params) => {
+    if (used || method !== rpc || !isDeepStrictEqual(request, params)) throw mismatch();
+    used = true;
+    return macCalendarEffect(params);
+  };
+  return { authorize, read: () => execute(request) };
+}
+
 const selector = opt(str({ description: "Connected Mac calendar label, alias or ID. Specify one for changes when multiple calendars are connected." }));
 
 function listing(events: boolean): ToolSpec {

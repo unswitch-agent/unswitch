@@ -27,7 +27,7 @@ function HostedMailButton({ app, secondary }: { app: "gmail" | "outlook"; second
 function MailSettings({ provider }: { provider: Exclude<MailProvider, "custom"> }) {
   const { imapHost, imapPort, smtpHost, smtpPort } = MAIL_PRESETS[provider];
   return (
-    <dl className="space-y-1 rounded-xl border border-line bg-sunken/40 px-3.5 py-2.5 text-[0.8125rem]">
+    <dl className="space-y-1 rounded-xl bg-sunken px-3.5 py-2.5 text-[0.875rem]">
       {[
         ["IMAP", imapHost, imapPort, "TLS"],
         ["SMTP", smtpHost, smtpPort, smtpPort === 465 ? "TLS" : "STARTTLS"],
@@ -174,7 +174,7 @@ export function ServerAccountForm({ conn, title, close, onConnected }: {
               <SecretInput key={JSON.stringify([email, provider, imapHost, smtpHost, smtpPort])} ref={password} id={prefix + "password"}
                 required autoCapitalize="off" maxLength={1024} aria-describedby={prefix + "password-desc"} />
             </Field>}
-            {provider === "gmail" && <div className="flex flex-wrap items-center gap-x-3 text-[0.8125rem]">
+            {provider === "gmail" && <div className="flex flex-wrap items-center gap-x-3 text-[0.875rem]">
               <AppPasswordLink provider="gmail" />
               <HostedMailButton app="gmail" secondary />
             </div>}

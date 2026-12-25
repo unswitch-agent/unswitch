@@ -32,6 +32,7 @@ export function permissionContent(t: Translate, { purpose, category, model }: Di
     : category === "Investment records" ? t("openbudget.investmentReads")
     : category === "Bank records" ? t("openbudget.bankReads")
     : category === "Financial records" ? t("dispatch.finance")
+    : category === "Calendar" ? t("tile.type.calendar")
     : category === "Files" ? t("dispatch.documents") : category === "Text" ? t("dispatch.textInput") : category;
 }
 

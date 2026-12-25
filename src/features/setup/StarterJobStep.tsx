@@ -17,7 +17,7 @@ export function StarterJobStep({
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-lg font-semibold text-ink">{t("starter.title")}</h2>
+        <h2 className="font-display text-2xl text-ink">{t("starter.title")}</h2>
         <p className="text-sm text-ink-2">
           {t("starter.desc")}
         </p>
@@ -31,8 +31,8 @@ export function StarterJobStep({
               type="button"
               aria-pressed={active}
               onClick={() => onSelect(active ? undefined : id)}
-              className={`rounded-xl border p-3 text-left transition ${
-                active ? "border-accent bg-accent/10" : "border-line bg-surface hover:bg-sunken"
+              className={`rounded-xl border-2 p-3 text-left transition ${
+                active ? "border-accent bg-accent-soft" : "border-transparent bg-surface hover:border-line-strong"
               }`}
             >
               <div className="ui-label text-ink">{t(`starter.${id}`)}</div>

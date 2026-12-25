@@ -1,5 +1,5 @@
 // End-to-end and security tests for ZIP data export & import (chats, projects, memory, files,
-// audio recordings, and built-in notes gated strictly on Notes not being connected to Obsidian/Notion).
+// audio recordings, and built-in notes gated strictly on Notes not being connected to Obsidian).
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
@@ -701,7 +701,7 @@ describe("ZIP export & import routes and data fidelity", () => {
     assert.equal(orphanTask.nextRunAt, null);
   });
 
-  it("omits notes on export and refuses to write notes on import when connected to Obsidian or Notion", async (t) => {
+  it("omits notes on export and refuses to write notes on import when connected to Obsidian", async (t) => {
     await cleanWorkspace();
     const notesRoot = defaultNotesRoot();
 
@@ -733,37 +733,33 @@ describe("ZIP export & import routes and data fidelity", () => {
     t.after(() => rmSync(obsidianVault, { recursive: true, force: true }));
     writeFileSync(join(obsidianVault, "VaultSecret.md"), "# External Obsidian Note\n");
 
-    for (const provider of ["obsidian", "notion"] as const) {
-      await cleanWorkspace();
-      user(LOCAL_USER).settings.notes = provider === "obsidian"
-        ? { provider: "obsidian", path: obsidianVault }
-        : { provider: "notion" };
-      flush();
+    await cleanWorkspace();
+    user(LOCAL_USER).settings.notes = { provider: "obsidian", path: obsidianVault };
+    flush();
 
-      // Export must NOT include any notes entries.
-      const { zip, manifest } = await exportUserDataZip(LOCAL_USER);
-      assert.equal(manifest.includes.notes, false);
-      assert.equal(manifest.includes.notesProvider, provider);
-      assert.equal(manifest.counts.notes, 0);
-      const entries = readZipArchive(zip, {
-        maxZipBytes: 10 * 1024 * 1024,
-        maxEntries: 500,
-        maxEntryBytes: 2 * 1024 * 1024,
-        maxTotalUncompressedBytes: 10 * 1024 * 1024,
-      });
-      assert.equal(entries.some((e) => e.path.startsWith("notes/")), false, `export under ${provider} must have no notes/ entries`);
-      for (const e of entries) {
-        assert.equal(e.data.toString("utf8").includes("External Obsidian Note"), false);
-      }
-
-      // Import of a ZIP that contains notes must skip notes without writing to Obsidian vault or DATA_DIR/notes.
-      const summary = await importUserDataZip(LOCAL_USER, backupWithNotes);
-      assert.equal(summary.notes, 0);
-      assert.equal(summary.notesSkipped, 1);
-      assert.equal(summary.notesSkippedProvider, provider);
-      assert.equal(existsSync(join(obsidianVault, "LocalOnly.md")), false, "import must never write into Obsidian vault");
-      assert.equal(existsSync(join(notesRoot, "LocalOnly.md")), false, `import under ${provider} must not write built-in notes`);
+    // Export must NOT include any notes entries.
+    const { zip, manifest } = await exportUserDataZip(LOCAL_USER);
+    assert.equal(manifest.includes.notes, false);
+    assert.equal(manifest.includes.notesProvider, "obsidian");
+    assert.equal(manifest.counts.notes, 0);
+    const entries = readZipArchive(zip, {
+      maxZipBytes: 10 * 1024 * 1024,
+      maxEntries: 500,
+      maxEntryBytes: 2 * 1024 * 1024,
+      maxTotalUncompressedBytes: 10 * 1024 * 1024,
+    });
+    assert.equal(entries.some((e) => e.path.startsWith("notes/")), false, "export must have no notes/ entries");
+    for (const e of entries) {
+      assert.equal(e.data.toString("utf8").includes("External Obsidian Note"), false);
     }
+
+    // Import of a ZIP that contains notes must skip notes without writing to Obsidian vault or DATA_DIR/notes.
+    const summary = await importUserDataZip(LOCAL_USER, backupWithNotes);
+    assert.equal(summary.notes, 0);
+    assert.equal(summary.notesSkipped, 1);
+    assert.equal(summary.notesSkippedProvider, "obsidian");
+    assert.equal(existsSync(join(obsidianVault, "LocalOnly.md")), false, "import must never write into Obsidian vault");
+    assert.equal(existsSync(join(notesRoot, "LocalOnly.md")), false, "import must not write built-in notes");
   });
 
   it("enforces auth, content-type, body-digest, checksum, note-path, prototype-pollution, and rollback invariants", async () => {

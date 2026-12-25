@@ -331,7 +331,7 @@ export function PrivacySection() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0 flex-1 basis-52">
                 <p className="text-sm font-medium text-ink">{t("settings.privacy.pairTitle")}</p>
-                <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("settings.privacy.pairDesc")}</p>
+                <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t("settings.privacy.pairDesc")}</p>
               </div>
               <Button className="h-auto! min-h-10 max-w-full whitespace-normal! py-2" variant="secondary" onClick={() => void handleGeneratePair()} disabled={busy || generatingPair}>
                 <Link2 className="size-4" aria-hidden />
@@ -339,7 +339,7 @@ export function PrivacySection() {
               </Button>
             </div>
             {pairUrl && (
-              <div className="flex flex-col gap-3 rounded-xl border border-line bg-sunken/40 p-3 sm:flex-row sm:items-start">
+              <div className="flex flex-col gap-3 rounded-xl bg-sunken p-3 sm:flex-row sm:items-start">
                 {qrSvg && (
                   <div className="shrink-0 self-start rounded-xl border border-line bg-white p-2.5 shadow-xs">
                     <svg

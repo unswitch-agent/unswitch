@@ -92,7 +92,7 @@ export function CustomMcpSection() {
                 </span>
                 <div className="min-w-0 flex-1 basis-52">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-[0.9375rem] font-semibold text-ink [overflow-wrap:anywhere]">{server.name}</p>
+                    <p className="row-title [overflow-wrap:anywhere]">{server.name}</p>
                     <StatusPill dot={false} tone={server.transport === "stdio" ? "warn" : "neutral"}>
                       {server.transport === "stdio" ? t("mcp.transport.stdio") : t("mcp.transport.http")}
                     </StatusPill>
@@ -106,7 +106,7 @@ export function CustomMcpSection() {
                   <p className="mt-1 truncate font-mono text-xs text-ink-3">
                     {server.transport === "http" ? server.url : [server.command, ...(server.args ?? [])].join(" ")}
                   </p>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-ink-3">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.875rem] text-ink-3">
                     {typeof server.toolCount === "number" && <span>{t("mcp.toolsCount", { count: server.toolCount })}</span>}
                     {server.hasAuth && <span>{t("mcp.hasAuth")}</span>}
                   </div>

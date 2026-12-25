@@ -75,7 +75,8 @@ Account discovery updates provider health independently of the user's enabled sw
 1. **User message arrives** at `POST /api/chats/:id/messages` (from typing or local voice STT).
 2. **`RunSession` starts** (`server/engine/session.ts`):
    - Builds the system prompt (`server/engine/prompt.ts`) combining persona dials, active locale instruction, project instructions, recalled memory notes, active declarative **skills**, and active **plugin** instructions.
-   - Resolves the active toolset (`server/tools/resolve.ts`): core artifact/memory/chat-search tools, local file tools (if folders are shared), Composio tools (if signed in), enabled **plugin** tools, and enabled **Custom MCP** tools.
+   - Resolves the active toolset (`server/tools/resolve.ts`): core artifact, memory, notes, schedule, tile and chat-search tools, local file tools (if folders are shared), Composio tools (if signed in), enabled **plugin** tools, and enabled **Custom MCP** tools.
+   - Adds what is open on the page when the message was written on one (`server/pages/context.ts`), marked as someone else's words.
 3. **Model executes** via either the Pi agent loop (`server/engine/pi-runner.ts`) or the local Claude Code subprocess bridge (`server/engine/claude-code/`).
 4. **Each ordinary chat tool call enters `RunSession.gate()`**
    - Emits an `ActivityPart` over SSE so the user sees live progress.
@@ -85,6 +86,12 @@ Account discovery updates provider health independently of the user's enabled sw
    - When memory is enabled and not paused for the chat, a lightweight background pass inspects the completed exchange and proposes/records grounded facts (all validated through `server/memory/guard.ts`).
 
 The runtime keeps a scoped authorization alive while a connector or model operation is running. The broker asks the runtime for a fresh decision after connection or credential preparation. For HTTP requests it does so before giving the request to the isolated HTTP worker. Each reply applies to one pending send on the owning private channel. Cancellation, loss of that channel and an expired scope stop pending delivery. The runtime remains trusted to decide which operations have consent. Data already sent to a provider cannot be recalled.
+
+### Pages without a turn
+
+Calendar, Inbox and Tasks fill themselves (`server/pages/`), without a model. The broker allows only the reads in `server/broker/page-reads.ts`, for accounts the person chose to show there. A signed press on a page permits one exact change (`server/broker/page-changes.ts`) and saves no grant. Tasks are the lines with a checkbox in the to-do note.
+
+Saved tiles (`server/tiles/`) are different. The assistant fills them in an ordinary turn, once from the chat where they were made and then when the person asks or on the tile's schedule. `@unswitch/cards` defines what each kind of tile holds and shows. Unswitch decides where the content comes from.
 
 ### Experimental Live Desktop
 
@@ -110,14 +117,15 @@ Four integrations authenticate via OAuth/sign-in rather than static API keys: Ch
 The broker holds an exclusive profile lock. The [storage registry](../server/store/profile-files.ts) selects owned data by name. A stable store ID and independent device and recovery slots live under `broker-private/storage-v2`. [Migration](../server/store/profile-migration.ts) authenticates the source, writes an encrypted backup, verifies a staged copy, journals reversible renames and publishes an authenticated activation record. A directory at `state.json` makes a legacy state write fail. The original data survives until verified startup. See [recovery procedures](storage-recovery.md) and [release criteria](local-data-encryption-plan.md).
 
 The broker retains the root, vault and broker keys. It delivers only an application subkey through an inherited pipe to the confined runtime. State and restrictive checkpoints are encrypted before synchronous publication. An offline restore creates fresh authority and holds schedules for review.
-- `state.enc` — Chats, messages, artifacts metadata, memory notes, projects, display metadata and per-folder review choices for shared folders, Composio app rules, custom MCP configs (without secrets), and settings.
+- `state.enc` — Chats, messages, artifacts metadata, memory notes, projects, display metadata and per-folder review choices for shared folders, Composio app rules, custom MCP configs (without secrets), tiles, the Start layout, Calendar events, which accounts the pages show, the to-do note choice, and settings.
 - `broker-private/permissions.json` — The encrypted, authoritative, vault-HMAC-authenticated and machine-bound store of host grants (shared-folder paths/modes/identities, Computer Use, iCloud Drive, Fast-Forward observer capabilities, and blocked apps). Only the broker reads or writes this file.
 - `broker-private/vault.enc` holds model API keys, OAuth tokens, plugin secrets, browser sessions and custom MCP credentials, including private endpoint paths and queries. The Vault Broker encrypts these with a dedicated subkey of the profile root. Only the broker opens the folder. UI bootstrap responses and JSON exports exclude the vault. Top-level files in `DATA_DIR` are never auto-adopted into `broker-private/`.
 - `chat-files/` & `audio/` — Independently authenticated chunks for uploaded attachments, generated Office/PDF documents, and generated podcast recordings (`.wav` / `.mp3`). Deleting a project permanently deletes all files belonging to that project (including files from previously deleted chats). Deleting an individual chat does **not** delete its files — they stay in the Files library until the user manually deletes them, deletes the project, or resets local data.
 - `notes/` stores encrypted Markdown and a sealed directory tree. External vaults retain normal Markdown, names and permissions.
-- `context-archive/` holds encrypted tool output and catalogs. Archive search and the rebuildable memory index use RAM.
+- `context-archive/` holds encrypted tool output and catalogs. Archive search uses RAM.
 - `broker-private/child-volumes/` holds encrypted backing files for tools that require writable filesystem paths.
 - `skills/` — User-supplied custom skills (`<id>/SKILL.md`).
-- `models/` & `memory-index/` — Downloaded checksum-verified voice and embedding models.
+- `models/` — Downloaded checksum-verified voice and embedding models.
+- `memory-index/` — Encrypted caches that can be rebuilt: search vectors, extracted document text, and what Inbox keeps of each account's mail. Not part of a backup or export.
 
 Model review uses the application context prepared for dispatch. Pi reviews the normalized transcript, system prompt and tool definitions. Claude starts a fresh non-persistent CLI turn with explicit bounded conversation history, tool descriptions and the system prompt. Updates to its tool catalog and private tool responses receive their own checks. The broker owns built-in web policy and returns its committed revision to the runtime after signed changes.
