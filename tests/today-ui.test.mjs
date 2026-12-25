@@ -10,7 +10,7 @@ registerHooks({ load: (url, context, next) => url.endsWith(".css") ? { format: "
 function setupDom() {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/today", pretendToBeVisual: true });
   for (const key of [
-    "window", "document", "Element", "DocumentFragment", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLFormElement", "HTMLButtonElement", "HTMLSelectElement", "Node", "NodeFilter",
+    "window", "document", "EventTarget", "Element", "DocumentFragment", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLFormElement", "HTMLButtonElement", "HTMLSelectElement", "Node", "NodeFilter",
     "MutationObserver", "CustomEvent", "Event", "KeyboardEvent", "MouseEvent", "PointerEvent",
     "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage",
   ]) {

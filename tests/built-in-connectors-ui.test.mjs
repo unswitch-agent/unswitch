@@ -15,7 +15,7 @@ import { exactWebPermission } from "../server/store/web-permissions.ts";
 test("the built-in connector editors expose and revoke every saved scope, including older unlabeled exact grants", async t => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connections", pretendToBeVisual: true });
   const { window } = dom;
-  for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+  for (const key of ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }
@@ -107,7 +107,7 @@ test("the built-in connector editors expose and revoke every saved scope, includ
 
 test("Privacy clears only individual web permissions and blocked custom servers cannot gain data trust", async t => {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/settings", pretendToBeVisual: true });
-  for (const key of ["window", "document", "HTMLElement", "HTMLButtonElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter",
+  for (const key of ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLButtonElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter",
     "MutationObserver", "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }
@@ -166,7 +166,7 @@ test("Privacy clears only individual web permissions and blocked custom servers 
 test("Chat model permissions in Connections displays 5 distinct rules for the selected provider, toggles each independently, and resets cleanly", async t => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connections", pretendToBeVisual: true });
   const { window } = dom;
-  for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+  for (const key of ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }
@@ -229,7 +229,7 @@ test("Chat model permissions in Connections displays 5 distinct rules for the se
 test("StartupSection is read-only (no dead switch) and AdvancedSection reset modal forwards forgetKeys", async t => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/settings", pretendToBeVisual: true });
   const { window } = dom;
-  for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+  for (const key of ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }
@@ -524,7 +524,7 @@ test("SpeechPlayer.stopDeviceVoice detaches handlers before cancel() so canceled
 
 test("inline permissions reuse the displayed choice, reset between scopes and support Settings revocation", async t => {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/settings", pretendToBeVisual: true });
-  for (const key of ["window", "document", "HTMLElement", "HTMLButtonElement", "HTMLFormElement", "HTMLInputElement", "Node", "Event", "getComputedStyle", "localStorage"]) {
+  for (const key of ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLButtonElement", "HTMLFormElement", "HTMLInputElement", "Node", "Event", "getComputedStyle", "localStorage"]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -611,7 +611,7 @@ test("inline permissions reuse the displayed choice, reset between scopes and su
 
 test("a pinned chat shows and changes the receiving provider's choices even when the default is fully trusted", async t => {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/chat/fixture", pretendToBeVisual: true });
-  for (const key of ["window", "document", "HTMLElement", "HTMLButtonElement", "HTMLFormElement", "HTMLInputElement", "Node", "Event", "getComputedStyle", "localStorage"]) {
+  for (const key of ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLButtonElement", "HTMLFormElement", "HTMLInputElement", "Node", "Event", "getComputedStyle", "localStorage"]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;

@@ -25,7 +25,7 @@ import { startTestBroker } from "./helpers/broker-harness.ts";
 function setupDom() {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/skills", pretendToBeVisual: true });
   for (const key of [
-    "window", "document", "Element", "DocumentFragment", "HTMLElement", "HTMLFormElement", "HTMLInputElement",
+    "window", "document", "EventTarget", "Element", "DocumentFragment", "HTMLElement", "HTMLFormElement", "HTMLInputElement",
     "HTMLSelectElement", "HTMLButtonElement", "Node", "NodeFilter", "MutationObserver", "CustomEvent", "Event",
     "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage",
   ]) {

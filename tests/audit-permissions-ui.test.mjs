@@ -12,7 +12,7 @@ import { reviewFor } from "../server/connectors/composio/index.ts";
 
 it("shows the subscription notice and edits standing permissions for the selected account in both locales", async t => {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost", pretendToBeVisual: true });
-  for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+  for (const key of ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }

@@ -171,7 +171,7 @@ async function fixture(t, { app, name, scope, toolkit }, { legacy = false, disab
 async function mount(t, flow) {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
   for (const key of [
-    "window", "document", "Element", "DocumentFragment", "HTMLElement", "HTMLFormElement",
+    "window", "document", "EventTarget", "Element", "DocumentFragment", "HTMLElement", "HTMLFormElement",
     "HTMLInputElement", "HTMLSelectElement", "KeyboardEvent", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame",
     "localStorage", "sessionStorage",
