@@ -198,7 +198,6 @@ server/         Hono runtime on loopback (127.0.0.1 and ::1, bound by the broker
                 Gondolin VM guest, local-llm, voice, memory, disclosure, and egress workers
 src/            React 19 + Vite + Tailwind v4 frontend
 docs/           Architecture, app connections, memory/voice, and customization guides
-vendor/         Pinned packages, such as the tile and card types from `@unswitch/cards`
 packaging/      Installers & builders for macOS, Linux, Windows (WSL 2), Guest VM, and QEMU
 scripts/        Developer utilities (`doctor`, `reset-data`, `check-locales`, `new-skill`)
 tests/          Automated unit and UI test suite (`npm test`)
