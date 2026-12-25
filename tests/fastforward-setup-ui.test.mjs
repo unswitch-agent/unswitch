@@ -23,6 +23,7 @@ function setupDom(width = 1280) {
   const keys = [
     "window",
     "document",
+    "EventTarget",
     "Element",
     "DocumentFragment",
     "HTMLElement",

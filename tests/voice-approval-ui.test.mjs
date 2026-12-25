@@ -63,7 +63,7 @@ test("audio captured during playback or before a card change is discarded at the
 test("voice approval prompts, buttons and short spoken answers resolve the displayed card in the original turn", async (t) => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
   const { window } = dom;
-  const f329Keys = ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+  const f329Keys = ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"];
   const savedF329Descriptors = f329Keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   for (const key of f329Keys) {
@@ -1051,7 +1051,7 @@ test("a delayed screen proposal stays in its original conversation and out of sh
 test("F329: voice mode renders VoiceConnectCard, announces connect once, resumes spoken reply in same chat after connecting, and renders VoiceLinkCard", async (t) => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
   const { window } = dom;
-  const f329Keys = ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+  const f329Keys = ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"];
   const savedF329Descriptors = f329Keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   for (const key of f329Keys) {
@@ -1339,7 +1339,7 @@ test("Fast-Forward changes the model only for an accepted proposal in its intend
 test("VoiceMode hides duplicated Full reply on short spoken answers and keeps it for tables, long replies, artifacts, and errors", async (t) => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
   const { window } = dom;
-  const domKeys = ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+  const domKeys = ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"];
   const saved = domKeys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   for (const key of domKeys) {

@@ -20,7 +20,7 @@ async function setup(t, { voice = false, width = 1440, height = 900 } = {}) {
     Object.defineProperty(globalThis, key, { configurable: true, value });
     restore.push(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
   }
-  for (const key of ["window", "document", "HTMLElement", "HTMLInputElement", "HTMLFormElement", "HTMLMediaElement",
+  for (const key of ["window", "document", "EventTarget", "HTMLElement", "HTMLInputElement", "HTMLFormElement", "HTMLMediaElement",
     "Event", "CustomEvent", "Element", "KeyboardEvent", "Node", "NodeFilter", "MutationObserver", "getComputedStyle",
     "localStorage", "sessionStorage", "requestAnimationFrame", "cancelAnimationFrame"]) replace(key, window[key]);
   replace("IS_REACT_ACT_ENVIRONMENT", true);

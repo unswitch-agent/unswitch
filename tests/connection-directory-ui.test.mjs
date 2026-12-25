@@ -10,7 +10,7 @@ import { bg } from "../src/locales/bg.ts";
 async function setup(t) {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
   for (const key of [
-    "window", "document", "Element", "DocumentFragment", "HTMLElement", "HTMLFormElement",
+    "window", "document", "EventTarget", "Element", "DocumentFragment", "HTMLElement", "HTMLFormElement",
     "HTMLInputElement", "HTMLSelectElement", "KeyboardEvent", "Node", "NodeFilter", "MutationObserver",
     "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame",
     "localStorage", "sessionStorage",
