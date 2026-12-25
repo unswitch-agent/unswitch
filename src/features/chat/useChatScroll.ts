@@ -7,6 +7,9 @@ const JUMP_GLIDE_RATE = 15;
 const SNAP_EPSILON_PX = 0.75;
 const BOTTOM_THRESHOLD_PX = 72;
 const MAX_FRAME_DT_SEC = 0.05;
+// Leaves room for a new card's entrance animation, which starts it 6px low.
+const REVIEW_TOP_GAP_PX = 12;
+const REVIEW_END_PADDING_PX = 24;
 
 /**
  * Computes one frame of a frame-rate-independent, critically-damped exponential
@@ -41,6 +44,14 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+export const PENDING_REVIEW = "[data-pending-review]";
+
+/** Cards still waiting for a decision, in reading order. */
+function pendingReviews(scroller: HTMLElement | null): { id: string; card: HTMLElement }[] {
+  return [...(scroller?.querySelectorAll<HTMLElement>(PENDING_REVIEW) ?? [])]
+    .map(card => ({ id: card.dataset.pendingReview ?? "", card }));
+}
+
 export interface ChatScrollControls {
   scroller: RefObject<HTMLDivElement | null>;
   atBottom: boolean;
@@ -60,6 +71,8 @@ export interface ChatScrollControls {
  *   cards, or height changes arrive while the reader is at the bottom.
  * - Yields control instantaneously on any upward user input (wheel, touch drag, scrollbar
  *   drag, or keyboard navigation) and never fights the reader.
+ * - Stops once at the top of a new review (`data-pending-review`) that is taller than the viewport,
+ *   so its scope is read before its buttons.
  */
 export function useChatScroll(chatId: string, loaded: boolean, contentKey: unknown): ChatScrollControls {
   const scroller = useRef<HTMLDivElement>(null);
@@ -71,6 +84,10 @@ export function useChatScroll(chatId: string, loaded: boolean, contentKey: unkno
   const glideModeRef = useRef<ScrollGlideMode>("stream");
   const lastAppliedTopRef = useRef<number | null>(null);
   const touchStartYRef = useRef<number | null>(null);
+  /** Reviews the reader has already been taken to, so later updates never pull them back up. */
+  const seenReviewsRef = useRef(new Set<string>());
+  /** The review whose top is in view now, and the scroll position that put it there. */
+  const heldReviewRef = useRef<{ id: string; top: number } | null>(null);
 
   const stopGlide = useCallback(() => {
     if (rafRef.current !== null && typeof cancelAnimationFrame === "function") {
@@ -85,9 +102,18 @@ export function useChatScroll(chatId: string, loaded: boolean, contentKey: unkno
     const el = scroller.current;
     if (el && el.scrollHeight - el.clientHeight <= 2) return;
     stopGlide();
+    heldReviewRef.current = null;
     stickRef.current = false;
     setAtBottom(false);
   }, [stopGlide]);
+
+  /** Follows the end from here on, past any review that is already on the page. */
+  const followEnd = useCallback(() => {
+    for (const { id } of pendingReviews(scroller.current)) seenReviewsRef.current.add(id);
+    heldReviewRef.current = null;
+    stickRef.current = true;
+    setAtBottom(true);
+  }, []);
 
   const snapToEnd = useCallback(() => {
     stopGlide();
@@ -156,28 +182,44 @@ export function useChatScroll(chatId: string, loaded: boolean, contentKey: unkno
     [stopGlide],
   );
 
+  // While the reader is at the end, keep up with new content. A new review taller than the
+  // viewport stops at its top instead. Jump to latest still goes to the end, and readers who
+  // scrolled away stay where they are. When the view itself changes size, as a Canvas panel does,
+  // the newest message just stays in sight.
+  const follow = useCallback((resized = false) => {
+    const el = scroller.current;
+    if (!el) return;
+    const reviews = pendingReviews(el);
+    const held = heldReviewRef.current;
+    if (held && !reviews.some(({ id }) => id === held.id)) {
+      // Decided while its top was in view: pick up the rest of the reply, or the next review.
+      heldReviewRef.current = null;
+      stickRef.current = true;
+      setAtBottom(true);
+    }
+    if (!stickRef.current) return;
+    const review = reviews.find(({ id, card }) =>
+      !seenReviewsRef.current.has(id) && card.getBoundingClientRect().height + REVIEW_END_PADDING_PX > el.clientHeight);
+    if (!review || !el.clientHeight) return resized ? snapToEnd() : startGlide("stream");
+    stopGlide();
+    el.scrollTop += review.card.getBoundingClientRect().top - el.getBoundingClientRect().top - REVIEW_TOP_GAP_PX;
+    seenReviewsRef.current.add(review.id);
+    heldReviewRef.current = { id: review.id, top: el.scrollTop };
+    stickRef.current = false;
+    setAtBottom(false);
+  }, [snapToEnd, startGlide, stopGlide]);
+
   // Instant snap on opening or switching conversations.
   useLayoutEffect(() => {
+    seenReviewsRef.current.clear();
+    heldReviewRef.current = null;
     stickRef.current = true;
     setAtBottom(true);
     snapToEnd();
   }, [chatId, loaded, snapToEnd]);
 
-  // On a short viewport, start with the scope of a new review in view. Jump to latest
-  // still goes to the end, and readers who scrolled away stay where they are.
-  useLayoutEffect(() => {
-    if (!stickRef.current) return;
-    const el = scroller.current;
-    const card = el?.querySelector("[data-pending-permission]")?.getBoundingClientRect();
-    if (el && card && el.clientHeight && card.height + 24 > el.clientHeight) {
-      stopGlide();
-      el.scrollTop += card.top - el.getBoundingClientRect().top - 8;
-      stickRef.current = false;
-      setAtBottom(false);
-      return;
-    }
-    startGlide("stream");
-  }, [contentKey, loaded, startGlide, stopGlide]);
+  // Runs after the snap above, so a chat that opens with a review waiting also starts at its top.
+  useLayoutEffect(() => follow(), [chatId, contentKey, loaded, follow]);
 
   // Follow smooth height growth (line wraps, visual cards, code blocks, side-panel resize).
   useEffect(() => {
@@ -185,12 +227,9 @@ export function useChatScroll(chatId: string, loaded: boolean, contentKey: unkno
     if (!el || typeof ResizeObserver === "undefined") return;
     let height = el.clientHeight;
     const observer = new ResizeObserver(() => {
-      // When the view itself changes size, as a Canvas panel does, the newest message just stays in sight.
       const resized = el.clientHeight !== height;
       height = el.clientHeight;
-      if (!stickRef.current) return;
-      if (resized) snapToEnd();
-      else startGlide("stream");
+      follow(resized);
     });
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
@@ -198,7 +237,7 @@ export function useChatScroll(chatId: string, loaded: boolean, contentKey: unkno
       observer.disconnect();
       stopGlide();
     };
-  }, [snapToEnd, startGlide, stopGlide, loaded]);
+  }, [follow, stopGlide, loaded]);
 
   // Detect active upward scroll intent immediately across wheel, touch, and keyboard.
   useEffect(() => {
@@ -251,29 +290,37 @@ export function useChatScroll(chatId: string, loaded: boolean, contentKey: unkno
       }
       return;
     }
+    // Showing a review reports a scroll too. That is not the reader heading for the end.
+    if (heldReviewRef.current && Math.abs(el.scrollTop - heldReviewRef.current.top) < 2) return;
+    heldReviewRef.current = null;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const near = dist < BOTTOM_THRESHOLD_PX;
-    stickRef.current = near;
-    setAtBottom(near);
-  }, [disengage]);
+    if (dist >= BOTTOM_THRESHOLD_PX) {
+      stickRef.current = false;
+      setAtBottom(false);
+    } else if (!stickRef.current) {
+      followEnd();
+    }
+  }, [disengage, followEnd]);
 
   const jumpToLatest = useCallback(() => {
-    stickRef.current = true;
-    setAtBottom(true);
+    followEnd();
     startGlide("jump");
-  }, [startGlide]);
+  }, [followEnd, startGlide]);
 
   const followOnSend = useCallback(() => {
-    stickRef.current = true;
-    setAtBottom(true);
+    followEnd();
     startGlide("jump");
-  }, [startGlide]);
+  }, [followEnd, startGlide]);
 
   const readFrom = useCallback((element: HTMLElement) => {
     const el = scroller.current;
     if (!el) return;
     stopGlide();
     el.scrollTop += element.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    // A card that is still waiting is held like one the chat stopped at, so deciding it resumes the reply.
+    const id = element.dataset.pendingReview;
+    if (id) seenReviewsRef.current.add(id);
+    heldReviewRef.current = id ? { id, top: el.scrollTop } : null;
     stickRef.current = false;
     setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_THRESHOLD_PX);
   }, [stopGlide]);

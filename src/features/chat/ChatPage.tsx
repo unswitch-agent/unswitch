@@ -18,7 +18,7 @@ import { Composer } from "./Composer";
 import { MessageView } from "./MessageView";
 import { onReviewChat } from "./review-chat";
 import { ModelPicker } from "./ModelPicker";
-import { useChatScroll } from "./useChatScroll";
+import { PENDING_REVIEW, useChatScroll } from "./useChatScroll";
 
 const MoveChatToProjectModal = lazyImport(() => import("@/features/projects/MoveChatModals"), (m) => m.MoveChatToProjectModal);
 const AgentActivityPanel = lazyImport(() => import("./AgentActivityPanel"), (m) => m.AgentActivityPanel);
@@ -184,7 +184,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
   const { scroller, atBottom, onScroll, jumpToLatest, followOnSend, readFrom } = useChatScroll(chatId, loaded, pending ?? messages);
 
   useEffect(() => onReviewChat(chatId, () => {
-    const cards = scroller.current?.querySelectorAll<HTMLElement>("[data-pending-permission], article, [role=article]");
+    const cards = scroller.current?.querySelectorAll<HTMLElement>(`${PENDING_REVIEW}, article, [role=article]`);
     const card = cards?.[cards.length - 1];
     if (card) readFrom(card);
   }), [chatId, readFrom, scroller]);
@@ -230,7 +230,6 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
   const running = Boolean(chat?.running);
   const showPermission = pending && !voiceOpen;
   const currentReply = showPermission && messages.findLast(m => m.role === "assistant" && m.status === "streaming");
-  const reviewing = chat?.waiting === "approval" || !!pending;
   const waiting = !!chat?.waiting || !!pending;
   const send = async (text: string, attachments: Attachment[]) => {
     followOnSend();
@@ -270,7 +269,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
               </button>
             )}
           </div>
-          {reviewing && !atBottom && (
+          {waiting && !atBottom && (
             <IconButton label={t("chat.jumpLatest")} size="md" onClick={jumpToLatest}>
               <ArrowDown aria-hidden className="size-4.5" />
             </IconButton>
@@ -278,7 +277,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
           {!docked && chat && !chat.todayRunId && messages.length > 0 && (
             <IconButton
               label={t("chatMenu.turnIntoSchedule")}
-              className={reviewing && !atBottom ? "hidden sm:inline-flex" : undefined}
+              className={waiting && !atBottom ? "hidden sm:inline-flex" : undefined}
               size="md"
               disabled={running}
               onClick={() => setScheduling(true)}
@@ -313,7 +312,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
         </header>
 
         <div className="relative min-h-0 flex-1">
-          <div ref={scroller} onScroll={onScroll} className={cn("relative h-full overflow-x-hidden overflow-y-auto", !reviewing && "chat-scroll-fade")} tabIndex={-1}>
+          <div ref={scroller} onScroll={onScroll} className={cn("relative h-full overflow-x-hidden overflow-y-auto", !waiting && "chat-scroll-fade")} tabIndex={-1}>
             <div className="mx-auto w-full max-w-[46rem] space-y-6 px-4 pt-6 pb-6 sm:px-6" aria-live="polite" aria-relevant="additions">
               {!loaded && (
                 <div className="grid place-items-center pt-24">
@@ -326,7 +325,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
               {showPermission && !currentReply && <PendingPermission chatId={pending.chatId} />}
             </div>
           </div>
-          {!atBottom && !reviewing && (
+          {!atBottom && !waiting && (
             <button
               type="button"
               aria-label={t("chat.jumpLatest")}
