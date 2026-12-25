@@ -398,7 +398,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
                   })),
                 };
                 const rev = reviewFor(LOCAL_USER, payload, { privateSources });
-                const ctx = `${slug} [${access}/${disclosurePolicy}/${srcLabel}/n=${batchSize}]`;
+                const ctx: string = `${slug} [${access}/${disclosurePolicy}/${srcLabel}/n=${batchSize}]`;
                 assert.notEqual(rev.outcome, "refuse", `${ctx}: unexpected refusal`);
                 if (rev.outcome !== "ask") continue;
                 assert.notEqual(rev.request.reason, "unverified-tool", `${ctx}: verified fixture became unverified`);

@@ -3,8 +3,8 @@ import { Session } from "node:inspector";
 import { findSourceMap } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript/unstable/ast";
-import { API, SymbolFlags, type Symbol as TsSymbol } from "typescript/unstable/sync";
+import * as ts from "typescript/ast";
+import { API, SymbolFlags, type Symbol as TsSymbol } from "typescript/sync";
 
 /** Kernel exports that decide whether one tool action may run. Session-wide exports are left out: every tool passes those. */
 const DECISIONS = new Set([
@@ -100,7 +100,7 @@ export function kernelDecisions(rootDir: string, reviews: readonly unknown[]): s
   const config = path.join(rootDir, "tsconfig.server.json");
   const api = new API();
   try {
-    const project = api.updateSnapshot({ openProjects: [config] }).getProject(config);
+    const project = api.createSnapshot({ openProjects: [config] }).getConfiguredProject(config);
     if (!project) throw new Error("Could not open tsconfig.server.json.");
     const { program, checker } = project;
     const callees = new Map<ts.Node, { decisions: Set<string>; dynamic: boolean; next: Set<ts.Node> }>();

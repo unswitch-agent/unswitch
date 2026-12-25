@@ -2,14 +2,14 @@
 import assert from "node:assert/strict";
 import { relative, resolve } from "node:path";
 import { test } from "node:test";
-import { API } from "typescript/unstable/sync";
+import { API } from "typescript/sync";
 import { checkPermissionOwnershipInProgram } from "../scripts/permission-ownership-check.ts";
 
 test("only the registered owners can modify live permission fields", (t) => {
   const api = new API();
   t.after(() => api.close());
   const config = resolve("tsconfig.server.json");
-  const project = api.updateSnapshot({ openProjects: [config] }).getProject(config)!;
+  const project = api.createSnapshot({ openProjects: [config] }).getConfiguredProject(config)!;
   const { program, checker } = project;
   const { violations, resolvedFields } = checkPermissionOwnershipInProgram(program, checker, (filename) =>
     relative(process.cwd(), filename).replaceAll("\\", "/"),

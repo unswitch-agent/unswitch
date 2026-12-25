@@ -1,6 +1,6 @@
 import path from "node:path";
-import * as ts from "typescript/unstable/ast";
-import type { Project } from "typescript/unstable/sync";
+import * as ts from "typescript/ast";
+import type { Project } from "typescript/sync";
 import type { PluginId } from "../shared/capabilities.ts";
 import { DISCLOSURE_TRUST_OWNERS, LOOKUP_DISCLOSURE_PLUGINS, type OneTimeOnlyReason, type ReadPolicyPlugin } from "../shared/consent-registry.ts";
 import { APP_IDS, type DirectAppId } from "../shared/types/policy-primitives.ts";
