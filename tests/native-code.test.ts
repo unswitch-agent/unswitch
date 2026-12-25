@@ -353,7 +353,9 @@ test("losing the broker channel terminates the VM with background code still run
       }
       for (const executable of ["gondolind", "qemu-system-"]) {
         assert.ok(descendants.some(([, pid, name]) => pids.includes(Number(pid)) && name?.includes(executable)),
-          "The run must own its " + executable + " process");
+          "The run must own its " + executable + " process. It has " + JSON.stringify(pids) + " of:\n" +
+          descendants.filter(([ppid, pid]) => brokerTree.has(Number(pid)) || pids.includes(Number(ppid)) || pids.includes(Number(pid)))
+            .concat(descendants.filter(([, , name]) => name?.includes(executable))).map(row => row.join(" ")).join("\n"));
       }
     }
     host.destroy();
