@@ -13,7 +13,7 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-browse-test-")));
 const home = join(root, "home");
 const cloud = join(root, "CloudStorage", "GoogleDrive-someone");
 
-let browse: typeof import("../server/files/grants.ts").browse;
+let browse: typeof import("../server/files/picker.ts").browse;
 
 before(async () => {
   mkdirSync(join(home, "Documents"), { recursive: true });
@@ -24,7 +24,7 @@ before(async () => {
   symlinkSync(join(home, "notes.txt"), join(home, "link to a file"));
   symlinkSync(join(root, "nowhere"), join(home, "broken link"));
   symlinkSync(cloud, join(home, ".hidden link"));
-  ({ browse } = await import("../server/files/grants.ts"));
+  ({ browse } = await import("../server/files/picker.ts"));
 });
 
 after(() => {

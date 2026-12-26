@@ -10,14 +10,8 @@ import type { ApprovalPart, Chat, FolderGrant } from "../shared/types.ts";
 import { registerModelProvider, type ModelProviderAdapter } from "../server/core/providers.ts";
 import { onRunCompleted, retry } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
-import {
-  effectiveFolderGrant,
-  folderWriteOffer,
-  patchFolder,
-  resolveShared,
-  scheduledRestrictedRoots,
-  usableGrants,
-} from "../server/files/grants.ts";
+import { effectiveFolderGrant, folderWriteOffer, patchFolder, resolveShared, usableGrants } from "../server/files/grants.ts";
+import { scheduledRestrictedRoots } from "../server/files/restricted-roots.ts";
 import { decideHostWrite } from "../server/files/rules.mjs";
 import { _setSandboxStatusForTest, sandboxStatus } from "../server/files/sandbox/index.ts";
 import { FILE_TOOLS } from "../server/files/tools.ts";

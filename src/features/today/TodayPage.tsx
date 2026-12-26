@@ -290,7 +290,7 @@ export function TodayPage() {
     return (
       <JobInboxCard key={runId} entry={entry} busy={jobActions.busyId === runId}
         onDelivery={canDeliver ? setDelivery : undefined}
-        onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+        onDecide={jobActions.decideReview} onControl={jobActions.controlJob} />
     );
   };
   return (

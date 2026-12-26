@@ -15,7 +15,6 @@ import { normalizeTopicText } from "./feed.ts";
 import { stageTodayReport } from "./sources.ts";
 import { changeGoal, createGoal, liveTodayScope, scopeCurrent, todayView, workspaceKey } from "./store.ts";
 
-export { takeTodayReport } from "./sources.ts";
 
 const instant = str({ description: "ISO 8601 timestamp including time and UTC offset or Z.", maxLength: 48 });
 const validInstant = z.iso.datetime({ offset: true });

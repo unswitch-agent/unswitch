@@ -27,30 +27,9 @@ import { isMacCiWithoutHvf } from "./helpers/mac-hvf.ts";
 import { assertPinnedOrigin, PINNED_ORIGINS } from "../server/security/http-gateway.ts";
 import { BrokerServer } from "../server/broker/service.ts";
 import { realTarget } from "../server/files/paths.ts";
-import { ciExactRegex, ciRegexLiteral, quoteSeatbelt } from "../server/files/sandbox/macos.ts";
-import { ownNodeReadLines } from "../server/security/sandbox-platform.ts";
-import {
-  buildClaudeCodeBwrapArgs,
-  buildClaudeCodeMacProfile,
-  buildComputerUseBwrapArgs,
-  buildComputerUseMacProfile,
-  buildEgressWorkerBwrapArgs,
-  buildEgressWorkerMacProfile,
-  buildMlWorkerBwrapArgs,
-  buildMlWorkerMacProfile,
-  buildRuntimeBwrapArgs,
-  buildRuntimeMacProfile,
-  hideBwrapOptions,
-  spawnWrapped,
-  MACOS_KEYCHAIN_MACH_SERVICES,
-  SandboxUnavailableError,
-  VAULT_PRIVATE_FILES,
-  verifyRuntimeSandbox,
-  wrapClaudeCodeCommand,
-  wrapComputerUseCommand,
-  wrapMlWorkerCommand,
-  wrapRuntimeCommand,
-} from "../server/security/process-sandbox.ts";
+import { ciExactRegex, ciRegexLiteral, quoteSeatbelt, MACOS_KEYCHAIN_MACH_SERVICES } from "../server/files/sandbox/macos.ts";
+import { ownNodeReadLines, hideBwrapOptions, SandboxUnavailableError, VAULT_PRIVATE_FILES } from "../server/security/sandbox-platform.ts";
+import { buildClaudeCodeBwrapArgs, buildClaudeCodeMacProfile, buildComputerUseBwrapArgs, buildComputerUseMacProfile, buildEgressWorkerBwrapArgs, buildEgressWorkerMacProfile, buildMlWorkerBwrapArgs, buildMlWorkerMacProfile, buildRuntimeBwrapArgs, buildRuntimeMacProfile, spawnWrapped, verifyRuntimeSandbox, wrapClaudeCodeCommand, wrapComputerUseCommand, wrapMlWorkerCommand, wrapRuntimeCommand } from "../server/security/process-sandbox.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
 import { decodeWorkerFrame, encodeWorkerFrame } from "../server/workers/runtime.mjs";
 

@@ -8,7 +8,6 @@ import {
   AUTO_RUN_DIRS,
   bestGrant,
   BUNDLE_DIR,
-  CASE_INSENSITIVE_FS,
   foldedSegments,
   hasUnsafePathChars,
   inGitFolder,
@@ -16,7 +15,6 @@ import {
   insideFolded,
   isPathWithin,
   isSecretFile,
-  looksLikeGitStorage,
   realTarget,
   SECRET_BASENAMES,
   SECRET_DIRS,
@@ -24,14 +22,12 @@ import {
 
 export {
   bestGrant,
-  CASE_INSENSITIVE_FS,
   hasUnsafePathChars,
   inGitFolder,
   inside,
   insideFolded,
   isPathWithin,
   isSecretFile,
-  looksLikeGitStorage,
   realTarget,
   SECRET_BASENAMES,
   SECRET_DIRS,
@@ -151,7 +147,6 @@ export function deniedForBuiltinNotes(dataDir = DATA_DIR, notesDir = realTarget(
   return [...new Set([...base, ...extras.map((p) => realTarget(p))])];
 }
 
-export { isAutoRunOrScript } from "./rules.mjs";
 
 /** Container roots that cannot be shared themselves, while user folders inside them can be. */
 const CONTAINER_ROOTS = ["/Users", "/Volumes", "/home", "/private", "/private/var", "/private/var/folders", "/private/tmp", "/var", "/var/folders", "/tmp", "C:\\Users"];

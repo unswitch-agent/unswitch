@@ -162,9 +162,8 @@ export interface NotesWorkerContext {
 /** A vault can be covered by a larger shared folder. Limit every Notes operation to the vault. */
 function assertVaultRequest(root: string, op: string, args: object) {
   const allowed = (target: unknown) => typeof target === "string" && target === resolve(target)
-    && inside(root, target) && (op === "list" || op === "search" || !inside(target, root));
+    && inside(root, target) && (op === "list" || !inside(target, root));
   if (op === "rename" && "from" in args && "to" in args && allowed(args.from) && allowed(args.to)) return;
-  if (op === "search" && "root" in args && allowed(args.root)) return;
   if (["list", "read", "inspect", "inspectEntry", "write", "mkdir", "remove"].includes(op) && "path" in args && allowed(args.path)) return;
   throw new Error("That path lies outside your notes folder.");
 }
@@ -499,25 +498,6 @@ export async function deleteNoteEntryAsync(userId: string, relPath: string, expe
     requireMarkdown: true,
     ...(expected !== undefined ? { expected } : {}),
   });
-}
-
-export async function searchNotesAsync(
-  userId: string,
-  query: string,
-  limit = 20,
-  opts?: { scheduled?: boolean },
-): Promise<{ path: string; match: string }[]> {
-  const ctx = resolveNotesWorker(userId, "read", opts);
-  const q = query.trim();
-  if (!q) return [];
-  const out = await ctx.request<{ hits: { path: string; match: string }[]; complete: boolean }>("search", {
-    root: ctx.root,
-    query: q,
-    maxResults: limit,
-  });
-  return out.hits
-    .filter((h) => extname(h.path).toLowerCase() === ".md")
-    .map((h) => ({ path: relative(ctx.root, h.path).split(sep).join(posix.sep), match: h.match }));
 }
 
 function buildNotesMemoryText(provider: NotesProvider): string {

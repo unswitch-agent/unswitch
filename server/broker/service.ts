@@ -58,7 +58,6 @@ import { BrokerWebPolicyOwner } from "./web-policy-owner.ts";
 import { LinuxWindowOpacityController } from "./linux-window-opacity.ts";
 import type { WinHostBridge } from "./win-host-bridge.ts";
 
-export { observerFeaturesForAction } from "./spawner.ts";
 
 // Vault Broker & Sandbox Supervisor RPC server (runs outside OS sandbox; owns vault & sibling spawns).
 // Invariants: zero RPCs export raw secrets; provider proxies pin origins; RPC runs only on private socketpair.

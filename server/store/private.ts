@@ -40,7 +40,7 @@ type WritePrivateHooks = {
 };
 let writePrivateHooks: WritePrivateHooks | null = null;
 
-/** Test-only hook to exercise file and directory fsync failure paths without mocking `node:fs`. */
+/** Test-only hook to exercise file and directory fsync failure paths without mocking `node:fs`. @internal */
 export function _setWritePrivateHooksForTest(hooks: WritePrivateHooks | null): void {
   if (process.env.NODE_ENV !== "test") throw new Error("Write-private test hooks are available in tests only.");
   writePrivateHooks = hooks;

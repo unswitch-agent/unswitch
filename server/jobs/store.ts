@@ -137,11 +137,11 @@ export function computeJobInboxSummary(state: UserState, notificationId?: string
     if (occ.state === "uncertain") {
       uncertain++;
       needsYou++;
-    } else if (occ.state === "waiting-approval" || occ.state === "waiting-input" || occ.state === "blocked" || occ.state === "failed") {
+    } else if (occ.state === "waiting-approval" || occ.state === "blocked" || occ.state === "failed") {
       needsYou++;
-    } else if (occ.state === "queued" || occ.state === "running" || occ.state === "verifying") {
+    } else if (occ.state === "queued" || occ.state === "running") {
       working++;
-    } else if (occ.state === "backoff" || occ.state === "paused") {
+    } else if (occ.state === "paused") {
       waiting++;
     } else if (occ.state === "completed") {
       if (cp?.validatedArtifacts.length) ready++;

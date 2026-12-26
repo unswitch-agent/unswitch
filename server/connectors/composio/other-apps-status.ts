@@ -420,11 +420,6 @@ export function parseOtherAppConnectionDetails(value: unknown, toolkitId: string
   };
 }
 
-/** Reads the connection status of a non-built-in Composio toolkit out of a Composio response. */
-export function parseOtherAppConnectionStatus(value: unknown, toolkitId: string): OtherAppStatusResult["status"] {
-  return parseOtherAppConnectionDetails(value, toolkitId).status;
-}
-
 /** LIST reports "initiated" even before the first ADD. This means no account
  * only for a complete, empty inventory belonging to the requested toolkit. */
 function listedOtherApps(ids: string[], structured: unknown, text: string): Map<string, ParsedOtherAppDetails> {

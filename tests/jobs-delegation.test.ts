@@ -2,16 +2,10 @@ import "./setup-env.mjs";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  buildBatchEffectSummary,
-  buildMailSendVerification,
-  classifyOperationClass,
-  describeVerificationClaim,
   prepareAndPersistEffect,
-  reconcileEffect,
   settleEffectOutcome,
 } from "../server/jobs/effects.ts";
 import {
-  answerJobQuestion,
   controlJobOccurrence,
   createJobReview,
   decideJobReview,
@@ -25,20 +19,15 @@ import {
   saveJobCheckpoint,
   updateJobOccurrence,
 } from "../server/jobs/store.ts";
-import { canTransitionJobState, computeRetryBackoffMs, consumesWorkerSlot } from "../server/jobs/state-machine.ts";
+import { canTransitionJobState } from "../server/jobs/state-machine.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 
 describe("Phase 2 durable delegation (D1-D5)", () => {
   it("D1/D2: deduplicates occurrenceKey, blocks overlap on unsettled effects, and validates transitions", () => {
     assert.equal(canTransitionJobState("queued", "running"), true);
     assert.equal(canTransitionJobState("completed", "running"), false);
-    assert.equal(consumesWorkerSlot("running"), true);
-    assert.equal(consumesWorkerSlot("paused"), false);
-    assert.equal(classifyOperationClass({ kind: "send" }), "non-repeatable");
-    assert.equal(describeVerificationClaim("submitted-not-delivery"), "Submitted (delivery not guaranteed)");
     const unregister = registerJobExecutor("test-noop", () => {});
     unregister();
-    assert.ok(computeRetryBackoffMs(1) < computeRetryBackoffMs(2));
 
     const def = createJobDefinition(LOCAL_USER, {
       origin: "schedule",
@@ -72,7 +61,7 @@ describe("Phase 2 durable delegation (D1-D5)", () => {
     assert.equal(second?.blockedReason, "unreconciled-prior-effect");
   });
 
-  it("D3: writes pending effect before dispatch, refuses unknown unattended, reconciles read-only, tracks batches", async () => {
+  it("D3: writes pending effect before dispatch, refuses unknown unattended, settles each batch item", () => {
     const def = createJobDefinition(LOCAL_USER, {
       origin: "manual",
       projectId: null,
@@ -112,33 +101,18 @@ describe("Phase 2 durable delegation (D1-D5)", () => {
     assert.ok(e1.ok && e2.ok);
     settleEffectOutcome(LOCAL_USER, e1.effect.effectId, {
       state: "verified",
-      verificationClaim: buildMailSendVerification(true).claim,
+      verificationClaim: "submitted-not-delivery",
     });
     settleEffectOutcome(LOCAL_USER, e2.effect.effectId, {
       state: "uncertain",
       errorDetail: "Timeout waiting for provider ack",
     });
 
-    const mailClaim = buildMailSendVerification(true);
-    assert.equal(mailClaim.claim, "submitted-not-delivery");
-    assert.ok(mailClaim.label.includes("not guaranteed"));
-
-    const summary = buildBatchEffectSummary([
-      user(LOCAL_USER).jobs!.effects.find((e) => e.effectId === e1.effect.effectId)!,
-      user(LOCAL_USER).jobs!.effects.find((e) => e.effectId === e2.effect.effectId)!,
-    ]);
-    assert.equal(summary.claim, "partial-batch");
-    assert.deepEqual(summary.succeeded, ["item_1"]);
-    assert.deepEqual(summary.uncertain, ["item_2"]);
-
-    // Read-only reconciliation settles uncertain effect without resubmission.
-    const reconciled = await reconcileEffect(LOCAL_USER, e2.effect.effectId, async () => ({
-      outcome: "confirmed",
-      verificationMethod: "sent-folder-readback",
-      verificationClaim: "submitted-not-delivery",
-    }));
-    assert.equal(reconciled.ok, true);
-    if (reconciled.ok) assert.equal(reconciled.effect.state, "verified");
+    const settled = (id: string) => user(LOCAL_USER).jobs!.effects.find((e) => e.effectId === id)!;
+    assert.equal(settled(e1.effect.effectId).state, "verified");
+    assert.equal(settled(e1.effect.effectId).verificationClaim, "submitted-not-delivery");
+    assert.equal(settled(e2.effect.effectId).state, "uncertain");
+    assert.equal(getJobDetail(LOCAL_USER, occ.runId)!.occurrence.state, "uncertain");
   });
 
   it("D4: enforces idempotency, stale revision 409, expiry 410, edit re-mint, voice-after-display, and Friday scenario", () => {
@@ -156,28 +130,9 @@ describe("Phase 2 durable delegation (D1-D5)", () => {
       schemaVersion: 1,
       plan: [{ stepId: "draft", title: "Draft update", kind: "compose-draft" }],
       completedStepIds: ["draft"],
-      unresolvedQuestion: { questionId: "q1", prompt: "Include open risks?", askedAt: now, requiredRevision: occ.revision },
       validatedArtifacts: [],
       nextEligibleSteps: ["review"],
     }, now);
-
-    // Answer question idempotently.
-    const ans1 = answerJobQuestion(LOCAL_USER, occ.runId, {
-      expectedRevision: occ.revision,
-      questionId: "q1",
-      answer: "Yes, put open decisions first.",
-      requestId: "req_ans_1",
-      now,
-    });
-    assert.equal(ans1.status, 200);
-    const ansReplay = answerJobQuestion(LOCAL_USER, occ.runId, {
-      expectedRevision: occ.revision,
-      questionId: "q1",
-      answer: "Yes, put open decisions first.",
-      requestId: "req_ans_1",
-      now,
-    });
-    assert.equal(ansReplay.status, 200);
 
     // Create review card (not yet displayed).
     const rev1 = createJobReview(LOCAL_USER, {

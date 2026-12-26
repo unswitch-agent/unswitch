@@ -402,22 +402,6 @@ export function sanitizeGraphLabel(
   return hasGroundedGraphTokens(cleaned, folded, grounding, mode) ? cleaned : null;
 }
 
-/**
- * For the background note-taker: may this be kept silently without asking the person?
- * Model-authored steering notes NEVER auto-save silently, and when `ownWords` is provided,
- * the note must also be grounded in the person's own words.
- */
-export function acceptable(text: string, ownWords?: string): boolean {
-  try {
-    const checked = checkNote(text, { by: "model", ownWords: ownWords ?? "" });
-    if (checked.steering) return false;
-    if (ownWords !== undefined && !checked.grounded) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Makes text safe to place between tags in a prompt: it cannot close the tag or open another. */
 export function inert(text: string): string {
   return text.replace(/</g, "‹").replace(/>/g, "›");

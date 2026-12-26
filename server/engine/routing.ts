@@ -98,6 +98,7 @@ export function recordRouteTrialOutcome(
   });
 }
 
+/** Only tests use this. @internal */
 export function resetRouteOutcomeLedgerForTest(): void {
   outcomeLedger.clear();
 }

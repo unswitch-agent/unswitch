@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CASE_INSENSITIVE_FS, realTarget } from "../paths.ts";
+import { realTarget } from "../paths.ts";
+import { CASE_INSENSITIVE_FS } from "../rules.mjs";
 import type { GrantSpec, SandboxDriver } from "./types.ts";
 import { accessVerdict, networkNamespaceVerdict, type ProbeVerdict } from "../../security/sandbox-evidence.ts";
 

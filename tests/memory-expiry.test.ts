@@ -193,7 +193,7 @@ describe("conservative temporary memory expiration (auto-outdated, never auto-de
   });
 
   it("instructs the background notetaker to be conservative about expires_at and never delete", async () => {
-    const { buildNotetakerInstructions } = await import("../server/memory/notetaker.ts");
+    const { buildNotetakerInstructions } = await import("../server/disclosure/auxiliary-input.ts");
     const instructions = buildNotetakerInstructions("en");
     assert.match(instructions, /BE CONSERVATIVE/);
     assert.match(instructions, /Most memories are lasting and MUST NOT expire/);

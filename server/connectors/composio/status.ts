@@ -49,8 +49,6 @@ export {
   getObservedOtherAppStatuses,
   observeOtherAppConnections,
   observedOtherAppAccountMap,
-  parseOtherAppConnectionDetails,
-  parseOtherAppConnectionStatus,
   parseOtherAppRecordStatus,
   startConnectOtherApp,
 } from "./other-apps-status.ts";

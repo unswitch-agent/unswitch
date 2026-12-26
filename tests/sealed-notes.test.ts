@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { _setSandboxStatusForTest, notesFileRequest, resetFileHelper } from "../server/files/sandbox/index.ts";
 import { migrateBuiltInNotes, verifyBuiltInNotes } from "../server/notes/migration.ts";
-import { createNoteFolderAsync, defaultNotesRoot, deleteNoteEntryAsync, getNotesWorkspaceAsync, readNoteAsync, renameNoteEntryAsync, searchNotesAsync, writeNoteAsync } from "../server/notes/store.ts";
+import { createNoteFolderAsync, defaultNotesRoot, deleteNoteEntryAsync, getNotesWorkspaceAsync, readNoteAsync, renameNoteEntryAsync, writeNoteAsync } from "../server/notes/store.ts";
 import { collectBuiltInNotesForExport, NoteRestore } from "../server/store/data-transfer-notes.ts";
 import { DATA_DIR, LOCAL_USER, user } from "../server/store/db.ts";
 import { setSealingKey } from "../server/store/sealed.ts";
@@ -96,7 +96,7 @@ test("built-in Notes encrypt names and Markdown while preserving worker policies
   await Promise.all([createNoteFolderAsync(LOCAL_USER, "Empty"), writeNoteAsync(LOCAL_USER, "Other.md", "Other")]);
   await renameNoteEntryAsync(LOCAL_USER, rel, "Things/Changed.md");
   resetFileHelper();
-  assert.deepEqual(await searchNotesAsync(LOCAL_USER, "private change"), [{ path: "Things/Changed.md", match: "content" }]);
+  assert.equal((await readNoteAsync(LOCAL_USER, "Things/Changed.md")).content, "private change");
   const exported = await collectBuiltInNotesForExport();
   assert.equal(exported.notes.length, 2);
   assert.equal(exported.emptyFolders.length, 2);

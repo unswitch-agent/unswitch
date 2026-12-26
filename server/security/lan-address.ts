@@ -1,5 +1,4 @@
 import { isIP } from "node:net";
-import os from "node:os";
 
 const IPV4_PART_RE = /^(?:0|[1-9][0-9]{0,2})$/;
 const TAILSCALE_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -68,22 +67,4 @@ export function isAllowedTailscaleActionUrl(raw: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** Lists active non-loopback IPv4 addresses bound to Tailscale interfaces on this machine. */
-export function listTailscaleIpv4s(ifaces: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces()): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const list of Object.values(ifaces)) {
-    if (!list) continue;
-    for (const entry of list) {
-      const family = String(entry.family);
-      if ((family !== "IPv4" && family !== "4") || entry.internal) continue;
-      if (isTailscaleIpv4(entry.address) && !seen.has(entry.address)) {
-        seen.add(entry.address);
-        out.push(entry.address);
-      }
-    }
-  }
-  return out;
 }

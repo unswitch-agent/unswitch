@@ -44,12 +44,7 @@ import {
 export {
   type ProcessSandboxEngine,
   type WrappedSpawn,
-  MACOS_KEYCHAIN_MACH_SERVICES,
-  VAULT_PRIVATE_FILES,
-  SandboxUnavailableError,
-  sandboxRemediation,
   detectProcessSandboxEngine,
-  hideBwrapOptions,
   spawnWrapped,
 } from "./sandbox-platform.ts";
 
@@ -1558,4 +1553,5 @@ export function wrapBrowserBuildCommand(
 }
 
 export const ALL_MAC_PROFILES = ["guest", "runtime", "files", "egress", "claude", "desktop", "desktop-input", "calendar", "ml", "browser-build"] as const;
+/** Every profile, so tests can require one of each. @internal */
 export type MacProfileName = (typeof ALL_MAC_PROFILES)[number];

@@ -205,7 +205,7 @@ describe("built-in web search/fetch security & Claude Code lockdown", () => {
     assert.equal(LOCKED_DOWN[LOCKED_DOWN.indexOf("--tools") + 1], "");
 
     const { user, resetUser } = await import("../server/store/db.ts");
-    const { exactWebPermission } = await import("../server/store/web-permissions.ts");
+    const { exactWebPermission } = await import("../server/security/web-policy-ops.ts");
     resetUser(LOCAL_USER);
 
     const webFetch = WEB_TOOLS.find((t) => t.name === "web_fetch")!;

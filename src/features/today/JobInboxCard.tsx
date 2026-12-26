@@ -34,7 +34,6 @@ export function JobInboxCard({
   onDelivery,
   busy,
   onDecide,
-  onAnswer,
   onControl,
 }: {
   entry: InboxJobEntry;
@@ -47,7 +46,6 @@ export function JobInboxCard({
     choice: "approve" | "edit" | "decline" | "cancel-job";
     editedContent?: string;
   }) => Promise<boolean>;
-  onAnswer: (runId:string,revision:number,questionId:string,answer:string) => Promise<void>;
   onControl: (runId: string, expectedRevision: number, action: "pause" | "resume" | "cancel" | "reconcile") => Promise<boolean>;
 }) {
   const t = useT();
@@ -107,7 +105,7 @@ export function JobInboxCard({
     </>
   );
   return (
-    <TodayRow icon={<ListChecks className="size-5.5" />} tone={pendingReview || occurrence.state === "waiting-input" || uncertainEffects.length ? "hot" : "deep"} title={jobTitle(entry, t)} meta={!weekly && jobState(entry, t)} actions={controls}>
+    <TodayRow icon={<ListChecks className="size-5.5" />} tone={pendingReview || uncertainEffects.length ? "hot" : "deep"} title={jobTitle(entry, t)} meta={!weekly && jobState(entry, t)} actions={controls}>
 
       {!weekly && occurrence.summary && <p>{occurrence.summary === "Private draft reviewed" ? t("job.reviewed") : occurrence.summary}</p>}
 
@@ -132,9 +130,6 @@ export function JobInboxCard({
         </div>
       )}
 
-      {occurrence.state === "waiting-input" &&
-        <Question key={occurrence.revision} busy={busy} runId={occurrence.runId}
-          submit={(id,value) => onAnswer(occurrence.runId,occurrence.revision,id,value)} />}
       {pendingReview && (
         <div className="space-y-2">
           {!weekly && <div className="font-medium">{pendingReview.title}</div>}
@@ -246,29 +241,6 @@ export function JobInboxCard({
       </details>
     </TodayRow>
   );
-}
-
-function Question({runId,busy,submit}:{runId:string;busy:boolean;submit:(id:string,value:string)=>Promise<void>}) {
-  const t = useT();
-  const [question,setQuestion] = useState<{questionId:string;prompt:string}>();
-  const [answer,setAnswer] = useState("");
-  const [failed,setFailed] = useState(false);
-  if (!question) return <Button disabled={busy} onClick={async () => {
-    try {
-      const detail = await apiRequest<import("@shared/types/jobs").JobDetail>("GET",`/jobs/${runId}`);
-      const pending = detail.checkpoint?.unresolvedQuestion;
-      if (pending && !pending.answeredAt) setQuestion(pending);
-      else setFailed(true);
-    } catch { setFailed(true); }
-  }}>{t(failed ? "job.reload" : "job.view")}</Button>;
-  return <form onSubmit={event => {
-    event.preventDefault();
-    if (!busy && answer.trim()) void submit(question.questionId,answer);
-  }}>
-    <label>{question.prompt}<textarea className="block w-full border border-line-strong" maxLength={4000}
-      value={answer} onChange={event => setAnswer(event.target.value)} /></label>
-    <Button type="submit" disabled={busy || !answer.trim()}>{t("job.answer")}</Button>
-  </form>;
 }
 
 function LocalReview({runId,id}:{runId:string;id:string}) {

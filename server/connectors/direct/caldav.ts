@@ -9,7 +9,6 @@ import {
 } from "./caldav-discovery.ts";
 import type { DirectAuthorization } from "../../broker/direct-effect.ts";
 import { authorizeCalendarSteps, calendarMismatch, type CalendarStep } from "./calendar-authorization.ts";
-export { parseDavXml } from "./caldav-discovery.ts";
 import { escapeHtml } from "../../../shared/format.ts";
 import ICAL from "ical.js";
 import { editCalendarResource, type CalendarEdit } from "./calendar-edit.ts";
@@ -26,7 +25,6 @@ import {
   assertCalDavEventUrl,
   isStrongEventTag,
 } from "./caldav-url.ts";
-export { assertICloudEventUrl, assertSafeICloudUrl } from "./caldav-url.ts";
 import {
   type DirectAccountSecret,
   checkedDirectConnection,
@@ -136,11 +134,6 @@ function notificationFields(audience: Exclude<SchedulingAudience, { role: "unkno
 
 export function veventComponents(ics: string): ICAL.Component[] {
   return new ICAL.Component(ICAL.parse(ics)).getAllSubcomponents("vevent");
-}
-
-/** Read the top-level event properties, including timezone and recurrence information. */
-export function parseIcsEvents(ics: string, href: string, calendarName: string): CalDavEvent[] {
-  return componentEvents(veventComponents(ics), href, calendarName);
 }
 
 function componentEvents(components: ICAL.Component[], href: string, calendarName: string): CalDavEvent[] {

@@ -18,8 +18,6 @@ export const APP_IDS = [
 export type AppId = (typeof APP_IDS)[number];
 
 export type ComposioAppId = Exclude<AppId, DirectAppId>;
-export const COMPOSIO_APP_IDS = APP_IDS.filter((app): app is ComposioAppId => !isDirectApp(app));
-
 export type ActionKind = "send" | "share" | "delete" | "invite" | "write";
 
 export interface WebRule {

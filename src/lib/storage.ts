@@ -143,10 +143,6 @@ export function readDrafts(): Record<string, string> {
   }
 }
 
-export function writeDrafts(drafts: Record<string, string>): void {
-  void setBrowserValue(DRAFT_KEY, JSON.stringify(drafts));
-}
-
 export function readFlag(key: string, defaultValue = false): boolean {
   const raw = browserValue(key);
   return raw === undefined ? defaultValue : raw === "1";

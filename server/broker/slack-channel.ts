@@ -28,10 +28,6 @@ const FRESH_MESSAGE_WINDOW_MS = 5 * 60_000;
 const MAX_PROMPT_CHARS = 8192;
 const MAX_REPLY_CHARS = 4000;
 
-export function scrubSlackSecrets(text: string): string {
-  return text.replace(/xox[a-z]-[A-Za-z0-9-]+|xapp-[A-Za-z0-9-]+/g, "[redacted]");
-}
-
 interface StoredSlackChannel {
   botToken: string;
   appToken: string;

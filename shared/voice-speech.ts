@@ -7,8 +7,6 @@
 
 import { labelsForLocale } from "./messages.ts";
 
-export const DETAILS_NOTICE = labelsForLocale("en")["speech.details"];
-
 export function detailsNotice(locale?: string | null): string {
   return labelsForLocale(locale)["speech.details"];
 }

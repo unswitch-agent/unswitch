@@ -15,7 +15,7 @@ import { garminPlugin } from "../plugins/garmin/server.ts";
 import { ouraPlugin } from "../plugins/oura/server.ts";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
 import { pluginContextFor } from "../server/core/plugins.ts";
-import { parseADResult } from "../plugins/fastforward/core/agent-desktop-cli.ts";
+import { parseADResult } from "../server/desktop/agent-desktop-parse.ts";
 import { claudeCommand, parseClaudeInvocation } from "../server/broker/claude-invocation.ts";
 import { DesktopAuthority, inventoryError } from "../server/broker/desktop-authority.ts";
 import { HostPermissions, hostPromptCommand } from "../server/broker/host-permissions.ts";

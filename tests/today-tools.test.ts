@@ -8,9 +8,9 @@ import { readTemporaryFiles } from "../server/documents/attachment.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { selectedScope } from "../server/today/policy.ts";
-import { coverageComplete, recordTodaySource } from "../server/today/sources.ts";
+import { coverageComplete, recordTodaySource, takeTodayReport } from "../server/today/sources.ts";
 import { changeGoal, createGoal, emptyToday, publishToday, setTodaySettings, workspaceKey } from "../server/today/store.ts";
-import { buildTodayTools, takeTodayReport, todayReportTool } from "../server/today/tools.ts";
+import { buildTodayTools, todayReportTool } from "../server/today/tools.ts";
 import { toolsFor } from "../server/tools/resolve.ts";
 
 const uid = LOCAL_USER;

@@ -619,7 +619,7 @@ export const setResetting = (value: boolean): void => {
 /** Increments on reset so in-flight background work never writes into the fresh state. */
 export const generation = (userId: string): number => generations.get(userId) ?? 0;
 
-/** Reloads the in-memory database from disk (test helper for verifying disk migrations). */
+/** Reloads the in-memory database from disk (test helper for verifying disk migrations). @internal */
 export function _reloadFromDiskForTest(): void {
   loaded = false;
   ensureLoaded();

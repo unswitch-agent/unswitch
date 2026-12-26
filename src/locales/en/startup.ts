@@ -246,11 +246,7 @@ export const startup = {
   "chat.activity.workingWithStep": "Working · {step}",
   "chat.activity.failedCount": { one: "{count} failed", other: "{count} failed" },
   // Chat parts (activity, approval, connect, link, audio, memory, errors)
-  "parts.status.running": "in progress",
-  "parts.status.waiting": "waiting for you",
-  "parts.status.done": "done",
   "parts.status.error": "failed",
-  "parts.status.blocked": "not done",
   "parts.technicalDetails": "Technical details",
   "parts.approval.sendYes": "Send",
   "parts.approval.sendNo": "Don't send",

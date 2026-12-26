@@ -10,7 +10,7 @@ import { en } from "../src/locales/en.ts";
 import { connectionRoutes as connectionHandlers } from "../server/routes/connections.ts";
 const connectionRoutes = withWebPolicyOwner(connectionHandlers);
 import { LOCAL_USER, user } from "../server/store/db.ts";
-import { exactWebPermission } from "../server/store/web-permissions.ts";
+import { exactWebPermission } from "../server/security/web-policy-ops.ts";
 
 test("the built-in connector editors expose and revoke every saved scope, including older unlabeled exact grants", async t => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connections", pretendToBeVisual: true });

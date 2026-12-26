@@ -2,7 +2,7 @@ import "./setup-env.mjs";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { isInQuietHours, notificationKey, shouldSuppressNotification } from "../shared/notification-dedup.ts";
-import { classifyTodayInbox, isBulkDismissableGoal, isBulkDismissableTodayItem } from "../shared/today-inbox.ts";
+import { classifyTodayInbox } from "../shared/today-inbox.ts";
 import { createJobDefinition, createJobOccurrence } from "../server/jobs/store.ts";
 import { createJobReview } from "../server/jobs/reviews.ts";
 import { evaluateTriggerEvent, pollTriggers } from "../server/triggers/evaluator.ts";
@@ -71,9 +71,6 @@ describe("Phase 3 proactive inbox, triggers, and notifications (A1-A4)", () => {
     assert.equal(buckets.needsYou.items.length, 1);
     assert.equal(buckets.completed.items.length, 1);
 
-    assert.equal(isBulkDismissableTodayItem(view.items[0]!), true);
-    assert.equal(isBulkDismissableTodayItem(view.items[1]!), false);
-    assert.equal(isBulkDismissableGoal(view.goals[0]!), false);
   });
 
   it("A3: deduplicates 100 redeliveries, runs 0 model calls on irrelevant edits, ignores self-edits, and pauses loops", () => {

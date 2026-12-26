@@ -7,7 +7,7 @@ import { recoverDelivery } from "../jobs/delivery.ts";
 import { queuePrivateDraft } from "../jobs/private-draft.ts";
 import { tickJobs } from "../jobs/runner.ts";
 import { Hono } from "hono";
-import { answerJobQuestion, controlJobOccurrence, decideJobReview, markJobReviewDisplayed } from "../jobs/reviews.ts";
+import { controlJobOccurrence, decideJobReview, markJobReviewDisplayed } from "../jobs/reviews.ts";
 import { getJobDetail, getJobsView, withJobsLock } from "../jobs/store.ts";
 import { LOCAL_USER } from "../store/db.ts";
 import { optionalJsonObject, parseJsonObject } from "./validation.ts";
@@ -34,23 +34,6 @@ jobRoutes.get("/jobs/:id", (c) => {
   const detail = getJobDetail(uid, c.req.param("id"));
   if (!detail) return c.json({ error: "Job occurrence was not found." }, 404);
   return c.json(detail);
-});
-
-jobRoutes.post("/jobs/:id/answer", async (c) => {
-  const body = await parseJsonObject(c);
-  if (!body) return c.json({ error: "Expected a JSON object body." }, 400);
-  const expectedRevision = typeof body.expectedRevision === "number" ? body.expectedRevision : NaN;
-  const questionId = typeof body.questionId === "string" ? body.questionId : "";
-  const answer = typeof body.answer === "string" ? body.answer : "";
-  const requestId = typeof body.requestId === "string" ? body.requestId : "";
-  if (!Number.isInteger(expectedRevision) || !questionId || !requestId) {
-    return c.json({ error: "Provide expectedRevision, questionId, answer, and requestId." }, 400);
-  }
-  const runId = c.req.param("id");
-  const result = await withJobsLock(uid, () =>
-    answerJobQuestion(uid, runId, { expectedRevision, questionId, answer, requestId }),
-  );
-  return c.json(result.body, result.status as 200);
 });
 
 jobRoutes.post("/jobs/:id/decision", async (c) => {
