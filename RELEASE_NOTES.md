@@ -1,12 +1,13 @@
 # Release Notes
 
-## Unreleased
+## v0.1.21
 
 - **Live tiles.** Every tile on Start now has something to say at every size: files show as pictures, projects with what is in them, notes with their text. Now and then a tile turns over to show more, and turns back. **Settings → Appearance → Live tiles** keeps them still.
 - **Calendar and Inbox update themselves.** There is nothing to press anymore. While Unswitch is on screen, direct connections are looked at every minute, and accounts through Composio every five minutes on their page and every 15 minutes on Start. What you or Unswitch changed shows moments later.
 - **Tasks have days.** Drag a task to its day under **Days**, or press the day on it to choose one. Every day takes new tasks of its own, and each change can be undone. The day is written on the task's line in your note.
 - **Theme colors.** Choose blue, teal, green, amber, rose, plum, violet or graphite in **Settings → Appearance**, in light and dark.
 - **More depth.** Pages are lit from above, tiles cast a soft shadow, and the shapes behind them move in two layers.
+- **Scheduled tasks follow the edits you allowed.** Under **Same as chat**, a scheduled task can now make the routine edits you allowed in chats, such as marking mail as read. Before, it stopped at them. **Ask first** pauses it for these edits too. Sending, deleting, moving and inviting keep their own permissions. If you allowed routine edits before this version, open the app's **Details** in **Connections** once and select **Confirm** under **Changes**.
 
 ## v0.1.20
 
