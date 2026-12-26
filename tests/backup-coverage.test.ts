@@ -58,7 +58,7 @@ const STATE_FATES: Fates<UserState> = {
 };
 
 const SETTINGS_FATES: Fates<Settings> = {
-  profileName: SAME, theme: SAME, themeColor: SAME, textSize: SAME, showTechnicalDetails: SAME, canvas: SAME, start: SAME, tilesTurn: SAME, startLayout: SAME, memoryEnabled: SAME,
+  profileName: SAME, theme: SAME, themeColor: SAME, startTheme: SAME, textSize: SAME, showTechnicalDetails: SAME, canvas: SAME, start: SAME, tilesTurn: SAME, startLayout: SAME, memoryEnabled: SAME,
   locale: ["same", "left out: the language of this installation stays"],
   routing: both("changed: only that nothing but local models may be used"), automationBudget: both("changed: the limits, without what was used today"),
   startUndo: both("left out: only offered right after the assistant arranged Start"),
@@ -142,7 +142,7 @@ function fill(): UserState {
   const state = resetUser(uid);
   const model = { provider: "anthropic" as const, id: "claude-sonnet-5-5" };
   Object.assign(state.settings, {
-    profileName: "Alice", theme: "dark", themeColor: "teal", textSize: "large", showTechnicalDetails: true, canvas: true, start: false, tilesTurn: false, memoryEnabled: false, locale: "pt-BR",
+    profileName: "Alice", theme: "dark", themeColor: "teal", startTheme: "daylight", textSize: "large", showTechnicalDetails: true, canvas: true, start: false, tilesTurn: false, memoryEnabled: false, locale: "pt-BR",
     routing: { autoRoutingEnabled: true, preference: "private", localOnlyScope: true }, startUndo: { layout: null }, memorySearch: true, defaultModel: model, defaultThinkingEffort: "high",
     automationBudget: { maxCostMicros: 5_000_000, maxRunsPerDay: 7, resetHour: 4, timezone: "Europe/Lisbon", usedTodayCostMicros: 9, usedTodayRuns: 3, dayKey: "2026-01-02" },
     scheduledConnectors: { gmail: true }, scheduledReads: { gmail: "allow" }, learning: { autoSuggestEnabled: true, maintenanceSuggestionsEnabled: true }, modelDisclosureProvider: "anthropic",

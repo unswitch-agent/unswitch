@@ -2,11 +2,11 @@
 // Permissions, models and connections never belong here, because a restored copy asks for those again.
 // Choices that only hold something back do: memory off, local models only and a daily limit must not come back undone.
 import { isDeepStrictEqual } from "node:util";
-import { THEME_COLORS, type Personality, type Settings } from "../../shared/types.ts";
+import { START_THEMES, THEME_COLORS, type Personality, type Settings } from "../../shared/types.ts";
 import { cleanProfileName, oneOf, personalityFields, PRESETS, record } from "../routes/validation.ts";
 import { defaultPersonality, defaultSettings } from "./seed.ts";
 
-type Preferences = Partial<Pick<Settings, "profileName" | "theme" | "themeColor" | "textSize" | "canvas" | "start" | "tilesTurn"
+type Preferences = Partial<Pick<Settings, "profileName" | "theme" | "themeColor" | "startTheme" | "textSize" | "canvas" | "start" | "tilesTurn"
   | "showTechnicalDetails" | "memoryEnabled" | "routing" | "automationBudget">>;
 
 const FLAGS = ["canvas", "start", "tilesTurn", "showTechnicalDetails"] as const;
@@ -29,11 +29,12 @@ export function readPreferences(raw: unknown): Preferences {
   const from = record(raw);
   const theme = oneOf(from.theme, ["system", "light", "dark"] as const);
   const themeColor = oneOf(from.themeColor, THEME_COLORS);
+  const startTheme = oneOf(from.startTheme, START_THEMES);
   const textSize = oneOf(from.textSize, ["small", "default", "large"] as const);
   const automationBudget = readBudget(from.automationBudget);
   const next: Preferences = {
     ...(typeof from.profileName === "string" ? { profileName: cleanProfileName(from.profileName) } : {}),
-    ...(theme ? { theme } : {}), ...(themeColor ? { themeColor } : {}), ...(textSize ? { textSize } : {}),
+    ...(theme ? { theme } : {}), ...(themeColor ? { themeColor } : {}), ...(startTheme ? { startTheme } : {}), ...(textSize ? { textSize } : {}),
     ...(from.memoryEnabled === false ? { memoryEnabled: false } : {}),
     ...(record(from.routing).localOnlyScope === true ? { routing: { autoRoutingEnabled: false, preference: "private", localOnlyScope: true } } : {}),
     ...(automationBudget ? { automationBudget } : {}),
