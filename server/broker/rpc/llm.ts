@@ -29,7 +29,7 @@ import { scrubLogMessage } from "../../store/private.ts";
 import { checkApplicationData, type TransactionReview } from "../transaction.ts";
 import { authorizeProviderSend, withCredentialCheck } from "../provider-authority.ts";
 
-const LLM_PROVIDER_IDS = new Set(["anthropic", "openai", "google", "openrouter", "local"]);
+const LLM_PROVIDER_IDS = new Set(["anthropic", "openai", "google", "mistral", "openrouter", "local"]);
 const LLM_OAUTH_PROVIDER_IDS = new Set(["openai", "openrouter"]);
 
 /**

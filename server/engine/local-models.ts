@@ -246,7 +246,7 @@ export function registerLocalModelsProvider(): void {
   registerModelProvider({
     id: "local",
     displayName: "Local LLM",
-    order: 5,
+    order: 6,
     localOnly: true,
     listInfo: listLocalInfo,
     allModels: () => LOCAL_LLM_CATALOG.map((spec) => toModelInfo(spec)),

@@ -47,6 +47,7 @@ const RUNTIME_LOG_PREFIX = "[runtime] ";
 
 export const SDK_PROVIDER_ORIGINS: ReadonlySet<string> = new Set([
   "https://api.anthropic.com",
+  "https://api.mistral.ai",
   "https://api.openai.com",
   "https://auth.openai.com",
   "https://chatgpt.com",

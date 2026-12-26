@@ -288,7 +288,7 @@ function ProviderRow({
             {ready && credential && <span className="text-[0.875rem] text-ink-3">{credential}</span>}
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
           {keyMember && (
             <Button variant="ghost" onClick={onRemove}>
               {t("settings.model.removeKey")}

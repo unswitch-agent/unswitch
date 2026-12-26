@@ -153,7 +153,7 @@ const NETWORK_MODULES = new Set([
 ]);
 
 const SECRET_ENV_NAME_RE =
-  /^(?:.*_(?:API_?KEY|TOKEN|SECRET|PASS(?:WORD)?|PRIVATE_KEY|MASTER_KEY|ACCESS_KEY_ID|CREDENTIALS(?:_FILE)?)|(?:OPENAI|ANTHROPIC|GEMINI|GOOGLE_API|OPENROUTER|ELEVENLABS|COMPOSIO|UNSWITCH_MASTER)_.*)$/i;
+  /^(?:.*_(?:API_?KEY|TOKEN|SECRET|PASS(?:WORD)?|PRIVATE_KEY|MASTER_KEY|ACCESS_KEY_ID|CREDENTIALS(?:_FILE)?)|(?:OPENAI|ANTHROPIC|GEMINI|GOOGLE_API|MISTRAL|OPENROUTER|ELEVENLABS|COMPOSIO|UNSWITCH_MASTER)_.*)$/i;
 
 // Each UI translation repeats the full English key set. Measure the size of implementation
 // files independently of catalog count. All other checks still scan every catalog.
