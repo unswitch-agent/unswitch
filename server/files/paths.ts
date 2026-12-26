@@ -99,6 +99,7 @@ const DATA_DIR_PRIVATE_SIBLINGS = [
   "child-work",
   "mcp-home",
   "chat-files",
+  "chats",
   "docks",
   "audio",
   "memory-index",

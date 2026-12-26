@@ -10,8 +10,10 @@ import { readBlob, writeBlob } from "./sealed-blobs.ts";
 import { migrateArchive, verifyArchive } from "./sealed-archive.ts";
 import { seal, unseal } from "./sealed.ts";
 import { writePrivateExclusive } from "./private.ts";
+import { isChatFiles, readChatFile, type ChatFiles } from "./chat-logs.ts";
 import {
   BLOB_DIRS,
+  CHATS,
   PRIVATE_RECORDS,
   ROLLBACK,
   STATE,
@@ -27,10 +29,12 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 function checkState(data: Buffer) {
   const db: unknown = JSON.parse(data.toString());
-  if (!object(db) || !object(db.users) || ![undefined, 1, 2].includes(db.version as number))
+  if (!object(db) || !object(db.users) || ![undefined, 1, 2, 3].includes(db.version as number))
     throw new Error("Unsupported or damaged state. Preserve the original data.");
   for (const state of Object.values(db.users)) {
-    if (!object(state) || !object(state.settings) || !Array.isArray(state.chats) || !object(state.messages))
+    // From format 3 on, the messages are in a file for each chat.
+    if (!object(state) || !object(state.settings) || !Array.isArray(state.chats) ||
+      !(db.version === 3 ? isChatFiles(state.chatFiles) : object(state.messages)))
       throw new Error("Incomplete profile. Use recovery.");
   }
 }
@@ -118,7 +122,7 @@ export function convertProfile(from: string, to: string, legacyKey: Buffer | und
         throw new Error("Unrecognized attachment. No data was removed.");
       const id = name + "/" + item;
       const raw = readOwned(join(from, id));
-      writeBlob(join(to, id), id, raw, true);
+      writeBlob(join(to, id), id, raw, { exclusive: true });
       if (digest(readBlob(join(to, id), id)) !== digest(raw)) throw new Error("Attachment verification failed.");
     }
   }
@@ -136,6 +140,18 @@ export function verifyProfile(dir: string, key: Buffer, thorough = false) {
   checkState(bytes);
   verifiedVault(readOwned(vault), key);
   for (const name of PRIVATE_RECORDS) if (present(join(dir, name))) readBrokerRecord(join(dir, name));
+  const db = JSON.parse(bytes.toString()) as {
+    users: Record<
+      string,
+      { chatFiles?: ChatFiles; artifacts?: { id: string; file?: { sha256?: string; bytes: number }; audio?: { bytes: number } }[]; docks?: { id: string }[] }
+    >;
+  };
+  for (const user of Object.values(db.users)) {
+    for (const [id, name] of Object.entries(user.chatFiles ?? {})) {
+      if (!present(join(dir, CHATS, name))) throw new Error("A saved chat is missing. Recover from a verified backup.");
+      if (thorough) readChatFile(dir, id, name);
+    }
+  }
   if (!thorough) return;
   verifyBuiltInNotes(dir);
   verifyArchive(dir);
@@ -143,12 +159,6 @@ export function verifyProfile(dir: string, key: Buffer, thorough = false) {
     if (present(join(dir, name)))
       for (const item of readdirSync(join(dir, name))) readBlob(join(dir, name, item), name + "/" + item);
   }
-  const db = JSON.parse(bytes.toString()) as {
-    users: Record<
-      string,
-      { artifacts?: { id: string; file?: { sha256?: string; bytes: number }; audio?: { bytes: number } }[]; docks?: { id: string }[] }
-    >;
-  };
   for (const user of Object.values(db.users)) {
     for (const { id } of user.docks ?? []) {
       if (!/^dock_[0-9a-f]{16}$/.test(id) || !present(join(dir, "docks", id))) throw new Error("Dock verification failed.");

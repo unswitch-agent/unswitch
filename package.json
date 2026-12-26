@@ -3,7 +3,8 @@
   "private": true,
   "version": "0.1.22",
   "unswitchStorageReaders": {
-    "2": "server/store/profile.ts"
+    "2": "server/store/profile.ts",
+    "3": "server/store/chat-logs.ts"
   },
   "license": "MIT",
   "author": "Mat Velloso",

@@ -58,6 +58,7 @@ import { notesFileRequest, resetFileHelper, sandboxAllowsFiles } from "../files/
 import { dropMemoryIndex, notesChanged } from "../memory/search.ts";
 import { clearScheduledRunTimers } from "../schedules/runner.ts";
 import { getBrokerClient } from "../broker/client.ts";
+import { sweepChats } from "../store/chat-logs.ts";
 import { DATA_DIR, emit, flush, isResetting, LOCAL_USER, removeStateBackups, resetUser, save, setResetting, user } from "../store/db.ts";
 import { clearElevenLabsCache } from "../voice/elevenlabs.ts";
 import { bootstrap } from "./session.ts";
@@ -477,6 +478,7 @@ settingsRoutes.post("/reset", async (c) => {
     stopAllRuns(uid);
     resetFileHelper();
     await clean("sessions", clearRunFiles);
+    await clean("files", sweepChats);
     await clean("backups", removeStateBackups);
     await clean("device", () => getBrokerClient().call("vault.resetDeviceId", {}));
     await clean("logs", () => getBrokerClient().call("logs.clear", {}));

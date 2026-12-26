@@ -1,6 +1,7 @@
 // Only the offline host command can restore. A backup proves authenticity, but
 // it cannot prove that no permission has been revoked in the meantime.
 import { join } from "node:path";
+import type { ChatFiles } from "./chat-logs.ts";
 import { freshUserState, type UserState } from "./db.ts";
 import { encryptVault } from "./keyring/index.ts";
 import { writePrivateExclusive } from "./private.ts";
@@ -14,8 +15,11 @@ import { checkBinding, lockProfile, saveHeader } from "./profile.ts";
 import { seal, subkey, unseal } from "./sealed.ts";
 import { restoredToday } from "../today/restore.ts";
 
-function reviewedState(original: UserState): UserState {
-  const clean = freshUserState();
+/** The messages of a chat are in a file of their own, except in a backup made by an earlier release. */
+type SavedState = UserState & { chatFiles?: ChatFiles };
+
+function reviewedState(original: SavedState): SavedState {
+  const clean: SavedState = freshUserState();
   clean.chats = original.chats.map((chat) => ({
     ...chat,
     browserTypingAllowed: undefined,
@@ -26,6 +30,7 @@ function reviewedState(original: UserState): UserState {
     running: false,
     waiting: null,
   }));
+  clean.chatFiles = original.chatFiles;
   clean.messages = original.messages;
   clean.transcripts = original.transcripts ?? {};
   clean.disclosureEvidence = original.disclosureEvidence;
@@ -144,7 +149,7 @@ export async function restoreSnapshot(source: string, destination: string, recov
     installProfileKeys(root);
     verifyProfile(data, key, true);
     const db = JSON.parse(unseal("state", "main", readOwned(effective(data, STATE)!)).toString()) as {
-      users: Record<string, UserState>;
+      users: Record<string, SavedState>;
     };
     for (const id of Object.keys(db.users)) db.users[id] = reviewedState(db.users[id]!);
     // Leave the authenticated original (including credentials and policy) in

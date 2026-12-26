@@ -79,9 +79,9 @@ test("encrypted blobs preserve connector bytes, downloads, export, and cross-chu
 
 test("blob creation cannot replace another file, swap identities, or accept an unsealed payload", () => {
   const file = join(DATA_DIR, "sample");
-  writeBlob(file, "a", Buffer.alloc(0), true);
+  writeBlob(file, "a", Buffer.alloc(0), { exclusive: true });
   assert.equal(readBlob(file, "a").length, 0);
-  assert.throws(() => writeBlob(file, "a", Buffer.from(marker), true));
+  assert.throws(() => writeBlob(file, "a", Buffer.from(marker), { exclusive: true }));
   assert.equal(readBlob(file, "a").length, 0);
   assert.throws(() => readBlob(file, "b"));
   writeFileSync(file, marker.repeat(12));

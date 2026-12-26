@@ -36,12 +36,9 @@ import { defaultDataDir, DATA_DIR } from "./data-dir.ts";
 import { retainedTranscript } from "./transcript-privacy.ts";
 export { defaultDataDir, DATA_DIR };
 
+import { loadChats, removeReplacedChats, saveChats, sweepChats, watchChats, type ChatFiles } from "./chat-logs.ts";
 import { isSealed, seal, unseal } from "./sealed.ts";
 const stateFile = () => join(DATA_DIR, isSealed() ? "state.enc" : "state.json");
-function stateBytes(): string | Buffer {
-  const raw = stateForDisk();
-  return isSealed() ? seal("state", "main", Buffer.from(raw)) : raw;
-}
 
 /** Single-user local runtime, keyed by user id so the shape scales cleanly to multi-user setups. */
 export const LOCAL_USER = "local";
@@ -115,6 +112,9 @@ export interface UserState {
   /** Server-only evidence for the words a tile copied from a conversation. */
   tileEvidence?: Record<string, { tokens: string[]; sources: string[]; metadata: string[]; incomplete: boolean }>;
 }
+
+/** Encrypted profiles keep each chat in a file of its own, see chat-logs.ts. Earlier releases stop at this number. */
+const CHATS_VERSION = 3;
 
 interface DbFile {
   version: number;
@@ -194,16 +194,18 @@ export function clearReviewPayload(part: NonNullable<ChatMessage["parts"]>[numbe
   return changed;
 }
 
+const messageListForStorage = (list: ChatMessage[]): ChatMessage[] => list.map(message => ({
+  ...message, parts: message.parts?.map(part => {
+    if (part.type === "memory" && part.status === "removed") return { ...part, text: "" };
+    if (part.type !== "approval") return part;
+    const receipt = { ...part };
+    clearReviewPayload(receipt);
+    return receipt;
+  }),
+}));
+
 export function messagesForStorage(messages: UserState["messages"]): UserState["messages"] {
-  return Object.fromEntries(Object.entries(messages).map(([id, list]) => [id, list.map(message => ({
-    ...message, parts: message.parts?.map(part => {
-      if (part.type === "memory" && part.status === "removed") return { ...part, text: "" };
-      if (part.type !== "approval") return part;
-      const receipt = { ...part };
-      clearReviewPayload(receipt);
-      return receipt;
-    }),
-  }))]));
+  return Object.fromEntries(Object.entries(messages).map(([id, list]) => [id, messageListForStorage(list)]));
 }
 
 let saveTimer: { due: number; timer: NodeJS.Timeout } | null = null;
@@ -228,6 +230,7 @@ function ensureLoaded(): void {
         throw new SyntaxError("Unexpected state file shape");
       }
       db = parsed as DbFile;
+      if (isSealed()) loadChatFiles();
     } catch (err) {
       if (!isSealed() && err instanceof SyntaxError) {
         const backup = `${stateFile()}.corrupt-${Date.now()}`;
@@ -260,6 +263,7 @@ function ensureLoaded(): void {
         }
       }
     }
+    watchChats(state);
     // Screenshots an earlier version wrote into the state file: dropped here, and gone from the
     // file itself at the next save.
     const liveChats = new Set(state.chats.map(chat => chat.id));
@@ -312,6 +316,32 @@ function ensureLoaded(): void {
   if (scrubbedOnLoad) save();
 }
 
+/** Chats of a profile saved by an earlier release are in state.enc itself, and the next save gives them their files. */
+function loadChatFiles(): void {
+  if (db.version !== CHATS_VERSION) {
+    scrubbedOnLoad = true;
+    return;
+  }
+  for (const [id, saved] of Object.entries(db.users) as [string, UserState & { chatFiles?: ChatFiles }][]) {
+    Object.assign(saved, loadChats(id, saved.chatFiles!));
+    delete saved.chatFiles;
+  }
+  if (!sweepChats()) console.warn("[store] could not remove files of deleted chats");
+}
+
+function sealedState(everyChat: boolean): Buffer {
+  const users: Record<string, unknown> = {};
+  for (const [id, state] of Object.entries(db.users)) {
+    const chatFiles = saveChats(id, state, chatId => ({
+      messages: state.messages[chatId] && messageListForStorage(state.messages[chatId]),
+      transcripts: state.transcripts[chatId] && transcriptForDisk(state.transcripts[chatId], state.messages[chatId] ?? []),
+      disclosureEvidence: state.disclosureEvidence?.[chatId],
+    }), everyChat);
+    users[id] = { ...state, messages: undefined, transcripts: undefined, disclosureEvidence: undefined, chatFiles };
+  }
+  return seal("state", "main", Buffer.from(JSON.stringify({ ...db, version: CHATS_VERSION, users })));
+}
+
 function stateForDisk(): string {
   const users: Record<string, unknown> = {};
   for (const [id, state] of Object.entries(db.users)) {
@@ -325,13 +355,17 @@ function stateForDisk(): string {
   return JSON.stringify({ ...db, users });
 }
 
-function writeState(preserveCheckpoint = false): void {
+const stateBytes = (everyChat = false): string | Buffer => isSealed() ? sealedState(everyChat) : stateForDisk();
+
+function writeState(preserveCheckpoint = false, everyChat = false): void {
   if (saveTimer) clearTimeout(saveTimer.timer);
   saveTimer = null;
   ensureLoaded();
   privateDir(DATA_DIR);
   if (!preserveCheckpoint) recoverPermissionFile(stateFile());
-  writePrivate(stateFile(), stateBytes());
+  writePrivate(stateFile(), stateBytes(everyChat));
+  // A restrictive copy that is still waiting names the chats as they were when it was made.
+  if (isSealed() && !preserveCheckpoint) removeReplacedChats();
   dirty = false;
 }
 
@@ -339,6 +373,11 @@ export function flush(): void { writeState(); }
 
 export function flushIfDirty(): void {
   if (dirty) flush();
+}
+
+/** The last save of the runtime. It compares every chat, including any that nothing looked up for a while. */
+export function flushBeforeExit(): void {
+  if (dirty || (loaded && isSealed())) writeState(false, true);
 }
 
 export function stagePermissionRecovery(): (commit: boolean) => void {
@@ -656,7 +695,7 @@ export function touchChat(
 
 process.on("beforeExit", () => {
   try {
-    flushIfDirty();
+    flushBeforeExit();
   } catch {
     // Best-effort flush on normal exit.
   }

@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { brokerDirectory, writePrivate, writePrivateExclusive } from "./private.ts";
 import {
   BINDING,
+  CHATS_FORMAT,
   ensureFolder,
   makeFolder,
   move,
@@ -226,6 +227,8 @@ export async function unlockProfile(directory: string, opts: ProfileOptions) {
     }
     if (!present(join(meta, "complete"))) writePrivateExclusive(join(meta, "complete"), "2");
     if (action === "open") {
+      // Before the runtime can save a chat in the new format.
+      if (!present(join(dir, CHATS_FORMAT))) makeFolder(join(dir, CHATS_FORMAT));
       migrateRuntimeLogs(dir, root);
       if (active) cleanupOriginals(dir, root, id, opts.checkpoint);
     }

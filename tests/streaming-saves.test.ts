@@ -4,14 +4,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { RunSession } from "../server/engine/session.ts";
+import { readChatFile, type ChatFiles } from "../server/store/chat-logs.ts";
 import { DATA_DIR, flushIfDirty, LOCAL_USER, save, user, type UserState } from "../server/store/db.ts";
 import { commitPermission } from "../server/store/permission-commit.ts";
 import { setSealingKey, unseal } from "../server/store/sealed.ts";
-import type { Chat } from "../shared/types.ts";
+import type { Chat, ChatMessage } from "../shared/types.ts";
 
 const file = join(DATA_DIR, "state.enc");
 const bytes = () => existsSync(file) ? readFileSync(file) : Buffer.alloc(0);
-const saved = () => (JSON.parse(unseal("state", "main", bytes()).toString()) as { users: Record<string, UserState> }).users[LOCAL_USER]!;
+const saved = () => (JSON.parse(unseal("state", "main", bytes()).toString()) as { users: Record<string, UserState & { chatFiles: ChatFiles }> }).users[LOCAL_USER]!;
 
 /** Encrypted storage is what people use: there, every other save reaches the disk before it returns. */
 function setup(t: TestContext, id: string) {
@@ -26,7 +27,7 @@ function setup(t: TestContext, id: string) {
   state.messages[id] = [];
   const session = new RunSession(LOCAL_USER, chat, { provider: "test", id: "fixture", name: "Fixture" }, []);
   session.begin();
-  const textOnDisk = () => saved().messages[id]!.flatMap(message => message.parts ?? []).map(part => "text" in part ? part.text : "").join("|");
+  const textOnDisk = () => (readChatFile(DATA_DIR, id, saved().chatFiles[id]!).parts.messages as ChatMessage[]).flatMap(message => message.parts ?? []).map(part => "text" in part ? part.text : "").join("|");
   return { state, session, textOnDisk };
 }
 

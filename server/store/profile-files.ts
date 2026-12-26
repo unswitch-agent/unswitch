@@ -30,7 +30,11 @@ export const PRIVATE_RECORDS = [
   "broker-private/pending-removals.json",
 ];
 export const BLOB_DIRS = ["chat-files", "audio", "docks"];
-export const DATA_TREES = ["notes", "context-archive", ...BLOB_DIRS];
+// One file for each chat, named by state.enc. Profiles that have them carry this marker, so that an installer
+// never puts back a release that would not find the chats.
+export const CHATS = "chats";
+export const CHATS_FORMAT = "broker-private/storage-v3";
+export const DATA_TREES = ["notes", "context-archive", CHATS, ...BLOB_DIRS];
 export const ROLLBACK = [".rollback", ".rollback.retired", ""];
 export const ACTIVE = [
   "broker-private/child-volumes",
@@ -175,7 +179,7 @@ export function copyTree(from: string, to: string) {
     makeFolder(to);
     for (const name of readdirSync(from)) copyTree(join(from, name), join(to, name));
     syncPrivateDirectory(to);
-  } else writePrivateChunks(to, chunks(from), true);
+  } else writePrivateChunks(to, chunks(from), { exclusive: true });
 }
 export function move(from: string, to: string) {
   if (present(to)) throw new Error("Storage destination already exists.");

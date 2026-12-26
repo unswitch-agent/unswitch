@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { isDeepStrictEqual } from "node:util";
@@ -17,14 +17,15 @@ import { _setSandboxStatusForTest, resetFileHelper } from "../server/files/sandb
 import { importInactiveLearnedProcedure } from "../server/learning/store.ts";
 import { writeNoteAsync } from "../server/notes/store.ts";
 import { triggerRoutes } from "../server/routes/triggers.ts";
+import { readChatFile, type ChatFiles } from "../server/store/chat-logs.ts";
 import { exportUserDataZip, importUserDataZip } from "../server/store/data-transfer.ts";
 import { DATA_DIR, flush, freshUserState, LOCAL_USER as uid, resetUser, user, type UserState } from "../server/store/db.ts";
-import { encryptVault } from "../server/store/keyring/index.ts";
-import { DATA_TREES, STATE, VAULT } from "../server/store/profile-files.ts";
+import { CHATS, DATA_TREES, STATE } from "../server/store/profile-files.ts";
 import type { KeySource } from "../server/store/profile-keys.ts";
 import { restoreSnapshot } from "../server/store/profile-restore.ts";
 import { readZipArchive, writeZipArchive } from "../server/store/zip-archive.ts";
 import { unlockProfile } from "../server/store/profile.ts";
+import { writeBlob } from "../server/store/sealed-blobs.ts";
 import { unseal } from "../server/store/sealed.ts";
 import { emptyToday, setTodaySettings, type TodayData } from "../server/today/store.ts";
 import { createTrigger, setTriggerPaused } from "../server/triggers/store.ts";
@@ -229,20 +230,28 @@ before(async () => {
   saved = plain(fill());
 
   const root = realpathSync(mkdtempSync(join(DATA_DIR, "profiles-"))), dir = join(root, "app");
-  for (const folder of ["broker-private", "chat-files", "notes"]) mkdirSync(join(dir, folder), { recursive: true });
-  cpSync(join(DATA_DIR, "docks"), join(dir, "docks"), { recursive: true });
+  mkdirSync(join(dir, "broker-private"), { recursive: true });
   const legacy = randomBytes(32), recoveryFile = randomBytes(32), slots = new Map<string, Buffer>(), status = { backend: "env" as const, detail: "fixture" };
   const keys: KeySource = { legacy: () => ({ key: legacy, status }), async open(slot, create) { if (create) slots.set(slot, randomBytes(32)); return { key: slots.get(slot)!, status }; } };
-  writeFileSync(join(dir, VAULT), encryptVault(JSON.stringify({ credentials: {}, blobs: {} }), legacy));
-  writeFileSync(join(dir, "state.json"), JSON.stringify({ version: 2, users: { [uid]: saved } }));
   const options = { keys, recoveryFile, prompt: async (): Promise<string> => { throw new Error("no prompt"); } };
   const opened = await unlockProfile(dir, options);
+  // Unlocking installed the key, so this is the save that the app makes. The docks were written without one.
+  flush();
+  rmSync(join(dir, STATE));
+  for (const name of [STATE, CHATS]) cpSync(join(DATA_DIR, name), join(dir, name), { recursive: true });
+  mkdirSync(join(dir, "docks"));
+  for (const { id } of saved.docks!) writeBlob(join(dir, "docks", id), `docks/${id}`, readFileSync(join(DATA_DIR, "docks", id)));
   opened.finishMigration();
   opened.close();
   (await unlockProfile(dir, { ...options, action: "backup", destination: join(root, "backup") })).close();
   await restoreSnapshot(join(root, "backup"), join(root, "restored"), recoveryFile, keys);
   const profile = await unlockProfile(join(root, "restored"), options);
-  const file = JSON.parse(unseal("state", "main", readFileSync(join(root, "restored", STATE))).toString()) as { users: Record<string, UserState> };
+  const file = JSON.parse(unseal("state", "main", readFileSync(join(root, "restored", STATE))).toString()) as { users: Record<string, UserState & { chatFiles?: ChatFiles }> };
+  const { chatFiles, ...restored } = file.users[uid]!;
+  Object.assign(restored, { messages: {}, transcripts: {}, disclosureEvidence: {} });
+  for (const [id, name] of Object.entries(chatFiles!)) {
+    for (const [part, value] of Object.entries(readChatFile(join(root, "restored"), id, name).parts)) Object.assign(restored[part as "messages"], { [id]: value });
+  }
   for (const { id } of saved.docks!) assert.deepEqual(readFileSync(join(root, "restored", "docks", id)).length > 0, true);
   profile.close();
 
@@ -251,7 +260,7 @@ before(async () => {
   removeAllDocks();
   resetUser(uid);
   await importUserDataZip(uid, zip);
-  results = [file.users[uid]!, plain(user(uid))];
+  results = [restored, plain(user(uid))];
 });
 after(() => { removeAllDocks(); resetUser(uid); });
 

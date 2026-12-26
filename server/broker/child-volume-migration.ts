@@ -113,7 +113,7 @@ export function importChildFiles(point: string, base: string, key: Buffer) {
       if (ensureFolder(target).dev !== ensureFolder(point).dev) throw conflict();
       continue;
     }
-    if (!present(target)) writePrivateChunks(target, readFile(pending, key, file), true);
+    if (!present(target)) writePrivateChunks(target, readFile(pending, key, file), { exclusive: true });
     if (fingerprint(target, ensureFolder(point).dev).hash !== file.hash) throw conflict();
     chmodSync(target, file.mode);
   }

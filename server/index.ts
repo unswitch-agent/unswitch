@@ -67,7 +67,7 @@ import { keepOnly } from "./pages/mail-store.ts";
 import { noticeChange } from "./pages/noticed-changes.ts";
 import { forgetDisconnected } from "./pages/shown-accounts.ts";
 import { settleTiles } from "./tiles/settle.ts";
-import { DATA_DIR, emit, flushIfDirty, LOCAL_USER, subscribe, user } from "./store/db.ts";
+import { DATA_DIR, emit, flushBeforeExit, LOCAL_USER, subscribe, user } from "./store/db.ts";
 import { privateDir, scrubLogMessage } from "./store/private.ts";
 import "./tools/index.ts";
 
@@ -205,7 +205,7 @@ const shutdownRuntime = () => {
   if (runtimeShuttingDown) return;
   runtimeShuttingDown = true;
   try {
-    flushIfDirty();
+    flushBeforeExit();
   } catch (err) {
     console.error("[store] failed to flush state on shutdown:", scrubLogMessage(err));
   }

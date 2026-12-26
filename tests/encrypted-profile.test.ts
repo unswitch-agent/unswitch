@@ -19,11 +19,11 @@ import test, { type TestContext } from "node:test";
 import { DATA_DIR, freshUserState } from "../server/store/db.ts";
 import { decryptVault, encryptVault } from "../server/store/keyring/index.ts";
 import { loadHeader, unlockProfile } from "../server/store/profile.ts";
-import { PROFILE, STATE, VAULT } from "../server/store/profile-files.ts";
+import { CHATS, CHATS_FORMAT, PROFILE, STATE, VAULT } from "../server/store/profile-files.ts";
 import { openRoot, readRecoveryFile, type KeySource } from "../server/store/profile-keys.ts";
 import { restoreSnapshot, verifySnapshot } from "../server/store/profile-restore.ts";
-import { readBlob } from "../server/store/sealed-blobs.ts";
-import { decryptRecord, encryptRecord, isSealed, unseal } from "../server/store/sealed.ts";
+import { readBlob, writeBlob } from "../server/store/sealed-blobs.ts";
+import { decryptRecord, encryptRecord, isSealed, seal, unseal } from "../server/store/sealed.ts";
 
 const marker = "synthetic-confidential-record";
 const fileId = "art_abc0123400000001";
@@ -346,4 +346,40 @@ test("lost device key after publication starts can be recovered without a second
     openRoot(loadHeader(f.meta), "recovery", f.recoveryFile),
     openRoot(header, "recovery", f.recoveryFile),
   );
+});
+
+test("a chat's file is part of the profile: checked at the start, in a backup and in what is restored", async (t) => {
+  const f = fixture(t);
+  const name = "log_0123456789abcdef", other = "log_fedcba9876543210";
+  const path = join(f.dir, CHATS, name);
+  const write = (chatId: string, id = name) => writeBlob(join(f.dir, CHATS, id), `${CHATS}/${id}`, Buffer.from(JSON.stringify({ chatId, messages: [marker] })));
+  const opened = await unlockProfile(f.dir, f.options);
+  assert.ok(existsSync(join(f.dir, CHATS_FORMAT)), "installers read the format before they put back an earlier release");
+  mkdirSync(join(f.dir, CHATS));
+  write("chat_a");
+  write("chat_gone", other);
+  const state = { ...freshUserState(), chats: [{ id: "chat_a", title: marker }], messages: undefined, transcripts: undefined, chatFiles: { chat_a: name } };
+  writeFileSync(join(f.dir, STATE), seal("state", "main", Buffer.from(JSON.stringify({ version: 3, users: { local: state } }))));
+  opened.finishMigration();
+  opened.close();
+  inspect(f.dir);
+
+  const backup = (to: string) => unlockProfile(f.dir, { ...f.options, action: "backup", destination: join(f.base, to) });
+  (await backup("backup")).close();
+  const restored = join(f.base, "restored");
+  await restoreSnapshot(join(f.base, "backup"), restored, f.recoveryFile, f.keys);
+  (await unlockProfile(restored, f.options)).close();
+  (await unlockProfile(restored, { ...f.options, action: "backup", destination: join(f.base, "again") })).close();
+  inspect(restored);
+  assert.deepEqual(readFileSync(join(restored, CHATS, name)), readFileSync(path));
+
+  renameSync(path, path + ".lost");
+  await assert.rejects(unlockProfile(f.dir, f.options), /saved chat is missing/);
+  await assert.rejects(backup("incomplete"), /saved chat is missing/);
+  assert.equal(existsSync(join(f.base, "incomplete")), false);
+  renameSync(path + ".lost", path);
+  const reopened = await unlockProfile(f.dir, f.options);
+  write("chat_b");
+  reopened.close();
+  await assert.rejects(backup("swapped"), /does not match/);
 });
