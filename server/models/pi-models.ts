@@ -1,6 +1,7 @@
 // Shared Pi model registry factory & client identity used by both the runtime and the Vault Broker.
 import { type ClientIdentity, createModels, type Models } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { BRAND, brandCopy } from "../../shared/brand.ts";
 import { vaultOnlyAuthContext } from "../store/credentials.ts";
@@ -22,6 +23,7 @@ export function createPiModels(credentials: NonNullable<Parameters<typeof create
   models.setProvider(anthropicProvider());
   models.setProvider(openaiProvider());
   models.setProvider(buildGoogleProvider());
+  models.setProvider(mistralProvider());
   models.setProvider(buildOpenRouterProvider());
   return models;
 }

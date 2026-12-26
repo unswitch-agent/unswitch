@@ -68,6 +68,7 @@ describe("Harness 1: Broker egress, TLS worker, mail relay & local completion", 
     assert.equal(globalThis.fetch, bound);
     assert.ok(SDK_PROVIDER_ORIGINS.has("https://generativelanguage.googleapis.com"));
     assert.ok(SDK_PROVIDER_ORIGINS.has("https://api.anthropic.com"));
+    assert.ok(SDK_PROVIDER_ORIGINS.has("https://api.mistral.ai"));
 
     // 3. Origin outside SDK_PROVIDER_ORIGINS is rejected immediately.
     await assert.rejects(

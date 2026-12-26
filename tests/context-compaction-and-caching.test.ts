@@ -620,6 +620,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
       ["anthropic", "claude-opus-5-5", "claude-haiku-5-5"],
       ["openai", "gpt-6.1-sol", "gpt-6-astra"],
       ["google", "gemini-4-neon", "gemini-helium"],
+      ["mistral", "mistral-large-latest", "mistral-small-latest"],
       ["openrouter", "~anthropic/claude-sonnet-latest", "google/gemini-helium"],
       ["local", "qwen3.5-4b", "qwen3.5-4b"],
     ] as const) {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { Hono } from "hono";
 import { withChatDispatch, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
+import { knownModel, modelSupportsVision } from "../server/core/providers.ts";
 import { registerPiProviders } from "../server/engine/models.ts";
 import { explainVerifyFailure } from "../server/engine/errors.ts";
 import { providerRoutes } from "../server/routes/providers.ts";
@@ -10,7 +11,7 @@ import { connectionRoutes } from "../server/routes/connections.ts";
 import { PORT, sameOriginOnly, sessionOnly, commitSignedBrokerAction } from "../server/security/gate.ts";
 import { LOCAL_USER, user, resetUser, _reloadFromDiskForTest } from "../server/store/db.ts";
 import { modelTransferDecision } from "../server/disclosure/model-transfer.ts";
-import { MODEL_DISCLOSURE_CATEGORIES } from "../shared/types.ts";
+import { MODEL_DISCLOSURE_CATEGORIES, type ModelInfo, type ProviderInfo } from "../shared/types.ts";
 import { OCR_PROMPT, OCR_SYSTEM } from "../shared/online-ocr.ts";
 import type { DispatchPermission } from "../shared/dispatch-permissions.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
@@ -23,11 +24,11 @@ const message = { role: "user", content: text, timestamp: 1 };
 const tool = { role: "toolResult", content: [{ type: "text", text: "fixture@example.test" }] };
 const fields = [...MODEL_DISCLOSURE_CATEGORIES, "sensitive"] as const;
 
-async function start(t: TestContext, realCompletion = false) {
+async function start(t: TestContext, realCompletion = false, review: "deny" | "once" = "deny") {
   const prompts: DispatchPermission[] = [];
   const broker = startTestBroker({
     confirmHostPermission: async () => assert.fail("Unexpected native permission"),
-    reviewPermissionForTest: async card => { prompts.push(card); return "deny"; },
+    reviewPermissionForTest: async card => { prompts.push(card); return review; },
   });
   const app = new Hono();
   app.use("/api/*", sameOriginOnly);
@@ -83,6 +84,70 @@ it("signed provider verification sends exactly one fixed probe without asking fo
 
 it("a cancelled verification does not blame the provider", () => {
   assert.match(explainVerifyFailure("OpenRouter", "Fixture", "Request was cancelled.").problem ?? "", /cancelled/i);
+});
+
+it("connects Mistral directly, preserves the saved key after a failed replacement and streams a signed chat", async t => {
+  resetUser(LOCAL_USER);
+  registerPiProviders();
+  const { broker, sign, prompts } = await start(t, true, "once");
+  t.after(broker.close);
+  const provider = "mistral";
+  const modelId = "mistral-large-latest";
+  const target = { provider, id: modelId };
+  const key = "test-key-00001234";
+  const sent: Request[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    sent.push(request);
+    if (request.headers.get("authorization") !== "Bearer " + key) {
+      return Response.json({ detail: "Invalid API Key" }, { status: 401 });
+    }
+    const chunk = { id: "fixture_reply", object: "chat.completion.chunk", model: modelId,
+      choices: [{ index: 0, delta: { role: "assistant", content: "ready" }, finish_reason: "stop" }] };
+    return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+  });
+
+  const catalog: ModelInfo[] = await sign("/api/providers/mistral/models", undefined, "GET");
+  assert.deepEqual(catalog.filter(m => m.recommended).map(m => m.id), [modelId]);
+  assert.ok(catalog.some(m => m.id === "ministral-8b-latest"));
+  assert.deepEqual(knownModel(target), target);
+  assert.equal(modelSupportsVision(target), true);
+  assert.equal(modelSupportsVision({ provider, id: "codestral-latest" }), false);
+  await assert.rejects(broker.client.call("llm.login", { providerId: provider }), /Unsupported LLM provider/);
+  const verify = (key?: string) => sign("/api/providers/mistral/verify", { modelId, key });
+  const saved = await verify(key);
+  assert.equal(saved.result.ok, true, JSON.stringify(saved.result));
+  const info = saved.providers.find((p: ProviderInfo) => p.id === provider);
+  assert.equal(info.auth, "key");
+  assert.ok(info.keyHint.endsWith("1234"));
+  assert.equal(JSON.stringify(saved).includes(key), false);
+  assert.deepEqual(user(LOCAL_USER).settings.defaultModel, target);
+  assert.equal((await verify("fixture-invalid-key")).result.ok, false);
+  assert.equal((await verify()).result.ok, true);
+  assert.equal((await sign("/api/providers/mistral/verify", { key, modelId: "unknown-fixture" })).result.ok, false);
+  assert.equal(sent.length, 3);
+  for (const request of sent) {
+    assert.equal(request.url, "https://api.mistral.ai/v1/chat/completions");
+    const body = await request.json();
+    assert.equal(body.model, modelId);
+    assert.equal(body.stream, true);
+    assert.deepEqual(body.messages, [{ role: "user", content: "Reply with the single word: ready" }]);
+  }
+  assert.equal(prompts.length, 0);
+  await sign("/api/chats/mistral-fixture/messages", { destination: target, text });
+  const tools = [{ name: "find_note", description: "Find a note", parameters: { type: "object", properties: {} } }];
+  const reply = await withChatDispatch("mistral-fixture", () => broker.client.call<{ stopReason: string }>("llm.streamSimple",
+    { providerId: provider, modelId, context: { messages: [message], tools }, options: { reasoning: "low" } }));
+  assert.equal(reply.stopReason, "stop");
+  assert.equal(sent.length, 4);
+  const chat = await sent[3]!.json();
+  assert.equal(chat.reasoning_effort, "low");
+  assert.equal(chat.messages[0].content, text);
+  assert.equal(chat.tools[0].function.name, "find_note");
+  assert.deepEqual(prompts.map(p => [p.provider, p.model, p.category]), [[provider, modelId, "conversation text, tools and results"]]);
+  const removed = await sign("/api/providers/mistral/key", undefined, "DELETE");
+  assert.equal(removed.providers.find((p: ProviderInfo) => p.id === provider).status, "needs-setup");
+  assert.equal(await broker.vault.read(provider), undefined);
 });
 
 it("verifies GPT-6.1 Sol with a saved ChatGPT sign-in, including a slow first response, abort and retry", async t => {
