@@ -45,7 +45,7 @@ function ModelSearchBox({
           }}
           placeholder={t("models.searchPlaceholder")}
           aria-label={t("models.searchAria")}
-          className="h-9 w-full rounded-lg border border-line-strong bg-surface pr-8 pl-8 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+          className="h-9 w-full rounded-lg border border-line-strong bg-surface pr-8 pl-8 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none [&::-webkit-search-cancel-button]:hidden"
         />
         {query && (
           <button
