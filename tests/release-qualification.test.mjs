@@ -36,7 +36,7 @@ test("installer, WSL rootfs, package engines and all CI builders agree on suppor
   const engines = Object.values(minimums).map(value => "^" + value).join(" || ");
   assert.equal(JSON.parse(read("package.json")).engines.node, engines);
   assert.equal(JSON.parse(read("package-lock.json")).packages[""].engines.node, engines);
-  for (const workflow of [ci, guest, release, read(".github/workflows/disclosure-eval.yml")]) {
+  for (const workflow of [ci, guest, release, read(".github/workflows/disclosure-eval.yml"), read(".github/workflows/install-links.yml")]) {
     const doc = parse(workflow);
     const steps = doc.runs?.steps ?? Object.values(doc.jobs).flatMap(job => job.steps ?? []);
     const setups = steps.filter(step => step.uses?.startsWith("actions/setup-node@"));

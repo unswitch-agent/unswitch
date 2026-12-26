@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { freshUserState, type UserState } from "./db.ts";
 import { encryptVault } from "./keyring/index.ts";
 import { writePrivateExclusive } from "./private.ts";
+import { readPreferences } from "./preferences.ts";
 import { newDestination, openSnapshot } from "./profile-backup.ts";
 import { effective, verifyProfile } from "./profile-copy.ts";
 import { copyTree, DATA_TREES, makeFolder, matches, PROFILE, readOwned, STATE, VAULT } from "./profile-files.ts";
@@ -11,6 +12,7 @@ import { type KeySource, storageId, wrapRoot } from "./profile-keys.ts";
 import { activate, authenticateActive, installProfileKeys } from "./profile-migration.ts";
 import { checkBinding, lockProfile, saveHeader } from "./profile.ts";
 import { seal, subkey, unseal } from "./sealed.ts";
+import { restoredToday } from "../today/restore.ts";
 
 function reviewedState(original: UserState): UserState {
   const clean = freshUserState();
@@ -30,6 +32,8 @@ function reviewedState(original: UserState): UserState {
   clean.scheduleEvidence = original.scheduleEvidence;
   clean.tiles = original.tiles;
   clean.tileEvidence = original.tileEvidence;
+  // The panels are in files of their own, and only this list says that they exist.
+  clean.docks = original.docks;
   // What the Calendar page read from an account stays behind: the restored profile has no permission for it yet.
   if (original.pages?.tasksNote) clean.pages = { tasksNote: original.pages.tasksNote };
   clean.projects = original.projects ?? [];
@@ -49,6 +53,7 @@ function reviewedState(original: UserState): UserState {
     stoppedFor: undefined,
     model: null,
   }));
+  if (original.today) clean.today = restoredToday(original.today);
   // Phase 1: Restore learned procedures disabled pending re-review; drop transient candidates/observations.
   if (original.learning) {
     clean.learning = {
@@ -111,6 +116,7 @@ function reviewedState(original: UserState): UserState {
       matches: original.triggers.matches ?? [],
     };
   }
+  Object.assign(clean.settings, readPreferences(original.settings));
   clean.settings.locale = original.settings.locale ?? clean.settings.locale;
   clean.settings.startLayout = original.settings.startLayout;
   return clean;

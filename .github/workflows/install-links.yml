@@ -1,0 +1,22 @@
+# People install from the README on main, so a PR may not point it at a release that is not public yet.
+# A release PR fails here until its tag is published. Rerun the job then, and merge.
+# ci.yml also runs inside the release workflow before publication, so this check stays separate.
+name: Install links
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  install-links:
+    name: README installs a public release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.24.0'
+      - run: node scripts/sync-installers.mjs --public

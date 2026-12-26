@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { assertSeparateInstall, requireStorageReader, updateSourceCheckout, publishRelease, releaseAssets } from "../cli/release-install.mjs";
 import { signedCheckout, signManifest } from "./helpers/release-signing.mjs";
-import { syncInstallers } from "../scripts/sync-installers.mjs";
+import { requirePublicInstallers, syncInstallers } from "../scripts/sync-installers.mjs";
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-release-"));
@@ -208,6 +208,38 @@ test("unreleased installer edits keep the published download valid and cannot be
   sync();
   assert.ok(read("README.md").includes("$expectedPs1 = '" + changedHash + "'"));
   sync("--check");
+});
+
+test("a README may name a release only once both of its pinned installers are public", async () => {
+  const names = ["install.sh", "install.ps1"];
+  const before = names.concat("README.md", "packaging/installer-pins.json").map(name => fs.readFileSync(name, "utf8"));
+  const bytes = { "install.sh": "unix installer", "install.ps1": "windows installer" };
+  const pins = {
+    version: "9.0.0",
+    downloads: Object.fromEntries(names.map(name => [name, createHash("sha256").update(bytes[name]).digest("hex")])),
+  };
+  const base = "https://github.com/unswitch-agent/unswitch/releases/download/v9.0.0/";
+  const serve = files => {
+    const asked = [];
+    const run = requirePublicInstallers(pins, async url => {
+      assert.ok(url.startsWith(base), url);
+      const name = url.slice(base.length);
+      asked.push(name);
+      return files[name] === undefined ? new Response("Not Found", { status: 404 }) : new Response(files[name]);
+    });
+    return run.then(() => asked);
+  };
+  assert.deepEqual(await serve(bytes), names);
+  await assert.rejects(serve({}), /install\.sh returned 404\. Publish v9\.0\.0 before/);
+  await assert.rejects(serve({ ...bytes, "install.ps1": undefined }), /install\.ps1 returned 404/);
+  await assert.rejects(serve({ ...bytes, "install.ps1": "altered" }), /public install\.ps1 for v9\.0\.0 does not match/);
+
+  // The pins it compares are the ones in the README, and a comparison never rewrites them.
+  const current = syncInstallers(true);
+  const readme = fs.readFileSync("README.md", "utf8");
+  assert.ok(readme.includes("tag=v" + current.version));
+  for (const name of names) assert.ok(readme.includes(current.downloads[name]), name);
+  assert.deepEqual(names.concat("README.md", "packaging/installer-pins.json").map(name => fs.readFileSync(name, "utf8")), before);
 });
 
 test("website commands verify the pinned installer before starting it", t => {

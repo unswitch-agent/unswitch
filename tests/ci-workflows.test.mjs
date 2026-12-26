@@ -42,6 +42,23 @@ test("PR and release verdict rejects each missing, skipped, failed or cancelled 
   }
 });
 
+test("a PR cannot point the README at an unpublished release, and publication does not wait for that check", () => {
+  const links = workflow("install-links");
+  assert.deepEqual(links.permissions, { contents: "read" });
+  // No path or branch filter: a required check that never reports would block unrelated PRs.
+  assert.deepEqual(links.on, { pull_request: null });
+  const [job] = Object.values(links.jobs);
+  assert.equal(job.name, "README installs a public release");
+  assert.equal(job.if, undefined);
+  assert.equal(job.steps.at(-1).run, "node scripts/sync-installers.mjs --public");
+  for (const name of ["ci", "release"]) {
+    const steps = Object.values(workflow(name).jobs).flatMap(item => item.steps ?? []);
+    assert.ok(!steps.some(step => step.run?.includes("--public")), name + " runs before the release is public");
+  }
+  // The release guide names the check people wait for.
+  assert.ok(readFileSync("docs/release-signing.md", "utf8").includes("**" + job.name + "**"));
+});
+
 test("PR and release checks rebuild the shipped policy with locked dependencies and run the proofs", () => {
   const policy = commands("policy-verification").join("\n");
   assert.ok(jobs.verdict.needs.includes("policy-verification"));
