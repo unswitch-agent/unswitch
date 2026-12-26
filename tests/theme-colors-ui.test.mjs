@@ -72,3 +72,20 @@ it("gives the browser's own bar the color of the page", async t => {
   await openAppearance(t, en, { themeColor: "teal" });
   assert.equal(meta.content, "#ebf5f5");
 });
+
+it("offers the Start themes by picture and name, and lets Daylight and After dark decide between light and dark", async t => {
+  await openAppearance(t, en, { theme: "light" });
+  const themes = () => [...$(`[role=radiogroup][aria-label="${en["settings.appearance.look"]}"]`).querySelectorAll("[role=radio]")];
+  const dark = () => [...document.querySelectorAll("button")].find(node => node.textContent === en["settings.appearance.themeDark"]);
+  const on = () => themes().findIndex(radio => radio.getAttribute("aria-checked") === "true");
+  assert.deepEqual(themes().map(radio => radio.textContent), ["Flat", "Flat 3D", "Daylight", "After dark"]);
+  assert.equal(on(), 0);
+  assert.ok(!dark().disabled);
+  await act(async () => themes()[3].click());
+  await until(() => db.user().settings.startTheme === "after-dark", "the theme is saved");
+  assert.deepEqual([on(), page().theme, dark().disabled], [3, "dark", true]);
+  assert.equal(db.user().settings.theme, "light", "the choice between light and dark is kept for later");
+  await act(async () => themes()[0].click());
+  await until(() => db.user().settings.startTheme === "flat", "it is flat again");
+  assert.deepEqual([page().theme, dark().disabled], ["light", false]);
+});

@@ -1,0 +1,53 @@
+/* Start in the lit themes. A tile's color, edge and shadow come from the picture behind it, so here its words stand on nothing. */
+
+.pivot-view[data-stage] { isolation: isolate; }
+
+/* Every tab stays where it is, and the room moves it. So the words, the slabs and the light are always the same picture. */
+.pivot-pages[data-held] { overscroll-behavior: none; }
+.pivot-pages[data-held] > .pivot-page { position: sticky; left: 0; margin-right: -100%; scroll-snap-align: none; will-change: transform; }
+.pivot-pages[data-held] > .pivot-page[inert] { visibility: hidden; }
+.pivot-stop { position: absolute; top: 0; width: 100%; height: 1px; pointer-events: none; scroll-snap-align: start; scroll-snap-stop: always; }
+
+/* Start scrolls by itself, so it moves exactly with the finger. What is on it stays in view and is drawn where the page is. */
+.page[data-held] .page-scroll { display: block; overscroll-behavior-y: none; }
+.page-hold { position: sticky; top: 0; height: 100%; overflow: clip; }
+.page-view { position: absolute; inset: 0; overflow: clip; }
+.page-held { will-change: transform; }
+.page-held .page-body { padding-bottom: calc(var(--foot, 0px) + 2rem); }
+.page-hold .page-foot { position: absolute; }
+.page-hold .page-foot::before { content: none; }
+/* While someone edits, its buttons stand on the wall instead of in the message box. */
+.page-hold .start-foot > div > .btn { background: var(--raised); color: var(--ink); }
+
+.pivot-view[data-stage]:not([data-lit]) :is(.start-tile, .start-waiting .uc-tile) { visibility: hidden; }
+.pivot-view[data-stage] .start-tile { animation: none; }
+[data-lit] :is(.start-tile, .start-waiting .uc-tile):not([data-plain]) { border-color: transparent; background: none; box-shadow: none; transform-origin: 0 0; transition: none; }
+[data-lit] :is(.start-tile, .start-waiting .uc-tile)::after { content: none; }
+[data-lit] .start-tile:has(.start-edit) { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--uc-on) 35%, transparent); }
+/* Small raised parts stand off their tile a little. */
+[data-lit] .start-tile :is(.uc-wave i, .uc-lanes-mini li, .uc-avatar, .uc-bar span, .uc-dayline i, .uc-week i) { box-shadow: calc(var(--fall-x) * 3px) calc(var(--fall-y) * 3px) 3px rgb(0 0 0 / var(--fall-shade)); }
+[data-lit] .start-tile .uc-lanes-mini [data-status="done"] li { box-shadow: none; }
+
+/* What is above the tabs: a tile in the hand, and a page that a tile opened. */
+.scene-above { position: absolute; z-index: 5; inset: 0; overflow: hidden; pointer-events: none; }
+.scene-above > [data-copy] { position: absolute; top: 0; left: 0; margin: 0; pointer-events: none; }
+.scene-above > .start-tile { border-radius: 5px; }
+[data-busy] .pivot-head, [data-busy] :is(.start-tile, .start-waiting .uc-tile) > *, [data-busy] .page-hold :is(.page-foot, .page-head) { transition: opacity 0.22s; }
+[data-busy="hand"] .page-held .start-tile > * { opacity: 0.6; }
+[data-busy="spot"] .page-held .start-tile:not([data-spot]) > * { opacity: 0.5; }
+[data-busy="open"] :is(.pivot-head, .page-hold .page-foot, .page-hold .page-head), [data-busy="open"] .page-held .uc-tile > * { opacity: 0.16; }
+
+.scene-scrim { position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
+.scene-card { position: absolute; top: 0; left: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 5px; background: var(--bg); outline: none; pointer-events: auto; transform-origin: 0 0; }
+.scene-card[data-copy] { pointer-events: none; }
+/* It gets darker with its slab while it turns. */
+.scene-card::after { position: absolute; z-index: 9; inset: 0; background: #000; content: ""; opacity: var(--shade, 0); pointer-events: none; }
+.scene-card-bar { display: flex; flex: none; justify-content: flex-end; padding: 0.375rem 0.375rem 0; }
+.scene-card-page { position: relative; min-height: 0; flex: 1; }
+/* The page closes with the button above it, and its title needs no room for the menu. */
+.scene-card .page-back { display: none; }
+.scene-card .page .page-title:first-child { margin-left: 0; }
+.scene-card :is(.page-head, .page-body) { --pad: 1.25rem; }
+.scene-card .page-head { margin-top: 0; padding-top: 0.25rem; }
+/* The menu waits under an open page. */
+main:has(.scene-card:not([data-copy])) .page-corner { visibility: hidden; }

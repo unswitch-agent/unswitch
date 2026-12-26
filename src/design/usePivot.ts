@@ -10,7 +10,7 @@ const FADE = 0.7;
 const SETTLE_MS = 140;
 const END_FADE = 32;
 /** Empty parts of a page. Anywhere else a mouse selects text or drags a tile. */
-const EMPTY = ".pivot-head, .page, .page-scroll, .page-head, .page-body, .page-foot, .uc-wall, .uc-wall-box";
+const EMPTY = ".pivot-head, .page, .page-scroll, .page-hold, .page-view, .page-held, .page-head, .page-body, .page-foot, .uc-wall, .uc-wall-box";
 
 interface PivotMotion {
   strip: RefObject<HTMLElement | null>;
@@ -26,7 +26,14 @@ interface PivotMotion {
  * Moves the tabs. The pages scroll sideways on their own, so touch, trackpad and keyboard all work without a script.
  * This only follows that scroll: names grow and shrink, tiles and the shapes behind them move at their own speeds.
  */
-export function usePivot({ index, count, layout, onSettle }: { index: number; count: number; layout: string; onSettle: (index: number) => void }): PivotMotion {
+export function usePivot({ index, count, layout, held = false, onSettle }: {
+  index: number;
+  count: number;
+  layout: string;
+  /** Something else moves the pages, and this only the names. */
+  held?: boolean;
+  onSettle: (index: number) => void;
+}): PivotMotion {
   const strip = useRef<HTMLElement>(null);
   const pages = useRef<HTMLDivElement>(null);
   const shapes = useRef<HTMLDivElement>(null);
@@ -70,7 +77,7 @@ export function usePivot({ index, count, layout, onSettle }: { index: number; co
       name.style.opacity = mix(FADE, 1, spot.near).toFixed(3);
     });
     for (const [i, page] of [...box.children].entries()) {
-      if (!(page instanceof HTMLElement) || Math.abs(i - at) >= 1.2) continue;
+      if (held || !(page instanceof HTMLElement) || Math.abs(i - at) >= 1.2) continue;
       const off = calm ? 0 : (i - at) * width;
       for (const part of page.querySelectorAll<HTMLElement>("[data-depth]")) {
         const depth = Number(part.dataset.depth) || 0;
@@ -82,7 +89,7 @@ export function usePivot({ index, count, layout, onSettle }: { index: number; co
     }
     const next = [...new Set([Math.floor(at + 0.004), Math.ceil(at - 0.004)])];
     setSeen(was => was.length === next.length && next.every(i => was.includes(i)) ? was : next);
-  }, []);
+  }, [held]);
 
   // Before the first paint, and again when a name, the order or the room changes, the current page is put in place at once.
   useLayoutEffect(() => {
@@ -138,27 +145,27 @@ export function usePivot({ index, count, layout, onSettle }: { index: number; co
         ? names.findIndex(name => name.contains(event.target as Node)) : -1;
       draw();
     };
-    let held: { x: number; left: number; time: number; moving: boolean } | null = null;
+    let pressed: { x: number; left: number; time: number; moving: boolean } | null = null;
     const down = (event: PointerEvent) => {
       if (event.button || !(event.target instanceof Element)) return;
       // The pages follow a finger without a script. The names don't scroll, so there it needs one too.
       if (!row.contains(event.target) && !(event.pointerType === "mouse" && event.target.matches(EMPTY))) return;
-      held = { x: event.clientX, left: box.scrollLeft, time: performance.now(), moving: false };
+      pressed = { x: event.clientX, left: box.scrollLeft, time: performance.now(), moving: false };
     };
     const move = (event: PointerEvent) => {
-      if (!held) return;
-      const by = event.clientX - held.x;
-      if (!held.moving && Math.abs(by) > 7) { held.moving = true; box.dataset.dragged = ""; }
-      if (held.moving) box.scrollLeft = held.left - by;
+      if (!pressed) return;
+      const by = event.clientX - pressed.x;
+      if (!pressed.moving && Math.abs(by) > 7) { pressed.moving = true; box.dataset.dragged = ""; }
+      if (pressed.moving) box.scrollLeft = pressed.left - by;
     };
     const up = (event: PointerEvent) => {
-      const was = held;
-      held = null;
+      const was = pressed;
+      pressed = null;
       if (!was?.moving) return;
       const by = event.clientX - was.x;
       const width = box.clientWidth || 1;
       const turned = Math.abs(by) > width * 0.2 || Math.abs(by) / (performance.now() - was.time) > 0.5;
-      const to = clamp(Math.round(was.left / width) - (turned ? Math.sign(by) : 0), 0, box.children.length - 1);
+      const to = clamp(Math.round(was.left / width) - (turned ? Math.sign(by) : 0), 0, count - 1);
       delete box.dataset.dragged;
       box.scrollTo({ left: to * width, behavior: still() ? "instant" : "smooth" });
       // The same press must not also open the tab it started on.
@@ -185,7 +192,7 @@ export function usePivot({ index, count, layout, onSettle }: { index: number; co
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
     };
-  }, [draw]);
+  }, [draw, count]);
 
   const [settled, setSettled] = useState(false);
   useEffect(() => {

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { runInNewContext } from "node:vm";
 import { Hono } from "hono";
-import { THEME_COLORS, type ThemeColor, themeColorOf } from "../shared/types.ts";
+import { START_THEMES, startThemeOf, THEME_COLORS, themeChoiceFor, type ThemeColor, themeColorOf } from "../shared/types.ts";
 import { ENCRYPTED_KEYS, keepLook, STORAGE_KEYS } from "../src/lib/storage.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
@@ -145,4 +145,21 @@ it("saves the color, ignores one it doesn't know, and is blue without one", asyn
   for (const themeColor of ["red", "", null, 7, "toString"]) assert.equal(await patch({ themeColor }), "graphite");
   assert.equal(await patch({ textSize: "large" }), "graphite");
   for (const value of [undefined, null, "red", 7]) assert.equal(themeColorOf(value), "blue");
+});
+
+it("saves the Start theme, ignores one it doesn't know, and is flat without one", async t => {
+  const broker = startTestBroker();
+  t.after(() => broker.close());
+  const { user } = await import("../server/store/db.ts");
+  const app = new Hono().route("/api", (await import("../server/routes/settings.ts")).settingsRoutes);
+  const patch = async (body: unknown) => {
+    const response = await app.request("/api/settings", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    assert.equal(response.status, 200);
+    return (await response.json() as { startTheme?: string }).startTheme;
+  };
+  assert.equal(user().settings.startTheme, undefined, "a profile from before there were themes");
+  for (const startTheme of START_THEMES) assert.equal(await patch({ startTheme }), startTheme);
+  for (const startTheme of ["glass", "", null, 7, "toString"]) assert.equal(await patch({ startTheme }), "after-dark");
+  for (const value of [undefined, null, "glass", 7]) assert.equal(startThemeOf(value), "flat");
+  assert.deepEqual(START_THEMES.map(theme => themeChoiceFor(theme, "system")), ["system", "system", "light", "dark"]);
 });

@@ -442,7 +442,7 @@ export function NotesPage() {
   }
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden">
+    <div className="note-panes flex h-full min-h-0 overflow-hidden">
       {/* Left hierarchical tree */}
       <aside
         aria-label={t("notes.treeAria")}

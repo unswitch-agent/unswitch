@@ -33,6 +33,18 @@ describe("Start", () => {
     assert.ok($("#main textarea"));
   });
 
+  it("uses Flat on a device that can't draw another theme, on every page, and says so once", async t => {
+    const said = () => app.getState().toasts.filter(({ text }) => text.includes("uses Flat")).length;
+    await open(t, { path: "/settings", settings: { startTheme: "daylight" } });
+    await until(() => said() === 1, "the message is shown");
+    assert.ok(!$("[data-wall]") && !$(".scene"));
+    await press("Unswitch, Start");
+    await until(() => $(".start-tile.uc-tile-live"), "Start is open");
+    assert.ok(!$("[data-stage]") && !$("[data-wall]") && $(".start-foot textarea"));
+    assert.deepEqual(tiles(), starter);
+    assert.equal(said(), 1);
+  });
+
   it("leaves a link to a new chat with a project alone", async t => {
     await open(t, { path: "/?project=p1" });
     await until(() => $("#main textarea"), "the new chat is open");
@@ -201,6 +213,29 @@ describe("editing tiles", () => {
     await until(() => savedTiles()?.length === 14, "the removal is saved");
     assert.deepEqual(tiles(), savedTiles());
     await until(() => document.activeElement?.id === "start-tile-files", "focus is on the next tile");
+  });
+
+  it("offers the same without editing first, from a right click", async t => {
+    await openStart(t);
+    const tile = $('.start-tile[data-tile="projects"]');
+    let event;
+    await act(async () => { event = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }); tile.querySelector("a").dispatchEvent(event); });
+    await until(() => $('[role="dialog"]'), "the options are open");
+    assert.ok(event.defaultPrevented, "the browser's own menu stays closed");
+    assert.ok(named("Edit tiles"), "nothing else is being edited");
+    await press("Wide", $('[role="dialog"]'));
+    await until(() => savedTiles()?.includes("projects wide"), "the size is saved");
+    await press("Remove from Start", $('[role="dialog"]'));
+    await until(() => savedTiles()?.length === 14, "the removal is saved");
+    await until(() => !$('[role="dialog"]') && document.activeElement?.closest(".start-tile"), "the keyboard is on another tile");
+  });
+
+  it("offers the options for the first tile on an empty Start too", async t => {
+    await openStart(t, { settings: { startLayout: "```wall\n```" } });
+    assert.equal(tiles().length, 0);
+    await act(async () => app.setState(s => ({ settings: { ...s.settings, startLayout: "```wall\nchat | small\n```" } })));
+    await act(async () => $('.start-tile[data-tile="chat"]').dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    await until(() => $('[role="dialog"]'), "the options are open");
   });
 
   it("does nothing past either end", async t => {

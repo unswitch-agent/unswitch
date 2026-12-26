@@ -1,6 +1,6 @@
 import { brandCopy } from "@shared/brand";
 import { isLoopbackHost } from "@shared/http-target";
-import { themeColorOf } from "@shared/types";
+import { startThemeOf, themeChoiceFor, themeColorOf } from "@shared/types";
 import { ErrorBoundary, lazyImport, OverlayErrorBoundary } from "@/design/ErrorBoundary";
 import { Logo } from "@/design/icons";
 import { Button, Spinner } from "@/design/ui";
@@ -30,7 +30,8 @@ const VoiceMode = lazyImport(() => import("@/features/voice/VoiceMode"), (m) => 
 
 /** Keeps theme, theme color, text size, HTML lang, and document title synchronized with settings. */
 function useAppearance() {
-  const theme = useApp((s) => s.settings.theme);
+  // Kept for the next start as it is shown, so a theme that is always dark doesn't open light.
+  const theme = useApp((s) => themeChoiceFor(startThemeOf(s.settings.startTheme), s.settings.theme));
   const color = useApp((s) => themeColorOf(s.settings.themeColor));
   const textSize = useApp((s) => s.settings.textSize);
   const locale = useLocale();

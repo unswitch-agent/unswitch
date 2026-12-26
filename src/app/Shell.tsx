@@ -4,6 +4,7 @@ import { Wordmark } from "@/design/icons";
 import { cn, Dot, IconButton, StatusPill, useDialogFocus } from "@/design/ui";
 import { PluginSidePanels } from "@/lib/pluginUi";
 import { ProjectMark } from "@/features/projects/shared";
+import { useSceneTheme } from "@/features/scene/sceneContext";
 import { useTodayAlerts } from "@/features/today/useTodayAlerts";
 import { modKey } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -47,6 +48,7 @@ import { taskWaits, useWaiting } from "./waiting";
 
 const ArtifactPanel = lazyImport(() => import("@/features/chat/ArtifactPanel"), m => m.ArtifactPanel);
 const NoteSideDrawer = lazyImport(() => import("@/features/notes/NoteSideDrawer"), m => m.NoteSideDrawer);
+const WallBehind = lazyImport(() => import("@/features/scene/WallBehind"), m => m.WallBehind);
 const PageCount = lazyImport(() => import("@/features/pages/PageCount"), m => m.PageCount);
 const KeepCurrent = lazyImport(() => import("@/features/pages/KeepCurrent"), m => m.KeepCurrent);
 
@@ -619,6 +621,7 @@ export function Shell() {
   const voiceOpen = useApp((s) => s.voiceFor !== null);
   const artifactId = useApp((s) => s.artifactId);
   const noteDrawerPath = useApp((s) => s.noteDrawerPath);
+  const theme = useSceneTheme();
   const plugins = useApp((s) => s.plugins);
   const enabledPluginIds = new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id));
   const location = useLocation();
@@ -669,7 +672,8 @@ export function Shell() {
 
       <div className="menu-beside">
         <main id="main" tabIndex={-1} className="safe-t flex min-w-0 flex-1 flex-col outline-none">
-          <div className="relative min-h-0 flex-1">
+          <div className={cn("relative min-h-0 flex-1", theme && "isolate")}>
+            {theme && <ErrorBoundary compact resetKey={theme}><Suspense fallback={null}><WallBehind theme={theme} /></Suspense></ErrorBoundary>}
             {!isChat && <div className="page-corner"><NavToggle /></div>}
             <ErrorBoundary variant="view" resetKey={`${location.pathname}${location.search}`}>
               <Outlet />

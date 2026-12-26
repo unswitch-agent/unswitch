@@ -1,0 +1,17 @@
+/* A small picture of each Start theme: five tiles on a wall, in the theme color. */
+
+.look-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 0.375rem; border-radius: 0.375rem; text-align: start; }
+.look-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.look-picture { --edge: 0px; --drop: none; --on: 0px 0px; position: relative; display: grid; width: 100%; overflow: hidden; border-radius: 0.25rem; padding: 0.875rem; gap: 0.25rem; aspect-ratio: 8 / 5; background: var(--wall, var(--bg)); box-shadow: inset 0 0 0 1px var(--line); forced-color-adjust: none; grid-template: 1fr 1fr / 2fr 2fr 1fr; }
+.look-choice[data-state="checked"] .look-picture { outline: 2px solid var(--accent); outline-offset: 2px; }
+.look-choice:hover .look-picture { filter: brightness(0.97); }
+.look-picture i { border-radius: 1px; background: var(--tile, var(--tile-accent)); box-shadow: var(--sides, 0 0 transparent), var(--shadow, 0 0 transparent); }
+.look-picture i:nth-child(1) { grid-row: span 2; }
+.look-picture i:nth-child(2) { --tile: var(--tile-deep); }
+.look-picture i:nth-child(3) { --tile: var(--paper, var(--surface)); }
+.look-picture i:nth-child(4) { --tile: var(--tint, var(--tile-tint)); }
+.look-picture i:nth-child(5) { --tile: var(--paper, var(--surface)); }
+.look-picture[data-look="flat-3d"] { --sides: 0 2px 0 color-mix(in oklab, var(--tile), #000 34%); --shadow: 0 6px 6px rgb(10 25 60 / 0.26); }
+@media (width >= 40rem) { .look-choice { width: 8.5rem; } }
+.look-picture[data-look="daylight"] { --wall: linear-gradient(112deg, #cfc6bb 12%, #f6ead8 12.5% 40%, #d5ccc1 40.5% 46%, #f8eddc 46.5% 78%, #cfc6bb 78.5%); --paper: #fff8ec; --tint: #dbe3ee; --sides: 1px 2px 0 color-mix(in oklab, var(--tile), #000 26%); --shadow: 5px 6px 2px rgb(74 58 44 / 0.42); }
+.look-picture[data-look="after-dark"] { --wall: radial-gradient(60% 70% at 92% 10%, color-mix(in oklab, var(--tile-accent), transparent 30%), transparent), radial-gradient(50% 60% at 6% 92%, #a8321866, transparent), #070b14; --paper: #151f35; --tint: color-mix(in oklab, var(--tile-accent), #0b1222 62%); --sides: 0 2px 0 color-mix(in oklab, var(--tile), #000 50%), 0 0 0 0.5px color-mix(in oklab, var(--tile-accent), #fff 20%); --shadow: 0 0 9px color-mix(in oklab, var(--tile-accent), transparent 45%); }

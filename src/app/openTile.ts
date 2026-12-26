@@ -7,12 +7,19 @@ let arrived = () => {};
 /** The page at a new address is on screen. */
 export const pageArrived = () => arrived();
 
-export function openTile(event: MouseEvent, go: (to: string) => void) {
-  if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+/** The tile someone opens, and where it goes. Null for a press that is something else, such as one that opens a new window. */
+export function pressedTile(event: MouseEvent): { link: HTMLAnchorElement; tile: HTMLElement } | null {
+  if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !(event.target instanceof Element)) return null;
   // A row on a tile opens what it names. The rest of the tile opens its page.
   const link = event.target.closest<HTMLAnchorElement>("a.uc-open, a.uc-row-link");
-  const tile = link?.closest(".uc-tile");
-  if (!link || !tile) return;
+  const tile = link?.closest<HTMLElement>(".uc-tile");
+  return link && tile ? { link, tile } : null;
+}
+
+export function openTile(event: MouseEvent, go: (to: string) => void) {
+  const pressed = pressedTile(event);
+  if (!pressed) return;
+  const { link, tile } = pressed;
   event.preventDefault();
   if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return go(link.pathname + link.search);
   const { top, right, bottom, left } = tile.getBoundingClientRect();
