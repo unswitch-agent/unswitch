@@ -2530,6 +2530,49 @@ export class DesktopAuthority {
       }
     };
 
+    /** One bounded command: it ends with its time, its output limit or the step, and a stop of the desktop finds it. */
+    const runAgentDesktop = async (args: string[], timeoutMs: number, stepSignal: AbortSignal): Promise<{ code: number | null; stdout: string } | null> => {
+      const binary = locateAgentDesktopOnHost(process.env[envName("AGENT_DESKTOP_PATH")]?.trim() || undefined);
+      if (!binary || stepSignal.aborted) return null;
+      const opts = {
+        agentDesktopHome: brokerDirectory(homeDir),
+        tmpDir: brokerDirectory(tmpDir),
+        dataDir: this.dataDir,
+      };
+      const childEnv = scrubbedAgentDesktopEnv({
+        TMPDIR: opts.tmpDir,
+        AGENT_DESKTOP_HOME: opts.agentDesktopHome,
+        ...(scope.session ? { AGENT_DESKTOP_SESSION: scope.session } : {}),
+      }) as Record<string, string>;
+      const child = spawnWrapped(wrapComputerUseCommand(binary, args, childEnv, opts), { cwd: opts.tmpDir, stdio: ["ignore", "pipe", "ignore"] });
+      this.preparations.set(child, "ad-" + id);
+      const stop = () => { child.kill("SIGKILL"); };
+      stepSignal.addEventListener("abort", stop, { once: true });
+      const timer = setTimeout(stop, timeoutMs);
+      timer.unref?.();
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      child.stdout?.on("data", (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes > MAX_STANDARD_BODY_BYTES) stop();
+        else chunks.push(chunk);
+      });
+      try {
+        const code = await new Promise<number | null>((resolve, reject) => {
+          child.once("error", reject);
+          child.once("close", resolve);
+        });
+        return { code, stdout: Buffer.concat(chunks).toString("utf8") };
+      } catch {
+        // It could not start, which both callers report as a step that did not work.
+        return null;
+      } finally {
+        clearTimeout(timer);
+        stepSignal.removeEventListener("abort", stop);
+        this.preparations.delete(child);
+      }
+    };
+
     const runCliFallback = async (cliArgs: string[], stepSignal: AbortSignal): Promise<boolean> => {
       validateScope();
       if (this.runFallbackCliOverride) {
@@ -2546,52 +2589,8 @@ export class DesktopAuthority {
         });
         return res.code === 0 && parseADResult(res.stdout, res.code).ok;
       }
-      const binary = locateAgentDesktopOnHost(process.env[envName("AGENT_DESKTOP_PATH")]?.trim() || undefined);
-      if (!binary) return false;
-      const opts = {
-        agentDesktopHome: brokerDirectory(homeDir),
-        tmpDir: brokerDirectory(tmpDir),
-        dataDir: this.dataDir,
-      };
-      const childEnv = scrubbedAgentDesktopEnv({
-        TMPDIR: opts.tmpDir,
-        AGENT_DESKTOP_HOME: opts.agentDesktopHome,
-        ...(scope.session ? { AGENT_DESKTOP_SESSION: scope.session } : {}),
-      }) as Record<string, string>;
-      const wrapped = wrapComputerUseCommand(binary, cliArgs, childEnv, opts);
-      const child = spawnWrapped(wrapped, { cwd: opts.tmpDir, stdio: ["ignore", "pipe", "ignore"] });
-      this.preparations.set(child, "ad-" + id);
-      const onAbort = () => {
-        try { child.kill("SIGKILL"); } catch { /* Already exited. */ }
-      };
-      stepSignal.addEventListener("abort", onAbort, { once: true });
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      child.stdout?.on("data", (chunk: Buffer) => {
-        bytes += chunk.length;
-        if (bytes > MAX_STANDARD_BODY_BYTES) {
-          try { child.kill("SIGKILL"); } catch { /* Already exited. */ }
-        } else {
-          chunks.push(chunk);
-        }
-      });
-      const timer = setTimeout(() => {
-        try { child.kill("SIGKILL"); } catch { /* Already exited. */ }
-      }, 12_000);
-      timer.unref?.();
-      try {
-        const code = await new Promise<number | null>((resolve, reject) => {
-          child.once("error", reject);
-          child.once("close", resolve);
-        });
-        return code === 0 && parseADResult(Buffer.concat(chunks).toString("utf8"), code).ok;
-      } catch {
-        return false;
-      } finally {
-        clearTimeout(timer);
-        stepSignal.removeEventListener("abort", onAbort);
-        this.preparations.delete(child);
-      }
+      const res = await runAgentDesktop(cliArgs, 12_000, stepSignal);
+      return res?.code === 0 && parseADResult(res.stdout, res.code).ok;
     };
 
     const verifyWindowFallback = async (windowId: string, stepSignal: AbortSignal): Promise<VerifyWindowResult | null> => {
@@ -2615,28 +2614,9 @@ export class DesktopAuthority {
         if (!parsedRes.ok || !parsedRes.data) return null;
         rawWins = parsedRes.data;
       } else {
-        const binary = locateAgentDesktopOnHost(process.env[envName("AGENT_DESKTOP_PATH")]?.trim() || undefined);
-        if (!binary) return null;
-        const opts = {
-          agentDesktopHome: brokerDirectory(homeDir),
-          tmpDir: brokerDirectory(tmpDir),
-          dataDir: this.dataDir,
-        };
-        const childEnv = scrubbedAgentDesktopEnv({
-          TMPDIR: opts.tmpDir,
-          AGENT_DESKTOP_HOME: opts.agentDesktopHome,
-          ...(scope.session ? { AGENT_DESKTOP_SESSION: scope.session } : {}),
-        }) as Record<string, string>;
-        const winArgs = req.app ? ["list-windows", "--app", req.app] : ["list-windows"];
-        const wrapped = wrapComputerUseCommand(binary, winArgs, childEnv, opts);
-        const child = spawnWrapped(wrapped, { cwd: opts.tmpDir, stdio: ["ignore", "pipe", "ignore"] });
-        const chunks: Buffer[] = [];
-        child.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
-        const code = await new Promise<number | null>((resolve) => {
-          child.once("error", () => resolve(1));
-          child.once("close", resolve);
-        });
-        const parsedRes = parseADResult(Buffer.concat(chunks).toString("utf8"), code ?? 1);
+        const res = await runAgentDesktop(req.app ? ["list-windows", "--app", req.app] : ["list-windows"], 6_000, stepSignal);
+        if (!res) return null;
+        const parsedRes = parseADResult(res.stdout, res.code ?? 1);
         if (!parsedRes.ok || !parsedRes.data) return null;
         rawWins = parsedRes.data;
       }

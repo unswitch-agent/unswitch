@@ -178,7 +178,7 @@ export class BrokerSlackChannel {
   }
 
   async enroll(input: unknown, signal?: AbortSignal): Promise<{ enrollmentId: string; account: SlackChannelAccount }> {
-    authorizeProviderSend();
+    await authorizeProviderSend();
     if (this.vault.locked) throw new Error("Unlock the vault before connecting Slack DM.");
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new Error("Provide valid Slack DM credentials and owner IDs.");

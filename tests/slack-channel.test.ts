@@ -73,6 +73,16 @@ describe("Phase 3 A5 dedicated Slack owner-only DM channel", () => {
     });
 
     try {
+      let asked = 0;
+      const refusing: typeof fetch = async () => { asked++; return new Response("{}"); };
+      const refused = new BrokerSlackChannel(vault, dir, { fetchImpl: refusing, wsFactory: () => fakeWs, now: () => nowMs });
+      await assert.rejects(
+        withProviderAuthority(async () => { throw new Error("Permission was withdrawn."); }, () =>
+          refused.enroll({ botToken: TEST_BOT_TOKEN, appToken: TEST_APP_TOKEN, workspaceId: WORKSPACE_ID, ownerUserId: OWNER_ID })),
+        /Permission was withdrawn/,
+      );
+      assert.equal(asked, 0, "no token leaves before the permission is confirmed");
+
       const enrolled = await withProviderAuthority(async () => {}, () =>
         channel.enroll({
           botToken: TEST_BOT_TOKEN,

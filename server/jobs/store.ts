@@ -28,6 +28,9 @@ const MAX_COMPLETED_OCCURRENCES = 200;
 const MAX_EVENTS = 1000;
 const MAX_HANDLED_REQUESTS = 500;
 
+/** The ID follows from the goal, so a later delivery finds the same definition. */
+export const goalJobId = (goalId: string) => `job_goal_${goalId}`;
+
 let inboxRevisionCounter = 0;
 
 export const DEFAULT_JOB_BUDGET: JobBudgetLimits = {
@@ -470,57 +473,76 @@ export function getJobDetail(userId: string, runId: string): JobDetail | null {
   };
 }
 
-/** D5: Mirror legacy schedules & Today goals into stable JobDefinitions without duplicating history. */
-export function syncLegacyDefinitions(userId: string): number {
+/**
+ * A definition repeats the words of the goal or watch it was made from, so it has to go when that goes.
+ * One whose outcome is still unknown stays until it is settled, because Today asks the person about it.
+ * Definitions of schedules were never used: every one that an earlier version saved is dropped.
+ */
+function withoutOrphans(jobs: JobsState, { today, triggers }: Pick<UserState, "today" | "triggers">): JobsState {
+  const goals = new Set(today?.goals.map((goal) => goal.id));
+  const watches = new Set(triggers?.definitions.map((trigger) => trigger.id));
+  const unsettled = new Set(
+    jobs.effects.filter((e) => e.state === "pending" || e.state === "uncertain").map((e) => e.runId),
+  );
+  const orphaned = ({ jobId, origin, sourceRefId = "" }: JobDefinition) => {
+    const runs = jobs.occurrences.filter((o) => o.jobId === jobId);
+    // A draft that a deleted watch had already prepared is still the person's to read.
+    if (origin === "trigger") return !watches.has(sourceRefId) && !runs.length;
+    if (origin !== "schedule" && (origin !== "today-goal" || goals.has(sourceRefId))) return false;
+    return runs.every((o) => isTerminalJobState(o.state) && !unsettled.has(o.runId));
+  };
+  const gone = new Set(jobs.definitions.filter(orphaned).map((d) => d.jobId));
+  if (!gone.size) return jobs;
+  const runs = new Set(jobs.occurrences.filter((o) => gone.has(o.jobId)).map((o) => o.runId));
+  const keep = (item: { runId: string }) => !runs.has(item.runId);
+  const keepKeys = <T>(record: Record<string, T>) =>
+    Object.fromEntries(Object.entries(record).filter(([key]) => !runs.has(key.split("::")[0]!)));
+  return {
+    ...jobs,
+    definitions: jobs.definitions.filter((d) => !gone.has(d.jobId)),
+    occurrences: jobs.occurrences.filter(keep),
+    steps: keepKeys(jobs.steps),
+    checkpoints: keepKeys(jobs.checkpoints),
+    reviews: jobs.reviews.filter(keep),
+    effects: jobs.effects.filter(keep),
+    events: jobs.events.filter(keep),
+    handledRequests: keepKeys(jobs.handledRequests),
+  };
+}
+
+/** Gives every Today goal the definition that its delivery needs, and drops those whose source was deleted. */
+export function syncJobDefinitions(userId: string): void {
   const state = user(userId);
-  let synced = 0;
-  const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  commitJobs(userId, (jobs) => {
-    for (const sched of state.schedules) {
-      const jobId = `job_sched_${sched.id}`;
-      if (jobs.definitions.some((d) => d.jobId === jobId)) continue;
-      jobs.definitions.push({
-        jobId,
-        ownerId: userId,
-        origin: "schedule",
-        sourceRefId: sched.id,
-        projectId: sched.projectId,
-        title: sched.name,
-        goal: sched.prompt,
-        trigger: { kind: "schedule", scheduleId: sched.id, timezone: localTz },
-        scopeRevision: 1,
-        planRevision: 1,
-        budget: { ...DEFAULT_JOB_BUDGET },
-        enabled: sched.enabled,
-        createdAt: sched.createdAt,
-        updatedAt: sched.updatedAt,
-      });
-      synced++;
-    }
-    for (const goal of state.today?.goals ?? []) {
-      const jobId = `job_goal_${goal.id}`;
-      if (jobs.definitions.some((d) => d.jobId === jobId)) continue;
-      jobs.definitions.push({
-        jobId,
-        ownerId: userId,
-        origin: "today-goal",
-        sourceRefId: goal.id,
-        projectId: goal.projectId,
-        title: goal.objective.slice(0, 100),
-        goal: goal.objective,
-        trigger: { kind: "manual" },
-        scopeRevision: 1,
-        planRevision: 1,
-        budget: { ...DEFAULT_JOB_BUDGET },
-        enabled: goal.status !== "cancelled" && goal.status !== "completed",
-        createdAt: goal.createdAt,
-        updatedAt: goal.updatedAt,
-      });
-      synced++;
-    }
+  const jobs = ensureJobsState(state);
+  const known = new Set(jobs.definitions.map((d) => d.jobId));
+  const missing = (state.today?.goals ?? []).filter((goal) => !known.has(goalJobId(goal.id)));
+  const next = withoutOrphans(jobs, state);
+  if (!missing.length && next === jobs) return;
+  commitPermission(state, {
+    jobs: {
+      ...next,
+      definitions: [
+        ...next.definitions,
+        ...missing.map((goal): JobDefinition => ({
+          jobId: goalJobId(goal.id),
+          ownerId: userId,
+          origin: "today-goal",
+          sourceRefId: goal.id,
+          projectId: goal.projectId,
+          title: goal.objective.slice(0, 100),
+          goal: goal.objective,
+          trigger: { kind: "manual" },
+          scopeRevision: 1,
+          planRevision: 1,
+          budget: { ...DEFAULT_JOB_BUDGET },
+          enabled: goal.status !== "cancelled" && goal.status !== "completed",
+          createdAt: goal.createdAt,
+          updatedAt: goal.updatedAt,
+        })),
+      ],
+    },
   });
-  if (synced > 0) publishJobs(userId);
-  return synced;
+  publishJobs(userId);
 }
 
 export function stopOccurrencesForDefinition(userId: string, jobId: string, now = Date.now()): number {

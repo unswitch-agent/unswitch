@@ -157,6 +157,9 @@ let loaded = false;
 let dirty = false;
 let scrubbedOnLoad = false;
 
+/** The most streamed text a crash can lose. */
+const STREAM_SAVE_MS = 1_000;
+
 const IMAGE_NOT_KEPT = "[A screenshot or image was returned here. Images from tools are held in memory only and were not saved.]";
 
 /**
@@ -203,7 +206,7 @@ export function messagesForStorage(messages: UserState["messages"]): UserState["
   }))]));
 }
 
-let saveTimer: NodeJS.Timeout | null = null;
+let saveTimer: { due: number; timer: NodeJS.Timeout } | null = null;
 
 /** Older Telegram conversations persisted the private reply adapter as a tool step.
  * Its name is independent of the user-editable conversation title. */
@@ -323,10 +326,8 @@ function stateForDisk(): string {
 }
 
 function writeState(preserveCheckpoint = false): void {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
+  if (saveTimer) clearTimeout(saveTimer.timer);
+  saveTimer = null;
   ensureLoaded();
   privateDir(DATA_DIR);
   if (!preserveCheckpoint) recoverPermissionFile(stateFile());
@@ -353,18 +354,34 @@ export function savePermissions(preserveCheckpoint = false): void {
   writeState(preserveCheckpoint);
 }
 
-export function save(): void {
+function saveWithin(ms: number): void {
   dirty = true;
-  if (isSealed()) return flush();
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => {
+  const due = Date.now() + ms;
+  if (saveTimer && saveTimer.due <= due) return;
+  if (saveTimer) clearTimeout(saveTimer.timer);
+  const timer = setTimeout(() => {
     saveTimer = null;
     try {
       flush();
     } catch (err) {
       console.error("[store] could not save state:", scrubLogMessage(err));
     }
-  }, 200);
+  }, ms);
+  saveTimer = { due, timer };
+}
+
+export function save(): void {
+  if (!isSealed()) return saveWithin(200);
+  dirty = true;
+  flush();
+}
+
+/**
+ * For text that is still streaming in. A save rewrites the profile, so saving every piece would keep the
+ * runtime busy with nothing else. Any other save includes the text, and a stop of the runtime flushes it.
+ */
+export function saveSoon(): void {
+  saveWithin(STREAM_SAVE_MS);
 }
 
 export function user(userId: string = LOCAL_USER): UserState {

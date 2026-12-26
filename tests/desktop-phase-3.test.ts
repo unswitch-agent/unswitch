@@ -206,6 +206,31 @@ async function setupAuthority(opts: {
   return { dir, host, authority, scope, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
+test("a window check that never answers ends with its step and stays visible to a stop meanwhile", { skip: process.platform !== "darwin", timeout: 15_000 }, async t => {
+  const env = await setupAuthority({ fullControl: false });
+  const binary = path.join(env.dir, "agent-desktop");
+  fs.writeFileSync(binary, "#!/bin/sh\nexec /bin/sleep 60\n", { mode: 0o700 });
+  const previous = process.env.UNSWITCH_AGENT_DESKTOP_PATH;
+  process.env.UNSWITCH_AGENT_DESKTOP_PATH = binary;
+  t.after(() => {
+    if (previous === undefined) delete process.env.UNSWITCH_AGENT_DESKTOP_PATH;
+    else process.env.UNSWITCH_AGENT_DESKTOP_PATH = previous;
+    env.cleanup();
+  });
+  // The first command of a conversation makes this folder.
+  fs.mkdirSync(path.join(env.dir, "child-work", "ad-" + env.scope), { recursive: true, mode: 0o700 });
+  const step = new AbortController();
+  const batch = env.authority.runBatch({ scope: env.scope, windowId: "4201", app: "Reader", actions: [{ action: "click", x: 0.1, y: 0.1 }, { action: "click", x: 0.2, y: 0.2 }] }, step.signal);
+  const early = await Promise.race([
+    batch.then(() => "finished", (error: Error) => error.message),
+    (async () => { while (!step.signal.aborted && !env.authority.preparationChildren().length) await new Promise(resolve => setTimeout(resolve, 5)); })(),
+  ]);
+  step.abort();
+  assert.equal(early, undefined, "the check started and is still waiting");
+  await assert.rejects(batch);
+  assert.equal(env.authority.preparationChildren().length, 0);
+});
+
 test("Live Desktop broker can restore a selected unfocused workbook only if its owner and window still match", async () => {
   const live = { sessionId: "fixture_restore", selectedApps: ["Microsoft Excel"], paused: false };
   const base = makeFakeHelper();

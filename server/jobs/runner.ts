@@ -5,7 +5,7 @@ import type { ModelRef } from "../../shared/types.ts";
 import { activeRunCount, clearRunTimer, hasScheduledCapacity, MAX_CONCURRENT_SCHEDULED_RUNS, reserveScheduledSlot } from "../schedules/runner.ts";
 import { user } from "../store/db.ts";
 import { applyJobTransition, isTerminalJobState } from "./state-machine.ts";
-import { appendJobEvent, commitJobs, publishJobs, syncLegacyDefinitions } from "./store.ts";
+import { appendJobEvent, commitJobs, publishJobs, syncJobDefinitions } from "./store.ts";
 
 export interface RecoveryReport {
   fenced: number;
@@ -24,7 +24,7 @@ export function recoverJobsOnStartup(
   userId: string,
   opts: { restoredFromBackup?: boolean; now?: number } = {},
 ): RecoveryReport {
-  syncLegacyDefinitions(userId);
+  syncJobDefinitions(userId);
   const state = user(userId);
   const now = opts.now ?? Date.now();
   const report: RecoveryReport = { fenced: 0, markedUncertain: 0, requeued: 0, quarantined: 0, expired: 0 };

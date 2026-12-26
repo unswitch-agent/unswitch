@@ -10,7 +10,7 @@ import { matchingPrivateTokens } from "../disclosure/precheck.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { notificationKey, shouldSuppressNotification } from "../../shared/notification-dedup.ts";
-import { getJobsView } from "../jobs/store.ts";
+import { getJobsView, syncJobDefinitions } from "../jobs/store.ts";
 import { listTriggerSummaries } from "../triggers/store.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { emit, flush, newId, save, user, type UserState } from "../store/db.ts";
@@ -394,6 +394,7 @@ export function deleteCompletedToday(
   for (const id of goalIds) delete assignments[id];
   const next: TodayData = { ...data, items, goals, assignments };
   commitPermission(state, { today: next });
+  if (deletedGoals) syncJobDefinitions(uid);
   publishToday(uid);
   return { deletedCount };
 }

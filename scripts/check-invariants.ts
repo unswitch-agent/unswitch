@@ -793,6 +793,9 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
                   });
                 }
               }
+              if (ts.isIdentifier(expr) && expr.text === "authorizeProviderSend" && ts.isExpressionStatement(node.parent)) {
+                violations.push({ rule: "awaited-authority", file: relPath, line, message: "Await authorizeProviderSend(): the send must not start before the permission is confirmed." });
+              }
               if (ts.isIdentifier(expr) && expr.text === "eval") {
                 metrics.dangerousHtmlOrEval++;
                 violations.push({ rule: "ratchet-checks", file: relPath, line, message: "Forbidden eval() call." });

@@ -18,7 +18,7 @@ import {
 import { newId, user, type UserState } from "../store/db.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
-import { stopOccurrencesForDefinition } from "../jobs/store.ts";
+import { stopOccurrencesForDefinition, syncJobDefinitions } from "../jobs/store.ts";
 import { computeLocalNoteDiff, digestNoteContent } from "./note-diff.ts";
 
 export const DEFAULT_DEBOUNCE_MS = 60_000;
@@ -251,6 +251,7 @@ export function deleteTrigger(
   if (found && opts.stopActiveOccurrence) {
     stopOccurrencesForDefinition(userId, triggerJobId(triggerId));
   }
+  if (found) syncJobDefinitions(userId);
   return found;
 }
 
