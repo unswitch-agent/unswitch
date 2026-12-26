@@ -5,14 +5,23 @@ import { useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import type { Chat, Project } from "@shared/types";
 import { Check, FolderClosed, FolderMinus, FolderPlus, Search } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useId, useMemo, useState } from "react";
 import { ProjectMark } from "./shared";
 
-/** Modal to move a single chat into an existing project, create a new project inline, or remove it from its project. */
-export function MoveChatToProjectModal({ chat, onClose }: { chat: Chat; onClose: () => void }) {
+/** Modal to move one or more selected chats into an existing project, create a new project inline, or remove them from projects. */
+export function MoveChatsToProjectModal({
+  chats,
+  onClose,
+  onMoved,
+}: {
+  chats: Chat[];
+  onClose: () => void;
+  onMoved?: () => void;
+}) {
   const t = useT();
   const projects = useApp((s) => s.projects);
   const [query, setQuery] = useState("");
+  const nameId = useId();
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(projects.length === 0);
   const [newName, setNewName] = useState("");
@@ -25,21 +34,30 @@ export function MoveChatToProjectModal({ chat, onClose }: { chat: Chat; onClose:
     [q, sorted],
   );
 
+  const hasAnyProject = chats.some((c) => c.projectId !== null);
+  const allInProject = (projectId: string) => chats.length > 0 && chats.every((c) => c.projectId === projectId);
+  const chatIds = chats.map((c) => c.id);
+  const single = chats.length === 1 ? chats[0] : undefined;
+
   const moveTo = async (targetProjectId: string | null) => {
-    if (busy) return;
-    if (targetProjectId === chat.projectId) {
+    if (busy || chatIds.length === 0) return;
+    if (targetProjectId !== null && allInProject(targetProjectId)) {
+      onMoved?.();
       onClose();
       return;
     }
     setBusy(true);
-    const moved = await useApp.getState().moveChatToProject(chat.id, targetProjectId);
+    const moved = await useApp.getState().moveChatsToProject(chatIds, targetProjectId);
     setBusy(false);
-    if (moved) onClose();
+    if (moved) {
+      onMoved?.();
+      onClose();
+    }
   };
 
   const createAndMove = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || chatIds.length === 0) return;
     const trimmed = newName.trim();
     if (!trimmed) {
       setNewError(t("projects.nameRequired"));
@@ -53,9 +71,10 @@ export function MoveChatToProjectModal({ chat, onClose }: { chat: Chat; onClose:
       return;
     }
     useApp.getState().upsertProject(created);
-    const moved = await useApp.getState().moveChatToProject(chat.id, created.id);
+    const moved = await useApp.getState().moveChatsToProject(chatIds, created.id);
     setBusy(false);
     if (moved) {
+      onMoved?.();
       onClose();
     } else {
       setCreating(false);
@@ -70,11 +89,17 @@ export function MoveChatToProjectModal({ chat, onClose }: { chat: Chat; onClose:
       open
       onOpenChange={(open) => !open && !busy && onClose()}
       size="sm"
-      title={chat.projectId ? t("chatMenu.changeProject") : t("chatMenu.moveToProject")}
-      description={<span className="block [overflow-wrap:anywhere]">{t("chatMenu.moveToProjectDesc", { title: chat.title })}</span>}
+      title={single
+        ? t(single.projectId ? "chatMenu.changeProject" : "chatMenu.moveToProject")
+        : t("chatMenu.moveSelectedTitle", { count: chats.length })}
+      description={
+        <span className="block [overflow-wrap:anywhere]">
+          {single ? t("chatMenu.moveToProjectDesc", { title: single.title }) : t("chatMenu.moveSelectedDesc", { count: chats.length })}
+        </span>
+      }
     >
       <div className="space-y-3">
-        {chat.running && <Notice tone="warn">{t("chatMenu.moveRunningNotice")}</Notice>}
+        {chats.some((c) => c.running) && <Notice tone="warn">{t(single ? "chatMenu.moveRunningNotice" : "projects.moveRunningNotice")}</Notice>}
 
         {projects.length > 4 && (
           <div className="relative">
@@ -93,7 +118,7 @@ export function MoveChatToProjectModal({ chat, onClose }: { chat: Chat; onClose:
         {projects.length > 0 && (
           <div className="space-y-1">
             {filtered.map((p) => {
-              const current = chat.projectId === p.id;
+              const current = allInProject(p.id);
               return (
                 <button
                   key={p.id}
@@ -120,7 +145,7 @@ export function MoveChatToProjectModal({ chat, onClose }: { chat: Chat; onClose:
           </div>
         )}
 
-        {chat.projectId && (
+        {hasAnyProject && (
           <button
             type="button"
             disabled={busy}
@@ -157,9 +182,9 @@ export function MoveChatToProjectModal({ chat, onClose }: { chat: Chat; onClose:
             </button>
           ) : (
             <form onSubmit={createAndMove} className="space-y-3">
-              <Field label={t("common.name")} htmlFor="move-new-project-name" error={newError}>
+              <Field label={t("common.name")} htmlFor={nameId} error={newError}>
                 <TextInput
-                  id="move-new-project-name"
+                  id={nameId}
                   value={newName}
                   onChange={(e) => {
                     setNewName(e.target.value);
@@ -243,25 +268,13 @@ export function AddExistingChatsModal({ project, onClose }: { project: Project; 
   const submit = async () => {
     if (busy || activeSelected.length === 0) return;
     setBusy(true);
-    const failed: string[] = [];
-    let movedCount = 0;
-    const silent = activeSelected.length > 1;
-    for (const id of activeSelected) {
-      const res = await useApp.getState().moveChatToProject(id, project.id, { silent });
-      if (res) movedCount++;
-      else failed.push(id);
-    }
+    const moved = await useApp.getState().moveChatsToProject(activeSelected, project.id);
     setBusy(false);
-    if (silent && movedCount > 0) {
-      useApp.getState().toast(
-        movedCount === 1
-          ? t("chatMenu.movedToProjectToast", { project: project.name })
-          : t("projects.movedChatsToast", { count: movedCount, project: project.name }),
-        "ok",
-      );
-    }
-    if (failed.length === 0) onClose();
-    else setSelected(failed);
+    if (!moved) return;
+    const movedIds = new Set(moved.map((c) => c.id));
+    const left = activeSelected.filter((id) => !movedIds.has(id));
+    if (left.length === 0) onClose();
+    else setSelected(left);
   };
 
   return (

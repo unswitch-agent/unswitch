@@ -21,7 +21,7 @@ import { ModelPicker } from "./ModelPicker";
 import { NewChatComposer } from "./NewChatComposer";
 import { PENDING_REVIEW, useChatScroll } from "./useChatScroll";
 
-const MoveChatToProjectModal = lazyImport(() => import("@/features/projects/MoveChatModals"), (m) => m.MoveChatToProjectModal);
+const MoveChatsToProjectModal = lazyImport(() => import("@/features/projects/MoveChatModals"), (m) => m.MoveChatsToProjectModal);
 const AgentActivityPanel = lazyImport(() => import("./AgentActivityPanel"), (m) => m.AgentActivityPanel);
 const ChatToScheduleModal = lazyImport(() => import("@/features/schedules/ScheduleTaskModal"), (m) => m.ChatToScheduleModal);
 
@@ -333,7 +333,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
       )}
       {chat && movingProject && (
         <Suspense fallback={null}>
-          <MoveChatToProjectModal chat={chat} onClose={() => setMovingProject(false)} />
+          <MoveChatsToProjectModal chats={[chat]} onClose={() => setMovingProject(false)} />
         </Suspense>
       )}
       {chat && scheduling && (

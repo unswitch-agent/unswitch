@@ -9,7 +9,7 @@ import { BrainCircuit, CalendarClock, Ellipsis, FolderInput, FolderMinus, Panels
 import { Suspense, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
-const MoveChatToProjectModal = lazyImport(() => import("@/features/projects/MoveChatModals"), (m) => m.MoveChatToProjectModal);
+const MoveChatsToProjectModal = lazyImport(() => import("@/features/projects/MoveChatModals"), (m) => m.MoveChatsToProjectModal);
 const ChatToScheduleModal = lazyImport(() => import("@/features/schedules/ScheduleTaskModal"), (m) => m.ChatToScheduleModal);
 
 export function ChatMenu({
@@ -117,7 +117,7 @@ export function ChatMenu({
           {chat.projectId ? t("chatMenu.changeProject") : t("chatMenu.moveToProject")}
         </MenuItem>
         {chat.projectId && (
-          <MenuItem icon={<FolderMinus className="size-4" />} onSelect={() => void useApp.getState().moveChatToProject(chat.id, null)}>
+          <MenuItem icon={<FolderMinus className="size-4" />} onSelect={() => void useApp.getState().moveChatsToProject([chat.id], null)}>
             {t("chatMenu.removeFromProject")}
           </MenuItem>
         )}
@@ -150,7 +150,7 @@ export function ChatMenu({
 
       {dialog === "move" && (
         <Suspense fallback={null}>
-          <MoveChatToProjectModal chat={chat} onClose={() => setDialog(null)} />
+          <MoveChatsToProjectModal chats={[chat]} onClose={() => setDialog(null)} />
         </Suspense>
       )}
 
