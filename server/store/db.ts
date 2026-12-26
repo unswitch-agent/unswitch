@@ -245,24 +245,7 @@ function ensureLoaded(): void {
   loaded = true;
   // Work that was running when the runtime last stopped cannot be resumed; mark it clearly instead.
   for (const state of Object.values(db.users)) {
-    migrate(state, (db.version ?? 1) < 2);
-    if ((db.version ?? 1) < 2) {
-      for (const folder of state.folders) {
-        folder.writePolicy = "ask";
-        delete (folder as FolderGrant & { askBeforeWrite?: boolean }).askBeforeWrite;
-      }
-      for (const task of state.schedules) {
-        task.createdBy = "assistant";
-        task.approvedUrls = [];
-        task.privateContext = true;
-        const chat = state.chats.find(c => c.id === task.lastRunChatId);
-        if (chat) {
-          chat.scheduledTaskId = task.id;
-          const initial = state.messages[chat.id]?.find(m => m.role === "user");
-          if (initial) initial.scheduleApprovedUrls = [];
-        }
-      }
-    }
+    migrate(state);
     watchChats(state);
     // Screenshots an earlier version wrote into the state file: dropped here, and gone from the
     // file itself at the next save.
@@ -288,7 +271,6 @@ function ensureLoaded(): void {
           overflow: true, incomplete: true, scheduleBound: true };
         scrubbedOnLoad = true;
       }
-      if ("reviewedDrafts" in chat) { delete chat.reviewedDrafts; scrubbedOnLoad = true; }
       chat.running = false;
       chat.waiting = null;
     }
@@ -312,7 +294,6 @@ function ensureLoaded(): void {
       }
     }
   }
-  if ((db.version ?? 1) < 2) { db.version = 2; scrubbedOnLoad = true; }
   if (scrubbedOnLoad) save();
 }
 
@@ -436,9 +417,8 @@ export function user(userId: string = LOCAL_USER): UserState {
 }
 
 /** Take over all spellings of a newly listed toolkit without carrying over unverified grants. */
-function migrateOtherApps(state: UserState, legacy: boolean, missing: Set<AppId>) {
-  const oldSchedule = state.settings.scheduledConnectors ?? {};
-  state.settings.scheduledConnectors = legacy ? {} : oldSchedule;
+function migrateOtherApps(state: UserState, missing: Set<AppId>) {
+  const schedule = (state.settings.scheduledConnectors ??= {});
   const promoted = new Map<AppId, OtherApp[]>();
   state.otherApps = state.otherApps.filter(other => {
     const app = builtInToolkitApp(other.id);
@@ -446,10 +426,10 @@ function migrateOtherApps(state: UserState, legacy: boolean, missing: Set<AppId>
     promoted.set(app, [...(promoted.get(app) ?? []), other]);
     return false;
   });
-  for (const key of Object.keys(oldSchedule)) {
+  for (const key of Object.keys(schedule)) {
     const app = key.startsWith("other:") && builtInToolkitApp(key.slice(6));
     if (!app) continue;
-    delete state.settings.scheduledConnectors[key];
+    delete schedule[key];
     // A missing policy row may have left only its schedule switch behind.
     if (missing.has(app) && !promoted.has(app)) promoted.set(app, []);
     scrubbedOnLoad = true;
@@ -459,7 +439,7 @@ function migrateOtherApps(state: UserState, legacy: boolean, missing: Set<AppId>
   for (const conn of state.connections) {
     const prior = promoted.get(conn.app);
     if (!prior) continue;
-    state.settings.scheduledConnectors[conn.app] = false;
+    schedule[conn.app] = false;
     // A saved installation may coexist with an older alias. Keep the most
     // restrictive choices, including an explicit Off across recovery retries.
     if (prior.some(other => other.access === "off")) {
@@ -485,7 +465,7 @@ function migrateOtherApps(state: UserState, legacy: boolean, missing: Set<AppId>
 }
 
 /** Ensures newly introduced required collections exist on a loaded user state. */
-function migrate(state: UserState, legacy: boolean): void {
+function migrate(state: UserState): void {
   state.folders ??= [];
   state.artifacts ??= [];
   state.memories ??= [];
@@ -595,7 +575,7 @@ function migrate(state: UserState, legacy: boolean): void {
       live: true,
     };
   });
-  migrateOtherApps(state, legacy, missingConnectors);
+  migrateOtherApps(state, missingConnectors);
   if (missingConnectors.size) state.checkRetainedConnectors = [...missingConnectors];
   else delete state.checkRetainedConnectors;
   for (const conn of state.connections) refreshAccountLabels(conn, state.settings.locale);

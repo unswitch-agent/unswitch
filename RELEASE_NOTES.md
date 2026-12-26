@@ -1,5 +1,9 @@
 # Release Notes
 
+## Unreleased
+
+- **Upgrading from v0.1.3 or earlier takes one more step.** This version no longer converts a profile that is not encrypted. Open it once with v0.1.22 first, then update. An older profile is left as it is, and Unswitch says so when it starts.
+
 ## v0.1.22
 
 - **Themes with real light and depth.** **Settings → Appearance → Theme** now offers **Flat 3D**, **Daylight**, with the sun coming in through a window, and **After dark**, lit by neon. Tiles fly in and turn over in 3D, and pages, menus, dialogs and side panels stand on the same wall. **Flat** stays the default, looks as it did and is the lightest. A device that can't draw 3D uses it by itself. The earlier Theme choice is now called **Light or dark**.

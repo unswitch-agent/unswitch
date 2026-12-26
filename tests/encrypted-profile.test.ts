@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
-  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,7 +10,6 @@ import {
   renameSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -19,11 +17,12 @@ import test, { type TestContext } from "node:test";
 import { DATA_DIR, freshUserState } from "../server/store/db.ts";
 import { decryptVault, encryptVault } from "../server/store/keyring/index.ts";
 import { loadHeader, unlockProfile } from "../server/store/profile.ts";
+import { OlderProfileError } from "../server/store/profile-setup.ts";
 import { CHATS, CHATS_FORMAT, PROFILE, STATE, VAULT } from "../server/store/profile-files.ts";
 import { openRoot, readRecoveryFile, type KeySource } from "../server/store/profile-keys.ts";
 import { restoreSnapshot, verifySnapshot } from "../server/store/profile-restore.ts";
 import { readBlob, writeBlob } from "../server/store/sealed-blobs.ts";
-import { decryptRecord, encryptRecord, isSealed, seal, unseal } from "../server/store/sealed.ts";
+import { decryptRecord, encryptRecord, isSealed, seal, subkey, unseal } from "../server/store/sealed.ts";
 
 const marker = "synthetic-confidential-record";
 const fileId = "art_abc0123400000001";
@@ -34,10 +33,9 @@ function fixture(t: TestContext) {
   mkdirSync(dir);
   const map = new Map<string, Buffer>();
   let creates = 0;
-  const legacy = randomBytes(32);
   const status = { backend: "env" as const, detail: "fixture" };
   const keys: KeySource = {
-    legacy: () => ({ key: legacy, status }),
+    earlier: () => false,
     async open(slot, create) {
       if (create) {
         creates++;
@@ -67,10 +65,21 @@ function fixture(t: TestContext) {
   };
   const bytes = JSON.stringify({ version: 2, users: { local: oldState } });
   const secrets = JSON.stringify({ credentials: {}, blobs: { private: marker } });
-  function seed() {
+  /** What Unswitch has saved in a profile of this format after some use. */
+  async function fill() {
+    const opened = await unlockProfile(dir, options);
+    writeFileSync(join(dir, STATE), seal("state", "main", Buffer.from(bytes)));
+    writeFileSync(join(dir, VAULT), encryptVault(secrets, opened.vaultKey.key));
+    mkdirSync(join(dir, "chat-files"));
+    writeBlob(join(dir, "chat-files", fileId), "chat-files/" + fileId, Buffer.from(marker));
+    opened.close();
+    return opened.id;
+  }
+  /** What 0.1.3 and earlier saved, without encryption. */
+  function older() {
     for (const folder of ["broker-private", "chat-files", "notes/empty", "memory-index"])
       mkdirSync(join(dir, folder), { recursive: true });
-    writeFileSync(join(dir, VAULT), encryptVault(secrets, legacy));
+    writeFileSync(join(dir, VAULT), encryptVault(secrets, randomBytes(32)));
     writeFileSync(join(dir, "state.json"), bytes);
     writeFileSync(join(dir, "state.json.bak"), marker);
     writeFileSync(join(dir, "notes", marker + ".md"), marker);
@@ -82,8 +91,8 @@ function fixture(t: TestContext) {
     base,
     options,
     keys,
-    legacy,
-    seed,
+    fill,
+    older,
     bytes,
     secrets,
     map,
@@ -100,9 +109,9 @@ function inspect(root: string) {
     else assert.ok(!readFileSync(path).includes(marker), "cleartext in " + file.name);
   }
 }
-test("upgrade retains state, original vault, files and external paths across two cold opens and a move", async (t) => {
+test("a profile keeps its state, vault, files and external paths across two cold opens and a move", async (t) => {
   const f = fixture(t);
-  f.seed();
+  await f.fill();
   const external = join(f.base, "external");
   mkdirSync(join(external, ".obsidian"), { recursive: true });
   const file = join(external, "outside.md");
@@ -110,17 +119,12 @@ test("upgrade retains state, original vault, files and external paths across two
   const before = statSync(file);
   const original = await unlockProfile(f.dir, f.options);
   const runtime = Buffer.from(original.runtimeKey);
-  assert.equal(unseal("state", "main", readFileSync(join(f.dir, STATE))).toString(), f.bytes);
-  assert.equal(decryptVault(readFileSync(join(f.dir, VAULT), "utf8"), original.vaultKey.key), f.secrets);
-  assert.equal(readBlob(join(f.dir, "chat-files", fileId), "chat-files/" + fileId).toString(), marker);
   assert.throws(() => decryptVault(readFileSync(join(f.dir, VAULT), "utf8"), runtime));
   await assert.rejects(unlockProfile(f.dir, f.options), /in use/);
   assert.ok(isSealed());
-  original.finishMigration();
   original.close();
   inspect(f.dir);
   assert.ok(statSync(join(f.dir, "state.json")).isDirectory());
-  assert.equal(existsSync(join(f.dir, "memory-index")), false);
   const moved = join(f.base, "moved");
   renameSync(f.dir, moved);
   for (let i = 0; i < 2; i++) {
@@ -129,6 +133,9 @@ test("upgrade retains state, original vault, files and external paths across two
       recoveryFile: () => { throw new Error("The recovery medium is offline."); },
     });
     assert.deepEqual(reopened.runtimeKey, runtime);
+    assert.equal(unseal("state", "main", readFileSync(join(moved, STATE))).toString(), f.bytes);
+    assert.equal(decryptVault(readFileSync(join(moved, VAULT), "utf8"), reopened.vaultKey.key), f.secrets);
+    assert.equal(readBlob(join(moved, "chat-files", fileId), "chat-files/" + fileId).toString(), marker);
     reopened.close();
   }
   assert.equal(f.creates(), 1);
@@ -136,37 +143,27 @@ test("upgrade retains state, original vault, files and external paths across two
   assert.equal(statSync(file).mode, before.mode);
   assert.equal(readFileSync(file, "utf8"), marker);
 });
-for (const at of ["header", "staged", "held", "published", "active", "cleanup"]) {
-  test("interruption after " + at + " safely resumes using the original device and recovery code", async (t) => {
+const stopAt = (at: string) => (phase: string) => {
+  if (phase === at) throw new Error("interrupted");
+};
+for (const at of ["header", "stored", "active"]) {
+  test("a first start interrupted after " + at + " continues with the original device and recovery code", async (t) => {
     const f = fixture(t);
-    f.seed();
-    await assert.rejects(async () => {
-      const pending = await unlockProfile(f.dir, {
-        ...f.options,
-        checkpoint(phase) {
-          if (phase === at) throw new Error("interrupted");
-        },
-      });
-      try {
-        pending.finishMigration();
-      } finally {
-        pending.close();
-      }
-    }, /interrupted/);
+    await assert.rejects(unlockProfile(f.dir, { ...f.options, checkpoint: stopAt(at) }), /interrupted/);
     const header = loadHeader(f.meta);
-    const recovered = await unlockProfile(f.dir, f.options);
-    recovered.finishMigration();
-    assert.equal(unseal("state", "main", readFileSync(join(f.dir, STATE))).toString(), f.bytes);
-    recovered.close();
+    // Any of the files may be the last one that reached the disk.
+    if (at === "stored") rmSync(join(f.dir, VAULT));
+    const opened = await unlockProfile(f.dir, f.options);
+    assert.deepEqual(JSON.parse(unseal("state", "main", readFileSync(join(f.dir, STATE))).toString()), { version: 2, users: {} });
+    assert.deepEqual(JSON.parse(decryptVault(readFileSync(join(f.dir, VAULT), "utf8"), opened.vaultKey.key)), { credentials: {}, blobs: {} });
+    opened.close();
     assert.equal(f.creates(), 1);
     assert.deepEqual(loadHeader(f.meta), header);
-    inspect(f.dir);
   });
 }
 test("a missing key, invalid recovery attempt, damaged or missing files never reseed a store", async (t) => {
   const f = fixture(t);
   const original = await unlockProfile(f.dir, f.options);
-  original.finishMigration();
   original.close();
   const before = loadHeader(f.meta);
   const root = openRoot(before, "recovery", f.recoveryFile);
@@ -192,30 +189,73 @@ test("a missing key, invalid recovery attempt, damaged or missing files never re
   assert.equal(readFileSync(join(f.dir, STATE), "utf8"), "damaged");
   assert.equal(f.creates(), 2);
 });
-test("authenticate legacy data before provisioning and never follow external links", async (t) => {
+/** Every file and folder below a folder, with the contents. */
+function contents(root: string, at = ""): Record<string, string> {
+  return Object.assign({}, ...readdirSync(join(root, at), { withFileTypes: true }).map((entry) => {
+    const name = join(at, entry.name);
+    if (entry.name === "writer.lock") return {};
+    return entry.isDirectory() ? { [name + "/"]: "", ...contents(root, name) } : { [name]: readFileSync(join(root, name), "hex") };
+  }));
+}
+test("a profile from 0.1.3 or earlier is refused before a key exists, and stays as it was", async (t) => {
   const f = fixture(t);
-  f.seed();
-  await assert.rejects(unlockProfile(f.dir, { ...f.options, keys: { ...f.keys, legacy: () => null } }), /missing/i);
-  f.legacy.fill(0);
-  await assert.rejects(unlockProfile(f.dir, f.options));
-  const external = join(f.base, "out.md");
-  writeFileSync(external, marker);
-  const target = join(f.dir, "notes", "link.md");
-  for (const makeLink of [linkSync, symlinkSync]) {
-    makeLink(external, target);
-    await assert.rejects(unlockProfile(f.dir, f.options), /Unsafe/);
-    rmSync(target);
+  f.older();
+  const before = contents(f.dir);
+  const refused = () => assert.rejects(unlockProfile(f.dir, f.options), (error) => error instanceof OlderProfileError && /0\.1\.22/.test(error.message));
+  await refused();
+  assert.deepEqual(contents(f.dir), before);
+  // Any part of such a profile is enough. What is missing may be on another disk.
+  for (const name of ["state.json.bak", VAULT, "broker-private/vault.key", "notes/a.md", "chat-files/" + fileId, "memory-index/notes.db"]) {
+    rmSync(f.dir, { recursive: true });
+    mkdirSync(join(f.dir, name, ".."), { recursive: true });
+    mkdirSync(join(f.dir, "broker-private"), { recursive: true });
+    writeFileSync(join(f.dir, name), marker);
+    await refused();
+    assert.equal(readFileSync(join(f.dir, name), "utf8"), marker);
   }
+  rmSync(f.dir, { recursive: true });
+  mkdirSync(f.dir);
+  await assert.rejects(unlockProfile(f.dir, { ...f.options, keys: { ...f.keys, earlier: () => true } }), /profile is missing/);
   assert.equal(f.creates(), 0);
-  assert.equal(readFileSync(join(f.dir, "state.json"), "utf8"), f.bytes);
-  assert.equal(readFileSync(external, "utf8"), marker);
+  // Folders that the app makes before the first start hold nothing.
+  mkdirSync(join(f.dir, "notes"));
+  (await unlockProfile(f.dir, f.options)).close();
+});
+test("an upgrade that 0.1.22 or an earlier release did not finish is left to that release", async (t) => {
+  const f = fixture(t);
+  const pending = join(f.meta, "pending"), active = join(f.meta, "active"), complete = join(f.meta, "complete");
+  const record = (sources: object) => {
+    const root = openRoot(loadHeader(f.meta), "recovery", f.recoveryFile);
+    writeFileSync(pending, encryptRecord(subkey(root, "migration"), "journal", "pending", Buffer.from(JSON.stringify({ transaction: "0".repeat(32), sources }))));
+  };
+  // Interrupted before anything was converted: the header is there and so are the originals.
+  await assert.rejects(unlockProfile(f.dir, { ...f.options, checkpoint: stopAt("header") }), /interrupted/);
+  const { store, slot } = loadHeader(f.meta);
+  writeFileSync(join(f.meta, "preparing"), JSON.stringify({ store, slot }));
+  f.older();
+  let before = contents(f.dir);
+  await assert.rejects(unlockProfile(f.dir, f.options), OlderProfileError);
+  assert.deepEqual(contents(f.dir), before);
+  for (const name of ["state.json", "state.json.bak", VAULT, "notes", "chat-files", "memory-index"]) rmSync(join(f.dir, name), { recursive: true });
+  // The same release on a new computer had nothing to convert.
+  (await unlockProfile(f.dir, f.options)).close();
+  record({});
+  for (const file of [active, complete, join(f.dir, VAULT)]) rmSync(file);
+  (await unlockProfile(f.dir, f.options)).close();
+  assert.equal(existsSync(pending), false);
+  // Converted, but the unencrypted originals are still there.
+  record({ "state.json": { hash: "", bytes: 1, identity: "" } });
+  before = contents(f.dir);
+  await assert.rejects(unlockProfile(f.dir, f.options), OlderProfileError);
+  assert.deepEqual(contents(f.dir), before);
+  record({});
+  (await unlockProfile(f.dir, f.options)).close();
+  assert.equal(existsSync(pending), false);
+  assert.equal(f.creates(), 1);
 });
 test("verify, renew and restore to a new host without reactivating credentials or grants", async (t) => {
   const f = fixture(t);
-  f.seed();
-  const opened = await unlockProfile(f.dir, f.options);
-  opened.finishMigration();
-  opened.close();
+  const id = await f.fill();
   const backup = join(f.base, "backup");
   const action = { ...f.options, action: "backup" as const, destination: backup };
   (await unlockProfile(f.dir, action)).close();
@@ -224,8 +264,8 @@ test("verify, renew and restore to a new host without reactivating credentials o
   const rotated = randomBytes(32);
   const second = join(f.base, "second");
   (await unlockProfile(f.dir, { ...action, action: "renew", recoveryFile: rotated, destination: second })).close();
-  assert.equal(verifySnapshot(backup, f.recoveryFile), opened.id);
-  assert.equal(verifySnapshot(second, rotated), opened.id);
+  assert.equal(verifySnapshot(backup, f.recoveryFile), id);
+  assert.equal(verifySnapshot(second, rotated), id);
   assert.throws(() => verifySnapshot(second, f.recoveryFile));
   inspect(backup);
   f.map.clear();
@@ -249,7 +289,7 @@ test("verify, renew and restore to a new host without reactivating credentials o
   inspect(restored);
   writeFileSync(join(backup, "data", STATE), "truncated");
   assert.throws(() => verifySnapshot(backup, f.recoveryFile));
-  assert.equal(verifySnapshot(second, rotated), opened.id);
+  assert.equal(verifySnapshot(second, rotated), id);
 });
 test("recovery provisioning requires independent, private, confirmed keys", async (t) => {
   const f = fixture(t);
@@ -265,13 +305,14 @@ test("recovery provisioning requires independent, private, confirmed keys", asyn
     }),
   );
   assert.equal(f.creates(), 0);
-  const sealed = encryptRecord(f.legacy, "domain", "id", Buffer.from(marker));
-  assert.throws(() => decryptRecord(f.legacy, "domain", "other", sealed));
-  assert.throws(() => decryptRecord(f.legacy, "other", "id", sealed));
-  assert.throws(() => decryptRecord(f.legacy, "domain", "id", sealed.subarray(0, -1)));
+  const key = randomBytes(32);
+  const sealed = encryptRecord(key, "domain", "id", Buffer.from(marker));
+  assert.throws(() => decryptRecord(key, "domain", "other", sealed));
+  assert.throws(() => decryptRecord(key, "other", "id", sealed));
+  assert.throws(() => decryptRecord(key, "domain", "id", sealed.subarray(0, -1)));
 });
 
-test("an ambiguous deployment, prior binding or unowned cache must stop before key creation", async (t) => {
+test("a prior binding, an unknown format or a stranger's cache must stop before key creation", async (t) => {
   for (const name of [
     "broker-private/storage.binding",
     "broker-private/storage-v3",
@@ -280,68 +321,39 @@ test("an ambiguous deployment, prior binding or unowned cache must stop before k
     ".obsidian",
   ]) {
     const f = fixture(t);
-    f.seed();
+    mkdirSync(join(f.dir, name, ".."), { recursive: true });
+    mkdirSync(join(f.dir, "broker-private"), { recursive: true });
     writeFileSync(join(f.dir, name), marker);
+    const before = contents(f.dir);
     await assert.rejects(unlockProfile(f.dir, f.options));
     assert.equal(f.creates(), 0);
-    assert.equal(readFileSync(join(f.dir, name), "utf8"), marker);
-    assert.equal(readFileSync(join(f.dir, "state.json"), "utf8"), f.bytes);
+    assert.deepEqual(contents(f.dir), before);
   }
 });
-test("an authenticated legacy file key is retained only in encrypted recovery storage", async (t) => {
+test("a restrictive copy that a crash left behind wins over the state and the vault it replaces", async (t) => {
   const f = fixture(t);
-  f.seed();
-  const file = join(f.dir, "broker-private", "vault.key");
-  writeFileSync(file, f.legacy.toString("hex"), { mode: 0o600 });
-  const profile = await unlockProfile(f.dir, { ...f.options, keys: { ...f.keys, legacy: () => null } });
-  profile.finishMigration();
-  assert.equal(existsSync(file), false);
-  assert.equal(decryptVault(readFileSync(join(f.dir, VAULT), "utf8"), profile.vaultKey.key), f.secrets);
+  await f.fill();
+  const limited = f.bytes.replace(marker, "Limited copy");
+  const opened = await unlockProfile(f.dir, f.options);
+  writeFileSync(join(f.dir, STATE + ".rollback"), seal("state", "main", Buffer.from(limited)));
+  writeFileSync(join(f.dir, VAULT + ".rollback"), "damaged");
+  opened.close();
+  await assert.rejects(unlockProfile(f.dir, f.options));
+  rmSync(join(f.dir, VAULT + ".rollback"));
+  const backup = join(f.base, "backup"), restored = join(f.base, "restored");
+  (await unlockProfile(f.dir, { ...f.options, action: "backup", destination: backup })).close();
+  await restoreSnapshot(backup, restored, f.recoveryFile, f.keys);
+  const profile = await unlockProfile(restored, f.options);
+  assert.equal(JSON.parse(unseal("state", "main", readFileSync(join(restored, STATE))).toString()).users.local.chats[0].title, "Limited copy");
   profile.close();
-  assert.equal(f.creates(), 1);
-});
-test("restrictive checkpoints win on upgrade and a damaged backup prevents source cleanup", async (t) => {
-  const f = fixture(t);
-  f.seed();
-  const limited = f.bytes.replace("grant1", "revoked");
-  writeFileSync(join(f.dir, "state.json.rollback"), limited);
-  writeFileSync(join(f.dir, "state.json.rollback.retired"), f.bytes);
-  const restrictedVault = JSON.stringify({ credentials: {}, blobs: {} });
-  writeFileSync(join(f.dir, VAULT + ".rollback"), encryptVault(restrictedVault, f.legacy));
-  const p = await unlockProfile(f.dir, f.options);
-  try {
-    assert.equal(unseal("state", "main", readFileSync(join(f.dir, STATE))).toString(), limited);
-    assert.equal(decryptVault(readFileSync(join(f.dir, VAULT), "utf8"), p.vaultKey.key), restrictedVault);
-    const transaction = readdirSync(f.meta).find((name) => /^[0-9a-f]{32}$/.test(name))!;
-    const work = join(f.meta, transaction);
-    const originals = readdirSync(join(work, "original"));
-    assert.ok(originals.length);
-    writeFileSync(join(work, "backup", "data", STATE), "truncated");
-    assert.throws(() => p.finishMigration());
-    assert.deepEqual(readdirSync(join(work, "original")), originals);
-  } finally {
-    p.close();
-  }
 });
 
-test("lost device key after publication starts can be recovered without a second root", async (t) => {
+test("a device key lost during the first start can be recovered without a second root", async (t) => {
   const f = fixture(t);
-  f.seed();
-  await assert.rejects(
-    unlockProfile(f.dir, {
-      ...f.options,
-      checkpoint(phase) {
-        if (phase === "held") throw new Error("interrupted");
-      },
-    }),
-    /interrupted/,
-  );
+  await assert.rejects(unlockProfile(f.dir, { ...f.options, checkpoint: stopAt("stored") }), /interrupted/);
   const header = loadHeader(f.meta);
   f.map.clear();
-  const recovered = await unlockProfile(f.dir, { ...f.options, action: "recover" });
-  recovered.finishMigration();
-  assert.equal(unseal("state", "main", readFileSync(join(f.dir, STATE))).toString(), f.bytes);
-  recovered.close();
+  (await unlockProfile(f.dir, { ...f.options, action: "recover" })).close();
   assert.deepEqual(
     openRoot(loadHeader(f.meta), "recovery", f.recoveryFile),
     openRoot(header, "recovery", f.recoveryFile),
@@ -360,7 +372,6 @@ test("a chat's file is part of the profile: checked at the start, in a backup an
   write("chat_gone", other);
   const state = { ...freshUserState(), chats: [{ id: "chat_a", title: marker }], messages: undefined, transcripts: undefined, chatFiles: { chat_a: name } };
   writeFileSync(join(f.dir, STATE), seal("state", "main", Buffer.from(JSON.stringify({ version: 3, users: { local: state } }))));
-  opened.finishMigration();
   opened.close();
   inspect(f.dir);
 

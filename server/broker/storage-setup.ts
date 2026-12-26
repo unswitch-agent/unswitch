@@ -9,13 +9,10 @@ import type { ProfileOptions } from "../store/profile.ts";
 const failure =
   "Storage setup cancelled. Save and confirm a recovery code on the host, or provide an owner-only UNSWITCH_RECOVERY_FILE.";
 
-function promptHost(offer: string | null, bytes: number) {
+function promptHost(offer: string | null) {
   if (process.env[envName("DISABLE_HOST_PROMPTS")] === "1") throw new Error(failure);
-  const intro = bytes
-    ? "Encrypt " + Math.ceil(bytes / 1048576) + " MiB of existing data and keep a local encrypted backup. "
-    : "";
   const message = offer
-    ? intro + "Save this code separately. Anyone with the code and backup can read your data, including credentials."
+    ? "Save this code separately. Anyone with the code and backup can read your data, including credentials."
     : "Enter your Unswitch recovery code.";
   const display = offer?.match(/.{8}/g)?.join("-") ?? "";
   // Never put codes in an argument, log, browser, or exception.
@@ -64,14 +61,13 @@ function promptHost(offer: string | null, bytes: number) {
 
 export function hostOptions(dir: string, stdinKey?: Buffer | null, win?: WinHostBridge): ProfileOptions {
   const file = process.env[envName("RECOVERY_FILE")];
-  const previousDir = process.env[envName("PREVIOUS_DATA_DIR")];
-  const keys = platformKeys(dir, { stdinKey, previousDir, windowsSlot: win?.storageSlot.bind(win) });
+  const keys = platformKeys(dir, { stdinKey, windowsSlot: win?.storageSlot.bind(win) });
   // The removable recovery medium may be offline on a normal cold start.
   const recoveryFile = file ? () => readRecoveryFile(file, dir) : undefined;
   return {
     keys,
     recoveryFile,
     offerRecovery: Boolean(win),
-    prompt: async (offer, bytes) => (win ? win.storageRecovery(offer, bytes) : promptHost(offer, bytes)),
+    prompt: async (offer) => (win ? win.storageRecovery(offer) : promptHost(offer)),
   };
 }

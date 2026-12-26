@@ -24,11 +24,11 @@ const invalid = () => new Error("The encrypted Notes workspace is damaged or uns
 const key = (name: string) => norm(name);
 const parent = (name: string) => name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "";
 
-export function newEntry(path: string, kind: NoteEntry["kind"], size: number, mode: number, modified: number): NoteEntry {
+function newEntry(path: string, kind: NoteEntry["kind"], size: number, mode: number, modified: number): NoteEntry {
   return { path, kind, id: newId(), version: newId(), size, mode, modified };
 }
 
-export function validNotePath(name: string): boolean {
+function validNotePath(name: string): boolean {
   const parts = name.split("/");
   return parts.length <= 12 && parts.every(p => p && !p.startsWith(".") && p.trim() === p &&
     p.length <= 120 && !/[<>:"\\|?*]/.test(p) && !hasUnsafePathChars(p));

@@ -139,7 +139,8 @@ async function main(): Promise<void> {
       console.log(badge("ok") + " Encrypted profile metadata present. Verify the backup separately with unswitch storage verify.");
     }
   } else if (existsSync(join(DATA_DIR,"state.json"))) {
-    console.log(badge("warn") + " Legacy profile. Keep the original device key and confirm a recovery code at launch.");
+    failures++;
+    console.log(badge("fail") + " This profile is from Unswitch 0.1.3 or earlier. Open it once with Unswitch 0.1.22, then update again.");
   }
 
   // 5. Optional Claude Code CLI

@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 import { signWinHostReply, verifyWinHostRequest, WIN_HOST_PREFIX } from "../server/broker/win-host-bridge.ts";
 import { unlockProfile } from "../server/store/profile.ts";
-import { BINDING, PROFILE, STATE } from "../server/store/profile-files.ts";
+import { BINDING, CHATS_FORMAT, PROFILE, STATE } from "../server/store/profile-files.ts";
 
 test("Windows maintenance can only launch offline storage commands", () => {
   const src = readFileSync("packaging/windows/launcher/StorageCommand.cs", "utf8");
@@ -44,7 +44,7 @@ test("Windows offline maintenance authenticates the bridge, keeps secrets off th
     let recovery = randomBytes(32);
     const original = await unlockProfile(dir, {
       keys: {
-        legacy: () => null,
+        earlier: () => false,
         open: async (slot, create) => ({
           key: getSlot(slot, create), status: { backend: "windows-dpapi", detail: "Fixture" },
         }),
@@ -52,7 +52,6 @@ test("Windows offline maintenance authenticates the bridge, keeps secrets off th
       recoveryFile: recovery,
       prompt: async () => { throw new Error("Unexpected prompt."); },
     });
-    original.finishMigration();
     original.close();
     const run = async (...args: string[]) => {
       const secret = randomBytes(32).toString("hex");
@@ -106,16 +105,15 @@ test("terminal purge requires the store ID, refuses Obsidian and legacy writer o
     const dir = join(base, "profile");
     mkdirSync(dir);
     const device = randomBytes(32);
-    const profile = await unlockProfile(dir, {
+    const start = async () => (await unlockProfile(dir, {
       keys: {
-        legacy: () => null,
+        earlier: () => false,
         open: async () => ({ key: Buffer.from(device), status: { backend: "env", detail: "Fixture" } }),
       },
       recoveryFile: randomBytes(32),
       prompt: async () => { throw new Error("Unexpected prompt."); },
-    });
-    profile.finishMigration();
-    profile.close();
+    })).close();
+    await start();
     const id = readFileSync(join(dir, BINDING), "utf8");
     const unrelated = join(dir, "keep.txt");
     writeFileSync(unrelated, "unchanged");
@@ -157,6 +155,11 @@ sys.exit(os.waitpid(pid, 0)[1] >> 8)
     assert.ok(existsSync(join(dir, STATE)));
     rmSync(join(base, ".obsidian"), { recursive: true });
     assert.equal(purge(), 0);
-    for (const name of [PROFILE, STATE, BINDING]) assert.ok(!existsSync(join(dir, name)));
+    for (const name of [PROFILE, STATE, BINDING, CHATS_FORMAT]) assert.ok(!existsSync(join(dir, name)));
     assert.equal(readFileSync(unrelated, "utf8"), "unchanged");
+    // The caches of the purged profile stay behind, and they must not stand in the way of a new one.
+    mkdirSync(join(dir, "memory-index"));
+    writeFileSync(join(dir, "memory-index", "mail-" + "0".repeat(64) + ".enc"), "unreadable");
+    await start();
+    assert.notEqual(readFileSync(join(dir, BINDING), "utf8"), id);
   });

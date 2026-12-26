@@ -163,7 +163,6 @@ expireStaleMemories(uid);
 settleMemorySearch(uid);
 await bringNotesHome(uid);
 if (!user(uid).settings.memorySearch) void checkNotesChangesAndReindex(uid);
-await getBrokerClient().call("runtime.storageReady");
 tryWarmupLocalModel(user(uid).settings.defaultModel);
 notifyPluginsStart(uid);
 recoverToday(uid);

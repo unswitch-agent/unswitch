@@ -231,8 +231,8 @@ before(async () => {
 
   const root = realpathSync(mkdtempSync(join(DATA_DIR, "profiles-"))), dir = join(root, "app");
   mkdirSync(join(dir, "broker-private"), { recursive: true });
-  const legacy = randomBytes(32), recoveryFile = randomBytes(32), slots = new Map<string, Buffer>(), status = { backend: "env" as const, detail: "fixture" };
-  const keys: KeySource = { legacy: () => ({ key: legacy, status }), async open(slot, create) { if (create) slots.set(slot, randomBytes(32)); return { key: slots.get(slot)!, status }; } };
+  const recoveryFile = randomBytes(32), slots = new Map<string, Buffer>(), status = { backend: "env" as const, detail: "fixture" };
+  const keys: KeySource = { earlier: () => false, async open(slot, create) { if (create) slots.set(slot, randomBytes(32)); return { key: slots.get(slot)!, status }; } };
   const options = { keys, recoveryFile, prompt: async (): Promise<string> => { throw new Error("no prompt"); } };
   const opened = await unlockProfile(dir, options);
   // Unlocking installed the key, so this is the save that the app makes. The docks were written without one.
@@ -241,7 +241,6 @@ before(async () => {
   for (const name of [STATE, CHATS]) cpSync(join(DATA_DIR, name), join(dir, name), { recursive: true });
   mkdirSync(join(dir, "docks"));
   for (const { id } of saved.docks!) writeBlob(join(dir, "docks", id), `docks/${id}`, readFileSync(join(DATA_DIR, "docks", id)));
-  opened.finishMigration();
   opened.close();
   (await unlockProfile(dir, { ...options, action: "backup", destination: join(root, "backup") })).close();
   await restoreSnapshot(join(root, "backup"), join(root, "restored"), recoveryFile, keys);

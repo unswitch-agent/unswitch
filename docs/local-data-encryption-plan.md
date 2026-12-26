@@ -2,6 +2,8 @@
 
 **Release design and acceptance criteria.** See the [implemented storage model](architecture.md#data-storage-serverstore) and [operator instructions](storage-recovery.md). The checklist below includes release work beyond the current implementation, including platform rehearsals, a graphical backup manager and independent review.
 
+Releases v0.1.4 through v0.1.22 convert a profile that is not encrypted yet. Later releases leave that part out and refuse such a profile, so the steps about migration describe those releases.
+
 **An installer must never create, replace or delete a user's encryption key.** Give each store a permanent identity, two independent ways to unlock it and a verified backup. On upgrade, write a separate encrypted copy. Leave the original intact until a fresh process can open the copy and restore the backup.
 
 The release must preserve every committed record across a crash, interrupted upgrade or reinstall. If Unswitch cannot tell which store is authoritative, it must stop and offer recovery. A recovery code cannot recreate missing files. A backup cannot decrypt itself. Losing every copy of the data or every way to unlock it is unrecoverable.
