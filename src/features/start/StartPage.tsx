@@ -29,7 +29,7 @@ import { useStartToday } from "./useStartToday";
 const AddTile = lazyImport(() => import("./AddTile"), m => m.AddTile);
 const WAITING_SHOWN = 3;
 
-/** Drawn by the app and never listed in the Start file, so no layout can hide a decision. Each one opens where it was asked. */
+/** One tile with a short list. The app draws it and it is never listed in the Start file, so no layout can hide a decision. Each one opens where it was asked. */
 function Waiting({ view, now }: { view?: TodayView; now: number }) {
   const t = useT();
   const { chats, tasks, today, count } = useWaiting();
@@ -46,22 +46,25 @@ function Waiting({ view, now }: { view?: TodayView; now: number }) {
     ...decisions.map(({ id, title }) => ({ key: id, to: "/today", title, detail: t("nav.today") })),
     ...(today > decisions.length ? [{ key: "today", to: "/today", title: t("start.todayWaiting", { count: today - decisions.length }), detail: t("nav.today") }] : []),
   ];
-  // A button to show one more would take as much room as the row itself.
-  const shown = all || rows.length <= WAITING_SHOWN + 1 ? rows : rows.slice(0, WAITING_SHOWN);
+  const more = rows.length > WAITING_SHOWN;
   return (
     <section aria-labelledby="start-waiting" className="start-waiting">
-      <h2 id="start-waiting">{t("nav.waitingForYou")}</h2>
-      <ul>
-        {shown.map(({ key, to, title, detail }) => (
-          <li key={key}>
-            <Link to={to} className="uc-tile" data-tone="hot">
-              <span><strong><bdi>{title}</bdi></strong><span>{detail}</span></span>
-              <ArrowRight className="size-5 shrink-0" aria-hidden />
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {rows.length > shown.length && <Button variant="ghost" size="sm" className="-ml-3 min-h-11" onClick={() => setAll(true)}>{t("start.showAll", { count: rows.length })}</Button>}
+      <div className="uc-tile" data-tone="hot">
+        <header>
+          <h2 id="start-waiting">{t("nav.waitingForYou")}</h2>
+          {more && <button type="button" aria-expanded={all} onClick={() => setAll(!all)}>{all ? t("chat.activity.showLess") : t("start.showAll", { count: rows.length })}</button>}
+        </header>
+        <ul>
+          {(all ? rows : rows.slice(0, WAITING_SHOWN)).map(({ key, to, title, detail }) => (
+            <li key={key}>
+              <Link to={to}>
+                <span><strong><bdi>{title}</bdi></strong><span>{detail}</span></span>
+                <ArrowRight className="size-4 shrink-0" aria-hidden />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }

@@ -1,13 +1,24 @@
 /* Start's own parts: what is waiting, and tiles that are being arranged. The tiles and the wall are in @unswitch/cards. */
 
 .start { padding-bottom: 0.5rem; }
-.start-waiting { margin-bottom: 1.25rem; }
-.start-waiting h2 { margin-bottom: 0.5rem; font: 300 1.6875rem / 1.2 var(--font-sans); letter-spacing: -0.03em; }
-.start-waiting ul { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
-.start-waiting a { display: flex; height: 100%; min-height: 5.25rem; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 1rem; font-size: 0.875rem; }
+.start-waiting { margin-bottom: var(--gap); }
+.start-waiting .uc-tile { padding: 0.375rem 0.875rem; }
+.start-waiting header { display: flex; min-height: 1.75rem; align-items: center; justify-content: space-between; gap: 1rem; }
+.start-waiting h2 { font-size: 0.8125rem; font-weight: 500; line-height: 1.25; }
+.start-waiting button { min-height: 1.75rem; flex-shrink: 0; font-size: 0.8125rem; }
+.start-waiting button:hover { text-decoration: underline; }
+.start-waiting ul { display: grid; column-gap: 1.75rem; grid-template-columns: minmax(0, 1fr); }
+/* Side by side where three fit, so a short list takes one line. */
+@container uc-wall (width >= 47rem) { .start-waiting ul { grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr)); } }
+.start-waiting li { min-width: 0; box-shadow: 0 -1px var(--uc-hair); }
+.start-waiting a { display: flex; min-height: 2.75rem; align-items: center; justify-content: space-between; gap: 0.75rem; margin-inline: -0.375rem; padding: 0.25rem 0.375rem; border-radius: var(--uc-t-radius); line-height: 1.25; }
+.start-waiting a:hover { background: color-mix(in oklab, var(--uc-on) 8%, transparent); }
 .start-waiting a > span { min-width: 0; }
-.start-waiting a strong { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; font-size: 1.25rem; font-weight: 350; letter-spacing: -0.015em; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.start-waiting a:focus-visible { outline-color: #fff; outline-offset: -5px; }
+.start-waiting a > span > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-waiting strong { font-size: 0.9375rem; font-weight: 400; }
+.start-waiting strong + span { color: var(--uc-soft); font-size: 0.75rem; }
+.start-waiting :is(a, button):focus-visible { outline-color: var(--uc-on); outline-offset: -2px; }
+@media (pointer: coarse) { .start-waiting button { min-height: 2.75rem; } }
 .start-loading { width: 60%; height: 0.75rem; border-radius: 0.25rem; background: color-mix(in oklab, var(--uc-on) 14%, transparent); animation: var(--animate-breathe); }
 
 .start-edit { display: flex; width: 100%; height: 100%; flex-direction: column; justify-content: space-between; gap: 0.25rem; padding: 0.75rem 0.875rem; text-align: start; }

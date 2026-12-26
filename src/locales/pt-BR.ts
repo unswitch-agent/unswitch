@@ -2160,6 +2160,7 @@ export const ptBR = {
   "dispatch.rememberReads": "Sempre permitir leituras desta conta em conversas e tarefas agendadas ativadas até eu revogar nas Configurações",
   "dispatch.remember": "Sempre permitir isto em conversas e tarefas agendadas ativadas até eu revogar nas Configurações",
   "dispatch.interactive": "Somente conversas",
+  "dispatch.chatsAndEdits": "Somente conversas. Edições comuns também valem para tarefas agendadas ativadas.",
   "dispatch.rememberModel": "Sempre permitir este modelo em conversas, no Hoje e em tarefas agendadas até eu revogar nas Configurações",
   "dispatch.rememberScheduledReads": "Sempre permitir leituras desta conta em tarefas agendadas até eu revogar nas Configurações",
   "dispatch.everywhere": "Conversas e tarefas agendadas ativadas",

@@ -209,11 +209,17 @@ it("a routine edit is allowed for chats and scheduled tasks at once, wherever it
   assert.equal(grants.changes.offer([f.access()])?.schedules, undefined, "a send saved in a chat stays there");
   assert.equal(grants.changes.offer([f.access(f.account, [...edit, send()])])?.schedules, undefined, "so does a card that includes one");
 
-  // Before routine edits covered tasks, they were saved for chats alone. Nothing widens those until the person saves again.
+  // Saved before v0.1.21, or on a card that also sends, a routine edit has no mark for tasks. It is still the one choice Settings shows.
+  const reaches = async () => (await f.list()).saved.map(row => [row.changes?.list[0]?.kind, row.reach]);
   await f.card({ changeAccess: f.access(f.account, edit) });
-  assert.deepEqual(covered(), [true, false]);
-  await settings({ access: "write" });
-  assert.deepEqual([covered(), (await f.list()).saved.map(row => row.reach)], [[true, true], ["everywhere", "everywhere"]]);
+  assert.deepEqual([covered(), await reaches()], [[true, true], [["write", "everywhere"]]]);
+  await f.sign("permissions/dispatch", { action: "revoke", permission: (await f.list()).saved[0] });
+  assert.deepEqual([covered(), await reaches()], [[false, false], []], "removing it ends both");
+  await f.card({ changeAccess: f.access(f.account, [...edit, send()]) });
+  assert.deepEqual([covered(), covered([send()])], [[true, true], [true, false]], "the send on the same card stays in chats");
+  assert.deepEqual(await reaches(), [["write", "everywhere"], ["send", undefined]]);
+  await settings({ access: "ask" });
+  assert.deepEqual([covered(), covered([send()])], [[false, false], [true, false]]);
 });
 
 it("a withdrawal while a covered change waits stops it", { timeout: 20000 }, async t => {
