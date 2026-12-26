@@ -29,6 +29,7 @@ import { providerRoutes } from "./routes/providers.ts";
 import { todayRoutes } from "./routes/today.ts";
 import { triggerRoutes } from "./routes/triggers.ts";
 import { scheduleRoutes } from "./routes/schedules.ts";
+import { screenRoutes } from "./routes/screen.ts";
 import { launcherRoutes, sessionRoutes } from "./routes/session.ts";
 import { settingsRoutes } from "./routes/settings.ts";
 import { skillRoutes } from "./routes/skills.ts";
@@ -146,6 +147,7 @@ export function createRuntimeApp(): Hono {
   app.route("/api", tileRoutes);
   app.route("/api", pageRoutes);
   app.route("/api", scheduleRoutes);
+  app.route("/api", screenRoutes);
   app.route("/api", todayRoutes);
   app.route("/api", triggerRoutes);
   app.route("/api", projectRoutes);

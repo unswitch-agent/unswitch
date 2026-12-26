@@ -209,7 +209,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
 
   if (!discovery && !sorted.length) return null;
   return (
-    <section>
+    <section data-hands="">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex-1 basis-52">
           <SectionTitle hint={discovery ? t("connections.otherApps.hint") : undefined}>{t("connections.otherApps.title")}</SectionTitle>

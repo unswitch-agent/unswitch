@@ -206,7 +206,7 @@ function Feed({ view, actions, renderJob }: {
   const current = latestBrief ? briefings.filter(b => new Date(b.createdAt).toDateString() === new Date(latestBrief.createdAt).toDateString()) : [];
   const earlierItems = [...deferred, ...briefings.filter(i => !current.includes(i))];
   return (
-    <div className="space-y-9">
+    <div data-voice-ok="ask" className="space-y-9">
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" icon={<Plus className="size-4" />} disabled={paused || actions.busy} onClick={() => setCreating(true)}>{t("today.newGoal")}</Button>

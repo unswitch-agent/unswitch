@@ -164,7 +164,7 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
     }
   };
   return (
-    <form onSubmit={event => { event.preventDefault(); void save(); }} className="space-y-6">
+    <form data-hands="" onSubmit={event => { event.preventDefault(); void save(); }} className="space-y-6">
       {onboarding ? (
         <div className="rounded-2xl bg-accent-soft p-5">
           <Sun aria-hidden className="mb-4 size-6 text-accent" />

@@ -11,7 +11,11 @@ export interface DisclosurePolicyControlProps {
 }
 
 /** Shared Sensitive data check control used across Connections, Web, Model, Custom MCP, and Podcast settings. */
-export function DisclosurePolicyControl({
+export function DisclosurePolicyControl(props: DisclosurePolicyControlProps) {
+  return <div data-hands="" className="contents"><PolicyChoice {...props} /></div>;
+}
+
+function PolicyChoice({
   label,
   value,
   onChange,

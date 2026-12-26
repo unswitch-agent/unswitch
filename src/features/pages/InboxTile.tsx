@@ -7,8 +7,11 @@ import { Archive, FolderInput, Forward, type LucideIcon, Mail, MailOpen, PenLine
 import { type ButtonHTMLAttributes, type KeyboardEvent, Suspense, use, useRef, useState } from "react";
 import { afterChange, changesFolder, type MailChange, readMailRef } from "@shared/page-changes";
 import { accountOnly, type FolderPage, forwardsFiles, MAIL_ACTIONS, type MailAction, mailActions, type MailFolder, type OpenMessage, type PageAccount, type PageMessage, samePageAccount } from "@shared/pages";
+import type { DraftWords, ScreenAnswer } from "@shared/screen";
 import { Button, IconButton, Notice, Spinner } from "@/design/ui";
+import { askPerson } from "@/features/screen/confirm";
 import { useLocale, useT } from "@/lib/i18n";
+import { type Asker, type Outcome, useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
 import type { PageFocus, SetFocus } from "./focus";
 import { MakeFrom } from "./FromMail";
@@ -24,6 +27,7 @@ import { changeProblem, pageApi } from "./pageApi";
 import { lookAtPage, type ShownAccount, usePageAccounts } from "./pageAccounts";
 import { Steady } from "./Steady";
 import { askForMail, changeMail, useInbox } from "./underway";
+import { addressesOf } from "./people";
 import { usePageT } from "./usePageT";
 import "./pages.css";
 
@@ -51,6 +55,9 @@ function byAccount(rows: readonly Row[]): [PageAccount, string[]][] {
 /** A search also finds what was filed away before. */
 const filed = ({ account, message }: Row) => { const place = readMailRef(account.app, message.ref); return !!place && "folder" in place && place.folder.toUpperCase() !== "INBOX"; };
 
+/** Gmail archives by taking a message out of the inbox, which says nothing about any other label. */
+const archives = (rows: readonly Row[], folder?: MailFolder) => folder?.role !== "archive" && folder?.role !== "all" && !(folder && folder.role !== "inbox" && rows.some(row => row.account.app === "gmail")) && !(!folder && rows.some(filed));
+
 type Look = "icons" | "words" | "quick";
 /** One thing to do with messages: an icon with a tip, or its icon over a short word where several are chosen. */
 function Act({ look, name, word, children, ...rest }: { look: Look; name: string; word: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -69,8 +76,7 @@ function Actions({ rows, allows, folder, folders, onChange, look = "icons" }: { 
   const act = (action: MailAction, name: string, Icon: LucideIcon) => able(action).length > 0 && <Act look={look} name={name} word={t(`mail.act.${action}`)} onClick={() => onChange(action, able(action))}><Icon className={size} aria-hidden /></Act>;
   return <>
     {act(unread ? "read" : "unread", t(unread ? "mail.read" : "mail.unreadMark"), unread ? MailOpen : Mail)}
-    {/* Gmail archives by taking a message out of the inbox, which says nothing about any other label. */}
-    {folder?.role !== "archive" && folder?.role !== "all" && !(folder && folder.role !== "inbox" && rows.some(row => row.account.app === "gmail")) && !(!folder && rows.some(filed)) && act("archive", t("mail.archive"), Archive)}
+    {archives(rows, folder) && act("archive", t("mail.archive"), Archive)}
     {look !== "quick" && first && movable.every(row => samePageAccount(row.account, first.account)) && <MoveMenu account={first.account} folders={folders} from={folder?.ref} onMove={to => onChange("move", movable, to)}
       trigger={<Act look={look} name={t("mail.move")} word={t("mail.act.move")}><FolderInput className={size} aria-hidden /></Act>} />}
     {folder?.role !== "trash" && act("trash", t("mail.trash"), Trash2)}
@@ -110,7 +116,7 @@ function Mailboxes({ content, focus, onFocus }: InboxProps) {
   const linked = useAskedMail(subject => t("mail.results", { query: subject }), onFocus);
   const [query, setQuery] = useState(linked?.subject ?? "");
   const [found, setFound] = useState<Found | undefined>(() => linked && foundRows(linked.found, accounts));
-  const [writing, setWriting] = useState<{ draft: MailDraft; title: string }>();
+  const [writing, setWriting] = useState<{ draft: MailDraft; title: string; say?: DraftWords }>();
   const turn = useRef(0), search = useRef(0), root = useRef<HTMLDivElement>(null);
   /** What is on screen now, for an answer or an undo that comes later. */
   const here = useRef<{ place?: MailPlace; query: string; looked?: true }>(linked ? { query: linked.subject, looked: true } : { query: "" });
@@ -257,12 +263,66 @@ function Mailboxes({ content, focus, onFocus }: InboxProps) {
   };
 
   const ticked = chosen.flatMap(id => rows.get(id) ?? []);
-  const write = (draft: MailDraft, title: string) => setWriting({ draft, title });
+  const write = (draft: MailDraft, title: string, say?: DraftWords) => setWriting({ draft, title, say });
+  const writeNew = (say?: DraftWords) => write({ key: "new", to: "", cc: "", bcc: "", subject: "", start: "" }, t("mail.write"), say);
+
+  // By voice: the rows that are drawn, in their order, and what can be done with the open message or the ones with a tick.
+  const locale = useLocale();
+  const drawn = () => [...root.current?.querySelectorAll<HTMLElement>("[data-message]") ?? []];
+  const named = () => drawn().flatMap(button => {
+    const message = rows.get(button.dataset["message"] ?? "")?.message;
+    return message ? [{ words: [message.from, message.subject, message.address, message.at && new Date(message.at).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })], open: () => button.click() }] : [];
+  });
+  const changeNow = useRef(change);
+  changeNow.current = change;
+  const spoken = (action: MailAction) => (by: Asker): Outcome => {
+    const on = rows.get(focus.picked ?? ""), list = chosen.length ? chosen.flatMap(id => rows.get(id) ?? []) : on ? [on] : [];
+    const able = list.filter(row => allows(row).includes(action)), [first] = able;
+    if (!list.length || action === "archive" && !archives(list, place?.folder) || action === "trash" && place?.folder.role === "trash") return "not_here";
+    if (!first) return "not_allowed";
+    const run = () => changeNow.current(action, able);
+    if (by === "person") { run(); return "done"; }
+    return askPerson({
+      kind: action === "trash" ? "delete" : "write", app: first.account.app, account: shownAt(first.account)?.name, title: t(action === "read" ? "mail.read" : action === "unread" ? "mail.unreadMark" : action === "archive" ? "mail.archive" : "mail.trash"),
+      fields: able.map(({ message }) => ({ label: message.from, value: message.subject })), run: () => { run(); return Promise.resolve(undefined); },
+    });
+  };
+  const answer = async (kind: "reply" | "reply_all" | "forward", say: DraftWords): Promise<ScreenAnswer> => {
+    const row = rows.get(focus.picked ?? ""), item = row && shownAt(row.account);
+    if (!row) return "not_here";
+    if (!item || !changeable(item)) return "not_allowed";
+    const { message, account } = row, opened = await readMessage(message.id);
+    if (!opened) return "failed";
+    const to = say.to ? addressesOf(say.to) : undefined, words = { ...say, to: to?.to };
+    if (kind === "forward") write(forwardDraft(message, opened, account, forwardsFiles(account.app), t, locale), t("mail.forward"), words);
+    else write(answerDraft(message, opened, account, kind === "reply_all", t, locale), t(kind === "reply_all" ? "mail.replyAll" : "mail.reply"), words);
+    return to?.unknown || kind === "forward" && !to ? "missing" : "done";
+  };
+  const back = root.current?.querySelector<HTMLElement>(".uc-reader-back");
+  useScreenPart({
+    root: () => root.current,
+    items: named,
+    loading: !!found?.busy || !!place && !listing,
+    step: by => { const list = drawn(), at = list.findIndex(button => button.dataset["message"] === focus.picked), next = at < 0 ? list[0] : list[at + by]; next?.click(); return next ? "done" : "not_found"; },
+    search: what => { type(what); look(what); return "done"; },
+    acts: {
+      archive: spoken("archive"), trash: spoken("trash"), delete: spoken("trash"), read: spoken("read"), unread: spoken("unread"),
+      ...(focus.picked && back ? { back: () => { root.current?.querySelector<HTMLElement>(".uc-reader-back")?.click(); return "done"; } } : {}),
+    },
+    write: (kind, say) => {
+      if (kind === "event") return "not_here";
+      if (kind !== "mail") return answer(kind, say);
+      if (!senders.length) return "not_allowed";
+      const to = say.to ? addressesOf(say.to) : undefined;
+      writeNew({ ...say, to: to?.to });
+      return !to || to.unknown ? "missing" : "done";
+    },
+  });
   const name = place && folderName(place.folder, t);
   const tools = accounts.length > 0 && <>
     <div className="mail-top">
       <MailSearch query={query} folder={!!place} found={found} onType={type} onLook={look} />
-      {senders.length > 0 && <Button variant="primary" className="h-11 px-3!" aria-label={t("mail.write")} title={t("mail.write")} onClick={() => write({ key: "new", to: "", cc: "", bcc: "", subject: "", start: "" }, t("mail.write"))}><PenLine className="size-5" aria-hidden /></Button>}
+      {senders.length > 0 && <Button variant="primary" className="h-11 px-3!" aria-label={t("mail.write")} title={t("mail.write")} onClick={() => writeNew()}><PenLine className="size-5" aria-hidden /></Button>}
     </div>
     <FolderMenu accounts={accounts} folders={folders} place={place} onPlace={go} />
     {place && <IconButton size="lg" label={t("mail.folderRefresh")} disabled={checking} onClick={() => void read(place)}><RefreshCw className={checking ? "size-5 animate-spin motion-reduce:animate-none" : "size-5"} /></IconButton>}
@@ -304,7 +364,7 @@ function Mailboxes({ content, focus, onFocus }: InboxProps) {
           );
         }} /></Steady>
       {place && !query.trim() && listing?.partial && <p className="mt-4 text-sm text-ink-3">{t("mail.folderPartial", { count: listing.messages.length })}</p>}
-      {writing && <MailEditor draft={writing.draft} title={writing.title} accounts={senders} onClose={() => setWriting(undefined)} />}
+      {writing && <MailEditor {...writing} accounts={senders} onClose={() => setWriting(undefined)} />}
     </div>
   );
 }

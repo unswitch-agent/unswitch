@@ -266,7 +266,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
         'import { api as client } from "@/lib/api";',
         'import { Switch as Toggle } from "@/design/ui";',
         'const duplicate = <Toggle checked={!allowed} onChange={v => client.setStanding(app, grant, !v)} />;',
-        'const normal = <Toggle checked={!!enabled} onChange={v => client.setAccess(app, v)} />;',
+        'const normal = <div data-hands=""><Toggle checked={!!enabled} onChange={v => client.setAccess(app, v)} /></div>;',
         'const oldRow = <Switch checked={row.review} onChange={row.onToggle} />;',
       ].join("\n"),
       "plugins/fixture/client.tsx": [
@@ -276,7 +276,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
         'api["setScheduledConnector"](app, true);',
       ].join("\n"),
       "src/features/connections/SensitiveChanges.tsx":
-        'const ok = <Switch checked={allowed} onChange={v => api.setStanding(app, grant, v)} />;',
+        'const ok = <div data-hands=""><Switch checked={allowed} onChange={v => api.setStanding(app, grant, v)} /></div>;',
       "src/features/chat/AudioPlayer.tsx":
         'const audio = <Switch checked={!muted} onChange={v => setMuted(!v)} />;',
     });
@@ -286,6 +286,21 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.deepEqual(hits.filter(v => v.file.endsWith("ConnectionDetailsModal.tsx")).map(v => v.line), [3, 3, 3, 5]);
     assert.deepEqual(hits.filter(v => v.file.startsWith("plugins/")).map(v => v.line), [1, 2, 3, 4]);
     assert.equal(hits.length, 8);
+  });
+
+  it("keeps permission editors and private settings out of voice mode's reach", t => {
+    const section = (name: string) => `src/features/settings/sections/${name}.tsx`;
+    const dir = setupFixtureRepo({
+      "src/features/connections/SensitiveChanges.tsx": "const open = <Switch checked={allowed} />;",
+      "src/features/chat/DispatchPermissions.tsx": 'const marked = <div data-hands=""><Switch checked={allowed} /></div>;',
+      "src/features/connections/ConnectDialog.tsx": 'const marked = <Modal voice="hands" title={title} />;',
+      [section("PrivacySection")]: 'const opened = <Section title={title} voice="ask" />;',
+      [section("AdvancedSection")]: "const closed = <Section title={title} />;",
+      [section("AppearanceSection")]: 'const look = <Section title={title} voice="free" />;',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations.filter(v => v.rule === "permission-ui-consistency" && v.message.includes("by hand"));
+    assert.deepEqual(hits.map(v => v.file).sort(), ["src/features/connections/SensitiveChanges.tsx", section("PrivacySection")]);
   });
 
   it("rejects internal ids shown as text, hidden model picks and a third way to open a card", t => {

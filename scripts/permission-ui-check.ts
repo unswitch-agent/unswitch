@@ -34,6 +34,17 @@ const editors: Readonly<Record<string, readonly string[]>> = {
   updateMcpServer: [mcp],
 };
 
+/** Voice mode can use every control that isn't marked. A permission is only ever changed with a press on the screen. */
+const byHand = new Set([
+  ...Object.values(editors).flat().filter(file => file.endsWith(".tsx")),
+  connections + "DisclosurePolicyControl.tsx", connections + "PluginReadPermissionsControl.tsx", connections + "ScheduledPermission.tsx",
+  connections + "ModelContextPermissions.tsx", connections + "ConnectDialog.tsx", connections + "EnableConnectionDialog.tsx",
+  "src/features/chat/DispatchPermissions.tsx", "src/features/settings/SavedPermissions.tsx", "src/features/pages/PageSources.tsx",
+  "src/features/today/TodaySettings.tsx", "src/features/skills/ElevenLabsPluginSettings.tsx", "src/lib/pluginUi.tsx",
+]);
+/** A settings page is closed to voice unless it says otherwise, and these never may. */
+const closedSections = new Set(["PrivacySection.tsx", "AdvancedSection.tsx", "BrowserSection.tsx"].map(name => "src/features/settings/sections/" + name));
+
 function unwrap(expr: ts.Expression): ts.Expression {
   while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr)) expr = expr.expression;
   return expr;
@@ -187,6 +198,11 @@ export function permissionUiInspector(file: string, sf: ts.SourceFile, violation
   function checkOwner(node: ts.Node, method: string) {
     if (!Object.hasOwn(editors, method) || editors[method].includes(file)) return;
     report(node, "Reuse the existing permission editor for " + method + " in " + editors[method].join(" or ") + ".");
+  }
+  const text = sf.getFullText();
+  if (closedSections.has(file) ? /<Section\b[^>]*\bvoice=/.test(text) : byHand.has(file) && !/\bdata-hands=|\bvoice="hands"/.test(text)) {
+    violations.push({ rule: "permission-ui-consistency", file, line: 1,
+      message: "A permission is changed by hand only. Mark what edits it with data-hands or voice=\"hands\", so voice mode can't press it." });
   }
   return (node: ts.Node) => {
     if (promptViolation(node, file, committing)) {

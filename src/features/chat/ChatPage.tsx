@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { greeting } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
+import { useVoiceCovers } from "@/lib/voiceLayout";
 import type { Attachment, ChatMessage } from "@shared/types";
 import { ArrowDown, ArrowRight, BrainCircuit, CalendarClock, FolderClosed, FolderInput, MessageSquareDashed, PanelRight, PanelRightClose, X } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
@@ -131,7 +132,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
   const chat = useApp((s) => s.chats.find((c) => c.id === chatId));
   const messages = useApp((s) => s.messages[chatId] ?? EMPTY);
   const pending = useApp(s => !s.pendingPermission?.chatId || s.pendingPermission.chatId === chatId ? s.pendingPermission : null);
-  const voiceOpen = useApp(s => s.voiceFor !== null);
+  const voiceOpen = useVoiceCovers();
   const loaded = useApp((s) => Boolean(s.loaded[chatId]));
   const project = useApp((s) => s.projects.find((p) => p.id === chat?.projectId));
   const memoryOn = useApp((s) => s.settings.memoryEnabled);

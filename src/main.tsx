@@ -1,6 +1,7 @@
 import "./design/tokens.css";
 import "@unswitch/cards/styles.css";
 import "@unswitch/cards/styles/unswitch.css";
+import "./features/voice/voice-bar.css";
 import "./app/plugins";
 import { Tooltip } from "radix-ui";
 import { StrictMode } from "react";

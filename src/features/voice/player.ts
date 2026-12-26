@@ -18,8 +18,10 @@ function localDeviceVoice(locale: string): SpeechSynthesisVoice | undefined {
 export interface PlayerEvents {
   /** Capture must stop as soon as speech is queued, including while audio is being prepared. */
   onBusy?: () => void;
-  /** A sentence has started playing (or, if its audio failed, is being shown instead). */
-  onSentence: (text: string) => void;
+  /** A sentence has started playing (or, if its audio failed, is being shown instead). `byDevice`: the computer's own voice says it. */
+  onSentence: (text: string, byDevice: boolean) => void;
+  /** Sound is about to be played, for whoever has to tell it from what the microphone hears. */
+  onSource?: (source: AudioBufferSourceNode) => void;
   /** Notifies when ElevenLabs falls back locally (`VoiceLocalFallbackReason`) or resumes cloud speech (`null`). */
   onLocalFallback?: (reason: VoiceLocalFallbackReason | null) => void;
   /** Everything queued has been said. */
@@ -57,8 +59,14 @@ function sourceMessageId(source?: VoicePlaybackSource): string | undefined {
   return source && "messageId" in source ? source.messageId : undefined;
 }
 
+type Line = Pick<Item, "text" | "promptLocale" | "source">;
+const lineOf = ({ text, promptLocale, source }: Line): Line => ({ text, promptLocale, source });
+
 export class SpeechPlayer {
-  private waiting: Pick<Item, "text" | "promptLocale" | "source">[] = [];
+  private waiting: Line[] = [];
+  private current?: Line;
+  /** What is left to say while someone talks over it. */
+  private held?: Line[];
   private readonly promptAudio = new Map<string, AudioBuffer>();
   private stopDeviceVoice?: () => void;
   private items: Item[] = [];
@@ -86,6 +94,7 @@ export class SpeechPlayer {
 
   enqueue(text: string, promptLocale?: string, source?: VoicePlaybackSource, owner?: string): void {
     if (this.closed || !text.trim()) return;
+    if (this.held) { this.held.push({ text, promptLocale, source }); return; }
     if (!this.active) this.events.onBusy?.();
     this.owner = owner ?? null;
     this.waiting.push({ text, promptLocale, source });
@@ -100,6 +109,22 @@ export class SpeechPlayer {
     return true;
   }
 
+  /** Falls silent at once, and keeps what is left to say, from the start of this sentence. */
+  hold(): void {
+    if (this.held || this.closed) return;
+    const rest = [...this.current ? [this.current] : [], ...this.items, ...this.waiting].map(lineOf), owner = this.owner;
+    this.stop();
+    this.owner = owner;
+    this.held = rest;
+  }
+
+  /** Goes on where it was held. */
+  resume(): void {
+    const rest = this.held, owner = this.owner ?? undefined;
+    this.held = undefined;
+    for (const { text, promptLocale, source } of rest ?? []) this.enqueue(text, promptLocale, source, owner);
+  }
+
   /** Clears per-reply local privacy fallback sticky state (for example after trusting ElevenLabs). */
   resetPrivacyFallback(): void {
     this.privateMessageId = null;
@@ -109,6 +134,8 @@ export class SpeechPlayer {
   stop(): void {
     this.generation++;
     this.owner = null;
+    this.held = undefined;
+    this.current = undefined;
     this.stopDeviceVoice?.();
     for (const item of this.items) item.abort.abort();
     this.items = [];
@@ -219,7 +246,8 @@ export class SpeechPlayer {
       }
       this.fill();
       if (localFallback !== undefined) this.events.onLocalFallback?.(localFallback);
-      this.events.onSentence(item.text);
+      this.current = lineOf(item);
+      this.events.onSentence(item.text, prepared?.kind === "device");
       try {
         if (prepared?.kind === "device") {
           await new Promise<void>(resolve => {
@@ -259,6 +287,7 @@ export class SpeechPlayer {
         this.events.onProblem(t("errors.voicePlaybackFailed"));
       }
       if (generation !== this.generation) return;
+      this.current = undefined;
     }
     this.playing = false;
     this.owner = null;
@@ -271,6 +300,7 @@ export class SpeechPlayer {
       const source = this.ctx.createBufferSource();
       source.buffer = buffer;
       source.connect(this.ctx.destination);
+      this.events.onSource?.(source);
       const at = Math.max(this.ctx.currentTime + 0.02, this.nextStart);
       this.nextStart = at + buffer.duration;
       this.activeSources.add(source);

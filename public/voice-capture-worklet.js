@@ -11,7 +11,7 @@ class UnswitchCapture extends AudioWorkletProcessor {
       this.filled = 0;
       this.listening = data.listening;
       this.generation = data.generation;
-      // Live Desktop only. Keep the exact speaker reference aligned with the mic block.
+      // While something is played. Keep the exact speaker reference aligned with the mic block.
       this.reference = data.monitorPlayback ? new Float32Array(this.buffer.length) : null;
     };
   }

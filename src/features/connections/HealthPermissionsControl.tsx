@@ -115,7 +115,7 @@ export function HealthPermissionsControl({
       : t("health.readPolicy.hint");
 
   return (
-    <div className="space-y-3.5">
+    <div data-hands="" className="space-y-3.5">
       <div className="space-y-2" data-consent-control={consentControlId("health-read-auto")}>
         <div>
           <p className="text-sm font-medium text-ink">{t("health.readPolicy.title")}</p>

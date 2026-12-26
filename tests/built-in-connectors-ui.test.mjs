@@ -459,6 +459,27 @@ test("SpeechPlayer uses only matching offline voices or captions for languages o
   });
 
   const source = { chatId: "chat_fixture", messageId: "msg_fixture_0001" };
+  await t.test("held in the middle, it goes on with the sentence it was in", async () => {
+    const said = [], playing = [], held = { ...ctx, createBufferSource: () => { const node = { connect() {}, stop() {}, start() { playing.push(node); } }; return node; } };
+    let idle = 0;
+    const player = new SpeechPlayer(held, () => "af_heart", { onSentence: text => said.push(text), onIdle: () => { idle++; }, onProblem: msg => problems.push(msg) }, "kokoro", () => "en");
+    const soon = async ready => { for (let tries = 0; tries < 100 && !ready(); tries++) await new Promise(done => setTimeout(done, 5)); assert.ok(ready()); };
+    player.enqueue("One."); player.enqueue("Two.");
+    await soon(() => playing.length === 1);
+    player.hold();
+    assert.equal(player.active, false);
+    player.enqueue("Three.");
+    assert.equal(playing.length, 1, "nothing is played while it is held");
+    player.resume();
+    for (let next = 2; next <= 4; next++) { await soon(() => playing.length === next); playing.at(-1).onended(); }
+    await soon(() => idle === 1);
+    assert.deepEqual(said, ["One.", "One.", "Two.", "Three."]);
+    player.enqueue("Four.");
+    await soon(() => playing.length === 5);
+    player.hold(); player.stop(); player.resume();
+    assert.equal(player.active, false, "what was stopped doesn't come back");
+    requests.length = 0;
+  });
   await play("kokoro", "bg", ["Да.", undefined, source]);
   await play("kokoro", "en", ["Разрешавате ли?", "bg"], ["Ready.", undefined, source]);
   assert.deepEqual(spoken, [[local, "Да."], [local, "Разрешавате ли?"]]);

@@ -205,7 +205,7 @@ export function SensitiveChanges(props: Props) {
   const unmatched = conn.standing.filter(grant => !matched.has(grant));
   if (!rows.length && !unmatched.length) return null;
   return (
-    <div className="mt-4 space-y-2 [overflow-wrap:anywhere]">
+    <div data-hands="" className="mt-4 space-y-2 [overflow-wrap:anywhere]">
       <h3 className="text-sm font-semibold">{t("connections.exceptions")}</h3>
       {rows.length > 0 && <p className="text-[0.875rem] text-ink-3">{t("connections.exceptionsHint")}</p>}
       {rows}

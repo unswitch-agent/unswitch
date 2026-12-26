@@ -1,6 +1,7 @@
 import "./pivot.css";
-import type { KeyboardEvent, ReactNode } from "react";
+import { type KeyboardEvent, type ReactNode, useRef } from "react";
 import { Link, type To } from "react-router";
+import { useScreenPart } from "@/lib/screenParts";
 import { TabContext } from "./ui";
 import { usePivot } from "./usePivot";
 
@@ -46,6 +47,12 @@ export function Pivot({ title, label, tabs, current, replace, onSettle, actions,
     held: !!stage,
     onSettle: next => { const tab = tabs[next]; if (tab) onSettle(tab); },
   });
+  const view = useRef<HTMLDivElement>(null);
+  useScreenPart({
+    root: () => view.current,
+    places: () => tabs.map(tab => ({ words: [tab.label], open: () => onSettle(tab) })),
+    tab: by => { const next = tabs[index + by]; if (next) onSettle(next); return next ? "done" : "not_found"; },
+  });
   const step = (event: KeyboardEvent<HTMLElement>) => {
     const by = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (!by || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -57,7 +64,7 @@ export function Pivot({ title, label, tabs, current, replace, onSettle, actions,
     next.click();
   };
   return (
-    <div className="pivot-view" data-stage={stage ? "" : undefined}>
+    <div className="pivot-view" ref={view} data-stage={stage ? "" : undefined}>
       {stage ? stage.behind : <div className="pivot-shapes" ref={shapes} aria-hidden><span data-speed="0.2" /><span data-speed="0.42" /></div>}
       {title && <h1 className="pivot-title">{title}</h1>}
       <div className="pivot-head" inert={stage?.covered}>

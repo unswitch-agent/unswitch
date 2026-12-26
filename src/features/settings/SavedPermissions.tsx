@@ -92,7 +92,7 @@ function ServiceGroup({ service, rows, reload }: { service: string; rows: Dispat
   const plugin = PLUGIN_SERVICES.find(id => id === service);
   const name = provider ? providerName ?? provider : conn?.name ?? (plugin ? t(`schedules.connector.${plugin}`) : service);
   return (
-    <Card role="group" aria-label={name} data-permission-service={service}>
+    <Card data-hands="" role="group" aria-label={name} data-permission-service={service}>
       <h3 className="flex items-center gap-2.5 border-b border-line px-4 py-3 text-sm font-semibold sm:px-5">
         {provider ? <ProviderMark id={provider} size="xs" /> : <AppIcon app={conn?.app ?? plugin ?? "composio"} size="xs" />}
         <bdi className="min-w-0 [overflow-wrap:anywhere]">{name}</bdi>

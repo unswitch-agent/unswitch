@@ -1,6 +1,7 @@
 // Central Zustand application store.
 
 import { mergeProviderModels, providerHasFullCatalog } from "@/features/models/modelCatalog";
+import type { ScreenQuestion } from "./screenParts";
 import { acceptedDraftModel } from "./pluginEvents";
 import { normalizeLocale } from "@shared/brand";
 import type { ChatAbout } from "@shared/chat-about";
@@ -46,6 +47,7 @@ import { proofMarker } from "./browserProof";
 import { openBrowserData, redeemLaunchKey, takeLaunchKeyFromHash } from "./browserSession";
 import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachments";
 import { ConversationCache } from "./conversationCache";
+import type { ScreenSight } from "@shared/screen";
 import { askedHere, dockFocus, useDockHere } from "./dock-link";
 import { connectEvents, disconnectEvents, getChatEventSeq } from "./events";
 import { bindLocaleSource, t } from "./i18n";
@@ -126,6 +128,10 @@ interface State {
   modelDialogProvider: string | null;
   featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
   voiceFor: string | null;
+  /** What this window asks the person, only while voice mode is open. See src/features/screen/confirm.ts. */
+  screenQuestion?: ScreenQuestion;
+  /** Voice mode as a bar below the page, or over all of it. Unset until it opens. See voiceLayout.ts. */
+  voiceBar?: boolean;
   voiceSuspendedByPlugin?: boolean;
   voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort"> & { about?: ChatAbout };
   pendingModels: Record<string, ModelRef | null>;
@@ -164,6 +170,7 @@ interface State {
       thinkingEffort?: ThinkingEffort | null;
       card?: string;
       about?: ChatAbout;
+      screen?: ScreenSight;
     },
   ) => Promise<string | null>;
   patchSettings: (patch: Partial<Settings>) => Promise<void>;
@@ -399,8 +406,8 @@ export const useApp = create<State>((set, get) => {
 
     set: (patch) => set(patch.artifactId ? { ...patch, noteDrawerPath: null } : patch),
     openArtifact: (id, panelId) => {
-      // Voice Mode covers the dock, so there a result opens inside Voice Mode.
-      if (get().voiceFor || !useDockHere.getState().dock?.show({ type: "file", artifactId: id }, panelId)) get().set({ artifactId: id });
+      // Voice Mode covers the dock unless it is a bar, so there a result opens inside Voice Mode.
+      if (get().voiceFor && !get().voiceBar || !useDockHere.getState().dock?.show({ type: "file", artifactId: id }, panelId)) get().set({ artifactId: id });
     },
     openNoteDrawer: (path) => {
       if (!useDockHere.getState().dock?.show({ type: "note", path })) set({ noteDrawerPath: path, artifactId: null, activityPanelOpen: false });
@@ -449,7 +456,7 @@ export const useApp = create<State>((set, get) => {
       set((s) => ({
         pendingModels: { ...s.pendingModels, [draftKey]: model },
         ...(s.voiceFor === draftKey
-          ? { voiceNewChatOptions: { model, thinkingEffort: s.pendingEfforts[draftKey] ?? null } }
+          ? { voiceNewChatOptions: { ...s.voiceNewChatOptions, model, thinkingEffort: s.pendingEfforts[draftKey] ?? null } }
           : {}),
       })),
 
@@ -457,7 +464,7 @@ export const useApp = create<State>((set, get) => {
       set((s) => ({
         pendingEfforts: { ...s.pendingEfforts, [draftKey]: effort },
         ...(s.voiceFor === draftKey
-          ? { voiceNewChatOptions: { model: s.pendingModels[draftKey] ?? null, thinkingEffort: effort } }
+          ? { voiceNewChatOptions: { ...s.voiceNewChatOptions, model: s.pendingModels[draftKey] ?? null, thinkingEffort: effort } }
           : {}),
       })),
 
@@ -481,7 +488,7 @@ export const useApp = create<State>((set, get) => {
           pendingModels: { ...s.pendingModels, [draftKey]: normalizedModel },
           pendingEfforts: { ...s.pendingEfforts, [draftKey]: normalizedEffort },
           ...(s.voiceFor === draftKey
-            ? { voiceNewChatOptions: { model: normalizedModel, thinkingEffort: normalizedEffort } }
+            ? { voiceNewChatOptions: { ...s.voiceNewChatOptions, model: normalizedModel, thinkingEffort: normalizedEffort } }
             : {}),
         }));
         return true;

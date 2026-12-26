@@ -32,7 +32,7 @@ export function StartupSection() {
     : (status?.reason ?? (checkFailed ? t("settings.startup.checkError") : t("settings.startup.checking")));
 
   return (
-    <Section title={t("settings.nav.startup")} description={t("settings.startup.desc")}>
+    <Section title={t("settings.nav.startup")} description={t("settings.startup.desc")} voice="ask">
       <Card className="divide-y divide-line">
         <SettingRow stack title={t("settings.startup.title")} description={description} />
       </Card>

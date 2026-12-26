@@ -39,7 +39,7 @@ export function TriggersPanel({
     : source?.calendar ? "watch.calendarHelp"
     : source?.app === "gmail" ? "watch.gmailHelp" : source?.app === "outlook" ? "watch.outlookHelp" : "watch.mailHelp";
   return (
-    <details className="border-t border-line pt-4">
+    <details data-hands="" className="border-t border-line pt-4">
       <summary className="today-more">
         {translate("watch.title")}
         <span className="ml-2 text-base font-normal tracking-normal text-ink-3 tabular-nums">{triggers.length}</span>

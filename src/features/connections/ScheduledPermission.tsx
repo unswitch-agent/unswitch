@@ -48,7 +48,7 @@ export function ScheduledPermissionSelect({ choice, unconfirmed, unconfirmedEdit
     setSaving(false);
   };
   return (
-    <div className="mt-2 space-y-1.5 border-t border-line/60 pt-2.5" data-consent-control={consentControlId(choice.kind)}>
+    <div data-hands="" className="mt-2 space-y-1.5 border-t border-line/60 pt-2.5" data-consent-control={consentControlId(choice.kind)}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <span className="min-w-0 text-xs text-ink-3">
           {t(changes ? "schedules.inChat.reads" : "schedules.inChat", { permission: choice.chat })}

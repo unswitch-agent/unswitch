@@ -271,7 +271,7 @@ export function ScheduledAccessCard() {
 
   return (
     <Card>
-      <Modal open={isOpen} onOpenChange={handleOpenChange} title={title} description={description} scrollDescription trigger={
+      <Modal open={isOpen} voice="hands" onOpenChange={handleOpenChange} title={title} description={description} scrollDescription trigger={
         <button type="button" aria-labelledby={titleId} aria-describedby={hintId}
           className="flex w-full items-center gap-3 rounded-2xl px-4 py-4 text-left hover:bg-sunken sm:px-5">
           <CalendarClock className="size-5 shrink-0 text-ink-2" aria-hidden />

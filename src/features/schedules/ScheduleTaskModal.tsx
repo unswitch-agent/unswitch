@@ -281,7 +281,7 @@ export function ScheduleTaskModal({
 
   return (
     <Modal
-      open={open}
+      open={open} voice="ask"
       onOpenChange={(o) => !o && !saving && onClose()}
       title={title ?? (mode === "edit" ? t("schedules.editModalTitle") : t("schedules.createModalTitle"))}
       description={description ?? t("schedules.modalDesc")}

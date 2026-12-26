@@ -68,7 +68,7 @@ export function ModelSection() {
   };
 
   return (
-    <Section title={t("settings.nav.model")} description={t("settings.model.desc")}>
+    <Section title={t("settings.nav.model")} description={t("settings.model.desc")} voice="ask">
       <div>
         <Card className="divide-y divide-line">
           <SettingRow title={t("settings.model.defaultTitle")} description={t("settings.model.defaultDesc")}>

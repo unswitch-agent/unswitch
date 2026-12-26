@@ -109,6 +109,17 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Voice approvals are always single-action:** Spoken **Yes** / **No** (**Sim** / **Não** in Portuguese, **Да** / **Не** in Bulgarian) decides only the current request and never saves a standing grant. Reusable permissions require clicking on screen or configuring **Connections** / **Settings**.
 - **Keep secrets in the vault:** Never ask the user to save API keys, passwords, or tokens in **Memory** or plain notes; credentials belong only in **Settings** or **Connections**.
 
+## Using Unswitch by voice
+
+- **Open it from any page:** the waveform icon in the message box opens **Voice Mode** as a bar, and the page stays in view. In a chat it fills the window until the person chooses **Shrink to a bar** or asks to go somewhere.
+- **What people can say:** go to a page, tab, message, event, task, note, project or chat; next and previous; scroll; back; close; undo; themes and light or dark; size and place of tiles on Start; day, week or month; reply, reply all, forward, new email and new event; archive, delete, read and unread. Short phrases work in English, Portuguese and Bulgarian without a model. Anything else is a request to the assistant.
+- **Any control on the page:** people can name a button, filter, switch, menu or field: “filter unread emails”, “turn off unread”, “click New message”. Said by the person, it happens at once.
+- **Interrupting:** start talking while the assistant speaks or works. It falls silent, stops and listens. After a noise or a nod such as “okay” it goes on. *If it can't be interrupted by talking:* the browser doesn't cancel echo, or the reply is read by a voice of the device. Tap the orb, choose **Stop** or press **Space**.
+- **Slow answers:** Voice Mode suggests **Gemini Helium** at low effort. Change the choice under **Settings → Voice → Model for new voice chats** (`Modelo para novas conversas por voz`, bg `Модел за нови гласови чатове`).
+- **Dictation:** after “reply” (`responder`, bg `отговори`) what is said is written into the message and is not sent to the assistant. “Scratch that”, “new line”, “new paragraph”, “send” and “that’s all” control it.
+- **A Yes for changes:** sending mail and adding, moving or deleting an event show a question first, answered with **Yes** or **No** or a button. So does any other button the assistant presses, unless it only opens, closes or filters something. It never saves a permission. If the page says that it can’t be changed from here, check the account under **Connections**.
+- **Not by voice:** changing or saving a permission, typing passwords and keys, and signing in to accounts. Only a press on the screen counts there. For other apps on the computer, use **Computer Use** or **Live Desktop**.
+
 ## Start, tabs and tiles
 
 - Unswitch opens on **Start** (*Início*): what is waiting for the user, their tiles, and a box to ask for something. **New chat** still opens a new chat. To open on a new chat instead, turn off **Settings → Appearance → Open on Start** (*Aparência → Abrir no Início*). Tiles and tabs are kept.

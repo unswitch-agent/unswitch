@@ -58,7 +58,7 @@ export function CustomMcpSection() {
   };
 
   return (
-    <div>
+    <div data-hands="">
       <SectionTitle
         hint={t("mcp.hint")}
         action={
@@ -220,7 +220,7 @@ function McpServerModal({ server, onClose }: { server: CustomMcpServer | null; o
 
   return (
     <Modal
-      open
+      open voice="hands"
       onOpenChange={(open) => !open && !busy && onClose()}
       size="lg"
       title={isEdit ? t("mcp.modalEditTitle") : t("mcp.modalAddTitle")}

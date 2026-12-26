@@ -331,7 +331,7 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
     ) : undefined;
 
   return (
-    <Modal open onOpenChange={(open) => !open && !busy && !removing && close()} title={title} footer={footer}>
+    <Modal open voice="hands" onOpenChange={(open) => !open && !busy && !removing && close()} title={title} footer={footer}>
       {step === "configure" && (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sunken px-3.5 py-2.5">

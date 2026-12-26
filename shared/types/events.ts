@@ -190,6 +190,8 @@ export type ServerEvent =
   | { type: "tile"; tile: SavedTile }
   | { type: "page"; page: Partial<Pages> }
   | { type: "tile.removed"; id: string }
+  /** Steps on Unswitch's own screens, for the window someone is talking to. */
+  | { type: "screen"; id: string; chatId: string; steps: import("../screen.ts").ScreenStep[] }
   | { type: "plugin.event"; pluginId: string; event: string; payload: unknown }
   | { type: "telebee.alert"; alertId: string; chatId: string; title: string; body: string }
   | { type: "live.desktop"; event: LiveDesktopStreamEvent };

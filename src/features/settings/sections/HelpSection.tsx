@@ -67,7 +67,7 @@ export function HelpSection() {
       : t("settings.help.builtOn", { version: runtime?.piVersion ?? t("common.unknown") });
 
   return (
-    <Section title={t("settings.nav.help")} description={t("settings.help.desc")}>
+    <Section title={t("settings.nav.help")} description={t("settings.help.desc")} voice="ask">
       <div className="[@media(hover:none)]:hidden">
         <SectionTitle>{t("settings.help.shortcuts")}</SectionTitle>
         <Card className="divide-y divide-line">

@@ -8,9 +8,9 @@ import {
   type ProviderInfo,
   type ThinkingEffort,
 } from "../../../shared/types.ts";
+import { HELIUM_ID, heliumIn } from "../../../shared/helium.ts";
 
 export const DEFAULT_COMPUTER_USE_THINKING_EFFORT: ThinkingEffort = "low";
-const GEMINI_COMPUTER_USE_MODEL = "gemini-helium";
 
 export interface ComputerUseBenchmarkCandidate {
   id: string;
@@ -26,9 +26,9 @@ export interface ComputerUseBenchmarkCandidate {
 /** Phase 5 Computer Use speed/reliability benchmark candidates at their fastest usable settings. */
 export const COMPUTER_USE_BENCHMARK_CANDIDATES: readonly ComputerUseBenchmarkCandidate[] = [
   {
-    id: GEMINI_COMPUTER_USE_MODEL,
+    id: HELIUM_ID,
     provider: "google",
-    modelId: GEMINI_COMPUTER_USE_MODEL,
+    modelId: HELIUM_ID,
     label: "Gemini Helium",
     fastestUsableEffort: "low",
     inputCostPer1M: 1.5,
@@ -123,8 +123,7 @@ export function recommendComputerUseModel(
     return null;
   };
 
-  const helium = (provider: "google" | "openrouter") =>
-    findInfo(provider, provider === "google" ? GEMINI_COMPUTER_USE_MODEL : `google/${GEMINI_COMPUTER_USE_MODEL}`);
+  const helium = (provider: "google" | "openrouter") => heliumIn(provider, ready) ?? null;
   const hydrogen = (provider: "google" | "openrouter") =>
     findInfo(provider, provider === "google" ? "gemini-4-hydrogen" : "google/gemini-4-hydrogen") ??
     findInfo(provider, (m) => /gemini.*hydrogen/i.test(m.id));

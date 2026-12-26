@@ -24,6 +24,7 @@ import { recallMemories } from "../memory/recall.ts";
 import { alwaysNotes } from "../memory/store.ts";
 import { suggestLearnedProceduresForTurn, type LearnedSuggestionResult } from "../learning/retrieve.ts";
 import { type UserState } from "../store/db.ts";
+import { describeSight } from "../screen/sight.ts";
 import type { DockFocus, DockPanel } from "../../shared/docks.ts";
 import { dockForChat, DockError, readDock } from "../docks/store.ts";
 
@@ -491,10 +492,11 @@ export function buildSystemPrompt(
         "# This turn is spoken",
         "The user is talking to you and will hear your reply read aloud. Everything else about you is unchanged: same memory, tools, skills and rules.",
         "- Interpret obvious speech recognition slips in context and respond directly. Ask for clarification only when the ambiguity changes the answer or the action.",
-        "- Answer the way a person would say it: short sentences, the main point first, usually two to four sentences.",
+        "- Answer the way a person would say it: short sentences, the main point first, usually one to three sentences. They can't skim speech, so offer the rest instead of reading it all out.",
         "- No Markdown, tables, bullet lists, headings, links or code in the reply. Say numbers, times and names in a natural way.",
         ...activePluginFormattingGuidance(userId, { minimal: personality.formatting === "minimal", voice: true }, { scheduled }),
         "- For new documents, spreadsheets, or slides, use the create_* tools. For PDF forms, fill the original as described above. Say briefly that the file is on screen and leave the form values out of speech.",
+        "- They may be using Unswitch itself by voice. When they want to see, open, filter, choose, arrange, write or move something in the app, do it with the screen tool while they watch, and don't describe the steps. The controls on the page and what is open there come along with the message. When one of the controls does what they ask, press that one: a filter is a button, not a search. Stay on the page they are on, and never write a message in the chat for them. A longer text that is theirs to say is dictated: open the reply and leave its text out.",
         "- The voice interface asks the approval question. Leave the request payload on its card and wait for the decision. Then continue the original turn.",
       ].join("\n"),
     );
@@ -543,6 +545,7 @@ export function buildTurnContext(
     now?: Date;
     browserProgress?: TurnRequest["browserProgress"];
     dock?: TurnRequest["dock"];
+    screen?: TurnRequest["screen"];
     unattended?: boolean;
     relevantMemories?: readonly Memory[];
     suggestedSkills?: readonly { id: string; description: string; source: ExtensionSource }[];
@@ -570,6 +573,8 @@ export function buildTurnContext(
 
   const dock = scheduled ? undefined : dockNotice(state, userId, chat, options.dock);
   if (dock) sections.push({ text: dock });
+  const page = scheduled || !options.screen ? undefined : describeSight(options.screen);
+  if (page) sections.push({ text: page });
 
   if (memoryOn && options.relevantMemories?.length) {
     const line = (m: Memory) => `- ${m.text}${m.origin === "inferred" ? " (found, not said by them)" : ""} [${new Date(m.updatedAt).toISOString().slice(0, 10)}]`;
@@ -639,7 +644,7 @@ export interface TurnPromptResult {
 }
 
 /** Builds a cache-stable system prompt plus per-turn dynamic context with full disclosure provenance. */
-export async function turnPrompt(session: RunSession, request: string, voice?: boolean, browserProgress?: TurnRequest["browserProgress"], dock?: TurnRequest["dock"]): Promise<TurnPromptResult> {
+export async function turnPrompt(session: RunSession, request: string, voice?: boolean, browserProgress?: TurnRequest["browserProgress"], { dock, screen }: Partial<Pick<TurnRequest, "dock" | "screen">> = {}): Promise<TurnPromptResult> {
   const { state, userId, chat } = session;
   if (session.restrictedExternal) {
     const systemPrompt = buildSystemPrompt(state, userId, chat, { always: [], relevant: [] }, {
@@ -677,6 +682,7 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
   const ctx = buildTurnContext(state, userId, chat, {
     browserProgress,
     dock,
+    screen: voice ? screen : undefined,
     unattended: session.unattended,
     relevantMemories: notes.relevant,
     suggestedSkills: suggested?.matches,

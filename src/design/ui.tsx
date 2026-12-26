@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { useT } from "@/lib/i18n";
+import { type ScreenItem, useScreenPart } from "@/lib/screenParts";
 
 export const cn = (...v: ClassValue[]) => clsx(v);
 
@@ -381,6 +382,13 @@ export function Checkbox({ checked, onChange, children, disabled }: { disabled?:
 
 // ---------- Dialog ----------
 
+/**
+ * What voice mode may do with the switches and choices in here. `hands`: nothing, because a permission or a secret is among
+ * them. On pages that hold settings, `free` and `ask` open them to voice, where `ask` has the assistant wait for a Yes.
+ */
+export type VoiceUse = "hands" | "ask" | "free";
+export const voiceUse = (use: VoiceUse | undefined) => use === "hands" ? { "data-hands": "" } : use ? { "data-voice-ok": use } : {};
+
 /** Controlled dialogs opened from a keyboard shortcut or menu have no Radix trigger. */
 export function useDialogFocus() {
   const opener = useRef<HTMLElement | null>(null);
@@ -398,6 +406,16 @@ export function useDialogFocus() {
   };
 }
 
+/** The bar of voice mode stays in use while a window is open, so a press on it doesn't close the window. */
+const onVoiceBar = (event: { target: EventTarget | null }) => event.target instanceof Element && !!event.target.closest("[data-voice-bar]");
+
+/** Lets voice close the window it is in, and keeps what is behind the window out of its reach. */
+function WindowOver({ onClose }: { onClose: () => void }) {
+  const mark = useRef<HTMLSpanElement>(null);
+  useScreenPart({ root: () => mark.current?.parentElement, over: true, acts: { close: () => { onClose(); return "done"; } } });
+  return <span ref={mark} hidden />;
+}
+
 export function Modal({
   open,
   onOpenChange,
@@ -409,6 +427,7 @@ export function Modal({
   footer,
   size = "md",
   hideTitle,
+  voice,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -421,6 +440,7 @@ export function Modal({
   footer?: ReactNode;
   size?: "sm" | "md" | "lg";
   hideTitle?: boolean;
+  voice?: VoiceUse;
 }) {
   const t = useT();
   const focus = useDialogFocus();
@@ -431,16 +451,19 @@ export function Modal({
         <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim" />
         <Dialog.Content
           {...(!trigger && focus)}
+          {...voiceUse(voice)}
           {...(!description ? { "aria-describedby": undefined } : {})}
+          onInteractOutside={event => { if (onVoiceBar(event)) event.preventDefault(); }}
           className={cn(
-            "dialog-card fixed z-50 flex max-h-[92dvh] w-full flex-col bg-bg shadow-overlay outline-none",
-            "inset-x-0 bottom-0 animate-sheet",
-            "sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:animate-pop sm:rounded-xl dark:sm:border dark:sm:border-line",
+            "dialog-card fixed z-50 flex max-h-[calc(92dvh-var(--voice-bar,0px))] w-full flex-col bg-bg shadow-overlay outline-none",
+            "inset-x-0 bottom-(--voice-bar,0px) animate-sheet",
+            "sm:inset-auto sm:top-[calc(50%-var(--voice-bar,0px)/2)] sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:animate-pop sm:rounded-xl dark:sm:border dark:sm:border-line",
             size === "sm" && "sm:max-w-md",
             size === "md" && "sm:max-w-lg",
             size === "lg" && "sm:max-w-2xl",
           )}
         >
+          <WindowOver onClose={() => onOpenChange(false)} />
           <div className={cn("flex items-start gap-4 px-6 pt-6 pr-14", hideTitle && "sr-only")}>
             <div className="min-w-0 flex-1">
               <Dialog.Title className="font-display text-3xl leading-tight text-ink [overflow-wrap:anywhere]">{title}</Dialog.Title>
@@ -615,8 +638,14 @@ export const TabPanel = ({ value, children, className }: { value: string; childr
 /** True inside a tab. Its name is above the page already, so the page keeps its title for assistive technology only. */
 export const TabContext = createContext(false);
 
+const linksIn = (page: Element | null): ScreenItem[] => [...page?.querySelectorAll<HTMLAnchorElement>('a[href^="/"]:not([href^="/api"], [target], [download])') ?? []]
+  .map(link => ({ words: [link.getAttribute("aria-label") ?? link.textContent], open: () => link.click() }));
+
 export function Page({ title, named, back, description, brief, actions, foot, wide, held, children }: { title: string; named?: boolean; /** The description is one short line, so the buttons can stand beside it. */ brief?: boolean; /** Uses the whole window, for tiles and boards. */ wide?: boolean; /** What is on it stays in view, and a picture behind it moves it as it scrolls (src/features/scene). */ held?: boolean; back?: ReactNode; description?: ReactNode; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
   const inTab = useContext(TabContext);
+  const page = useRef<HTMLDivElement>(null);
+  // A link inside the app only opens a page, so every one of them can be opened by its name.
+  useScreenPart({ root: () => page.current, places: () => linksIn(page.current) });
   const content = (
     <>
       {inTab && <h1 className="sr-only">{title}</h1>}
@@ -635,7 +664,7 @@ export function Page({ title, named, back, description, brief, actions, foot, wi
   );
   const below = foot && <div className="page-foot"><div>{foot}</div></div>;
   return (
-    <div className="page" data-wide={wide || undefined} data-held={held || undefined}>
+    <div ref={page} className="page" data-wide={wide || undefined} data-held={held || undefined}>
       <div className="page-scroll">
         {held
           ? <><div className="page-hold"><div className="page-view"><div className="page-held">{content}</div></div>{below}</div><div key="length" className="page-length" aria-hidden /></>

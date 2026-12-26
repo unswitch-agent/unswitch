@@ -478,6 +478,8 @@ export interface SendMessageBody {
   viaVoice?: boolean;
   /** The Canvas panel in front when this was sent. */
   dock?: import("../docks.ts").DockFocus;
+  /** The controls on the page someone was talking to, by the app's own names. */
+  screen?: import("../screen.ts").ScreenSight;
   /** The saved chart whose card wrote this text, when the person pressed its button instead of typing. */
   card?: string;
   /** What the page it was written on showed. */

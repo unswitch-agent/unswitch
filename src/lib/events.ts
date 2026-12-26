@@ -35,6 +35,7 @@ import { replaceLiveOwner } from "./live-owner";
 import { clearLiveReviews, isRetiredLiveSession, receiveLiveReview, retireLiveReview } from "./live-reviews";
 import { clearLiveTranscripts, receiveLiveTranscript } from "./live-transcripts";
 import { dispatchPluginEvent } from "./pluginEvents";
+import { screenRequested } from "./screenEvents";
 import { resetBrowserData } from "./storage";
 
 export interface EventSlice {
@@ -273,6 +274,9 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       }
       return;
     }
+    case "screen":
+      screenRequested(event);
+      return;
     case "notes.changed":
       set((s) => ({ notesVersion: s.notesVersion + 1 }));
       return;

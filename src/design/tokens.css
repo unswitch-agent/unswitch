@@ -275,8 +275,8 @@
   .composer-shell { position: relative; border-radius: 0.5rem; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 1.125rem 2.75rem -1.125rem rgba(var(--shadow-color), 0.4); transition: box-shadow 0.2s; }
   /* Notices stand on the message box of the page in view, so what is typed there stays readable. */
   .composer-shell:not([inert] .composer-shell) { anchor-name: --message-box; }
-  .toasts { bottom: 0; }
-  @supports (bottom: anchor(--message-box top)) { .toasts { position-anchor: --message-box; bottom: anchor(--message-box top, 0px); } }
+  .toasts { bottom: var(--voice-bar, 0px); }
+  @supports (bottom: anchor(--message-box top)) { .toasts { position-anchor: --message-box; bottom: anchor(--message-box top, var(--voice-bar, 0px)); } }
   .composer-shell:is(:focus-within, [data-dragging]) { box-shadow: 0 0 0 1.5px var(--accent), 0 1.125rem 2.75rem -1.125rem rgba(var(--shadow-color), 0.4); }
   .composer-row { display: flex; cursor: text; align-items: center; gap: 0.25rem; padding: 0.4375rem; }
   /* What the page adds to the message. A press takes it out or puts it back. */

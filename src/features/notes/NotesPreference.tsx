@@ -166,7 +166,7 @@ export function NotesPreference() {
   };
 
   return (
-    <div className="space-y-3">
+    <div data-hands="" className="space-y-3">
       <MovedFromNotion />
       <RadioGroup.Root value={selected} onValueChange={handleProviderChange} aria-label={t("notes.pref.groupAria")} className="space-y-3">
       <OptionCard

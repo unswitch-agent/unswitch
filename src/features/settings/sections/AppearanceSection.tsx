@@ -75,7 +75,7 @@ export function AppearanceSection() {
   };
 
   return (
-    <Section title={t("settings.nav.appearance")} description={t("settings.appearance.desc")}>
+    <Section title={t("settings.nav.appearance")} description={t("settings.appearance.desc")} voice="free">
       <Card className="divide-y divide-line">
         <SettingRow title={t("settings.appearance.language")} description={t("settings.appearance.languageDesc")}>
           <Select

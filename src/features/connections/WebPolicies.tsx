@@ -27,7 +27,7 @@ export function WebPolicies() {
 
   const targets = installedWebTargets(connections);
   const rules = settings.webRules ?? [];
-  return <section className="space-y-3">
+  return <section data-hands="" className="space-y-3">
     <SectionTitle hint={t("web.policy.hint")}>{t("web.policy.title")}</SectionTitle>
     {(targets.length > 0 || rules.length > 0) && (
       <Card className="divide-y divide-line">

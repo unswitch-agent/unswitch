@@ -53,7 +53,7 @@ export function PersonalitySection() {
   };
 
   return (
-    <Section title={t("settings.nav.personality")} description={t("settings.personality.desc")}>
+    <Section title={t("settings.nav.personality")} description={t("settings.personality.desc")} voice="ask">
       <section aria-labelledby="preset-heading">
         <SectionTitle hint={t("memory.personality.styleHint")}>
           <span id="preset-heading">{t("memory.personality.styleTitle")}</span>

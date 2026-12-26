@@ -2,12 +2,13 @@
 import StarterKit from "@tiptap/starter-kit";
 import { type Content, EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import { Bold, Italic, Link2, List, ListOrdered, Quote, Redo2, Underline, Undo2 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { type RefObject, useMemo, useRef, useState } from "react";
 import { IconButton } from "@/design/ui";
 import { LinkForm } from "@/features/notes/LinkForm";
 import { useT } from "@/lib/i18n";
 import { canLeadTo, type Words } from "./mailWords";
 import { usePageT } from "./usePageT";
+import { type Pen, usePen } from "./pen";
 
 /** What the vault lets through, and nothing the person could write and then lose. */
 export const EXTENSIONS = [StarterKit.configure({
@@ -25,9 +26,12 @@ export interface MailWriterProps {
   onChange: (words: Words, opening?: true) => void;
   onFiles: (files: FileList) => void;
   onSend: () => void;
+  penRef: RefObject<Pen | null>;
+  /** What someone asked for aloud, to begin with. */
+  say?: string;
 }
 
-export function MailWriter({ id, label, start, autoFocus, onChange, onFiles, onSend }: MailWriterProps) {
+export function MailWriter({ id, label, start, autoFocus, onChange, onFiles, onSend, penRef, say }: MailWriterProps) {
   const t = useT(), page = usePageT();
   const latest = useRef({ onChange, onFiles, onSend });
   latest.current = { onChange, onFiles, onSend };
@@ -52,6 +56,7 @@ export function MailWriter({ id, label, start, autoFocus, onChange, onFiles, onS
     onCreate: ({ editor: now }) => latest.current.onChange(now.getJSON(), true),
     onUpdate: ({ editor: now }) => latest.current.onChange(now.getJSON()),
   });
+  usePen(editor, penRef, say);
   const on = useEditorState({ editor, selector: ({ editor: now }) => ({
     bold: !!now?.isActive("bold"), italic: !!now?.isActive("italic"), underline: !!now?.isActive("underline"), link: !!now?.isActive("link"),
     list: !!now?.isActive("bulletList"), numbers: !!now?.isActive("orderedList"), quote: !!now?.isActive("blockquote"), undo: !!now?.can().undo(), redo: !!now?.can().redo(),

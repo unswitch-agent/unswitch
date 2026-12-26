@@ -41,6 +41,8 @@ export function Composer({
   const t = useT();
   const draft = useApp((s) => s.drafts[draftKey] ?? "");
   const setDraft = useApp((s) => s.setDraft);
+  // Voice mode as a bar leaves this page in view, and there is one spoken conversation at a time.
+  const talking = useApp((s) => s.voiceFor !== null);
   const plugins = useApp((s) => s.plugins);
   const enabledPluginIds = new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id));
   const [files, setFiles] = useState<Attachment[]>([]);
@@ -91,7 +93,7 @@ export function Composer({
   };
 
   return (
-    <div className="composer">
+    <div data-composer="" className="composer">
       <PluginComposerBanners draftKey={draftKey} onSend={onSend} enabledPluginIds={enabledPluginIds} />
       <div
         className="composer-shell"
@@ -179,7 +181,7 @@ export function Composer({
           {modelSlot}
         </div>
         <PluginComposerActions draftKey={draftKey} onSend={onSend} enabledPluginIds={enabledPluginIds} />
-        {onVoice && (
+        {onVoice && !talking && (
           <Tip label={t("chat.talkInstead")}>
             <button type="button" className="composer-button" aria-label={t("chat.talkInstead")} onClick={onVoice}>
               <AudioLines className="size-5" />

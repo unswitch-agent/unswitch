@@ -12,6 +12,7 @@ import {
 } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
 import type { NoteTreeNode, NotesWorkspace } from "@shared/types";
 import {
@@ -414,6 +415,13 @@ export function NotesPage() {
     }
   };
 
+  const root = useRef<HTMLDivElement>(null);
+  const notesIn = (nodes: readonly NoteTreeNode[]): NoteTreeNode[] => nodes.flatMap(node => node.kind === "folder" ? notesIn(node.children ?? []) : [node]);
+  useScreenPart({
+    root: () => root.current, loading: loadingTree,
+    items: () => notesIn(workspace?.tree ?? []).map(node => ({ words: [displayLabel(node), node.path], open: () => openNote(node.path) })),
+  });
+
   const visibleTree = useMemo(() => filterTree(workspace?.tree ?? [], query), [workspace?.tree, query]);
   const breadcrumbs = activePath ? activePath.split("/") : [];
 
@@ -442,7 +450,7 @@ export function NotesPage() {
   }
 
   return (
-    <div className="note-panes flex h-full min-h-0 overflow-hidden">
+    <div ref={root} className="note-panes flex h-full min-h-0 overflow-hidden">
       {/* Left hierarchical tree */}
       <aside
         aria-label={t("notes.treeAria")}

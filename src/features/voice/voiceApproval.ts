@@ -15,7 +15,7 @@ export function pendingReview(messages: ChatMessage[]) {
   }
 }
 
-type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
+export type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
 export interface ApprovalSpec {
   questionKey: MessageKey;
@@ -149,8 +149,12 @@ export function approvalPrompt(part: ApprovalPart, t: Translate, locale = "en") 
       ? t("voice.approval.sensitiveBatch", { count: part.actionCount, action: action[0].toLocaleLowerCase(locale) + action.slice(1) })
       : action + "?";
   }
+  return spoken(question, t(voiceActionKey), approve, deny, t);
+}
+
+export function spoken(question: string, action: string, approve: string, deny: string, t: Translate) {
   const commands = t("voice.approval.commands", { approve, deny });
-  return { question, commands, speech: question + " " + commands, approve, deny, action: t(voiceActionKey) };
+  return { question, commands, speech: question + " " + commands, approve, deny, action };
 }
 
 export function spokenDecision(text: string, prompt: ReturnType<typeof approvalPrompt>): VoiceDecision | undefined {

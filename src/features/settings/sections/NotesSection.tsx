@@ -5,7 +5,7 @@ import { Section } from "./SectionFrame";
 export function NotesSection() {
   const t = useT();
   return (
-    <Section title={t("settings.nav.notes")} description={t("settings.notes.desc")}>
+    <Section title={t("settings.nav.notes")} description={t("settings.notes.desc")} voice="ask">
       <NotesPreference />
     </Section>
   );

@@ -15,7 +15,7 @@ type ChoiceProps = {
 /** Offer per-chat access only when the reader tracks a revocable grant for that chat. */
 export function ReadPolicyChoices(props: ChoiceProps & { compact?: boolean }) {
   const t = useT();
-  return (
+  return <div data-hands="" className="contents">
     <Choices<ReadPolicy>
       compact={props.compact}
       label={props.label}
@@ -32,7 +32,7 @@ export function ReadPolicyChoices(props: ChoiceProps & { compact?: boolean }) {
         } else props.onChange(next);
       }}
     />
-  );
+  </div>;
 }
 
 export function PluginReadPermissionsControl(props: ChoiceProps & { hint?: string }) {

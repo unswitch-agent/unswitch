@@ -33,6 +33,7 @@ Never commit real personal email addresses, personal domains, real OAuth/Composi
 | What the app reads for its own pages, without a model | `server/broker/page-reads.ts` (apps and operations for each page), `server/pages/`, `shared/pages.ts`, `src/features/pages/` |
 | What one press on those pages may change | `server/broker/page-changes.ts`, `shared/page-changes.ts`, `server/pages/{mail,event}-changes.ts` |
 | What a page sends along with a chat message | `shared/chat-about.ts`, `server/pages/context.ts` |
+| What voice can do on Unswitch's own pages | `shared/screen.ts` (steps), `src/lib/screenParts.ts` (each page registers its own), `src/features/screen/`, `src/features/voice/spoken.ts`, `server/screen/` |
 | Page frame & shared controls | `src/design/ui.tsx`, `src/design/Pivot.tsx`, `src/design/tile.css`, `src/design/tokens.css` |
 | User-facing help & settings docs | `skills/unswitch-guide/` (`SKILL.md`, `references/`, `locales/pt-BR.json`) |
 
@@ -40,7 +41,7 @@ Never commit real personal email addresses, personal domains, real OAuth/Composi
 
 - **Read permissions**: Classify each new plugin and direct connector in the read consent audit. Route account reads through `accountReads`. For plugin-owned read scopes, register `PLUGIN_READ_POLICIES` and use `reviewPluginRead` with a verified target and matching Settings control. Test default approval, explicit opt-in, voice, revocation and account replacement for each scope.
 - **Desktop and mobile UI**: Verify every screen, dialog, and card at desktop and narrow phone widths (including reduced height from an on-screen keyboard, wrapping/scrolling, longest content, and loading/error/review states).
-- **Voice/text parity**: Exercise changed conversational workflows from spoken prompt through final reply. Keep full payloads on screen out of speech, suspend mic capture during playback, accept single-word **Yes / No** (**Sim / Não**) confirmations (or localized action verb), and resume voice after external sign-ins.
+- **Voice/text parity**: Exercise changed conversational workflows from spoken prompt through final reply. Keep full payloads on screen out of speech, keep the mic open during playback only where echo cancellation is verified (speech over a reply may stop or replace the turn, never answer a card), accept single-word **Yes / No** (**Sim / Não**) confirmations (or localized action verb), and resume voice after external sign-ins.
 - **Provider contracts and fixtures**: Classify every connector operation against published provider contracts and test with independent provider-valid fixtures (unrelated controls, partial failures, redirects, provider defaults, version checks, mixed batches, and disposable-account live verification).
 - **Host desktop & folder enrollment**: Enroll shared folders and Computer Use only via explicit host confirmation in Settings; keep desktop automation off by default and locked off in scheduled tasks.
 - **Complete connector UX**: Ship connectors with discovery, account selection, permission review, execution, and result delivery intact; surface hard provider limits at the relevant step and keep unfinished work off user-facing cards.

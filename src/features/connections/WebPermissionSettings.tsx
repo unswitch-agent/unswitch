@@ -64,7 +64,7 @@ export function WebPermissionSettings({ id }: { id: BuiltInConnectorId }) {
     (scope): scope is Exclude<WebPermission["kind"], TargetKind> => !hasTarget(scope),
   );
   return (
-    <div className="space-y-6">
+    <div data-hands="" className="space-y-6">
       <Card className="divide-y divide-line">
         {toggleScopes.map((scope) => (
           <SettingRow key={scope} title={t(`web.permissions.${scope}`)} description={t(`web.permissions.${scope}Desc`)}>

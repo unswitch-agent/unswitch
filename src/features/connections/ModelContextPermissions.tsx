@@ -42,7 +42,7 @@ export function ModelContextPermissions({ destination }: { destination?: string 
     .filter((id): id is string => !!id && id !== "__unselected__")));
   const provider = destination ?? (selected && providers.includes(selected) ? selected : fallback ?? providers[0]);
   return (
-    <div>
+    <div data-hands="">
       {!destination && providers.length > 1 && (
         <Select aria-label={t("disclosure.modelPermissions")}
           value={provider} onChange={chosen => setSelected(chosen)} className="mb-2 max-w-full">

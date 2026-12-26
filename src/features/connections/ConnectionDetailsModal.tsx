@@ -238,7 +238,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
 
   return (
     <Modal
-      open
+      open voice="hands"
       onOpenChange={(open) => !open && onClose()}
       title={conn.name}
       description={t(`connections.description.${conn.app}`)}

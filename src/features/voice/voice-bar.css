@@ -1,0 +1,13 @@
+/* Voice mode as a bar. Its height is known to the whole app, so pages, windows and notices end above it. */
+:root:has(.voice-bar) { --voice-bar: calc(4rem + env(safe-area-inset-bottom, 0px)); }
+.voice-bar { position: fixed; z-index: 60; inset: auto 0 0; pointer-events: auto; }
+.voice-bar-row { display: flex; height: var(--voice-bar); align-items: center; gap: 0.25rem; padding: 0 max(0.5rem, env(safe-area-inset-right)) env(safe-area-inset-bottom, 0px) max(0.625rem, env(safe-area-inset-left)); border-top: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.voice-bar-row > div:nth-child(2) { padding-inline: 0.5rem; }
+.voice-bar-line { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; font-size: 0.8125rem; line-height: 1.125rem; overflow-wrap: anywhere; }
+.voice-bar-panel { position: absolute; right: 0.5rem; bottom: calc(100% + 0.5rem); left: 0.5rem; max-width: 34rem; max-height: min(26rem, calc(100dvh - var(--voice-bar) - 1.5rem)); margin-inline: auto; overflow-y: auto; overscroll-behavior: contain; padding: 0.875rem 1rem; border-radius: 0.5rem; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 1.125rem 2.75rem -1.125rem rgba(var(--shadow-color), 0.4); overflow-wrap: anywhere; }
+.voice-ask { right: 0; bottom: var(--voice-bar, 0px); left: 0; max-width: 42rem; max-height: calc(100dvh - var(--voice-bar, 0px) - env(safe-area-inset-top, 0px) - 0.5rem); margin-inline: auto; }
+@media (width >= 40rem) { .voice-ask { right: 1rem; bottom: calc(var(--voice-bar, 0px) + 1rem); left: 1rem; max-height: min(44rem, calc(100dvh - var(--voice-bar, 0px) - 2rem)); border-radius: 0.75rem; } }
+/* A phone has room for two lines only when they are short. */
+@media (width < 30rem) { .voice-bar-row { gap: 0; } .voice-bar-line { -webkit-line-clamp: 2; font-size: 0.75rem; line-height: 0.9375rem; } }
+/* What slides in beside the page ends above the bar too. */
+:root:has(.voice-bar) :is(.side-panel, .menu-sheet) { bottom: var(--voice-bar); }

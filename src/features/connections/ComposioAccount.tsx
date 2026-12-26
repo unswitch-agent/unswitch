@@ -135,7 +135,7 @@ export function ComposioAccount({ compact }: { compact?: boolean }) {
   }
 
   return (
-    <div className={cn("rounded-2xl bg-accent-soft", compact ? "p-4" : "p-5")}>
+    <div data-hands="" className={cn("rounded-2xl bg-accent-soft", compact ? "p-4" : "p-5")}>
       <div className="flex items-start gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface text-accent" aria-hidden>
           <Plug className="size-5" />

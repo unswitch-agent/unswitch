@@ -9,6 +9,7 @@ import type { LocalLlmStatus } from "../../shared/local-llm.ts";
 // Also exports `apiRequest` so frontend plugin panels can call their `/api/plugins/<id>/*` routes.
 
 import type { Dock, DockChange, DockSummary } from "../../shared/docks.ts";
+import type { ScreenReply } from "../../shared/screen.ts";
 import type { WebRule } from "../../shared/web-policy.ts";
 import { browserRequestText, browserWrapText, listenerProofText, REQUEST_KEY_HEADER } from "../../shared/brand.ts";
 import type {
@@ -694,6 +695,8 @@ export const api = {
       memories: Memory[];
     }>("PUT", "/notes/config", body),
 
+  /** What became of the steps the assistant asked this window for. */
+  answerScreen: (id: string, reply: ScreenReply) => apiRequest<{ ok: true }>("POST", `/screen/${encodeURIComponent(id)}`, reply),
   today: (signal?: AbortSignal) => apiRequest<TodayView>("GET", "/today", undefined, signal),
   updateToday: (settings: TodaySettings, expectedRevision: number) =>
     apiRequest<TodayView>("PATCH", "/today/settings", { ...settings, expectedRevision }),

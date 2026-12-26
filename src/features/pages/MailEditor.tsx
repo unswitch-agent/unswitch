@@ -2,15 +2,21 @@
 import { Paperclip, Trash2 } from "lucide-react";
 import { Suspense, useId, useRef, useState } from "react";
 import { MAX_MAIL_TEXT, type OutgoingFile } from "@shared/page-changes";
+import { samePageAccount } from "@shared/pages";
+import type { DraftWords } from "@shared/screen";
 import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, Checkbox, Field, Modal, Notice, Select, TextInput } from "@/design/ui";
+import { askPerson, dropQuestion, useFormQuestion } from "@/features/screen/confirm";
 import { ApiError } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { type Outcome, useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
 import { addressesIn, looksLikeAddress, type MailDraft, type MailFields } from "./mailDraft";
 import { filesProblem, handOver, MailFiles, withFiles } from "./MailFiles";
 import { type Words, written } from "./mailWords";
+import type { Pen } from "./pen";
 import { pageApi } from "./pageApi";
+import { addressesOf } from "./people";
 import type { ShownAccount } from "./pageAccounts";
 import { type PageT, usePageT } from "./usePageT";
 
@@ -21,6 +27,10 @@ interface Fields extends MailFields { words?: Words; files: readonly File[]; fro
 /** Text left behind, until it is sent, discarded or the window closes. */
 const unsent = new Map<string, Fields>();
 
+/** What kind of message a draft is, by its key. See mailDraft.ts. */
+const KINDS = { new: "mail", one: "reply", all: "reply_all", forward: "forward" } as const;
+const kindOf = (key: string) => Object.entries(KINDS).find(([start]) => key.split(" ")[0] === start)?.[1];
+
 /** What a refusal means, for the person. */
 const PROBLEMS = { 403: "change.notAllowed", 404: "change.gone", 409: "write.unsure", 413: "write.tooLarge", 422: "write.secret" } as const;
 function problemOf(err: unknown, t: PageT): string {
@@ -30,12 +40,12 @@ function problemOf(err: unknown, t: PageT): string {
   return t(known?.[1] ?? "write.refused");
 }
 
-export function MailEditor({ draft, title, accounts: offered, onClose }: { draft: MailDraft; title: string; accounts: readonly ShownAccount[]; onClose: () => void }) {
+export function MailEditor({ draft, title, say, accounts: offered, onClose }: { draft: MailDraft; title: string; /** What the person asked for aloud. It goes over what was left behind. */ say?: DraftWords; accounts: readonly ShownAccount[]; onClose: () => void }) {
   const app = useT(), t = usePageT();
   const field = useId();
   // Settled when it opens, so an account with a hiccup never changes who a message half written is from.
   const [accounts] = useState(offered);
-  const [fields, setFields] = useState<Fields>(() => unsent.get(draft.key) ?? { to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, files: [], from: 0, original: true });
+  const [fields, setFields] = useState<Fields>(() => ({ ...unsent.get(draft.key) ?? { to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, files: [], from: 0, original: true }, ...(say?.to ? { to: say.to } : {}), ...(say?.subject ? { subject: say.subject } : {}) }));
   const [opened] = useState(() => fields.words ?? draft.start);
   const [copies, setCopies] = useState(!!(fields.cc || fields.bcc));
   const [problem, setProblem] = useState<string>();
@@ -44,9 +54,14 @@ export function MailEditor({ draft, title, accounts: offered, onClose }: { draft
   const picker = useRef<HTMLInputElement>(null);
   const { to, cc, bcc, subject, words, from, files, original } = fields;
   const account = draft.account ?? accounts[from]?.known;
+  /** The editor can report twice before the page is drawn again. */
+  const newest = useRef(fields);
+  const put = (part: Partial<Fields>) => { newest.current = { ...newest.current, ...part }; setFields(newest.current); };
   const change = (part: Partial<Fields>) => {
-    // The editor can report twice before the page is drawn again.
-    setFields(now => { const next = { ...now, ...part }; unsent.set(draft.key, next); return next; });
+    // A question that is open was about the message as it was before.
+    dropQuestion();
+    put(part);
+    unsent.set(draft.key, newest.current);
     setProblem(undefined);
   };
   const attach = (more: Iterable<File>) => { const chosen = [...more]; if (chosen.length && !busy) change({ files: withFiles(files, chosen) }); };
@@ -55,31 +70,84 @@ export function MailEditor({ draft, title, accounts: offered, onClose }: { draft
   const ready = !!account && !!words && !!to.trim() && !tooMuch && !!(text.trim() || subject.trim() || files.length);
   const discard = () => { unsent.delete(draft.key); onClose(); };
 
-  const send = async () => {
-    if (!account || !ready || busy) return;
+  /** Why it can't go yet. */
+  const notYet = () => {
     const wrong = [to, cc, bcc].flatMap(addressesIn).find(address => !looksLikeAddress(address));
-    if (wrong) return setProblem(t("write.badAddress", { address: wrong }));
-    if (text.length > MAX_MAIL_TEXT) return setProblem(t("write.tooLarge"));
+    return wrong ? t("write.badAddress", { address: wrong }) : text.length > MAX_MAIL_TEXT ? t("write.tooLarge") : undefined;
+  };
+  /** Says what became of it. */
+  const send = async (): Promise<string | undefined> => {
+    if (!account || !ready || busy) return;
+    const why = notYet();
+    if (why) { setProblem(why); return why; }
     setBusy(true);
     setProblem(undefined);
     let sending: OutgoingFile[];
     try { sending = await handOver(files); }
     catch (err) {
       // A file that was moved or deleted since it was chosen can't be read any more. That is not the account's doing.
-      setProblem(err instanceof ApiError ? problemOf(err, t) : t("write.filesGone"));
-      return setBusy(false);
+      const gone = err instanceof ApiError ? problemOf(err, t) : t("write.filesGone");
+      setProblem(gone);
+      setBusy(false);
+      return gone;
     }
     try {
       const { missed } = await pageApi.sendMail({ account, to: to.trim(), cc: cc.trim(), bcc: bcc.trim(), subject: subject.trim(), text, ...(html ? { html } : {}), ...(sending.length ? { files: sending } : {}),
         ...(draft.answers ? { answers: draft.answers } : {}), ...(draft.original && original ? { forwards: draft.original.ref } : {}) });
       unsent.delete(draft.key);
-      useApp.getState().toast(missed ? t("write.missed", { addresses: missed.join(", ") }) : t("write.sent"), missed ? "bad" : "ok");
+      const done = missed ? t("write.missed", { addresses: missed.join(", ") }) : t("write.sent");
+      useApp.getState().toast(done, missed ? "bad" : "ok");
       onClose();
+      // Voice says a problem that is shown like this one by itself.
+      return missed ? undefined : done;
     } catch (err) {
-      setProblem(problemOf(err, t));
+      const refused = problemOf(err, t);
+      setProblem(refused);
       setBusy(false);
+      return refused;
     }
   };
+
+  const box = useRef<HTMLDivElement>(null), pen = useRef<Pen>(null);
+  /** Sending by voice takes a Yes to exactly this message, with every address and all of its words in view. */
+  const ask = (): Outcome => {
+    if (busy) return "failed";
+    // What was just written has to be on screen before anyone says Yes to it.
+    if (!pen.current || newest.current !== fields) return "not_here";
+    if (!account) return "not_allowed";
+    if (!ready) return "missing";
+    const why = notYet();
+    if (why) { setProblem(why); return "missing"; }
+    const passed = draft.original && original ? [t("write.takeFiles", { count: draft.original.files })] : [];
+    return askPerson({
+      kind: "send", app: account.app, account: accounts.find(({ known }) => samePageAccount(known, account))?.name, title: subject.trim() || title, body: text, run: send,
+      fields: [
+        { label: t("write.to"), value: to.trim() }, { label: t("write.cc"), value: cc.trim() }, { label: t("write.bcc"), value: bcc.trim() }, { label: t("write.subject"), value: subject.trim() },
+        { label: t("write.files"), value: [...files.map(({ name }) => name), ...passed].join(", ") },
+      ],
+    });
+  };
+  useScreenPart({
+    root: () => box.current,
+    acts: {
+      send: ask,
+      discard: by => {
+        if (busy) return "failed";
+        if (by === "person") { discard(); return "done"; }
+        return askPerson({ kind: "delete", app: account?.app ?? "tiles", title: t("write.discard"), fields: [{ label: t("write.subject"), value: subject.trim() }], body: text, run: () => { discard(); return Promise.resolve(undefined); } });
+      },
+      undo: () => { pen.current?.takeBack(); return pen.current ? "done" : "not_here"; },
+    },
+    write: (kind, words) => {
+      if (kind !== kindOf(draft.key) || busy) return "not_here";
+      const found = words.to ? addressesOf(words.to) : undefined;
+      if (found?.to || words.subject) change({ ...(found?.to ? { to: found.to } : {}), ...(words.subject ? { subject: words.subject } : {}) });
+      if (words.text) pen.current?.write(words.text);
+      return found?.unknown ? "missing" : "done";
+    },
+    dictate: () => busy || !pen.current ? undefined : { ...pen.current, subject: words => { if (subject.trim()) return false; change({ subject: words }); return true; } },
+  });
+  useFormQuestion(ask);
 
   const line = (name: "to" | "cc" | "bcc" | "subject", label: string, hint?: string) => (
     <Field label={label} htmlFor={`${field}-${name}`} hint={hint}>
@@ -94,7 +162,7 @@ export function MailEditor({ draft, title, accounts: offered, onClose }: { draft
         <Button disabled={busy} onClick={onClose}>{app("common.close")}</Button>
         <Button variant="primary" loading={busy} disabled={!ready} onClick={() => void send()}>{t("write.send")}</Button>
       </>}>
-      <div className="mail-write grid grid-cols-[minmax(0,1fr)] gap-4" data-dropping={dropping || undefined}
+      <div ref={box} className="mail-write grid grid-cols-[minmax(0,1fr)] gap-4" data-dropping={dropping || undefined}
         onDragOver={event => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); setDropping(true); }}
         onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); }}
         onDrop={event => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); setDropping(false); attach(event.dataTransfer.files); }}>
@@ -110,8 +178,8 @@ export function MailEditor({ draft, title, accounts: offered, onClose }: { draft
         <div>
           <span className="mb-1.5 block text-sm font-medium" aria-hidden>{t("write.text")}</span>
           <Suspense fallback={<div className="mail-words" />}>
-            <MailWriter id={`${field}-text`} label={t("write.text")} start={opened} autoFocus={!!draft.to} onFiles={attach} onSend={() => void send()}
-              onChange={(next, opening) => { if (opening) setFields(now => ({ ...now, words: next })); else change({ words: next }); }} />
+            <MailWriter id={`${field}-text`} label={t("write.text")} start={opened} autoFocus={!!draft.to} onFiles={attach} onSend={() => void send()} penRef={pen} say={say?.text}
+              onChange={(next, opening) => { if (opening) put({ words: next }); else change({ words: next }); }} />
           </Suspense>
         </div>
         <div className="flex min-w-0 flex-col items-start gap-2">

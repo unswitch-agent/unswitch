@@ -38,6 +38,8 @@ export interface TurnRequest {
   browserProgress?: Pick<ActivityPart, "tool" | "status">[];
   /** The Canvas panel in front when the person sent this. A hint only: it is checked before use. */
   dock?: import("../../shared/docks.ts").DockFocus;
+  /** The controls on the page someone is talking to. */
+  screen?: import("../../shared/screen.ts").ScreenSight;
 }
 
 export interface TurnRunnerContext {

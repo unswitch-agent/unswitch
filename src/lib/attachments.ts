@@ -2,6 +2,7 @@ import type { Artifact, Attachment, Chat, ModelRef, ThinkingEffort } from "@shar
 import { MAX_CONNECTOR_FILE_BYTES } from "@shared/connector-files";
 import type { ChatAbout } from "@shared/chat-about";
 import type { DockFocus } from "@shared/docks";
+import type { ScreenSight } from "@shared/screen";
 import { api, apiFetch } from "./api";
 import { t } from "./i18n";
 
@@ -76,6 +77,8 @@ interface DraftOptions {
   card?: string;
   /** What the page showed when it was written. */
   about?: ChatAbout;
+  /** The controls on the page someone was talking to. */
+  screen?: ScreenSight;
 }
 
 /** A failed new-chat batch belongs to these File objects, never to a name or a later unrelated draft. */
@@ -128,6 +131,7 @@ export async function sendDraft(
       ...(target.dock ? { dock: target.dock } : {}),
       ...(opts.card ? { card: opts.card } : {}),
       ...(opts.about ? { about: opts.about } : {}),
+      ...(opts.screen ? { screen: opts.screen } : {}),
     });
     for (const file of files) retryChats.delete(file);
     return valid() ? id : null;

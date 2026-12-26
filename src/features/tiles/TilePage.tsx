@@ -1,8 +1,8 @@
 import "./tiles.css";
-import { type TaskStatus, TILE_CATALOG, type TileContent } from "@unswitch/cards/tiles";
+import { tasksInOrder, type TaskStatus, TILE_CATALOG, type TileContent } from "@unswitch/cards/tiles";
 import { TileView } from "@unswitch/cards/tiles/react";
 import { Check, Clock, LayoutGrid, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
-import { type FormEvent, Suspense, useCallback, useState } from "react";
+import { type FormEvent, Suspense, useCallback, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { readStart, STARTER_LAYOUT, writeStart } from "@shared/start-layout";
 import { accountPageOf, isBuiltInTile, isEmptyTile, type SavedTile, scheduleForTile, type TileId, typeOfTile } from "@shared/tiles";
@@ -23,6 +23,7 @@ import { useScheduleSummary } from "@/features/schedules/scheduleSummary";
 import { api } from "@/lib/api";
 import { relativeTimeMidSentence } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
+import { useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
 import { useMedia } from "@/lib/useMedia";
 import { HeadButton } from "./HeadButton";
@@ -101,6 +102,8 @@ function Shown({ tile, content, now, focus, onFocus }: { tile: SavedTile; conten
   const [task, setTask] = useState<string>();
   const file = useApp(s => s.artifacts.find(item => item.id === tile.artifactId));
   const [view, setView] = useTileView(tile.id);
+  const mark = useRef<HTMLSpanElement>(null);
+  useScreenPart({ root: () => mark.current, ...(content.type === "tasks" ? { items: () => tasksInOrder(content.items).map(item => ({ words: [item.title], open: () => setTask(item.id) })) } : {}) });
   const repicked = (was: string) => (id: string | undefined) => { if (focus.picked === was) onFocus({ picked: id }); };
   const onDue = (id: string, due: string | null) => {
     const task = content.type === "tasks" ? content.items.find(item => item.id === id) : undefined;
@@ -114,6 +117,7 @@ function Shown({ tile, content, now, focus, onFocus }: { tile: SavedTile; conten
   if (content.type === "note") return <article className="max-w-3xl bg-surface p-5 sm:p-7">{content.title && <h2 className="ui-heading mb-3">{content.title}</h2>}<DeferredMarkdown text={content.text} className="prose-chat" /></article>;
   return (
     <AppTiles now={now}>
+      <span ref={mark} hidden />
       {tile.id === "tile_inbox" && content.type === "inbox" ? <InboxTile content={content} focus={focus} onFocus={onFocus} />
         : tile.id === "tile_calendar" && content.type === "calendar" ? <CalendarTile content={content} view={view} onView={setView} onFocus={onFocus} />
           : <TileView content={content} view={view} onView={setView} onStatus={(id, status) => void tick(id, status)}

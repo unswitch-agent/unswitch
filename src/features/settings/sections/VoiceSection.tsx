@@ -16,6 +16,7 @@ import { Check, ExternalLink, Laptop, Play, Sparkles, TriangleAlert } from "luci
 import { RadioGroup } from "radix-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Section } from "./SectionFrame";
+import { VoiceModelField } from "./VoiceModelField";
 
 const ELEVENLABS_KEYS_URL = "https://elevenlabs.io/app/developers/api-keys";
 
@@ -222,8 +223,9 @@ export function VoiceSection() {
   const elevenConnected = Boolean(status?.elevenLabs.connected);
 
   return (
-    <Section title={t("settings.nav.voice")} description={t("settings.voice.desc")}>
-      <div className="space-y-3">
+    <Section title={t("settings.nav.voice")} description={t("settings.voice.desc")} voice="ask">
+      <VoiceModelField />
+      <div className="space-y-3" data-hands="">
         <RadioGroup.Root
           value={selected}
           onValueChange={(value) => {

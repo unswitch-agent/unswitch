@@ -14,11 +14,14 @@ import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, EmptyState, Modal, Notice, Page } from "@/design/ui";
 import { NewChatComposer } from "@/features/chat/NewChatComposer";
 import { useScene } from "@/features/scene/sceneContext";
+import { matching } from "@/features/screen/match";
+import { canTakeBack } from "@/features/screen/run";
 import { useTasksCurrent } from "@/features/pages/livePages";
 import { toneOf } from "@/features/tiles/savedTiles";
 import { AppTiles } from "@/features/tiles/TileWords";
 import { jobTitle } from "@/features/today/jobText";
 import { useLocale, useT } from "@/lib/i18n";
+import { useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
 import { EditTile, OpenOptions } from "./EditTile";
 import { StartTileFace } from "./StartTile";
@@ -135,6 +138,33 @@ export function StartPage() {
     if (as === "back") room.take(pressed.tile);
     void navigate(pressed.link.pathname + pressed.link.search, as === "back" ? { state: { over: "start" } } : undefined);
   };
+  const root = useRef<HTMLDivElement>(null);
+  const named = (name: StartTileName) => ({ name, words: [label(name)], open: () => {
+    const link = wall.current?.querySelector<HTMLElement>(`[data-tile="${CSS.escape(name)}"] a.uc-open`), to = placeOf(name)?.to;
+    if (link) link.click(); else if (to) void navigate(to);
+  } });
+  useScreenPart({
+    root: () => root.current,
+    items: () => shown.map(({ tile }) => named(tile.name)),
+    tile: (what, { size, place, beside }) => {
+      if (broken) return "not_allowed";
+      const order = shown.map(item => item.tile);
+      const [there] = matching(what, order.map(tile => named(tile.name))), [new_] = there ? [] : matching(what, missing.map(named));
+      const name = (there ?? new_)?.name, [next] = beside ? matching(beside, order.filter(tile => tile.name !== name).map(tile => named(tile.name))) : [];
+      if (!name || beside && !next) return "not_found";
+      canTakeBack(() => void store(layout));
+      if (place === "off") { if (there) remove(name); return there ? "done" : "not_found"; }
+      const was = order.findIndex(tile => tile.name === name), tile = { name, size: size ?? order[was]?.size ?? firstSize(name) };
+      const others = order.filter(item => item.name !== name), beside_ = others.findIndex(item => item.name === next?.name), stays = was < 0 ? others.length : was;
+      const at = place === "first" ? 0 : place === "last" ? others.length : place === "before" ? beside_ : place === "after" ? beside_ + 1
+        : place === "earlier" ? Math.max(0, stays - 1) : place === "later" ? Math.min(others.length, stays + 1) : stays;
+      // One that is turned off keeps its place beside the tile before it.
+      const wanted = others.toSpliced(at, 0, tile), hidden = tiles.filter(item => item.name !== name && !order.some(({ name }) => name === item.name));
+      for (const off of hidden) wanted.splice(wanted.findIndex(item => item.name === tiles[tiles.indexOf(off) - 1]?.name) + 1, 0, off);
+      save(wanted, t(there ? "start.moved" : "start.added", { name: label(name), position: at + 1, total: others.length + 1 }));
+      return "done";
+    },
+  });
   const missing = [...saved.map(tile => tile.id), ...START_TILES].filter(name => placeOf(name) && !tiles.some(tile => tile.name === name));
 
   const addButton = <Button id="start-add" className="min-h-11" icon={<Plus className="size-4" aria-hidden />} onClick={() => setDialog("add")}>{t("start.add")}</Button>;
@@ -152,7 +182,7 @@ export function StartPage() {
           </div>
         ) : <NewChatComposer placeholder={t("start.ask")} />}
       </div>}>
-      <div className="start uc-wall-box">
+      <div className="start uc-wall-box" ref={root}>
         {problem && <Notice tone="bad" className="mb-4" action={<Button size="sm" onClick={() => void reload()}>{t("common.tryAgain")}</Button>}>{t("today.loadError")}</Notice>}
         {broken && <Notice tone="warn" className="mb-4" action={<Button size="sm" onClick={() => setDialog("reset")}>{t("start.reset")}</Button>}>{t("start.broken")}</Notice>}
         {before && !broken && !editing && <Notice className="mb-4 flex-wrap" action={<span className="flex gap-2">

@@ -10,6 +10,7 @@ import { modKey } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
 import { useApp } from "@/lib/store";
+import { useVoiceCovers } from "@/lib/voiceLayout";
 import {
   Activity,
   ArrowRight,
@@ -618,7 +619,7 @@ export function Shell() {
   const t = useT();
   const navOpen = useApp((s) => s.navOpen);
   const docked = useApp((s) => s.navDocked);
-  const voiceOpen = useApp((s) => s.voiceFor !== null);
+  const voiceOpen = useVoiceCovers();
   const artifactId = useApp((s) => s.artifactId);
   const noteDrawerPath = useApp((s) => s.noteDrawerPath);
   const theme = useSceneTheme();
@@ -633,7 +634,7 @@ export function Shell() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (useApp.getState().voiceFor !== null) return;
+      if (voiceOpen) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -646,12 +647,12 @@ export function Shell() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate]);
+  }, [navigate, voiceOpen]);
 
   return (
-    <div className="canvas flex h-dvh overflow-clip" data-docked={docked || undefined} data-menu={navOpen || undefined}>
+    <div className="canvas flex h-[calc(100dvh-var(--voice-bar,0px))] overflow-clip" data-docked={docked || undefined} data-menu={navOpen || undefined}>
       <ErrorBoundary compact resetKey="keep-current"><Suspense fallback={null}><KeepCurrent /></Suspense></ErrorBoundary>
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-sm focus:text-surface">
+      <a href="#main" className="skip-link sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-sm focus:text-surface">
         {t("nav.skipToContent")}
       </a>
 

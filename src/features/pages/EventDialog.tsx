@@ -2,16 +2,19 @@
 import { at, endOf } from "@unswitch/cards/tiles";
 import type { NewTime } from "@unswitch/cards/tiles/react";
 import { CalendarDays, ExternalLink, MapPin, Trash2 } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { linkedMail } from "@shared/mail-link";
 import { EVENT_FIELDS, type EventChange, type EventField, type EventFields, isWholeDay, MAX_NOTES, type Reach } from "@shared/page-changes";
 import { type CalendarSource, type EventRef, type Guests, type PageAccount, type PageEvent, samePageAccount, type Which } from "@shared/pages";
 import { Button, buttonClass, Checkbox, Field, Modal, Notice, Segmented, Select, TextArea, TextInput } from "@/design/ui";
 import { useLocale, useT } from "@/lib/i18n";
 import { safeExternalUrl } from "@/lib/safeUrl";
+import { askPerson, dropQuestion, useFormQuestion } from "@/features/screen/confirm";
+import { type Outcome, useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
 import { setPage, type ShownAccount } from "./pageAccounts";
 import { changeProblem, pageApi } from "./pageApi";
+import { newTimeOf } from "./calendarVoice";
 import { deleteEvents } from "./heldEvents";
 import { latestRef } from "./moveEvent";
 import { OpenMail } from "./OpenMail";
@@ -82,7 +85,7 @@ function Told({ guests }: { guests: Guests }) {
   return <Notice><span className="block max-h-32 overflow-y-auto [overflow-wrap:anywhere]">{guests.who ? t("event.told", { who: new Intl.ListFormat(locale).format(guests.who) }) : t("event.toldCount", { count: guests.count })}</span></Notice>;
 }
 
-function EventForm({ event, to, places: offered, first, can = [], onClose }: { event?: PageEvent; to?: NewTime; places: readonly Place[]; first?: FirstEvent; can?: CalendarSource["can"]; onClose: () => void }) {
+function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [], onClose }: { event?: PageEvent; to?: NewTime; ask?: true; places: readonly Place[]; first?: FirstEvent; can?: CalendarSource["can"]; onClose: () => void }) {
   const app = useT(), t = usePageT(), field = useId();
   // The choice stays as it was, so an account that comes or goes meanwhile never moves the event to another one.
   const [places] = useState(offered);
@@ -96,7 +99,9 @@ function EventForm({ event, to, places: offered, first, can = [], onClose }: { e
   const place = places[where];
   // The Mac's calendar never tells this app about notes, so it can't show the ones an event already has.
   const notes = !event || place?.account.app !== "mac-calendar";
-  const change = (part: Partial<Form>) => { setForm({ ...form, ...part }); setProblem(undefined); };
+  // A question that is open was about what the form said before.
+  const newest = useRef(form);
+  const change = (part: Partial<Form>) => { newest.current = { ...newest.current, ...part }; setForm(newest.current); setProblem(undefined); dropQuestion(); };
   const only = EVENT_FIELDS.filter((name: EventField) => form[name] !== before[name]);
   // The rule of a series says which days it is on, so another day can only be for one of them.
   const otherDay = form.whole ? only.includes("start") || only.includes("end") : form.start.slice(0, 10) !== before.start.slice(0, 10);
@@ -110,15 +115,18 @@ function EventForm({ event, to, places: offered, first, can = [], onClose }: { e
       setPage("calendar", await pageApi.changeEvent(work));
       useApp.getState().toast(done, "ok");
       onClose();
+      return done;
     } catch (err) {
-      setProblem(changeProblem(err, t));
+      const why = changeProblem(err, t);
+      setProblem(why);
       setBusy(false);
+      return why;
     }
   };
-  const save = () => {
+  const save = async () => {
     if (!place) return;
     const { title, whole } = form;
-    if (!ends(form)) return setProblem(t("event.endFirst"));
+    if (!ends(form)) { setProblem(t("event.endFirst")); return; }
     // What the person left alone goes back exactly as it came, so the vault can compare it with the event.
     const value = (name: "start" | "end") => event && !only.includes(name) ? event[name] : form[name] ? moment(form[name], whole) : undefined;
     const end = value("end");
@@ -126,9 +134,9 @@ function EventForm({ event, to, places: offered, first, can = [], onClose }: { e
       title: event && !only.includes("title") ? (event.untitled ? "" : event.title) : title.trim(), start: value("start") ?? "", ...(end ? { end } : {}),
       ...(form.place || only.includes("place") ? { place: form.place.trim() } : {}), ...(form.notes || only.includes("notes") ? { notes: form.notes } : {}),
     };
-    if (event?.ref) return void carryOut({ account: place.account, do: "edit", ref: latestRef(event.ref), event: fields, only, ...reach }, t(which === "all" ? "event.savedAll" : "event.saved"));
+    if (event?.ref) return carryOut({ account: place.account, do: "edit", ref: latestRef(event.ref), event: fields, only, ...reach }, t(which === "all" ? "event.savedAll" : "event.saved"));
     localStorage.setItem(LAST_PLACE, place.calendar ?? place.account.accountId);
-    void carryOut({ account: place.account, do: "create", ...(place.calendar ? { calendar: place.calendar } : {}), event: fields }, t("event.added"));
+    return carryOut({ account: place.account, do: "create", ...(place.calendar ? { calendar: place.calendar } : {}), event: fields }, t("event.added"));
   };
   const remove = () => {
     if (!event?.ref || !place) return;
@@ -141,13 +149,56 @@ function EventForm({ event, to, places: offered, first, can = [], onClose }: { e
   const complete = !!form.start && (event ? only.length > 0 && !(only.includes("title") && !form.title.trim()) : !!form.title.trim() && !!form.end);
   const type = form.whole ? "date" : "datetime-local";
 
+  const when = useWhen(), box = useRef<HTMLFormElement>(null);
+  const time = ({ start, end, whole }: Form) => when({ id: "", title: "", start: moment(start, whole), ...(end ? { end: moment(end, whole) } : {}) });
+  /** Asks for a spoken Yes, and shows all of it. */
+  const ask = (kind: "write" | "delete"): Outcome => {
+    if (busy || !place) return "failed";
+    // What was just changed has to be on screen before anyone says Yes to it.
+    if (newest.current !== form) return "not_here";
+    if (kind === "write" && !complete) return "missing";
+    if (kind === "write" && !ends(form)) { setProblem(t("event.endFirst")); return "missing"; }
+    const { guests } = event ?? {}, reaches = which === "all" ? "event.which.all" : "event.which.one";
+    return askPerson({
+      kind, app: place.account.app, account: place.name, title: form.title.trim() || t("event.untitled"),
+      fields: [
+        ...(event && kind === "write" && only.some(name => name === "start" || name === "end") ? [{ label: t("event.now"), value: time(before) }, { label: t("event.newTime"), value: time(form) }] : [{ label: t("event.when"), value: time(form) }]),
+        { label: t("event.place"), value: form.place.trim() },
+        ...(which ? [{ label: t("event.which"), value: t(reaches) }] : []),
+        ...(guests ? [{ label: t("event.guests"), value: guests.who ? guests.who.join(", ") : String(guests.count) }] : []),
+      ],
+      ...(form.notes && kind === "write" ? { body: form.notes } : {}),
+      run: () => { if (kind === "write") return save(); remove(); return Promise.resolve(t(which === "all" ? "event.deletedAll" : "event.deleted")); },
+    });
+  };
+  const { askNext } = useFormQuestion(() => ask("write"), asksAtOnce);
+  useScreenPart({
+    root: () => box.current,
+    acts: { save: () => ask("write"), ...(canDelete ? { delete: () => ask("delete"), trash: () => ask("delete") } : {}) },
+    write: (draft, { title, start, end, place: where, text }) => {
+      if (draft !== "event") return "not_here";
+      // An event that is there keeps its kind: a day can't lose its hours by a slip.
+      if (event && start && isWholeDay(start) !== form.whole) return "not_allowed";
+      const whole = start ? isWholeDay(start) : form.whole, next = !start ? form : whole === form.whole ? moved(form, start.slice(0, 16)) : { ...form, ...newForm({ start: at(start), whole }), title: form.title, place: form.place, notes: form.notes };
+      change({ ...next, ...(title ? { title } : {}), ...(where ? { place: where } : {}), ...(text && notes ? { notes: text.slice(0, MAX_NOTES) } : {}), ...(end && isWholeDay(end) === whole ? { end: end.slice(0, whole ? 10 : 16) } : {}) });
+      return "done";
+    },
+    move: (what, start, end) => {
+      if (what || !event) return "not_here";
+      const to = newTimeOf(event, start, end);
+      change({ start: local(to.start, form.whole), ...(to.end ? { end: local(to.end, form.whole) } : {}) });
+      askNext();
+      return "asked";
+    },
+  });
+
   return (
     <Modal open onOpenChange={open => { if (!open && !busy) onClose(); }} title={t(event ? "event.details" : "event.new")} footer={<>
       {canDelete && <Button variant="ghost" className="mr-auto" disabled={busy} icon={<Trash2 className="size-4" aria-hidden />} onClick={remove}>{which ? t(which === "all" ? "event.deleteAll" : "event.deleteOne") : app("common.delete")}</Button>}
       <Button disabled={busy} onClick={onClose}>{app("common.cancel")}</Button>
-      <Button variant="primary" loading={busy} disabled={!complete} onClick={save}>{event ? app("common.save") : t("event.add")}</Button>
+      <Button variant="primary" loading={busy} disabled={!complete} onClick={() => void save()}>{event ? app("common.save") : t("event.add")}</Button>
     </>}>
-      <form className="grid gap-4" onSubmit={submit => { submit.preventDefault(); if (complete && !busy) save(); }}>
+      <form ref={box} className="grid gap-4" onSubmit={submit => { submit.preventDefault(); if (complete && !busy) void save(); }}>
         {problem && <Notice tone="warn"><span role="alert">{problem}</span></Notice>}
         {event?.repeats === "alone" && <Notice>{t("event.alone")}</Notice>}
         {event?.repeats === "series" && <div className="grid gap-2">
@@ -160,7 +211,7 @@ function EventForm({ event, to, places: offered, first, can = [], onClose }: { e
         {/* An event that is there keeps its kind: a day can't lose its hours by a slip. */}
         {!event && <Checkbox checked={form.whole} onChange={whole => change({ whole, start: whole ? form.start.slice(0, 10) : `${form.start.slice(0, 10)}T09:00`, end: whole ? (form.end || form.start).slice(0, 10) : `${form.start.slice(0, 10)}T10:00` })}>{t("event.wholeDay")}</Checkbox>}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t("event.start")} htmlFor={`${field}-start`}><TextInput key={type} id={`${field}-start`} type={type} required value={form.start} onChange={input => { if (input.target.value) { setForm(moved(form, input.target.value)); setProblem(undefined); } }} /></Field>
+          <Field label={t("event.start")} htmlFor={`${field}-start`}><TextInput key={type} id={`${field}-start`} type={type} required value={form.start} onChange={input => { if (input.target.value) change(moved(form, input.target.value)); }} /></Field>
           <Field label={t("event.end")} htmlFor={`${field}-end`}><TextInput key={type} id={`${field}-end`} type={type} min={form.start} value={form.end} onChange={input => change({ end: input.target.value })} /></Field>
         </div>
         <Field label={t("event.place")} htmlFor={`${field}-place`}><TextInput id={`${field}-place`} value={form.place} maxLength={500} onChange={input => change({ place: input.target.value })} /></Field>
@@ -187,9 +238,9 @@ export function NewEvent({ places, first, onClose }: { places: readonly Place[];
   return <EventForm places={places} first={first} onClose={onClose} />;
 }
 /** `to`: the new time it was dragged to. */
-export function EventDialog({ event, to, item, can = [], onClose }: { event: PageEvent; to?: NewTime; item?: ShownAccount; can?: CalendarSource["can"]; onClose: () => void }) {
+export function EventDialog({ event, to, ask, item, can = [], onClose }: { event: PageEvent; to?: NewTime; /** Asks at once whether to save the new time. */ ask?: true; item?: ShownAccount; can?: CalendarSource["can"]; onClose: () => void }) {
   const t = usePageT();
-  if (item && event.ref && writable(item) && can.includes("edit")) return <EventForm event={event} to={to} places={[{ account: item.known, name: item.name }]} can={can} onClose={onClose} />;
+  if (item && event.ref && writable(item) && can.includes("edit")) return <EventForm event={event} to={to} ask={ask} places={[{ account: item.known, name: item.name }]} can={can} onClose={onClose} />;
   const why = !item ? t("event.filled") : item.conn.access === "read" ? t("change.readOnly", { app: item.conn.name }) : t(`event.fixed.${event.fixed ?? "calendar"}`);
   return <Details event={event} why={why} onClose={onClose} />;
 }

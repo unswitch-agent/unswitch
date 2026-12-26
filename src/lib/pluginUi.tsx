@@ -73,7 +73,7 @@ export function PluginSettingsSlot({ pluginId }: { pluginId: string }) {
   const Panel = laterPanels.get(pluginId) ?? panels.get(pluginId);
   const plugin = useApp(s => s.plugins.find(p => p.id === pluginId));
   if (Panel) return (
-    <div className="min-w-0 [overflow-wrap:anywhere]">
+    <div data-hands="" className="min-w-0 [overflow-wrap:anywhere]">
       {/* OpenBudget has a full Ask/Trust control alongside its two read policies. */}
       {plugin?.lookupDisclosureTrusted && pluginId !== "openbudget" && isLookupDisclosurePlugin(pluginId) &&
         <LookupTrust id={pluginId} name={plugin.name} />}

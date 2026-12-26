@@ -1,6 +1,7 @@
 // Microphone capture for voice mode: microphone -> 16 kHz mono -> voice activity detection.
 // Local voice receives finished clips. Live Desktop opts into generation-scoped streaming frames.
 
+import { TalkOver } from "./talkOver.ts";
 import { Downsampler, Vad } from "./vad.ts";
 
 export type MicProblem = "denied" | "unavailable" | "failed";
@@ -14,7 +15,8 @@ export class MicError extends Error {
   }
 }
 
-export type ListenMode = "conversation" | "decision" | "barge-in";
+/** `over`: while the assistant talks or works. Its own voice is told from the person's. */
+export type ListenMode = "conversation" | "decision" | "barge-in" | "over";
 
 export interface CaptureEvents {
   /** Called often with the input level (0..1) and whether speech is being recorded. */
@@ -56,7 +58,8 @@ export class MicCapture {
     maxMs: 12_000,
     speechBandGuard: true,
   });
-  private vad = this.conversationVad;
+  private readonly overVad = new TalkOver();
+  private vad: Pick<TalkOver, "push" | "reset" | "level" | "speaking"> = this.conversationVad;
   private mode: ListenMode = "conversation";
   private downsampler: Downsampler;
   private speakerDownsampler?: Downsampler;
@@ -94,7 +97,7 @@ export class MicCapture {
       await this.ctx.audioWorklet.addModule(WORKLET_URL);
       if (this.stopped) return;
       const node = new AudioWorkletNode(this.ctx, "unswitch-capture", {
-        numberOfInputs: "onPlaybackSamples" in this.events ? 2 : 1, numberOfOutputs: 1, channelCount: 1,
+        numberOfInputs: "onSamples" in this.events && !("onPlaybackSamples" in this.events) ? 1 : 2, numberOfOutputs: 1, channelCount: 1,
         // Live audio gets 20 ms frames. Keep the existing clip-mode cadence for local transcription.
         ...("onSamples" in this.events ? { processorOptions: { chunkSamples: Math.round(this.ctx.sampleRate / 50) } } : {}),
       });
@@ -112,13 +115,26 @@ export class MicCapture {
     }
   }
 
+  /** Whether the browser says that it takes the loudspeaker out of this microphone, and what is played can be compared with it. */
+  get hearsOver(): boolean {
+    try {
+      const tracks = this.stream?.getAudioTracks(), aec = tracks?.length === 1 ? tracks[0]?.getSettings?.().echoCancellation : false;
+      return !!this.worklet && (aec === true || aec === "all");
+    } catch {
+      return false; // A browser that can't tell counts as one that doesn't.
+    }
+  }
+
+  /** What is about to be played, so that its echo isn't taken for the person. */
+  compareWith(source: AudioBufferSourceNode): void {
+    if (this.worklet && this.hearsOver) source.connect(this.worklet, 0, 1);
+  }
+
   /** Live input is local-only during playback. Without verified AEC and a speaker reference,
    * fall back to disabling the microphone until playback ends. */
   monitorPlayback(source: AudioBufferSourceNode): void {
     try {
-      const tracks = this.stream?.getAudioTracks();
-      const aec = tracks?.length === 1 ? tracks[0].getSettings?.().echoCancellation : false;
-      if (this.listening && this.worklet && "onPlaybackSamples" in this.events && (aec === true || aec === "all")) {
+      if (this.listening && this.worklet && "onPlaybackSamples" in this.events && this.hearsOver) {
         source.connect(this.worklet, 0, 1);
         this.setListening(true, "barge-in");
         return;
@@ -133,7 +149,7 @@ export class MicCapture {
   setListening(on: boolean, modeOrDecision: boolean | ListenMode = "conversation"): void {
     const mode: ListenMode =
       modeOrDecision === true ? "decision" : modeOrDecision === false ? "conversation" : modeOrDecision;
-    const vad = mode === "decision" ? this.decisionVad : mode === "barge-in" ? this.bargeInVad : this.conversationVad;
+    const vad = mode === "decision" ? this.decisionVad : mode === "barge-in" ? this.bargeInVad : mode === "over" ? this.overVad : this.conversationVad;
     if (on === this.listening && vad === this.vad && mode === this.mode) return;
     this.vad.reset();
     this.listening = on;
@@ -141,7 +157,7 @@ export class MicCapture {
     this.vad = vad;
     this.generation++;
     this.downsampler = new Downsampler(this.ctx.sampleRate);
-    this.speakerDownsampler = on && mode === "barge-in" && "onPlaybackSamples" in this.events
+    this.speakerDownsampler = on && (mode === "over" || mode === "barge-in" && "onPlaybackSamples" in this.events)
       ? new Downsampler(this.ctx.sampleRate) : undefined;
     this.updateSource();
     if (!on && "onLevel" in this.events) this.events.onLevel(0, false);
@@ -181,7 +197,8 @@ export class MicCapture {
       }
       return;
     }
-    this.process(this.downsampler.process(input));
+    const speaker = this.mode === "over" && reference?.length === input.length ? this.speakerDownsampler?.process(reference) : undefined;
+    this.process(this.downsampler.process(input), speaker);
   }
 
   /** For tests: feeds audio that is already mono at 16 kHz, as if it came from the microphone. */
@@ -189,14 +206,14 @@ export class MicCapture {
     for (let i = 0; i < samples16k.length; i += 640) this.process(samples16k.subarray(i, i + 640));
   }
 
-  private process(samples: Float32Array): void {
+  private process(samples: Float32Array, speaker?: Float32Array): void {
     if (!this.listening || this.stopped) return;
     if ("onSamples" in this.events) {
       if (this.mode !== "barge-in") this.events.onSamples(samples);
       return;
     }
     const activeMode = this.mode;
-    for (const event of this.vad.push(samples)) {
+    for (const event of this.vad.push(samples, speaker)) {
       if (event.type === "start") this.events.onSpeechStart?.(activeMode);
       else if (event.type === "discard") this.events.onSpeechDiscard?.(activeMode);
       else if (event.type === "end") this.events.onUtterance(event.audio, activeMode);

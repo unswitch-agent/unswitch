@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { ChatAbout } from "@shared/chat-about";
 import type { Attachment } from "@shared/types";
+import { useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
@@ -17,6 +18,10 @@ export function NewChatComposer({ projectId = null, about, placeholder, autoFocu
   const along = without === what ? undefined : about;
   const pending = useApp((s) => s.pendingModels[draftKey] ?? null);
   const pendingEffort = useApp((s) => s.pendingEfforts[draftKey] ?? null);
+
+  // Someone who speaks from this page sends the same along, and takes it out with the same switch.
+  const mark = useRef<HTMLSpanElement>(null);
+  useScreenPart({ root: () => mark.current, ...(about ? { about: () => along } : {}) });
 
   const start = async (text: string, attachments: Attachment[] = []) => {
     const app = useApp.getState();
@@ -34,7 +39,8 @@ export function NewChatComposer({ projectId = null, about, placeholder, autoFocu
     return true;
   };
 
-  return (
+  return <>
+    <span ref={mark} hidden />
     <Composer
       key={draftKey}
       id={about && `composer-${about.tile}`}
@@ -53,5 +59,5 @@ export function NewChatComposer({ projectId = null, about, placeholder, autoFocu
         />
       }
     />
-  );
+  </>;
 }

@@ -447,7 +447,7 @@ export function sendMessage(
   void execute(
     userId,
     chat,
-    { type: "prompt", content, request: text, voice: body.viaVoice === true, ...(body.dock ? { dock: body.dock } : {}) },
+    { type: "prompt", content, request: text, voice: body.viaVoice === true, ...(body.dock ? { dock: body.dock } : {}), ...(body.screen ? { screen: body.screen } : {}) },
     {
       ...opts,
       ...(deferPdf ? { deferredAttachments: true } : attEvidence ? { attachmentEvidence: attEvidence } : {}),

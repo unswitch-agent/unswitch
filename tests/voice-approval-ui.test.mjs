@@ -10,7 +10,8 @@ import { act, createElement } from "react";
 
 test("audio captured during playback or before a card change is discarded at the source and receiver", async t => {
   const { MicCapture } = await import("../src/features/voice/capture.ts");
-  const track = { enabled: true, stop() {} };
+  const track = { enabled: true, stop() {}, getSettings: () => ({ echoCancellation: cancelled }) };
+  let cancelled = false;
   const audioNode = () => ({ connect() {}, disconnect() {} });
   const queued = [];
   let processor, tap;
@@ -57,6 +58,25 @@ test("audio captured during playback or before a card change is discarded at the
   processor.process([[silence]]);
   for (const data of queued) tap.port.onmessage({ data });
   assert.equal(clips.length, 1);
+
+  // Over the assistant's voice, only where the browser says that it takes the loudspeaker out.
+  assert.equal(capture.hearsOver, false);
+  const connected = [], source = { connect: (...to) => connected.push(to) };
+  capture.compareWith(source);
+  assert.equal(connected.length, 0);
+  cancelled = true;
+  assert.equal(capture.hearsOver, true);
+  capture.compareWith(source);
+  assert.deepEqual(connected, [[tap, 0, 1]], "what is played goes to the second input");
+  const noise = seed => Float32Array.from({ length: 16384 }, (_, i) => 0.25 * Math.sin(i * i * seed / 90_000 + Math.sin(i / 70)));
+  const played = noise(1), feed = (mic, speaker) => { queued.length = 0; for (let i = 0; i < mic.length; i += 2048) processor.process([[mic.slice(i, i + 2048)], [speaker.slice(i, i + 2048)]]); for (const data of queued) tap.port.onmessage({ data }); };
+  capture.setListening(true, "over");
+  feed(played.map(value => value / 2), played);
+  feed(silence, silence);
+  assert.equal(clips.length, 1, "its own echo is nobody");
+  feed(noise(3), played);
+  feed(silence, silence);
+  assert.equal(clips.length, 2, "a person is heard over it");
   capture.stop();
 });
 

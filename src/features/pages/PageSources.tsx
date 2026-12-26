@@ -89,7 +89,7 @@ function ShowHere({ page, accounts, onLater }: { page: AccountPage; accounts: Sh
   };
   const several = ready.length > 1;
   return (
-    <section aria-labelledby="show-here" className="mb-8 bg-surface p-5 sm:p-6" data-consent-control={consentControlId("account-read-page")}>
+    <section data-hands="" aria-labelledby="show-here" className="mb-8 bg-surface p-5 sm:p-6" data-consent-control={consentControlId("account-read-page")}>
       <div className="flex items-start justify-between gap-4">
         <h2 id="show-here" className="ui-heading">{t(`pages.${page}.found`)}</h2>
         {onLater && <Button variant="ghost" className="-mt-1.5 -mr-2 min-h-11 shrink-0" disabled={!!busy} onClick={onLater}>{t("common.notNow")}</Button>}

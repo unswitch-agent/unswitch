@@ -11,7 +11,7 @@ export type FolderPermissionMode = "read" | "ask" | "never";
 
 export function FolderPermission({ value, label, onChange }: { value: FolderPermissionMode; label: string; onChange: (v: FolderPermissionMode) => void }) {
   const t = useT();
-  return <label className="block w-full min-w-0 text-sm">
+  return <label data-hands="" className="block w-full min-w-0 text-sm">
     <span className="block font-semibold [overflow-wrap:anywhere]">{label}</span>
     <Select value={value} onChange={chosen => onChange(chosen as FolderPermissionMode)} className="mt-1">
       <option value="read">{t("folders.modeRead")}</option>
@@ -98,7 +98,7 @@ export function FolderPicker({ open, onClose, onSelectPath, initialPath, title, 
 
   return (
     <Modal
-      open={open}
+      open={open} voice="hands"
       onOpenChange={(o) => !o && onClose()}
       title={title ?? t("folders.modalTitle")}
       description={description ?? t("folders.modalDesc")}
@@ -231,7 +231,7 @@ export function FolderShare({ compact }: { compact?: boolean }) {
         : "";
 
   return (
-    <div>
+    <div data-hands="">
       {sandboxBlocked && (
         <Notice tone="bad" title={t("folders.sandboxBlockedTitle")} className="mb-3" icon={<TriangleAlert className="size-4" />}>
           <p>{runtime.sandboxDetail}</p>

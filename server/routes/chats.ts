@@ -21,6 +21,7 @@ import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts
 import { resolveRequestOrigin, verifiedSessionId, commitSignedBrokerAction, discardSignedBrokerAction, SignedActionExpired } from "../security/gate.ts";
 import { emit, findChat, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
 import { readChatAbout } from "../../shared/chat-about.ts";
+import { readScreenSight } from "../../shared/screen.ts";
 import { pageContext } from "../pages/context.ts";
 import { oneOf, optionalJsonObject, parseJsonObject } from "./validation.ts";
 
@@ -313,6 +314,8 @@ chatRoutes.post("/chats/:id/messages", async (c) => {
       ? { dock: { dockId: raw.dock.dockId, ...(typeof raw.dock.panelId === "string" ? { panelId: raw.dock.panelId } : {}) } } : {}),
     ...(raw.card === undefined ? {} : { card: String(raw.card) }),
   };
+  const screen = body.viaVoice ? readScreenSight(raw.screen) : undefined;
+  if (screen) body.screen = screen;
   const about = readChatAbout(raw.about);
   if (raw.about !== undefined && !about) return c.json({ error: "That page can't be sent along." }, 400);
   await commitSignedBrokerAction(c);

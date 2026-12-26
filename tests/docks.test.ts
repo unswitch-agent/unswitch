@@ -463,15 +463,15 @@ test("the prompt puts the conversation before the panels and never gives their c
   assert.doesNotMatch((await turnPrompt(session, "Hi")).turnContext, /Canvas dock/);
   const dock = lisbon(chat.id);
   const calculator = panel(dock, "calculator");
-  const { turnContext } = await turnPrompt(session, "Hi", false, undefined, { dockId: dock.id, panelId: calculator.id });
+  const { turnContext } = await turnPrompt(session, "Hi", false, undefined, { dock: { dockId: dock.id, panelId: calculator.id } });
   assert.match(turnContext, new RegExp(`Canvas dock ${dock.id}, beside 2 panels: a note, a calculator`));
   assert.match(turnContext, /"the data above" to mean what you two were last discussing/);
   assert.match(turnContext, new RegExp(`used panel ${calculator.id}, a calculator, so they could also mean that`));
   assert.match(turnContext, /ask one short question that names the choices/);
   assert.doesNotMatch(turnContext, /Lisbon|Venue/);
-  assert.doesNotMatch((await turnPrompt(session, "Hi", false, undefined, { dockId: dock.id })).turnContext, /has used panel/, "nothing is hinted when no panel was used");
+  assert.doesNotMatch((await turnPrompt(session, "Hi", false, undefined, { dock: { dockId: dock.id } })).turnContext, /has used panel/, "nothing is hinted when no panel was used");
   change(dock, [{ op: "hide", panelId: calculator.id, hidden: true }]);
-  assert.doesNotMatch((await turnPrompt(session, "Hi", false, undefined, { dockId: dock.id, panelId: calculator.id })).turnContext, /calculator/);
+  assert.doesNotMatch((await turnPrompt(session, "Hi", false, undefined, { dock: { dockId: dock.id, panelId: calculator.id } })).turnContext, /calculator/);
 });
 
 test("a chart or recording can be a panel, and is described without its contents", async t => {

@@ -57,7 +57,7 @@ export function ElevenLabsPluginSettings({
   };
 
   return (
-    <section className="space-y-3">
+    <section data-hands="" className="space-y-3">
       <div>
         <h3 className="text-sm font-semibold text-ink">{t(titleKey)}</h3>
         <p className="mt-0.5 text-[0.875rem] leading-relaxed text-ink-3">{t(hintKey)}</p>

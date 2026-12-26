@@ -321,7 +321,7 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
     ) : undefined;
 
   return (
-    <Modal open onOpenChange={onOpenChange} title={title} description={step === "intro" ? t(`connections.description.${conn.app}`) : undefined} scrollDescription footer={footer}>
+    <Modal open voice="hands" onOpenChange={onOpenChange} title={title} description={step === "intro" ? t(`connections.description.${conn.app}`) : undefined} scrollDescription footer={footer}>
       {step === "intro" && (
         <div className="space-y-5">
           {!signedIn && <ComposioAccount compact />}

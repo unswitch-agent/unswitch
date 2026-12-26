@@ -18,7 +18,7 @@ const renewed = new Map<string, EventRef>();
 /** What a change has to name for an event that was opened before a move of it was saved. */
 export const latestRef = (ref: EventRef): EventRef => { const next = renewed.get(JSON.stringify(ref)); return next ? latestRef(next) : ref; };
 const useMoves = create<{ waiting: readonly Move[] }>(() => ({ waiting: [] }));
-let turn: Promise<void> = Promise.resolve();
+let turn: Promise<unknown> = Promise.resolve();
 
 const eventsIn = (account: PageAccount) => useApp.getState().pages.calendar.sources.find(source => samePageAccount(source, account))?.events ?? [];
 const sameTime = (a?: string, b?: string) => a === b || !!a && !!b && a.length > 10 && b.length > 10 && Date.parse(a) === Date.parse(b);
@@ -48,21 +48,25 @@ async function save({ id, account, to }: Move, before: NewTime) {
   if (next && JSON.stringify(next) !== JSON.stringify(ref)) renewed.set(JSON.stringify(ref), next);
 }
 
-/** `say`: how the new time reads. Taking it back is a move like any other. */
-export function moveEvent(event: PageEvent, account: PageAccount, to: NewTime, t: PageT, say: (event: PageEvent) => string) {
+/** `say`: how the new time reads. Taking it back is a move like any other. It says when the calendar has it, and nothing if that failed. */
+export function moveEvent(event: PageEvent, account: PageAccount, to: NewTime, t: PageT, say: (event: PageEvent) => string): Promise<string | undefined> {
   const move: Move = { id: event.id, account, to }, before = timeOf(event);
   useMoves.setState(({ waiting }) => ({ waiting: [...waiting, move] }));
-  turn = turn.then(() => save(move, before)).then(() => {
-    const { end: _end, ...rest } = event;
-    useApp.getState().toast(t("event.moved", { when: say({ ...rest, ...to }) }), "ok", { run: () => {
+  const saved = turn.then(() => save(move, before)).then(() => {
+    const { end: _end, ...rest } = event, words = t("event.moved", { when: say({ ...rest, ...to }) });
+    useApp.getState().toast(words, "ok", { run: () => {
       const there = eventsIn(account).find(item => item.id === now(event.id));
-      if (there) moveEvent(there, account, before, t, say);
+      if (there) void moveEvent(there, account, before, t, say);
     } });
+    return words;
   }, (err: unknown) => {
     useApp.getState().toast(changeProblem(err, t), "bad");
     void lookAtPage("calendar", { force: true }).catch(() => undefined);
+    return undefined;
   }).finally(() => {
     // What was moved meanwhile stays where the person put it. This one is there now, or back where it was.
     useMoves.setState(({ waiting }) => ({ waiting: waiting.filter(other => other !== move) }));
   });
+  turn = saved;
+  return saved;
 }

@@ -92,6 +92,8 @@ export interface FreshSensitiveState {
   featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
   pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
   voiceFor: string | null;
+  voiceBar?: boolean;
+  screenQuestion?: import("./screenParts").ScreenQuestion;
   voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort"> & { about?: ChatAbout };
   pendingModels: Record<string, ModelRef | null>;
   pendingEfforts: Record<string, ThinkingEffort | null>;
@@ -166,6 +168,8 @@ export function createFreshSensitiveState(): FreshSensitiveState {
     featureReview: undefined,
     pendingPermission: null,
     voiceFor: null,
+    voiceBar: undefined,
+    screenQuestion: undefined,
     voiceNewChatOptions: undefined,
     pendingModels: {},
     pendingEfforts: {},

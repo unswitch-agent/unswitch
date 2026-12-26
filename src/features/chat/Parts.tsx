@@ -67,7 +67,7 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
   const presentation = resolveApprovalPresentation(part, connection, t);
 
   return (
-    <section data-pending-review={part.id} aria-label={part.title} className="my-2 animate-rise overflow-hidden rounded-2xl bg-surface">
+    <section data-hands="" data-pending-review={part.id} aria-label={part.title} className="my-2 animate-rise overflow-hidden rounded-2xl bg-surface">
       <header className="flex items-start gap-3 px-4 pt-4">
         <AppIcon app={part.app} size="sm" />
         <div className="min-w-0 flex-1">

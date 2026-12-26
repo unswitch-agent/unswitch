@@ -30,7 +30,7 @@ export function EnableConnectionDialog({ conn, close }: {
 
   return (
     <Modal
-      open
+      open voice="hands"
       onOpenChange={open => { if (!open) close(); }}
       size="sm"
       scrollDescription={conn.app === "mac-calendar"}
