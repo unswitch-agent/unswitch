@@ -1,5 +1,9 @@
 # Release Notes
 
+## Unreleased
+
+- **Scheduled tasks use the permissions you already gave.** A routine edit you allowed before v0.1.21, such as marking mail as read, now works in scheduled tasks without confirming it again. That includes one saved on a card that said **Chats only**. To keep these edits out of tasks, choose **Ask first** for the app under **Scheduled task access**. Tasks that run on Claude Code, and tasks you retry from their chat, now find the permissions saved for scheduled tasks too.
+
 ## v0.1.22
 
 - **Themes with real light and depth.** **Settings → Appearance → Theme** now offers **Flat 3D**, **Daylight**, with the sun coming in through a window, and **After dark**, lit by neon. Tiles fly in and turn over in 3D, and pages, menus, dialogs and side panels stand on the same wall. **Flat** stays the default, looks as it did and is the lightest. A device that can't draw 3D uses it by itself. The earlier Theme choice is now called **Light or dark**.

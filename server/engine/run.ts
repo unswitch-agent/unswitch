@@ -81,7 +81,8 @@ function notifyRunCompleted(info: RunCompletedInfo): void {
 
 // Only the scheduler owns admission for retries. It must reserve before any history
 // changes, and must be able to refuse without the engine swallowing the refusal.
-type ChatRetryListener = (info: { userId: string; chatId: string }) => void;
+// It returns how to run the task's own prompt again under that task's permissions.
+type ChatRetryListener = (info: { userId: string; chatId: string }) => (<T>(work: () => T) => T) | undefined;
 let beforeRetry: ChatRetryListener | undefined;
 export function onChatRetry(listener: ChatRetryListener): void {
   beforeRetry = listener;
@@ -478,8 +479,9 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
   }
   const lastUser = [...list].reverse().find((m) => m.role === "user");
   if (!lastUser) return { ok: false, status: 400, error: "There is nothing to retry." };
+  let asTask: ReturnType<ChatRetryListener>;
   try {
-    beforeRetry?.({ userId, chatId });
+    asTask = beforeRetry?.({ userId, chatId });
   } catch (error) {
     return { ok: false, status: 409, error: error instanceof Error ? error.message : "Could not reserve a scheduled run." };
   }
@@ -527,7 +529,7 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
   const deferRetryPdf = Boolean(retryAttachments && needsPdfExtraction(retryAttachments));
   const retryContent = contentFor(lastUser.text ?? "", retryAttachments, page);
   const retryEvidence = !deferRetryPdf && retryAttachments ? attachmentEvidence(retryAttachments) : undefined;
-  void execute(
+  const again = () => execute(
     userId,
     chat,
     { type: retryType, request: lastUser.text ?? "", content: retryContent, voice: lastUser.viaVoice },
@@ -538,6 +540,8 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
     },
     deferRetryPdf ? retryAttachments : undefined,
   );
+  // A message typed into the task's chat afterwards stays a chat message.
+  void (asTask && lastUser === list.find(m => m.role === "user") ? asTask(again) : again());
   return { ok: true };
 }
 

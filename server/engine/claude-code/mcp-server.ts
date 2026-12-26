@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { type JsonObject, validateToolArguments } from "@earendil-works/pi-ai";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { withChatDispatch } from "../../broker/client.ts";
+import { bindScheduledDispatch, withChatDispatch } from "../../broker/client.ts";
 import { sameSecret } from "../../broker/protocol.ts";
 import { parseJsonValue } from "../../routes/validation.ts";
 import { noBrowsers } from "../../security/gate.ts";
@@ -23,6 +23,8 @@ export interface ActiveClaudeRun {
   /** Tool calls run one at a time so review cards appear in order. */
   queue: Promise<unknown>;
   calls: Map<string | number, AbortController>;
+  /** Runs a tool request as part of the scheduled task this run belongs to, so the vault finds that task's permissions. */
+  asTask?: <T>(work: () => T) => T;
   readyApps?: Set<AppId>;
   reviewedTools?: string;
   refreshTools?: () => Promise<void>;
@@ -64,6 +66,7 @@ export function notifyRunToolsChanged(run: ActiveClaudeRun): boolean {
 
 export function registerActiveRun(token: string, run: ActiveClaudeRun): void {
   run.lastToolFingerprint = toolFingerprint(run);
+  run.asTask = bindScheduledDispatch();
   activeRuns.set(token, run);
 }
 
@@ -167,7 +170,7 @@ async function handleRpc(run: ActiveClaudeRun, message: RpcMessage): Promise<obj
         const callId = `cc_${randomBytes(6).toString("hex")}`;
         const outcome = run.abort.signal.aborted || cancel.signal.aborted
           ? { text: "This step was cancelled.", isError: true }
-          : await withChatDispatch(session.chatId, () => session.callTool(callId, name, args, cancel.signal));
+          : await session.callTool(callId, name, args, cancel.signal);
         if (outcome.newBrowserSessionActive && await run.onBrowserStart?.(outcome.newBrowserSessionActive, cancel.signal)) {
           return rpcError(id, -32603, "The user switched models.");
         }
@@ -236,7 +239,9 @@ claudeCodeMcp.post("/:token", async (c) => {
   const batch = Array.isArray(body);
   const messages = (batch ? body : [body]) as RpcMessage[];
   if (!messages.length || messages.length > MAX_MCP_BATCH_SIZE) return c.json(rpcError(null, -32600, "Invalid request"), 400);
-  const replies = (await Promise.all(messages.map((m) => handleRpc(run, m)))).filter((r): r is object => r !== null);
+  // Claude Code sends each request on its own connection, which knows neither the chat nor the task.
+  const handle = () => withChatDispatch(run.session.chatId, () => Promise.all(messages.map((m) => handleRpc(run, m))));
+  const replies = (await (run.asTask ? run.asTask(handle) : handle())).filter((r): r is object => r !== null);
   if (!replies.length) return c.body(null, 202);
   return c.json(batch ? replies : replies[0]);
 });

@@ -4,7 +4,9 @@
 // Two processes can stop a run. The runtime checks Settings, and the vault checks its own signed rows. Each connector
 // is stopped by each of them, saved with a signed click on the stopped card, and run again through the real vault.
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
+import { randomBytes } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { it, type TestContext } from "node:test";
 import { registerBuiltInPlugins, SERVER_PLUGINS } from "../plugins/index.ts";
@@ -13,6 +15,7 @@ import { BrokerComposio } from "../server/broker/composio.ts";
 import { DirectAccounts } from "../server/broker/direct-accounts.ts";
 import { BrokerOpenBudget } from "../server/broker/openbudget.ts";
 import { ProviderProxies } from "../server/broker/provider-proxies.ts";
+import { digest } from "../server/broker/read-scopes.ts";
 import { callComposioTool } from "../server/connectors/composio/client.ts";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
 import { effectiveAccountScope } from "../server/connectors/composio/operations.ts";
@@ -20,11 +23,13 @@ import { registerHealthConnectionProbe, withHealthGate } from "../server/connect
 import { reviewPluginRead } from "../server/connectors/plugin-consent.ts";
 import { registerModelProvider } from "../server/core/providers.ts";
 import { registerToolProvider, type ToolSpec } from "../server/core/tools.ts";
-import { onRunCompleted } from "../server/engine/run.ts";
+import { claudeCodeMcp, registerActiveRun, unregisterActiveRun } from "../server/engine/claude-code/mcp-server.ts";
+import { onRunCompleted, retry, sendMessage, stopRun } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { setScheduledAccess } from "../server/schedules/connectors.ts";
 import { runScheduledTaskNow } from "../server/schedules/runner.ts";
 import { createSchedule } from "../server/schedules/store.ts";
+import { PORT } from "../server/security/gate.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 import { CATALOG_READ_TOOLS } from "../shared/connector-policy-tables.mjs";
 import { stopEvidence } from "../shared/schedule-stop.ts";
@@ -80,17 +85,17 @@ async function fixture(t: TestContext) {
     verify: async () => ({ ok: true }), listInfo: async () => ({ id: model.provider, name: model.name, product: "", tagline: "",
       routes: [], status: "ready", models: [model] }),
     runTurn: async ({ session }) => {
-      assert.ok(session instanceof RunSession && session.unattended);
+      assert.ok(session instanceof RunSession);
       return { failure: await work(session) };
     },
   });
   const specs: ToolSpec[] = [];
   registerToolProvider({ id: "stop-law", tools: () => specs });
 
-  const run = async (task: ScheduledTask, step: typeof work) => {
+  const run = async (task: ScheduledTask, step: typeof work, start: () => unknown = () => runScheduledTaskNow(uid, task.id)) => {
     work = step;
     const finished = new Promise<void>(resolve => { const off = onRunCompleted(() => { off(); resolve(); }); });
-    runScheduledTaskNow(uid, task.id);
+    start();
     await finished;
     return task;
   };
@@ -284,6 +289,86 @@ it("an automatic run changes an account only after that exact change was saved f
   assert.equal((await post(task, click(task))).status, 200);
   assert.deepEqual(grants.snapshot().saved.map(row => row.reach), ["everywhere"], "one row, which now covers both");
   await runs("saved from the vault's card");
+});
+
+// Claude Code sends each tool call on a request of its own, and a retry starts from the chat. Both must still reach the vault as the task.
+const outsideTheRun = AsyncLocalStorage.snapshot();
+async function throughClaude(session: RunSession, name: string, args: object) {
+  const token = randomBytes(32).toString("hex"), host = `127.0.0.1:${PORT}`;
+  registerActiveRun(token, { session, abort: new AbortController(), queue: Promise.resolve(), calls: new Map() });
+  try {
+    const answer = await outsideTheRun(() => claudeCodeMcp.request(`http://${host}/${token}`, { method: "POST", headers: { host, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }));
+    await answer.json();
+  } finally { unregisterActiveRun(token); }
+}
+
+it("a permission that covers a task covers it on every engine and however it was started", { timeout: 60_000 }, async t => {
+  const law = await fixture(t);
+  const { state, specs, run, plan, grants, prompts } = law;
+  const garmin = subjects(law).find(s => s.id === "garmin")!;
+  const missed: string[] = [];
+  let sent = 0;
+  t.mock.method(ProviderProxies.prototype, "handleGarminProxy", async () => { sent++; return { ok: true }; });
+  t.mock.method(BrokerComposio.prototype, "composioCallTool", async (_name: string, args: Record<string, unknown>) => { sent++; return confirmedBatch(args); });
+  specs.push(garmin.spec, ...composioSpecs(uid, [{ name: BATCH, inputSchema: { type: "object" as const, properties: { tools: { items: { properties: { account: { type: "string" } } } } } } }], callComposioTool));
+  for (const id of ["composio", "gmail", "garmin"]) setScheduledAccess(state, id, true);
+  Object.assign(state.connections.find(c => c.app === "gmail")!, { readPolicy: "allow", access: "write", standing: [], name: "Gmail" });
+  // Sharing a result with the chat model is a choice of its own.
+  state.settings.modelDisclosure = { memory: "allow", files: "allow", tools: "allow", sensitive: "trust" };
+  // Each choice as the vault keeps it. Neither belongs to one chat.
+  const choices = {
+    "a read allowed for scheduled tasks only": { tool: garmin.spec.name, args: {}, save: () => {
+      state.pluginSettings.garmin = { readPolicy: "chat", scheduledReadPolicy: "allow" };
+      grants.scheduledSettings("garmin", "allow", undefined, () => true)?.();
+    } },
+    "a routine edit saved before the vault marked them for tasks": { tool: BATCH,
+      args: { tools: [{ tool_slug: "GMAIL_ADD_LABEL_TO_EMAIL", account: "ca_fixture_primary", arguments: { message_id: "msg_fixture_0001", add_label_ids: ["Label_1"] } }] },
+      save: () => grants.changes.save({ app: "gmail", fingerprint: digest("ca_fixture_primary"), connectedAt: 128, changes: [{ kind: "write" }] }) },
+  };
+  for (const [name, { tool, args, save }] of Object.entries(choices)) {
+    grants["remove"]([]);
+    grants.changes.clear();
+    save();
+    const saved = grants.snapshot().saved.length;
+    assert.equal(saved, 1, name);
+    const task = plan(tool);
+    for (const engine of ["direct", "claude"] as const) {
+      const step = async (session: RunSession) => {
+        if (engine === "claude") await throughClaude(session, tool, args);
+        else await session.callTool("step", tool, args);
+        return null;
+      };
+      for (const [how, start] of Object.entries({
+        "by itself": () => runScheduledTaskNow(uid, task.id),
+        "with Run now": () => runScheduledTaskNow(uid, task.id, { manual: true }),
+        "with a retry": () => assert.deepEqual(retry(uid, task.lastRunChatId!), { ok: true }),
+      })) {
+        const where = `${name}, ${engine}, started ${how}`;
+        sent = 0;
+        prompts.length = 0;
+        // A run that waits for a person has failed here too. Stop it, so the list below names it.
+        const waiting = setTimeout(() => stopRun(task.lastRunChatId!), 2000);
+        try { await run(task, step, start); } finally { clearTimeout(waiting); }
+        if (sent !== 1 || prompts.length || task.stoppedFor) missed.push(`${where}: sent ${sent}, asked ${prompts.length}, ${task.stoppedFor?.title}`);
+      }
+    }
+  }
+  assert.deepEqual(missed, []);
+
+  // What a person types into the task's chat later is a chat message, and so is its retry. Neither borrows the task's own permissions.
+  const { tool, args, save } = choices["a read allowed for scheduled tasks only"];
+  grants["remove"]([]);
+  save();
+  const task = plan("follow-up");
+  const step = async (session: RunSession) => { await session.callTool("step", tool, args); return null; };
+  await run(task, step);
+  const chatId = task.lastRunChatId!;
+  for (const start of [() => sendMessage(uid, chatId, { text: "And the week before?" }), () => retry(uid, chatId)]) {
+    sent = prompts.length = 0;
+    await run(task, step, () => assert.deepEqual(start(), { ok: true }));
+    assert.deepEqual([sent, prompts.length], [0, 1], "the vault asks the person");
+  }
 });
 
 it("a request the vault reviews every time says so and offers nothing to save", async t => {

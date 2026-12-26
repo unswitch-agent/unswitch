@@ -25,7 +25,9 @@ const matrices = {
   documents: "tests/long-documents.test.ts",
   context: "tests/context-compaction-and-caching.test.ts",
   coverage: "tests/connector-permission-coverage.test.ts",
+  stop: "tests/scheduled-stop-law.test.ts",
 };
+const everyStart = "a permission that covers a task covers it on every engine and however it was started";
 const oneModel = "one saved choice per model covers every purpose and kind of content, and no other model";
 const scheduleLaw = "chat and scheduled reads follow one rule for every connector, in the runtime and in the vault";
 const scheduledRun = "scheduled runs: a covered read runs silently and a change stops with a reason, never a waiting card";
@@ -41,6 +43,12 @@ const mutations = [
     "!request.chatId || request.unattended)) return false;", "false)) return false;"],
   ["change", "an automatic run makes only the changes saved for scheduled tasks", "server/broker/change-grants.ts",
     "(!schedules || row.schedules === true)", "true"],
+  // Each of these once made a task ask again for what the person had already allowed.
+  ["change", "a routine edit is allowed for chats and scheduled tasks at once, wherever it is saved", "server/broker/change-grants.ts",
+    "isRoutineEdit(row.change) ? { ...row, schedules: true } : row", "row"],
+  ["stop", everyStart, "server/engine/claude-code/mcp-server.ts", "run.asTask = bindScheduledDispatch();", ""],
+  ["stop", everyStart, "server/engine/run.ts", 'asTask && lastUser === list.find(m => m.role === "user")', "false"],
+  ["stop", everyStart, "server/engine/run.ts", 'asTask && lastUser === list.find(m => m.role === "user")', "asTask"],
   ["change", "a signed Always allow covers later changes in any chat, and nothing it did not name", "server/broker/change-grants.ts",
     "n.changes.every(change => this.covering(n, change, schedules))", "n.changes.some(change => this.covering(n, change, schedules))"],
   ["change", "a decision without a click, approval or exact changes saves nothing", "server/broker/change-grants.ts",
