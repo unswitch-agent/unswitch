@@ -86,10 +86,25 @@ describe("Start", () => {
       chats: ["a", "b", "c"].map(id => ({ ...chat, id, title: id, waiting: "connection" })),
       schedules: [{ ...task, id: "s1", name: "Post the summary", stoppedFor: { title: "Post", fields: [] } }, { ...task, id: "s2", name: "Already answered", stoppedFor: { title: "Post", fields: [], savedConsent: true } }],
     });
-    assert.equal(document.querySelectorAll(".start-waiting li").length, 3);
+    const rows = () => document.querySelectorAll(".start-waiting li").length;
+    assert.equal(document.querySelectorAll(".start-waiting .uc-tile").length, 1, "one tile holds the whole list");
+    assert.equal(rows(), 3);
+    assert.equal(named("Show all 5").getAttribute("aria-expanded"), "false");
     await press("Show all 5");
     assert.match($(".start-waiting").textContent, /Post the summaryNeeds approvalPick a venueToday$/);
     assert.ok(!$(".start-waiting").textContent.includes("Already answered"));
+    await press("Show less");
+    assert.equal(rows(), 3);
+  });
+
+  it("says how many wait as soon as one is left out", async t => {
+    const waiting = count => ["a", "b", "c", "d"].slice(0, count).map(id => ({ ...chat, id, title: id, waiting: "approval" }));
+    await openStart(t, { chats: waiting(3), today: { ...view, summary: { ...view.summary, needsYou: 0 } } });
+    await act(async () => app.setState({ today: { ...view.summary, needsYou: 0 } }));
+    assert.ok(!$(".start-waiting button"), "three fit");
+    await act(async () => app.setState({ chats: waiting(4) }));
+    assert.equal(document.querySelectorAll(".start-waiting li").length, 3);
+    assert.ok(named("Show all 4"));
   });
 
   it("fills live tiles from Today", async t => {
