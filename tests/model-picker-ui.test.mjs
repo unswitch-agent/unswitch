@@ -740,6 +740,59 @@ test("Settings names the recommended faster model, lets the user pick another, a
   }
 });
 
+test("Settings connects Mistral with a Studio key and the selected direct model", async t => {
+  const { registerPiProviders } = await import("../server/engine/models.ts");
+  const { getModelProvider } = await import("../server/core/providers.ts");
+  registerPiProviders();
+  const adapter = getModelProvider("mistral");
+  const mistral = await adapter.listInfo();
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { Tooltip } = await import("radix-ui");
+  const { ModelSection } = await import("../src/features/settings/sections/ModelSection.tsx");
+  const { ProviderSetup } = await import("../src/features/models/ProviderSetup.tsx");
+  const { findModel, useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.getState().clearSensitiveState();
+    window.close();
+  });
+  useApp.getState().clearSensitiveState();
+  useApp.setState(s => ({ status: "ready", providers: [mistral], settings: { ...s.settings, locale: "en" } }));
+  const extra = adapter.allModels().find(m => m.id === "ministral-14b-latest");
+  t.mock.method(api, "providerModels", async id => getModelProvider(id).allModels());
+  const verify = t.mock.method(api, "verify", async (_, body) => body.modelId === extra.id
+    ? { result: { ok: true, model: extra }, providers: [{ ...mistral, status: "ready", auth: "key" }] }
+    : { result: { ok: false, problem: "Check your Mistral key." }, providers: [mistral] });
+  const button = pattern => [...document.querySelectorAll("button")].find(b => pattern.test(b.textContent));
+  for (const [width, height] of [[1280, 800], [360, 420]]) {
+    window.innerWidth = width;
+    window.innerHeight = height;
+    await act(async () => root.render(el(Tooltip.Provider, {}, el(ModelSection))));
+    await act(async () => button(/^Connect$/).click());
+    const { modelDialogProvider } = useApp.getState();
+    assert.equal(modelDialogProvider, "mistral");
+    await act(async () => root.render(el(Tooltip.Provider, {}, el(ProviderSetup, { providerId: modelDialogProvider, onDone() {} }))));
+    assert.ok(document.querySelector('a[href="https://console.mistral.ai/api-keys"]'));
+    assert.equal(button(/Sign in/), undefined);
+    assert.equal(button(/Verify and use Mistral Large/).disabled, true);
+    const input = document.querySelector('input[type="password"]');
+    await act(async () => setInputValue(window, input, "  fixture-mistral-key  "));
+    await act(async () => button(/Mistral Small/).click());
+    await act(async () => button(/Verify and use Mistral Small/).click());
+    assert.deepEqual(verify.mock.calls.at(-1).arguments, ["mistral", { key: "fixture-mistral-key", modelId: "mistral-small-latest" }]);
+    assert.match(document.body.textContent, /Check your Mistral key/);
+  }
+  await act(async () => button(/Show all models/).click());
+  await act(async () => button(/Ministral.*14B.*latest/).click());
+  await act(async () => button(/Try again/).click());
+  const { providers, providerCatalogs } = useApp.getState();
+  assert.equal(findModel(providers, extra, providerCatalogs).name, extra.name);
+  assert.equal(document.querySelector('input[type="password"]'), null);
+});
+
 test("ProviderSetup keeps curated Gemini 4 Neon Recommended at top and filters full catalog with search input", async (t) => {
   const window = setupDom();
   const { createRoot } = await import("react-dom/client");

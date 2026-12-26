@@ -172,7 +172,7 @@ npm start
 
 | Capability | How it works |
 |---|---|
-| **AI Models** | Connect **OpenRouter** (Zero Data Retention routing by default), **ChatGPT**, **Claude** (API key or local Claude Code CLI), **Google Gemini**, or **Local offline models** (`llama-server` with hardware fit guidance). |
+| **AI Models** | Connect **OpenRouter** (Zero Data Retention routing by default), **ChatGPT**, **Claude** (API key or local Claude Code CLI), **Google Gemini**, **Mistral** (Studio API key), or **Local offline models** (`llama-server` with hardware fit guidance). |
 | **Connected Apps** | Search Connections by app, account or purpose. Connect Gmail, Outlook, Google Calendar/Docs/Sheets/Slides/Drive, OneDrive, Slack, Notion, [Google Meet, Microsoft Teams and Zoom](docs/connecting-apps.md#meetings-and-teams-chats) or **Other apps** through Composio. Connect **iCloud Mail/Calendar/Drive**, **Proton Mail Bridge** and **Yahoo Mail** directly from this computer. |
 | **[Direct mail and calendars](docs/connecting-apps.md#direct-mail-and-calendars)** | Add multiple mailboxes under **IMAP / SMTP**. Gmail and Outlook settings fill in automatically. Under **CalDAV → Calendar provider**, choose Google Calendar, Outlook, iCloud, Fastmail, Yahoo, Nextcloud or another server. Unswitch fills in known calendar paths. Google sign-in depends on the build. Outlook needs a DavMail site. Other servers can use automatic discovery by hostname. |
 | **[Mac Calendar](docs/connecting-apps.md#mac-calendar)** | On supported Macs, connect calendars already in Apple Calendar, including Google and Outlook. Confirm each calendar on the Mac. List events and create, edit or delete individual personal events. macOS manages sign-in. |
