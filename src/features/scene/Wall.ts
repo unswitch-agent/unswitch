@@ -1,6 +1,6 @@
 // The wall behind every page in the lit themes, and the eye that looks at it. What stands on a page is drawn by the browser (surfaces.css),
 // so it scrolls, sticks and takes the keyboard as it always did. Room adds the tiles of Start, which are drawn here with the wall.
-import { type Light, showLight, SLAB_NUMBERS, theLight } from "./light";
+import { type Frame, type Light, paintLight, SLAB_NUMBERS } from "./light";
 import { LOOKS, type Look, type SceneTheme } from "./looks";
 import { clamp, each, mix, move, readColor, type Rgb, type Spring, spring } from "./numbers";
 import { MAX } from "./shaders";
@@ -25,6 +25,9 @@ export const sun = (() => {
   };
 })();
 
+/** Where shadows fall, for each pixel of height. */
+export const fallOf = ({ n }: Look): readonly [number, number] => n === 2 ? sun.fall : n === 1 ? [0, 0.42] : [0, 0.2];
+
 export interface Paints { tones: Record<Tone, Rgb>; page: Rgb; near: Rgb; far: Rgb; dusk: Rgb; shapes: [Rgb, Rgb, Rgb] }
 
 export class Wall {
@@ -32,9 +35,11 @@ export class Wall {
   protected readonly calm = window.matchMedia("(prefers-reduced-motion: reduce)");
   protected readonly off = new AbortController();
   private readonly dressing = new MutationObserver(() => { this.paints = null; this.wake(); });
-  private readonly giveBack: () => void;
+  private readonly turn: ReturnType<typeof paintLight>;
   private paints: Paints | null = null;
   protected W = 0; protected H = 0; protected left = 0; protected top = 0;
+  /** The wall goes on beside the page, behind the side menu and side panels. */
+  private whole: Frame = [0, 0, 0, 0];
   protected readonly eyeX = spring(0, 90, 17, 0.0004); protected readonly eyeY = spring(0, 90, 17, 0.0004); protected readonly dim = spring(0, 160, 25, 0.003);
   protected readonly pointer = { x: 0, y: 0, at: -9 };
   private raf = 0; private frameAt = 0; protected clock = 0; protected moved = -9; private scrolled = 0; private wind = 0; private phase = 0;
@@ -46,24 +51,18 @@ export class Wall {
     shapes: new Float32Array(12), shapeSizes: new Float32Array(12), shapeColors: new Float32Array(9),
   };
 
-  /** Null where the device can't draw it. `view` is everything the wall is behind. */
-  static behind(view: HTMLElement, behind: HTMLElement, theme: SceneTheme): Wall | null {
-    const light = theLight();
-    if (!light) return null;
-    const wall = new Wall(light, view, behind, theme, 0);
+  /** `view` is the page, whichever one is open. */
+  static behind(light: Light, view: HTMLElement, theme: SceneTheme): Wall {
+    const wall = new Wall(light, view, theme, 0);
     wall.watch();
     return wall;
   }
 
-  protected constructor(protected readonly light: Light, protected readonly view: HTMLElement, private readonly behind: HTMLElement, theme: SceneTheme, order: number) {
+  protected constructor(protected readonly light: Light, protected readonly view: HTMLElement, theme: SceneTheme, order: number) {
     this.look = LOOKS[theme];
     this.ratio = Math.min(window.devicePixelRatio || 1, SHARPEST);
     light.prepare(this.look.n);
-    this.giveBack = showLight(light, behind, order, () => { this.refresh(); });
-    const [fx, fy] = this.fall, { style } = view;
-    style.setProperty("--fall-x", fx.toFixed(2));
-    style.setProperty("--fall-y", fy.toFixed(2));
-    style.setProperty("--fall-shade", String(this.look.shade));
+    this.turn = paintLight(order, () => { this.refresh(); });
   }
 
   private watch() {
@@ -99,13 +98,13 @@ export class Wall {
     this.off.abort();
     cancelAnimationFrame(this.raf);
     this.dressing.disconnect();
-    this.giveBack();
+    this.turn.stop();
   }
 
-  protected get fall(): readonly [number, number] { return this.look.n === 2 ? sun.fall : this.look.n === 1 ? [0, 0.42] : [0, 0.2]; }
+  private get fall() { return fallOf(this.look); }
   protected get still() { return this.calm.matches; }
-  /** Another wall is in front of this one, and has the light. */
-  private get hidden() { return this.light.canvas.parentElement !== this.behind; }
+  /** Something else paints, or there is nowhere to paint yet. */
+  private get hidden() { return !this.turn.first() || !this.light.canvas.isConnected; }
 
   /** Something has another place or size. It is read and drawn at once, before the browser shows the page with it. */
   protected refresh() {
@@ -118,7 +117,11 @@ export class Wall {
   protected measure(): boolean {
     const { left, top, width, height } = this.view.getBoundingClientRect(), turned = this.W !== width || this.H !== height;
     Object.assign(this, { left, top, W: width, H: height });
-    if (width && height && !this.hidden) this.light.resize(width, height, this.ratio);
+    const wall = this.hidden ? undefined : this.light.canvas.parentElement?.getBoundingClientRect();
+    if (width && height && wall) {
+      this.whole = [wall.left - left, wall.top - top, wall.width, wall.height];
+      this.light.resize(wall.width, wall.height, this.ratio);
+    }
     return turned;
   }
 
@@ -164,7 +167,7 @@ export class Wall {
     this.slow = this.frames = 0;
     if (long <= 21 || this.ratio <= 1) return;
     this.ratio = Math.max(1, this.ratio - (long > 30 ? 0.5 : 0.25));
-    this.light.resize(this.W, this.H, this.ratio);
+    this.light.resize(this.whole[2], this.whole[3], this.ratio);
   }
 
   protected go(s: Spring, dt: number): boolean { return move(s, dt, this.still); }
@@ -199,9 +202,9 @@ export class Wall {
 
   protected paint() { this.shine(0, 0, [-1e6, 1, 1e6, 1]); }
 
-  /** Draws the wall with `count` slabs before it. The first `whole` of them never fade at the edges of the page. */
-  protected shine(count: number, whole: number, edges: readonly [number, number, number, number]) {
-    const { W, H, look, numbers } = this, paints = this.dress(), wall = -look.thick - look.lift, k = clamp(Math.min(W / 1440, H / 860), 0.56, 1.25);
+  /** Draws the wall with `count` slabs before it. The `first` ones are in front of the page, and never fade at its edges. */
+  protected shine(count: number, first: number, edges: readonly [number, number, number, number]) {
+    const { W, H, look, numbers, whole } = this, [left, top, wide, tallest] = whole, paints = this.dress(), wall = -look.thick - look.lift, k = clamp(Math.min(W / 1440, H / 860), 0.56, 1.25);
     const drift = -FAR * (1 - Math.exp(-this.depth / FAR)) * look.drift, sway = -this.eyeX.x * 44;
     // The legs of the first shape end under the names of the tabs.
     const high = 158 * k - H / 2, low = Math.max(0.02 * H, high + 60), half = look.n === 3 ? [5.5, 5.5, 5.5] : [50 * k, 52 * k, 42 * k], tall = look.n === 1 ? 5 : look.n === 2 ? mix(20, 8, this.reading) : 0;
@@ -210,11 +213,11 @@ export class Wall {
       numbers.shapeSizes.set([half[i]!, wall + tall, 0, 0], i * 4);
     }
     numbers.shapeColors.set(paints.shapes.flat());
-    const size = Math.max(W, H * 1.6) * 1.12;
+    const size = Math.max(wide, tallest * 1.6) * 1.12, x = left + (wide - W) / 2, y = top + (tallest - H) / 2;
     this.light.draw({
-      ...numbers, look: look.n, width: W, height: H, count, whole, eye: [this.eyeX.x, this.eyeY.x], fall: this.fall, soft: look.soft, wall, time: this.phase, dim: this.dim.x, reading: this.reading, bevel: look.bevel,
+      ...numbers, look: look.n, width: W, height: H, whole, count, first, eye: [this.eyeX.x, this.eyeY.x], fall: this.fall, soft: look.soft, wall, time: this.phase, dim: this.dim.x, reading: this.reading, bevel: look.bevel,
       sun: look.n === 1 ? paints.dusk : sun.color, sky: sun.sky, from: look.n === 2 ? sun.from : [0, -0.3, 0.954], near: paints.near, far: paints.far,
-      window: [-size / 2 + (W < H ? size * 0.12 : 0) - sun.side * W * 0.1, -size / 3.2 + sun.up * H * 0.05 - H * 0.02, size, size / 1.6], edges,
+      window: [x - size / 2 + (wide < tallest ? size * 0.12 : 0) - sun.side * wide * 0.1, y - size / 3.2 + sun.up * tallest * 0.05 - tallest * 0.02, size, size / 1.6], edges,
     });
   }
 }

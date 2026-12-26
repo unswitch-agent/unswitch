@@ -40,7 +40,7 @@ import {
   X,
 } from "lucide-react";
 import { Dialog, Popover } from "radix-ui";
-import { type DragEvent, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { type DragEvent, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { SidebarConversations } from "./SidebarConversations";
 import { pageArrived } from "./openTile";
@@ -220,7 +220,7 @@ function LocalStatusPill() {
           align="start"
           sideOffset={8}
           collisionPadding={12}
-          className="z-[75] w-72 animate-pop rounded-3xl border border-line bg-raised p-3.5 shadow-overlay outline-none"
+          className="float-plate z-[75] w-72 animate-pop rounded-3xl border border-line bg-raised p-3.5 shadow-overlay outline-none"
         >
           <div className="flex items-center justify-between gap-2 pb-3">
             <StatusPill tone={offline ? "warn" : "ok"}>
@@ -622,6 +622,7 @@ export function Shell() {
   const artifactId = useApp((s) => s.artifactId);
   const noteDrawerPath = useApp((s) => s.noteDrawerPath);
   const theme = useSceneTheme();
+  const page = useRef<HTMLDivElement>(null);
   const plugins = useApp((s) => s.plugins);
   const enabledPluginIds = new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id));
   const location = useLocation();
@@ -655,7 +656,7 @@ export function Shell() {
       </a>
 
       {docked && (
-        <aside className="hidden w-[17.5rem] shrink-0 border-r border-line md:block">
+        <aside className="menu-docked hidden w-[17.5rem] shrink-0 border-r border-line md:block">
           <Sidebar />
         </aside>
       )}
@@ -672,8 +673,7 @@ export function Shell() {
 
       <div className="menu-beside">
         <main id="main" tabIndex={-1} className="safe-t flex min-w-0 flex-1 flex-col outline-none">
-          <div className={cn("relative min-h-0 flex-1", theme && "isolate")}>
-            {theme && <ErrorBoundary compact resetKey={theme}><Suspense fallback={null}><WallBehind theme={theme} /></Suspense></ErrorBoundary>}
+          <div ref={page} className="relative min-h-0 flex-1">
             {!isChat && <div className="page-corner"><NavToggle /></div>}
             <ErrorBoundary variant="view" resetKey={`${location.pathname}${location.search}`}>
               <Outlet />
@@ -699,6 +699,7 @@ export function Shell() {
           </>
         )}
       </div>
+      {theme && <ErrorBoundary compact resetKey={theme}><Suspense fallback={null}><WallBehind theme={theme} view={page} /></Suspense></ErrorBoundary>}
     </div>
   );
 }

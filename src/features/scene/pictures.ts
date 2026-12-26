@@ -3,8 +3,25 @@ import { clamp } from "./numbers";
 
 export interface Picture { width: number; height: number; data: Uint8Array }
 
+let drawn: Picture | null = null;
 /** What stands between the sun and the wall: a window, and a palm outside it. Red is the window, green the leaves. */
-export function windowAndLeaves(): Picture {
+export const windowAndLeaves = (): Picture => drawn ??= drawWindow();
+
+let shown: Promise<string | null> | null = null;
+/** The same light, for what the browser draws: a picture to lay over a dialog or a menu. It is almost white where the sun comes in, and a little darker beside it. */
+export const windowLight = (): Promise<string | null> => shown ??= new Promise(resolve => {
+  const { width, height, data } = windowAndLeaves(), w = width / 2, h = height / 2, canvas = Object.assign(document.createElement("canvas"), { width: w, height: h }), g = canvas.getContext("2d");
+  if (!g) { resolve(null); return; }
+  const picture = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const from = (y * 2 * width + x * 2) * 4, sun = data[from]! * data[from + 1]! / 65025, to = (y * w + x) * 4;
+    picture.data.set(sun > 0.5 ? [255, 253, 248, (sun - 0.5) * 2 * 150] : [38, 50, 84, (0.5 - sun) * 2 * 30], to);
+  }
+  g.putImageData(picture, 0, 0);
+  canvas.toBlob(blob => resolve(blob && URL.createObjectURL(blob)));
+});
+
+function drawWindow(): Picture {
   const w = 1024, h = 640;
   const sheet = (fill: string): [HTMLCanvasElement, CanvasRenderingContext2D] => {
     const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h });

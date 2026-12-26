@@ -703,7 +703,7 @@ export function VoiceMode() {
             (e.currentTarget as HTMLElement).focus();
           }}
           className={cn(
-            "safe-t safe-b fixed inset-0 z-50 flex animate-fade flex-col bg-bg outline-none transition-[width,height] duration-300 ease-out sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl dark:sm:border dark:sm:border-line sm:shadow-overlay",
+            "dialog-card safe-t safe-b fixed inset-0 z-50 flex animate-fade flex-col bg-bg outline-none transition-[width,height] duration-300 ease-out sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl dark:sm:border dark:sm:border-line sm:shadow-overlay",
             stageMode === "expanded"
               ? "sm:h-[min(56rem,94dvh)] sm:w-[min(70rem,96vw)]"
               : stageMode === "stage"

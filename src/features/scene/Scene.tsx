@@ -11,27 +11,21 @@ import { reportScene } from "./sceneContext";
 
 export interface OpenPage { path: string; label: string; page: ReactNode; onClose: () => void }
 
-/** Start on the wall, and what is above the tabs: a tile in the hand, and a page that a tile opened. */
+/** Puts the tiles of Start on the wall, and shows a page that a tile opened above the tabs. */
 export function Scene({ theme, onRoom, above, open }: { theme: SceneTheme; onRoom: (room: Room | null) => void; above: HTMLDivElement | null; open: OpenPage | null }) {
   const t = useT();
-  const behind = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState<Room | null>(null);
   const words = useRef(t);
   useLayoutEffect(() => { words.current = t; });
   useLayoutEffect(() => {
-    if (!behind.current || !above) return;
-    const made = Room.open(behind.current, above, theme);
+    if (!above) return;
+    const made = Room.open(above, theme);
     if (!made) { reportScene(words.current("start.themeOff")); return; }
     onRoom(made);
     setReady(made);
     return () => { onRoom(null); setReady(null); made.dispose(); };
   }, [theme, onRoom, above]);
-  return (
-    <>
-      <div className="scene" ref={behind} aria-hidden />
-      {open && ready && above && createPortal(<Card key={open.path} room={ready} {...open} />, above)}
-    </>
-  );
+  return open && ready && above ? createPortal(<Card key={open.path} room={ready} {...open} />, above) : null;
 }
 
 const FIELDS = "input, textarea, select, [contenteditable=true]";

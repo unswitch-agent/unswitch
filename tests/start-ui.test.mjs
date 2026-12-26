@@ -37,7 +37,7 @@ describe("Start", () => {
     const said = () => app.getState().toasts.filter(({ text }) => text.includes("uses Flat")).length;
     await open(t, { path: "/settings", settings: { startTheme: "daylight" } });
     await until(() => said() === 1, "the message is shown");
-    assert.ok(!$("[data-wall]") && !$(".scene"));
+    assert.ok(!$("[data-wall]") && !$(".scene") && !$("[data-light]"));
     await press("Unswitch, Start");
     await until(() => $(".start-tile.uc-tile-live"), "Start is open");
     assert.ok(!$("[data-stage]") && !$("[data-wall]") && $(".start-foot textarea"));

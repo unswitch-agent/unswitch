@@ -7,13 +7,18 @@ import { EYE, fragment, MAX, SHAPE_VERTEX, SLAB, SLAB_VERTEX, WALL, WALL_VERTEX 
 /** The numbers for one slab: where it is, its size, its color, and how it takes the light. */
 export const SLAB_NUMBERS = 28;
 
+export type Frame = readonly [left: number, top: number, width: number, height: number];
+
 export interface Picturing {
   look: 1 | 2 | 3;
+  /** The part of the window that the page has. The middle of it is the middle of the picture. */
   width: number;
   height: number;
-  /** How many slabs, and how many of them come first because they never fade at the edges of the page. */
+  /** The whole wall, which goes on behind the side menu and side panels: its corner from the corner of the page, and its size. */
+  whole: Frame;
+  /** How many slabs, and how many of them are in front, so they never fade at the edges of the page. */
   count: number;
-  whole: number;
+  first: number;
   slabs: Float32Array;
   /** For the shadows: the middle and half size of each slab, and how near it is. */
   spots: Float32Array;
@@ -190,10 +195,10 @@ function build(canvas: HTMLCanvasElement): Light | null {
       gl.viewport(0, 0, w, h);
     },
     draw(p) {
-      const set = ready(p.look), { width: W, height: H, eye: [ex, ey] } = p;
+      const set = ready(p.look), { width: W, height: H, eye: [ex, ey], whole: [left, top0, wide, high] } = p, cx = left + (wide - W) / 2, cy = top0 + (high - H) / 2;
       // A view that is sheared toward the eye: what lies in the plane of the tiles' faces never moves on the screen.
       const back = -900, front = EYE * 0.93, wb = 1 - back / EYE, wf = 1 - front / EYE, a = (wb + wf) / (back - front), b = wb - a * back;
-      project.set([2 / W, 0, 0, 0, 0, -2 / H, 0, 0, 2 / W * ex, -2 / H * ey, a, -1 / EYE, 0, 0, b, 1]);
+      project.set([2 / wide, 0, 0, 0, 0, -2 / high, 0, 0, 2 / wide * (ex + cx / EYE), -2 / high * (ey + cy / EYE), a, -1 / EYE, -2 / wide * cx, 2 / high * cy, b, 1]);
       const choose = ({ program, at }: Program) => {
         gl.useProgram(program);
         gl.uniformMatrix4fv(at.uVP!, false, project);
@@ -206,6 +211,7 @@ function build(canvas: HTMLCanvasElement): Light | null {
         gl.uniform3fv(at.uUc ?? null, p.shapeColors);
         gl.uniform2f(at.uD ?? null, ...p.fall);
         gl.uniform2f(at.uView ?? null, W, H);
+        gl.uniform1f(at.uTop ?? null, high + top0);
         gl.uniform1f(at.uSoft ?? null, p.soft);
         gl.uniform1f(at.uWall ?? null, p.wall);
         gl.uniform1f(at.uWallV ?? null, p.wall);
@@ -227,7 +233,7 @@ function build(canvas: HTMLCanvasElement): Light | null {
         return at;
       };
       /** Slabs from one to another, all of them or only what is between two heights. */
-      const some = (first: number, count: number, from = 0, to = H, fading = false) => {
+      const some = (first: number, count: number, from = top0, to = top0 + high, fading = false, x = 0, w = canvas.width) => {
         if (count < 1 || to <= from) return;
         const at = choose(set.slab);
         gl.uniform1i(at.uMeU ?? null, -1);
@@ -236,18 +242,20 @@ function build(canvas: HTMLCanvasElement): Light | null {
         gl.bindVertexArray(slabs);
         gl.bindBuffer(gl.ARRAY_BUFFER, perSlab);
         for (let i = 0; i < 7; i++) point(4 + i, 4, SLAB_NUMBERS, first * SLAB_NUMBERS + i * 4, 1);
-        const low = Math.round((H - to) * ratio), high = Math.round((H - from) * ratio);
+        const foot = Math.round((high + top0 - to) * ratio), head = Math.round((high + top0 - from) * ratio);
         gl.enable(gl.SCISSOR_TEST);
-        gl.scissor(0, low, canvas.width, Math.max(0, high - low));
+        gl.scissor(x, foot, w, Math.max(0, head - foot));
         gl.drawElementsInstanced(gl.TRIANGLES, order.length, gl.UNSIGNED_SHORT, 0, count);
         gl.disable(gl.SCISSOR_TEST);
       };
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.bindBuffer(gl.ARRAY_BUFFER, perSlab);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.slabs, 0, p.count * SLAB_NUMBERS);
-      const [top, topFade, bottom, bottomFade] = p.edges, rest = p.count - p.whole, start = Math.max(0, top + topFade), end = Math.min(H, bottom - bottomFade);
-      some(0, p.whole);
-      some(p.whole, rest, start, end);
+      const [top, topFade, bottom, bottomFade] = p.edges, rest = p.count - p.first, start = Math.max(0, top + topFade), end = Math.min(H, bottom - bottomFade);
+      // Tiles stay on their page when it slides away.
+      const x = Math.round(-left * ratio), w = Math.round(W * ratio);
+      some(0, p.first);
+      some(p.first, rest, start, end, false, x, w);
       if (p.look !== 3) {
         const at = choose(set.shape);
         gl.uniform1f(at.uFading ?? null, 0);
@@ -261,13 +269,13 @@ function build(canvas: HTMLCanvasElement): Light | null {
         }
       }
       const at = choose(set.wall);
-      gl.uniform2f(at.uSize ?? null, W * 0.85, H * 0.85);
+      gl.uniform2f(at.uSize ?? null, (wide / 2 + Math.abs(cx)) * 1.7, (high / 2 + Math.abs(cy)) * 1.7);
       gl.bindVertexArray(wall);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       // Last, the narrow parts where tiles fade out. The wall is behind them already.
       gl.enable(gl.BLEND);
-      some(p.whole, rest, Math.max(0, top), Math.min(start, H), true);
-      some(p.whole, rest, Math.max(0, end), Math.min(H, bottom), true);
+      some(p.first, rest, Math.max(0, top), Math.min(start, H), true, x, w);
+      some(p.first, rest, Math.max(0, end), Math.min(H, bottom), true, x, w);
       gl.disable(gl.BLEND);
     },
   };
@@ -287,20 +295,20 @@ export function theLight(): Light | null {
 /** The graphics chip gave up. The next one who asks gets a fresh light. */
 export const forgetLight = () => { kept = null; };
 
-interface Place { behind: HTMLElement; order: number; back: () => void }
-const places: Place[] = [];
+interface Painter { order: number; again: () => void }
+const painters: Painter[] = [];
 
-/** There is one light, and the wall in front has it. The one behind gets it back when that is gone, and draws itself again. */
-export function showLight({ canvas }: Light, behind: HTMLElement, order: number, back: () => void): () => void {
-  const place = { behind, order, back };
-  places.push(place);
-  places.sort((a, b) => a.order - b.order);
-  const give = () => {
-    const front = places.at(-1);
-    if (!front) { canvas.remove(); return; }
-    if (canvas.parentElement !== front.behind) front.behind.append(canvas);
-    return front;
-  };
-  give();
-  return () => { places.splice(places.indexOf(place), 1); give()?.back(); };
+/** Shows the light in `behind`, which is behind the whole app. */
+export function placeLight({ canvas }: Light, behind: HTMLElement): () => void {
+  behind.append(canvas);
+  painters.at(-1)?.again();
+  return () => { if (canvas.parentElement === behind) canvas.remove(); };
+}
+
+/** One paints at a time: the page in front. The one before it goes on when that is gone, and `again` tells it to. */
+export function paintLight(order: number, again: () => void): { first: () => boolean; stop: () => void } {
+  const me = { order, again };
+  painters.push(me);
+  painters.sort((a, b) => a.order - b.order);
+  return { first: () => painters.at(-1) === me, stop: () => { painters.splice(painters.indexOf(me), 1); painters.at(-1)?.again(); } };
 }

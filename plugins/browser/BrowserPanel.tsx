@@ -57,7 +57,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
   if (b.shape === "strip") return <BrowserStrip b={b} active={active} overlay={overlay} />;
   if (b.shape === "pill") {
     return (
-      <div className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-md border border-line bg-surface px-3 py-2 shadow-overlay">
+      <div className="float-plate fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-md border border-line bg-surface px-3 py-2 shadow-overlay">
         <Globe className="size-4 text-accent" aria-hidden />
         <button
           type="button"
@@ -176,7 +176,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
       className={cn(
         overlay
           ? "safe-t safe-b absolute inset-0 z-20 flex animate-fade flex-col overflow-hidden bg-surface"
-          : "safe-t safe-b fixed inset-0 z-30 flex animate-fade flex-col bg-surface xl:static xl:z-auto xl:w-[46%] xl:max-w-[46rem] xl:min-w-[26rem] xl:shrink-0 xl:border-l xl:border-line xl:pt-0 xl:pb-0",
+          : "side-panel safe-t safe-b fixed inset-0 z-30 flex animate-fade flex-col bg-surface xl:static xl:z-auto xl:w-[46%] xl:max-w-[46rem] xl:min-w-[26rem] xl:shrink-0 xl:border-l xl:border-line xl:pt-0 xl:pb-0",
       )}
     >
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2.5 [@media(max-height:480px)]:gap-1 [@media(max-height:480px)]:py-1">

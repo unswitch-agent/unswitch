@@ -24,7 +24,7 @@ function TileOptions({ tile: { size }, place: { name: label }, onCloseAutoFocus,
   return (
     <Popover.Portal>
       <Popover.Content sideOffset={8} collisionPadding={12} aria-label={label} onCloseAutoFocus={onCloseAutoFocus}
-        className="z-[45] w-88 max-w-[calc(100vw-1.5rem)] animate-pop space-y-3 rounded-3xl border border-line bg-raised p-3.5 shadow-overlay outline-none">
+        className="float-plate z-[45] w-88 max-w-[calc(100vw-1.5rem)] animate-pop space-y-3 rounded-3xl border border-line bg-raised p-3.5 shadow-overlay outline-none">
         <p className="ui-heading text-ink">{label}</p>
         <Segmented<TileSize> label={t("start.size")} value={size} onChange={onResize} className="[&>button]:min-h-11"
           options={TILE_SIZES.map(value => ({ value, label: t(`start.size.${value}`) }))} />

@@ -36,13 +36,13 @@ export class Room extends Wall {
   private readonly under: readonly HTMLElement[]; private hole = "";
 
   /** Null where the device can't draw it. */
-  static open(behind: HTMLElement, above: HTMLElement, theme: SceneTheme): Room | null {
-    const light = theLight(), view = behind.closest<HTMLElement>(".pivot-view"), box = view?.querySelector<HTMLElement>(".pivot-pages");
-    return light && view && box ? new Room(light, view, behind, box, above, theme) : null;
+  static open(above: HTMLElement, theme: SceneTheme): Room | null {
+    const light = theLight(), view = above.closest<HTMLElement>(".pivot-view"), box = view?.querySelector<HTMLElement>(".pivot-pages");
+    return light && view && box ? new Room(light, view, box, above, theme) : null;
   }
 
-  private constructor(light: Light, view: HTMLElement, behind: HTMLElement, private readonly box: HTMLElement, private readonly above: HTMLElement, theme: SceneTheme) {
-    super(light, view, behind, theme, 1);
+  private constructor(light: Light, view: HTMLElement, private readonly box: HTMLElement, private readonly above: HTMLElement, theme: SceneTheme) {
+    super(light, view, theme, 1);
     this.under = [...view.querySelectorAll<HTMLElement>(":scope > .pivot-head"), box];
     this.listen();
     this.adopt();
@@ -259,7 +259,7 @@ export class Room extends Wall {
       if (p.y > H + 60 || p.y + p.h < -60) continue;
       if (slab.copy || slab.page) { if (count < MAX) this.drawAway(slab, p, draw); } else rest.push([slab, p]);
     }
-    const whole = count;
+    const first = count;
     this.cut(this.lies(this.open) ? this.open : null);
     for (const [slab, p] of rest) {
       const plain = count >= MAX;
@@ -272,7 +272,7 @@ export class Room extends Wall {
       set(start.view, "maskImage", `linear-gradient(transparent, #000 ${topFade}px, #000 ${this.hold.h - this.foot - FADE_FOOT + 14}px, transparent ${this.hold.h - this.foot + 14}px)`);
       if (this.focus) this.reveal(start);
     }
-    this.shine(count, whole, fades ? [this.hold.y, Math.max(topFade, 0.01), low + 14, FADE_FOOT] : [-1e6, 1, 1e6, 1]);
+    this.shine(count, first, fades ? [this.hold.y, Math.max(topFade, 0.01), low + 14, FADE_FOOT] : [-1e6, 1, 1e6, 1]);
     host.toggleAttribute("data-away", !!this.open);
   }
 

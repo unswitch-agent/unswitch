@@ -15,7 +15,7 @@ export function Toasts() {
           data-toast={item.id}
           role="status"
           data-theme="dark"
-          className="pointer-events-auto flex max-w-md animate-rise items-center gap-2.5 rounded-md border border-line bg-raised py-2.5 pr-2 pl-3.5 text-sm text-ink shadow-float"
+          className="float-plate pointer-events-auto flex max-w-md animate-rise items-center gap-2.5 rounded-md border border-line bg-raised py-2.5 pr-2 pl-3.5 text-sm text-ink shadow-float"
         >
           {item.tone === "bad" && <CircleAlert className="size-4 shrink-0 text-bad" aria-hidden />}
           {item.tone === "ok" && <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden />}

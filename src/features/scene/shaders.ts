@@ -10,13 +10,13 @@ const COMMON = `
 precision highp float; precision highp int;
 uniform int uN; uniform vec4 uA[${MAX}]; uniform vec4 uB[${MAX}]; uniform vec3 uC[${MAX}];
 uniform vec4 uU[3]; uniform vec4 uK[3]; uniform vec3 uUc[3];
-uniform vec2 uD; uniform vec2 uView; uniform float uSoft, uWall, uT, uDim, uRead, uPixel; uniform vec3 uSun, uAmb, uL, uEye, uBg0, uBg1; uniform vec4 uFade;
+uniform vec2 uD; uniform vec2 uView; uniform float uTop, uSoft, uWall, uT, uDim, uRead, uPixel; uniform vec3 uSun, uAmb, uL, uEye, uBg0, uBg1; uniform vec4 uFade;
 uniform sampler2D uCookie, uGrain; uniform vec4 uCk;
 float sdB(vec2 p, vec2 h, float r){ vec2 q = abs(p) - h + r; return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r; }
 float sdL(vec2 p, vec4 u){ p -= u.xy; return p.y < 0. ? length(vec2(abs(p.x) - u.z, max(-p.y - u.w, 0.))) : abs(length(p) - u.z); }
 float sdU(vec2 p, vec4 u, float w){ p -= u.xy; return p.y < 0. ? max(abs(abs(p.x) - u.z) - w, -p.y - u.w) : abs(length(p) - u.z) - w; }
 /* Tiles fade out under the names and above the message box, as their words do. */
-float seen(){ float y = uView.y - gl_FragCoord.y * uPixel; return clamp((y - uFade.x) / uFade.y, 0., 1.) * clamp((uFade.z - y) / uFade.w, 0., 1.); }
+float seen(){ float y = uTop - gl_FragCoord.y * uPixel; return clamp((y - uFade.x) / uFade.y, 0., 1.) * clamp((uFade.z - y) / uFade.w, 0., 1.); }
 /* How much of the light reaches a point. */
 float open(vec3 P, int me, int meU){
   float v = 1.; float dd = max(dot(uD, uD), 1e-4);
