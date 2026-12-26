@@ -21,7 +21,11 @@ const VOICE_ID_RE = /^[a-z]{2}_[a-z0-9_]+$/;
 
 /** Splits long prose into sentences so every chunk stays well within Kokoro's 510-token window. */
 export function splitSentences(text) {
-  const cleaned = String(text ?? "").replace(/\s+/g, " ").trim();
+  const cleaned = String(text ?? "")
+    .replace(/\s+/g, " ")
+    // Keep spaced time markers like "7 A. M." together until phonemization.
+    .replace(/(?<![a-z])([ap])\. (?=m\b)/gi, "$1.")
+    .trim();
   if (!cleaned) return [];
   const raw = cleaned.split(/(?<=[.!?…])\s+(?=[A-ZÀ-Ý0-9"“'(])|\n+/);
   const out = [];
