@@ -7,6 +7,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { importChildFiles } from "../server/broker/child-volume-migration.ts";
 import { prepareChildVolumes, requireChildVolume } from "../server/broker/child-volumes.ts";
 import { encryptRecord, subkey } from "../server/store/sealed.ts";
@@ -45,13 +46,32 @@ function macVolume(t: TestContext) {
   const disk = (args: string[]) => execFileSync("/usr/bin/hdiutil", args, {
     input: args.includes("-stdinpass") ? input : undefined, stdio: "pipe", timeout: 60_000,
   });
+  // The disk this image is attached as, such as /dev/disk8, and never one of its volumes.
+  const attachedDisk = (): string | undefined => {
+    const info = execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "-"], { input: disk(["info", "-plist"]), encoding: "utf8" });
+    const { images } = JSON.parse(info) as { images: { "image-path": string; "system-entities": { "dev-entry": string }[] }[] };
+    const devices = images.find(entry => entry["image-path"] === image)?.["system-entities"].map(entity => entity["dev-entry"]) ?? [];
+    return devices.filter(device => /^\/dev\/disk\d+$/.test(device)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }))[0];
+  };
+  // macOS can unmount the volume and still find its disk busy for a moment. The mount
+  // point is gone by then, so eject the disk itself and wait for whatever is using it.
+  const eject = async () => {
+    const deadline = Date.now() + 30_000;
+    for (let target = attachedDisk(); target; target = attachedDisk()) {
+      try { disk(["detach", target]); }
+      catch (error) {
+        if (Date.now() > deadline || !(error instanceof Error && error.message.includes("Resource busy"))) throw error;
+        await sleep(500);
+      }
+    }
+  };
   mkdirSync(base, { recursive: true, mode: 0o700 });
   writeFileSync(join(base, "identity"), encryptRecord(volumeKey, "volume", "identity", id));
   disk(["create", "-size", "256m", "-type", "SPARSEBUNDLE", "-fs", "APFS",
     "-uid", String(process.getuid?.()), "-gid", String(process.getgid?.()), "-mode", "0700",
     "-volname", "UnswitchTest", "-encryption", "AES-256", "-stdinpass", image]);
   const profile = prepareChildVolumes(root, key);
-  t.after(() => {
+  t.after(async () => {
     // An assertion can fail with the fixture still attached but unmounted.
     // Recover only our own mount point and never remove a live volume.
     if (!mounted()) {
@@ -59,7 +79,7 @@ function macVolume(t: TestContext) {
       disk(["attach", "-owners", "on", "-nobrowse", "-noautoopen", "-mountpoint", point, "-stdinpass", image]);
     }
     assert.ok(mounted());
-    disk(["detach", point]);
+    await eject();
     profile.close();
     assert.ok(!mounted());
     rmSync(root, { recursive: true });
