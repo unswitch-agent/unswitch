@@ -13,6 +13,7 @@ const RECOMMENDED: Readonly<Record<string, string>> = {
   anthropic: "claude-haiku-5-5",
   openai: "gpt-6-astra",
   google: GOOGLE_HELIUM_ID,
+  mistral: "mistral-small-latest",
   openrouter: OPENROUTER_HELIUM_ID,
   "claude-code": "haiku",
 };
