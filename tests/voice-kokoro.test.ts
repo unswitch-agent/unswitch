@@ -3,13 +3,13 @@ import fs from "node:fs";
 import { describe, it } from "node:test";
 import { PINNED } from "../server/models/pinned.mjs";
 import { KOKORO_DTYPE, KOKORO_MODEL, LOCAL_SYNTHESIS, VOICE_CONFIG_KEY, VOICE_MODEL_IDS, WHISPER_MODEL } from "../server/voice/config.mjs";
-import { phonemizeEnglish } from "../server/voice/en-g2p.mjs";
+import { normalizeEnglishText, phonemizeEnglish } from "../server/voice/en-g2p.mjs";
 import { splitSentences } from "../server/voice/kokoro.mjs";
 import { getPortuguesePhonemizer, isPortugueseVoice } from "../server/voice/pt-br.mjs";
 import { PODCAST_VOICES_BY_LOCALE, VOICES, voiceStatus } from "../server/voice/engine.ts";
 import { DEFAULT_ELEVENLABS_VOICE, ELEVENLABS_VOICES } from "../server/voice/elevenlabs.ts";
 import { ELEVEN_VOICES } from "../plugins/podcast/elevenlabs.ts";
-import { detectPodcastLocale, HOSTS, hostsForLocale } from "../plugins/podcast/local.ts";
+import { chunks, detectPodcastLocale, HOSTS, hostsForLocale } from "../plugins/podcast/local.ts";
 
 describe("Kokoro-82M Apache-2.0 GPL-free local speech engine", () => {
   it("has zero kokoro-js, phonemizer, espeak, or mailparser dependencies in package.json and lockfile", () => {
@@ -85,6 +85,26 @@ describe("Kokoro-82M Apache-2.0 GPL-free local speech engine", () => {
     const solidChunks = splitSentences(longSolid);
     assert.equal(solidChunks.length, 3);
     assert.ok(solidChunks.every((c) => c.length > 0 && c.length <= 260));
+  });
+
+  it("reads podcast times as AM and PM without inserting pauses between the letters", () => {
+    const turn = "We open at seven a.m. and close at 6:30 P.M. Are you coming?";
+    const lines = chunks(turn);
+    assert.deepEqual(lines, [turn]);
+    const sentences = lines.flatMap(splitSentences);
+    assert.deepEqual(sentences.map((s) => phonemizeEnglish(s)), [
+      phonemizeEnglish("We open at seven AM and close at six thirty PM."),
+      phonemizeEnglish("Are you coming?"),
+    ]);
+    assert.deepEqual(chunks("Seven A. M.?").flatMap(splitSentences), ["Seven A.M.?"]);
+  });
+
+  it("keeps punctuation around time markers and leaves the verb am alone", () => {
+    assert.equal(normalizeEnglishText("I am up at 7a.m., usually."), "I am up at seven AM, usually.");
+    assert.equal(normalizeEnglishText("At 7:05pm or eight p. m.?"), "At seven oh five PM or eight PM?");
+    assert.equal(normalizeEnglishText("Seven a.m."), "Seven AM.");
+    assert.equal(normalizeEnglishText("From 7:00 am to eight pm."), "From seven AM to eight PM.");
+    assert.equal(normalizeEnglishText("At 7:00."), "At seven o'clock.");
   });
 
   it("exposes locale-filtered Kokoro voices aligned 1:1 with pinned embeddings and matches Podcast hosts", () => {
