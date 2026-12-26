@@ -222,7 +222,8 @@ export class Room extends Wall {
   protected override paint() {
     const { W, H, start, look, view: host } = this;
     if (!W || !H) return;
-    const at = this.at(), wide = this.box.clientWidth, scroll = Math.max(0, start?.scroll.scrollTop ?? 0), sharp = window.devicePixelRatio || 1;
+    const at = this.at(), wide = this.box.clientWidth, scroll = Math.max(0, start?.scroll.scrollTop ?? 0), sharp = this.ratio;
+    // Tiles move by whole pixels of the light, which are whole pixels of the screen too, so both their edges and their words stay sharp.
     const snap = (base: number) => (v: number) => Math.round((base + v) * sharp) / sharp - base, snapX = snap(this.left), snapY = snap(this.top);
     const view: View = { W, H, ex: this.eyeX.x, ey: this.eyeY.x, snapX, snapY };
     const { slabs, spots, depths, glows } = this.numbers;

@@ -37,6 +37,8 @@ export interface Picturing {
   dim: number;
   /** How much of the light is for reading by. */
   reading: number;
+  /** How quickly the page moves, from 0 to 1. */
+  rush: number;
   bevel: number;
   sun: Rgb;
   sky: Rgb;
@@ -218,6 +220,7 @@ function build(canvas: HTMLCanvasElement): Light | null {
         gl.uniform1f(at.uT ?? null, p.time);
         gl.uniform1f(at.uDim ?? null, p.dim);
         gl.uniform1f(at.uRead ?? null, p.reading);
+        gl.uniform1f(at.uRush ?? null, p.rush);
         gl.uniform1f(at.uPixel ?? null, 1 / ratio);
         gl.uniform3f(at.uSun ?? null, ...p.sun);
         gl.uniform3f(at.uAmb ?? null, ...p.sky);
