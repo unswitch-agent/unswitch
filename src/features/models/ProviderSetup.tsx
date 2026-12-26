@@ -143,7 +143,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
     setShowDetail(false);
     try {
       const { result, providers: nextProviders } = await api.verify(provider.id, { key: useKey ? key.trim() : undefined, modelId: chosen.id });
-      useApp.getState().setProviders(nextProviders);
+      useApp.getState().setProviders(nextProviders, result.ok && allModels ? { [provider.id]: allModels } : undefined);
       if (result.ok && result.model) {
         setKey("");
         setReplace(false);
@@ -459,15 +459,15 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                 </Notice>
               )}
               {phase.name === "ready" ? (
-                <div className="flex h-12 items-center justify-center gap-2 rounded-xl bg-ok-soft text-[0.9375rem] font-semibold text-ok">
-                  <CircleCheck className="size-4.5" aria-hidden />
+                <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-ok-soft px-3 py-2 text-center text-[0.9375rem] font-semibold text-ok">
+                  <CircleCheck className="size-4.5 shrink-0" aria-hidden />
                   {t("models.readyAnswered", { name: phase.model.name })}
                 </div>
               ) : (
-                <Button variant="primary" size="lg" block disabled={!canVerify} onClick={verify}>
+                <Button variant="primary" size="lg" block className="h-auto! min-h-12 py-2 whitespace-normal!" disabled={!canVerify} onClick={verify}>
                   {phase.name === "verifying" ? (
                     <>
-                      <Spinner className="text-white" />
+                      <Spinner className="shrink-0 text-white" />
                       {t("models.verifying", { name: chosen?.name ?? t("models.theModel") })}
                     </>
                   ) : phase.name === "failed" ? (

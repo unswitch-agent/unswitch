@@ -82,6 +82,7 @@ const PROVIDER: Record<string, { mark: string; hue: string }> = {
   anthropic: { mark: "A", hue: "#b9562f" },
   openai: { mark: "O", hue: "#2a7a66" },
   google: { mark: "G", hue: "#1a73e8" },
+  mistral: { mark: "M", hue: "#c04d0c" },
   openrouter: { mark: "R", hue: "#4a55a8" },
   local: { mark: "L", hue: "#2a7a4c" },
 };

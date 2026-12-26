@@ -106,6 +106,7 @@ const SMALL_NUMS = [
   "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
   "seventeen", "eighteen", "nineteen",
 ];
+const HOUR_WITH_MERIDIEM = new RegExp(`\\b(\\d{1,2}|${SMALL_NUMS.slice(1, 13).join("|")})\\s+([ap])m\\b`, "gi");
 const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
 const ORDINAL_MAP = Object.assign(Object.create(null), {
   one: "first", two: "second", three: "third", five: "fifth", eight: "eighth",
@@ -166,12 +167,11 @@ function ordinalToWords(digits) {
   return words.join(" ");
 }
 
-function expandTime(hStr, mStr) {
-  const h = Number(hStr);
+function expandTime(hStr, mStr, suffix = "") {
+  const hour = integerToWords(String(Number(hStr)));
   const m = Number(mStr);
-  if (m === 0) return `${integerToWords(String(h))} o'clock`;
-  if (m < 10) return `${integerToWords(String(h))} oh ${integerToWords(String(m))}`;
-  return `${integerToWords(String(h))} ${integerToWords(String(m))}`;
+  if (m === 0) return hour + (suffix || " o'clock");
+  return `${hour} ${m < 10 ? "oh " : ""}${integerToWords(String(m))}${suffix}`;
 }
 
 function expandYear(yearStr) {
@@ -220,12 +220,18 @@ export function normalizeEnglishText(input) {
     .replace(/\betc\./gi, "etc")
     .replace(/\be\.g\./gi, "for example")
     .replace(/\bi\.e\./gi, "that is")
+    // Route time markers through SPELLED_ACRONYMS before splitting on punctuation.
+    // Only capitalize undotted "am" after a time, leaving "I am" alone.
+    .replace(/(\d)(?=[ap](?:\.\s*)?m\b)/gi, "$1 ")
+    .replace(HOUR_WITH_MERIDIEM, (_, hour, letter) => `${hour} ${letter.toUpperCase()}M`)
+    .replace(/\b([ap])\.\s*m\b/gi, (_, letter) => `${letter.toUpperCase()}M`)
+    .replace(/\b([AP]M)\.(?=\s+[a-z]|\s*[,;:!?…—])/g, "$1")
     .replace(/([$£€])(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(thousand|million|billion|trillion)\b/gi, (_, sym, num, scale) => {
       const unit = sym === "£" ? "pounds" : sym === "€" ? "euros" : "dollars";
       return `${num.replace(/,/g, "")} ${scale} ${unit}`;
     })
     .replace(/([$£€])(\d+(?:,\d{3})*(?:\.\d{1,2})?)\b/g, (_, sym, amt) => expandCurrency(sym, amt))
-    .replace(/(?<!:)\b([01]?\d|2[0-3]):([0-5]\d)\b(?!:)/g, (_, h, m) => expandTime(h, m))
+    .replace(/(?<!:)\b([01]?\d|2[0-3]):([0-5]\d)\b(?!:)(\s+[AP]M\b)?/g, (_, h, m, suffix) => expandTime(h, m, suffix))
     .replace(/\b(1[1-9]\d{2}|20\d{2})s?\b/g, (m) => expandYear(m))
     .replace(/(?<=\d),(?=\d{3}\b)/g, "")
     .replace(/\b(\d+)(?:st|nd|rd|th)\b/gi, (_, d) => ordinalToWords(d))

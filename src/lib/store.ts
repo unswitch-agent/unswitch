@@ -171,7 +171,7 @@ interface State {
   downloadSemanticModel: () => Promise<void>;
   patchSetup: (patch: Partial<SetupState>) => Promise<void>;
   savePersonality: (p: Personality) => Promise<boolean>;
-  setProviders: (providers: ProviderInfo[]) => void;
+  setProviders: (providers: ProviderInfo[], catalogs?: Record<string, ModelInfo[]>) => void;
   loadProviderCatalog: (providerId: string, opts?: { force?: boolean }) => Promise<ModelInfo[]>;
   loadReadyProviderCatalogs: () => Promise<void>;
   loadOpenRouterFreeModels: (opts?: { force?: boolean }) => Promise<ModelInfo[]>;
@@ -635,12 +635,13 @@ export const useApp = create<State>((set, get) => {
       }
     },
 
-    setProviders: (providers) =>
+    setProviders: (providers, catalogs) =>
       set((s) => {
         const nextCatalogs: Record<string, ModelInfo[]> = {};
         for (const p of providers) {
-          if (p.status === "ready" && providerHasFullCatalog(p) && s.providerCatalogs[p.id]) {
-            nextCatalogs[p.id] = mergeProviderModels(p.models, s.providerCatalogs[p.id]);
+          const catalog = catalogs?.[p.id] ?? s.providerCatalogs[p.id];
+          if (p.status === "ready" && providerHasFullCatalog(p) && catalog) {
+            nextCatalogs[p.id] = mergeProviderModels(p.models, catalog);
           }
         }
         return { providers, providerCatalogs: nextCatalogs };

@@ -2,7 +2,7 @@ import type { ProviderInfo, ProviderRoute, ProviderStatus } from "@shared/types"
 import { ChevronRight } from "lucide-react";
 import { ProviderMark } from "@/design/icons";
 import { StatusPill } from "@/design/ui";
-import { type MessageKey, useT } from "@/lib/i18n";
+import { type MessageKey, t, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 
 const TITLE: Record<string, string> = { anthropic: "Claude API", "claude-code": "Claude", google: "Gemini" };
@@ -11,11 +11,25 @@ const SUBTITLE_KEY: Record<string, MessageKey> = {
   anthropic: "models.sub.anthropic",
   openai: "models.sub.openai",
   google: "models.sub.google",
+  mistral: "models.sub.mistral",
   openrouter: "models.sub.openrouter",
   local: "models.sub.local",
 };
 
 export const providerTitle = (p: ProviderInfo) => TITLE[p.id] ?? p.name;
+
+function localizedProvider(p: ProviderInfo): ProviderInfo {
+  if (p.id !== "mistral") return p;
+  return {
+    ...p,
+    tagline: t("models.sub.mistral"),
+    routes: p.routes.map(r => r.kind === "api-key"
+      ? { ...r, label: t("models.methodApiKey"), detail: t("models.mistral.route") }
+      : r),
+    keyHelp: t("models.mistral.keyHelp"),
+    billingNote: t("models.mistral.billing"),
+  };
+}
 
 export interface ProviderGroup {
   id: string;
@@ -52,7 +66,8 @@ export function groupProviders(providers: ProviderInfo[]): ProviderGroup[] {
   let emittedClaude = false;
 
   const groups: ProviderGroup[] = [];
-  for (const p of providers) {
+  for (const provider of providers) {
+    const p = localizedProvider(provider);
     if (mergeClaude && (p.id === "claude-code" || p.id === "anthropic")) {
       if (emittedClaude) continue;
       emittedClaude = true;
