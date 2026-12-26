@@ -12,7 +12,7 @@ How people move around Unswitch, what a tile is, how a chat result becomes one, 
 2. **The menu can't be changed.** It is hidden behind a button in the corner, which also says how much is waiting. On a wide window it can be kept open. It lists every place in Unswitch, whatever is on Start or in the tabs.
 3. **Twelve tile types, defined once.** [Unswitch Cards](https://github.com/unswitch-agent/unswitch-cards) says what each type holds and shows at every size. Unswitch decides where the content comes from.
 4. **A tile that stays up to date saves its instructions.** The assistant follows them again when the person asks, or on a schedule.
-5. **Approvals are never tiles.** The app draws **Waiting for you** itself, so no file or assistant can add, move or hide a decision.
+5. **Approvals are never on the wall.** The app draws **Waiting for you** itself, as one tile with a short list above the wall, so no file or assistant can add, move or hide a decision.
 
 ## 1. Getting around
 
