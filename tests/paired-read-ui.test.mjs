@@ -194,7 +194,11 @@ it("Always allow on a task a person runs covers its automatic runs, and only tha
     for (const locale of ["en", "pt-BR", "bg"]) {
       await loadCatalog(locale);
       useApp.setState({ settings: { ...settings, locale } });
-      const html = renderToStaticMarkup(createElement(ApprovalPermissionChoice, { part: card, label: "Always allow", value: false, onChange: () => {}, disabled: false }));
+      const render = part => renderToStaticMarkup(createElement(ApprovalPermissionChoice, { part, label: "Always allow", value: false, onChange: () => {}, disabled: false }));
+      const html = render(card);
+      // A routine edit on the same card covers tasks too, and the card has to say so.
+      const mixed = render({ ...card, changeAccess: { ...card.changeAccess, changes: [{ kind: "write" }, ...card.changeAccess.changes] } });
+      assert.deepEqual([html, mixed].map(text => text.includes(translate(locale, "dispatch.chatsAndEdits"))), [false, !automatic], mode + " " + locale);
       const other = reach === "dispatch.everywhere" ? "dispatch.interactive" : "dispatch.everywhere";
       assert.deepEqual([html.includes(translate(locale, reach)), html.includes(translate(locale, other)), html.includes(to), html.includes(translate(locale, "dispatch.attachmentsAsk"))],
         [true, false, true, automatic], mode + " " + locale);

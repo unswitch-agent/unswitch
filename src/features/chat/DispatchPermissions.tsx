@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { useLocale, useT } from "@/lib/i18n";
 import { accountChangeLabel } from "@/features/connections/shared";
 import { useApp } from "@/lib/store";
-import { AttachmentNote, RememberPermission } from "./ApprovalPermissionChoice";
+import { AttachmentNote, changeReach, RememberPermission } from "./ApprovalPermissionChoice";
 
 const isSiteUse = (value: string): value is BrowserSiteUse => BROWSER_SITE_USES.some(use => use === value);
 
@@ -67,7 +67,7 @@ function PermissionScope({ permission }: { permission: DispatchPermission }) {
       <span className="block text-sm text-ink-2">{t("dispatch.change")}</span>
       <ChangeList changes={permission.changes} />
       {account && <bdi className="block text-sm">{account}</bdi>}
-      <span className="block text-xs text-ink-3">{t(permission.reach === "everywhere" ? "dispatch.everywhere" : "dispatch.interactive")}</span>
+      <span className="block text-xs text-ink-3">{t(changeReach(permission.changes.list, permission.reach === "everywhere"))}</span>
     </span>
   );
   return (

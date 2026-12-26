@@ -17,8 +17,8 @@ import { CHANGE_GRANTS_KEY } from "../store/vault-paths.ts";
 import { composioGrantIdentity, digest, type ReadScopes } from "./read-scopes.ts";
 
 /** `account` is a digest, or "*" for routine edits in every account of one Composio sign-in.
- * A routine edit is saved with `schedules`, and the runtime still stops it in tasks set to Ask first.
- * Any other change needs a card that names scheduled tasks. A row without `schedules` covers chats alone. */
+ * A routine edit is one choice for chats and scheduled tasks, and the runtime still stops it in tasks set to Ask first.
+ * Any other change covers chats alone until a card that names scheduled tasks saves it with `schedules`. */
 interface Row { id: string; app: AppId; account: string; connectedAt?: number; enrollment: string; change: AccountChange; schedules?: true }
 interface HostedCall { slug: string; account?: string; args: Record<string, unknown> }
 const EVERY = "*";
@@ -100,8 +100,11 @@ export class ChangeGrants {
 
   private rows(): Row[] {
     const raw = this.vault.readBlob<Row[]>(CHANGE_GRANTS_KEY);
-    return Array.isArray(raw) && raw.length <= MAX_ROWS ? raw.filter(row => isRecord(row) && typeof row.id === "string" &&
+    const valid = Array.isArray(raw) && raw.length <= MAX_ROWS ? raw.filter(row => isRecord(row) && typeof row.id === "string" &&
       typeof row.account === "string" && typeof row.enrollment === "string" && validAccountChange(row.app, row.change)) : [];
+    // Rows saved before v0.1.21, or on a card that also sent something, do not say that a routine edit covers tasks.
+    // Reading it here keeps the check, the saved list and the next save in agreement.
+    return valid.map(row => isRoutineEdit(row.change) ? { ...row, schedules: true } : row);
   }
 
   private enrollment(app: AppId, account: string, connectedAt?: number) {
