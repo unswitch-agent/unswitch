@@ -163,10 +163,26 @@ export function syncInstallers(checkOnly, website) {
   }
   sync(manifest, JSON.stringify({ published, source }, null, 2) + "\n");
   sync("README.md", readme);
+  return { version, downloads };
+}
+
+// Comparison only. A download must never supply or change a pin.
+export async function requirePublicInstallers({ version, downloads }, fetchImpl = fetch) {
+  for (const name of ["install.sh", "install.ps1"]) {
+    const url = `https://github.com/unswitch-agent/unswitch/releases/download/v${version}/${name}`;
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(60_000) });
+    if (!response.ok) {
+      throw new Error(`${url} returned ${response.status}. Publish v${version} before its README reaches main.`);
+    }
+    const digest = createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex");
+    if (digest !== downloads[name]) throw new Error("The public " + name + " for v" + version + " does not match its README pin.");
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const index = process.argv.indexOf("--website");
   if (index >= 0 && !process.argv[index + 1]) throw new Error("Expected a website directory.");
-  syncInstallers(process.argv.includes("--check"), index < 0 ? undefined : process.argv[index + 1]);
+  const requirePublic = process.argv.includes("--public");
+  const pins = syncInstallers(requirePublic || process.argv.includes("--check"), index < 0 ? undefined : process.argv[index + 1]);
+  if (requirePublic) await requirePublicInstallers(pins);
 }
