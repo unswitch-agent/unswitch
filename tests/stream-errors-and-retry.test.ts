@@ -5,9 +5,9 @@ import { PassThrough } from "node:stream";
 import { describe, it } from "node:test";
 import { createAssistantMessageEventStream, type AssistantMessage, type AssistantMessageEvent } from "@earendil-works/pi-ai";
 import { BrokerClient, _setBrokerClientForTest } from "../server/broker/client.ts";
-import { completeOnce, ModelConsentRequired, registerModelProvider } from "../server/core/providers.ts";
+import { completeOnce, getModelProvider, ModelConsentRequired, registerModelProvider } from "../server/core/providers.ts";
 import { explainVerifyFailure, friendlyRunError } from "../server/engine/errors.ts";
-import { classifyFailure } from "../server/engine/renewal.ts";
+import { classifyFailure, signInAttention, signInSettled } from "../server/engine/renewal.ts";
 import { registerPiProviders } from "../server/engine/models.ts";
 import { runPiTurn, type PiRunnerDeps } from "../server/engine/pi-runner.ts";
 import { onRunCompleted, retry, sendMessage } from "../server/engine/run.ts";
@@ -1038,18 +1038,24 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
     resetUser(LOCAL_USER);
     const harness = startTestBroker();
     t.after(harness.close);
-    await harness.vault.writeSecret("openrouter", "synthetic-key");
+    await harness.vault.modify("openrouter", async () => ({
+      type: "oauth", access: "synthetic-key", refresh: "", expires: Number.MAX_SAFE_INTEGER,
+    }));
+    t.after(() => signInSettled("openrouter"));
     registerPiProviders();
     const warnings: string[] = [];
     t.mock.method(console, "warn", (...args: unknown[]) => warnings.push(args.join(" ")));
     let requests = 0;
+    let status = 504;
     t.mock.method(globalThis, "fetch", async () => {
       if (++requests === 1) {
         const tool = { index: 0, id: "tc_guide", type: "function", function: { name: "load_skill", arguments: '{"id":"unswitch-guide"}' } };
         const chunk = { id: "gen-guide", choices: [{ index: 0, delta: { tool_calls: [tool] }, finish_reason: "tool_calls" }] };
         return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
       }
-      return Response.json({ error: { message: "Gateway timeout private-fixture" } }, { status: 504 });
+      const message = status === 401 ? "Invalid credentials"
+        : status === 403 ? "Request blocked: prompt injection patterns detected" : "Gateway timeout";
+      return Response.json({ error: { code: status, message: message + " private-fixture" } }, { status });
     });
     t.mock.method(harness.client, "spawnSandboxed", async () => {
       const guest = new FakeGuestChild();
@@ -1071,9 +1077,10 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
       guest.sendRaw("UNSWITCH-GUEST/1");
       return guest;
     });
-    for (const viaVoice of [false, true]) {
+    for (const [code, viaVoice] of [[504, false], [504, true], [403, false], [403, true], [401, false]] as const) {
+      status = code;
       requests = 0;
-      const chat = makeChat("failure-after-step-" + viaVoice);
+      const chat = makeChat("failure-after-step-" + status + "-" + viaVoice);
       const completed = new Promise<string | undefined>(resolve => {
         const off = onRunCompleted(info => {
           if (info.chatId === chat.id) { off(); resolve(info.error); }
@@ -1085,13 +1092,83 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
       const reply = user(LOCAL_USER).messages[chat.id].at(-1);
       assert.equal(requests, 2);
       assert.ok(reply?.parts?.some(p => p.type === "activity" && p.tool === "load_skill" && p.status === "done"));
+      if (code === 401) {
+        assert.ok(signInAttention("openrouter"));
+        assert.equal(reply?.error?.title, "Your sign-in has expired");
+        assert.equal(reply.error.action, "model-settings");
+        continue;
+      }
+      assert.equal(signInAttention("openrouter"), undefined);
       assert.match(reply?.error?.stage ?? "", /Gemini.*1 step completed/);
-      assert.match(reply?.error?.detail ?? "", /HTTP 504/);
+      if (status === 403) assert.match(reply?.error?.title ?? "", /blocked this response/);
+      else assert.match(reply?.error?.detail ?? "", /HTTP 504/);
       assert.equal(summary, reply?.error?.detail);
       assert.equal(reply?.error?.action, "retry");
-      assert.match(reply?.error?.technicalDetails ?? "", /code=504.*\nattempts=1, elapsed_ms=\d+, failed_at=\d{4}-/);
+      const details = reply?.error?.technicalDetails ?? "";
+      assert.ok(details.includes("code=" + status));
+      assert.match(details, /\nattempts=1, elapsed_ms=\d+, failed_at=\d{4}-/);
       assert.doesNotMatch(JSON.stringify({ card: reply?.error, warnings }), /private-fixture|synthetic-key|gen-guide/);
     }
+  });
+
+  it("keeps OpenRouter ready on request refusals and reports a real 401 across reconnects", async t => {
+    const harness = startTestBroker();
+    t.after(() => { signInSettled("openrouter"); harness.close(); });
+    registerPiProviders();
+    const provider = getModelProvider("openrouter")!;
+    const modelId = TEST_MODEL_INFO.id;
+    const connect = async (access: string) => {
+      await harness.vault.withEnrollment(provider.id, () => harness.vault.modify(provider.id, async () => ({
+        type: "oauth", access, refresh: "", expires: Number.MAX_SAFE_INTEGER,
+      })));
+      signInSettled(provider.id);
+    };
+    const verify = () => {
+      harness.broker["transactions"].grants.verification(provider.id, { modelId }, () => true)?.();
+      return provider.verify(modelId, undefined);
+    };
+    let status = 401;
+    let message = "Invalid credentials";
+    let replaceDuringRequest = false;
+    const sent: string[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+      sent.push(new Headers(init.headers).get("authorization") ?? "");
+      if (replaceDuringRequest) await connect("fixture-new");
+      return Response.json({ error: { code: status, message } }, { status });
+    });
+    await connect("fixture-original");
+    assert.match((await verify()).problem ?? "", /sign-in has expired/);
+    assert.ok(signInAttention(provider.id));
+    assert.equal((await provider.listInfo()).status, "needs-setup");
+    await connect("fixture-replacement");
+    for (const [code, reason, expected] of [
+      [403, "This API key does not have permission to access the model", /access/],
+      [403, "Moderation flagged this request", /blocked/],
+      [403, "Workspace budget exceeded", /account/],
+      [402, "Your API key has insufficient credits", /account/],
+    ] as const) {
+      status = code;
+      message = reason;
+      const result = await verify();
+      assert.match(result.problem ?? "", expected);
+      assert.equal(signInAttention(provider.id), undefined);
+      await assert.rejects(provider.completeOnce(modelId, "Answer briefly", "Hello"), expected);
+      assert.equal(signInAttention(provider.id), undefined);
+      assert.equal((await provider.listInfo()).status, "ready");
+    }
+    assert.equal(sent[0], "Bearer fixture-original");
+    assert.ok(sent.slice(1).every(value => value === "Bearer fixture-replacement"));
+    status = 401;
+    message = "Invalid credentials";
+    replaceDuringRequest = true;
+    const stale = await verify();
+    assert.equal(stale.ok, false);
+    assert.match(stale.problem ?? "", /changed during the test/);
+    assert.equal(signInAttention(provider.id), undefined);
+    replaceDuringRequest = false;
+    await assert.rejects(provider.completeOnce(modelId, "Answer briefly", "Hello"), /saved credentials/);
+    assert.equal(sent.at(-1), "Bearer fixture-new");
+    assert.ok(signInAttention(provider.id));
   });
 
   it("strips echoed secrets, headers, and request excerpts across broker diagnostics, chat errors, verify detail, and schedules", async (t) => {

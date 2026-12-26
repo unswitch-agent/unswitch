@@ -32,7 +32,7 @@ import {
   toOpenRouterFreePiModel,
 } from "../models/openrouter-models.ts";
 import { runPiTurn } from "./pi-runner.ts";
-import { classifyFailure, ensureSignedIn, registerSignIn, SignInError, signInAttention, signInRefused, signInSettled } from "./renewal.ts";
+import { ensureSignedIn, registerSignIn, SignInError, signInAttention, signInRefused, signInSettled } from "./renewal.ts";
 import {
   enrichStreamErrorMessage,
   isRetryableProviderStreamError,
@@ -394,7 +394,7 @@ async function verifyPiProvider(providerId: string, modelId: string | undefined,
       const replyDiag = (reply as { streamDiagnostics?: SafeStreamDiagnostics }).streamDiagnostics;
       const safeDiag = toSafeStreamDiagnostics(replyDiag, rawDetail, model.id);
       const safeDetail = sanitizeDiagnosticDetail(rawDetail, safeDiag);
-      if (signedIn && (safeDiag.reasonCategory === "auth" || safeDiag.errorCode === "401" || classifyFailure(rawDetail) === "refused")) {
+      if (signedIn && safeDiag.reasonCategory === "auth") {
         signInRefused(providerId, safeDetail ?? "refused");
       }
       return {
@@ -505,10 +505,7 @@ async function completeViaPi(
     const safeDiag = toSafeStreamDiagnostics(replyDiag, rawDetail, model.id);
     const safeLog = sanitizeDiagnosticDetail(rawDetail, safeDiag) ?? scrubLogMessage(rawDetail);
     console.warn(`[models] completeViaPi failed (${providerId}/${model.id}): ${safeLog}`);
-    if (
-      SIGN_IN_PROVIDERS.has(providerId) &&
-      (safeDiag.reasonCategory === "auth" || safeDiag.errorCode === "401" || classifyFailure(rawDetail) === "refused")
-    ) {
+    if (SIGN_IN_PROVIDERS.has(providerId) && safeDiag.reasonCategory === "auth") {
       const authInfo = await getBrokerClient()
         .call<{ auth?: string }>("llm.checkAuth", { providerId })
         .catch(() => ({ auth: undefined }));

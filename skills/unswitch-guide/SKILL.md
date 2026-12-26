@@ -178,6 +178,7 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 
 - **A model request failed after a step succeeded**
   - A green check applies to that step. Unswitch may need another model reply to continue. Check the error card for the model and completed steps.
+  - If OpenRouter rejects the sign-in with HTTP 401, reconnect under **Settings → Model**. For HTTP 403, check the selected model’s access, content rules or spending limits. For HTTP 402, check credits. Reconnecting won’t change these limits.
   - A server error means the service answered. For HTTP 502, 503 or 504, wait a moment and try again or switch models. For a DNS error, check the network on the computer running Unswitch. A generic connection error alone cannot identify which side failed.
   - Expand **Technical details** before retrying to see any available error code, provider reference, time and attempt count. A retry clears the error card. Check the result of any action that might already have taken effect before repeating it.
 - **A long document was only partly read**

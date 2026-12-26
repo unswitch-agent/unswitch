@@ -102,7 +102,7 @@ Run file and process policy tests on a machine able to start a real OS-confined 
 
 ## Release qualification
 
-Update Node.js versions and official SHA-256 values in `packaging/toolchain-pins.json`, then run `node scripts/sync-installers.mjs` to regenerate installer pins and the macOS manifest. Keep package engine ranges and workflow versions in sync. Run `npm run check` and the full test suite before tagging.
+Update Node.js versions and official SHA-256 values in `packaging/toolchain-pins.json`, then run `node scripts/sync-installers.mjs` to regenerate installer pins and the macOS manifest. Keep package engine ranges and workflow versions in sync. Run `npm run check` and the full test suite before tagging. Tag the release branch and merge it into `main` only after the release is public, as the [release checklist](docs/release-signing.md#release-checklist) describes.
 
 The release workflow calls CI at the same revision and requires all prerequisite jobs to succeed. The Windows job pairs with the packaged app in its disposable managed WSL distro. When the repository variable `UNSWITCH_RELEASE_MACOS_RUNNER` is set to the label of an isolated, HVF-capable Apple Silicon runner dedicated to trusted release builds, tagged releases enforce a live macOS hypervisor boot (`UNSWITCH_CI_ALLOW_NO_HVF=0`); on GitHub's default virtualized `macos-latest` runner without HVF, bundle verification, Seatbelt, QEMU launch, packaging, and tests still run while live VM boots are covered on Linux and Windows WSL2. Keep release tags protected.
 

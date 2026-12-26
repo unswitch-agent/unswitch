@@ -2,7 +2,7 @@
 
 **Built: Start as the first screen, tabs, saved tiles, Keep on Start, and tiles that the assistant keeps up to date. Calendar, Inbox and Tasks show the person's own accounts and to-do note without a model.**
 
-[Canvas](../canvas.md) · Previous: [Markdown views](markdown-views.md) · Next: [Component library](component-library.md)
+[Canvas](../canvas.md) · Previous: [Markdown views](markdown-views.md) · Next: [Sharing tiles](sharing-tiles.md)
 
 How people move around Unswitch, what a tile is, how a chat result becomes one, and what lives in the Unswitch Cards package.
 

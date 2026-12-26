@@ -267,6 +267,13 @@ test("StartupSection is read-only (no dead switch) and AdvancedSection reset mod
         memorySuggestions: 0,
         files: 1,
         notes: 4,
+        tiles: 3,
+        docks: 1,
+        goals: 2,
+        workflows: 1,
+        watches: 1,
+        preferences: true,
+        skippedOther: 0,
         skippedChats: 0,
         skippedProjects: 0,
         skippedSchedules: 0,
@@ -358,7 +365,8 @@ test("StartupSection is read-only (no dead switch) and AdvancedSection reset mod
   assert.deepEqual(importedFiles, ["backup-2026-example.zip"]);
   assert.equal(useApp.getState().notesVersion, prevNotesVersion + 1, "import must bump notesVersion so Notes UI reloads");
   assert.ok(
-    useApp.getState().toasts.some(toast => toast.tone === "ok" && toast.text.includes("2 chats") && toast.text.includes("2 paused tasks") && toast.text.includes("4 notes")),
+    useApp.getState().toasts.some(toast => toast.tone === "ok" && toast.text.includes("2 chats") && toast.text.includes("2 paused tasks") &&
+      toast.text.includes("4 notes, 3 tiles, 1 dock, 2 paused goals, 1 learned workflow, 1 paused trigger, your preferences")),
     "expected localized summary toast after import",
   );
 

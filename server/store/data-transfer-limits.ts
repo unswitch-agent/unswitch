@@ -19,7 +19,7 @@ function record(raw: unknown, label: string): Record<string, unknown> {
   return raw as Record<string, unknown>;
 }
 
-function list(raw: unknown, max: number, label: string): unknown[] {
+export function list(raw: unknown, max: number, label: string): unknown[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) throw new DataTransferError(`The archive contains invalid ${label}.`);
   if (raw.length > max) throw new DataTransferError(`The backup exceeds the limit of ${max} ${label}.`, 413);
@@ -44,6 +44,8 @@ export function checkTransferLimits(input: {
   maxTasks: number;
   maxSuggestions: number;
   counts?: unknown;
+  /** Counts of what is in workspace.json. */
+  workspace?: Record<string, number>;
 }) {
   const projects = list(input.projects, 500, "projects");
   const chats = list(input.chats, 5_000, "chats");
@@ -68,7 +70,7 @@ export function checkTransferLimits(input: {
   if (input.counts !== undefined) {
     const counts = record(input.counts, "manifest counts");
     const actual = { projects: projects.length, chats: chats.length, schedules: tasks.length,
-      memories: memories.length, files: artifacts.length, notes: input.notes };
+      memories: memories.length, files: artifacts.length, notes: input.notes, ...input.workspace };
     for (const [field, count] of Object.entries(actual)) {
       if (counts[field] !== undefined && counts[field] !== count) {
         throw new DataTransferError(`The ${field} count does not match the backup manifest.`);

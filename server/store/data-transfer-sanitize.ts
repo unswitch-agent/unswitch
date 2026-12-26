@@ -2,7 +2,8 @@
 // Keeps exported archives free of internal runtime metadata, secrets, live review payloads,
 // and session-bound grants, and validates every imported record before touching disk or state.
 
-import { downloadName } from "../../shared/connector-files.ts";
+import { readChatAbout } from "../../shared/chat-about.ts";
+import { isTileId } from "../../shared/tiles.ts";
 import { validNotePath } from "../../shared/today-source.ts";
 import {
   THINKING_EFFORTS,
@@ -10,16 +11,13 @@ import {
   LIVE_DESKTOP_ISSUES,
   LIVE_DESKTOP_HISTORY_LIMIT,
   type LiveDesktopHistory,
-  VISUAL_HUES,
   type ActivityPart,
   type ActivityStatus,
   type ApprovalPart,
-  type Artifact,
   type ArtifactKind,
   type ArtifactPart,
   type Attachment,
   type Chat,
-  type ChatFileSource,
   type ChatMessage,
   type ConnectPart,
   type LinkPart,
@@ -35,15 +33,10 @@ import {
   type MessageUsage,
   type ModelInfo,
   type Part,
-  type PresentationMeta,
   type Project,
   type ScheduledTask,
-  type Slide,
   type TextPart,
   type ThinkingPart,
-  type VisualHue,
-  type VisualRenderElement,
-  type VisualSpec,
 } from "../../shared/types.ts";
 import { DataTransferError } from "./data-transfer-limits.ts";
 import { knownModel } from "../core/providers.ts";
@@ -51,16 +44,13 @@ import { oneOf, personalityFields } from "../routes/validation.ts";
 import { clearReviewPayload, newId, transcriptForDisk, type UserState } from "./db.ts";
 
 const PROJECT_TINTS: readonly Project["tint"][] = ["indigo", "clay", "sage", "sand", "plum"];
-const ARTIFACT_KINDS: readonly ArtifactKind[] = ["document", "spreadsheet", "presentation", "audio", "visual", "file"];
-const FILE_SOURCES: readonly ChatFileSource[] = ["upload", "generated", "connector"];
+export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["document", "spreadsheet", "presentation", "audio", "visual", "file"];
 const ACTIVITY_STATUSES: readonly ActivityStatus[] = ["running", "waiting", "done", "error", "blocked"];
 const MESSAGE_STATUSES: readonly MessageStatus[] = ["streaming", "done", "stopped", "error"];
 const MEMORY_KINDS: readonly MemoryKind[] = ["preference", "fact", "decision", "task", "procedure"];
-const VISUAL_HUE_SET = new Set<string>(VISUAL_HUES);
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
-export const ARTIFACT_ID_RE = /^art_[a-f0-9]{16}$/;
-const MIME_RE = /^[\w.+-]+\/[\w.+-]+$/;
+export const MIME_RE = /^[\w.+-]+\/[\w.+-]+$/;
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -79,7 +69,7 @@ export function parseSafeJson(text: string): unknown {
 function optPos(v: unknown, min = 1): number | undefined {
   return typeof v === "number" && Number.isFinite(v) && v >= min ? Math.round(v) : undefined;
 }
-function safeTimestamp(value: unknown, fallback: number): number {
+export function safeTimestamp(value: unknown, fallback: number): number {
   return optPos(value) ?? fallback;
 }
 
@@ -87,7 +77,7 @@ function safeString(value: unknown, maxLen: number, fallback = ""): string {
   return typeof value === "string" ? value.slice(0, maxLen) : fallback;
 }
 
-function safeCleanLine(value: unknown, maxLen: number, fallback = ""): string {
+export function safeCleanLine(value: unknown, maxLen: number, fallback = ""): string {
   if (typeof value !== "string") return fallback;
   return value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, maxLen) || fallback;
 }
@@ -111,12 +101,15 @@ export function exportProject(p: Project): Project {
 export function exportChat(c: Chat): Chat {
   return {
     ...(c.externalOrigin ? { externalOrigin: c.externalOrigin } : {}),
+    ...(c.temporary ? { temporary: true } : {}),
+    ...(c.todayRunId ? { todayRunId: c.todayRunId } : {}),
     id: c.id,
     title: c.title,
     projectId: c.projectId,
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     model: c.model ? { provider: c.model.provider, id: c.model.id } : null,
+    ...(c.pinnedRoute ? { pinnedRoute: { provider: c.pinnedRoute.provider, id: c.pinnedRoute.id } } : {}),
     thinkingEffort: c.thinkingEffort ?? null,
     pinned: Boolean(c.pinned),
     memoryPaused: Boolean(c.memoryPaused),
@@ -198,44 +191,6 @@ export function exportMemoryPayload(state: UserState): {
   }));
 
   return { memories, graph: { entities, relations }, suggestions };
-}
-
-export function exportArtifactMeta(artifact: Artifact): Artifact {
-  return {
-    id: artifact.id,
-    chatId: artifact.chatId,
-    ...(artifact.projectId !== undefined ? { projectId: artifact.projectId } : {}),
-    kind: artifact.kind,
-    title: artifact.title,
-    createdAt: artifact.createdAt,
-    ...(artifact.file
-      ? {
-          file: {
-            ...(artifact.file.source ? { source: artifact.file.source } : {}),
-            bytes: artifact.file.bytes,
-            mime: artifact.file.mime,
-            ...(artifact.file.sha256 ? { sha256: artifact.file.sha256 } : {}),
-          },
-        }
-      : {}),
-    ...(artifact.markdown !== undefined ? { markdown: artifact.markdown } : {}),
-    ...(artifact.columns ? { columns: [...artifact.columns] } : {}),
-    ...(artifact.rows ? { rows: artifact.rows.map((row) => [...row]) } : {}),
-    ...(artifact.slides ? { slides: artifact.slides } : {}),
-    ...(artifact.presentation ? { presentation: artifact.presentation } : {}),
-    ...(artifact.audio
-      ? {
-          audio: {
-            seconds: artifact.audio.seconds,
-            bytes: artifact.audio.bytes,
-            transcript: artifact.audio.transcript.map((t) => ({ speaker: t.speaker, text: t.text })),
-            ...(artifact.audio.format ? { format: artifact.audio.format } : {}),
-            ...(artifact.audio.voice ? { voice: artifact.audio.voice } : {}),
-          },
-        }
-      : {}),
-    ...(artifact.visual ? { visual: artifact.visual } : {}),
-  };
 }
 
 export function exportSchedule(task: ScheduledTask): ScheduledTask {
@@ -360,9 +315,14 @@ export function planChatImports(
         : (oneOf(rec.thinkingEffort, THINKING_EFFORTS) ?? null);
     const createdAt = safeTimestamp(rec.createdAt, now);
     const updatedAt = safeTimestamp(rec.updatedAt, createdAt);
+    const pinnedRoute = rec.pinnedRoute ? knownModel(rec.pinnedRoute) : undefined;
 
     const chat: Chat = {
       id,
+      // Both only hold a chat back: a temporary one is never learned from, and one from Today stays out of the list of chats.
+      ...(rec.temporary === true ? { temporary: true } : {}),
+      ...(typeof rec.todayRunId === "string" && SAFE_ID_RE.test(rec.todayRunId) ? { todayRunId: rec.todayRunId } : {}),
+      ...(pinnedRoute ? { pinnedRoute } : {}),
       title: safeCleanLine(rec.title, 80, "Imported chat"),
       ...(rec.externalOrigin === "telegram" || rec.externalOrigin === "signal" || rec.externalOrigin === "slack" || rec.externalOrigin === "telebee" || rec.externalOrigin === "clawcall" ? { externalOrigin: rec.externalOrigin } : {}),
       projectId,
@@ -463,6 +423,8 @@ function sanitizePart(
         ...(typeof rec.summary === "string" ? { summary: rec.summary.slice(0, 2000) } : {}),
         ...(startedAt !== undefined ? { startedAt } : {}), ...(completedAt !== undefined ? { completedAt } : {}),
         ...(Array.isArray(rec.notePaths) && rec.notePaths.some(validNotePath) ? { notePaths: rec.notePaths.filter(validNotePath).slice(0, 12) } : {}),
+        ...(typeof rec.dockId === "string" && SAFE_ID_RE.test(rec.dockId) ? { dockId: rec.dockId } : {}),
+        ...(typeof rec.tileId === "string" && isTileId(rec.tileId) ? { tileId: rec.tileId } : {}),
       } satisfies ActivityPart;
     }
 
@@ -470,6 +432,7 @@ function sanitizePart(
       if (typeof rec.artifactId !== "string" || !rec.artifactId) return null;
       const kind = oneOf(rec.kind, ARTIFACT_KINDS) ?? "file";
       const mappedId = artifactIdMap.get(rec.artifactId) ?? rec.artifactId;
+      const panel = asRecord(rec.panel);
       return {
         type: "artifact",
         id,
@@ -477,6 +440,8 @@ function sanitizePart(
         kind,
         title: safeCleanLine(rec.title, 200, "File"),
         subtitle: safeCleanLine(rec.subtitle, 200),
+        ...(typeof panel?.dockId === "string" && SAFE_ID_RE.test(panel.dockId) && typeof panel.panelId === "string" && SAFE_ID_RE.test(panel.panelId)
+          ? { panel: { dockId: panel.dockId, panelId: panel.panelId } } : {}),
       } satisfies ArtifactPart;
     }
 
@@ -620,6 +585,7 @@ export function sanitizeMessagesForChat(
     const model = sanitizeModelInfo(rec.model);
     const usage = sanitizeUsage(rec.usage);
     const proposal = rec.role === "assistant" ? asRecord(rec.liveDelegation) : undefined;
+    const about = rec.role === "user" ? readChatAbout(rec.about) : undefined;
     const errRec = asRecord(rec.error);
     const error =
       errRec && typeof errRec.title === "string" && typeof errRec.detail === "string"
@@ -638,12 +604,14 @@ export function sanitizeMessagesForChat(
       createdAt,
       ...(typeof rec.text === "string" ? { text: rec.text } : {}),
       ...(attachments?.length ? { attachments } : {}),
+      ...(about ? { about } : {}),
       ...(rec.viaVoice === true ? { viaVoice: true } : {}),
       ...(typeof proposal?.task === "string" ? { liveDelegation: { task: proposal.task.slice(0, 4_000) } } : {}),
       ...(parts ? { parts } : {}),
       ...(model ? { model } : {}),
       ...(usage ? { usage } : {}),
       ...(status ? { status } : {}),
+      ...(rec.truncated === true ? { truncated: true } : {}),
       ...(error ? { error } : {}),
     });
   }
@@ -658,142 +626,4 @@ export function sanitizeTranscript(rawList: unknown, messages?: readonly ChatMes
     return rec !== null && typeof rec.role === "string" && validRoles.has(rec.role);
   });
   return transcriptForDisk(filtered, messages);
-}
-
-function sanitizeVisualSpec(raw: unknown): VisualSpec | undefined {
-  const rec = asRecord(raw);
-  if (!rec || typeof rec.title !== "string") return undefined;
-  const uiRec = asRecord(rec.ui);
-  if (!uiRec || typeof uiRec.root !== "string" || !uiRec.root.trim()) return undefined;
-  const rawElements = asRecord(uiRec.elements);
-  if (!rawElements) return undefined;
-  const keys = Object.keys(rawElements);
-  if (keys.length === 0 || keys.length > 300) return undefined;
-  const elements: Record<string, VisualRenderElement> = {};
-  for (const k of keys) {
-    const el = asRecord(rawElements[k]);
-    if (!el || typeof el.type !== "string") continue;
-    const props = asRecord(el.props) ?? {};
-    const children = Array.isArray(el.children) ? el.children.filter((c): c is string => typeof c === "string") : undefined;
-    const slotsRec = asRecord(el.slots);
-    let slots: Record<string, string[]> | undefined;
-    if (slotsRec) {
-      slots = {};
-      for (const [sk, sv] of Object.entries(slotsRec)) {
-        if (Array.isArray(sv)) slots[sk] = sv.filter((item): item is string => typeof item === "string");
-      }
-    }
-    elements[k] = {
-      type: el.type.slice(0, 80),
-      props,
-      ...(children ? { children } : {}),
-      ...(slots ? { slots } : {}),
-    };
-  }
-  if (!Object.hasOwn(elements, uiRec.root)) return undefined;
-  const theme = typeof rec.theme === "string" && VISUAL_HUE_SET.has(rec.theme) ? (rec.theme as VisualHue) : undefined;
-  const uiState = asRecord(uiRec.state) ?? undefined;
-  return {
-    title: rec.title.slice(0, 200),
-    ...(typeof rec.subtitle === "string" ? { subtitle: rec.subtitle.slice(0, 300) } : {}),
-    ...(theme ? { theme } : {}),
-    ...(typeof rec.spokenSummary === "string" ? { spokenSummary: rec.spokenSummary.slice(0, 1000) } : {}),
-    ui: { root: uiRec.root, elements, ...(uiState ? { state: uiState } : {}) },
-  };
-}
-
-export interface PlannedArtifactImport {
-  oldId: string;
-  artifact: Artifact;
-  fileBytes?: Buffer;
-  audioBytes?: { format: "wav" | "mp3"; data: Buffer };
-}
-
-export function sanitizeArtifactStructure(
-  rawItem: unknown,
-  opts: {
-    targetId: string;
-    chatId: string;
-    projectId: string | null;
-    fileBytes?: Buffer;
-    fileSha256?: string;
-    audioBytes?: { format: "wav" | "mp3"; data: Buffer };
-  },
-): Artifact | null {
-  const rec = asRecord(rawItem);
-  if (!rec) return null;
-  const kind = oneOf(rec.kind, ARTIFACT_KINDS);
-  if (!kind) return null;
-
-  const title = downloadName(safeCleanLine(rec.title, 200, "Untitled"));
-  const createdAt = safeTimestamp(rec.createdAt, Date.now());
-  const rawFile = asRecord(rec.file);
-  const file: Artifact["file"] | undefined =
-    opts.fileBytes !== undefined
-      ? {
-          source: oneOf(rawFile?.source, FILE_SOURCES) ?? "upload",
-          bytes: opts.fileBytes.length,
-          mime: typeof rawFile?.mime === "string" && MIME_RE.test(rawFile.mime) ? rawFile.mime : "application/octet-stream",
-          ...(opts.fileSha256 ? { sha256: opts.fileSha256 } : {}),
-        }
-      : undefined;
-
-  const markdown = typeof rec.markdown === "string" ? rec.markdown : undefined;
-  const columns = Array.isArray(rec.columns)
-    ? rec.columns.map((c) => typeof c === "string" ? c : "")
-    : undefined;
-  const rows = Array.isArray(rec.rows)
-    ? rec.rows.map((row) => (Array.isArray(row) ? row.map((cell) => typeof cell === "string" ? cell : "") : []))
-    : undefined;
-  const slides = Array.isArray(rec.slides) ? (rec.slides as Slide[]) : undefined;
-  const presentation = asRecord(rec.presentation) ? (rec.presentation as PresentationMeta) : undefined;
-  const visual = sanitizeVisualSpec(rec.visual);
-
-  let audio: Artifact["audio"] | undefined;
-  const rawAudio = asRecord(rec.audio);
-  if (kind === "audio" && rawAudio && opts.audioBytes) {
-    const transcript = Array.isArray(rawAudio.transcript)
-      ? rawAudio.transcript.flatMap((entry) => {
-          const er = asRecord(entry);
-          if (!er || typeof er.speaker !== "string" || typeof er.text !== "string") return [];
-          return [{ speaker: er.speaker, text: er.text }];
-        })
-      : [];
-    const seconds = typeof rawAudio.seconds === "number" && Number.isFinite(rawAudio.seconds) && rawAudio.seconds >= 0
-      ? Math.round(rawAudio.seconds)
-      : 0;
-    const voice = rawAudio.voice === "local" || rawAudio.voice === "elevenlabs" ? rawAudio.voice : undefined;
-    audio = {
-      seconds,
-      bytes: opts.audioBytes.data.length,
-      transcript,
-      format: opts.audioBytes.format,
-      ...(voice ? { voice } : {}),
-    };
-  }
-
-  // Ensure the artifact has real content (avoid broken dangling file/audio references).
-  if (kind === "file" && !file) return null;
-  if (kind === "audio" && !audio) return null;
-  if (kind === "visual" && !visual && !markdown) return null;
-  if (kind === "document" && markdown === undefined && !file) return null;
-  if (kind === "spreadsheet" && !columns && !rows && !file) return null;
-  if (kind === "presentation" && !slides && !file) return null;
-
-  return {
-    id: opts.targetId,
-    chatId: opts.chatId,
-    projectId: opts.projectId,
-    kind,
-    title,
-    createdAt,
-    ...(file ? { file } : {}),
-    ...(markdown !== undefined ? { markdown } : {}),
-    ...(columns ? { columns } : {}),
-    ...(rows ? { rows } : {}),
-    ...(slides ? { slides } : {}),
-    ...(presentation ? { presentation } : {}),
-    ...(audio ? { audio } : {}),
-    ...(visual ? { visual } : {}),
-  };
 }

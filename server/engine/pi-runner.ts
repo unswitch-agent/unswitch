@@ -19,7 +19,7 @@ import { compactTranscriptIfNeeded, evictMidTurnToolImages, maskOldToolResults, 
 import { recordDesktopModelTiming } from "../desktop/telemetry.ts";
 import { archiveThresholdForContext, archiveToolOutput } from "./context-archive.ts";
 import { turnPrompt } from "./prompt.ts";
-import { classifyFailure, ensureSignedIn, signInRefused } from "./renewal.ts";
+import { ensureSignedIn, signInRefused } from "./renewal.ts";
 import { rememberRequest } from "./run.ts";
 import { type RunSession } from "./session.ts";
 import {
@@ -771,14 +771,8 @@ export async function runPiTurn(
     if (!session.liveDelegation && state.chats.includes(chat) && session.historyCurrent()) state.transcripts[chatId] = transcript;
   }
 
-  const isOAuth = await deps.isOAuth(providerId);
-  if (
-    failure &&
-    (failureDiagnostics?.reasonCategory === "auth" ||
-      failureDiagnostics?.errorCode === "401" ||
-      classifyFailure(failure) === "refused") &&
-    isOAuth
-  ) {
+  // Only a failed model request can invalidate a sign-in. Tool and worker errors share this exit.
+  if (failure && failedRequest && failureDiagnostics?.reasonCategory === "auth" && await deps.isOAuth(providerId)) {
     const expired = signInRefused(providerId, sanitizeDiagnosticDetail(failure, failureDiagnostics) ?? "refused");
     if (expired) throw expired;
   }
