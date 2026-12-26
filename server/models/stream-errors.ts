@@ -117,7 +117,7 @@ export function isMalformedToolNativeReason(nativeReason: string | undefined): b
 /** Preserve legacy bare codes. Only accept arbitrary 5xx values when they're labeled as HTTP statuses. */
 function httpStatusFromText(raw: string): string | undefined {
   return raw.match(/\bHTTP(?: status(?: code)?)?[: ]+([45]\d\d)\b/i)?.[1] ??
-    raw.match(/(?<![:.])\b(400|401|402|403|404|408|413|422|429|500|502|503|504|520|522|524|529)\b(?!\.\d|\s+tokens?\b)/i)?.[1];
+    raw.match(/(?<![:./-])\b(400|401|402|403|404|408|413|422|429|500|502|503|504|520|522|524|529)\b(?!-|\.\d|\s+tokens?\b)/i)?.[1];
 }
 
 /** Pi appends the underlying fetch cause to the SDK's generic connection or timeout message. */
@@ -183,6 +183,10 @@ function classifyReasonFromSignals(signals: {
   const combined = [signals.rawText, signals.code, signals.errorType].filter(Boolean).join(" ");
   const combinedLower = combined.toLowerCase();
 
+  // Model requests and OAuth token exchanges have different failure contracts. In particular,
+  // OpenRouter accepts the key on a 403, even when the error mentions the API key or credentials.
+  if (signals.code === "401") return "auth";
+  if (signals.code === "402" || signals.code === "429") return "billing";
   if (/\bnot configured\b/i.test(combinedLower)) return "not_configured";
   if (/no endpoints found matching your data policy|zero data retention|\bzdr\b/i.test(combinedLower)) {
     return "zdr";
@@ -192,12 +196,16 @@ function classifyReasonFromSignals(signals: {
     isContentFilterNativeReason(signals.nativeFinishReason) ||
     typeLower === "moderation" ||
     typeLower === "content_filter" ||
-    /\bcontent_filter\b|\bmoderation\b|content blocked/i.test(combinedLower)
+    /\bcontent[_ ]filter\b|\bmoderation\b|content blocked|\bcontent_policy_violation\b/i.test(combinedLower) ||
+    (signals.code === "403" && /\brefusal\b|prompt injection/i.test(combinedLower))
   ) {
     return "content_filter";
   }
   if (isMalformedToolNativeReason(signals.nativeFinishReason)) {
     return "malformed_tool";
+  }
+  if (signals.code === "403") {
+    return /budget|key[_ ]limit|quota|credit|billing|usage limit/.test(combinedLower) ? "billing" : "permission";
   }
   if (
     typeLower === "exceed_context_size_error" ||
@@ -222,7 +230,7 @@ function classifyReasonFromSignals(signals: {
     return "local_unavailable";
   }
   if (
-    /the context changed\. the transfer to the model was stopped|o contexto mudou\. o envio ao modelo foi interrompido|the model or sharing permissions changed|the conversation changed during this action|this provider authorization has expired/i.test(
+    /the context changed\. the transfer to the model was stopped|o contexto mudou\. o envio ao modelo foi interrompido|the model or sharing permissions changed|the conversation changed during this action|this provider authorization has expired|the provider sign-in changed/i.test(
       combinedLower,
     )
   ) {
@@ -242,20 +250,14 @@ function classifyReasonFromSignals(signals: {
   ) {
     return "agent_sandbox";
   }
+  if (/\b(?:invalid_grant|invalid_client|unauthorized_client)\b/.test(combinedLower) && !serverError) return "auth";
   if (
-    /\b401\b|invalid.{0,20}key|incorrect api key|authentication|unauthori[sz]ed|no auth|missing.{0,12}key|api key|credential|invalid_grant|invalid_client|unauthorized_client/i.test(
-      combinedLower,
-    )
-  ) {
-    return "auth";
-  }
-  if (
-    /\b(?:402|429)\b|quota|credit|billing|insufficient|rate.?limit|usage limit/i.test(combinedLower) ||
+    /quota|credit|billing|insufficient funds|rate.?limit|usage limit/i.test(combinedLower) ||
     (!serverError && /overloaded/i.test(combinedLower))
   ) {
     return "billing";
   }
-  if (/\b403\b|permission|forbidden|not allowed/i.test(combinedLower)) {
+  if (/permission|forbidden|not allowed/i.test(combinedLower)) {
     return "permission";
   }
   if (/\b404\b|(?:\b|_)not.?found\b|does not exist|unknown model/i.test(combinedLower)) {
@@ -269,6 +271,13 @@ function classifyReasonFromSignals(signals: {
   if (signals.code === "408" || finishLower === "network_error" || (!serverError && networkFailure)) {
     return "network";
   }
+  // A mention of a credential alone is common in quota, policy and local vault errors.
+  if (!serverError && (
+    typeLower === "authentication" ||
+    /\b(?:invalid|incorrect|missing|expired|revoked)[_ ](?:api[_ ]?key|credentials?|token)\b/.test(combinedLower) ||
+    /\b(?:api[_ ]?key|credentials?|token|session|sign-in)[_ ](?:(?:is|are|has) )?(?:invalid|not valid|expired|revoked)\b/.test(combinedLower) ||
+    /\bunauthori[sz]ed\b|authentication[_ ](?:error|failed)|failed to authenticate|no auth credentials|not (?:logged|signed) in/.test(combinedLower)
+  )) return "auth";
   if (/aborted|cancelled|canceled/i.test(combinedLower) && !finishLower && !signals.truncatedStream && !signals.providerStoppedError) {
     return "aborted";
   }
@@ -345,15 +354,18 @@ function inspectChunkError(err: unknown, diagnostics: SafeStreamDiagnostics): vo
   if (category) diagnostics.reasonCategory = category;
 }
 
-/** Collects only the HTTP failure status and allowlisted stream metadata, never response headers or raw prose. */
+/** Keep the HTTP status separate from in-stream error codes. Never retain headers or raw prose. */
 export function createStreamDiagnosticsCollector(): {
   diagnostics: SafeStreamDiagnostics;
+  readonly responseStatus: number | undefined;
   onResponse: (response: { status: number }) => void;
   onProviderStreamEvent: (chunk: unknown) => void;
 } {
   const diagnostics: SafeStreamDiagnostics = {};
+  let responseStatus: number | undefined;
   const onResponse = ({ status }: { status: number }) => {
     // Pi reports each HTTP attempt, including a successful retry before the first SSE event.
+    responseStatus = status;
     if (Number.isInteger(status) && status >= 400 && status < 600) diagnostics.errorCode = String(status);
     else delete diagnostics.errorCode;
   };
@@ -395,7 +407,7 @@ export function createStreamDiagnosticsCollector(): {
       if (category) diagnostics.reasonCategory = category;
     }
   };
-  return { diagnostics, onResponse, onProviderStreamEvent };
+  return { diagnostics, get responseStatus() { return responseStatus; }, onResponse, onProviderStreamEvent };
 }
 
 /** Parses only allowlisted safe diagnostic fields and classification out of a raw or formatted error string. */
@@ -570,12 +582,18 @@ const enrichedMessages = new WeakSet<object>();
 export function enrichStreamErrorMessage(
   message: { stopReason?: string; errorMessage?: string; model?: string; streamDiagnostics?: SafeStreamDiagnostics },
   diag: SafeStreamDiagnostics,
+  response?: { providerId: string; status?: number },
 ): string | undefined {
   if (message.stopReason !== "error") return message.errorMessage;
   if (enrichedMessages.has(message)) return message.errorMessage;
   enrichedMessages.add(message);
 
   const safeDiag = toSafeStreamDiagnostics(diag, message.errorMessage, message.model);
+  // An upstream provider can send its own 401 inside an already accepted OpenRouter stream.
+  // Only the outer HTTP response speaks for the person's OpenRouter key.
+  if (response?.providerId === "openrouter" && response.status && response.status !== 401 && safeDiag.reasonCategory === "auth") {
+    safeDiag.reasonCategory = "upstream_error";
+  }
   message.streamDiagnostics = safeDiag;
 
   let base = "Provider returned an error.";

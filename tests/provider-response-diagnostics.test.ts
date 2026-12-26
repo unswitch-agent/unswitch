@@ -8,6 +8,26 @@ import {
 } from "../server/models/stream-errors.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
+it("distinguishes credential rejections from model errors that mention keys or status numbers", () => {
+  for (const [raw, expected] of [
+    ["Invalid API key", "auth"],
+    ["HTTP 400 API key not valid. Please pass a valid API key.", "auth"],
+    ["HTTP 400 API_KEY_INVALID", "auth"],
+    ["HTTP 401 Unauthorized", "auth"],
+    ["HTTP 400 invalid_grant", "auth"],
+    ["HTTP 403 insufficient permissions for this API key", "permission"],
+    ["HTTP 403 content_policy_violation", "content_filter"],
+    ["HTTP 403 No endpoints found matching your data policy", "zdr"],
+    ["HTTP 429 Rate limit exceeded for API key", "billing"],
+    ["HTTP 502 Upstream authentication failed with 401", "upstream_error"],
+    ["HTTP 400 Invalid request: unknown key", "invalid_request"],
+    ["Provider finish_reason: error (ref: gen-401-fixture)", "upstream_error"],
+    ["The provider sign-in changed.", "context_changed"],
+  ] as const) {
+    assert.equal(toSafeStreamDiagnostics({}, raw).reasonCategory, expected, raw);
+  }
+});
+
 it("keeps only the latest HTTP failure status and preserves more specific provider reasons", () => {
   const collector = createStreamDiagnosticsCollector();
   collector.onResponse({ status: 404 });
@@ -108,6 +128,22 @@ it("reports HTTP, transport and malformed SSE errors through Pi and both broker 
       },
     });
     const failures: [Response | Error, SafeStreamDiagnostics][] = [
+      [
+        Response.json({ error: { code: 401, message: "Invalid credentials" } }, { status: 401 }),
+        { errorCode: "401", reasonCategory: "auth" },
+      ],
+      [
+        new Response('data: {"error":{"code":401,"message":"Invalid credentials"}}\n\n', {
+          headers: { "content-type": "text/event-stream" },
+        }),
+        { reasonCategory: "upstream_error" },
+      ],
+      [
+        new Response('data: {"provider":"Google","choices":[{"index":0,"delta":{},"finish_reason":"error","error":{"code":401,"message":"Invalid credentials"}}]}\n\ndata: [DONE]\n\n', {
+          headers: { "content-type": "text/event-stream" },
+        }),
+        { upstreamProvider: "Google", finishReason: "error", errorCode: "401", reasonCategory: "upstream_error" },
+      ],
       // 451 is deliberately outside the legacy error-text recognizer, so a missing response hook fails the test.
       [
         Response.json({ error: { message: "private-fixture" } }, { status: 451, headers: { "x-private": "private-header" } }),
