@@ -87,7 +87,7 @@ export function StartPage() {
   const slot = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLElement | null>(null);
   const scene = useScene();
-  useTasksCurrent(layout.tiles.some(tile => tile.name === "tile_tasks" && tile.size !== "small" || tile.name === "brief"));
+  useTasksCurrent(layout.tiles.some(tile => tile.name === "tile_tasks"));
 
   const { tiles } = layout;
   const contentOf = useOwnTiles(tiles, view, problem, now);

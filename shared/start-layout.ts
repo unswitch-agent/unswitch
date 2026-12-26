@@ -18,25 +18,21 @@ export type StartTab = AppTabName | TileId;
 
 export interface StartLayout { tabs: readonly StartTab[]; tiles: readonly StartTile[] }
 
-/** What Start shows until the person changes it. */
+/**
+ * What Start shows until the person changes it: few enough to know by heart, and nothing that is only a way to a page in
+ * the menu. They fill whole rows on a wall of 4, 6, 8 or 12 columns, so keep that when changing one.
+ */
 export const STARTER_LAYOUT: StartLayout = {
   tabs: ["start", "today", "tile_calendar", "tile_tasks", "projects", "tile_inbox"],
   tiles: [
-    { name: "brief", size: "large" },
+    { name: "brief", size: "wide" },
     { name: "tile_calendar", size: "wide" },
     { name: "tile_inbox", size: "medium" },
     { name: "chat", size: "medium" },
     { name: "tile_tasks", size: "wide" },
-    { name: "notes", size: "medium" },
-    { name: "goals", size: "medium" },
     { name: "files", size: "wide" },
-    { name: "projects", size: "medium" },
+    { name: "notes", size: "medium" },
     { name: "schedules", size: "medium" },
-    { name: "connections", size: "medium" },
-    { name: "today", size: "small" },
-    { name: "memory", size: "small" },
-    { name: "skills", size: "small" },
-    { name: "settings", size: "small" },
   ],
 };
 
@@ -46,8 +42,8 @@ const START_FILE = /^\s*(?:# .*\n\s*)?(?:```tabs[ \t]*\n((?:(?!```).*\n)*)```\s*
 
 export const isAppTile = (value: string): value is AppTileName => START_TILES.some(name => name === value);
 export const isAppTab = (value: string): value is AppTabName => START_TABS.some(name => name === value);
-/** The size one of the app's own tiles has until someone picks another. The brief is a text to read. */
-export const startsAt = (name: AppTileName): TileSize => name === "brief" ? "large" : "medium";
+/** The size one of the app's own tiles has until someone picks another. The brief is a sentence or two. */
+export const startsAt = (name: AppTileName): TileSize => name === "brief" ? "wide" : "medium";
 
 const lines = (block: string) => block.split("\n").map(line => line.trim().toLowerCase()).filter(Boolean);
 
