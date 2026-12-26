@@ -31,6 +31,25 @@ describe("the Start file", () => {
     assert.deepEqual(readStart(tabbed(...START_TABS))?.tabs, START_TABS);
   });
 
+  it("starts with few tiles that fill whole rows on a wall of 4, 6, 8 or 12 columns", () => {
+    assert.equal(STARTER_LAYOUT.tiles.length, 8);
+    const units = { small: [1, 1], medium: [2, 2], wide: [4, 2], large: [4, 4] } as const;
+    for (const columns of [4, 6, 8, 12]) {
+      // The wall is a dense grid: each tile goes to the first place with room for it.
+      const rows: boolean[][] = [], free = (x: number, y: number) => !rows[y]?.[x];
+      for (const { size } of STARTER_LAYOUT.tiles) {
+        const [wide, high] = units[size], cells = (x: number, y: number) => Array.from({ length: wide * high }, (_, i) => [x + i % wide, y + Math.floor(i / wide)] as const);
+        for (let at = 0; ; at++) {
+          const x = at % columns, y = Math.floor(at / columns);
+          if (x + wide > columns || !cells(x, y).every(([cx, cy]) => free(cx, cy))) continue;
+          for (const [cx, cy] of cells(x, y)) (rows[cy] ??= [])[cx] = true;
+          break;
+        }
+      }
+      assert.ok(rows.every(row => Array.from({ length: columns }, (_, x) => row[x]).every(Boolean)), `${columns} columns have no gap`);
+    }
+  });
+
   it("accepts what a person would type by hand", () => {
     assert.deepEqual(tiles("```wall\r\n  Brief|LARGE \r\n\r\nchat | small\r\n```"), [{ name: "brief", size: "large" }, { name: "chat", size: "small" }]);
   });

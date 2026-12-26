@@ -102,7 +102,7 @@
     "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
-    "@unswitch/cards": "https://github.com/unswitch-agent/unswitch-cards/releases/download/v0.3.0/unswitch-cards-0.3.0.tgz",
+    "@unswitch/cards": "https://github.com/unswitch-agent/unswitch-cards/releases/download/v0.4.0/unswitch-cards-0.4.0.tgz",
     "better-sqlite3": "^12.11.1",
     "clsx": "^2.1.1",
     "cmu-pronouncing-dictionary": "^3.0.0",

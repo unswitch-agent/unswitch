@@ -450,13 +450,13 @@ test("the assistant arranges Start in one go, and the person can take it back", 
   const books = make({ title: "Books" }).id;
   const mark = async () => /layout ([0-9a-f]{8})/.exec((await call("tile_read", {})).text)?.[1] ?? "";
   const first = (await call("tile_read", {})).text;
-  assert.match(first, /In this order: brief \(the day in short, written each morning\) large, tile_calendar wide/);
-  assert.match(first, /not on it: jobs \(work running in the background\)\. Each can have any size\./);
+  assert.match(first, /In this order: brief \(the day in short, written each morning\) wide, tile_calendar wide/);
+  assert.match(first, /not on it: today \(.*\), jobs \(work running in the background\), projects, .*\. Each can have any size\./);
   assert.doesNotMatch(first.split("Tabs:")[0] ?? "", /canvas/, "what is turned off isn't offered");
   const tiles = [{ name: "tile_tasks", size: "large" }, { name: books }, { name: "brief" }, { name: "chat", size: "small" }];
   const done = await call("tile_arrange", { layout: await mark(), tiles, tabs: ["tile_tasks", books, "notes"] });
   assert.equal(done.isError, false, done.text);
-  assert.deepEqual(layout(), { tabs: ["start", "tile_tasks", books, "notes"], tiles: [{ name: "tile_tasks", size: "large" }, { name: books, size: TILE_CATALOG.list.startsAt }, { name: "brief", size: "large" }, { name: "chat", size: "small" }] });
+  assert.deepEqual(layout(), { tabs: ["start", "tile_tasks", books, "notes"], tiles: [{ name: "tile_tasks", size: "large" }, { name: books, size: TILE_CATALOG.list.startsAt }, { name: "brief", size: "wide" }, { name: "chat", size: "small" }] });
   assert.deepEqual(user().settings.startUndo, { layout: null }, "it was the starter page before");
   assert.ok(readTile(user(), "tile_inbox"), "a tile that is taken off still exists");
   // A second go still leads back to how the person had it.
