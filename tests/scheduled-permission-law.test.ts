@@ -44,8 +44,10 @@ interface Subject {
     runs: (scheduled: boolean) => boolean;
     /** The vault's own copy covers it. */
     signed?: (scheduled: boolean) => boolean;
-    /** The vault's copy as it was saved before routine edits covered schedules. */
+    /** The vault's copy as it was saved before routine edits said that they cover schedules. */
     older: () => void;
+    /** Settings allows the edit, and the vault never confirmed it. */
+    unsigned: () => void;
   };
 }
 
@@ -96,6 +98,7 @@ it("chat and scheduled reads follow one rule for every connector, in the runtime
         runs: scheduled => changeAllowedWithoutReview(runConnection(state, conn, { scheduled }), "write", accountId),
         ...(id === "icloud-drive" ? {} : { signed: (scheduled: boolean) => Boolean(tx.grants.changes.covered([edit], scheduled)) }),
         older: () => { tx.grants.changes.clear(); tx.grants.changes.save(edit); },
+        unsigned: () => tx.grants.changes.clear(),
       },
       chat: allow => sign("connections/" + id, allow ? { readPolicy: "allow", ...readAccounts } : { readPolicy: "each" }, "PATCH"),
       schedule: choose(id, readAccounts),
@@ -139,7 +142,7 @@ it("chat and scheduled reads follow one rule for every connector, in the runtime
   for (const id of Object.keys(SERVER_PLUGINS)) state.enabledExtensions[id] = true;
   for (const id of HEALTH_PROVIDERS) state.pluginSettings[id] = {};
 
-  const editLaw = async ({ id, schedule }: Subject, { save, exception, runs, signed, older }: NonNullable<Subject["edits"]>) => {
+  const editLaw = async ({ id, schedule }: Subject, { save, exception, runs, signed, older, unsigned }: NonNullable<Subject["edits"]>) => {
     const unconfirmed = () => unconfirmedReads(uid, tx.grants.snapshot().saved).edits.includes(id);
     // Account-wide, asking, then one account's exception. Each is a choice in the app's Changes section.
     for (const [allow, patches] of [[true, [{ access: "write" }]], [false, [{ access: "ask" }]],
@@ -157,10 +160,12 @@ it("chat and scheduled reads follow one rule for every connector, in the runtime
     if (!signed) return;
     await schedule("inherit");
     older();
-    assert.deepEqual([signed(false), signed(true), unconfirmed()], [true, false, true], id + ": an older choice still covers chats alone, and Settings says so");
+    assert.deepEqual([runs(true), signed(false), signed(true), unconfirmed()], [true, true, true, false], id + ": an older choice covers tasks, with nothing to confirm");
     await schedule("ask");
-    assert.equal(unconfirmed(), false, id + ": nothing to confirm while tasks ask first");
+    assert.deepEqual([runs(false), runs(true)], [true, false], id + ": Ask first still stops an older choice in tasks alone");
     await schedule("inherit");
+    unsigned();
+    assert.deepEqual([signed(false), signed(true), unconfirmed()], [false, false, true], id + ": Settings admits what the vault never confirmed");
     await save({ access: "write" });
     assert.deepEqual([signed(true), unconfirmed()], [true, false], id + ": saving the same choice again confirms it");
     await save({ access: "read" });

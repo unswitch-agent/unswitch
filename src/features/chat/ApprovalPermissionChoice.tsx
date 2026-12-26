@@ -2,10 +2,10 @@ import type { ReactNode } from "react";
 import { Checkbox, Choices } from "@/design/ui";
 import { canRememberBrowserResources, deriveRememberOffer, offerTrust, type RememberOffer } from "@shared/consent-registry";
 import { sensitiveLabel } from "../../../shared/sensitive-changes.ts";
-import { useLocale, useT } from "@/lib/i18n";
+import { type MessageKey, useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { webApprovalWords, type RememberChoice } from "@/lib/webApproval";
-import type { AccountChange } from "@shared/account-changes";
+import { isRoutineEdit, type AccountChange } from "@shared/account-changes";
 import type { ApprovalPart } from "@shared/types";
 import { extractVerifiedWebRequest } from "./ApprovalCardBody";
 
@@ -86,9 +86,9 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
   }
   if (!offer) return null;
   if (offer.kind === "model-disclosure") return null;
-  // A change saved in a chat never covers automatic runs, so the card says which of the two this is.
+  // Except for routine edits, a change saved in a chat never covers automatic runs. The card says which of these it saves.
   const reach = part.changeAccess && <>
-    <span className="block text-xs text-ink-2">{t(part.changeAccess.schedules ? "dispatch.everywhere" : "dispatch.interactive")}</span>
+    <span className="block text-xs text-ink-2">{t(changeReach(part.changeAccess.changes, part.changeAccess.schedules === true))}</span>
     {part.changeAccess.schedules && <AttachmentNote changes={part.changeAccess.changes} />}
   </>;
   if (offer.kind === "sensitive") {
@@ -133,6 +133,10 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
   if (!label) return null;
   return <RememberPermission label={label} note={<>{reach}<TrustNote offer={offer} />{part.scheduled && <EndsAskFirstNote offer={offer} />}</>} checked={value === true} disabled={disabled} onChange={onChange} />;
 }
+
+/** Where a saved choice for changes applies. A choice made in a chat stays there, except for the routine edits it lists. */
+export const changeReach = (changes: readonly AccountChange[], schedules: boolean): MessageKey =>
+  schedules ? "dispatch.everywhere" : changes.some(isRoutineEdit) ? "dispatch.chatsAndEdits" : "dispatch.interactive";
 
 export function RememberPermission({ label, note, checked, disabled, onChange }: {
   label: string; note?: ReactNode; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void;

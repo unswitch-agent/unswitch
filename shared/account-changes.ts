@@ -8,7 +8,7 @@ export interface AccountChange { kind: ActionKind; sensitive?: Pick<SensitiveSco
 /** The account is an opaque digest. Provider handles never travel on a card. */
 export interface AccountChanges {
   app: AppId; fingerprint: string; connectedAt?: number; changes: AccountChange[];
-  /** The choice also covers enabled scheduled tasks, and its card said so. Without it, a choice covers chats only. */
+  /** Every change listed also covers enabled scheduled tasks, and the card said so. Without it, only the routine edits do. */
   schedules?: true;
 }
 
