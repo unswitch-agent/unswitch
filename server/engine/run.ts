@@ -29,7 +29,7 @@ import { emit, findChat, isResetting, newId, save, touchChat, user } from "../st
 import { scrubLogMessage } from "../store/private.ts";
 import { attachmentIntro, retainedTranscript } from "../store/transcript-privacy.ts";
 import { ToolCatalog } from "./tool-catalog.ts";
-import { checkedDraftDigest, recordAutoObservation, recordProcedureOutcome } from "../learning/store.ts";
+import { checkedDraftDigest, recordAutoObservation, recordProcedureOutcome, weeklyOutcome } from "../learning/store.ts";
 import { admitAutomation, usdToMicros } from "./budget.ts";
 import { classifyTaskLocally, recordRouteTrialOutcome, selectPermittedRoute, routeCandidates } from "./routing.ts";
 import { toolsFor } from "../tools/resolve.ts";
@@ -750,10 +750,11 @@ async function executeTurn(
       try {
         const digest = checkedDraftDigest(state,chat.id,session.current.id);
         const used = session.current.learnedProceduresUsed ?? [];
+        const outcome = weeklyOutcome(session.current);
         for (const receipt of used) {
           const proc = state.learning?.procedures.find(p => p.id === receipt.id && p.version === receipt.version && p.revision === receipt.revision);
-          if (proc?.status === "active" && proc.grounding.verifiedOutputDigest) {
-            recordProcedureOutcome(userId,receipt.id,receipt.version,{verified:Boolean(digest),reasonCode:digest ? undefined : "missing-section"});
+          if (outcome && proc?.status === "active" && proc.grounding.verifiedOutputDigest) {
+            recordProcedureOutcome(userId,receipt.id,receipt.version,outcome);
           }
         }
         if (digest && !used.length && /weekly (project |status )?update/i.test(mode.request)) {
