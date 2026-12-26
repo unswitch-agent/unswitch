@@ -38,6 +38,6 @@ export type DispatchChoice = "once" | "always" | "deny";
 export interface DispatchPermissions {
   pending: DispatchPermission | null;
   saved: DispatchPermission[];
-  /** Connectors whose settings allow a read that no saved row covers yet, so a card would still appear. */
-  unconfirmed?: { chats: string[]; schedules: string[] };
+  /** Connectors whose settings allow a read, or a routine edit under `edits`, that no saved row covers yet, so a card would still appear. */
+  unconfirmed?: { chats: string[]; schedules: string[]; edits: string[] };
 }

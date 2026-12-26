@@ -136,7 +136,7 @@ Composio can't tell Unswitch whether a Google event changed since you saw it, so
 
 Replies through Composio go out as new messages, so some mail apps won't show them in the same conversation.
 
-A page checks again when you open it, at most every five minutes, or when you choose **Update now**. Start refreshes only direct connections, because reads through Composio can count against your plan. It reads a Composio account once, when it has nothing from it yet.
+Calendar and Inbox keep themselves up to date while Unswitch is on screen. Direct connections are checked every minute. Reads through Composio can count against your plan, so those accounts are checked every five minutes while their page is open and every 15 minutes while Start shows them. A change made in Unswitch, also by the assistant, shows moments later. To check at once, choose the line beside the page's title, then **Check now**. Apart from the look after a change, nothing is read while the window is hidden.
 
 ### Credentials and access
 
@@ -167,13 +167,13 @@ Open **Connections → app → Details**. **Reads** controls lookups. **Changes*
 |---|---|
 | **Read only** | Blocks changes and clears saved change exceptions. Reads follow their own setting. |
 | **Ask by default** | Asks before changes unless a matching exception exists for the account. This is the initial setting. |
-| **Allow routine edits** | Replaces ordinary exceptions with automatic routine edits for every account. Sensitive exceptions stay in effect. Other changes ask by default. |
+| **Allow routine edits** | Replaces ordinary exceptions with automatic routine edits for every account, in chats and enabled scheduled tasks. Sensitive exceptions stay in effect. Other changes ask by default. |
 
 Expand **Exceptions by account** to see what can run without asking. For example, in IMAP / SMTP, turn on **Save drafts** to let one mailbox save drafts. Sending still asks. To allow sending to one address, select **Add recipient** under **Send emails and chat attachments**, enter the full address and choose **Allow without asking**. A folder or destination entered for another action applies only to that action.
 
 Turning off an account-wide rule leaves separately saved destinations in place. **Reset sensitive changes** clears all the listed sensitive rules for that account, including recipients. Bulk approval excludes sending. Removing or reconnecting the account retires its grants.
 
-**Always trust** skips the data check for every account in this app. Action permissions and model sharing rules still apply. Under **Scheduled task access**, a switch makes the app eligible for scheduled use. The connection, app rules and any required permissions still apply.
+**Always trust** skips the data check for every account in this app. Action permissions and model sharing rules still apply. Under **Scheduled task access**, a switch makes the app eligible for scheduled use. The connection, app rules and any required permissions still apply. **Same as chat** lets tasks read and make routine edits, such as marking mail as read, wherever chats may do so without asking. **Ask first** pauses the task for both. Sending, deleting, moving and inviting need a permission saved on a task’s own card. If you allowed routine edits before they covered scheduled tasks, choose **Confirm** once under **Changes**.
 
 On an eligible text or voice card, approve once or click **Always allow these changes** to save the displayed scope. A spoken Yes approves only this request. Publishing an event to its calendar’s readers, explicitly making it public, inviting guests and giving them editing rights have separate permissions. The sensitive-data setting still controls disclosure of private context. A scheduled task stops if any required permission is missing. File attachments, new outgoing messages, unverified operations and changes requiring provider handoff keep their existing controls.
 

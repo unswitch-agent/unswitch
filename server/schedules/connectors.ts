@@ -1,3 +1,4 @@
+import { message } from "../../shared/messages.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { isScheduledCapabilityLocked } from "../../shared/capabilities.ts";
 import { scheduledConnectorEnabled, SCHEDULE_DEFAULTS, type ScheduledReadChoice } from "../../shared/scheduled-connectors.ts";
@@ -22,7 +23,8 @@ export function canScheduleConnector(state: UserState, id: string): boolean {
   return validScheduledConnector(state, id) && scheduledConnectorEnabled(state.settings.scheduledConnectors, id);
 }
 
-/** The read choice for scheduled runs of an app or OpenBudget. Garmin and Oura keep theirs with the plugin. */
+/** The choice for scheduled runs of an app or OpenBudget. Garmin and Oura keep theirs with the plugin.
+ * Ask first covers an app's reads and routine edits. Always allow covers reads, and routine edits then follow chat. */
 export function scheduledReadChoice(state: UserState, id: string): ScheduledReadChoice {
   const choices = state.settings.scheduledReads;
   const saved = choices && Object.hasOwn(choices, id) ? choices[id] : undefined;
@@ -41,12 +43,25 @@ export function setScheduledReadChoice(state: UserState, id: string, choice: Sch
   commitPermission(state.settings, { scheduledReads }, readRank[choice] < readRank[previous] ? { scheduledReads } : {});
 }
 
-/** Connections as a scheduled run may read them. Only the read permission can differ from chat. */
-export function scheduledConnections(state: UserState): Connection[] {
-  return state.connections.map(conn => {
-    const choice = scheduledReadChoice(state, conn.app);
-    return choice === "inherit" ? conn : { ...conn, readPolicy: choice === "allow" ? "allow" : "each", accountReadGrants: [] };
-  });
+/** A connection as a scheduled run may use it. Under Ask first no routine edit is allowed, and none can be saved on a card,
+ * because the next run would ask again. Changes with a permission of their own, such as sending, keep it. */
+function scheduledConnection(state: UserState, conn: Connection): Connection {
+  const choice = scheduledReadChoice(state, conn.app);
+  if (choice === "inherit") return conn;
+  if (choice === "allow") return { ...conn, readPolicy: "allow", accountReadGrants: [] };
+  return { ...conn, readPolicy: "each", accountReadGrants: [], access: conn.access === "read" ? "read" : "ask",
+    reviewActions: [], standing: conn.standing.filter(grant => grant.sensitive) };
+}
+
+type Run = { readonly scheduled?: boolean };
+/** The one place that decides whether a run follows chat's permissions or its scheduled ones. Tools only pass their context on. */
+export const runConnection = (state: UserState, conn: Connection, run: Run): Connection => run.scheduled ? scheduledConnection(state, conn) : conn;
+export const runConnections = (state: UserState, run: Run): Connection[] => state.connections.map(conn => runConnection(state, conn, run));
+
+/** Says on the card why a routine edit asks here, when the same edit may not ask in chat. */
+export function askFirstNote(state: UserState, app: string, locale: string, run: Run) {
+  return !run.scheduled || scheduledReadChoice(state, app) !== "ask" ? []
+    : [{ label: message(locale, "connector.review.why"), value: message(locale, "connector.review.askFirstTasks") }];
 }
 
 type ScheduleScope = Pick<ToolSpec, "scheduledConnector" | "app" | "pluginId" | "scheduledScopes">;

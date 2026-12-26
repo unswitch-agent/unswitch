@@ -36,7 +36,7 @@ export const BRAND = {
 
 To fork and rebrand the harness:
 1. Update `shared/brand.ts` (product name, tagline, `storagePrefix`, `logoPath`, localized brand copy).
-2. Replace `public/logo-symbol.png` with your icon and adjust colors in `src/design/tokens.css`.
+2. Replace `public/logo-symbol.png` with your icon and adjust colors in `src/design/tokens.css`. The other theme colors people can choose are in `src/design/colors.css`.
 3. Update `index.html` title and `<meta name="brand-storage-prefix" content="...">` alongside `public/theme.js` (to match `BRAND.storagePrefix`).
 4. If shipping a macOS app, update `BUNDLE_ID` and app display name in `packaging/mac/build.sh` and `packaging/mac/Launcher.swift`.
 

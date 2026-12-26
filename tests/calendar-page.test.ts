@@ -1,23 +1,26 @@
 // The Calendar page reads accounts by itself. These checks follow one choice from the signed click to the vault and back.
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { Hono } from "hono";
-import { withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
+import { withChatDispatch, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
 import { MacCalendar } from "../server/broker/mac-calendar.ts";
 import { PERSON_REQUIRED } from "../server/broker/protocol.ts";
 import { removeDirectAccountAsync, syncDirectAccountsFromBroker } from "../server/connectors/direct/store.ts";
 import { refreshCalendar } from "../server/pages/calendar.ts";
 import type { HostedRead } from "../server/pages/hosted.ts";
 import { hostedCalendar } from "../server/pages/hosted-calendar.ts";
+import { noticeChange } from "../server/pages/noticed-changes.ts";
 import { forgetDisconnected, shownPages } from "../server/pages/shown-accounts.ts";
 import { pageRoutes } from "../server/routes/pages.ts";
 import { sessionRoutes } from "../server/routes/session.ts";
 import { settingsRoutes } from "../server/routes/settings.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
 import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
-import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { DATA_DIR, flush, flushIfDirty, LOCAL_USER, resetUser, subscribe, user } from "../server/store/db.ts";
 import type { DispatchPermissions } from "../shared/dispatch-permissions.ts";
-import type { CalendarPage, CalendarSource, PageAccount } from "../shared/pages.ts";
+import type { CalendarPage, CalendarSource, NothingNew, PageAccount } from "../shared/pages.ts";
 import { pageAccount, pageEvents, sameCalendarTwice } from "../shared/pages.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { mockMacCalendarEnrollment } from "./helpers/mac-calendar.ts";
@@ -29,17 +32,20 @@ const row = (n: number, over: object = {}) => ({ key: String(n).repeat(64), vers
 async function fixture(t: TestContext) {
   resetUser(LOCAL_USER);
   const cards: string[] = [];
-  const broker = startTestBroker({ reviewPermissionForTest: async p => { cards.push(p.category); return "deny"; } });
+  let verdict: "deny" | "once" = "deny";
+  const broker = startTestBroker({ reviewPermissionForTest: async p => { cards.push(p.category); return verdict; } });
   t.after(() => { broker.close(); resetUser(LOCAL_USER); });
+  broker.client.onAnswer(noticeChange);
   broker.broker["transactions"].grants.revoke();
   const enroll = mockMacCalendarEnrollment(t, broker.client);
   const work = await enroll("Work"), personal = await enroll("Personal");
-  const reads: string[] = [];
+  const reads: string[] = [], written: string[] = [];
   let answer: (id: string) => unknown = () => [row(1), row(2)];
   t.mock.method(MacCalendar.prototype, "run", async (input: Record<string, unknown>) => {
+    if (verdict === "once" && input.op !== "list") { written.push(String(input.op)); return { ok: true }; }
     assert.equal(input.op, "list", "a page only lists");
     reads.push(String(input.id));
-    return { events: answer(String(input.id)) };
+    return { events: await answer(String(input.id)) };
   });
   const app = new Hono();
   app.use("/api/*", sameOriginOnly);
@@ -54,7 +60,13 @@ async function fixture(t: TestContext) {
     return { status: response.status, page: await response.json() as CalendarPage };
   };
   const saved = async () => (await broker.client.call<DispatchPermissions>("permissions.list")).saved;
-  return { broker, cards, reads, work: known(work.id), personal: known(personal.id), conn, send, show, saved, answers: (next: typeof answer) => { answer = next; } };
+  /** As the assistant does it, once the person said yes. */
+  const create = (account: PageAccount) => {
+    verdict = "once";
+    return withChatDispatch("chat_fixture", () => withProviderDispatch(() => {}, undefined,
+      () => broker.client.call("direct.macCalendarOp", { ...account, mac: { op: "create", title: "New", start: soon(1), end: soon(1, "10:00:00.000") } }), () => "write"));
+  };
+  return { broker, cards, reads, written, create, work: known(work.id), personal: known(personal.id), conn, send, show, saved, answers: (next: typeof answer) => { answer = next; } };
 }
 
 it("shows an account after one signed click, and only on that page", { timeout: 20_000 }, async t => {
@@ -133,7 +145,7 @@ it("looks again only when it is worth it", { timeout: 20_000 }, async t => {
   await f.show([f.work]);
   await refreshCalendar(LOCAL_USER);
   assert.equal(f.reads.length, 1, "read a moment ago");
-  await refreshCalendar(LOCAL_USER, {}, Date.now() + 6 * 60_000);
+  await refreshCalendar(LOCAL_USER, {}, Date.now() + 60_000);
   await refreshCalendar(LOCAL_USER, { force: true });
   assert.equal(f.reads.length, 3);
   // One that fails is not asked again each time the person comes back to the window.
@@ -151,6 +163,79 @@ it("looks again only when it is worth it", { timeout: 20_000 }, async t => {
   f.conn.userDisabled = false;
   f.conn.state = "ready";
   assert.equal((await refreshCalendar(LOCAL_USER)).sources[0]?.problem, undefined, "it is back as soon as it is on");
+});
+
+const until = async (ready: () => boolean) => { for (let turn = 0; turn < 500 && !ready(); turn++) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(ready()); };
+const titles = (sources: readonly CalendarSource[]) => sources.map(({ events }) => events.map(event => event.title));
+
+it("saves and tells nothing when a look brings nothing new", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  const { page: { revision, sources: [first] } } = await f.show([f.work]);
+  assert.ok(revision && first?.checkedAt);
+  const told: string[] = [];
+  t.after(subscribe(LOCAL_USER, event => { if (event.type === "page") told.push(event.type); }));
+  flush();
+  const file = () => readFileSync(join(DATA_DIR, readdirSync(DATA_DIR).find(name => name.startsWith("state"))!));
+  const before = file();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const same = await refreshCalendar(LOCAL_USER, {}, Date.now() + 60_000);
+  assert.equal(f.reads.length, 2);
+  assert.ok(same.sources[0]!.checkedAt! > first.checkedAt, "it still knows when it looked");
+  flushIfDirty();
+  assert.deepEqual([file().equals(before), told, same.revision], [true, [], revision]);
+  // A window that has everything is told when, and one that has not gets the page.
+  const ask = async (have?: number) => await (await f.send("pages/calendar/refresh", { seen: "start", have }, "POST")).json() as NothingNew | CalendarPage;
+  assert.deepEqual(await ask(revision), { revision, looked: [{ ...f.work, checkedAt: same.sources[0]!.checkedAt }] });
+  assert.deepEqual(titles((await ask(revision - 1) as CalendarPage).sources), [["Meeting 1", "Meeting 2"]]);
+  f.answers(() => [row(1)]);
+  const next = await refreshCalendar(LOCAL_USER, { force: true });
+  flushIfDirty();
+  assert.deepEqual([file().equals(before), told, next.revision > revision], [false, ["page"], true]);
+});
+
+it("looks again in a moment when the assistant changed something, as the page and only at what it shows", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  await f.show([f.work]);
+  f.answers(() => [row(1), row(2), row(3)]);
+  for (const account of [f.work, f.personal, f.work]) await f.create(account);
+  assert.deepEqual([f.written.length, f.cards.length, f.reads.length], [3, 3, 1]);
+  await refreshCalendar(LOCAL_USER, {}, Date.now() + 60_000);
+  assert.equal(f.reads.length, 1, "a look is on its way already");
+  await until(() => titles(shownPages(user(LOCAL_USER)).calendar.sources)[0]?.length === 3);
+  await new Promise(resolve => setTimeout(resolve, 2_500));
+  assert.deepEqual(f.reads, [f.reads[0], f.reads[0]], "two changes in a row need one look, and the calendar that isn't shown gets none");
+  assert.equal(f.cards.length, 3, "the look asked nobody for anything");
+  // Without the page's permission a change brings nothing in.
+  f.broker.broker["transactions"].grants.revoke();
+  await f.create(f.work);
+  await until(() => shownPages(user(LOCAL_USER)).calendar.sources[0]?.problem === "permission");
+  assert.equal(f.reads.length, 2);
+});
+
+it("drops a look that a change overtook", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  await f.show([f.work]);
+  const held: (() => void)[] = [];
+  const hold = (...rows: object[]) => f.answers(() => new Promise(resolve => { held.push(() => resolve(rows)); }));
+  hold(row(1));
+  const look = refreshCalendar(LOCAL_USER, {}, Date.now() + 60_000);
+  await until(() => held.length === 1);
+  await f.create(f.work);
+  f.answers(() => [row(1), row(2), row(3)]);
+  held.pop()!();
+  assert.deepEqual(titles((await look).sources), [["Meeting 1", "Meeting 2"]], "what it found was from before the change");
+  await until(() => titles(shownPages(user(LOCAL_USER)).calendar.sources)[0]?.length === 3);
+  // Someone who waits for the answer gets one that knows about the change.
+  hold(row(1));
+  const asked = refreshCalendar(LOCAL_USER, { force: true });
+  await until(() => held.length === 1);
+  await f.create(f.work);
+  f.answers(() => [row(4)]);
+  held.pop()!();
+  assert.deepEqual(titles((await asked).sources), [["Meeting 4"]]);
+  const reads = f.reads.length;
+  await new Promise(resolve => setTimeout(resolve, 2_500));
+  assert.equal(f.reads.length, reads, "that look was the one after the change");
 });
 
 it("forgets an account that was disconnected, and asks again for the one that replaces it", { timeout: 20_000 }, async t => {

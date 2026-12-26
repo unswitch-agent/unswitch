@@ -16,12 +16,13 @@ export const pageApi = {
   },
   /** `kept`: as it was last time, which is there at once. Without that, or when nothing is known yet, the account is asked. */
   folders: (account: PageAccount, kept: boolean) => apiRequest<{ folders: MailFolder[]; kept?: true }>("POST", "/pages/inbox/folders", { account, kept }),
-  folder: (account: PageAccount, folder: string, kept: boolean) => apiRequest<FolderPage>("POST", "/pages/inbox/folder", { account, folder, kept }),
+  /** `due`: read again only when it is time for it. */
+  folder: (account: PageAccount, folder: string, when: { kept?: true; due?: true } = {}) => apiRequest<FolderPage>("POST", "/pages/inbox/folder", { account, folder, ...when }),
   /** In every account, or in one folder. */
   search: (query: string, place?: { account: PageAccount; folder: string }) => apiRequest<{ found: MailFound[] }>("POST", "/pages/inbox/search", { query, ...place }),
   /** The email behind a task or an event. */
   linked: (messageId: string) => apiRequest<{ found: MailFound[] }>("POST", "/pages/inbox/linked", { messageId }),
-  changeMail: (change: MailChange) => apiRequest<{ ok: true; undo?: MailChange[] }>("POST", "/pages/inbox/changes", change),
+  changeMail: (change: MailChange) => apiRequest<{ ok: true; undo?: MailChange[]; revision: number }>("POST", "/pages/inbox/changes", change),
   /** A file waits in the app until the message that names it is sent. */
   sendFile: async (file: Blob): Promise<void> => {
     const answer = await apiFetch("/api/pages/inbox/files", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });

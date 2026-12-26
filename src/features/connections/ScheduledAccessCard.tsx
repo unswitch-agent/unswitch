@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useSearchParams } from "react-router";
 import { CalendarClock, ChevronRight, Info } from "lucide-react";
+import { isRoutineEdit } from "@shared/account-changes";
 import { displayOtherAppName } from "@shared/format";
 import { BUILT_IN_SCHEDULE_IDS, isScheduledCapabilityLocked, PLUGIN_CAPABILITY_META } from "@shared/capabilities";
 import { scheduledConnectorEnabled, scheduledPermission, type ScheduledPermission, type ScheduledReadChoice } from "@shared/scheduled-connectors";
@@ -12,6 +13,7 @@ import { attempt, useApp } from "@/lib/store";
 import { useFocusReload } from "@/lib/useFocusReload";
 import { useSavedPermissions } from "@/lib/useSavedPermissions";
 import { ScheduledPermissionSelect, type ScheduledChoice } from "./ScheduledPermission";
+import { changeLabel } from "./shared";
 
 function isHealthProviderId(id: string): id is HealthProvider {
   return id === "garmin" || id === "oura";
@@ -79,9 +81,13 @@ function useScheduledChoice(id: string, name: string, { health, onHealth, budget
   if (!conn) return;
   const policy = conn.readPolicy ?? "allow";
   const accounts = policy !== "allow" && !!conn.accountReadGrants?.length;
+  const access = conn.access ?? "ask";
+  const edits = access === "write" || conn.standing.some(isRoutineEdit);
   const base = reads(policy === "allow" || accounts);
+  const follow = t(access === "read" ? "schedules.edits.blocked" : edits ? "schedules.edits.allowed" : "schedules.edits.asks");
   return {
-    ...base, kind: "account-read-auto", value: saved ?? "inherit", save,
+    ...base, label: t("schedules.permissionFor", { name }), chatAllows: base.chatAllows || edits,
+    changes: { chat: changeLabel(access), hints: { inherit: follow, allow: follow, ask: access === "read" ? follow : t("schedules.edits.askFirst") } }, kind: "account-read-auto", value: saved ?? "inherit", save,
     usable: enabled && conn.state === "ready" && !conn.userDisabled && !conn.disconnected && !conn.uninstalled,
     chat: t(`connections.readPolicy.${policy}`), hints: accounts ? { ...base.hints, inherit: t("schedules.reads.savedAccounts") } : base.hints,
   };
@@ -97,13 +103,15 @@ function permissionNote(t: ReturnType<typeof useT>, id: string): string | undefi
   return notes[scheduledPermission(id)];
 }
 
-function ScheduledConnectorSetting({ id, name, description, availability, unconfirmed, health, onHealth, budget }: {
+function ScheduledConnectorSetting({ id, name, description, availability, unconfirmed, unconfirmedEdits, health, onHealth, budget }: {
   id: string;
   name: string;
   description?: string;
   availability?: string;
   /** The vault would still stop a run for a read this row allows. */
   unconfirmed?: boolean;
+  /** The same, for a routine edit. */
+  unconfirmedEdits?: boolean;
   health?: HealthProviderPolicyStatus | null;
   onHealth?: (provider: HealthProvider, next: HealthProviderPolicyStatus) => void;
   budget?: OpenBudgetReads | null;
@@ -161,7 +169,7 @@ function ScheduledConnectorSetting({ id, name, description, availability, unconf
         <Switch id={field} checked={checked} disabled={saving || locked}
           label={name + " · " + t("schedules.useConnector")} onChange={enabled => void change(enabled)} />
       </div>
-      {choice && (checked || choice.value === "allow") && <ScheduledPermissionSelect choice={choice} unconfirmed={unconfirmed} />}
+      {choice && (checked || choice.value === "allow") && <ScheduledPermissionSelect choice={choice} unconfirmed={unconfirmed} unconfirmedEdits={unconfirmedEdits} />}
     </div>
   );
 }
@@ -291,6 +299,7 @@ function ScheduledAccessGroups() {
   const settings = useApp(s => s.settings);
   const { permissions } = useSavedPermissions(settings);
   const gaps = permissions?.unconfirmed?.schedules;
+  const editGaps = permissions?.unconfirmed?.edits;
   const composioConnected = useApp(s => s.runtime?.composioConnected);
   const hosted = !scheduledConnectorEnabled(settings.scheduledConnectors, "composio") ? t("schedules.hostedOff")
     : !composioConnected ? t("schedules.hostedSignedOut") : undefined;
@@ -392,7 +401,7 @@ function ScheduledAccessGroups() {
           <SectionTitle>{title}</SectionTitle>
           <Card className="divide-y divide-line px-4 sm:px-5">
             {entries.map(({ id, name, description, availability }) => (
-              <ScheduledConnectorSetting key={id} id={id} name={name} description={description} availability={availability} unconfirmed={gaps?.includes(id)} />
+              <ScheduledConnectorSetting key={id} id={id} name={name} description={description} availability={availability} unconfirmed={gaps?.includes(id)} unconfirmedEdits={editGaps?.includes(id)} />
             ))}
           </Card>
         </section>

@@ -1,14 +1,16 @@
 // Reads the accounts shown on a page. The app does it itself: no model sees anything, and the vault allows only what the
 // person confirmed for that page. What it finds is kept by shown-accounts.ts.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { accountOnly, type AccountPage, FRESH_MS, isFreeToRead, type PageAccount, type PageProblem, type PageSource, samePageAccount } from "../../shared/pages.ts";
+import { accountOnly, type AccountPage, isFreeToRead, type PageAccount, type PageProblem, type PageSource, samePageAccount, type SeenOn } from "../../shared/pages.ts";
 import type { DirectAuthorization } from "../broker/direct-effect.ts";
 import { trackTaskRefusal, withProviderDispatch, withScheduledDispatch } from "../broker/client.ts";
 import { connectionIsOff } from "../connectors/connection-permissions.ts";
 import { classifyFailure } from "../models/failure-classification.ts";
 import { user } from "../store/db.ts";
+import { APART_MS, lookEvery, Pace, SETTLE_MS } from "./pace.ts";
 import { PageError } from "./page-error.ts";
-import { connected, forgetDisconnected, type Shelf, update } from "./shown-accounts.ts";
+import { connected, forgetDisconnected, revisionOf, type Shelf, update } from "./shown-accounts.ts";
 
 const TIMEOUT = 60_000;
 /** Read by the vault, which knows what each page may read. See server/broker/page-reads.ts. */
@@ -80,41 +82,87 @@ export async function changeAt<S extends PageSource, T>(shelf: Shelf<S>, userId:
   } catch (error) { throw changeProblem(error); }
 }
 
-/** An account that failed is asked again sooner, but not each time the person comes back to the window. */
-const RETRY_MS = 60_000;
+/** Timers keep the context they were set in. A look after a change is the page's own, never part of the chat or task that made it. */
+const onItsOwn = AsyncLocalStorage.snapshot();
 
-/** Looks again at the accounts on a page. Opening it skips what was read a moment ago, and Start only looks where that is free. */
+/** `seen`: where the person is, which decides what is due. `only`: one account. `force` looks whether or not it is due. */
+interface Asked { force?: boolean; seen?: SeenOn; only?: PageAccount }
+
+/**
+ * Looks again at the accounts on a page, one look at a time for each: when it is due, when the person asks, and shortly
+ * after something in the account was changed through this app.
+ */
 export function pageRefresher<S extends PageSource>(shelf: Shelf<S>, read: (userId: string, look: Look, now: number) => Promise<S>) {
-  const running = new Map<string, Promise<void>>();
-  const tried = new Map<string, number>();
+  const running = new Map<string, { before: number; work: Promise<void> }>();
+  const changes = new Map<string, number>(), soon = new Map<string, NodeJS.Timeout>(), followed = new Map<string, number>();
+  const pace = new Pace();
   const keyOf = (userId: string, account: PageAccount) => JSON.stringify([userId, accountOnly(account)]);
+  const changesOf = (key: string) => changes.get(key) ?? 0;
 
-  async function refresh(userId: string, account: PageAccount, now: number) {
+  function stopped(userId: string, account: PageAccount): PageProblem | undefined {
     const { conn, account: live } = connected(user(userId), account);
-    const stopped: PageProblem | undefined = !conn || !live ? "account" : connectionIsOff(conn) ? "off" : live.status !== "active" ? "account" : undefined;
-    if (stopped) {
-      // Nothing was asked, so there is nothing to wait for once the connection works again.
-      tried.delete(keyOf(userId, account));
-      return update(shelf, userId, account, source => ({ ...source, problem: stopped }));
-    }
-    tried.set(keyOf(userId, account), now);
-    const answer = await lookAt(shelf, userId, account, look => read(userId, look, now));
-    if (answer) update(shelf, userId, account, () => ({ ...answer.found, checkedAt: Date.now() }));
+    return !conn || !live ? "account" : connectionIsOff(conn) ? "off" : live.status !== "active" ? "account" : undefined;
   }
 
-  /** `only`: one account, after the person changed something in it. */
-  return async (userId: string, { force = false, free = false, only }: { force?: boolean; free?: boolean; only?: PageAccount } = {}, now = Date.now()): Promise<{ sources: S[] }> => {
+  async function lookOnce(userId: string, account: PageAccount, key: string, now: number) {
+    const problem = stopped(userId, account);
+    if (problem) {
+      // Nothing was asked, so there is nothing to wait for once the connection works again.
+      pace.forget(key);
+      return update(shelf, userId, account, source => ({ ...source, problem }));
+    }
+    const before = changesOf(key);
+    clearTimeout(soon.get(key));
+    soon.delete(key);
+    pace.began(key, now);
+    const answer = await lookAt(shelf, userId, account, look => read(userId, look, now));
+    pace.ended(key, !!answer);
+    // A change overtook this look, so it may still have what was just deleted or moved. The look after that change knows.
+    if (answer && changesOf(key) === before) update(shelf, userId, account, () => ({ ...answer.found, checkedAt: Date.now() }));
+  }
+
+  /** `rounds`: how often to look again when a change overtook the look, for whoever waits for the answer. */
+  async function look(userId: string, account: PageAccount, now: number, rounds: number): Promise<void> {
+    const key = keyOf(userId, account);
+    let one = running.get(key);
+    if (!one) {
+      one = { before: changesOf(key), work: lookOnce(userId, account, key, now).finally(() => running.delete(key)) };
+      running.set(key, one);
+    }
+    await one.work;
+    if (rounds > 1 && changesOf(key) !== one.before) await look(userId, account, now, rounds - 1);
+  }
+
+  function isDue(userId: string, source: S, seen: SeenOn, now: number) {
+    const key = keyOf(userId, source), every = lookEvery(seen, isFreeToRead(source.app));
+    // An account that has just been shown has nothing yet, whatever happened to it before.
+    if (stopped(userId, source) || !source.checkedAt && !source.problem && every !== Infinity) return true;
+    return !soon.has(key) && pace.due(key, every, now, source.problem ? undefined : source.checkedAt);
+  }
+
+  async function refresh(userId: string, { force = false, seen = "page", only }: Asked = {}, now = Date.now()): Promise<{ sources: S[]; revision: number }> {
     forgetDisconnected(userId);
-    // Start asks an account that counts against a limit once, when there is nothing of it to show yet.
-    const costs = (source: S) => free && !isFreeToRead(source.app) && (!!source.checkedAt || !!source.problem);
-    const due = shelf.read(user(userId)).filter(source => (!only || samePageAccount(source, only)) && !costs(source) &&
-      (force || (source.problem ? now - (tried.get(keyOf(userId, source)) ?? 0) >= RETRY_MS : !source.checkedAt || now - source.checkedAt >= FRESH_MS)));
-    await Promise.all(due.map(source => {
-      const account = accountOnly(source), key = keyOf(userId, account);
-      const work = running.get(key) ?? refresh(userId, account, now).finally(() => running.delete(key));
-      running.set(key, work);
-      return work;
-    }));
-    return { sources: shelf.read(user(userId)) };
-  };
+    const due = shelf.read(user(userId)).filter(source => (!only || samePageAccount(source, only)) && (force || isDue(userId, source, seen, now)));
+    await Promise.all(due.map(source => look(userId, accountOnly(source), now, force ? 3 : 1)));
+    const state = user(userId);
+    return { sources: shelf.read(state), revision: revisionOf(state, shelf.page) };
+  }
+
+  return Object.assign(refresh, {
+    /** How many changes an account has had. A look that began before the last of them may not know about it. */
+    changes: (userId: string, account: PageAccount) => changesOf(keyOf(userId, account)),
+    /** Something in this account was changed. Whoever did it, the page looks at it again in a moment. */
+    changed(userId: string, account: PageAccount) {
+      const key = keyOf(userId, account), costs = !isFreeToRead(account.app);
+      changes.set(key, changesOf(key) + 1);
+      clearTimeout(soon.get(key));
+      const wait = Math.max(SETTLE_MS, costs ? (followed.get(key) ?? 0) + APART_MS - Date.now() : 0);
+      soon.set(key, onItsOwn(() => setTimeout(() => {
+        soon.delete(key);
+        followed.set(key, Date.now());
+        // What an account answers is shown on the page. Anything else waits for the next look.
+        void refresh(userId, { force: true, only: account }).catch(() => console.warn("A page could not look again after a change."));
+      }, wait).unref()));
+    },
+  });
 }

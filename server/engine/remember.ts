@@ -1,7 +1,7 @@
 // Permanent permissions shared by live approvals and explicit saves after a scheduled stop.
 // Each reusable offer pairs the write that saves it with the check that honours it on the next call.
 import { createHash } from "node:crypto";
-import type { AccountChanges } from "../../shared/account-changes.ts";
+import { isRoutineEdit, type AccountChanges } from "../../shared/account-changes.ts";
 import { isLookupDisclosurePlugin, type ConnectionTrustTarget, type RememberOffer } from "../../shared/consent-registry.ts";
 import { changeAllowedWithoutReview, hasStandingGrant, sameStandingGrant, sensitiveDecision, standingGrant } from "../../shared/standing-grants.ts";
 import type { AppId, DisclosureTrustTarget, StandingGrant, WebPermission } from "../../shared/types.ts";
@@ -37,13 +37,13 @@ export function saveStandingGrants(userId: string, offered: (StandingGrant & { a
 }
 
 /** The changes a card can save, in the form the broker checks. One card always names one account.
- * `schedules` is for the card of a scheduled task, which says that the choice covers those too. */
+ * `schedules` is for the card of a scheduled task. A routine edit always covers those too, and either card says so. */
 export function changeAccess(grants: readonly (StandingGrant & { app: AppId })[], schedules = false): AccountChanges | undefined {
   const [first] = grants;
   if (!first || !grants.every(g => g.app === first.app && g.accountId === first.accountId && g.connectedAt === first.connectedAt)) return;
   return { app: first.app, fingerprint: accountFingerprint(first.accountId), connectedAt: first.connectedAt,
     changes: grants.map(({ kind, sensitive }) => ({ kind, ...(sensitive ? { sensitive: { effect: sensitive.effect, target: sensitive.target } } : {}) })),
-    ...(schedules ? { schedules } : {}) };
+    ...(schedules || grants.every(isRoutineEdit) ? { schedules: true } : {}) };
 }
 
 const accountFingerprint = (id: string) => createHash("sha256").update(JSON.stringify(id)).digest("hex");

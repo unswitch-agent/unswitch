@@ -3,6 +3,7 @@ import { Checkbox, Choices } from "@/design/ui";
 import { canRememberBrowserResources, deriveRememberOffer, offerTrust, type RememberOffer } from "@shared/consent-registry";
 import { sensitiveLabel } from "../../../shared/sensitive-changes.ts";
 import { useLocale, useT } from "@/lib/i18n";
+import { useApp } from "@/lib/store";
 import { webApprovalWords, type RememberChoice } from "@/lib/webApproval";
 import type { AccountChange } from "@shared/account-changes";
 import type { ApprovalPart } from "@shared/types";
@@ -13,6 +14,13 @@ export function TrustNote({ offer }: { offer: RememberOffer | undefined }) {
   const t = useT();
   const trust = offerTrust(offer);
   return trust ? <span className="block">{t("parts.permission.alsoTrust", { name: trust.label })}</span> : null;
+}
+
+/** Always allow on a read in a scheduled task replaces Ask first for the whole app, so the card says what else that allows. */
+export function EndsAskFirstNote({ offer }: { offer: RememberOffer | undefined }) {
+  const t = useT();
+  const asksFirst = useApp(s => offer?.kind === "account-read-auto" && s.settings.scheduledReads?.[offer.app] === "ask");
+  return asksFirst ? <span className="block text-xs font-normal text-ink-2">{t("dispatch.endsAskFirst")}</span> : null;
 }
 
 /** The vault reviews every file transfer, so a saved send never covers attachments in an automatic run. */
@@ -123,7 +131,7 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
     );
   }
   if (!label) return null;
-  return <RememberPermission label={label} note={<>{reach}<TrustNote offer={offer} /></>} checked={value === true} disabled={disabled} onChange={onChange} />;
+  return <RememberPermission label={label} note={<>{reach}<TrustNote offer={offer} />{part.scheduled && <EndsAskFirstNote offer={offer} />}</>} checked={value === true} disabled={disabled} onChange={onChange} />;
 }
 
 export function RememberPermission({ label, note, checked, disabled, onChange }: {

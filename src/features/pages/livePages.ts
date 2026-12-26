@@ -1,14 +1,18 @@
 // What Calendar, Inbox and Tasks show: the person's own accounts and to-do note, as the app reads them. Nothing else is put
 // beside them, so every row can be opened, changed and deleted. Tasks typed while the note was away show until they are moved.
 import type { TaskItem } from "@unswitch/cards/tiles";
-import { useEffect } from "react";
-import { type AccountPage, isFreeToRead, pageEvents, pageMessages, type PageSource, samePageAccount, type TasksPage } from "@shared/pages";
+import { useEffect, useEffectEvent } from "react";
+import { create } from "zustand";
+import { pageEvents, pageMessages, samePageAccount, type TasksPage } from "@shared/pages";
 import type { SavedTile } from "@shared/tiles";
 import { api } from "@/lib/api";
 import { attempt, useApp } from "@/lib/store";
 import { useNotesLive } from "@/features/notes/notesLive";
 import { useHeldEvents } from "./heldEvents";
-import { pageAccounts, setPage } from "./pageAccounts";
+import { useMovedEvents } from "./moveEvent";
+import { pageAccounts } from "./pageAccounts";
+import { pageApi } from "./pageApi";
+import { useInbox } from "./underway";
 
 const words = (title: string) => title.trim().toLowerCase();
 /** Tasks that wait on the page itself, because the note couldn't be reached or an earlier version put them there. */
@@ -18,8 +22,7 @@ export function notInNote(items: readonly TaskItem[], own: readonly TaskItem[]):
 }
 
 export function useLiveTile(): (tile: SavedTile) => SavedTile {
-  const { sources } = useApp(s => s.pages.calendar);
-  const { sources: mailboxes } = useApp(s => s.pages.inbox);
+  const sources = useMovedEvents(), mailboxes = useInbox();
   const connections = useApp(s => s.connections);
   const own = useApp(s => s.tasksPage?.items);
   const held = useHeldEvents();
@@ -41,24 +44,19 @@ export function useLiveTile(): (tile: SavedTile) => SavedTile {
   };
 }
 
-/** Runs now, and again each time the person comes back to the window. */
-function whileSeen(look: () => void): () => void {
+/** Runs now, again each time the person comes back to the window, and `every` so often while it is on screen. */
+export function whileSeen(look: () => void, every?: number): () => void {
   const seen = () => { if (!document.hidden) look(); };
   seen();
   document.addEventListener("visibilitychange", seen);
-  return () => document.removeEventListener("visibilitychange", seen);
+  const turns = every && window.setInterval(seen, every);
+  return () => { document.removeEventListener("visibilitychange", seen); window.clearInterval(turns); };
 }
-
-export const lookAtPage = async (page: AccountPage, options: { force?: boolean; free?: boolean }) => setPage(page, await api.refreshPage(page, options));
-
-/** Reads the accounts on this page again. Start leaves out the ones that count against a limit, so `free` is for Start. */
-export function usePageCurrent(page: AccountPage, enabled: boolean, free: boolean) {
-  const any = useApp(s => s.pages[page].sources.some((source: PageSource) => !free || isFreeToRead(source.app) || !source.checkedAt));
-  useEffect(() => {
-    if (!enabled || !any) return;
-    // Each account on the page says when it was last read, so a look that failed needs no message of its own.
-    return whileSeen(() => void lookAtPage(page, { free }).catch(() => undefined));
-  }, [page, enabled, any, free]);
+/** Goes up each time the accounts are looked at, for what is open beside them. */
+export const useLookTurn = create(() => ({ turn: 0 }));
+export function useEachLook(run: () => void) {
+  const now = useEffectEvent(run);
+  useEffect(() => useLookTurn.subscribe(() => now()), []);
 }
 
 let asked = 0;
@@ -94,5 +92,16 @@ export function tickInNote(id: string, status: "todo" | "doing" | "done"): Promi
   return changeTasks(() => api.setPageTask(id, status)).then(done => {
     if (!done) void readTasks().catch(() => useApp.setState({ tasksPage: before }));
     return !!done;
+  });
+}
+
+/** Gives a task another day at once, or none. The answer is the ID it has now, and nothing when it isn't one of the note's. */
+export function dayInNote(id: string, due: string | null): Promise<string | undefined> | undefined {
+  const before = useApp.getState().tasksPage;
+  if (!before?.items.some(item => item.id === id)) return;
+  useApp.setState({ tasksPage: { ...before, items: before.items.map(({ due: was, ...item }) => item.id === id ? { ...item, ...(due ? { due } : {}) } : { ...item, ...(was ? { due: was } : {}) }) } });
+  return changeTasks(() => pageApi.editTask(id, { due })).then(done => {
+    if (!done) void readTasks().catch(() => useApp.setState({ tasksPage: before }));
+    return done?.changed;
   });
 }

@@ -15,6 +15,7 @@ import { getBrokerClient } from "../../broker/client.ts";
 import { publishExtensions } from "../../core/plugins.ts";
 import type { ApprovalRequest, Review } from "../../core/tools.ts";
 import { emit, save, user } from "../../store/db.ts";
+import { askFirstNote, runConnection } from "../../schedules/connectors.ts";
 import { applyWebCommit } from "../../store/web-permissions.ts";
 import type { WebPolicyCommit } from "../../security/web-policy-ops.ts";
 import { disclosesPrivateContext, reviewsSearchText, sourceForAccount } from "../access.ts";
@@ -382,11 +383,13 @@ export function reviewDirectAction(
     searchArgs?: Record<string, unknown>;
     userRequestText?: string;
     accountId?: string;
+    /** A scheduled run follows its own choice for this app, which can be stricter than chat. */
+    scheduled?: boolean;
   } = {},
 ): Review {
   const checked = checkedDirectConnection(userId, app, !!kind);
   if (checked.outcome === "refuse") return checked;
-  const { conn } = checked;
+  const conn = runConnection(user(userId), checked.conn, opts);
   const appName = conn.name;
   const targetSource = sourceForAccount(app, opts.accountId);
 
@@ -425,6 +428,7 @@ export function reviewDirectAction(
   const request = buildRequest();
   if (opts.sensitive?.length) request.actionScopes = opts.sensitive;
   const locale = user(userId).settings.locale;
+  if (!sensitive) request.fields.push(...askFirstNote(user(userId), app, locale, opts));
   for (const scope of opts.sensitive ?? []) request.fields.push({
     label: message(locale, "connector.review.sensitive"), value: sensitiveLabel(scope, locale),
   });

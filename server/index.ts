@@ -64,6 +64,7 @@ import {
 import { keyringStatus, setBrokerVaultStatus } from "./store/credentials.ts";
 import type { KeyringStatus } from "./store/keyring/index.ts";
 import { keepOnly } from "./pages/mail-store.ts";
+import { noticeChange } from "./pages/noticed-changes.ts";
 import { forgetDisconnected } from "./pages/shown-accounts.ts";
 import { settleTiles } from "./tiles/settle.ts";
 import { DATA_DIR, emit, flushIfDirty, LOCAL_USER, subscribe, user } from "./store/db.ts";
@@ -112,6 +113,8 @@ if (user(uid).checkRetainedAccounts || user(uid).checkRetainedConnectors?.length
 }
 // Mail that an earlier profile kept here is not this one's.
 keepOnly(user(uid), user(uid).pages?.inbox ?? []);
+// A page looks again at an account that was changed through the app, whoever changed it.
+getBrokerClient().onAnswer(noticeChange);
 // An account that was disconnected takes what a page read from it along.
 subscribe(uid, event => { if (event.type === "connections") forgetDisconnected(uid); });
 settleTiles(uid);

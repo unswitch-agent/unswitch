@@ -2,7 +2,7 @@
 // messages in those lists. It is in memory and in one encrypted file for each account, and goes away with the account. A text
 // stays only as long as its message is in a list, so what leaves the mailbox leaves this computer too.
 import { isRecord } from "../../shared/record.ts";
-import type { MailChange } from "../../shared/page-changes.ts";
+import { afterChange, changesFolder, type MailChange } from "../../shared/page-changes.ts";
 import { accountOnly, type FolderPage, type InboxSource, type MailFolder, type PageAccount, type PageMessage } from "../../shared/pages.ts";
 import { DATA_DIR, user, type UserState } from "../store/db.ts";
 import { keepMailCaches, loadMailCache, saveMailCache } from "../store/sealed-mail-cache.ts";
@@ -86,6 +86,16 @@ export function keepInbox(state: UserState, { messages, checkedAt, problem, part
     box.lists.clear();
   });
 }
+/** The inbox was read and nothing in it is new. The moment goes into the file with the next change. */
+export function inboxLooked(state: UserState, account: PageAccount, at: number) {
+  const { inbox } = mailBox(state, account);
+  if (inbox) inbox.checkedAt = at;
+}
+/** Something in the account was changed, so every folder is read again when it is looked at next. */
+export function foldersChanged(state: UserState, account: PageAccount) {
+  const { lists } = mailBox(state, account);
+  for (const [name, list] of lists) lists.set(name, { ...list, checkedAt: 0 });
+}
 export const keepFolders = (state: UserState, account: PageAccount, folders: MailFolder[]) => keepMail(state, account, box => { box.folders = folders; });
 /** The one that was used last goes to the end, so it is the last to be dropped. */
 export function keepList(state: UserState, account: PageAccount, folder: string | null, page: FolderPage) {
@@ -96,21 +106,12 @@ export function keepText(state: UserState, account: PageAccount, ref: string, te
   if (length(text) <= MAX_TEXT) keepMail(state, account, box => { box.texts.delete(ref); box.texts.set(ref, text); });
 }
 
-/** What a list looks like after a change. */
-export function afterChange(messages: readonly PageMessage[], { do: action, refs }: Pick<MailChange, "do" | "refs">): PageMessage[] {
-  const named = new Set(refs);
-  return action === "read" || action === "unread"
-    ? messages.map(({ unread, ...message }) => (named.has(message.ref) ? action === "unread" : unread) ? { ...message, unread: true } : message)
-    : messages.filter(message => !named.has(message.ref));
-}
 /** Lists of other folders follow a change too. The folder something went to is read again when it is opened. */
 export function followInLists(state: UserState, change: MailChange) {
   const stays = change.do === "read" || change.do === "unread";
   keepMail(state, change.account, box => {
     for (const [name, list] of box.lists) {
-      // Gmail keeps one message under several labels, and only leaves the one it was taken from. Trash takes it from all.
-      const leaves = change.account.app !== "gmail" || change.do === "trash" ? name !== "TRASH" : name === (change.from ?? "INBOX");
-      box.lists.set(name, { ...list, messages: stays || leaves ? afterChange(list.messages, change) : list.messages, ...(stays ? {} : { checkedAt: 0 }) });
+      box.lists.set(name, { ...list, messages: changesFolder(change, name) ? afterChange(list.messages, change) : list.messages, ...(stays ? {} : { checkedAt: 0 }) });
     }
   });
 }

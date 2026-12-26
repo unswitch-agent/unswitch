@@ -2,12 +2,24 @@
 // vault lets through exactly that change. See server/broker/page-changes.ts.
 import { downloadName, MAX_EMAIL_ATTACHMENT_BYTES } from "./connector-files.ts";
 import { isRecord } from "./record.ts";
-import { type EventRef, type Guests, isCalendarApp, isMailApp, MAIL_ACTIONS, type MailAction, type PageAccount, type Which } from "./pages.ts";
+import { type EventRef, type Guests, isCalendarApp, isMailApp, MAIL_ACTIONS, type MailAction, type PageAccount, type PageMessage, type Which } from "./pages.ts";
 
 /** Where one message is: folder, number and generation of a mailbox, or the ID a hosted account gave it. */
 export type MailPlace = { folder: string; uid: number; uidValidity: string } | { id: string };
 /** `from` is the label the messages were listed under, where an account has labels and no folders. */
 export interface MailChange { account: PageAccount; do: MailAction; refs: string[]; to?: string; from?: string }
+/** What a list looks like after a change to messages in it. */
+export function afterChange(messages: readonly PageMessage[], { do: action, refs }: Pick<MailChange, "do" | "refs">): PageMessage[] {
+  const named = new Set(refs);
+  return action === "read" || action === "unread"
+    ? messages.map(({ unread, ...message }) => (named.has(message.ref) ? action === "unread" : unread) ? { ...message, unread: true } : message)
+    : messages.filter(message => !named.has(message.ref));
+}
+/** Whether a change shows in the inbox. A Gmail message can leave another label and stay there. */
+export const changesInbox = ({ account, do: action, from = "INBOX" }: MailChange) => account.app !== "gmail" || action !== "move" || from === "INBOX";
+/** Whether a change shows in the list of a folder. Gmail keeps one message under several labels, and only leaves the one it was taken from. Trash takes it from all. */
+export const changesFolder = ({ account, do: action, from = "INBOX" }: MailChange, folder: string) =>
+  action === "read" || action === "unread" || (account.app !== "gmail" || action === "trash" ? folder !== "TRASH" : folder === from);
 /** A file that goes along. Its content waits in the app under the hash, and the vault checks the two against each other. */
 export interface OutgoingFile { name: string; type: string; bytes: number; sha256: string }
 export interface OutgoingMail {

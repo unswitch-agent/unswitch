@@ -7,7 +7,7 @@ import {
 import { APP_IDS, type AppId } from "./types/policy-primitives.ts";
 
 /** How a connector's chat permission applies to scheduled tasks. Every row in Scheduled task access shows its kind.
- * - reads, lookups: Same as chat, Ask first or Always allow.
+ * - reads, lookups: Same as chat, Ask first or Always allow. An app's routine edits follow chat too, except under Ask first.
  * - saved: permissions saved in chat apply as they are.
  * - review: every call needs a person, so automatic runs stop.
  * - changes: looking things up runs alone, and every change needs a person.

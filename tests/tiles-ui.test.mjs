@@ -55,12 +55,30 @@ describe("a tile's page", () => {
     assert.equal(app.getState().toasts.length, 1);
   });
 
+  it("gives tasks of its own a day, one change after the other", async t => {
+    window.localStorage.clear();
+    let revision = 2, saved;
+    const first = new Promise(resolve => { saved = resolve; });
+    const update = t.mock.method(api, "updateTile", async (_, patch) => { assert.equal(patch.revision, revision); await first; return tile(patch.content, { revision: ++revision }); });
+    await openTile(t, tile(tasks));
+    const choose = async (name, label) => { await press(`Day for ${name}: No day`); await act(async () => all(".uc-usual").find(node => node.textContent.startsWith(label)).click()); };
+    await choose("Call Maya", "Today");
+    await choose("Book the room", "Tomorrow");
+    assert.equal(update.mock.callCount(), 1, "the second waits for the first");
+    assert.ok(named("Day for Book the room: Tomorrow"), "but shows at once");
+    saved();
+    await until(() => app.getState().tiles.find(item => item.id === id).revision === 4, "both are saved");
+    assert.ok(named("Day for Book the room: Tomorrow"));
+    assert.ok(named("Day for Call Maya: Today"));
+    assert.deepEqual(app.getState().tiles.find(item => item.id === id).content.items.map(item => !!item.due), [true, true]);
+  });
+
   it("adds a row, saying which version it was added to", async t => {
     const update = t.mock.method(api, "updateTile", async (_, patch) => tile(patch.content, { revision: 3 }));
     await openTile(t, tile(tasks));
     await type($('#main input[placeholder="Add a task"]'), "Pack");
     await press("Add");
-    await until(() => $("#main").textContent.includes("Pack"), "the new task is shown");
+    await until(() => $("#main").textContent.includes("Pack") && update.mock.callCount(), "the new task is shown and saved");
     const [, patch] = update.mock.calls[0].arguments;
     assert.equal(patch.revision, 2);
     assert.deepEqual(patch.content.items.map(item => item.title), ["Pack", "Call Maya", "Book the room"]);

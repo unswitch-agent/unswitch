@@ -13,6 +13,7 @@ import { useApp } from "@/lib/store";
 import { setPage, type ShownAccount } from "./pageAccounts";
 import { changeProblem, pageApi } from "./pageApi";
 import { deleteEvents } from "./heldEvents";
+import { latestRef } from "./moveEvent";
 import { OpenMail } from "./OpenMail";
 import { usePageT } from "./usePageT";
 
@@ -81,8 +82,10 @@ function Told({ guests }: { guests: Guests }) {
   return <Notice><span className="block max-h-32 overflow-y-auto [overflow-wrap:anywhere]">{guests.who ? t("event.told", { who: new Intl.ListFormat(locale).format(guests.who) }) : t("event.toldCount", { count: guests.count })}</span></Notice>;
 }
 
-function EventForm({ event, to, places, first, can = [], onClose }: { event?: PageEvent; to?: NewTime; places: readonly Place[]; first?: FirstEvent; can?: CalendarSource["can"]; onClose: () => void }) {
+function EventForm({ event, to, places: offered, first, can = [], onClose }: { event?: PageEvent; to?: NewTime; places: readonly Place[]; first?: FirstEvent; can?: CalendarSource["can"]; onClose: () => void }) {
   const app = useT(), t = usePageT(), field = useId();
+  // The choice stays as it was, so an account that comes or goes meanwhile never moves the event to another one.
+  const [places] = useState(offered);
   // As it was when it was opened, so that only what the person changed is sent.
   const [before] = useState(() => event ? formOf(event) : newForm(first ?? { start: new Date() }));
   const [form, setForm] = useState(() => event && to ? { ...before, start: local(to.start, before.whole), end: to.end ? local(to.end, before.whole) : before.end } : before);
@@ -123,13 +126,13 @@ function EventForm({ event, to, places, first, can = [], onClose }: { event?: Pa
       title: event && !only.includes("title") ? (event.untitled ? "" : event.title) : title.trim(), start: value("start") ?? "", ...(end ? { end } : {}),
       ...(form.place || only.includes("place") ? { place: form.place.trim() } : {}), ...(form.notes || only.includes("notes") ? { notes: form.notes } : {}),
     };
-    if (event?.ref) return void carryOut({ account: place.account, do: "edit", ref: event.ref, event: fields, only, ...reach }, t(which === "all" ? "event.savedAll" : "event.saved"));
+    if (event?.ref) return void carryOut({ account: place.account, do: "edit", ref: latestRef(event.ref), event: fields, only, ...reach }, t(which === "all" ? "event.savedAll" : "event.saved"));
     localStorage.setItem(LAST_PLACE, place.calendar ?? place.account.accountId);
     void carryOut({ account: place.account, do: "create", ...(place.calendar ? { calendar: place.calendar } : {}), event: fields }, t("event.added"));
   };
   const remove = () => {
     if (!event?.ref || !place) return;
-    const { ref } = event;
+    const ref = latestRef(event.ref);
     const series = which === "all" ? useApp.getState().pages.calendar.sources.find(source => samePageAccount(source, place.account))?.events.filter(other => other.ref && together(ref, other.ref)) : undefined;
     deleteEvents(series?.map(({ id }) => id) ?? [event.id], { account: place.account, do: "delete", ref, ...reach }, t);
     onClose();

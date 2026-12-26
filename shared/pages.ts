@@ -34,6 +34,8 @@ export interface PageSource extends PageAccount {
   /** The account holds more than the page keeps. */
   partial?: true;
 }
+/** Grows each time what a page shows changes, so an older answer never replaces a newer one. */
+export interface PageRevision { revision?: number }
 /** The version of an event that was on screen. Someone else's change in between is never overwritten. */
 export type EventRef = { key: string; version: string; start: string; series?: string } | { url: string; version: string; occurrence?: string };
 /** What a change to an event that repeats is for: the one on screen, or every one of them. */
@@ -65,12 +67,12 @@ export interface CalendarSource extends PageSource {
   /** The calendars a new event can go to, when there is a choice. */
   calendars?: { url: string; name: string }[];
 }
-export interface CalendarPage { sources: CalendarSource[] }
+export interface CalendarPage extends PageRevision { sources: CalendarSource[] }
 
 /** A message in the list. Its text is read when the person opens it. `ref` is where the account keeps it. */
 export interface PageMessage extends InboxMessage { address?: string; ref: string }
 export interface InboxSource extends PageSource { messages: PageMessage[] }
-export interface InboxPage { sources: InboxSource[] }
+export interface InboxPage extends PageRevision { sources: InboxSource[] }
 
 export const FOLDER_ROLES = ["inbox", "starred", "drafts", "sent", "archive", "all", "junk", "trash"] as const;
 export type FolderRole = (typeof FOLDER_ROLES)[number];
@@ -124,8 +126,21 @@ export interface TasksPage {
 }
 export interface Pages { calendar: CalendarPage; inbox: InboxPage }
 
-/** Looked at more recently than this, a page is shown as it is. */
-export const FRESH_MS = 5 * 60_000;
+/** What a window shows once an answer is there. One that isn't newer than what it has changes nothing, so nothing is drawn again. */
+export function withNewer(pages: Pages, next: Partial<Pages>): Pages {
+  const news = <P extends AccountPage>(page: P): Partial<Pages> => {
+    const value = next[page];
+    return value && (value.revision ?? Infinity) > (pages[page].revision ?? 0) ? { [page]: value } : {};
+  };
+  const found = { ...news("calendar"), ...news("inbox") };
+  return Object.keys(found).length ? { ...pages, ...found } : pages;
+}
+/** Where the person has a page's accounts in front of them. Elsewhere in the app, only the count in the menu shows them. */
+export const SEEN_ON = ["page", "start", "elsewhere"] as const;
+export type SeenOn = (typeof SEEN_ON)[number];
+/** When an account was last read. Sent alone when nothing else about the page is new. */
+export type LastLook = PageAccount & Pick<PageSource, "checkedAt">;
+export interface NothingNew { revision: number; looked: LastLook[] }
 export const MAX_PAGE_EVENTS = 300;
 /** The newest messages of each account. */
 export const MAX_PAGE_MESSAGES = 50;
@@ -148,7 +163,7 @@ export function pageAccount(conn: Pick<Connection, "app" | "connector">, account
 /** The account alone, without anything that was read from it. */
 export const accountOnly = ({ app, accountId, connectedAt }: PageAccount): PageAccount => ({ app, accountId, ...(connectedAt === undefined ? {} : { connectedAt }) });
 export const samePageAccount = (a: PageAccount, b: PageAccount) => a.app === b.app && a.accountId === b.accountId && a.connectedAt === b.connectedAt;
-/** Reading these costs nothing and goes nowhere but the account's own server, so Start can bring them up to date too. */
+/** Reading these costs nothing and goes nowhere but the account's own server. The others count against a monthly limit. */
 export const isFreeToRead = (app: PageApp) => app !== "google-calendar" && app !== "gmail" && app !== "outlook";
 
 /** What makes two events the same one, whoever brought them. */

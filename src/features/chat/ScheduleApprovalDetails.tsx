@@ -11,7 +11,7 @@ import { CirclePause, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { ApprovalConsent } from "./ApprovalConsent";
 import { rememberLabel, sourceName } from "./approvalCopy";
-import { TrustNote } from "./ApprovalPermissionChoice";
+import { EndsAskFirstNote, TrustNote } from "./ApprovalPermissionChoice";
 import { ChangeList, permissionContent, permissionPurpose, permissionRememberLabel } from "./DispatchPermissions";
 
 /** Both views of the stop can save a server-issued permission. Retrying is a separate action. */
@@ -96,6 +96,7 @@ export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, 
                   {label}
                   {changes ? <ChangeList changes={changes} scheduled /> : offer?.kind === "sensitive" && <span className="block">{offer.scopes.map(s => sensitiveLabel(s, locale)).join(" · ")}</span>}
                   {offerTrust(offer) && <TrustNote offer={offer} />}
+                  <EndsAskFirstNote offer={offer} />
                   <span className="block text-xs font-normal text-ink-2">{t(scopeHint)}</span>
                 </span>
               </Checkbox>

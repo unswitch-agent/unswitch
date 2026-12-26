@@ -31,6 +31,7 @@ import {
   MAX_IMPORT_ZIP_BYTES,
   PROMPT_CACHE_RETENTIONS,
   SETUP_STARTER_JOB_IDS,
+  THEME_COLORS,
   THINKING_EFFORTS,
   type DataImportResponse,
   type ResetWarning,
@@ -210,8 +211,8 @@ settingsRoutes.patch("/settings", async (c) => {
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const body = input;
   const state = user(uid);
-  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, startLayout, startUndo, routing, automationBudget } = state.settings;
-  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, startLayout, startUndo, routing, automationBudget };
+  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, tilesTurn, startLayout, startUndo, routing, automationBudget } = state.settings;
+  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, tilesTurn, startLayout, startUndo, routing, automationBudget };
   const previousLocale = locale;
 
   if (typeof body.profileName === "string") {
@@ -243,6 +244,7 @@ settingsRoutes.patch("/settings", async (c) => {
     settings.backgroundModel = model;
   }
   settings.theme = oneOf(body.theme, ["system", "light", "dark"] as const) ?? settings.theme;
+  settings.themeColor = oneOf(body.themeColor, THEME_COLORS) ?? settings.themeColor;
   settings.textSize = oneOf(body.textSize, ["small", "default", "large"] as const) ?? settings.textSize;
   const nextLocale = oneOf(body.locale, LOCALE_CODES);
   if (nextLocale) settings.locale = nextLocale;
@@ -250,6 +252,7 @@ settingsRoutes.patch("/settings", async (c) => {
   if (typeof body.showTechnicalDetails === "boolean") settings.showTechnicalDetails = body.showTechnicalDetails;
   if (typeof body.canvas === "boolean") settings.canvas = body.canvas;
   if (typeof body.start === "boolean") settings.start = body.start;
+  if (typeof body.tilesTurn === "boolean") settings.tilesTurn = body.tilesTurn;
   if ("startLayout" in body) {
     const tiles = typeof body.startLayout === "string" ? readStart(body.startLayout) : null;
     if (body.startLayout !== null && !tiles) return c.json({ error: "Those tiles could not be saved." }, 400);

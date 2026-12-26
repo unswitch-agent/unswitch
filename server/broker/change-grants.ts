@@ -3,7 +3,7 @@
 // classified here again from its real method, arguments and enrolled account before a row can cover it.
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { isAccountChanges, validAccountChange, type AccountChange, type AccountChanges } from "../../shared/account-changes.ts";
+import { isAccountChanges, isRoutineEdit, validAccountChange, type AccountChange, type AccountChanges } from "../../shared/account-changes.ts";
 import type { DispatchPermission } from "../../shared/dispatch-permissions.ts";
 import { isRecord } from "../../shared/record.ts";
 import { recipientSendScopes, sensitiveChanges, supportsWholeAccount, type SensitiveChange } from "../../shared/sensitive-changes.ts";
@@ -17,7 +17,8 @@ import { CHANGE_GRANTS_KEY } from "../store/vault-paths.ts";
 import { composioGrantIdentity, digest, type ReadScopes } from "./read-scopes.ts";
 
 /** `account` is a digest, or "*" for routine edits in every account of one Composio sign-in.
- * Only a card that names scheduled tasks saves `schedules`. Every other row covers chats alone. */
+ * A routine edit is saved with `schedules`, and the runtime still stops it in tasks set to Ask first.
+ * Any other change needs a card that names scheduled tasks. A row without `schedules` covers chats alone. */
 interface Row { id: string; app: AppId; account: string; connectedAt?: number; enrollment: string; change: AccountChange; schedules?: true }
 interface HostedCall { slug: string; account?: string; args: Record<string, unknown> }
 const EVERY = "*";
@@ -146,7 +147,7 @@ export class ChangeGrants {
     for (const change of needed.flatMap(n => n.changes)) {
       if (!this.covering(first, change, schedules) && !changes.some(c => covers(c, change))) changes.push(change);
     }
-    return accepted({ ...first, changes, ...(schedules ? { schedules } : {}) });
+    return accepted({ ...first, changes, ...(schedules || changes.every(isRoutineEdit) ? { schedules: true } : {}) });
   }
 
   /** The choice a stopped automatic run leaves behind. It lapses with the account, its permissions or the vault session it came from. */
@@ -163,7 +164,7 @@ export class ChangeGrants {
 
   private covering(needed: AccountChanges, change: AccountChange, schedules: boolean) {
     return this.rows().find(row => row.app === needed.app && covers(row.change, change) && (!schedules || row.schedules === true) &&
-      (row.account === needed.fingerprint || (row.account === EVERY && change.kind === "write" && !change.sensitive)) &&
+      (row.account === needed.fingerprint || (row.account === EVERY && isRoutineEdit(change))) &&
       row.enrollment === this.enrollment(row.app, row.account, row.connectedAt));
   }
 
@@ -240,7 +241,7 @@ export class ChangeGrants {
         const { accountId, connectedAt, changes } = allow;
         const account = digest(accountId);
         if (allow.allow) {
-          const value = accepted({ app, fingerprint: account, connectedAt, changes });
+          const value = accepted({ app, fingerprint: account, connectedAt, changes, ...(changes.every(isRoutineEdit) ? { schedules: true } : {}) });
           return value && this.enrollment(app, account, connectedAt) ? this.bind(app, live, () => this.save(value)) : undefined;
         }
         // Bulk removal clears a kind of change for every destination in the account.
@@ -254,7 +255,7 @@ export class ChangeGrants {
       drop(row => !row.change.sensitive);
       if (body.access !== "write" || !this.routine(app).length) return;
       return this.bind(app, live, () => {
-        for (const { account, connectedAt } of this.routine(app)) this.add(app, account, connectedAt, [{ kind: "write" }]);
+        for (const { account, connectedAt } of this.routine(app)) this.add(app, account, connectedAt, [{ kind: "write" }], true);
       });
     }
     if ((method === "DELETE" && rest) || (method === "POST" && (rest === "disconnect" || rest === "enabled"))) everything();

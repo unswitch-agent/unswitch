@@ -1,11 +1,13 @@
-// Two readers with no network: repeats in a calendar file, and a checklist in a note.
+// With no network: repeats in a calendar file, a checklist in a note, and how often an account is looked at again.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { occurrences } from "../server/connectors/direct/calendar-occurrences.ts";
 import { zonedInstant } from "../server/connectors/direct/zoned-time.ts";
+import { lookEvery, Pace } from "../server/pages/pace.ts";
 import { addTask, editTask, looseLines, markTask, noteTasks, readAsTasks, readRemovedTask, removeTask, restoreTask } from "../server/pages/todo-note.ts";
 import { linkedMail, mailLink } from "../shared/mail-link.ts";
+import { isFreeToRead, SEEN_ON } from "../shared/pages.ts";
 
 const file = (...lines: string[]) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Fixture//EN", ...lines, "END:VCALENDAR", ""].join("\r\n");
 const event = (...lines: string[]) => ["BEGIN:VEVENT", "UID:series", "DTSTAMP:20261201T000000Z", ...lines, "END:VEVENT"];
@@ -97,6 +99,19 @@ it("keeps the link to the email a task came from, through every change", () => {
   assert.deepEqual(noteTasks("- [ ] See [x](https://example.com) [✉](message://%3Cbroken)\n").map(item => [item.title, item.mail]), [["See x", undefined]]);
 });
 
+it("keeps the ID of a task that gets another day, and never mixes up two with the same words", () => {
+  const id = (content: string, index = 0) => noteTasks(content)[index]?.id;
+  const plain = "- [ ] Call Ana\n", dated = editTask(plain, id(plain)!, { due: "2026-12-31" })!;
+  assert.deepEqual([dated.content, dated.id], ["- [ ] Call Ana 📅 2026-12-31\n", id(plain)]);
+  assert.equal(editTask(dated.content, dated.id, { due: null })!.content, plain);
+  const twice = "- [ ] Water the plants 📅 2026-12-28\n- [ ] Water the plants 📅 2026-12-31\n", [first, second] = noteTasks(twice);
+  assert.notEqual(first?.id, second?.id);
+  const later = editTask(twice, second!.id, { due: "2027-01-02" })!;
+  assert.equal(later.content, twice.replace("2026-12-31", "2027-01-02"));
+  assert.equal(noteTasks(later.content)[0]?.id, first?.id, "the other one keeps its ID");
+  assert.equal(editTask(later.content, second!.id, { due: null }), undefined, "an old page can't change the wrong one");
+});
+
 it("reads what the task-management skill teaches", () => {
   const skill = readFileSync(new URL("../skills/task-management/SKILL.md", import.meta.url), "utf8");
   const [list = "", link = ""] = [...skill.matchAll(/```markdown\n([\s\S]*?)```/g)].map(([, example]) => example);
@@ -120,4 +135,40 @@ it("reads the link to an email only when it names one", () => {
   assert.equal(linkedMail(`From: Ana\n${mailLink("<a@example.test>")}\nmore`), "<a@example.test>");
   assert.equal(linkedMail("message:%3Ca@example.test%3E"), "<a@example.test>", "as Mail writes it");
   for (const text of [undefined, "", "message://a@example.test", "message://%3Ca%20b%3E", "message://%3C%ZZ%3E", "https://example.com/%3Ca@example.test%3E"]) assert.equal(linkedMail(text), undefined, text);
+});
+
+const MINUTE = 60_000, start = Date.parse("2026-12-24T08:00:00Z");
+/** Minutes at which a window that asks once a minute gets a look. */
+const looks = (every: number, minutes: number, works: (minute: number) => boolean = () => true) => {
+  const pace = new Pace(), at: number[] = [];
+  for (let minute = 0; minute < minutes; minute++) {
+    // A window is a little early or late each time.
+    const now = start + minute * MINUTE + (minute % 3 - 1) * 900;
+    if (!pace.due("one", every, now, at.length ? start : undefined)) continue;
+    at.push(minute);
+    pace.began("one", now);
+    pace.ended("one", works(minute));
+  }
+  return at;
+};
+
+it("looks each minute where that is free, and seldom where it counts against a limit", () => {
+  assert.deepEqual(SEEN_ON.map(seen => [seen, lookEvery(seen, isFreeToRead("imap-mail")), lookEvery(seen, isFreeToRead("mac-calendar"))]), [["page", MINUTE, MINUTE], ["start", MINUTE, MINUTE], ["elsewhere", MINUTE, MINUTE]]);
+  for (const app of ["gmail", "outlook", "google-calendar"] as const) assert.deepEqual(SEEN_ON.map(seen => lookEvery(seen, isFreeToRead(app))), [5 * MINUTE, 15 * MINUTE, Infinity], app);
+  assert.equal(looks(lookEvery("page", true), 60).length, 60);
+  assert.deepEqual(looks(lookEvery("page", false), 21), [0, 5, 10, 15, 20]);
+  assert.deepEqual(looks(lookEvery("start", false), 46), [0, 15, 30, 45]);
+  assert.deepEqual(looks(lookEvery("elsewhere", false), 60), []);
+});
+
+it("asks one that keeps failing less and less often, and as before once it works", () => {
+  assert.deepEqual(looks(MINUTE, 80, () => false), [0, 1, 3, 7, 15, 30, 45, 60, 75]);
+  assert.deepEqual(looks(MINUTE, 22, minute => minute >= 15), [0, 1, 3, 7, 15, 16, 17, 18, 19, 20, 21]);
+  assert.deepEqual(looks(5 * MINUTE, 60, () => false), [0, 5, 10, 15, 23, 38, 53], "never sooner than one that works");
+  const pace = new Pace();
+  pace.began("one", start);
+  pace.ended("one", true);
+  assert.equal(pace.due("one", MINUTE, start + 30_000, start), false);
+  assert.equal(pace.due("one", MINUTE, start - MINUTE, start), true, "a clock that was set back keeps nothing waiting");
+  assert.equal(pace.due("one", MINUTE, start + 1_000), true, "something changed since it was read");
 });

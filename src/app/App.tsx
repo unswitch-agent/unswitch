@@ -1,5 +1,6 @@
 import { brandCopy } from "@shared/brand";
 import { isLoopbackHost } from "@shared/http-target";
+import { themeColorOf } from "@shared/types";
 import { ErrorBoundary, lazyImport, OverlayErrorBoundary } from "@/design/ErrorBoundary";
 import { Logo } from "@/design/icons";
 import { Button, Spinner } from "@/design/ui";
@@ -9,7 +10,7 @@ import { api, ApiError } from "@/lib/api";
 import { guardPendingDrafts } from "@/lib/browserData";
 import { proofMarker } from "@/lib/browserProof";
 import { PluginGlobalOverlays } from "@/lib/pluginUi";
-import { REQUEST_KEY_STORAGE, STORAGE_KEYS, writeString } from "@/lib/storage";
+import { keepLook, REQUEST_KEY_STORAGE, STORAGE_KEYS, writeString } from "@/lib/storage";
 import { useApp } from "@/lib/store";
 import { Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
@@ -27,12 +28,14 @@ const SettingsPage = lazyImport(() => import("@/features/settings/SettingsPage")
 const CommandPalette = lazyImport(() => import("./CommandPalette"), (m) => m.CommandPalette);
 const VoiceMode = lazyImport(() => import("@/features/voice/VoiceMode"), (m) => m.VoiceMode);
 
-/** Keeps theme, text size, HTML lang, and document title synchronized with settings. */
+/** Keeps theme, theme color, text size, HTML lang, and document title synchronized with settings. */
 function useAppearance() {
   const theme = useApp((s) => s.settings.theme);
+  const color = useApp((s) => themeColorOf(s.settings.themeColor));
   const textSize = useApp((s) => s.settings.textSize);
   const locale = useLocale();
-  const ready = useApp((s) => s.status !== "loading");
+  // Until the settings are here, the page keeps the look public/theme.js gave it.
+  const ready = useApp((s) => s.runtime !== null);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -42,15 +45,18 @@ function useAppearance() {
     const applyTheme = () => {
       const dark = theme === "dark" || (theme === "system" && media.matches);
       document.documentElement.dataset.theme = dark ? "dark" : "light";
+      document.documentElement.dataset.color = color;
+      // The browser's own bar continues the page.
+      const page = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+      if (page) for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = page;
     };
     applyTheme();
     document.documentElement.dataset.text = textSize;
-    writeString(STORAGE_KEYS.theme, theme);
-    writeString(STORAGE_KEYS.text, textSize);
+    keepLook({ theme, color, text: textSize });
     writeString(STORAGE_KEYS.locale, locale);
     media.addEventListener("change", applyTheme);
     return () => media.removeEventListener("change", applyTheme);
-  }, [theme, textSize, locale, ready]);
+  }, [theme, color, textSize, locale, ready]);
 }
 
 function Splash({ offline, locked, pairingError }: { offline?: boolean; locked?: boolean; pairingError?: string | null }) {

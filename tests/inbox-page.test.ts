@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { Hono } from "hono";
-import { getBrokerClient, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
+import { getBrokerClient, withChatDispatch, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
 import { DirectAccounts } from "../server/broker/direct-accounts.ts";
 import { PERSON_REQUIRED } from "../server/broker/protocol.ts";
 import { removeDirectAccountAsync } from "../server/connectors/direct/index.ts";
@@ -11,6 +11,7 @@ import { syncDirectAccountsFromBroker, syncDirectConnections } from "../server/c
 import type { HostedRead } from "../server/pages/hosted.ts";
 import { hostedMail, hostedMessage } from "../server/pages/hosted-mail.ts";
 import { refreshInbox } from "../server/pages/inbox.ts";
+import { noticeChange } from "../server/pages/noticed-changes.ts";
 import { forgetDisconnected, shownPages } from "../server/pages/shown-accounts.ts";
 import { pageRoutes } from "../server/routes/pages.ts";
 import { sessionRoutes } from "../server/routes/session.ts";
@@ -29,8 +30,10 @@ const body = (over: object = {}) => ({ from: "", to: "reader@example.test", cc: 
 async function fixture(t: TestContext) {
   resetUser(LOCAL_USER);
   const cards: string[] = [];
-  const broker = startTestBroker({ reviewPermissionForTest: async p => { cards.push(p.category); return "deny"; } });
+  let verdict: "deny" | "once" = "deny";
+  const broker = startTestBroker({ reviewPermissionForTest: async p => { cards.push(p.category); return verdict; } });
   t.after(() => { broker.close(); resetUser(LOCAL_USER); });
+  broker.client.onAnswer(noticeChange);
   broker.broker["transactions"].grants.revoke();
   const enroll = (email: string) => broker.client.call<{ id: string; connectedAt: number }>("direct.upsertAccount",
     { app: "imap-mail", imapHost: "in.example.test", smtpHost: "out.example.test", email, password: "fixture-password" });
@@ -61,7 +64,7 @@ async function fixture(t: TestContext) {
   };
   const open = async (id: string) => { const response = await send("pages/inbox/messages/" + id); return { status: response.status, message: await response.json() as OpenMessage }; };
   const saved = async () => (await broker.client.call<DispatchPermissions>("permissions.list")).saved;
-  return { broker, cards, asked, ahead, first: known(first), second: known(second), send, show, open, saved, answers: (next: typeof answer) => { answer = next; } };
+  return { broker, cards, asked, ahead, first: known(first), second: known(second), send, show, open, saved, allow: () => { verdict = "once"; }, answers: (next: typeof answer) => { answer = next; } };
 }
 
 it("shows a mailbox after one signed click, without a model, a chat or a schedule", { timeout: 20_000 }, async t => {
@@ -164,21 +167,24 @@ it("forgets the mail with its permission or its account, and says why something 
   assert.deepEqual(shownPages(user(LOCAL_USER)).inbox.sources, []);
 });
 
-it("asks again after five minutes, a minute after a failure, or when told to", { timeout: 20_000 }, async t => {
+it("asks again after a minute, longer after each failure, or when told to", { timeout: 20_000 }, async t => {
   const f = await fixture(t);
   await f.show([f.first]);
   const looks = () => f.asked.length;
   assert.equal(looks(), 1);
   await refreshInbox(LOCAL_USER);
   assert.equal(looks(), 1);
-  await refreshInbox(LOCAL_USER, {}, Date.now() + 6 * 60_000);
+  const later = (minutes: number) => refreshInbox(LOCAL_USER, { seen: "elsewhere" }, Date.now() + minutes * 60_000);
+  await later(1);
   assert.equal(looks(), 2);
   f.answers(() => { throw new Error("connect ETIMEDOUT"); });
   assert.equal((await refreshInbox(LOCAL_USER, { force: true })).sources[0]?.problem, "unreachable");
   await refreshInbox(LOCAL_USER);
   assert.equal(looks(), 3);
+  for (const minute of [1, 2, 3, 4, 5, 6, 7]) await later(minute);
+  assert.equal(looks(), 6, "after one minute, two more and four more");
   f.answers(() => []);
-  assert.deepEqual((await refreshInbox(LOCAL_USER, {}, Date.now() + 61_000)).sources.map(({ problem, messages }) => [problem, messages]), [[undefined, []]]);
+  assert.deepEqual((await later(15)).sources.map(({ problem, messages }) => [problem, messages]), [[undefined, []]]);
 });
 
 const until = async (ready: () => boolean) => { for (let turn = 0; turn < 200 && !ready(); turn++) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(ready()); };
@@ -196,9 +202,69 @@ it("reads the newest messages ahead when the page opens, and leaves them alone o
   await until(() => f.asked.length === looks + 1);
   assert.equal(f.ahead.length, 2, "what is known is not read again");
   f.answers(() => [row(31), row(30)]);
-  await f.send("pages/inbox/refresh", "POST", { force: true, free: true });
+  await f.send("pages/inbox/refresh", "POST", { force: true, seen: "start" });
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(f.ahead.length, 2);
+  // The text of the first one never comes. It is asked for once, and then waits for someone to open it.
+  f.answers(() => [row(1)]);
+  for (let turn = 0; turn < 3; turn++) await f.send("pages/inbox/refresh", "POST", { force: true });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(f.ahead.length, 3);
+});
+
+/** As the assistant does it, once the person said yes. */
+const assistant = (f: Awaited<ReturnType<typeof fixture>>, account: PageAccount, op: string, args: object, task?: string) => {
+  f.allow();
+  const work = () => withProviderDispatch(() => {}, undefined, () => getBrokerClient().call("direct.mailOp", { ...account, op, args }), () => op === "send" ? "send" : "write");
+  return task ? withScheduledDispatch(task + "." + "a".repeat(64), false, work) : withChatDispatch("chat_fixture", work);
+};
+const subjects = () => shownPages(user(LOCAL_USER)).inbox.sources.map(({ messages }) => messages.map(message => message.subject));
+
+it("looks again in a moment when mail was changed here or by the assistant, and only at what is shown", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  const { page } = await f.show([f.first]);
+  const searches = () => f.asked.filter(item => item.op === "search").map(item => item.account);
+  const later = row(3);
+  f.answers(op => op === "search" ? [later, row(2)] : { note: "ok" });
+  await assistant(f, f.first, "update", { folder: "INBOX", uid: 1, uid_validity: "7", action: "mark_read" });
+  await assistant(f, f.second, "send", { to: "to@example.test", subject: "Hi", body: "Hi" }, "sch_1");
+  await assistant(f, f.first, "send", { to: "to@example.test", subject: "Hi", body: "Hi" }, "sch_1");
+  assert.deepEqual(searches(), [f.first.accountId], "not yet");
+  await until(() => subjects()[0]?.[0] === "Dinner 3");
+  assert.deepEqual(searches(), [f.first.accountId, f.first.accountId]);
+  // Reading alone is no change, whoever does it.
+  await f.open(page.sources[0]!.messages[0]!.id);
+  assert.equal((await f.send("pages/inbox/changes", "POST", { account: f.first, do: "unread", refs: [page.sources[0]!.messages[0]!.ref] })).status, 200);
+  await until(() => searches().length === 3);
+  await new Promise(resolve => setTimeout(resolve, 2_500));
+  assert.equal(searches().length, 3);
+});
+
+it("does not bring back what was just archived, in the inbox or in a folder", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  const { page } = await f.show([f.first]);
+  const folder = async (more: object) => { const response = await f.send("pages/inbox/folder", "POST", { account: f.first, folder: "Work", ...more }); return await response.json() as FolderPage; };
+  f.answers(() => [row(2), row(1)]);
+  const work = await folder({});
+  const held: (() => void)[] = [];
+  const old = (op: string) => op === "search" ? new Promise(resolve => { held.push(() => resolve([row(2), row(1)])); }) : op === "placement" ? { folder: "Archive", kind: "share" } : { note: "ok" };
+  f.answers(old);
+  const look = refreshInbox(LOCAL_USER, {}, Date.now() + 60_000), open = folder({});
+  await until(() => held.length === 2);
+  for (const ref of [page.sources[0]!.messages[0]!.ref, work.messages[1]!.ref]) assert.equal((await f.send("pages/inbox/changes", "POST", { account: f.first, do: "archive", refs: [ref] })).status, 200);
+  for (const answer of held.splice(0)) answer();
+  await look;
+  assert.deepEqual([subjects(), (await open).messages.map(item => item.subject)], [[["Dinner 1"]], ["Dinner 2"]]);
+  // The folder changed, so the next time anyone asks it is read again. After that it waits for its turn.
+  f.answers(() => [row(2), row(5)]);
+  assert.deepEqual((await folder({ due: true })).messages.map(item => item.subject), ["Dinner 2", "Dinner 5"]);
+  const asked = f.asked.length;
+  assert.equal((await folder({ due: true })).messages.length, 2);
+  assert.equal(f.asked.length, asked);
+  await assistant(f, f.first, "send", { to: "to@example.test", subject: "Hi", body: "Hi" });
+  f.answers(() => { throw new Error("connect ETIMEDOUT"); });
+  assert.equal((await folder({ due: true })).messages.length, 2, "nobody asked for this look, so its failure shows nowhere");
+  assert.equal(shownPages(user(LOCAL_USER)).inbox.sources[0]?.problem, undefined);
 });
 
 it("opens a known folder at once and looks again behind it", { timeout: 20_000 }, async t => {

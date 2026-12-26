@@ -6,6 +6,7 @@ import { BROWSER_DATA, INSTALL_KEY, browserDataKey, browserValue, lockBrowserDat
 
 const DRAFT_KEY = storageKey("drafts");
 const THEME_KEY = storageKey("theme");
+const COLOR_KEY = storageKey("color");
 const TEXT_KEY = storageKey("text");
 const LOCALE_KEY = storageKey("locale");
 const NAV_DOCKED_KEY = storageKey("nav.docked");
@@ -17,7 +18,9 @@ const VOICE_KEY = storageKey("voice");
 const CONNECT_PENDING_KEY = storageKey("connectPending");
 export const REQUEST_KEY_STORAGE = storageKey("requestKey");
 
-const PRESERVED_ON_RESET = new Set([THEME_KEY, TEXT_KEY, LOCALE_KEY]);
+/** public/theme.js reads these before the first paint, when encrypted browser data is still closed. */
+const LOOK_KEYS: ReadonlySet<string> = new Set([THEME_KEY, COLOR_KEY, TEXT_KEY]);
+const PRESERVED_ON_RESET = new Set([...LOOK_KEYS, LOCALE_KEY]);
 const PRESERVED_AFTER_BOOTSTRAP = new Set([...PRESERVED_ON_RESET, REQUEST_KEY_STORAGE]);
 const PRESERVED_ON_UI_RECOVERY = new Set([...PRESERVED_AFTER_BOOTSTRAP, INSTALL_KEY, DRAFT_KEY]);
 
@@ -161,10 +164,20 @@ export function writeString(key: string, value: string): void {
   void setBrowserValue(key, value);
 }
 
+/** Keeps how the app looks as plain text, so the next start doesn't flash the default look. */
+export function keepLook(look: { theme: string; color: string; text: string }): void {
+  try {
+    localStorage.setItem(THEME_KEY, look.theme);
+    localStorage.setItem(COLOR_KEY, look.color);
+    localStorage.setItem(TEXT_KEY, look.text);
+  } catch { /* Private browsing: the next start begins with the default look. */ }
+}
+
 export const STORAGE_KEYS = {
   todayAlerts: storageKey("today.alerts"),
   todayAlertId: storageKey("today.alertId"),
   theme: THEME_KEY,
+  color: COLOR_KEY,
   text: TEXT_KEY,
   locale: LOCALE_KEY,
   navDocked: NAV_DOCKED_KEY,
@@ -175,3 +188,6 @@ export const STORAGE_KEYS = {
   voice: VOICE_KEY,
   connectPending: CONNECT_PENDING_KEY,
 } as const;
+
+/** What moves into encrypted browser data. The look stays outside it. */
+export const ENCRYPTED_KEYS = Object.values(STORAGE_KEYS).filter(key => !LOOK_KEYS.has(key));

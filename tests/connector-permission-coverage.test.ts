@@ -11,6 +11,7 @@ import { withChatDispatch, withScheduledDispatch } from "../server/broker/client
 import { DirectAccounts } from "../server/broker/direct-accounts.ts";
 import { buildDirectMailTools } from "../server/connectors/direct/mail.ts";
 import { BrokerComposio } from "../server/broker/composio.ts";
+import { digest } from "../server/broker/read-scopes.ts";
 import { MacCalendar } from "../server/broker/mac-calendar.ts";
 import { setOtherApp } from "../server/connectors/access.ts";
 import { callComposioTool } from "../server/connectors/composio/client.ts";
@@ -27,6 +28,7 @@ import { probeSandbox } from "../server/files/sandbox/index.ts";
 import { setScheduledAccess, setScheduledReadChoice } from "../server/schedules/connectors.ts";
 import { saveSchedulePermission } from "../server/schedules/consent.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { isRoutineEdit } from "../shared/account-changes.ts";
 import type { DispatchPermission } from "../shared/dispatch-permissions.ts";
 import { stopEvidence } from "../shared/schedule-stop.ts";
 import type { AppId, ApprovalPart, Chat, ScheduleApproval, ScheduledTask } from "../shared/types.ts";
@@ -172,8 +174,8 @@ async function changeLaw({ call, review, broker }: Fixture, app: AppId, specs: (
   assert.deepEqual([after.error, after.cards.length, after.prompts.length, after.sent], [undefined, 0, 0, 1], tool + " is settled");
   await automaticLaw({ call, broker }, app, specs, tool, args);
 }
-/** An automatic run never makes a change that was only saved in a chat. Saving it once on the stopped card is enough for the next run,
- * whether the runtime or the vault stopped it. */
+/** An automatic run follows a routine edit allowed in chat. It never makes any other change that was only saved in a chat.
+ * Saving one on the stopped card is enough for the next run, whether the runtime or the vault stopped it. */
 async function automaticLaw({ call, broker }: Pick<Fixture, "call" | "broker">, app: AppId, specs: () => ToolSpec[], tool: string, args: () => Promise<Record<string, unknown>> | Record<string, unknown>) {
   const { grants } = broker.broker["transactions"];
   const state = user(LOCAL_USER);
@@ -181,9 +183,20 @@ async function automaticLaw({ call, broker }: Pick<Fixture, "call" | "broker">, 
   const forget = () => { grants.changes.clear(); commitConnectionPolicy(connection(app), { standing: [] }); };
   for (const stopper of ["runtime", "vault"] as const) {
     forget();
-    if (stopper === "vault") await call(specs(), tool, await args(), "always");
     const where = `${tool} ${JSON.stringify(await args())}, stopped by the ${stopper}`;
     const automatic = async () => call(specs(), tool, await args(), "once", "automatic");
+    if (stopper === "vault") {
+      const { schedules, ...access } = (await call(specs(), tool, await args(), "always")).cards[0]!.changeAccess!;
+      const routine = access.changes.every(isRoutineEdit);
+      assert.equal(schedules, routine || undefined, where + ": the chat card names scheduled tasks only for routine edits");
+      if (routine) {
+        const followed = await automatic();
+        assert.deepEqual([followed.error, followed.cards.length, followed.prompts.length, followed.sent], [undefined, 0, 0, 1], where + ": follows chat");
+        // As it was saved before routine edits covered schedules.
+        grants.changes.clear();
+        grants.changes.save(access);
+      }
+    }
     const stopped = await automatic();
     assert.deepEqual([stopped.cards.length, stopped.prompts.length, stopped.sent], [0, 0, 0], where);
     assert.deepEqual([Boolean(stopped.stop?.remember), Boolean(stopped.stop?.refused), stopped.stop?.oneTimeReason],
@@ -378,7 +391,8 @@ it("scheduled runs: a covered read runs silently and a change stops with a reaso
   const f = setup(t);
   const specs = hosted(t, f);
   await f.call(specs(), BATCH, batch(readMail));
-  const result = await scheduledLaw(f, "gmail", specs, BATCH, () => batch(label));
+  const result = await scheduledLaw(f, "gmail", specs, BATCH, () => batch(step("GMAIL_SEND_EMAIL", "gmail",
+    { recipient_email: "friend@example.test", subject: "Planning", body: "Hello", include_signature: false })));
   assert.match(result.error!, /needs you|person|approv|permission/i);
   // The read saved in chat covers the schedule too, so nobody approves the same account twice.
   for (const run of ["automatic", "manual", "automatic"] as const) {
@@ -391,6 +405,50 @@ it("scheduled runs: a covered read runs silently and a change stops with a reaso
   assert.deepEqual([Boolean(stopped.error), stopped.sent], [true, 0], "Ask first pauses an automatic run");
   assert.equal((await f.call(specs(), BATCH, batch(readMail), "once", "manual")).cards.length, 1, "Run now asks");
   assert.equal((await f.call(specs(), BATCH, batch(readMail))).cards.length, 0, "chats keep their own choice");
+});
+
+it("routine edits in scheduled runs follow chat, and Ask first stops them there alone", { timeout: 30000 }, async t => {
+  const f = setup(t);
+  t.mock.method(DirectAccounts.prototype, "directMailOp", async ({ op }: { op: string }) => { f.sent.push(op); return { note: "Done" }; });
+  await upsertDirectSecretAsync(LOCAL_USER, { app: "imap-mail", email: "owner@example.test", password: "fixture-secret", imapHost: "in.example.test", smtpHost: "out.example.test" });
+  ready("imap-mail");
+  const hostedSpecs = hosted(t, f);
+  const { grants } = f.broker.broker["transactions"];
+  const state = user(LOCAL_USER);
+  for (const [app, specs, tool, args] of [
+    ["imap-mail", () => buildDirectMailTools("imap-mail"), "imap_mail_update_message", { uid: 7, uid_validity: "1", action: "mark_read" }],
+    ["gmail", hostedSpecs, BATCH, batch(label)],
+  ] as const) {
+    for (const id of ["composio", app]) setScheduledAccess(state, id, true);
+    const conn = connection(app);
+    const run = async (mode: Mode, answer: Answer = "deny") => {
+      const r = await f.call(specs(), tool, args, answer, mode);
+      return { ...r, seen: [r.cards.length, r.prompts.length, r.sent] };
+    };
+    // Settings → Changes → Allow routine edits, saved by the runtime and the vault.
+    commitConnectionPolicy(conn, { access: "write", standing: [] });
+    const accounts = conn.accounts!.map(account => ({ app, connectedAt: account.connectedAt!,
+      fingerprint: digest(app === "gmail" ? account.composioId! : account.id), changes: [{ kind: "write" as const }] }));
+    for (const access of accounts) grants.changes.save({ ...access, schedules: true });
+    for (const mode of ["chat", "automatic", "manual"] as const) assert.deepEqual((await run(mode)).seen, [0, 0, 1], `${app} ${mode}`);
+
+    setScheduledReadChoice(state, app, "allow");
+    assert.deepEqual((await run("automatic")).seen, [0, 0, 1], app + ": Always allow is about reads, so edits still follow chat");
+
+    setScheduledReadChoice(state, app, "ask");
+    const stopped = await run("automatic");
+    assert.deepEqual([stopped.seen, stopped.stop?.permissionId], [[0, 0, 0], undefined], app + ": nothing to save that the next run would ignore");
+    const asked = await run("manual", "once");
+    assert.deepEqual([asked.seen[0], asked.sent, asked.cards[0]?.canAlways ?? false], [1, 1, false], app + ": a person running the task is asked");
+    assert.ok(asked.cards[0]?.fields.some(field => /Ask first/.test(field.value)), app + ": the card says which setting asks");
+    assert.deepEqual((await run("chat")).seen, [0, 0, 1], app + ": chats keep their own choice");
+
+    setScheduledReadChoice(state, app, "inherit");
+    assert.deepEqual((await run("automatic")).seen, [0, 0, 1], app);
+    commitConnectionPolicy(conn, { access: "ask" });
+    grants.changes.clear();
+    assert.deepEqual((await run("automatic")).seen, [0, 0, 0], app + ": asking in chat stops a task");
+  }
 });
 
 it("mail changes follow the common rule, whatever they do and wherever they put the message", { timeout: 30000 }, async t => {

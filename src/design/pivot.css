@@ -1,9 +1,9 @@
 /* Pages side by side under a row of names. The script only sets where things are; how they look is here. */
 
-.pivot-view { position: relative; display: flex; height: 100%; min-width: 0; flex-direction: column; overflow: hidden; background: var(--bg); container: pivot / inline-size; }
+.pivot-view { position: relative; display: flex; height: 100%; min-width: 0; flex-direction: column; overflow: hidden; background: radial-gradient(150% 34rem at 28% -7rem, var(--light), transparent) var(--bg); container: pivot / inline-size; }
 
 /* Two layers of large shapes, wide enough for every tab. They move slower than the pages, each at its own speed. */
-.pivot-shapes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.pivot-shapes { position: absolute; inset: 0; overflow: hidden; opacity: 0.7; pointer-events: none; }
 .pivot-shapes span { position: absolute; inset: 0 auto 0 0; width: 420cqw; background: var(--shape); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2400 800' preserveAspectRatio='xMinYMin slice'%3E%3Cpath d='M400 240h250v147h236V240h250v456a368 368 0 0 1-736 0zM1600-96h250V51h236V-96h250v456a368 368 0 0 1-736 0z'/%3E%3C/svg%3E") top left / auto 100% repeat-x; will-change: transform; }
 .pivot-shapes span + span { background: var(--shape-2); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2400 800' preserveAspectRatio='xMinYMin slice'%3E%3Cpath d='M1440 16v288a238 238 0 0 1-476 0h123a115 115 0 0 0 230 0V16zM240 208v288a238 238 0 0 1-476 0h123a115 115 0 0 0 230 0V208zM2640 208v288a238 238 0 0 1-476 0h123a115 115 0 0 0 230 0V208z'/%3E%3C/svg%3E"); }
 
@@ -30,7 +30,7 @@
 
 /* The names above are the title, and the shapes behind belong to all pages, so a page inside brings neither. */
 .pivot-page > .page { background: none; }
-.pivot-page > .page::before { content: none; }
+.pivot-page > .page::before, .pivot-page > .page::after { content: none; }
 .pivot-page .page-head { align-items: center; padding-top: 0; padding-bottom: 0.25rem; }
 .pivot-page .page-head > :first-child { min-width: 0; flex: 1 1 auto; }
 /* A short line on how things stand shares its line with the buttons. A description gets its own. */

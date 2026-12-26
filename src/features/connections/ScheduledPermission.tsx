@@ -15,6 +15,8 @@ export interface ScheduledChoice {
   /** The permission chats use now, in the words its own settings use. */
   chat: string;
   chatAllows: boolean;
+  /** An app's changes, which this choice also covers: what chats may do now, and what each answer means for them. */
+  changes?: { chat: string; hints: Record<ScheduledReadChoice, string> };
   value: ScheduledReadChoice;
   /** Connected, turned on and able to run. Only then can the choice be widened. */
   usable: boolean;
@@ -32,10 +34,10 @@ export function scheduledOptions(t: ReturnType<typeof useT>, { value, usable, ch
     disabled: !usable && value !== choice && (choice === "allow" || (choice === "inherit" && chatAllows)) }));
 }
 
-export function ScheduledPermissionSelect({ choice, unconfirmed }: { choice: ScheduledChoice; unconfirmed?: boolean }) {
+export function ScheduledPermissionSelect({ choice, unconfirmed, unconfirmedEdits }: { choice: ScheduledChoice; unconfirmed?: boolean; unconfirmedEdits?: boolean }) {
   const t = useT();
   const [saving, setSaving] = useState(false);
-  const { value, usable, label } = choice;
+  const { value, usable, label, changes } = choice;
   // The row already says why an unusable connector cannot run.
   if (!usable && value !== "allow") return null;
   const options = scheduledOptions(t, choice);
@@ -48,7 +50,10 @@ export function ScheduledPermissionSelect({ choice, unconfirmed }: { choice: Sch
   return (
     <div className="mt-2 space-y-1.5 border-t border-line/60 pt-2.5" data-consent-control={consentControlId(choice.kind)}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <span className="min-w-0 text-xs text-ink-3">{t("schedules.inChat", { permission: choice.chat })}</span>
+        <span className="min-w-0 text-xs text-ink-3">
+          {t(changes ? "schedules.inChat.reads" : "schedules.inChat", { permission: choice.chat })}
+          {changes && <span className="block">{t("schedules.inChat.changes", { permission: changes.chat })}</span>}
+        </span>
         {!usable ? (
           <InactiveScheduledGrant label={label} reason={choice.inactive} disabled={saving} onRevoke={() => void change("revoke")} />
         ) : (
@@ -58,7 +63,10 @@ export function ScheduledPermissionSelect({ choice, unconfirmed }: { choice: Sch
           </Select>
         )}
       </div>
-      {usable && <p className="text-xs text-ink-3">{unconfirmed ? t("schedules.unconfirmed") : choice.hints[value]}</p>}
+      {usable && <p className="text-xs text-ink-3">
+        {unconfirmed ? t("schedules.unconfirmed") : choice.hints[value]}
+        {changes && " " + (unconfirmedEdits && value !== "ask" ? t("schedules.edits.unconfirmed") : changes.hints[value])}
+      </p>}
     </div>
   );
 }

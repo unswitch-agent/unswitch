@@ -203,6 +203,7 @@ export const en = {
   "connector.review.truncated": "Some deeply nested fields were truncated. Review the complete details below.",
   "connector.review.unverifiedChat": "This operation has no verified effect in the connector catalog. Approval covers this call once unless you allow it for this conversation.",
   "connector.review.unverifiedOnce": "This operation has no verified effect in the connector catalog. Approval covers this call once.",
+  "connector.review.askFirstTasks": "This app is set to Ask first for scheduled tasks. You can change that under Scheduled task access.",
   "connector.review.why": "Why asking",
   "connector.review.write": "Make this change with {app}?",
 

@@ -102,7 +102,7 @@ it("a manual run can save the change for the automatic ones", { timeout: 20000 }
   assert.deepEqual([await f.quiet({ run: inTask(true) }), await f.quiet()], [true, true]);
 });
 
-it("Settings allows a change in chats only", { timeout: 20000 }, async t => {
+it("Settings allows a change with a permission of its own in chats only", { timeout: 20000 }, async t => {
   const f = await fixture(t);
   await f.sign("connections/imap-mail", { standingDecision: { ...f.grant(), allow: true } }, "PATCH");
   assert.deepEqual([await f.quiet(), await f.quiet({ run: inTask(true) })], [true, false]);
@@ -182,6 +182,38 @@ it("routine edits cover ordinary edits only, until the access mode changes", { t
   assert.deepEqual([covered([{ kind: "write" }]), covered([send()]), covered([{ kind: "write" }, send()])], [true, false, false]);
   await f.sign("connections/imap-mail", { access: "ask" }, "PATCH");
   assert.equal(covered([{ kind: "write" }]), false);
+});
+
+it("a routine edit is allowed for chats and scheduled tasks at once, wherever it is saved", { timeout: 20000 }, async t => {
+  const f = await fixture(t);
+  const { grants } = f.broker.broker["transactions"];
+  const edit = [{ kind: "write" as const }];
+  // The vault's own answer, for a chat and for an automatic run.
+  const covered = (list: AccountChange[] = edit, account = f.account) =>
+    [false, true].map(schedules => Boolean(grants.changes.covered([f.access(account, list)], schedules)));
+  const settings = (body: object) => f.sign("connections/imap-mail", body, "PATCH");
+  const { sensitive: _, ...account } = f.grant();
+  const decision = { ...account, kind: "write" };
+
+  await settings({ access: "write" });
+  assert.deepEqual([covered(), covered(edit, f.other)], [[true, true], [true, true]], "Allow routine edits, for every account");
+  assert.deepEqual(covered([send()]), [false, false], "sending keeps its own permission");
+  await settings({ access: "ask" });
+  assert.deepEqual(covered(), [false, false], "Ask by default ends both");
+  await settings({ standingDecision: { ...decision, allow: true } });
+  assert.deepEqual([covered(), covered(edit, f.other)], [[true, true], [false, false]], "an exception for one account");
+  await settings({ standingDecision: { ...decision, allow: false } });
+  assert.deepEqual(covered(), [false, false]);
+  // The broker's own card in a chat names the same reach before the click.
+  assert.equal(grants.changes.offer([f.access(f.account, edit)])?.schedules, true);
+  assert.equal(grants.changes.offer([f.access()])?.schedules, undefined, "a send saved in a chat stays there");
+  assert.equal(grants.changes.offer([f.access(f.account, [...edit, send()])])?.schedules, undefined, "so does a card that includes one");
+
+  // Before routine edits covered tasks, they were saved for chats alone. Nothing widens those until the person saves again.
+  await f.card({ changeAccess: f.access(f.account, edit) });
+  assert.deepEqual(covered(), [true, false]);
+  await settings({ access: "write" });
+  assert.deepEqual([covered(), (await f.list()).saved.map(row => row.reach)], [[true, true], ["everywhere", "everywhere"]]);
 });
 
 it("a withdrawal while a covered change waits stops it", { timeout: 20000 }, async t => {

@@ -6,14 +6,14 @@ import { type CSSProperties, Suspense, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { classifyTodayInbox } from "@shared/today-inbox";
 import type { TodayView } from "@shared/types";
-import { type AppTileName, START_TILES, type StartTile, type StartTileName } from "@shared/start-layout";
+import { isAppTile, START_TILES, startsAt, type StartTile, type StartTileName } from "@shared/start-layout";
 import { openTile } from "@/app/openTile";
-import { isLive, PLACES, usePlaces, useStartLayout } from "@/app/places";
+import { PLACES, usePlaces, useStartLayout } from "@/app/places";
 import { useWaiting } from "@/app/waiting";
 import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, EmptyState, Modal, Notice, Page } from "@/design/ui";
 import { NewChatComposer } from "@/features/chat/NewChatComposer";
-import { usePageCurrent, useTasksCurrent } from "@/features/pages/livePages";
+import { useTasksCurrent } from "@/features/pages/livePages";
 import { toneOf } from "@/features/tiles/savedTiles";
 import { AppTiles } from "@/features/tiles/TileWords";
 import { jobTitle } from "@/features/today/jobText";
@@ -21,7 +21,7 @@ import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { EditTile } from "./EditTile";
 import { StartTileFace } from "./StartTile";
-import { useAppTiles } from "./useAppTiles";
+import { useOwnTiles } from "./useOwnTiles";
 import { useStartToday } from "./useStartToday";
 
 const AddTile = lazyImport(() => import("./AddTile"), m => m.AddTile);
@@ -72,25 +72,22 @@ export function StartPage() {
   const placeOf = usePlaces();
   const { layout, broken, save: store } = useStartLayout();
   const before = useApp(s => s.settings.startUndo);
+  const turns = useApp(s => s.settings.tilesTurn !== false);
   const { view, problem, reload, now } = useStartToday();
-  const contentOf = useAppTiles(view, problem, now);
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<"add" | "reset" | null>(null);
   const [said, setSaid] = useState("");
   const [dragged, setDragged] = useState<StartTileName | null>(null);
   const wall = useRef<HTMLUListElement>(null);
-  const shows = (id: "tile_calendar" | "tile_tasks" | "tile_inbox", brief = true) => layout.tiles.some(tile => tile.name === id && tile.size !== "small" || brief && tile.name === "brief");
-  // Only what is free to read. The pages themselves also look at accounts that count against a limit.
-  usePageCurrent("calendar", shows("tile_calendar"), true);
-  usePageCurrent("inbox", shows("tile_inbox", false), true);
-  useTasksCurrent(shows("tile_tasks"));
+  useTasksCurrent(layout.tiles.some(tile => tile.name === "tile_tasks" && tile.size !== "small" || tile.name === "brief"));
 
   const { tiles } = layout;
+  const contentOf = useOwnTiles(tiles, view, problem, now);
   // A tile for something that is turned off keeps its place in the file and comes back with it.
   const shown = tiles.flatMap(tile => { const place = placeOf(tile.name); return place ? [{ tile, place }] : []; });
   const label = (name: StartTileName) => placeOf(name)?.name ?? "";
   useFlip(wall, tiles.map(({ name, size }) => `${name} ${size}`).join());
-  useLiveTiles(wall, !editing);
+  useLiveTiles(wall, { lean: !editing, turn: turns && !editing });
 
   const save = (next: readonly StartTile[], message: string) => {
     void store({ ...layout, tiles: next });
@@ -108,13 +105,13 @@ export function StartPage() {
     save(next, t("start.moved", { name: label(name), position, total: shown.length }));
   };
   const remove = (name: StartTileName) => save(tiles.filter(tile => tile.name !== name), t("start.removed", { name: label(name) }));
-  /** The size its type is made for, or a small square for a shortcut. */
-  const startsAt = (name: StartTileName): TileSize => {
-    const type = name === "brief" ? "today" : saved.find(tile => tile.id === name)?.content.type;
-    return type ? TILE_CATALOG[type].startsAt : isLive(name) ? "medium" : "small";
+  /** The size its type is made for. */
+  const firstSize = (name: StartTileName): TileSize => {
+    const type = saved.find(tile => tile.id === name)?.content.type;
+    return type ? TILE_CATALOG[type].startsAt : isAppTile(name) ? startsAt(name) : "medium";
   };
-  const add = (name: StartTileName) => save([...tiles, { name, size: startsAt(name) }], t("start.added", { name: label(name) }));
-  const missing = [...saved.map(tile => tile.id), ...Object.keys(START_TILES) as AppTileName[]].filter(name => placeOf(name) && !tiles.some(tile => tile.name === name));
+  const add = (name: StartTileName) => save([...tiles, { name, size: firstSize(name) }], t("start.added", { name: label(name) }));
+  const missing = [...saved.map(tile => tile.id), ...START_TILES].filter(name => placeOf(name) && !tiles.some(tile => tile.name === name));
 
   const addButton = <Button id="start-add" className="min-h-11" icon={<Plus className="size-4" aria-hidden />} onClick={() => setDialog("add")}>{t("start.add")}</Button>;
   return (
@@ -147,7 +144,7 @@ export function StartPage() {
                 const neighbor = shown[index + 1] ?? shown[index - 1];
                 const look = {
                   className: editing ? "uc-tile start-tile" : "uc-tile uc-tile-live start-tile", "data-size": size, "data-tile": name, "data-flip": name,
-                  "data-tone": place.saved ? toneOf(place.saved) : name in PLACES ? PLACES[name as AppTileName].tone : "paper",
+                  "data-tone": place.saved ? toneOf(place.saved) : isAppTile(name) ? PLACES[name].tone : "paper",
                   // Tiles further to the right travel further when a tab moves, up to a point.
                   "data-depth": (0.12 + (index % 5) * 0.055).toFixed(3),
                   style: { "--i": index } as CSSProperties,

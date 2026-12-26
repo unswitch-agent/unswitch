@@ -88,7 +88,7 @@ it("says how to take a change back, and that is a click of its own", { timeout: 
   f.asked.length = 0;
   f.answers(op => op === "placement" ? { folder: "INBOX", kind: "share" } : { note: "ok" });
   const back = await f.send("pages/inbox/changes", undo[0]!);
-  assert.deepEqual([back.status, back.json], [200, { ok: true }], "this server didn't say where they went, so it can't be offered again");
+  assert.deepEqual([back.status, Object.keys(back.json)], [200, ["ok", "revision"]], "this server didn't say where they went, so it can't be offered again");
   assert.deepEqual(f.asked, [{ op: "placement", args: { action: "move", destination_folder: "INBOX" } },
     { op: "update", args: { folder: "Trash", uids: [41, 42], uid_validity: "3", action: "move", destination_folder: "INBOX", reviewedPlacement: { folder: "INBOX", kind: "share" } } }]);
   f.answers(op => op === "placement" ? { folder: "Trash", kind: "delete" } : { note: "ok", moved: { folder: "Trash", uidValidity: "3", uids: [41] } });

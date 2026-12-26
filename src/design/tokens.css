@@ -2,6 +2,7 @@
 @import "@fontsource-variable/inter/opsz.css";
 @import "@unswitch/cards/styles/tiles.css" layer(components);
 @import "./tile.css" layer(components);
+@import "./colors.css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
@@ -10,6 +11,7 @@
    accent and a soft blue canvas. The site has no dark theme, so the dark
    values below are derived from the same hues.
    Every text/background pair meets WCAG AA.
+   The other theme colors someone can choose are in colors.css.
 
    Every page is one flat canvas (--bg) with paper tiles on it (--surface).
    Corners are crisp: 4px on what lies on the page and 8px on what floats above
@@ -51,6 +53,8 @@
   --tile-hot: #c2381f;
   --tile-deep: #10213c;
   --tile-tint: #c8d8f3;
+  /* The page is lit from above, and the light is gone where the message box begins. */
+  --light: color-mix(in oklab, #fff 85%, var(--bg));
   --shape: #e2eaf7;
   --shape-2: #dce6f6;
   --ease: cubic-bezier(0.16, 0.84, 0.24, 1);
@@ -84,6 +88,7 @@
   --scrim: rgba(3, 8, 18, 0.62);
   --tile-deep: #1d2b49;
   --tile-tint: #14305f;
+  --light: color-mix(in oklab, var(--tile-accent) 24%, var(--bg));
   --shape: #0f1829;
   --shape-2: #131f36;
   color-scheme: dark;

@@ -74,7 +74,7 @@ import type {
   SignInState,
   VerifyResult,
 } from "../../shared/types.ts";
-import type { AccountPage, PageAccount, Pages, TasksPage } from "../../shared/pages.ts";
+import type { AccountPage, NothingNew, PageAccount, Pages, SeenOn, TasksPage } from "../../shared/pages.ts";
 import type { NewTileInput, SavedTile, TilePatch } from "../../shared/tiles.ts";
 import { currentLiveOwner } from "./live-owner.ts";
 import { downloadBlob } from "./download.ts";
@@ -710,9 +710,9 @@ export const api = {
   deleteTodayRuns: (runIds: string[]) =>
     apiRequest<TodayView & { deletedCount: number; deletedItemCount: number }>("POST", "/today/runs/batch-delete", { runIds }),
   showOnPage: <P extends AccountPage>(page: P, accounts: PageAccount[], show: boolean) => apiRequest<Pages[P]>("PUT", `/pages/${page}/accounts`, { accounts, show }),
-  refreshPage: <P extends AccountPage>(page: P, options: { force?: boolean; free?: boolean }) => apiRequest<Pages[P]>("POST", `/pages/${page}/refresh`, options),
+  /** `have`: the revision the window has, so an answer without news is short. */
+  refreshPage: <P extends AccountPage>(page: P, options: { force?: true; seen?: SeenOn; have?: number }) => apiRequest<Pages[P] | NothingNew>("POST", `/pages/${page}/refresh`, options),
   tasksPage: () => apiRequest<TasksPage>("GET", "/pages/tasks"),
-  addPageTask: (title: string) => apiRequest<TasksPage>("POST", "/pages/tasks", { title }),
   setPageTask: (id: string, status: "todo" | "doing" | "done") => apiRequest<TasksPage>("PATCH", `/pages/tasks/${encodeURIComponent(id)}`, { status }),
   chooseTasksNote: (path: string) => apiRequest<TasksPage>("PUT", "/pages/tasks/note", { path }),
   createTile: (body: NewTileInput) => apiRequest<SavedTile>("POST", "/tiles", body),

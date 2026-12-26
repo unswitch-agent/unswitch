@@ -8,9 +8,12 @@ export interface AccountChange { kind: ActionKind; sensitive?: Pick<SensitiveSco
 /** The account is an opaque digest. Provider handles never travel on a card. */
 export interface AccountChanges {
   app: AppId; fingerprint: string; connectedAt?: number; changes: AccountChange[];
-  /** The card said that the choice also covers enabled scheduled tasks. Without it, a choice covers chats only. */
+  /** The choice also covers enabled scheduled tasks, and its card said so. Without it, a choice covers chats only. */
   schedules?: true;
 }
+
+/** A plain change with no permission of its own, such as marking mail as read. Chats and scheduled tasks share one choice for these. */
+export const isRoutineEdit = (change: { kind: ActionKind; sensitive?: unknown }): boolean => change.kind === "write" && !change.sensitive;
 
 const only = (value: Record<string, unknown>, ...keys: string[]) => Object.keys(value).every(key => keys.includes(key));
 
