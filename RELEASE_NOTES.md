@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **Scheduled tasks use the permissions you already gave.** A routine edit you allowed before v0.1.21, such as marking mail as read, now works in scheduled tasks without confirming it again. That includes one saved on a card that said **Chats only**. To keep these edits out of tasks, choose **Ask first** for the app under **Scheduled task access**. Tasks that run on Claude Code, and tasks you retry from their chat, now find the permissions saved for scheduled tasks too.
+- **You can't go back to an earlier version.** On its first start, this version saves each chat in its own encrypted file, so replies save faster. Earlier versions then refuse to open the profile. To keep a way back, stop Unswitch before you update and run `unswitch storage backup NEW_DIRECTORY`. Your current version can restore that backup into a new folder.
+- **Upgrading from v0.1.3 or earlier takes one more step.** This version no longer converts a profile that is not encrypted. Open it once with v0.1.22 first, then update. An older profile is left as it is, and Unswitch says so when it starts.
 
 ## v0.1.22
 

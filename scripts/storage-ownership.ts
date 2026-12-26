@@ -1,7 +1,7 @@
 // Audit direct writers in the server, including non-TypeScript worker entry
 // points. Adding a path here requires classifying its data and recovery owner.
 const writers = new Set([
-  // Ciphertext, headers, checkpoints, provisioning and encrypted migration.
+  // Ciphertext, headers, checkpoints and provisioning.
   "store/private.ts",
   "store/db.ts",
   "store/credentials.ts",
@@ -9,19 +9,16 @@ const writers = new Set([
   "store/keyring/index.ts",
   "store/keyring/windows.ts",
   "store/profile.ts",
-  "store/profile-migration.ts",
+  "store/profile-setup.ts",
   "store/profile-files.ts",
   "store/profile-restore.ts",
-  "store/profile-logs.ts",
-  "store/profile-copy.ts",
   "store/profile-backup.ts",
   "store/sealed-archive.ts",
   "store/sealed-blobs.ts",
   "store/sealed-vector-cache.ts",
   "store/sealed-mail-cache.ts",
-  "notes/migration.ts",
   "broker/child-volumes.ts",
-  "broker/child-volume-migration.ts",
+  "broker/child-volume-import.ts",
   // Encrypted child scratch, sandboxed Notes objects and explicit external writes.
   "broker/claude-egress.ts",
   "broker/spawner.ts",
@@ -30,8 +27,7 @@ const writers = new Set([
   // Public packages, model/version stamps, isolation probes and in-memory WASM.
   "broker/main.ts", // Launcher readiness metadata, replaced on each authenticated startup.
   "broker/browser-guest-installer.ts",
-  "desktop/input-helper-binary.ts",
-  "desktop/observer-binary.ts",
+  "desktop/mac-helper-binary.ts",
   "documents/recognize.mjs",
   "files/sandbox/self-test.ts",
   "guest/browser-alpine-cache.ts",

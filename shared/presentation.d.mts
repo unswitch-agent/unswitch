@@ -130,4 +130,4 @@ export interface PresentationSourceInput {
 
 export function compilePresentation(source: PresentationSourceInput): CompiledPresentation;
 
-export { isNumericCell, presentationToMarkdown } from "./presentation/markdown.mjs";
+export { isNumericCell } from "./presentation/markdown.mjs";

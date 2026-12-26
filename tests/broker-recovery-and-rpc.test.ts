@@ -15,7 +15,7 @@ import { garminPlugin } from "../plugins/garmin/server.ts";
 import { ouraPlugin } from "../plugins/oura/server.ts";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
 import { pluginContextFor } from "../server/core/plugins.ts";
-import { parseADResult } from "../plugins/fastforward/core/agent-desktop-cli.ts";
+import { parseADResult } from "../server/desktop/agent-desktop-parse.ts";
 import { claudeCommand, parseClaudeInvocation } from "../server/broker/claude-invocation.ts";
 import { DesktopAuthority, inventoryError } from "../server/broker/desktop-authority.ts";
 import { HostPermissions, hostPromptCommand } from "../server/broker/host-permissions.ts";
@@ -1445,7 +1445,7 @@ describe("Harness 2B: Broker RPC, downloads, LLM allowlist, Composio, CalDAV, we
     skip: process.platform !== "darwin" || !canRunLiveSandbox(),
     timeout: 20_000,
   }, async (t) => {
-    const { swiftSourceFiles } = await import("../server/desktop/observer-binary.ts");
+    const { observerBinary } = await import("../server/desktop/mac-helper-binary.ts");
     const { fileSha256 } = await import("../server/security/sealed-binary.ts");
     const { attachJsonLineReader } = await import("../server/workers/framing.mjs");
 
@@ -1475,7 +1475,7 @@ describe("Harness 2B: Broker RPC, downloads, LLM allowlist, Composio, CalDAV, we
 
     const swiftDir = join(process.cwd(), "plugins/fastforward/native");
     const h = createHash("sha256");
-    for (const name of swiftSourceFiles()) {
+    for (const name of observerBinary.sources()) {
       const f = join(swiftDir, name);
       if (existsSync(f)) {
         h.update(name);

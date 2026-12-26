@@ -1,10 +1,9 @@
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { ownsWebPermission, type BuiltInConnectorId } from "../../shared/types.ts";
-import { type WebPolicyCommit, exactWebPermission } from "../security/web-policy-ops.ts";
+import { type WebPolicyCommit } from "../security/web-policy-ops.ts";
 import { emit, save, user, type UserState } from "./db.ts";
 
 export { httpTarget } from "../../shared/http-target.ts";
-export { exactWebPermission };
 
 /** Look up display text only for the requested connector's active permissions (`F338`: legacy labels backfilled once in db migrate()). */
 export function webPermissionLabels(userId: string, connector: BuiltInConnectorId): Record<string, string> {

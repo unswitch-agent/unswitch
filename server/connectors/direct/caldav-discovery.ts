@@ -2,8 +2,16 @@ import { getBrokerClient } from "../../broker/client.ts";
 import type { DirectAccountSecret } from "./store.ts";
 import { assertCalDavBase, assertCalDavUrl } from "./caldav-url.ts";
 import { calendarDiscovery, type CalDavCalendar, type CalendarRequest } from "./caldav-protocol.ts";
-export { calendarDiscovery, calendarRequest, calendarUrl, davResponses, directChildTag, findFirstTag, parseDavXml,
-  type CalDavCalendar, type CalendarRequest } from "./caldav-protocol.ts";
+export {
+  calendarDiscovery,
+  calendarRequest,
+  calendarUrl,
+  davResponses,
+  directChildTag,
+  findFirstTag,
+  type CalDavCalendar,
+  type CalendarRequest,
+} from "./caldav-protocol.ts";
 
 /** Discover only during initial setup. Subsequent calls always use the verified vault endpoint. */
 export async function calendarServiceForSetup(account: DirectAccountSecret): Promise<string> {

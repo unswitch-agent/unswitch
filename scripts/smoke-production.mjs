@@ -50,8 +50,8 @@ const smokeEnv = {
   UNSWITCH_PORT: String(port),
   UNSWITCH_SMOKE_KEYRING_FILE: keyringFile,
 };
-// Seed both owners of a confirmed folder. Leave a second, broker-only grant to exercise
-// startup recovery after an interrupted enrollment. Neither path may prompt the host.
+// Set up the profile, then seed both owners of a confirmed folder. Leave a second, broker-only grant to
+// exercise startup recovery after an interrupted enrollment. Neither path may prompt the host.
 execFileSync(
   process.execPath,
   [
@@ -61,16 +61,22 @@ execFileSync(
     keyringFixture,
     "--input-type=module",
     "-e",
-    `import { EncryptedVaultStore } from "./server/store/credentials.ts";
+    `import { hostOptions } from "./server/broker/storage-setup.ts";
+   import { EncryptedVaultStore } from "./server/store/credentials.ts";
    import { HostPermissions } from "./server/broker/host-permissions.ts";
    import { addVerifiedFolder } from "./server/files/grants.ts";
-   import { LOCAL_USER } from "./server/store/db.ts";
-   const vault = new EncryptedVaultStore(process.env.UNSWITCH_DATA_DIR);
+   import { flush, LOCAL_USER } from "./server/store/db.ts";
+   import { unlockProfile } from "./server/store/profile.ts";
+   const dir = process.env.UNSWITCH_DATA_DIR;
+   const profile = await unlockProfile(dir, hostOptions(dir));
+   const vault = new EncryptedVaultStore(dir, undefined, profile.vaultKey);
    vault.writeBlob("smoke:fixture", { marker: "disposable" });
-   const hp = new HostPermissions(process.env.UNSWITCH_DATA_DIR + "/broker-private", () => {}, async () => {}, async () => {}, (d) => vault.hmacForPurpose("host-permissions", d));
+   const hp = new HostPermissions(dir + "/broker-private", () => {}, async () => {}, async () => {}, (d) => vault.hmacForPurpose("host-permissions", d));
    const verified = await hp.setFolder(process.argv[1], "write");
    addVerifiedFolder(LOCAL_USER, verified, "write");
-   await hp.setFolder(process.argv[2], "read");`,
+   await hp.setFolder(process.argv[2], "read");
+   flush();
+   profile.close();`,
     canonical,
     orphan,
   ],

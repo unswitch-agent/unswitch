@@ -9,11 +9,18 @@ import { credentialFinding } from "../server/disclosure/precheck.ts";
 import { isSafeSandboxPath, parseRemoteEnvelope, REMOTE_READ_PYTHON_CORE, resolveBrokerOffload } from "../server/broker/composio-offload.ts";
 import { cleanRequest } from "../server/connectors/composio/index.ts";
 import {
+  capComposioText,
+  cleanComposioResponse,
   compactPayloadValue,
   MAX_COMPOSIO_RESULT_CHARS,
-  resolveComposioPayload,
   stripHtmlToText,
 } from "../server/connectors/composio/payload.ts";
+
+/** What a tool result becomes before the model reads it. */
+function resolveComposioPayload(result: { text: string; structured: unknown }) {
+  const cleaned = cleanComposioResponse(result.text, result.structured);
+  return { text: capComposioText(cleaned.text), structured: cleaned.structured };
+}
 
 const questionnaire = "https://forms.example.test/start?invite=fixture%2B1&lang=en#questions";
 const button = `<a class="button" HREF='${questionnaire.replace("&", "&amp;")}'><b>Complete</b>&nbsp;<span>questionnaire</span></a>`;

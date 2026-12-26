@@ -175,8 +175,6 @@ export const startup = {
   "chatMenu.moveToProject": "Move to project",
   "chatMenu.changeProject": "Change project",
   "chatMenu.removeFromProject": "Remove from project",
-  "chatMenu.movedToProjectToast": "Moved to {project}.",
-  "chatMenu.removedFromProjectToast": "Removed from project.",
   "chatMenu.renameTitle": "Rename chat",
   "chatMenu.deleteTitle": "Delete this chat?",
   "chatMenu.deleteDescription": "“{title}” and its messages will be deleted. Its files stay in Files, and its saved memories stay in Memory.",
@@ -189,7 +187,7 @@ export const startup = {
   "chatMenu.deselectAll": "Clear",
   "chatMenu.selectedCount": { one: "{count} selected", other: "{count} selected" },
   "chatMenu.moveSelectedShort": "Move",
-  "chatMenu.removedChatsFromProjectToast": { one: "Removed {count} chat from project.", other: "Removed {count} chats from project." },
+  "chatMenu.removedChatsFromProjectToast": { one: "Removed from project.", other: "Removed {count} chats from project." },
   "chatMenu.deletedChatsToast": { one: "Deleted {count} chat.", other: "Deleted {count} chats." },
   // Chat page, Composer, Messages, Parts, Model picker
   "chat.subtitle": "What would you like to get done?",
@@ -246,11 +244,7 @@ export const startup = {
   "chat.activity.workingWithStep": "Working · {step}",
   "chat.activity.failedCount": { one: "{count} failed", other: "{count} failed" },
   // Chat parts (activity, approval, connect, link, audio, memory, errors)
-  "parts.status.running": "in progress",
-  "parts.status.waiting": "waiting for you",
-  "parts.status.done": "done",
   "parts.status.error": "failed",
-  "parts.status.blocked": "not done",
   "parts.technicalDetails": "Technical details",
   "parts.approval.sendYes": "Send",
   "parts.approval.sendNo": "Don't send",
@@ -504,7 +498,7 @@ export const startup = {
   "folders.sandboxEngine.linux": "Linux folder isolation",
   // Projects
   "projects.saveFailed": "The project could not be saved.",
-  "projects.movedChatsToast": { one: "Moved {count} chat to {project}.", other: "Moved {count} chats to {project}." },
+  "projects.movedChatsToast": { one: "Moved to {project}.", other: "Moved {count} chats to {project}." },
   // Memory & Personality
   "memory.suggestions.dismiss": "Dismiss",
   "memory.suggestions.fromExternal": "Verify details",

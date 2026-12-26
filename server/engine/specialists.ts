@@ -1,16 +1,12 @@
-// Phase 4 R4 & R5: Isolated read-only reviewer (depth = 1, deterministic validators first)
-// and bounded parallel read-only children (max 2 concurrent, single parent owns all writes/approvals).
+// Phase 4 R5: Bounded parallel read-only children (depth = 1, max 2 concurrent, single parent owns
+// all writes/approvals).
 
-import { createHash } from "node:crypto";
 import type { JobBudgetLimits, JobBudgetUsage } from "../../shared/types/jobs.ts";
 import type { ModelRef } from "../../shared/types.ts";
 import { BudgetTracker } from "./budget.ts";
-import { type ValidationCheckResult } from "./validators.ts";
 
 export const MAX_DELEGATION_DEPTH = 1;
 export const MAX_CONCURRENT_CHILDREN = 2;
-export const MAX_CORRECTION_CYCLES = 1;
-
 const READ_ONLY_CHILD_ALLOWLIST: ReadonlySet<string> = new Set([
   "recall",
   "notes_read",
@@ -33,13 +29,6 @@ export interface EvidenceRef {
   source: string;
 }
 
-export interface ReviewFinding {
-  assertion: string;
-  evidenceRef: string;
-  status: "supported" | "unsupported" | "contradicted" | "missing";
-  suggestedCorrection?: string;
-}
-
 export interface ChildTaskSpec {
   childId: string;
   role: "reviewer" | "researcher";
@@ -52,20 +41,6 @@ export interface ChildTaskSpec {
   deadlineAt: number;
   budgetSlice: JobBudgetLimits;
   approvedModel: ModelRef;
-}
-
-export interface ReviewReceipt {
-  reviewId: string;
-  contentDigest: string;
-  deterministic: ValidationCheckResult;
-  findings: ReviewFinding[];
-  overallOk: boolean;
-  correctionCyclesUsed: number;
-  reviewerDepth: 1;
-}
-
-export function digestReviewSubject(content: string): string {
-  return createHash("sha256").update(content).digest("hex");
 }
 
 /**
@@ -93,84 +68,6 @@ export function validateChildSpec(spec: ChildTaskSpec): { ok: true } | { ok: fal
     return { ok: false, reason: "Child task deadline has already passed." };
   }
   return { ok: true };
-}
-
-/** R4: Runs deterministic checks FIRST; invokes isolated read-only reviewer only when requested. */
-export async function runIsolatedReviewer(opts: {
-  subjectContent: string;
-  spec: ChildTaskSpec;
-  parentBudget: BudgetTracker;
-  parentCapabilities: ReadonlySet<string>;
-  parentSignal: AbortSignal;
-  getCurrentLeaseGeneration: () => number;
-  runDeterministic: () => Promise<ValidationCheckResult> | ValidationCheckResult;
-  invokeModelReviewer?: (input: {
-    question: string;
-    evidence: EvidenceRef[];
-    capabilities: string[];
-    signal: AbortSignal;
-  }) => Promise<ReviewFinding[]>;
-  correctionCyclesUsed?: number;
-}): Promise<{ ok: true; receipt: ReviewReceipt; childUsage: JobBudgetUsage } | { ok: false; reason: string }> {
-  const valid = validateChildSpec(opts.spec);
-  if (!valid.ok) return valid;
-  const cycles = opts.correctionCyclesUsed ?? 0;
-  if (cycles > MAX_CORRECTION_CYCLES) {
-    return { ok: false, reason: `Maximum review correction cycles (${MAX_CORRECTION_CYCLES}) exceeded.` };
-  }
-  if (opts.parentSignal.aborted) {
-    return { ok: false, reason: "Parent run cancelled before reviewer started." };
-  }
-  const sliced = opts.parentBudget.reserveChildBudget(opts.spec.childId, opts.spec.budgetSlice);
-  if (!sliced.ok) return { ok: false, reason: sliced.reason };
-
-  const contentDigest = digestReviewSubject(opts.subjectContent);
-  const startLease = opts.spec.parentLeaseGeneration;
-  const capabilities = intersectChildCapabilities(opts.parentCapabilities);
-
-  try {
-    const deterministic = await opts.runDeterministic();
-    let findings: ReviewFinding[] = [];
-    if (deterministic.ok && opts.invokeModelReviewer) {
-      if (opts.parentSignal.aborted || opts.getCurrentLeaseGeneration() !== startLease) {
-        return { ok: false, reason: "Parent cancelled or lease superseded during review." };
-      }
-      const raw = await opts.invokeModelReviewer({
-        question: opts.spec.question,
-        evidence: opts.spec.allowedEvidenceRefs,
-        capabilities,
-        signal: opts.parentSignal,
-      });
-      if (opts.parentSignal.aborted || opts.getCurrentLeaseGeneration() !== startLease) {
-        return { ok: false, reason: "Obsolete-generation reviewer result rejected." };
-      }
-      // Keep findings strictly anchored to allowed evidence refs (treated as untrusted evidence).
-      const allowedIds = new Set(opts.spec.allowedEvidenceRefs.map((e) => e.id));
-      findings = raw.filter((f) => allowedIds.has(f.evidenceRef) || f.status === "missing");
-    }
-
-    const overallOk =
-      deterministic.ok && findings.every((f) => f.status === "supported");
-    return {
-      ok: true,
-      receipt: {
-        reviewId: opts.spec.childId,
-        contentDigest,
-        deterministic,
-        findings,
-        overallOk,
-        correctionCyclesUsed: cycles,
-        reviewerDepth: 1,
-      },
-      childUsage: sliced.child.snapshot(),
-    };
-  } finally {
-    opts.parentBudget.releaseChildBudget(opts.spec.childId, sliced.child.snapshot());
-  }
-}
-
-export function isReviewReceiptValid(receipt: ReviewReceipt, currentContent: string): boolean {
-  return receipt.contentDigest === digestReviewSubject(currentContent);
 }
 
 export interface ParallelChildOutcome {

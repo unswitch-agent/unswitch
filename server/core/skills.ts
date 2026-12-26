@@ -220,6 +220,7 @@ function scanSkillsDir(root: string, source: ExtensionSource, locale?: string): 
 
 const builtInCache = new Map<string, readonly LoadedSkill[]>();
 
+/** Only tests use this. @internal */
 export function clearBuiltInSkillsCache(): void {
   builtInCache.clear();
 }

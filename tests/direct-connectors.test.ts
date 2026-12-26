@@ -4,6 +4,7 @@ import { X509Certificate } from "node:crypto";
 import { Readable } from "node:stream";
 import { rootCertificates } from "node:tls";
 import assert from "node:assert/strict";
+import ICAL from "ical.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,15 +13,11 @@ import { after, describe, it } from "node:test";
 const dataDir = mkdtempSync(path.join(os.tmpdir(), "unswitch-direct-"));
 process.env.UNSWITCH_DATA_DIR = dataDir;
 
-const { assertSafeICloudUrl, buildICloudCalendarTools, buildVEventIcs, parseIcsEvents } = await import("../server/connectors/direct/caldav.ts");
-const {
-  buildDirectMailTools,
-  parseSafeRecipients,
-  resolveMailEndpoints,
-  validateLoopbackHost,
-  validateMailHeaderValue,
-  validateMessageId,
-} = await import("../server/connectors/direct/mail.ts");
+const { buildICloudCalendarTools, buildVEventIcs, veventComponents } = await import("../server/connectors/direct/caldav.ts");
+const { assertSafeICloudUrl } = await import("../server/connectors/direct/caldav-url.ts");
+const { buildDirectMailTools, validateLoopbackHost } = await import("../server/connectors/direct/mail.ts");
+const { parseSafeRecipients } = await import("../shared/mail-address.ts");
+const { resolveMailEndpoints, validateMailHeaderValue, validateMessageId } = await import("../server/connectors/direct/mail-rules.ts");
 const {
   buildSafeRfc822,
   MAX_INLINE_MAIL_BYTES,
@@ -389,15 +386,15 @@ describe("direct local connectors (iCloud, Proton Mail, Yahoo Mail)", () => {
       attendees: ["bob@example.com"],
       organizerEmail: "alice@icloud.com",
     });
-    const parsed = parseIcsEvents(ics, "https://p22-caldav.icloud.com/123/evt-1.ics", "Work");
+    const parsed = veventComponents(ics).map(component => new ICAL.Event(component));
     assert.equal(parsed.length, 1);
     assert.equal(parsed[0].uid, "evt-1@unswitch");
     assert.equal(parsed[0].summary, "Design review, Q3");
-    assert.equal(parsed[0].start, "2026-06-15T14:00:00Z");
-    assert.equal(parsed[0].end, "2026-06-15T15:00:00Z");
+    assert.equal(parsed[0].startDate.toString(), "2026-06-15T14:00:00Z");
+    assert.equal(parsed[0].endDate.toString(), "2026-06-15T15:00:00Z");
     assert.equal(parsed[0].location, "Room 4B");
     assert.equal(parsed[0].description, "Walk through roadmap\nBring slides");
-    assert.deepEqual(parsed[0].attendees, ["bob@example.com"]);
+    assert.deepEqual(parsed[0].attendees.map(attendee => attendee.getFirstValue()), ["mailto:bob@example.com"]);
   });
 
   it("permits ~/Library/Mobile Documents/com~apple~CloudDocs while keeping other ~/Library paths blocked", () => {
@@ -498,7 +495,7 @@ describe("direct local connectors (iCloud, Proton Mail, Yahoo Mail)", () => {
 
 describe("iCloud Calendar delete only reaches events this app has listed", () => {
   it("refuses a calendar address, an unlisted event and anything appended, and shows the event's real title", async () => {
-    const { assertICloudEventUrl } = await import("../server/connectors/direct/caldav.ts");
+    const { assertICloudEventUrl } = await import("../server/connectors/direct/caldav-url.ts");
     const calendar = "https://p22-caldav.icloud.com/12345/calendars/home/";
     const event = `${calendar}ABC-123.ics`;
 

@@ -64,10 +64,6 @@ export function isTelebeeReadOperation(name: string): name is TelebeeReadOperati
   return READ_SET.has(name);
 }
 
-export function isTelebeeWriteOperation(name: string): name is TelebeeWriteOperation {
-  return WRITE_SET.has(name);
-}
-
 const ACTION_LABELS: Record<TelebeeOperation, string> = {
   get_balance: "Check balance",
   get_call_settings: "Read call settings",

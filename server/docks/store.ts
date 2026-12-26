@@ -119,7 +119,7 @@ function writeRecord(record: DockRecord, exclusive = false): void {
   const data = Buffer.from(JSON.stringify(record));
   if (data.length > MAX_DOCK_BYTES) throw invalid(`A dock can hold up to ${MAX_DOCK_BYTES / 1024} KB.`);
   brokerDirectory(root);
-  writeBlob(dockFile(record.id), `docks/${record.id}`, data, exclusive);
+  writeBlob(dockFile(record.id), `docks/${record.id}`, data, { exclusive });
 }
 
 const entries = (state: UserState) => state.docks ??= [];

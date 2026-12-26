@@ -25,11 +25,8 @@ import { LIVE_TARGET_NOTICES } from "../server/desktop/window-title.ts";
 import { captureRedactedWindow } from "../plugins/fastforward/desktop-review.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
 import { sanitizeSpawnProfile, SpawnRefusedError } from "../server/broker/spawn-policy.ts";
-import {
-  INPUT_HELPER_BINARY_NAME,
-  resolveInputHelperBinary,
-  verifyInputHelperBinary,
-} from "../server/desktop/input-helper-binary.ts";
+import { inputHelperBinary } from "../server/desktop/mac-helper-binary.ts";
+import { verifyDigestFile } from "../server/security/sealed-binary.ts";
 import {
   ALL_MAC_PROFILES,
   buildDesktopInputMacProfile,
@@ -205,6 +202,31 @@ async function setupAuthority(opts: {
   const scope = await authority.begin("chat_p3_test", new AbortController().signal, false, opts.liveScope?.("chat_p3_test")?.sessionId);
   return { dir, host, authority, scope, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+
+test("a window check that never answers ends with its step and stays visible to a stop meanwhile", { skip: process.platform !== "darwin", timeout: 15_000 }, async t => {
+  const env = await setupAuthority({ fullControl: false });
+  const binary = path.join(env.dir, "agent-desktop");
+  fs.writeFileSync(binary, "#!/bin/sh\nexec /bin/sleep 60\n", { mode: 0o700 });
+  const previous = process.env.UNSWITCH_AGENT_DESKTOP_PATH;
+  process.env.UNSWITCH_AGENT_DESKTOP_PATH = binary;
+  t.after(() => {
+    if (previous === undefined) delete process.env.UNSWITCH_AGENT_DESKTOP_PATH;
+    else process.env.UNSWITCH_AGENT_DESKTOP_PATH = previous;
+    env.cleanup();
+  });
+  // The first command of a conversation makes this folder.
+  fs.mkdirSync(path.join(env.dir, "child-work", "ad-" + env.scope), { recursive: true, mode: 0o700 });
+  const step = new AbortController();
+  const batch = env.authority.runBatch({ scope: env.scope, windowId: "4201", app: "Reader", actions: [{ action: "click", x: 0.1, y: 0.1 }, { action: "click", x: 0.2, y: 0.2 }] }, step.signal);
+  const early = await Promise.race([
+    batch.then(() => "finished", (error: Error) => error.message),
+    (async () => { while (!step.signal.aborted && !env.authority.preparationChildren().length) await new Promise(resolve => setTimeout(resolve, 5)); })(),
+  ]);
+  step.abort();
+  assert.equal(early, undefined, "the check started and is still waiting");
+  await assert.rejects(batch);
+  assert.equal(env.authority.preparationChildren().length, 0);
+});
 
 test("Live Desktop broker can restore a selected unfocused workbook only if its owner and window still match", async () => {
   const live = { sessionId: "fixture_restore", selectedApps: ["Microsoft Excel"], paused: false };
@@ -1209,23 +1231,23 @@ if (process.platform === "darwin") {
     const appPathVar = envName("APP_PATH");
     const prevAppPath = process.env[appPathVar];
     try {
-      const built = await resolveInputHelperBinary(dir);
+      const built = await inputHelperBinary.resolve(dir);
       assert.ok(built.path, built.error ?? "unswitch-input must compile cleanly");
-      const binHashFile = path.join(dir, `${INPUT_HELPER_BINARY_NAME}.bin.sha256`);
-      assert.equal(verifyInputHelperBinary(built.path, binHashFile), true);
+      const binHashFile = path.join(dir, "unswitch-input.bin.sha256");
+      assert.equal(verifyDigestFile(built.path, binHashFile), true);
 
       // Tampering the sealed digest must fail verification immediately.
       const fakeDigest = path.join(dir, "tampered.sha256");
       fs.writeFileSync(fakeDigest, "0".repeat(64) + "\n", { mode: 0o600 });
-      assert.equal(verifyInputHelperBinary(built.path, fakeDigest), false);
+      assert.equal(verifyDigestFile(built.path, fakeDigest), false);
 
       // Packaged-build fail-closed check: pointing UNSWITCH_APP_PATH at an unsigned/tampered bundle refuses to compile or run.
       const fakeBundle = path.join(dir, "Fake.app");
       fs.mkdirSync(path.join(fakeBundle, "Contents", "Resources", "runtime"), { recursive: true });
-      fs.copyFileSync(built.path, path.join(fakeBundle, "Contents", "Resources", "runtime", INPUT_HELPER_BINARY_NAME));
+      fs.copyFileSync(built.path, path.join(fakeBundle, "Contents", "Resources", "runtime", "unswitch-input"));
       fs.writeFileSync(path.join(fakeBundle, "Contents", "Resources", "input-helper.sha256"), "0".repeat(64) + "\n");
       process.env[appPathVar] = fakeBundle;
-      const bundledFail = await resolveInputHelperBinary(path.join(dir, "unused"));
+      const bundledFail = await inputHelperBinary.resolve(path.join(dir, "unused"));
       assert.equal(bundledFail.path, null, "Tampered packaged bundle must fail closed");
       if (prevAppPath === undefined) delete process.env[appPathVar];
       else process.env[appPathVar] = prevAppPath;

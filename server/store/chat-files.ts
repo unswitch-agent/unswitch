@@ -42,7 +42,7 @@ export function totalChatFileBytes(state: UserState): number {
 export function writeRestoredChatFile(id: string, data: Uint8Array): string {
   const target = filePath(id);
   brokerDirectory(root);
-  writeBlob(target, `chat-files/${id}`, data, true);
+  writeBlob(target, `chat-files/${id}`, data, { exclusive: true });
   return target;
 }
 
@@ -65,7 +65,7 @@ export function storeChatFile(state: UserState, chatId: string, filename: string
   const artifact: Artifact = { kind: "file", ...preview, id: newId("art"), chatId, projectId: chat.projectId, title: downloadName(filename),
     createdAt: Date.now(), file: { source, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex"), mime: /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? mime : "application/octet-stream" } };
   brokerDirectory(root);
-  writeBlob(filePath(artifact.id), `chat-files/${artifact.id}`, data, true);
+  writeBlob(filePath(artifact.id), `chat-files/${artifact.id}`, data, { exclusive: true });
   state.artifacts.unshift(artifact);
   artifactMutationHook?.(artifact.id);
   return artifact;

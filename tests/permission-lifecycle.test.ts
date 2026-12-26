@@ -9,7 +9,7 @@ import type { Chat } from "../shared/types.ts";
 import { garminPlugin } from "../plugins/garmin/server.ts";
 import { podcastPlugin } from "../plugins/podcast/server.ts";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
-import { currentDisclosurePolicy, setPodcastDisclosurePolicy } from "../plugins/podcast/settings.ts";
+import { podcastVoice } from "../plugins/podcast/settings.ts";
 import { pluginContextFor, setExtensionEnabledAsync } from "../server/core/plugins.ts";
 import { setOtherApp } from "../server/connectors/access.ts";
 import { addMcpServer, updateMcpServer } from "../server/connectors/mcp.ts";
@@ -44,7 +44,7 @@ test("plugin, connector, folder, recording and schedule owners apply the same fa
     { owner: "other app", set: b => setOtherApp(uid, "github", b ? "ask" : "off"), allowed: () => state.otherApps.find(a => a.id === "github")?.access === "ask" },
     { owner: "custom MCP", set: b => updateMcpServer(uid, mcp.id, { enabled: b }), allowed: () => state.mcpServers.find(s => s.id === mcp.id)!.enabled },
     { owner: "plugin", set: b => setExtensionEnabledAsync(uid, "podcast", b), allowed: () => state.enabledExtensions.podcast === true },
-    { owner: "recording", set: b => setPodcastDisclosurePolicy(ctx, b ? "trust" : "ask"), allowed: () => currentDisclosurePolicy(ctx) === "trust" },
+    { owner: "recording", set: b => podcastVoice.setDisclosure(ctx, b ? "trust" : "ask"), allowed: () => podcastVoice.disclosure(ctx) === "trust" },
   ];
   for (const entry of cases) await entry.set(false);
   for (const allow of [true, false]) {

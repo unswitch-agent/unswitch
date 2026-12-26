@@ -479,11 +479,10 @@ export class WinHostBridge {
     };
   }
 
-  async storageRecovery(offer: string | null, bytes: number): Promise<string> {
-    if ((offer !== null && !/^[0-9a-f]{64}$/.test(offer)) || !Number.isSafeInteger(bytes) || bytes < 0) {
-      throw new Error("Invalid recovery request.");
-    }
-    const { code } = await this.call("storage_recovery", { offer, bytes }, { timeoutMs: 910_000 });
+  async storageRecovery(offer: string | null): Promise<string> {
+    if (offer !== null && !/^[0-9a-f]{64}$/.test(offer)) throw new Error("Invalid recovery request.");
+    // The launcher requires the size of the data it says will be encrypted, and a new profile has none.
+    const { code } = await this.call("storage_recovery", { offer, bytes: 0 }, { timeoutMs: 910_000 });
     if (typeof code !== "string" || !/^[0-9a-f]{64}$/.test(code) || (offer !== null && !sameSecret(code, offer))) {
       throw new Error("Recovery code confirmation failed.");
     }

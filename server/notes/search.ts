@@ -4,34 +4,35 @@
 
 import { createHash } from "node:crypto";
 import { foldSearchText } from "../../shared/skill-categories.ts";
-import type { NoteTreeNode } from "../../shared/types.ts";
+import type { ArtifactSearchMatchType, NoteTreeNode } from "../../shared/types.ts";
+import {
+  catalogOf,
+  chunkText,
+  MAX_TEXT_CHARS,
+  normalizeWhitespace,
+  rankHybrid,
+  rememberText,
+  type SearchableText,
+  searchQuery,
+  SEMANTIC_THRESHOLD,
+} from "../memory/hybrid-text.ts";
 import {
   clearCatalogNamespace,
   isEmbeddingModelOnDisk,
   registerNotesIndexHooks,
   semanticCatalogSearch,
   syncCatalogEmbeddings,
-  type CatalogItem,
 } from "../memory/search.ts";
 import { generation, isResetting, user } from "../store/db.ts";
 import { listTreeSandboxed, MAX_NOTE_BYTES, resolveLexicalNotePath, resolveNotesWorker } from "./store.ts";
 
 const MAX_CACHE_ENTRIES = 512;
 const MAX_NOTES_SCANNED = 250;
-const MAX_TEXT_CHARS = 24_000;
-const CHUNK_TARGET_CHARS = 900;
-const CHUNK_OVERLAP_CHARS = 120;
-const MAX_CHUNKS_PER_NOTE = 8;
-const MAX_TOTAL_CHUNKS = 512;
 const SNIPPET_MAX_CHARS = 200;
-const SEMANTIC_THRESHOLD = 0.15;
-const RRF_K = 15;
-
-export type NoteSearchMatchType = "both" | "semantic" | "keyword";
 
 export interface NoteSearchHit {
   path: string;
-  matchType: NoteSearchMatchType;
+  matchType: ArtifactSearchMatchType;
   score: number;
   snippet?: string;
 }
@@ -45,27 +46,6 @@ export interface NotesSearchResponse {
 interface CachedNote {
   fingerprint: string;
   text: string;
-}
-
-interface NoteChunk {
-  index: number;
-  id: string;
-  body: string;
-  text: string;
-}
-
-interface IndexedNote {
-  path: string;
-  pathFold: string;
-  body: string;
-  bodyFold: string;
-  updatedAt: number;
-  chunks: NoteChunk[];
-}
-
-interface LexicalHit {
-  score: number;
-  bestChunkBody?: string;
 }
 
 const textCache = new Map<string, CachedNote>();
@@ -118,16 +98,6 @@ function cacheKey(userId: string, root: string, relPath: string): string {
   return `${userId}\0${root}\0${relPath}`;
 }
 
-function setCachedNote(key: string, fingerprint: string, text: string): void {
-  textCache.delete(key);
-  while (textCache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = textCache.keys().next().value;
-    if (oldest === undefined) break;
-    textCache.delete(oldest);
-  }
-  textCache.set(key, { fingerprint, text });
-}
-
 function noteNamespace(userId: string, provider: string, root: string, scheduled: boolean): string {
   const rootHash = createHash("sha256").update(`${provider}\0${root}`).digest("hex").slice(0, 12);
   const ns = `notes:${userId}:${scheduled ? "sched" : "live"}:${rootHash}`;
@@ -140,15 +110,6 @@ function noteNamespace(userId: string, provider: string, root: string, scheduled
   return ns;
 }
 
-function normalizeWhitespace(raw: string): string {
-  return raw
-    .replace(/\r\n/g, "\n")
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
 function flattenNoteNodes(nodes: readonly NoteTreeNode[], out: NoteTreeNode[] = []): NoteTreeNode[] {
   for (const node of nodes) {
     if (node.kind === "note") out.push(node);
@@ -157,175 +118,11 @@ function flattenNoteNodes(nodes: readonly NoteTreeNode[], out: NoteTreeNode[] = 
   return out;
 }
 
-function splitMarkdownIntoChunks(body: string): string[] {
-  if (!body) return [];
-  if (body.length <= CHUNK_TARGET_CHARS) return [body];
-  const chunks: string[] = [];
-  let start = 0;
-  while (start < body.length && chunks.length < MAX_CHUNKS_PER_NOTE) {
-    let end = Math.min(body.length, start + CHUNK_TARGET_CHARS);
-    if (end < body.length) {
-      const window = body.slice(start, end);
-      const minCut = Math.floor(CHUNK_TARGET_CHARS * 0.5);
-      const headingCut = window.lastIndexOf("\n#");
-      const paraCut = window.lastIndexOf("\n\n");
-      const lineCut = window.lastIndexOf("\n");
-      const sentCut = Math.max(window.lastIndexOf(". "), window.lastIndexOf("? "), window.lastIndexOf("! "));
-      const spaceCut = window.lastIndexOf(" ");
-      const chosen =
-        headingCut >= minCut
-          ? headingCut + 1
-          : paraCut >= minCut
-            ? paraCut + 2
-            : sentCut >= minCut
-              ? sentCut + 2
-              : lineCut >= minCut
-                ? lineCut + 1
-                : spaceCut >= minCut
-                  ? spaceCut + 1
-                  : CHUNK_TARGET_CHARS;
-      end = start + chosen;
-    }
-    const piece = body.slice(start, end).trim();
-    if (piece) chunks.push(piece);
-    if (end >= body.length) break;
-    start = Math.max(start + 1, end - CHUNK_OVERLAP_CHARS);
-  }
-  return chunks;
-}
-
-function buildNoteChunks(relPath: string, body: string): NoteChunk[] {
-  const pieces = splitMarkdownIntoChunks(body);
-  if (pieces.length === 0) {
-    return [{ index: 0, id: `${relPath}#0`, body: "", text: relPath }];
-  }
-  return pieces.map((piece, index) => ({
-    index,
-    id: `${relPath}#${index}`,
-    body: piece,
-    text: `${relPath}\n${piece}`,
-  }));
-}
-
-function allocateRoundRobin(perNote: readonly NoteChunk[][]): CatalogItem[] {
-  const items: CatalogItem[] = [];
-  let maxDepth = 0;
-  for (const list of perNote) {
-    if (list.length > maxDepth) maxDepth = list.length;
-  }
-  for (let depth = 0; depth < maxDepth; depth++) {
-    for (const list of perNote) {
-      const chunk = list[depth];
-      if (!chunk) continue;
-      if (items.length >= MAX_TOTAL_CHUNKS) return items;
-      items.push({ id: chunk.id, text: chunk.text });
-    }
-  }
-  return items;
-}
-
-function scoreLexical(entry: IndexedNote, queryFold: string, tokens: readonly string[]): LexicalHit | null {
-  let score = 0;
-  if (entry.pathFold.includes(queryFold)) score += 120;
-  if (tokens.length > 0 && tokens.every((tok) => entry.pathFold.includes(tok))) score += 60;
-  for (const tok of tokens) {
-    if (entry.pathFold.includes(tok)) score += 18;
-  }
-
-  let bestChunkBody: string | undefined;
-  let bestChunkScore = 0;
-  if (entry.bodyFold) {
-    if (entry.bodyFold.includes(queryFold)) score += 45;
-    if (tokens.length > 0 && tokens.every((tok) => entry.bodyFold.includes(tok))) score += 25;
-    for (const tok of tokens) {
-      if (entry.bodyFold.includes(tok)) score += 10;
-    }
-    for (const chunk of entry.chunks) {
-      if (!chunk.body) continue;
-      const cf = foldSearchText(chunk.body);
-      let cScore = cf.includes(queryFold) ? 50 : 0;
-      for (const tok of tokens) {
-        if (cf.includes(tok)) cScore += 10;
-      }
-      if (cScore > bestChunkScore) {
-        bestChunkScore = cScore;
-        bestChunkBody = chunk.body;
-      }
-    }
-  }
-
-  if (score <= 0) return null;
-  return { score, bestChunkBody };
-}
-
-function cleanExcerpt(text: string): string {
-  const flat = text
-    .replace(/[\u0000-\u001f\u007f]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!flat) return "";
-  if (flat.length <= SNIPPET_MAX_CHARS) return flat;
-  const sliced = flat.slice(0, SNIPPET_MAX_CHARS - 1);
-  const boundary = sliced.lastIndexOf(" ");
-  const cut = boundary > SNIPPET_MAX_CHARS * 0.6 ? sliced.slice(0, boundary) : sliced;
-  return `${cut.trimEnd()}…`;
-}
-
-function buildSnippet(entry: IndexedNote, tokens: readonly string[], lexHit?: LexicalHit, semBody?: string): string | undefined {
-  if (!entry.body) return undefined;
-  if (lexHit && tokens.length > 0) {
-    const lowerBody = entry.body.toLowerCase();
-    let bestIdx = -1;
-    for (const tok of tokens) {
-      const idx = lowerBody.indexOf(tok);
-      if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) bestIdx = idx;
-    }
-    if (bestIdx === -1) {
-      const folded = foldSearchText(entry.body);
-      for (const tok of tokens) {
-        const idx = folded.indexOf(tok);
-        if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) bestIdx = idx;
-      }
-    }
-    if (bestIdx !== -1) {
-      const start = Math.max(0, bestIdx - 48);
-      const end = Math.min(entry.body.length, start + SNIPPET_MAX_CHARS + 24);
-      let slice = entry.body.slice(start, end);
-      if (start > 0) {
-        const firstSpace = slice.indexOf(" ");
-        if (firstSpace !== -1 && firstSpace < 20) slice = slice.slice(firstSpace + 1);
-        slice = `…${slice}`;
-      }
-      const excerpt = cleanExcerpt(slice);
-      if (excerpt) return excerpt;
-    }
-    if (lexHit.bestChunkBody) {
-      const excerpt = cleanExcerpt(lexHit.bestChunkBody);
-      if (excerpt) return excerpt;
-    }
-  }
-  if (semBody) {
-    const excerpt = cleanExcerpt(semBody);
-    if (excerpt) return excerpt;
-  }
-  const fallback = cleanExcerpt(entry.body);
-  return fallback || undefined;
-}
-
-function parseChunkId(chunkId: string): { path: string; index: number } | null {
-  const hashIdx = chunkId.lastIndexOf("#");
-  if (hashIdx <= 0) return null;
-  const path = chunkId.slice(0, hashIdx);
-  const index = Number(chunkId.slice(hashIdx + 1));
-  if (!Number.isInteger(index) || index < 0) return null;
-  return { path, index };
-}
-
 async function loadWorkspaceNotes(userId: string, opts?: { scheduled?: boolean }): Promise<{
   provider: string;
   root: string;
   signature: string;
-  entries: IndexedNote[];
+  entries: SearchableText[];
 }> {
   ensureCacheGeneration(userId);
   const ctx = resolveNotesWorker(userId, "read", opts);
@@ -336,7 +133,7 @@ async function loadWorkspaceNotes(userId: string, opts?: { scheduled?: boolean }
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.path.localeCompare(b.path))
     .slice(0, MAX_NOTES_SCANNED);
 
-  const entries: IndexedNote[] = [];
+  const entries: SearchableText[] = [];
   for (const node of nodes) {
     const updatedAt = node.updatedAt ?? 0;
     const key = cacheKey(userId, ctx.root, node.path);
@@ -355,19 +152,18 @@ async function loadWorkspaceNotes(userId: string, opts?: { scheduled?: boolean }
           failIfTooLarge: true,
         });
         body = normalizeWhitespace(out.text).slice(0, MAX_TEXT_CHARS);
-        setCachedNote(key, fingerprint, body);
+        rememberText(textCache, key, { fingerprint, text: body }, MAX_CACHE_ENTRIES);
       } catch {
         continue;
       }
     }
-    const chunks = buildNoteChunks(node.path, body);
     entries.push({
-      path: node.path,
-      pathFold: foldSearchText(node.path),
+      id: node.path,
+      nameFold: foldSearchText(node.path),
       body,
       bodyFold: foldSearchText(body),
-      updatedAt,
-      chunks,
+      date: updatedAt,
+      chunks: chunkText(node.path, body, () => node.path, { markdown: true }),
     });
   }
   return { provider: ctx.cfg.provider, root: ctx.root, signature, entries };
@@ -382,123 +178,27 @@ export async function searchNotesSemanticAsync(
   query: string,
   opts?: { limit?: number; scheduled?: boolean },
 ): Promise<NotesSearchResponse> {
-  const rawQuery = query.replace(/\s+/g, " ").trim().slice(0, 500);
+  const asked = searchQuery(query);
   const limit = Math.max(1, Math.min(50, Math.round(opts?.limit ?? 15)));
   const scheduled = opts?.scheduled === true;
-  if (!rawQuery) return { mode: "lexical", hits: [], totalSearched: 0 };
-
-  const queryFold = foldSearchText(rawQuery);
-  const tokens = queryFold.split(/\s+/).filter((tok) => tok.length > 0);
-  if (!queryFold) return { mode: "lexical", hits: [], totalSearched: 0 };
+  if (!asked.fold) return { mode: "lexical", hits: [], totalSearched: 0 };
 
   const { provider, root, entries } = await loadWorkspaceNotes(userId, { scheduled });
   if (entries.length === 0) return { mode: "lexical", hits: [], totalSearched: 0 };
 
-  const lexicalMap = new Map<string, LexicalHit>();
-  for (const entry of entries) {
-    const hit = scoreLexical(entry, queryFold, tokens);
-    if (hit) lexicalMap.set(entry.path, hit);
-  }
-
-  const catalogItems = allocateRoundRobin(entries.map((e) => e.chunks));
   const namespace = noteNamespace(userId, provider, root, scheduled);
   const semRaw = await semanticCatalogSearch({
     namespace,
-    items: catalogItems,
-    query: rawQuery,
+    items: catalogOf(entries),
+    query: asked.raw,
     limit: Math.min(200, Math.max(limit * 6, 60)),
     threshold: SEMANTIC_THRESHOLD,
   });
 
-  const entryByPath = new Map(entries.map((e) => [e.path, e]));
-  const semByPath = new Map<string, { score: number; body: string }>();
-  if (semRaw) {
-    for (const [chunkId, score] of semRaw) {
-      if (!Number.isFinite(score) || score < SEMANTIC_THRESHOLD) continue;
-      const parsed = parseChunkId(chunkId);
-      if (!parsed) continue;
-      const entry = entryByPath.get(parsed.path);
-      if (!entry) continue;
-      const chunk = entry.chunks.find((c) => c.index === parsed.index);
-      const prev = semByPath.get(parsed.path);
-      if (!prev || score > prev.score) {
-        semByPath.set(parsed.path, { score, body: chunk?.body ?? "" });
-      }
-    }
-  }
-
-  const lexRanked = [...lexicalMap.entries()].sort((a, b) => {
-    if (b[1].score !== a[1].score) return b[1].score - a[1].score;
-    const ea = entryByPath.get(a[0]);
-    const eb = entryByPath.get(b[0]);
-    return (eb?.updatedAt ?? 0) - (ea?.updatedAt ?? 0) || a[0].localeCompare(b[0]);
-  });
-  const lexRank = new Map<string, { rank: number; score: number }>();
-  lexRanked.forEach(([path, hit], idx) => lexRank.set(path, { rank: idx + 1, score: hit.score }));
-
-  const semRanked = [...semByPath.entries()].sort((a, b) => {
-    if (b[1].score !== a[1].score) return b[1].score - a[1].score;
-    const ea = entryByPath.get(a[0]);
-    const eb = entryByPath.get(b[0]);
-    return (eb?.updatedAt ?? 0) - (ea?.updatedAt ?? 0) || a[0].localeCompare(b[0]);
-  });
-  const semRank = new Map<string, { rank: number; score: number }>();
-  semRanked.forEach(([path, hit], idx) => semRank.set(path, { rank: idx + 1, score: hit.score }));
-
-  const fused: Array<{
-    entry: IndexedNote;
-    rrf: number;
-    semScore: number;
-    lexScore: number;
-    matchType: NoteSearchMatchType;
-    lexHit?: LexicalHit;
-    semBody?: string;
-  }> = [];
-
-  for (const [path, entry] of entryByPath) {
-    const l = lexRank.get(path);
-    const s = semRank.get(path);
-    if (!l && !s) continue;
-    const lexWeight = !l ? 0 : l.score >= 100 ? 1.5 : l.score >= 25 ? 1.0 : 0.7;
-    const lexPart = l ? lexWeight / (RRF_K + l.rank) : 0;
-    const semPart = s ? (1.15 + 0.5 * s.score) / (RRF_K + s.rank) : 0;
-    const matchType: NoteSearchMatchType = l && s ? "both" : s ? "semantic" : "keyword";
-    fused.push({
-      entry,
-      rrf: lexPart + semPart,
-      semScore: s?.score ?? 0,
-      lexScore: l?.score ?? 0,
-      matchType,
-      lexHit: lexicalMap.get(path),
-      semBody: semByPath.get(path)?.body,
-    });
-  }
-
-  fused.sort(
-    (a, b) =>
-      b.rrf - a.rrf ||
-      b.semScore - a.semScore ||
-      b.lexScore - a.lexScore ||
-      b.entry.updatedAt - a.entry.updatedAt ||
-      a.entry.path.localeCompare(b.entry.path),
-  );
-
-  const maxRrf = fused[0]?.rrf ?? 1;
-  const hits: NoteSearchHit[] = fused.slice(0, limit).map((item) => {
-    const snippet = buildSnippet(item.entry, tokens, item.lexHit, item.semBody);
-    const score = Math.max(0.01, Math.min(1, Number((item.rrf / maxRrf).toFixed(4))));
-    return {
-      path: item.entry.path,
-      matchType: item.matchType,
-      score,
-      ...(snippet ? { snippet } : {}),
-    };
-  });
-
   return {
     mode: semRaw !== null ? "semantic" : "lexical",
-    hits,
-    totalSearched: entryByPath.size,
+    hits: rankHybrid(entries, asked, semRaw, { limit, snippetChars: SNIPPET_MAX_CHARS }).map(({ id, ...hit }) => ({ path: id, ...hit })),
+    totalSearched: entries.length,
   };
 }
 
@@ -510,7 +210,7 @@ export async function syncNotesEmbeddings(userId: string): Promise<number | null
   const task = (async () => {
     try {
       const { provider, root, signature, entries } = await loadWorkspaceNotes(userId, { scheduled: false });
-      const items = allocateRoundRobin(entries.map((e) => e.chunks));
+      const items = catalogOf(entries);
       const namespace = noteNamespace(userId, provider, root, false);
       const synced = await syncCatalogEmbeddings({ namespace, items });
       if (synced === null) return null;

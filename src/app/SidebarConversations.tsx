@@ -10,8 +10,8 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { ChatMenu } from "./ChatMenu";
 
-const MoveChatsToProjectModal = lazyImport(() => import("@/features/projects/BulkChatModals"), (m) => m.MoveChatsToProjectModal);
-const DeleteChatsModal = lazyImport(() => import("@/features/projects/BulkChatModals"), (m) => m.DeleteChatsModal);
+const MoveChatsToProjectModal = lazyImport(() => import("@/features/projects/MoveChatModals"), (m) => m.MoveChatsToProjectModal);
+const DeleteChatsModal = lazyImport(() => import("@/features/projects/DeleteChatsModal"), (m) => m.DeleteChatsModal);
 
 function ChatRow({
   chat,

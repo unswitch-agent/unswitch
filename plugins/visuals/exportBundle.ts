@@ -27,10 +27,11 @@ import {
   type FlowGraphProps,
   type MetricCardProps,
 } from "./catalog.ts";
-import { buildBarOption, buildCandlestickOption, buildDonutOption, buildLineOption, renderEChartToSvg } from "./charts.ts";
+import { buildBarOption, buildCandlestickOption, buildDonutOption, buildLineOption } from "./charts.ts";
 import { computeGraphLayout, edgeLabelPill, graphViewBox, truncateGraphText } from "./components/graphLayout.ts";
 import { LIGHT_HUES } from "./components/palette.ts";
 import { formatCardValue } from "../../shared/cards.ts";
+import type { renderEChartToSvg } from "./echarts.ts";
 import { resolveRenderSpec } from "./validate.ts";
 import { buildZip } from "./zip.ts";
 
@@ -139,7 +140,7 @@ function mermaidLabel(text: string): string {
     .trim();
 }
 
-function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdown: string; svgs: ExportSvgFile[] } {
+function buildVisualContent(spec: VisualSpec, drawChart?: typeof renderEChartToSvg): { markdown: string; svgs: ExportSvgFile[] } {
   const ui = resolveRenderSpec(spec);
   const svgs: ExportSvgFile[] = [];
   const sections: string[] = [];
@@ -227,9 +228,9 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
         const lines: string[] = [];
         if (lp.title) lines.push(`## ${md(lp.title)}`);
         if (lp.subtitle) lines.push(`*${md(lp.subtitle)}*`);
-        if (includeImages) {
+        if (drawChart) {
           const opt = buildLineOption(lp, false, spec.theme, true);
-          const svgPath = addSvg("line", lp.title, renderEChartToSvg(opt, 760, lp.height ?? 320));
+          const svgPath = addSvg("line", lp.title, drawChart(opt, 760, lp.height ?? 320));
           lines.push("", `![${md(lp.title || "Line chart")}](./${svgPath})`);
         }
         const headers = ["Point", ...lp.series.map((s) => md(s.name))];
@@ -254,11 +255,11 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
         const lines: string[] = [];
         if (bp.title) lines.push(`## ${md(bp.title)}`);
         if (bp.subtitle) lines.push(`*${md(bp.subtitle)}*`);
-        if (includeImages) {
+        if (drawChart) {
           const count = bp.bars?.length ?? bp.labels?.length ?? 5;
           const height = bp.height ?? (bp.orientation === "vertical" ? 300 : Math.max(220, Math.min(460, count * 40 + 64)));
           const opt = buildBarOption(bp, false, spec.theme, true);
-          const svgPath = addSvg("bar", bp.title, renderEChartToSvg(opt, 760, height));
+          const svgPath = addSvg("bar", bp.title, drawChart(opt, 760, height));
           lines.push("", `![${md(bp.title || "Bar chart")}](./${svgPath})`);
         }
         if (bp.series?.length && bp.labels?.length) {
@@ -286,9 +287,9 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
         const lines: string[] = [];
         if (dp.title) lines.push(`## ${md(dp.title)}`);
         if (dp.subtitle) lines.push(`*${md(dp.subtitle)}*`);
-        if (includeImages) {
+        if (drawChart) {
           const opt = buildDonutOption(dp, false, true);
-          const svgPath = addSvg("donut", dp.title, renderEChartToSvg(opt, 420, 320));
+          const svgPath = addSvg("donut", dp.title, drawChart(opt, 420, 320));
           lines.push("", `![${md(dp.title || "Donut chart")}](./${svgPath})`);
         }
         lines.push("", "| Segment | Value | Share |", "| --- | --- | --- |");
@@ -306,9 +307,9 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
         const lines: string[] = [];
         if (cp.title) lines.push(`## ${md(cp.title)}`);
         if (cp.subtitle) lines.push(`*${md(cp.subtitle)}*`);
-        if (includeImages) {
+        if (drawChart) {
           const opt = buildCandlestickOption(cp, false, true);
-          const svgPath = addSvg("candles", cp.title, renderEChartToSvg(opt, 760, cp.height ?? 340));
+          const svgPath = addSvg("candles", cp.title, drawChart(opt, 760, cp.height ?? 340));
           lines.push("", `![${md(cp.title || "Candlestick chart")}](./${svgPath})`);
         }
         const overlays = cp.overlays ?? [];
@@ -387,7 +388,7 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
         const lines: string[] = [];
         if (gp.title) lines.push(`## ${md(gp.title)}`);
         if (gp.subtitle) lines.push(`*${md(gp.subtitle)}*`);
-        if (includeImages) {
+        if (drawChart) {
           const svgPath = addSvg("graph", gp.title, renderFlowGraphToSvg(gp, spec.theme));
           lines.push("", `![${md(gp.title || "Flow graph")}](./${svgPath})`);
         }
@@ -552,7 +553,7 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
         if (!parsed.success) return;
         const gp = parsed.data;
         const lines = [`## ${md(gp.title)}`];
-        if (includeImages) {
+        if (drawChart) {
           const svgPath = addSvg("gauge", gp.title, radialGaugeToSvg(gp));
           lines.push("", `![${md(gp.title)}](./${svgPath})`);
         }
@@ -566,7 +567,7 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
         if (!parsed.success) return;
         const bp = parsed.data;
         const lines = [`## ${md(bp.title)}`];
-        if (includeImages) {
+        if (drawChart) {
           const svgPath = addSvg("bars", bp.title, comparisonBarsToSvg(bp));
           lines.push("", `![${md(bp.title)}](./${svgPath})`);
         }
@@ -590,8 +591,9 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
 }
 
 /** Builds `report.md`, standalone vector `.svg` files for every chart/graph, and a `.zip` bundle. */
-export function buildVisualExportBundle(spec: VisualSpec, includeImages = true): VisualExportBundle {
-  const { markdown, svgs } = buildVisualContent(spec, includeImages);
+export async function buildVisualExportBundle(spec: VisualSpec): Promise<VisualExportBundle> {
+  const { renderEChartToSvg } = await import("./echarts.ts");
+  const { markdown, svgs } = buildVisualContent(spec, renderEChartToSvg);
   const zipBytes = buildZip([
     { path: "report.md", content: markdown },
     ...svgs.map((f) => ({ path: f.path, content: f.svg })),
@@ -601,5 +603,5 @@ export function buildVisualExportBundle(spec: VisualSpec, includeImages = true):
 
 /** Generates a clean text-only Markdown report (stored on `artifact.markdown`). */
 export function visualToMarkdown(spec: VisualSpec): string {
-  return buildVisualContent(spec, false).markdown;
+  return buildVisualContent(spec).markdown;
 }

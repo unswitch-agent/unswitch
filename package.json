@@ -3,7 +3,8 @@
   "private": true,
   "version": "0.1.22",
   "unswitchStorageReaders": {
-    "2": "server/store/profile.ts"
+    "2": "server/store/profile.ts",
+    "3": "server/store/chat-logs.ts"
   },
   "license": "MIT",
   "author": "Mat Velloso",
@@ -48,7 +49,7 @@
     "check:arch": "node --import tsx scripts/check-invariants.ts && node scripts/generate-policy-rules.mjs --check && node scripts/generate-policy-bridge.mjs --check && node scripts/check-policy-evidence.mjs && node --import tsx scripts/generate-tool-policy-manifest.mjs --check",
     "check:installers": "node scripts/sync-installers.mjs --check",
     "check:pii": "node scripts/pii-guard.mjs --repo",
-    "check:unused": "knip --no-progress",
+    "check:unused": "knip --no-progress && knip --production --no-progress --include exports,files,types --config knip.production.json",
     "check": "npm run lint && npm run check:arch && npm run check:installers && npm run check-locales && npm run check:typography && npm run check:permissions-ui && npm run check:today && npm run check:consent && npm run typecheck && npm run typecheck:strict-core && npm run check:unused && npm run bench:tokens && node scripts/check-policy-kernel-if-present.mjs",
     "check:authorization-mutations": "node scripts/check-authorization-mutations.mjs",
     "check:mutations": "node scripts/check-policy-mutations.mjs",

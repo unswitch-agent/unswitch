@@ -338,9 +338,7 @@ describe("hierarchical Markdown notes store, security confinement, and memory sy
     assert.equal(tree[0].name, "Work");
     assert.ok(tree.some((n) => n.kind === "note" && n.path === "To-Do.md"));
 
-    const hits = await store.searchNotesAsync(LOCAL_USER, "Ship v2");
-    assert.equal(hits.length, 1);
-    assert.equal(hits[0].path, "Work/Q1/Roadmap.md");
+    assert.match((await store.readNoteAsync(LOCAL_USER, "Work/Q1/Roadmap.md")).content, /Ship v2/);
 
     const moved = await store.renameNoteEntryAsync(LOCAL_USER, "Work/Q1/Roadmap.md", "Work/Archive/Roadmap.md");
     assert.equal(moved, "Work/Archive/Roadmap.md");

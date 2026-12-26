@@ -14,23 +14,19 @@ import { seedConnections } from "../server/store/seed.ts";
 import { TOOLS } from "../server/tools/index.ts";
 import { WEB_REQUEST, WEB_TOOLS } from "../server/tools/web.ts";
 import {
-  ALL_SCHEDULE_DEFAULT_IDS,
   BUILT_IN_SCHEDULE_IDS,
   PLUGIN_CAPABILITY_META,
   PLUGIN_IDS,
   isScheduledCapabilityLocked,
 } from "../shared/capabilities.ts";
 import { SCHEDULE_DEFAULTS, scheduledConnectorEnabled } from "../shared/scheduled-connectors.ts";
-import { APP_IDS, BUILT_IN_CONNECTOR_IDS, COMPOSIO_APP_IDS, DIRECT_APP_IDS } from "../shared/types.ts";
+import { APP_IDS, BUILT_IN_CONNECTOR_IDS, DIRECT_APP_IDS } from "../shared/types.ts";
+import { type ComposioAppId, isDirectApp } from "../shared/types/policy-primitives.ts";
 
 describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity", () => {
-  it("keeps APP_IDS, DIRECT_APP_IDS, COMPOSIO_APP_IDS, seedConnections(), and TOOLKIT aligned", () => {
-    const directSet = new Set<string>(DIRECT_APP_IDS);
-    const composioSet = new Set<string>(COMPOSIO_APP_IDS);
-    for (const id of directSet) {
-      assert.equal(composioSet.has(id), false, `App ${id} cannot be both direct and Composio`);
-    }
-    assert.deepEqual([...directSet, ...composioSet].sort(), [...APP_IDS].sort());
+  it("keeps APP_IDS, DIRECT_APP_IDS, seedConnections(), and TOOLKIT aligned", () => {
+    const composio = APP_IDS.filter((app): app is ComposioAppId => !isDirectApp(app));
+    assert.deepEqual([...DIRECT_APP_IDS, ...composio].sort(), [...APP_IDS].sort());
 
     const seeded = seedConnections();
     assert.deepEqual(
@@ -42,7 +38,7 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
       assert.ok(conn.description.length <= 140, `Description over 140 chars for ${conn.app}: ${conn.description.length}`);
     }
 
-    for (const app of COMPOSIO_APP_IDS) {
+    for (const app of composio) {
       const slug = TOOLKIT[app];
       assert.equal(typeof slug, "string", `Missing TOOLKIT slug for ${app}`);
       assert.ok(slug && slug.trim().length > 0, `Empty TOOLKIT slug for ${app}`);
@@ -101,7 +97,7 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
 
   it("covers all schedule defaults and keeps interactive plugins locked off", () => {
     const expectedIds = [...APP_IDS, ...BUILT_IN_CONNECTOR_IDS, ...BUILT_IN_SCHEDULE_IDS];
-    assert.deepEqual([...ALL_SCHEDULE_DEFAULT_IDS].sort(), expectedIds.sort());
+    assert.deepEqual(Object.keys(SCHEDULE_DEFAULTS).sort(), expectedIds.sort());
     for (const id of expectedIds) {
       assert.equal(Object.hasOwn(SCHEDULE_DEFAULTS, id), true, `Missing SCHEDULE_DEFAULTS entry for ${id}`);
     }

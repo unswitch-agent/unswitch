@@ -73,7 +73,7 @@ export function installProviderPolicy(check: ProviderPolicy) {
   if (providerPolicy) throw new Error("Provider policy is already initialized.");
   providerPolicy = check;
 }
-/** Test-only helper to install/restore a provider policy across multiple test brokers in one process. */
+/** Test-only helper to install/restore a provider policy across multiple test brokers in one process. @internal */
 export function _setProviderPolicyForTest(check: ProviderPolicy | undefined): ProviderPolicy | undefined {
   if (process.env.NODE_ENV !== "test") throw new Error("Test provider policy override is available in tests only.");
   const previous = providerPolicy;

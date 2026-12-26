@@ -1152,6 +1152,16 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     );
   });
 
+  it("requires every permission check before a provider send to be awaited", (t) => {
+    const dir = setupFixtureRepo({
+      "server/broker/late.ts": "declare const authorizeProviderSend: () => Promise<void>;\nexport async function send() { authorizeProviderSend(); }\n",
+      "server/broker/first.ts": "declare const authorizeProviderSend: () => Promise<void>;\nexport async function send() { await authorizeProviderSend(); }\n",
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const found = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations.filter((v) => v.rule === "awaited-authority");
+    assert.deepEqual(found.map((v) => v.file), ["server/broker/late.ts"]);
+  });
+
   it("ratchets runtime outcome: \"allow\" literals while ignoring type literals", (t) => {
     const dir = setupFixtureRepo({
       "server/sample-review.ts": [

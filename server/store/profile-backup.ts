@@ -16,7 +16,7 @@ import {
   type Inventory,
 } from "./profile-files.ts";
 import { readHeader, openRoot, type ProfileHeader } from "./profile-keys.ts";
-import { verifyProfile } from "./profile-copy.ts";
+import { verifyProfile } from "./profile-verify.ts";
 import { syncPrivateDirectory, writePrivateExclusive } from "./private.ts";
 
 function manifest(root: Buffer, store: string, data: Buffer) {

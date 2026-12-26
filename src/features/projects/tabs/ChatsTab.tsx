@@ -6,7 +6,8 @@ import { ChatMenu } from "@/app/ChatMenu";
 import { Button, Card, cn, Dot, EmptyState } from "@/design/ui";
 import { relativeTime } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
-import { DeleteChatsModal, MoveChatsToProjectModal } from "../BulkChatModals";
+import { DeleteChatsModal } from "../DeleteChatsModal";
+import { MoveChatsToProjectModal } from "../MoveChatModals";
 
 export function ChatsTab({ chats, onNewChat, onAddExisting }: { chats: Chat[]; onNewChat: () => void; onAddExisting?: () => void }) {
   const t = useT();

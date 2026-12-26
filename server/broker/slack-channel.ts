@@ -28,10 +28,6 @@ const FRESH_MESSAGE_WINDOW_MS = 5 * 60_000;
 const MAX_PROMPT_CHARS = 8192;
 const MAX_REPLY_CHARS = 4000;
 
-export function scrubSlackSecrets(text: string): string {
-  return text.replace(/xox[a-z]-[A-Za-z0-9-]+|xapp-[A-Za-z0-9-]+/g, "[redacted]");
-}
-
 interface StoredSlackChannel {
   botToken: string;
   appToken: string;
@@ -178,7 +174,7 @@ export class BrokerSlackChannel {
   }
 
   async enroll(input: unknown, signal?: AbortSignal): Promise<{ enrollmentId: string; account: SlackChannelAccount }> {
-    authorizeProviderSend();
+    await authorizeProviderSend();
     if (this.vault.locked) throw new Error("Unlock the vault before connecting Slack DM.");
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new Error("Provide valid Slack DM credentials and owner IDs.");

@@ -4,11 +4,11 @@ On first launch, save the 64-digit hexadecimal recovery code in a password manag
 
 ## Upgrading
 
-Stop previous copies of Unswitch first. Keep your existing profile and its original operating system key. For a moved legacy profile, set `UNSWITCH_PREVIOUS_DATA_DIR` to the previous absolute path for the first launch. Cancel the dialog to defer setup. A missing key, damaged source or conflicting files can stop the upgrade. Preserve the entire directory, including hidden files and `broker-private`. Do not run a reset, downgrade, copy individual files into place or delete a lock file.
+Stop previous copies of Unswitch first. Do not run a reset, downgrade, copy individual files into place or delete a lock file. A directory called `state.json` protects against releases without encryption. Leave it in place.
 
-Unswitch checks for working space of at least three times the detected legacy data size plus 16 MiB. It writes a separate encrypted copy, checks the recovery code against that copy, then installs the verified data. The host and runtime check their permissions before normal operation. Restart after an interruption with the same keys and code. A directory called `state.json` protects against old writers. Leave it in place.
+**A profile from v0.1.3 or earlier** is not encrypted, and this version does not open or change it. Install v0.1.22, open the profile once and wait until Unswitch has started, then update again. Preserve the entire directory until then, including hidden files and `broker-private`, and keep its original operating system key. The same applies when an upgrade to v0.1.4 through v0.1.22 was interrupted.
 
-The first local backup lives under `broker-private/storage-v2/<transaction>/backup`. It covers the converted profile at migration time. Historical revisions and logs stay separate. The local copy shares the disk and predates subsequent changes and private tool volume migration. **Make a separate backup after setup and repeat it after important changes.**
+An upgrade from v0.1.3 or earlier left its first backup under `broker-private/storage-v2/<transaction>/backup`. That copy shares the disk and predates everything since. **Make a separate backup after setup and repeat it after important changes.**
 
 ## Offline commands
 
@@ -20,7 +20,7 @@ unswitch storage verify /media/backup/unswitch-01
 unswitch storage restore /media/backup/unswitch-01 /srv/recovered-unswitch
 ```
 
-Each backup contains the encrypted state, vault, host policies, built-in Notes, attachments, audio, tool history and detached encrypted work volumes present at that time. The state includes tiles, docks, Today and the events on the Calendar page. The mail that Inbox keeps is left out and is read again from your accounts. Verification authenticates the inventory and reads the application records. It checks encrypted volume files by digest without mounting them. Back up each browser profile separately if you need local drafts. Manage Obsidian, external files, user skills and exports separately.
+Each backup contains the encrypted state, chats, vault, host policies, built-in Notes, attachments, audio, tool history and detached encrypted work volumes present at that time. The state includes tiles, docks, Today and the events on the Calendar page. The mail that Inbox keeps is left out and is read again from your accounts. Verification authenticates the inventory and reads the application records. It checks encrypted volume files by digest without mounting them. Back up each browser profile separately if you need local drafts. Manage Obsidian, external files, user skills and exports separately.
 
 Restore creates a **new directory**. Your original profile and backup stay untouched. Use `UNSWITCH_DATA_DIR` to point a stopped installation at the new location. Check the date and contents before switching. Old credentials, sign-ins, private tool volumes, connection settings, automations' approvals and host grants stay in the backup. So do the events and the choice of accounts on the Calendar and Inbox pages. Everything you made is restored: chats, files, memory, notes, projects, tiles, the Start layout, docks, the choice of to-do note, your name, the look of the app, Today's history and its goals. Limits you set stay in place: memory turned off, local models only, and the daily budget. Today is off, and tasks, goals, learned workflows and change triggers are paused. Pair again, reconnect accounts, reselect external folders, copy your custom skills to `skills/` and review what is paused.
 

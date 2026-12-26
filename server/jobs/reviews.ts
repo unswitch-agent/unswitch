@@ -246,56 +246,6 @@ export function decideJobReview(userId: string, runId: string, input: JobDecisio
   return { status: 200, body: responseBody };
 }
 
-export function answerJobQuestion(
-  userId: string,
-  runId: string,
-  input: { expectedRevision: number; questionId: string; answer: string; requestId: string; now?: number },
-): JobHttpResult {
-  const state = user(userId);
-  const jobs = ensureJobsState(state);
-  const cacheKey = requestCacheKey(runId, "answer", input.requestId);
-  const replay = findHandledRequest(jobs, cacheKey);
-  if (replay) return { status: replay.status, body: replay.body as Record<string, unknown> };
-
-  const occ = jobs.occurrences.find((o) => o.runId === runId);
-  if (!occ) return { status: 404, body: { error: "Job occurrence was not found." } };
-  if (occ.revision !== input.expectedRevision) {
-    return { status: 409, body: { error: "Job state changed. Reload before answering." } };
-  }
-  const cp = jobs.checkpoints[runId];
-  if (isTerminalJobState(occ.state) || occ.quarantined || !cp?.unresolvedQuestion || cp.unresolvedQuestion.answeredAt !== undefined || cp.unresolvedQuestion.questionId !== input.questionId) {
-    return { status: 404, body: { error: "That question is no longer waiting for an answer." } };
-  }
-  if (!input.answer.trim()) {
-    return { status: 400, body: { error: "Answer cannot be empty." } };
-  }
-  const now = input.now ?? Date.now();
-  let responseBody: Record<string, unknown> = {};
-  commitJobs(userId, (nextJobs) => {
-    cp.unresolvedQuestion = {
-      ...cp.unresolvedQuestion!,
-      answer: input.answer.trim().slice(0, 4000),
-      answeredAt: now,
-    };
-    cp.revision = occ.revision + 1;
-    // Invalidate dependent unstarted steps so worker re-plans with the new answer.
-    for (const step of nextJobs.steps[runId] ?? []) {
-      if (step.status === "waiting") step.status = "pending";
-    }
-    if (occ.state === "waiting-input") {
-      applyJobTransition(occ, "queued", now);
-    } else {
-      occ.revision++;
-      occ.updatedAt = now;
-    }
-    appendJobEvent(nextJobs, runId, occ.revision, "question:answered", "user", "input-provided", input.questionId, now);
-    responseBody = { ok: true, state: occ.state, revision: occ.revision };
-    recordHandledRequest(nextJobs, cacheKey, 200, responseBody, now);
-  });
-  publishJobs(userId);
-  return { status: 200, body: responseBody };
-}
-
 export function controlJobOccurrence(
   userId: string,
   runId: string,

@@ -9,7 +9,7 @@ import { VAULT_DIR_NAME, VAULT_PRIVATE_FILES } from "../store/vault-paths.ts";
 import { resolveTrustedExecutable } from "./sealed-binary.ts";
 
 export { VAULT_PRIVATE_FILES };
-export { ENV_TEMPLATE_REGEX, MACOS_GIT_DENY_RULE, MACOS_KEYCHAIN_MACH_SERVICES, macosDenyDefaultNodeBase, macosKeychainDenyLines, SANDBOX_EXEC, SANDBOX_SIGNAL_RULES } from "../files/sandbox/macos.ts";
+export { ENV_TEMPLATE_REGEX, MACOS_GIT_DENY_RULE, macosDenyDefaultNodeBase, macosKeychainDenyLines, SANDBOX_EXEC, SANDBOX_SIGNAL_RULES } from "../files/sandbox/macos.ts";
 
 /** Locates a root- or self-owned, non-group/world-writable `bwrap` binary (`F56`/`F215`/`F336`). */
 export function findBwrap(envPath = process.env.PATH ?? ""): string | null {

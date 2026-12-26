@@ -5,7 +5,7 @@ import type { ModelRef } from "../../shared/types.ts";
 import { activeRunCount, clearRunTimer, hasScheduledCapacity, MAX_CONCURRENT_SCHEDULED_RUNS, reserveScheduledSlot } from "../schedules/runner.ts";
 import { user } from "../store/db.ts";
 import { applyJobTransition, isTerminalJobState } from "./state-machine.ts";
-import { appendJobEvent, commitJobs, publishJobs, syncLegacyDefinitions } from "./store.ts";
+import { appendJobEvent, commitJobs, publishJobs, syncJobDefinitions } from "./store.ts";
 
 export interface RecoveryReport {
   fenced: number;
@@ -24,7 +24,7 @@ export function recoverJobsOnStartup(
   userId: string,
   opts: { restoredFromBackup?: boolean; now?: number } = {},
 ): RecoveryReport {
-  syncLegacyDefinitions(userId);
+  syncJobDefinitions(userId);
   const state = user(userId);
   const now = opts.now ?? Date.now();
   const report: RecoveryReport = { fenced: 0, markedUncertain: 0, requeued: 0, quarantined: 0, expired: 0 };
@@ -69,7 +69,7 @@ export function recoverJobsOnStartup(
         continue;
       }
 
-      if (occ.state === "running" || occ.state === "verifying") {
+      if (occ.state === "running") {
         if (hasPendingEffect || nextJobs.effects.some(e => e.runId === occ.runId && e.stepId === "today-send" && e.state === "verified")) {
           applyJobTransition(occ, "uncertain", now);
           occ.errorCode = "interrupted-after-dispatch";
@@ -109,18 +109,17 @@ export function registerJobExecutor(origin: string, executor: JobExecutor): () =
 }
 
 /** Called from `onSchedulerTick` (no second background timer!). */
-export async function tickJobs(userId: string, now = Date.now()): Promise<{ expired: number; woke: number; admitted: number }> {
+export async function tickJobs(userId: string, now = Date.now()): Promise<{ expired: number; admitted: number }> {
   let publishNeeded = false;
   let expired = 0;
-  let woke = 0;
   const toRun: { runId: string; origin: string; leaseGeneration: number; model: ModelRef | null }[] = [];
 
   const state = user(userId);
   const current = state.jobs;
   if (!current?.occurrences.some(o => !isTerminalJobState(o.state) && o.state !== "uncertain" &&
-    ((o.deadlineAt ?? Infinity) <= now || (o.state === "backoff" && (o.nextEligibleAt ?? Infinity) <= now) ||
+    ((o.deadlineAt ?? Infinity) <= now ||
     (o.state === "queued" && current.definitions.some(d => d.jobId === o.jobId && d.enabled && executors.has(d.origin)))))) {
-    return { expired, woke, admitted: 0 };
+    return { expired, admitted: 0 };
   }
   commitJobs(userId, (nextJobs) => {
     for (const occ of nextJobs.occurrences) {
@@ -145,12 +144,6 @@ export async function tickJobs(userId: string, now = Date.now()): Promise<{ expi
         expired++;
         continue;
       }
-      if (occ.state === "backoff" && occ.nextEligibleAt !== undefined && occ.nextEligibleAt <= now) {
-        applyJobTransition(occ, "queued", now);
-        delete occ.nextEligibleAt;
-        appendJobEvent(nextJobs, occ.runId, occ.revision, "tick:woke", "scheduler", "backoff-elapsed", undefined, now);
-        woke++;
-      }
       if (occ.state === "queued" && !occ.quarantined) {
         const def = nextJobs.definitions.find((d) => d.jobId === occ.jobId);
         if (def && def.enabled && executors.has(def.origin)) {
@@ -163,7 +156,7 @@ export async function tickJobs(userId: string, now = Date.now()): Promise<{ expi
     }
   });
 
-  if (publishNeeded || expired > 0 || woke > 0) publishJobs(userId);
+  if (publishNeeded || expired > 0) publishJobs(userId);
 
   let admitted = 0;
   for (const item of toRun) {
@@ -187,5 +180,5 @@ export async function tickJobs(userId: string, now = Date.now()): Promise<{ expi
       clearRunTimer(slotId);
     }
   }
-  return { expired, woke, admitted };
+  return { expired, admitted };
 }

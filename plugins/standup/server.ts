@@ -1,43 +1,20 @@
 // Standup Comedy plugin entrypoint: registers the `create_standup` tool, `/api/plugins/standup/*`
 // settings/disclosure routes, dynamic instructions, and shared ElevenLabs lifecycle hooks.
 
-import { translator } from "../../shared/messages.ts";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { Hono } from "hono";
-import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
-import { formatBytes, formatDuration } from "../../shared/format.ts";
+import { translator } from "../../shared/messages.ts";
 import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
-import { saveArtifact } from "../../server/core/tools.ts";
-import { BODY_CHARS, cut } from "../../server/connectors/review-card.ts";
-import { optionalJsonObject } from "../../server/routes/validation.ts";
-import { removeAllAudio, removeAudio } from "../../server/store/audio.ts";
-import { LOCAL_USER, newId } from "../../server/store/db.ts";
-import {
-  clearElevenLabsCache,
-  elevenLabsPluginDisclosure,
-  hasElevenLabsKeyCached,
-  syncElevenLabsStatusFromBroker,
-  withElevenLabsEnrollment,
-} from "../../server/voice/elevenlabs.ts";
+import { newId } from "../../server/store/db.ts";
+import { hasElevenLabsKeyCached, withElevenLabsEnrollment } from "../../server/voice/elevenlabs.ts";
+import { finishRecording } from "../../server/voice/elevenlabs-recording.ts";
 import { recordStandupWithElevenLabs } from "./elevenlabs.ts";
 import { STANDUP_MANIFEST, standupInstructions } from "./manifest.ts";
 import { prepareStandupScript } from "./script.ts";
-import {
-  currentStandupDisclosurePolicy,
-  currentStandupVoiceId,
-  setStandupDisclosurePolicy,
-  standupDispatchPolicy,
-  standupStatus,
-  updateStandupSettings,
-} from "./settings.ts";
+import { currentVoiceId, standupVoice } from "./settings.ts";
 
-const elevenLabs = elevenLabsPluginDisclosure("standup");
 const quote = (s: string | undefined) => (s && s.trim() ? `“${s.trim()}”` : "");
 const BCP47_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
-
-function missingKeyMessage(): string {
-  return "Standup Comedy requires an ElevenLabs API key. Tell the user to add it once in Settings → Voice (or under Skills & Plugins → Standup Comedy → Details).";
-}
 
 function validateArgs(args: Record<string, unknown>) {
   if (args.language !== undefined) {
@@ -50,46 +27,30 @@ function validateArgs(args: Record<string, unknown>) {
   return { title, prepared };
 }
 
-function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: string) {
+function toElevenLabs(args: Record<string, unknown>, locale: string) {
   const { title, prepared } = validateArgs(args);
-  const t = translator(defaultLocale);
-  const fullScript = prepared.fullScript;
-  const lengthMeta = [
-    t("plugin.standup.lines", { count: prepared.lines.length }),
-    t("plugin.audio.characters", { count: fullScript.length, formatted: fullScript.length.toLocaleString(defaultLocale) }),
-  ].join(" · ");
+  const script = prepared.fullScript;
+  const lines = translator(locale)("plugin.standup.lines", { count: prepared.lines.length });
   return {
-    title,
-    fullScript,
-    card: {
-      ...elevenLabs.card(),
-      title: t("plugin.standup.send"),
-      fields: [
-        { label: t("plugin.audio.destination"), value: "ElevenLabs (api.elevenlabs.io)" },
-        { label: t("plugin.standup.title"), value: title },
-        { label: t("plugin.audio.length"), value: lengthMeta },
-        { label: t("plugin.audio.why"), value: t("plugin.standup.why") },
-      ],
-      body: cut(fullScript, BODY_CHARS),
-      details: fullScript,
-      partial: fullScript.length > BODY_CHARS,
-    },
+    outgoing: { title, script },
+    card: standupVoice.card(locale, script, {
+      send: "plugin.standup.send",
+      title: ["plugin.standup.title", title],
+      length: ["plugin.audio.length", lines],
+      why: "plugin.standup.why",
+    }),
   };
 }
 
 export const standupPlugin: BuiltInHarnessPlugin = {
   manifest: STANDUP_MANIFEST,
-  onBrokerReady: async () => {
-    await syncElevenLabsStatusFromBroker();
-  },
+  ...standupVoice.lifecycle,
   needsSetup: () => !hasElevenLabsKeyCached(),
 
   instructions: () => standupInstructions(hasElevenLabsKeyCached()),
 
   formattingGuidance: () =>
     '- For a standup comedy act or comedy routine, call load_skill("standup") first for script and delivery guidelines, then call create_standup.',
-
-  disclosure: elevenLabs.hooks,
 
   tools: (pluginCtx) => [
     {
@@ -114,116 +75,32 @@ export const standupPlugin: BuiltInHarnessPlugin = {
         }),
       }),
       running: (a) => `Recording ${quote(a.title) || "standup comedy act"}`,
-      dispatchPolicyKey: () => standupDispatchPolicy(pluginCtx),
-      targetIdentity: elevenLabs.targetIdentity,
-      outboundDisclosure: (a) => {
-        let built: ReturnType<typeof buildElevenLabsCard>;
-        try {
-          built = buildElevenLabsCard(a, pluginCtx.locale);
-        } catch {
-          return undefined;
-        }
-        return {
-          destination: "https://api.elevenlabs.io",
-          outgoing: { title: built.title, script: built.fullScript },
-          card: built.card,
-        };
-      },
-      review: (a, ctx) => {
-        const liveEnrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
-        if (!liveEnrollment || liveEnrollment === "missing") {
-          return { outcome: "refuse", reason: missingKeyMessage() };
-        }
-        if (currentStandupDisclosurePolicy(pluginCtx, liveEnrollment) === "trust") {
-          return { outcome: "allow" };
-        }
-        try {
-          return { outcome: "ask", request: buildElevenLabsCard(a, pluginCtx.locale).card };
-        } catch (error) {
-          return { outcome: "refuse", reason: error instanceof Error ? error.message : "Invalid standup script." };
-        }
-      },
+      dispatchPolicyKey: () => standupVoice.dispatchPolicy(pluginCtx),
+      targetIdentity: standupVoice.targetIdentity,
+      outboundDisclosure: (a) => standupVoice.outbound(() => toElevenLabs(a, pluginCtx.locale)),
+      review: (a, ctx) => standupVoice.review(pluginCtx, ctx, () => toElevenLabs(a, pluginCtx.locale)),
       run: async (a, ctx, signal) => {
-        const enrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
-        if (!enrollment || enrollment === "missing") {
-          throw new Error(missingKeyMessage());
-        }
+        const enrollment = standupVoice.reviewedEnrollment(ctx);
         const { title } = validateArgs(a);
         const id = newId("art");
-        const voiceId = currentStandupVoiceId(pluginCtx) || undefined;
         const { recording, lines } = await withElevenLabsEnrollment(enrollment, () =>
-          recordStandupWithElevenLabs(id, String(a.script), { voiceId, signal }),
-        );
-        if (signal?.aborted) {
-          removeAudio(id);
-          signal.throwIfAborted();
-        }
-        const art = saveArtifact(
-          ctx,
-          {
-            kind: "audio",
-            title,
-            audio: {
-              seconds: recording.seconds,
-              bytes: recording.bytes,
-              transcript: lines.map((text) => ({ speaker: "", text })),
-              format: recording.format,
-              voice: "elevenlabs",
-            },
-          },
-          id,
-        );
-        const sizeNote = recording.bytes > MAX_EMAIL_ATTACHMENT_BYTES
-          ? ` Its file size (${formatBytes(recording.bytes)} MP3) exceeds the 20 MiB email attachment limit.`
-          : ` To attach it to an email or upload it, pass file_id "${art.id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, or onedrive_upload_chat_file.`;
-        return {
-          text: `The standup comedy act "${title}" is recorded: ${formatDuration(recording.seconds)}, ${lines.length} lines, ${formatBytes(recording.bytes)} MP3 (file_id: ${art.id}). It is shown to the user as an audio file they can play and save.${sizeNote} Continue with any remaining steps the user requested; in your reply, do not paste the full script unless asked, and summarize the set in a sentence or two.`,
-          summary: `Standup act ready, ${formatDuration(recording.seconds)}`,
-          artifactId: art.id,
-        };
+          recordStandupWithElevenLabs(id, String(a.script), { voiceId: currentVoiceId(pluginCtx), signal }));
+        return finishRecording(ctx, signal, { ...recording, id, title, transcript: lines.map((text) => ({ speaker: "", text })) }, {
+          done: `The standup comedy act "${title}" is recorded`,
+          count: `${lines.length} lines`,
+          reply: "do not paste the full script unless asked, and summarize the set in a sentence or two.",
+          ready: "Standup act ready",
+        });
       },
     },
   ],
 
   routes: (runtime) => {
     const router = new Hono();
-    router.get("/status", async (c) => c.json(await standupStatus(runtime.contextFor(LOCAL_USER))));
-    router.post("/settings", async (c) => {
-      const body = await optionalJsonObject(c);
-      if (!body) return c.json({ error: "Send a JSON object." }, 400);
-      if (body.disclosurePolicy !== undefined && body.disclosurePolicy !== "ask" && body.disclosurePolicy !== "trust") {
-        return c.json({ error: "Unknown sensitive data policy." }, 400);
-      }
-      if (body.key !== undefined && typeof body.key !== "string") {
-        return c.json({ error: "Invalid ElevenLabs key." }, 400);
-      }
-      if (body.voiceId !== undefined && typeof body.voiceId !== "string") {
-        return c.json({ error: "Invalid ElevenLabs voice." }, 400);
-      }
-      const ctx = runtime.contextFor(LOCAL_USER);
-      if (body.key === undefined && body.voiceId === undefined && body.disclosurePolicy !== undefined) {
-        const res = await setStandupDisclosurePolicy(ctx, body.disclosurePolicy);
-        if (!res.ok) return c.json({ error: res.problem }, 409);
-        return c.json(res.status);
-      }
-      const res = await updateStandupSettings(ctx, {
-        key: body.key,
-        voiceId: body.voiceId,
-        disclosurePolicy: body.disclosurePolicy,
-      });
-      if (!res.ok) return c.json({ error: res.problem }, 400);
-      return c.json(res.status);
-    });
-    router.delete("/disclosure", async (c) => {
-      const res = await setStandupDisclosurePolicy(runtime.contextFor(LOCAL_USER), "ask");
-      if (!res.ok) return c.json({ error: res.problem }, 409);
-      return c.json(res.status);
-    });
+    const { read, save, revoke } = standupVoice.handlers(runtime);
+    router.get("/status", read);
+    router.post("/settings", save);
+    router.delete("/disclosure", revoke);
     return router;
-  },
-
-  onReset: ({ forgetKeys }) => {
-    removeAllAudio();
-    clearElevenLabsCache({ forgetKey: forgetKeys });
   },
 };

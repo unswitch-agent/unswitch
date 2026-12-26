@@ -23,9 +23,10 @@ export interface ProfileHeader {
 }
 export interface KeySource {
   open: (slot: string, create: boolean) => Promise<ResolvedMasterKey>;
-  legacy: () => ResolvedMasterKey | null;
+  /** Whether the key of a profile from 0.1.3 or earlier is here. Such a profile must never look like a first start. */
+  earlier: () => boolean;
 }
-export type RecoveryPrompt = (offer: string | null, bytes: number) => Promise<string>;
+export type RecoveryPrompt = (offer: string | null) => Promise<string>;
 export const storageId = () => randomBytes(16).toString("hex");
 
 export function readHeader(raw: string): ProfileHeader {
@@ -100,7 +101,6 @@ export function platformKeys(
     stdinKey?: Buffer | null;
     driver?: KeyringDriver | null;
     windowsSlot?: KeySource["open"];
-    previousDir?: string;
   } = {},
 ): KeySource {
   const driver = options.driver === undefined ? selectKeyringDriver() : options.driver;
@@ -117,14 +117,13 @@ export function platformKeys(
         })
       : null;
   return {
-    legacy() {
-      if (external) return external;
-      if (options.windowsSlot) return null;
-      const { service, account } = keyringCoordinates(options.previousDir ?? dir);
+    earlier() {
+      if (external) return external.status.backend !== "env";
+      if (options.windowsSlot) return false;
+      const { service, account } = keyringCoordinates(dir);
       const found = driver?.loadKey(service, account, dir);
       if (found?.status === "error") throw new Error("Unable to read the original key store. Unlock it and retry.");
-      if (!driver || found?.status !== "ok") return null;
-      return { key: Buffer.from(found.key, "hex"), status: { backend: driver.backend, detail: driver.label } };
+      return found?.status === "ok";
     },
     async open(slot, create) {
       if (!/^[a-f0-9]{32}$/.test(slot)) throw new Error("Invalid device slot.");

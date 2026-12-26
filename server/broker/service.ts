@@ -58,7 +58,6 @@ import { BrokerWebPolicyOwner } from "./web-policy-owner.ts";
 import { LinuxWindowOpacityController } from "./linux-window-opacity.ts";
 import type { WinHostBridge } from "./win-host-bridge.ts";
 
-export { observerFeaturesForAction } from "./spawner.ts";
 
 // Vault Broker & Sandbox Supervisor RPC server (runs outside OS sandbox; owns vault & sibling spawns).
 // Invariants: zero RPCs export raw secrets; provider proxies pin origins; RPC runs only on private socketpair.
@@ -69,7 +68,6 @@ export interface BrokerServerOptions {
   launcherSecret?: string | null;
   stdinMasterKey?: Buffer | null;
   profileKey?: import("../store/keyring/index.ts").ResolvedMasterKey;
-  storageReady?: () => void;
   runtimeReady?: (dataDir: string, filesReady: boolean) => void;
   vault?: EncryptedVaultStore;
   /** How the runtime this broker serves was started, as the supervisor checked it. */
@@ -132,7 +130,6 @@ export class BrokerServer {
   private readonly piModels: ReturnType<typeof createPiModels>;
   private readonly sessions: BrowserSessions;
   private readonly isolation: ProcessIsolation;
-  private storageReady?: () => void;
   private readonly tailscale?: TailscaleHttpsManager;
   private readonly lanProxyConfigOverride?: () => TailscaleProxyConfig | null;
   private readonly spawnPolicy: Partial<SpawnPolicyContext>;
@@ -179,7 +176,6 @@ export class BrokerServer {
         throw new Error("BrokerServer requires a verified ProcessIsolation outside tests.");
       }
     }
-    this.storageReady = opts.storageReady;
     this.tailscale = opts.tailscale;
     this.lanProxyConfigOverride = opts.lanProxyConfig;
     this.winHostBridge = opts.winHostBridge;
@@ -672,10 +668,6 @@ export class BrokerServer {
     if (vcHandled.handled) return vcHandled.result;
 
     switch (method) {
-      case "runtime.storageReady":
-        this.storageReady?.();
-        this.storageReady = undefined;
-        return true;
       case "permissions.list": return this.transactions.grants.snapshot();
       case "runtime.isolation": return this.isolation;
       case "runtime.lanProxyConfig":

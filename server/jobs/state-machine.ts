@@ -1,5 +1,4 @@
-// Phase 2 D2: Pure durable job state machine, timing accounting (activeMs vs waitingMs),
-// and bounded backoff calculation for retryable reads.
+// Phase 2 D2: Pure durable job state machine and timing accounting (activeMs vs waitingMs).
 
 import type { JobOccurrence, JobState } from "../../shared/types/jobs.ts";
 
@@ -11,28 +10,18 @@ export const TERMINAL_JOB_STATES: ReadonlySet<JobState> = new Set([
 ]);
 
 export const WAITING_JOB_STATES: ReadonlySet<JobState> = new Set([
-  "waiting-input",
   "waiting-approval",
-  "backoff",
   "paused",
   "uncertain",
   "blocked",
 ]);
 
-export const ACTIVE_WORKER_STATES: ReadonlySet<JobState> = new Set([
-  "running",
-  "verifying",
-]);
-
 const ALLOWED_TRANSITIONS: Readonly<Record<JobState, readonly JobState[]>> = {
-  queued: ["running", "waiting-input", "waiting-approval", "backoff", "paused", "blocked", "cancelled", "expired", "failed", "uncertain"],
-  running: ["waiting-input", "waiting-approval", "backoff", "paused", "verifying", "uncertain", "completed", "cancelled", "expired", "blocked", "failed", "queued"],
-  "waiting-input": ["uncertain", "queued", "paused", "cancelled", "expired", "blocked", "failed"],
+  queued: ["running", "waiting-approval", "paused", "blocked", "cancelled", "expired", "failed", "uncertain"],
+  running: ["waiting-approval", "paused", "uncertain", "completed", "cancelled", "expired", "blocked", "failed", "queued"],
   "waiting-approval": ["uncertain", "queued", "paused", "cancelled", "expired", "blocked", "failed"],
-  backoff: ["uncertain", "queued", "running", "paused", "cancelled", "expired", "blocked", "failed"],
   paused: ["queued", "cancelled", "expired", "blocked", "uncertain"],
-  verifying: ["completed", "uncertain", "waiting-approval", "waiting-input", "failed", "paused", "cancelled", "expired", "queued"],
-  uncertain: ["verifying", "completed", "paused", "cancelled", "failed", "blocked"],
+  uncertain: ["completed", "paused", "cancelled", "failed", "blocked"],
   blocked: ["uncertain", "queued", "paused", "cancelled", "expired", "failed"],
   completed: [],
   cancelled: [],
@@ -42,10 +31,6 @@ const ALLOWED_TRANSITIONS: Readonly<Record<JobState, readonly JobState[]>> = {
 
 export function isTerminalJobState(state: JobState): boolean {
   return TERMINAL_JOB_STATES.has(state);
-}
-
-export function consumesWorkerSlot(state: JobState): boolean {
-  return ACTIVE_WORKER_STATES.has(state);
 }
 
 export function canTransitionJobState(from: JobState, to: JobState): boolean {
@@ -65,7 +50,7 @@ export function applyJobTransition(occ: JobOccurrence, nextState: JobState, now 
     throw new InvalidJobTransitionError(occ.state, nextState);
   }
   const prevState = occ.state;
-  if (ACTIVE_WORKER_STATES.has(prevState) && occ.activeSince !== undefined) {
+  if (prevState === "running" && occ.activeSince !== undefined) {
     const delta = Math.max(0, now - occ.activeSince);
     occ.activeMs += delta;
     occ.budgetUsed.activeMs += delta;
@@ -82,7 +67,7 @@ export function applyJobTransition(occ: JobOccurrence, nextState: JobState, now 
   occ.revision++;
   occ.updatedAt = now;
 
-  if (ACTIVE_WORKER_STATES.has(nextState)) {
+  if (nextState === "running") {
     occ.activeSince = now;
   } else if (WAITING_JOB_STATES.has(nextState)) {
     occ.waitingSince = now;
@@ -91,16 +76,3 @@ export function applyJobTransition(occ: JobOccurrence, nextState: JobState, now 
   }
 }
 
-export const MAX_RETRYABLE_READ_ATTEMPTS = 3;
-const BASE_BACKOFF_MS = 10_000;
-const MAX_BACKOFF_MS = 15 * 60_000;
-
-/** Computes bounded exponential backoff honoring optional provider retry-after hints. */
-export function computeRetryBackoffMs(attempt: number, retryAfterMs?: number): number {
-  const safeAttempt = Math.max(1, Math.min(attempt, MAX_RETRYABLE_READ_ATTEMPTS));
-  const exp = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(3, safeAttempt - 1));
-  if (typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
-    return Math.min(MAX_BACKOFF_MS, Math.max(exp, Math.round(retryAfterMs)));
-  }
-  return exp;
-}

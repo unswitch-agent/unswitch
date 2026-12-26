@@ -6,9 +6,10 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync, statfsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { brokerDirectory, safeRmTree, writePrivateExclusive } from "../store/private.ts";
-import { ensureFolder, move, present, readOwned } from "../store/profile-files.ts";
+import { ensureFolder, present, readOwned } from "../store/profile-files.ts";
+import { OlderProfileError } from "../store/profile-setup.ts";
 import { decryptRecord, encryptRecord, isSealed, subkey } from "../store/sealed.ts";
-import { importChildFiles, stageChildFiles, finishChildFiles } from "./child-volume-migration.ts";
+import { importChildFiles, finishChildFiles } from "./child-volume-import.ts";
 
 const profiles = new Map<string, Volume>();
 const refused = () => new Error("Could not verify encrypted child storage. Preserve the profile and unlock the original volume.");
@@ -35,7 +36,6 @@ class Volume {
   readonly point: string;
   readonly base: string;
   readonly key: Buffer;
-  readonly source: string;
   private attached = false;
   private verified?: { id: Buffer; workImage?: string };
   private readonly ready: string;
@@ -44,7 +44,6 @@ class Volume {
     this.key = subkey(root, "volume/" + name);
     const broker = join(dir, "broker-private");
     this.point = name === "work" ? join(dir, "child-work") : join(broker, "signal-mount");
-    this.source = name === "work" ? this.point : join(broker, "signal-device");
     this.base = join(broker, "child-volumes", name);
     this.ready = join(this.base, "active");
   }
@@ -77,54 +76,38 @@ class Volume {
     return image.dev + "/" + image.ino;
   }
 
-  private initialize(legacy = false) {
+  private initialize() {
     brokerDirectory(dirname(this.base));
     brokerDirectory(this.base);
     if (!present(join(this.base, "identity"))) {
       if (readdirSync(this.base).length) throw refused();
-      // Remember whether publication requires an authenticated legacy snapshot.
-      // A lost snapshot must never turn an existing login into an empty profile.
-      const id = Buffer.concat([Buffer.from([Number(legacy)]), randomBytes(32)]);
+      // Up to 0.1.22 the first byte was 1 when files were waiting to be imported.
+      const id = Buffer.concat([Buffer.from([0]), randomBytes(32)]);
       writePrivateExclusive(join(this.base, "identity"), encryptRecord(this.key, "volume", "identity", id));
     }
     const id = this.identity();
-    if (legacy && id[0] !== 1) throw refused();
-    if (present(this.ready)) {
-      if (legacy) throw refused();
-      this.authenticateActive(id);
-    } else if (id[0] === 1 && !legacy && !present(join(this.base, "pending"))) {
-      throw refused();
-    }
+    if (present(this.ready)) this.authenticateActive(id);
+    // Lost files must never turn an existing login into an empty profile.
+    else if (id[0] === 1 && !present(join(this.base, "pending"))) throw refused();
   }
 
   prepare() {
     const attached = mounted(this.point);
-    ensureFolder(dirname(this.base));
-    const retired = join(dirname(this.base), "..", this.name + ".retired");
-    if (this.name === "signal") {
-      // Upgrade only. Seal any old plaintext device files and let close()
-      // detach a verified mount left by a crash. Never reopen this volume.
-      if (attached) {
-        this.authenticateMounted();
-        this.attached = true;
-      }
-      if (present(this.source) || present(retired)) {
-        if (present(this.source)) ensureFolder(this.source);
-        this.initialize(present(this.source));
-        stageChildFiles(this.source, retired, this.base, this.key, true);
-      }
-      return;
+    if (!attached && present(this.point)) {
+      ensureFolder(this.point);
+      if (readdirSync(this.point).length) throw refused();
     }
-    let legacy = false;
-    if (!attached && present(this.source)) {
-      ensureFolder(this.source);
-      legacy = readdirSync(this.source).length > 0;
-    }
-    if (legacy || present(this.base)) this.initialize(legacy);
-    if (attached) {
-      this.authenticateMounted();
-      this.open(false);
-    } else stageChildFiles(this.source, retired, this.base, this.key, false);
+    if (present(this.base)) this.initialize();
+    if (!attached) return;
+    this.authenticateMounted();
+    this.open(false);
+  }
+
+  /** Up to 0.1.9 a crash could leave this second volume mounted. Close it, and never open it again. */
+  detachLeftover() {
+    if (!mounted(this.point)) return;
+    this.authenticateMounted();
+    this.attached = true;
   }
 
   private attach(active: boolean) {
@@ -224,19 +207,10 @@ export function prepareChildVolumes(dir: string, root: Buffer) {
     const broker = join(canonical, "broker-private");
     ensureFolder(broker);
     brokerDirectory(join(broker, "child-volumes"));
-    // Before this version gateway certificates lived beside the vault. Include
-    // verified remnants of a crashed helper in the same migration as its work.
-    for (const entry of readdirSync(broker)) {
-      if (!/^tls-[a-zA-Z0-9]{6}$/.test(entry)) continue;
-      const src = join(broker, entry);
-      if (mounted(work.point) || mounted(src) || readdirSync(src).some(n => !["private", "public", "config"].includes(n))) throw refused();
-      move(src, join(brokerDirectory(work.point), entry));
-    }
+    if (["work.retired", "signal-device", "signal.retired"].some(name => present(join(broker, name)))) throw new OlderProfileError();
     work.prepare();
-    if (["signal-device", "signal.retired", "signal-mount"].some(name => present(join(broker, name)))) {
-      const legacy = new Volume(canonical, root, "signal");
-      try { legacy.prepare(); } finally { legacy.close(); }
-    }
+    const signal = new Volume(canonical, root, "signal");
+    try { signal.detachLeftover(); } finally { signal.close(); }
     profiles.set(canonical, work);
     return { close };
   } catch (error) {

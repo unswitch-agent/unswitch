@@ -33,6 +33,12 @@ export type VoiceStage =
   | "ready"
   | "error";
 
+/** What the settings of the podcast, music and standup plugins have in common. */
+export interface ElevenLabsPluginStatus {
+  disclosurePolicy: DisclosurePolicy;
+  elevenLabs: { connected: boolean; keyHint?: string };
+}
+
 export interface VoiceInfo {
   id: string;
   name: string;

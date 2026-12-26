@@ -60,8 +60,7 @@ const APPROVED_CHILD_PROCESS_FILES = new Set([
   "cli/supervisor.mjs",
   "cli/unswitch.mjs",
   "cli/updater.mjs",
-  "server/desktop/input-helper-binary.ts",
-  "server/desktop/observer-binary.ts",
+  "server/desktop/mac-helper-binary.ts",
   "plugins/fastforward/observer-bridge.ts",
   "server/broker/browser-authority.ts",
   "server/broker/browser-egress-gate.ts",
@@ -792,6 +791,9 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
                     message: "Unapproved global fetch() call outside broker/egress allowlist.",
                   });
                 }
+              }
+              if (ts.isIdentifier(expr) && expr.text === "authorizeProviderSend" && ts.isExpressionStatement(node.parent)) {
+                violations.push({ rule: "awaited-authority", file: relPath, line, message: "Await authorizeProviderSend(): the send must not start before the permission is confirmed." });
               }
               if (ts.isIdentifier(expr) && expr.text === "eval") {
                 metrics.dangerousHtmlOrEval++;

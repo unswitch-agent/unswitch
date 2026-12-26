@@ -1,51 +1,14 @@
 import { ProviderMark } from "@/design/icons";
 import { cn, Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "@/design/ui";
-import { mergeProviderModels, providerHasFullCatalog, splitProviderModelsForDisplay } from "@/features/models/modelCatalog";
-import { ModelCatalogToggle, ModelSearchBox } from "@/features/models/SearchableModelMenu";
+import { ModelMenuList } from "@/features/models/ModelMenuList";
 import { api } from "@/lib/api";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { attempt, findModel, useApp } from "@/lib/store";
 import { clampEffortForModel, DEFAULT_THINKING_EFFORT, THINKING_EFFORTS, type Chat, type ModelRef, type ThinkingEffort } from "@shared/types";
 import { Brain, ChevronDown, Plus, Star, TriangleAlert, Undo2 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { memo } from "react";
 
 const same = (a: ModelRef | null | undefined, b: ModelRef | null | undefined) => Boolean(a && b && a.provider === b.provider && a.id === b.id);
-
-/**
- * Scrollable model container inside the picker menu so long provider lists
- * shrink cleanly without pushing Thinking effort controls off-screen.
- */
-function ModelList({ label, scrollable, children }: { label: string; scrollable: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !scrollable) return;
-    // Wait a frame so Floating UI applies --radix-popper-available-height before measuring.
-    const frame = requestAnimationFrame(() => {
-      const active = el.querySelector<HTMLElement>("[data-checked]");
-      if (!active) return;
-      if (active.offsetTop + active.offsetHeight > el.clientHeight) {
-        el.scrollTop = Math.max(0, active.offsetTop - Math.floor((el.clientHeight - active.offsetHeight) / 2));
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [scrollable]);
-
-  return (
-    <div
-      ref={ref}
-      role="group"
-      aria-label={label}
-      className={cn(
-        "relative overflow-y-auto overscroll-contain",
-        scrollable ? "min-h-11 flex-initial" : "shrink-0",
-      )}
-    >
-      {children}
-    </div>
-  );
-}
 
 export const EFFORT_LABEL_KEY: Record<ThinkingEffort, MessageKey> = {
   off: "models.thinking.off",
@@ -66,9 +29,10 @@ const EFFORT_SHORT_KEY: Record<ThinkingEffort, MessageKey> = {
 /**
  * Shows the model and thinking effort that will answer the next message, and lets the person
  * change either for this chat or set a new default. `pending` / `pendingEffort` hold choices
- * for a chat that has not been created yet.
+ * for a chat that has not been created yet. A streaming reply draws the page around it many times a
+ * second, and the model list is too long to go through each time.
  */
-export function ModelPicker({
+export const ModelPicker = memo(function ModelPicker({
   chat,
   pending,
   onPending,
@@ -84,30 +48,15 @@ export function ModelPicker({
   const t = useT();
   const providers = useApp((s) => s.providers);
   const providerCatalogs = useApp((s) => s.providerCatalogs);
-  const providerCatalogLoading = useApp((s) => s.providerCatalogLoading);
   const openrouterFreeModels = useApp((s) => s.openrouterFreeModels);
   const fallback = useApp((s) => s.settings.defaultModel);
   const defaultEffort = useApp((s) => s.settings.defaultThinkingEffort ?? DEFAULT_THINKING_EFFORT);
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [showAll, setShowAll] = useState(false);
-
-  useEffect(() => {
-    if (open) {
-      void useApp.getState().loadReadyProviderCatalogs();
-    } else {
-      setQuery("");
-      setShowAll(false);
-    }
-  }, [open]);
-
   const override = chat ? chat.pinnedRoute ?? chat.model : (pending ?? null);
   const effortOverride = chat ? (chat.thinkingEffort ?? null) : (pendingEffort ?? null);
   const ref = override ?? fallback;
   const active = findModel(providers, ref, providerCatalogs, openrouterFreeModels);
   const ready = Boolean(active && providers.find((p) => p.id === active.provider)?.status === "ready");
   const defaultModel = findModel(providers, fallback, providerCatalogs, openrouterFreeModels);
-  const readyProviders = providers.filter((p) => p.status === "ready" && p.models.length > 0);
 
   const activeProvider = active ? providers.find((p) => p.id === active.provider) : undefined;
   const knownInCatalog = Boolean(
@@ -159,45 +108,10 @@ export function ModelPicker({
       ? `${defaultModel.name} · ${t(EFFORT_LABEL_KEY[defaultEffort])}`
       : defaultModel?.name;
 
-  const curatedCount = readyProviders.reduce((sum, p) => {
-    const baseFree = p.id === "openrouter" ? Math.min(3, openrouterFreeModels.length) : 0;
-    return sum + p.models.filter((m) => !m.free).length + baseFree;
-  }, 0);
-  const totalCatalogCount = readyProviders.reduce((sum, p) => {
-    const catalog = providerHasFullCatalog(p) ? providerCatalogs[p.id] : undefined;
-    const merged = mergeProviderModels(p.models, catalog);
-    return sum + (p.id === "openrouter" ? mergeProviderModels(merged, openrouterFreeModels).length : merged.length);
-  }, 0);
-  const loadingAny = readyProviders.some((p) => providerHasFullCatalog(p) && Boolean(providerCatalogLoading[p.id]));
-
-  const trimmedQuery = query.trim();
-  const providerGroups = readyProviders
-    .map((p) => {
-      const catalog = providerHasFullCatalog(p) ? providerCatalogs[p.id] : undefined;
-      const split = splitProviderModelsForDisplay({
-        provider: p,
-        catalog,
-        freeModels: p.id === "openrouter" ? openrouterFreeModels : undefined,
-        query,
-        showAll,
-        selectedRef: ref,
-      });
-      return {
-        provider: p,
-        models: split.regular,
-        freeModels: split.free,
-      };
-    })
-    .filter((g) => !trimmedQuery || g.models.length > 0 || g.freeModels.length > 0);
-
-  const displayedCount = providerGroups.reduce((sum, g) => sum + g.models.length + g.freeModels.length, 0);
-  const showGroupLabels = (Boolean(trimmedQuery) || showAll) && providerGroups.length > 1;
-  const scrollableList = displayedCount > 3 || Boolean(trimmedQuery) || showAll;
+  const label = t(chat ? "models.answerInChatWith" : "models.answerWith");
 
   return (
     <Menu
-      open={open}
-      onOpenChange={setOpen}
       side="top"
       contentClassName="flex flex-col w-72 sm:w-80"
       trigger={
@@ -222,71 +136,14 @@ export function ModelPicker({
         </button>
       }
     >
-      <MenuLabel>{chat ? t("models.answerInChatWith") : t("models.answerWith")}</MenuLabel>
-      {readyProviders.length > 0 && <ModelSearchBox query={query} onChange={setQuery} />}
-      {(readyProviders.length > 0) && (
-        <ModelList label={chat ? t("models.answerInChatWith") : t("models.answerWith")} scrollable={scrollableList}>
-          {providerGroups.map((g, gi) => (
-            <div key={g.provider.id}>
-              {showGroupLabels && (
-                <>
-                  {gi > 0 && <MenuSeparator />}
-                  <MenuLabel>{g.provider.name}</MenuLabel>
-                </>
-              )}
-              {g.models.map((m) => (
-                <MenuItem
-                  key={`${g.provider.id}/${m.id}`}
-                  icon={<ProviderMark id={g.provider.id} size="xs" />}
-                  hint={
-                    m.recommended && (Boolean(trimmedQuery) || showAll)
-                      ? t("common.recommended")
-                      : (Boolean(trimmedQuery) || showAll) && m.id !== m.name
-                        ? m.id
-                        : undefined
-                  }
-                  checked={same(ref, m)}
-                  onSelect={() => chooseModel(same(fallback, m) ? null : { provider: m.provider, id: m.id })}
-                >
-                  {m.name}
-                </MenuItem>
-              ))}
-              {g.freeModels.length > 0 && (
-                <div>
-                  <div className="mt-1 border-t border-line/70 px-2.5 pt-2 pb-1">
-                    <p className="text-xs font-semibold text-ink-2">{t("models.freeSectionTitle")}</p>
-                    <p className="mt-0.5 text-[0.75rem] leading-snug text-ink-3">{t("models.freeDisclaimer")}</p>
-                  </div>
-                  {g.freeModels.map((m) => (
-                    <MenuItem
-                      key={`${g.provider.id}/${m.id}`}
-                      icon={<ProviderMark id={g.provider.id} size="xs" />}
-                      hint={(Boolean(trimmedQuery) || showAll) && m.id !== m.name ? m.id : t("models.freeBadge")}
-                      checked={same(ref, m)}
-                      onSelect={() => chooseModel(same(fallback, m) ? null : { provider: m.provider, id: m.id })}
-                    >
-                      {m.name}
-                    </MenuItem>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-          {providerGroups.length === 0 && trimmedQuery && (
-            <p className="px-2.5 py-4 text-center text-xs text-ink-3">{t("models.noMatches", { query: trimmedQuery })}</p>
-          )}
-        </ModelList>
-      )}
-      {readyProviders.length > 0 && (
-        <ModelCatalogToggle
-          showAll={showAll}
-          onToggle={() => setShowAll((v) => !v)}
-          totalCount={totalCatalogCount}
-          curatedCount={curatedCount}
-          loading={loadingAny}
-          query={query}
-        />
-      )}
+      <MenuLabel>{label}</MenuLabel>
+      <ModelMenuList
+        label={label}
+        providers={providers}
+        selectedRef={ref}
+        onSelect={(next) => chooseModel(same(fallback, next) ? null : next)}
+        compact
+      />
 
       {ready && supportedLevels && supportedLevels.length > 0 && effectiveEffort && (
         <div className="shrink-0">
@@ -344,4 +201,4 @@ export function ModelPicker({
       </div>
     </Menu>
   );
-}
+});

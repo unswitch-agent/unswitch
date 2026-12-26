@@ -7,7 +7,7 @@ import path, { join } from "node:path";
 import { describe, it } from "node:test";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
-import { swiftSourceFiles } from "../server/desktop/observer-binary.ts";
+import { observerBinary } from "../server/desktop/mac-helper-binary.ts";
 import { PRODUCTION_SECURE_HEADERS } from "../shared/security-headers.ts";
 import * as sandbox from "../server/security/process-sandbox.ts";
 
@@ -550,8 +550,8 @@ describe("Harness 4: Sandbox wrapper registry, rule order, guest bwrap parity, l
     );
   });
 
-  it("F328: exported swiftSourceFiles() matches every .swift file in plugins/fastforward/native/", () => {
-    const discovered = swiftSourceFiles().map((p) => path.basename(p)).sort();
+  it("F328: the observer is built from every .swift file in plugins/fastforward/native/", () => {
+    const discovered = observerBinary.sources().map((p) => path.basename(p)).sort();
     const onDisk = readdirSync(join(REPO_ROOT, "plugins/fastforward/native"))
       .filter((f) => f.endsWith(".swift"))
       .sort();

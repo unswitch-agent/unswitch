@@ -1,0 +1,40 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "server/start.ts!",
+    "server/storage-command.ts!",
+    "server/index.ts!",
+    "server/broker/main.ts!",
+    "server/broker/claude-relay.mjs!",
+    "server/disclosure/worker.ts!",
+    "server/documents/worker.mjs!",
+    "server/egress/http-worker.mjs!",
+    "server/egress/browser-proxy-worker.mjs!",
+    "server/egress/mail-relay.mjs!",
+    "server/engine/pi-worker.mjs!",
+    "server/files/worker.mjs!",
+    "server/guest/controller.mjs!",
+    "server/guest/browser-controller.mjs!",
+    "server/guest/browser-image-assembler.mjs!",
+    "server/memory/index-worker.mjs!",
+    "server/voice/worker.mjs!",
+    "src/main.tsx!",
+    "cli/**/*.mjs!",
+    "scripts/*.{ts,mjs}!",
+    "packaging/**/*.mjs!"
+  ],
+  "project": [
+    "server/**/*.{ts,mts,mjs,js}!",
+    "shared/**/*.{ts,mts,mjs,js}!",
+    "plugins/**/*.{ts,tsx,mts,mjs,js}!",
+    "src/**/*.{ts,tsx}!",
+    "!server/**/build/**"
+  ],
+  "ignore": ["**/*.d.mts"],
+  "ignoreExportsUsedInFile": true,
+  "paths": {
+    "@/*": ["src/*"],
+    "@shared/*": ["shared/*"],
+    "@plugins/*": ["plugins/*"]
+  }
+}

@@ -14,14 +14,13 @@ import {
   rmdirSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { isStateBackup, syncPrivateDirectory, writePrivateChunks } from "./private.ts";
+import { syncPrivateDirectory, writePrivateChunks } from "./private.ts";
 
 // Directories listed here are app-owned. No configured host path, skill,
 // downloaded asset or external Notes provider belongs in this registry.
 export const STATE = "state.enc";
 export const VAULT = "broker-private/vault.enc";
 export const BINDING = "broker-private/storage.binding";
-export const LEGACY_FILE_KEY = "broker-private/vault.key";
 export const PROFILE = "broker-private/storage-v2";
 export const PRIVATE_RECORDS = [
   "broker-private/permissions.json",
@@ -30,22 +29,17 @@ export const PRIVATE_RECORDS = [
   "broker-private/pending-removals.json",
 ];
 export const BLOB_DIRS = ["chat-files", "audio", "docks"];
-export const DATA_TREES = ["notes", "context-archive", ...BLOB_DIRS];
+// One file for each chat, named by state.enc. Profiles that have them carry this marker, so that an installer
+// never puts back a release that would not find the chats.
+export const CHATS = "chats";
+export const CHATS_FORMAT = "broker-private/storage-v3";
+export const DATA_TREES = ["notes", "context-archive", CHATS, ...BLOB_DIRS];
 export const ROLLBACK = [".rollback", ".rollback.retired", ""];
 export const ACTIVE = [
   "broker-private/child-volumes",
   ...DATA_TREES,
   ...PRIVATE_RECORDS,
   ...[STATE, VAULT].flatMap((file) => ROLLBACK.map((s) => file + s)),
-];
-export const LEGACY = [
-  "state.json",
-  LEGACY_FILE_KEY,
-  ...DATA_TREES,
-  "memory-index",
-  ...PRIVATE_RECORDS,
-  ...ROLLBACK.map((s) => VAULT + s),
-  "device-id",
 ];
 export const digest = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");
 
@@ -126,7 +120,7 @@ export function fingerprint(path: string, device: number, depth = 0): Fingerprin
     const hash = createHash("sha256").update("directory");
     for (const name of readdirSync(path).sort()) {
       if (name.toLowerCase() === ".obsidian")
-        throw new Error("Obsidian files overlap private storage. No migration attempted.");
+        throw new Error("Obsidian files overlap private storage. Move them first.");
       const child = fingerprint(join(path, name), device, depth + 1);
       hash.update(JSON.stringify([name, child.hash]));
       bytes += child.bytes;
@@ -150,7 +144,7 @@ export function inventory(root: string, names: string[]): Inventory {
 export function matches(path: string, expected: Fingerprint, sameFile = false) {
   const actual = fingerprint(path, lstatSync(dirname(path)).dev);
   if (actual.hash !== expected.hash || (sameFile && actual.identity !== expected.identity)) {
-    throw new Error("Local data changed during migration. Both copies have been preserved.");
+    throw new Error("Local data changed while it was copied. Both copies have been preserved.");
   }
 }
 export function rejectVaultOverlap(dir: string) {
@@ -159,23 +153,12 @@ export function rejectVaultOverlap(dir: string) {
   }
 }
 
-export function legacyNames(dir: string) {
-  const backups = readdirSync(dir).filter(isStateBackup);
-  const privateCopies = readdirSync(join(dir, "broker-private"))
-    .filter((n) =>
-      /^(vault\.enc|permissions\.json|permissions\.revoked|pending-removals\.json|tailscale-tls\.json)(\.rollback)?\.tmp-/.test(
-        n,
-      ),
-    )
-    .map((n) => "broker-private/" + n);
-  return [...new Set([...LEGACY, ...backups, ...privateCopies])].sort();
-}
 export function copyTree(from: string, to: string) {
   if (lstatSync(from).isDirectory()) {
     makeFolder(to);
     for (const name of readdirSync(from)) copyTree(join(from, name), join(to, name));
     syncPrivateDirectory(to);
-  } else writePrivateChunks(to, chunks(from), true);
+  } else writePrivateChunks(to, chunks(from), { exclusive: true });
 }
 export function move(from: string, to: string) {
   if (present(to)) throw new Error("Storage destination already exists.");

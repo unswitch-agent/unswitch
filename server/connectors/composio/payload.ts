@@ -247,9 +247,3 @@ export function capComposioText(text: string): string {
     ? `${text.slice(0, MAX_COMPOSIO_RESULT_CHARS)}\n[The result was cut here because it was long.]`
     : text;
 }
-
-/** Strips HTML/MIME bloat from a Composio MCP response and caps output at MAX_COMPOSIO_RESULT_CHARS. */
-export function resolveComposioPayload(result: { text: string; structured: unknown }): { text: string; structured: unknown } {
-  const cleaned = cleanComposioResponse(result.text, result.structured);
-  return { text: capComposioText(cleaned.text), structured: cleaned.structured };
-}

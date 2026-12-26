@@ -415,10 +415,6 @@ export function liveDesktopDispatch(call: GeminiLiveFunctionCall): LiveDispatch 
   return checked.ok ? checked.dispatch : undefined;
 }
 
-export function isLiveDesktopCallAllowed(call: GeminiLiveFunctionCall): boolean {
-  return liveDesktopDispatch(call) !== undefined;
-}
-
 export interface LiveDesktopBrokerStatus {
   available: boolean;
   hostEnabled: boolean;

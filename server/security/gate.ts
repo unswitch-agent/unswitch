@@ -42,9 +42,6 @@ import {
   WEB_PORT,
   PROD,
   appOrigin,
-  shouldPrintPairingLink,
-  pairingLinkNotice,
-  printPairingLinkOnSignal,
   isCanonicalApiPath,
 } from "./gate-helpers.ts";
 export {
@@ -52,9 +49,6 @@ export {
   WEB_PORT,
   PROD,
   appOrigin,
-  shouldPrintPairingLink,
-  pairingLinkNotice,
-  printPairingLinkOnSignal,
   isCanonicalApiPath,
 };
 

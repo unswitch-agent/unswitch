@@ -1,5 +1,4 @@
-import { APP_IDS } from "./types/policy-primitives.ts";
-import { BUILT_IN_CONNECTOR_IDS, type BuiltInConnectorId, type ModelDisclosureCategory } from "./types/settings.ts";
+import { type BuiltInConnectorId, type ModelDisclosureCategory } from "./types/settings.ts";
 
 /** Canonical registry of built-in code-backed plugin IDs. */
 export const PLUGIN_IDS = ["podcast", "standup", "music", "visuals", "fastforward", "browser", "garmin", "oura", "openbudget", "telegram", "slack-channel", "telebee", "shop"] as const;
@@ -207,12 +206,6 @@ export const SCHEDULED_CAPABILITY_META = {
     lockedOff: PLUGIN_CAPABILITY_META.browser.lockedOffScheduled,
   },
 } as const satisfies Record<ScheduledCapabilityId, ScheduledCapabilityMeta>;
-
-export const ALL_SCHEDULE_DEFAULT_IDS: readonly string[] = [
-  ...APP_IDS,
-  ...BUILT_IN_CONNECTOR_IDS,
-  ...BUILT_IN_SCHEDULE_IDS,
-];
 
 export function isScheduledCapabilityLocked(id: string): boolean {
   if (id === "fastforward") return PLUGIN_CAPABILITY_META.fastforward.lockedOffScheduled;

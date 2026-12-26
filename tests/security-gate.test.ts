@@ -658,15 +658,16 @@ describe("runtime security gate", () => {
     "prints the pairing link without a terminal only when UNSWITCH_PRINT_PAIRING_LINK=1, and a fresh one on SIGUSR2",
     { timeout: 20_000 },
     async () => {
+      const { pairingLinkNotice, printPairingLinkOnSignal, shouldPrintPairingLink } = await import("../server/security/gate-helpers.ts");
       const optIn = { UNSWITCH_PRINT_PAIRING_LINK: "1" };
-      assert.equal(gate.shouldPrintPairingLink(false, {}, true), false, "a production runtime without a terminal stays silent by default");
-      assert.equal(gate.shouldPrintPairingLink(false, { UNSWITCH_PRINT_PAIRING_LINK: "0" }, true), false);
-      assert.equal(gate.shouldPrintPairingLink(false, optIn, true), true);
-      assert.equal(gate.shouldPrintPairingLink(true, {}, true), true);
-      assert.equal(gate.shouldPrintPairingLink(false, {}, false), true);
+      assert.equal(shouldPrintPairingLink(false, {}, true), false, "a production runtime without a terminal stays silent by default");
+      assert.equal(shouldPrintPairingLink(false, { UNSWITCH_PRINT_PAIRING_LINK: "0" }, true), false);
+      assert.equal(shouldPrintPairingLink(false, optIn, true), true);
+      assert.equal(shouldPrintPairingLink(true, {}, true), true);
+      assert.equal(shouldPrintPairingLink(false, {}, false), true);
 
       const printed: string[] = [];
-      const print = () => void printed.push(gate.pairingLinkNotice(harness.broker.mintPairingToken()));
+      const print = () => void printed.push(pairingLinkNotice(harness.broker.mintPairingToken()));
       // The test runner starts test files with Node's own SIGUSR2 diagnostic report switched on,
       // which would write report files into the working directory: off while this test signals itself.
       const report = process.report;
@@ -674,12 +675,12 @@ describe("runtime security gate", () => {
       if (report) report.reportOnSignal = false;
       const others = process.listeners("SIGUSR2");
       try {
-        assert.equal(gate.printPairingLinkOnSignal(print, {}), false, "no signal handler without the opt-in");
-        assert.equal(gate.printPairingLinkOnSignal(print, optIn, "win32"), false, "no signal handler on Windows");
+        assert.equal(printPairingLinkOnSignal(print, {}), false, "no signal handler without the opt-in");
+        assert.equal(printPairingLinkOnSignal(print, optIn, "win32"), false, "no signal handler on Windows");
         assert.equal(process.listenerCount("SIGUSR2"), others.length);
         if (process.platform === "win32") return;
 
-        assert.equal(gate.printPairingLinkOnSignal(print, optIn), true);
+        assert.equal(printPairingLinkOnSignal(print, optIn), true);
         for (const expected of [1, 2]) {
           process.kill(process.pid, "SIGUSR2");
           while (printed.length < expected) await new Promise((resolve) => setTimeout(resolve, 10));

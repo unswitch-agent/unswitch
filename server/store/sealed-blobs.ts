@@ -26,8 +26,8 @@ function* encryptChunks(id: string, data: Uint8Array) {
 }
 
 /** id is the store-relative POSIX name, independent of the current installation path. */
-export function writeBlob(file: string, id: string, data: Uint8Array, exclusive = false): void {
-  writePrivateChunks(file, isSealed() ? encryptChunks(id, data) : [data], exclusive);
+export function writeBlob(file: string, id: string, data: Uint8Array, options?: { exclusive?: boolean; syncFolder?: boolean }): void {
+  writePrivateChunks(file, isSealed() ? encryptChunks(id, data) : [data], options);
 }
 
 function readExactly(fd: number, length: number, offset: number): Buffer {

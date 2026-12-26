@@ -1,41 +1,26 @@
 // Music Generator plugin entrypoint: registers the `create_music` tool, `/api/plugins/music/*`
 // settings/disclosure routes, dynamic instructions, and shared ElevenLabs lifecycle hooks.
 
-import { translator } from "../../shared/messages.ts";
 import { bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { Hono } from "hono";
-import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
-import { formatBytes, formatDuration } from "../../shared/format.ts";
+import { formatDuration } from "../../shared/format.ts";
+import { translator } from "../../shared/messages.ts";
+import type { ElevenLabsPluginStatus } from "../../shared/voice.ts";
 import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
-import { saveArtifact } from "../../server/core/tools.ts";
-import { BODY_CHARS, cut } from "../../server/connectors/review-card.ts";
-import { optionalJsonObject } from "../../server/routes/validation.ts";
-import { removeAllAudio, removeAudio } from "../../server/store/audio.ts";
-import { LOCAL_USER, newId } from "../../server/store/db.ts";
-import {
-  clearElevenLabsCache,
-  elevenLabsPluginDisclosure,
-  hasElevenLabsKeyCached,
-  syncElevenLabsStatusFromBroker,
-  withElevenLabsEnrollment,
-} from "../../server/voice/elevenlabs.ts";
+import { newId } from "../../server/store/db.ts";
+import { hasElevenLabsKeyCached, withElevenLabsEnrollment } from "../../server/voice/elevenlabs.ts";
+import { elevenLabsPlugin } from "../../server/voice/elevenlabs-plugin.ts";
+import { finishRecording } from "../../server/voice/elevenlabs-recording.ts";
 import { generateMusicWithElevenLabs } from "./elevenlabs.ts";
 import { MUSIC_MANIFEST, musicInstructions } from "./manifest.ts";
 import { buildMusicPrompt, parseMusicTranscript } from "./prompt.ts";
-import {
-  currentMusicDisclosurePolicy,
-  musicDispatchPolicy,
-  musicStatus,
-  setMusicDisclosurePolicy,
-  updateMusicSettings,
-} from "./settings.ts";
 
-const elevenLabs = elevenLabsPluginDisclosure("music");
+const musicVoice = elevenLabsPlugin("music", {
+  choice: () => ({}),
+  status: (_, shared): ElevenLabsPluginStatus => shared,
+  missingKey: "Music Generator requires an ElevenLabs API key (and a paid ElevenLabs plan). Tell the user to add their key once in Settings → Voice (or under Skills & Plugins → Music Generator → Details).",
+});
 const quote = (s: string | undefined) => (s && s.trim() ? `“${s.trim()}”` : "");
-
-function missingKeyMessage(): string {
-  return "Music Generator requires an ElevenLabs API key (and a paid ElevenLabs plan). Tell the user to add their key once in Settings → Voice (or under Skills & Plugins → Music Generator → Details).";
-}
 
 function validateArgs(args: Record<string, unknown>) {
   const prepared = buildMusicPrompt({
@@ -48,48 +33,30 @@ function validateArgs(args: Record<string, unknown>) {
   return { title, prepared };
 }
 
-function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: string) {
+function toElevenLabs(args: Record<string, unknown>, locale: string) {
   const { title, prepared } = validateArgs(args);
-  const t = translator(defaultLocale);
-  const kindMeta = t(prepared.instrumental ? "plugin.music.instrumental" : "plugin.music.vocals");
-  const lengthMeta = [
-    kindMeta,
-    prepared.durationSeconds && formatDuration(prepared.durationSeconds),
-    t("plugin.audio.characters", { count: prepared.prompt.length, formatted: prepared.prompt.length.toLocaleString(defaultLocale) }),
-  ].filter(Boolean).join(" · ");
-
+  const { style, lyrics, prompt, instrumental, durationSeconds } = prepared;
+  const kind = translator(locale)(instrumental ? "plugin.music.instrumental" : "plugin.music.vocals");
   return {
-    title,
-    prepared,
-    card: {
-      ...elevenLabs.card(),
-      title: t("plugin.music.send"),
-      fields: [
-        { label: t("plugin.audio.destination"), value: "ElevenLabs (api.elevenlabs.io)" },
-        { label: t("plugin.music.title"), value: title },
-        { label: t("plugin.music.details"), value: lengthMeta },
-        { label: t("plugin.audio.why"), value: t("plugin.music.why") },
-      ],
-      body: cut(prepared.prompt, BODY_CHARS),
-      details: prepared.prompt,
-      partial: prepared.prompt.length > BODY_CHARS,
-    },
+    outgoing: { title, style, lyrics, prompt },
+    card: musicVoice.card(locale, prompt, {
+      send: "plugin.music.send",
+      title: ["plugin.music.title", title],
+      length: ["plugin.music.details", kind, ...(durationSeconds ? [formatDuration(durationSeconds)] : [])],
+      why: "plugin.music.why",
+    }),
   };
 }
 
 export const musicPlugin: BuiltInHarnessPlugin = {
   manifest: MUSIC_MANIFEST,
-  onBrokerReady: async () => {
-    await syncElevenLabsStatusFromBroker();
-  },
+  ...musicVoice.lifecycle,
   needsSetup: () => !hasElevenLabsKeyCached(),
 
   instructions: () => musicInstructions(hasElevenLabsKeyCached()),
 
   formattingGuidance: () =>
     '- For original songs, musical summaries, or instrumental tracks, call load_skill("music") first for songwriting and copyright rules, then call create_music.',
-
-  disclosure: elevenLabs.hooks,
 
   tools: (pluginCtx) => [
     {
@@ -125,120 +92,35 @@ export const musicPlugin: BuiltInHarnessPlugin = {
         ),
       }),
       running: (a) => `Composing ${quote(a.title) || "music"}`,
-      dispatchPolicyKey: () => musicDispatchPolicy(pluginCtx),
-      targetIdentity: elevenLabs.targetIdentity,
-      outboundDisclosure: (a) => {
-        let built: ReturnType<typeof buildElevenLabsCard>;
-        try {
-          built = buildElevenLabsCard(a, pluginCtx.locale);
-        } catch {
-          return undefined;
-        }
-        return {
-          destination: "https://api.elevenlabs.io",
-          outgoing: { title: built.title, style: built.prepared.style, lyrics: built.prepared.lyrics, prompt: built.prepared.prompt },
-          card: built.card,
-        };
-      },
-      review: (a, ctx) => {
-        const liveEnrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
-        if (!liveEnrollment || liveEnrollment === "missing") {
-          return { outcome: "refuse", reason: missingKeyMessage() };
-        }
-        if (currentMusicDisclosurePolicy(pluginCtx, liveEnrollment) === "trust") {
-          return { outcome: "allow" };
-        }
-        try {
-          return { outcome: "ask", request: buildElevenLabsCard(a, pluginCtx.locale).card };
-        } catch (error) {
-          return { outcome: "refuse", reason: error instanceof Error ? error.message : "Invalid music prompt." };
-        }
-      },
+      dispatchPolicyKey: () => musicVoice.dispatchPolicy(pluginCtx),
+      targetIdentity: musicVoice.targetIdentity,
+      outboundDisclosure: (a) => musicVoice.outbound(() => toElevenLabs(a, pluginCtx.locale)),
+      review: (a, ctx) => musicVoice.review(pluginCtx, ctx, () => toElevenLabs(a, pluginCtx.locale)),
       run: async (a, ctx, signal) => {
-        const enrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
-        if (!enrollment || enrollment === "missing") {
-          throw new Error(missingKeyMessage());
-        }
+        const enrollment = musicVoice.reviewedEnrollment(ctx);
         const { title, prepared } = validateArgs(a);
+        const { prompt, style, lyrics, instrumental, durationSeconds } = prepared;
         const id = newId("art");
         const recording = await withElevenLabsEnrollment(enrollment, () =>
-          generateMusicWithElevenLabs(id, {
-            prompt: prepared.prompt,
-            instrumental: prepared.instrumental,
-            durationSeconds: prepared.durationSeconds,
-            signal,
-          }),
-        );
-        if (signal?.aborted) {
-          removeAudio(id);
-          signal.throwIfAborted();
-        }
-        const transcript = parseMusicTranscript(prepared.style, prepared.lyrics, prepared.instrumental);
-        const art = saveArtifact(
-          ctx,
-          {
-            kind: "audio",
-            title,
-            audio: {
-              seconds: recording.seconds,
-              bytes: recording.bytes,
-              transcript,
-              format: recording.format,
-              voice: "elevenlabs",
-            },
-          },
-          id,
-        );
-        const sizeNote = recording.bytes > MAX_EMAIL_ATTACHMENT_BYTES
-          ? ` Its file size (${formatBytes(recording.bytes)} MP3) exceeds the 20 MiB email attachment limit.`
-          : ` To attach it to an email or upload it, pass file_id "${art.id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, or onedrive_upload_chat_file.`;
-        const adjustedNote = recording.retriedWithSuggestion
-          ? " ElevenLabs adjusted the prompt phrasing automatically to satisfy its copyright filter."
-          : "";
-        return {
-          text: `The song "${title}" is ready: ${formatDuration(recording.seconds)}, ${formatBytes(recording.bytes)} MP3 (file_id: ${art.id}). It is shown to the user as an audio file they can play and save.${adjustedNote}${sizeNote} Continue with any remaining steps the user requested; in your reply, do not paste the full lyrics unless asked, and describe the track in a sentence or two.`,
-          summary: `Music ready, ${formatDuration(recording.seconds)}`,
-          artifactId: art.id,
-        };
+          generateMusicWithElevenLabs(id, { prompt, instrumental, durationSeconds, signal }));
+        return finishRecording(ctx, signal, { ...recording, id, title, transcript: parseMusicTranscript(style, lyrics, instrumental) }, {
+          done: `The song "${title}" is ready`,
+          note: recording.retriedWithSuggestion
+            ? " ElevenLabs adjusted the prompt phrasing automatically to satisfy its copyright filter."
+            : "",
+          reply: "do not paste the full lyrics unless asked, and describe the track in a sentence or two.",
+          ready: "Music ready",
+        });
       },
     },
   ],
 
   routes: (runtime) => {
     const router = new Hono();
-    router.get("/status", async (c) => c.json(await musicStatus(runtime.contextFor(LOCAL_USER))));
-    router.post("/settings", async (c) => {
-      const body = await optionalJsonObject(c);
-      if (!body) return c.json({ error: "Send a JSON object." }, 400);
-      if (body.disclosurePolicy !== undefined && body.disclosurePolicy !== "ask" && body.disclosurePolicy !== "trust") {
-        return c.json({ error: "Unknown sensitive data policy." }, 400);
-      }
-      if (body.key !== undefined && typeof body.key !== "string") {
-        return c.json({ error: "Invalid ElevenLabs key." }, 400);
-      }
-      const ctx = runtime.contextFor(LOCAL_USER);
-      if (body.key === undefined && body.disclosurePolicy !== undefined) {
-        const res = await setMusicDisclosurePolicy(ctx, body.disclosurePolicy);
-        if (!res.ok) return c.json({ error: res.problem }, 409);
-        return c.json(res.status);
-      }
-      const res = await updateMusicSettings(ctx, {
-        key: body.key,
-        disclosurePolicy: body.disclosurePolicy,
-      });
-      if (!res.ok) return c.json({ error: res.problem }, 400);
-      return c.json(res.status);
-    });
-    router.delete("/disclosure", async (c) => {
-      const res = await setMusicDisclosurePolicy(runtime.contextFor(LOCAL_USER), "ask");
-      if (!res.ok) return c.json({ error: res.problem }, 409);
-      return c.json(res.status);
-    });
+    const { read, save, revoke } = musicVoice.handlers(runtime);
+    router.get("/status", read);
+    router.post("/settings", save);
+    router.delete("/disclosure", revoke);
     return router;
-  },
-
-  onReset: ({ forgetKeys }) => {
-    removeAllAudio();
-    clearElevenLabsCache({ forgetKey: forgetKeys });
   },
 };

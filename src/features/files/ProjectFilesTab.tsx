@@ -82,7 +82,7 @@ export function ProjectFilesTab({ projectId, artifacts }: { projectId: string; a
             }}
             placeholder={t("files.searchPlaceholder")}
             aria-label={t("files.searchPlaceholder")}
-            className="pr-9 pl-10"
+            className="pr-9 pl-10 [&::-webkit-search-cancel-button]:hidden"
           />
           {query && (
             <button

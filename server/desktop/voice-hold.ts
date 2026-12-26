@@ -20,6 +20,7 @@ export function isLocalVoiceHeld(chatId: string): boolean {
   return true;
 }
 
+/** Only tests use this. @internal */
 export function clearLocalVoiceHolds(): void {
   for (const entry of localHolds.values()) clearTimeout(entry.timer);
   localHolds.clear();

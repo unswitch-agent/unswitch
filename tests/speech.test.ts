@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DETAILS_NOTICE, SpeechSegmenter, spokenLine, splitSentences } from "../shared/voice-speech.ts";
+import { detailsNotice, SpeechSegmenter, spokenLine, splitSentences } from "../shared/voice-speech.ts";
 
 describe("voice speech segmenter", () => {
   it("strips inline markdown and URLs for natural speech while keeping sentence endings", () => {
@@ -25,7 +25,7 @@ describe("voice speech segmenter", () => {
       "Here is the summary for today. Wait for the full report below.\n\n```ts\nconst x = 1;\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |\n",
       true,
     );
-    assert.deepEqual(second, ["Wait for the full report below.", DETAILS_NOTICE]);
+    assert.deepEqual(second, ["Wait for the full report below.", detailsNotice()]);
 
     // Pushing the completed text again emits nothing duplicate.
     assert.deepEqual(

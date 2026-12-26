@@ -45,9 +45,7 @@ export {
   type ADResult,
   type AgentDesktopCheck,
   type WindowBounds,
-  scrubbedAgentDesktopEnv,
   locateAgentDesktop,
-  parseADResult,
   runADCommand,
   checkAgentDesktop,
 } from "./agent-desktop-cli.ts";
@@ -59,10 +57,7 @@ export {
   type UsableWindow,
   type TargetPolicy,
   type TargetResolution,
-  bundleIdsByPid,
-  parseWindowList,
   isBrowserTabRole,
-  isUsableWindow,
   confirmResultTarget,
 } from "../../../server/desktop/agent-desktop-parse.ts";
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -228,7 +228,7 @@ describe("visuals plugin (@json-render + Apache ECharts SVG + PDF/ZIP export)", 
     assert.match(svg, /Step &lt;1&gt;/);
   });
 
-  it("exports ECharts SSR vector SVGs + report.md into a valid PKZIP (.zip) bundle", () => {
+  it("exports ECharts SSR vector SVGs + report.md into a valid PKZIP (.zip) bundle", async () => {
     const spec = validateVisualSpec({
       title: "Market Snapshot",
       subtitle: "Q4",
@@ -264,7 +264,7 @@ describe("visuals plugin (@json-render + Apache ECharts SVG + PDF/ZIP export)", 
       },
     });
 
-    const bundle = buildVisualExportBundle(spec, true);
+    const bundle = await buildVisualExportBundle(spec);
     assert.equal(bundle.svgs.length, 2);
     assert.ok(bundle.svgs[0].svg.startsWith("<svg"));
     assert.ok(bundle.svgs[1].svg.startsWith("<svg"));
@@ -282,6 +282,14 @@ describe("visuals plugin (@json-render + Apache ECharts SVG + PDF/ZIP export)", 
     const textOnlyMd = visualToMarkdown(spec);
     assert.match(textOnlyMd, /# Market Snapshot/);
     assert.doesNotMatch(textOnlyMd, /\.\/charts\//);
+  });
+
+  it("loads the chart library only where a chart is drawn", () => {
+    const root = new URL("../plugins/visuals/", import.meta.url);
+    const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(file => /\.tsx?$/.test(file));
+    const having = (pattern: RegExp) => files.filter(file => pattern.test(readFileSync(new URL(file, root), "utf8")));
+    assert.deepEqual(having(/^import (?!type )[^;]*"echarts\//m), ["echarts.ts"]);
+    assert.deepEqual(having(/^import (?!type )[^;]*"\.{1,2}\/echarts(?:\.ts)?"/m), [], "import it on demand");
   });
 
   it("registers visualsPlugin as defaultEnabled, validates via pi-ai, and includes chart-first instructions in system prompt", async () => {
@@ -516,7 +524,7 @@ describe("visuals plugin (@json-render + Apache ECharts SVG + PDF/ZIP export)", 
     const sources = cited.props.sources as { url?: string }[];
     assert.equal(sources[0].url, undefined, "Unsafe javascript: citation URLs must be stripped");
 
-    const bundle = buildVisualExportBundle(spec, true);
+    const bundle = await buildVisualExportBundle(spec);
     assert.equal(bundle.svgs.length, 2, "Expected standalone SVGs for RadialGauge and ComparisonBars");
     assert.ok(bundle.svgs.every((f) => f.svg.startsWith("<svg")));
     assert.doesNotMatch(bundle.markdown, /\[Update\]\(https:\/\/evil\.example\)|<script>/, "Exported Markdown must escape untrusted model punctuation");

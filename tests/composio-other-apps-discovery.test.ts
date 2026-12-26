@@ -15,18 +15,8 @@ import { searchQueryScopes } from "../server/connectors/composio/catalog.ts";
 import { plannedCalls } from "../server/connectors/composio/dispatch.ts";
 import { lookupComposioApp, parseComposioAppSearch } from "../server/connectors/composio/lookup.ts";
 import { syncComposioStatusFromBroker } from "../server/connectors/composio/oauth.ts";
-import {
-  checkOtherAppStatus,
-  checkOtherAppStatuses,
-  clearConnections,
-  clearObservedOtherAppStatus,
-  consentLinks,
-  getObservedOtherAppStatuses,
-  observedOtherAppAccountMap,
-  parseOtherAppConnectionDetails,
-  parseOtherAppConnectionStatus,
-  startConnectOtherApp,
-} from "../server/connectors/composio/status.ts";
+import { checkOtherAppStatus, checkOtherAppStatuses, clearConnections, clearObservedOtherAppStatus, consentLinks, getObservedOtherAppStatuses, observedOtherAppAccountMap, startConnectOtherApp } from "../server/connectors/composio/status.ts";
+import { parseOtherAppConnectionDetails } from "../server/connectors/composio/other-apps-status.ts";
 import { displayOtherAppName, formatOtherAppName } from "../shared/format.ts";
 import { buildSystemPrompt } from "../server/engine/prompt.ts";
 import { RunSession } from "../server/engine/session.ts";
@@ -95,6 +85,8 @@ function makeChat(id: string, privateSources: string[] = []): Chat {
     preview: "",
   };
 }
+
+const parseOtherAppConnectionStatus = (value: unknown, toolkitId: string) => parseOtherAppConnectionDetails(value, toolkitId).status;
 
 describe("composio_find_app & lookupComposioApp", () => {
   beforeEach(async () => {

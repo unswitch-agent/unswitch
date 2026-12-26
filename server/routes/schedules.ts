@@ -10,7 +10,6 @@ import type { ModelRef, ScheduledTaskInput } from "../../shared/types.ts";
 import { findChat, LOCAL_USER, user } from "../store/db.ts";
 import { runScheduledTaskNow } from "../schedules/runner.ts";
 import { createSchedule, deleteSchedule, updateSchedule } from "../schedules/store.ts";
-import { stopOccurrencesForDefinition } from "../jobs/store.ts";
 import { parseJsonObject, plainError } from "./validation.ts";
 
 const uid = LOCAL_USER;
@@ -81,9 +80,6 @@ scheduleRoutes.delete("/schedules/:id", (c) => {
   const id = c.req.param("id");
   const ok = deleteSchedule(uid, id);
   if (!ok) return c.json({ error: "That scheduled task was not found." }, 404);
-  if (c.req.query("stopActive") === "true") {
-    stopOccurrencesForDefinition(uid, `job_sched_${id}`);
-  }
   return c.json({ ok: true });
 });
 
