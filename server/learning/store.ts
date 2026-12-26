@@ -13,7 +13,8 @@ import {
   type LearningState,
 } from "../../shared/types/learning.ts";
 import { createHash } from "node:crypto";
-import { weeklyDraft, weeklySections } from "../../shared/weekly-draft.ts";
+import { weeklyDraft, weeklySections, weeklyUpdate } from "../../shared/weekly-draft.ts";
+import type { ChatMessage } from "../../shared/types/chat.ts";
 import { validateDraftSections } from "../engine/validators.ts";
 import { emit, newId, user, type UserState } from "../store/db.ts";
 import { commitPermission } from "../store/permission-commit.ts";
@@ -122,6 +123,21 @@ export function checkedDraftDigest(state: UserState, chatId: string, messageId?:
   return createHash("sha256").update(JSON.stringify([chatId, messageId, text])).digest("hex");
 }
 
+/** How a reply that followed a workflow turned out. A step that failed or was declined says nothing about the workflow. */
+export function weeklyOutcome(message: ChatMessage): { verified: boolean; reasonCode?: string } | undefined {
+  if (message.parts?.some(p => p.type === "activity" && p.status !== "done")) return;
+  const text = weeklyUpdate(message);
+  return text && validateDraftSections(text, weeklySections).ok ? { verified: true } : { verified: false, reasonCode: "missing-section" };
+}
+
+/** Whether a saved workflow already does this job here. One that is turned off counts, because it can be turned back on. */
+function doesJob(proc: LearnedProcedureVersion, intentKey: string, projectId: string | null): boolean {
+  if ((proc.intentKey ?? normalizeIntentKey(proc.title)) !== intentKey) return false;
+  if (proc.scope === "project" && proc.projectId !== projectId) return false;
+  // Without its source chat it can't be turned back on, so a new suggestion may take its place.
+  return proc.status === "active" || !proc.grounding.verifiedOutputDigest || Boolean(proc.grounding.sourceChatId);
+}
+
 export function proposeManualProcedure(
   userId: string,
   chatId: string,
@@ -202,8 +218,17 @@ export function recordAutoObservation(
     return null;
   }
 
+  if (latestLearnedVersions(learning.procedures).some((p) => doesJob(p, intentKey, chat.projectId))) return null;
+
+  // Trying the same request again is still one run, so only its latest reply counts.
+  const list = state.messages[chatId] ?? [];
+  const attempts = new Set(list.slice(list.findLastIndex((m) => m.role === "user") + 1).map((m) => m.id));
+
   let created: LearnedProcedureCandidate | null = null;
   commitLearning(state, (learning) => {
+    learning.observations = learning.observations.filter(
+      (o) => o.sourceChatId !== chatId || !o.sourceMessageId || !attempts.has(o.sourceMessageId),
+    );
     learning.observations.push({
       id: newId("lpo"),
       scopeKey,
@@ -328,6 +353,7 @@ export function activateProcedure(userId: string, input: ActivateProcedureInput)
   let parentVersion: number | undefined;
   let candidateIdx = -1;
   let currentRevision = 0;
+  let intentKey: string | undefined;
 
   if (input.candidateId) {
     candidateIdx = learning.candidates.findIndex((c) => c.id === input.candidateId);
@@ -346,6 +372,7 @@ export function activateProcedure(userId: string, input: ActivateProcedureInput)
     }
     base = cand.draft;
     existingId = cand.draft.id;
+    intentKey = cand.intentKey;
     currentRevision = cand.revision;
   } else if (input.procedureId) {
     const versions = learning.procedures.filter((p) => p.id === input.procedureId);
@@ -373,6 +400,7 @@ export function activateProcedure(userId: string, input: ActivateProcedureInput)
     }
     base = sourceVersion;
     existingId = latest.id;
+    intentKey = latest.intentKey ?? normalizeIntentKey(latest.title);
     nextVersion = latest.version + 1;
     parentVersion = sourceVersion.version;
     currentRevision = latest.revision;
@@ -406,6 +434,7 @@ export function activateProcedure(userId: string, input: ActivateProcedureInput)
     createdAt: base.createdAt,
     updatedAt: now,
     reviewedAt: now,
+    intentKey,
     title: input.patch?.title ?? base.title,
     whenToUse: input.patch?.whenToUse ?? base.whenToUse,
     exclusions: input.patch?.exclusions ?? base.exclusions,
@@ -473,6 +502,10 @@ export function updateProcedureLifecycle(
     if (action === "delete") {
       learning.procedures = learning.procedures.filter((p) => p.id !== procedureId);
       learning.candidates = learning.candidates.filter((c) => c.draft.id !== procedureId);
+      // The runs behind a deleted workflow are spent. Suggesting it again takes new ones.
+      const intentKey = latest.intentKey ?? normalizeIntentKey(latest.title);
+      learning.observations = learning.observations.filter((o) => o.intentKey !== intentKey ||
+        (latest.scope === "project" && o.scopeKey !== learningScopeKey("project", latest.projectId)));
     } else if (action === "lock") {
       latest.locked = true;
       latest.revision++;
@@ -584,10 +617,17 @@ export function scrubLearningForDeletedSource(
   const state = user(userId);
   const learning = state.learning;
   if (!learning) return;
+  const fromSource = (chatId?: string, grounding: Partial<LearnedProcedureVersion["grounding"]> = {}) =>
+    Boolean((ref.chatId && chatId === ref.chatId) || (ref.notePath && grounding.sourceNotePath === ref.notePath) ||
+      (ref.artifactId && grounding.sourceArtifactId === ref.artifactId));
+  if (!learning.procedures.some((p) => fromSource(p.grounding.sourceChatId, p.grounding)) &&
+    !learning.candidates.some((c) => fromSource(c.sourceChatId, c.draft.grounding)) &&
+    !learning.observations.some((o) => fromSource(o.sourceChatId))) return;
   const affectedScopes = new Set<string>();
   let changed = false;
 
   commitLearning(state, (learning) => {
+    learning.observations = learning.observations.filter((o) => !fromSource(o.sourceChatId));
     for (const p of learning.procedures) {
       const hitChat = Boolean(ref.chatId && p.grounding.sourceChatId === ref.chatId);
       const hitNote = Boolean(ref.notePath && p.grounding.sourceNotePath === ref.notePath);
@@ -606,12 +646,7 @@ export function scrubLearningForDeletedSource(
       }
     }
     const prevCandCount = learning.candidates.length;
-    learning.candidates = learning.candidates.filter((c) => {
-      if (ref.chatId && c.sourceChatId === ref.chatId) return false;
-      if (ref.notePath && c.draft.grounding.sourceNotePath === ref.notePath) return false;
-      if (ref.artifactId && c.draft.grounding.sourceArtifactId === ref.artifactId) return false;
-      return true;
-    });
+    learning.candidates = learning.candidates.filter((c) => !fromSource(c.sourceChatId, c.draft.grounding));
     if (learning.candidates.length !== prevCandCount) changed = true;
   });
   if (changed) invalidatePendingSends(state);
