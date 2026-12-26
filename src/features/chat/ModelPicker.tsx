@@ -7,7 +7,7 @@ import { type MessageKey, useT } from "@/lib/i18n";
 import { attempt, findModel, useApp } from "@/lib/store";
 import { clampEffortForModel, DEFAULT_THINKING_EFFORT, THINKING_EFFORTS, type Chat, type ModelRef, type ThinkingEffort } from "@shared/types";
 import { Brain, ChevronDown, Plus, Star, TriangleAlert, Undo2 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 
 const same = (a: ModelRef | null | undefined, b: ModelRef | null | undefined) => Boolean(a && b && a.provider === b.provider && a.id === b.id);
 
@@ -66,9 +66,10 @@ const EFFORT_SHORT_KEY: Record<ThinkingEffort, MessageKey> = {
 /**
  * Shows the model and thinking effort that will answer the next message, and lets the person
  * change either for this chat or set a new default. `pending` / `pendingEffort` hold choices
- * for a chat that has not been created yet.
+ * for a chat that has not been created yet. A streaming reply draws the page around it many times a
+ * second, and the model list is too long to go through each time.
  */
-export function ModelPicker({
+export const ModelPicker = memo(function ModelPicker({
   chat,
   pending,
   onPending,
@@ -344,4 +345,4 @@ export function ModelPicker({
       </div>
     </Menu>
   );
-}
+});

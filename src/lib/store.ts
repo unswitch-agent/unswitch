@@ -186,6 +186,8 @@ interface State {
   deleteChats: (chatIds: string[], opts?: { silent?: boolean }) => Promise<{ deletedIds: string[]; pluginCleanupFailed?: boolean } | undefined>;
 }
 
+const RELOAD_MS = 30_000;
+
 let toastSeq = 0;
 let initInFlight: Promise<void> | null = null;
 let settingsSeq = 0;
@@ -209,6 +211,19 @@ function mergeMessagesWithLive(fetched: ChatMessage[], live: ChatMessage[] | und
     if (!seen.has(m.id)) merged.push(m);
   }
   return merged;
+}
+
+/** Conversations on screen, with how many places show each of them. */
+const shownChats = new Map<string, number>();
+
+/** Keeps a conversation current while it is on screen. Returns how to stop. */
+export function showChat(chatId: string): () => void {
+  shownChats.set(chatId, (shownChats.get(chatId) ?? 0) + 1);
+  return () => {
+    const left = (shownChats.get(chatId) ?? 1) - 1;
+    if (left) shownChats.set(chatId, left);
+    else shownChats.delete(chatId);
+  };
 }
 
 let sessionEpoch = 0;
@@ -242,15 +257,18 @@ export const useApp = create<State>((set, get) => {
         }
       }
       get().applyBootstrap(boot);
-      const loaded = Object.keys(get().loaded);
-      set({ loaded: {}, dockRevisions: {} });
+      // What is on screen is read again in place, so nobody loses the line they are reading. Any other
+      // chat is read when it is opened next.
+      const { loaded: opened, voiceFor } = get();
+      const loaded = Object.keys(opened).filter((id) => shownChats.has(id) || id === voiceFor);
+      set({ loaded: Object.fromEntries(loaded.map((id) => [id, true])), dockRevisions: {} });
       // Bound chat reload concurrency so resync never saturates the broker's per-cookie challenge window (`F134`).
       let cursor = 0;
       const workers = Array.from({ length: Math.min(4, loaded.length) }, async () => {
         while (cursor < loaded.length) {
           const id = loaded[cursor++];
           if (epoch !== sessionEpoch || get().status === "locked") return;
-          await get().loadChat(id);
+          await get().loadChat(id, AbortSignal.timeout(RELOAD_MS));
         }
       });
       await Promise.all(workers);

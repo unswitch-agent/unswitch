@@ -7,7 +7,7 @@ const { window } = new JSDOM("", { url: "http://localhost/" });
 for (const key of ["window", "document", "localStorage", "AbortController"]) {
   Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
 }
-const { useApp, createFreshSensitiveState, attempt } = await import("../src/lib/store.ts");
+const { useApp, createFreshSensitiveState, attempt, showChat } = await import("../src/lib/store.ts");
 const { api } = await import("../src/lib/api.ts");
 const { toAttachment } = await import("../src/lib/attachments.ts");
 const { applyServerEvent, connectEvents, disconnectEvents } = await import("../src/lib/events.ts");
@@ -118,6 +118,71 @@ it("resyncs on first stream open and ignores stale streams", async t => {
   disconnectEvents();
   source.onopen();
   assert.equal(syncs, 1);
+});
+
+it("groups streamed pieces, applies them before any other event and drops them on lock", async t => {
+  t.mock.method(api, "eventsTicket", async () => ({ ticket: "ticket_fixture" }));
+  let source;
+  globalThis.EventSource = class {
+    constructor() { source = this; }
+    close() {}
+  };
+  connectEvents({ set, get: app, onResync: async () => {}, onLocked: () => assert.fail() });
+  await Promise.resolve();
+  const message = { id: "msg_fixture", chatId: chat.id, role: "assistant", createdAt: 1, status: "streaming", parts: [{ type: "text", id: "part_a", text: "" }, { type: "text", id: "part_b", text: "" }] };
+  set({ messages: { [chat.id]: [message] } });
+  const receive = event => source.onmessage({ data: JSON.stringify(event) });
+  const piece = (partId, delta) => receive({ type: "part.delta", chatId: chat.id, messageId: message.id, partId, delta });
+  const texts = () => app().messages[chat.id][0].parts.map(part => part.text);
+  let changes = 0;
+  t.after(useApp.subscribe(() => { changes++; }));
+
+  for (const word of ["One ", "two ", "three"]) piece("part_a", word);
+  piece("part_b", "Four");
+  assert.deepEqual(texts(), ["", ""]);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.deepEqual(texts(), ["One two three", "Four"]);
+  assert.equal(changes, 2, "one change for each block");
+
+  piece("part_b", " five");
+  receive({ type: "chat.upsert", chat: { ...chat, running: true } });
+  assert.deepEqual(texts(), ["One two three", "Four five"], "a later event never overtakes the text");
+
+  piece("part_b", " six");
+  app().clearSensitiveState();
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.deepEqual(app().messages, {});
+});
+
+it("a reconnect reads the chat on screen again in place and leaves the others for later", async t => {
+  t.mock.method(api, "eventsTicket", async () => ({ ticket: "ticket_fixture" }));
+  let source;
+  globalThis.EventSource = class {
+    constructor() { source = this; }
+    close() {}
+  };
+  const other = { ...chat, id: "chat_hidden" };
+  t.mock.method(api, "bootstrap", async () => ({ ...boot(), chats: [chat, other] }));
+  const read = t.mock.method(api, "getChat", async id => ({ chat: { ...chat, id }, messages: [{ id: "msg_" + id, text: "new" }] }));
+  // Without a paired session there is no encrypted browser data, and the app opens without it.
+  const random = t.mock.method(crypto, "getRandomValues", () => { throw new Error("No browser data in this test."); });
+  await app().init();
+  random.mock.restore();
+  const leave = showChat(chat.id);
+  t.after(leave);
+  set({ loaded: { [chat.id]: true, [other.id]: true }, messages: { [chat.id]: [{ id: "msg_old", text: "old" }], [other.id]: [{ id: "msg_old", text: "old" }] } });
+  let blank = false;
+  t.after(useApp.subscribe(state => { blank ||= !state.loaded[chat.id]; }));
+  const until = async ready => { for (let i = 0; i < 200 && !ready(); i++) await new Promise(resolve => setTimeout(resolve, 1)); };
+  await until(() => source);
+  source.onopen();
+  await until(() => app().messages[chat.id][0].text === "new");
+  assert.equal(app().messages[chat.id][0].text, "new");
+  assert.equal(blank, false, "the chat never goes back to its loading state, which would move the reader");
+  assert.deepEqual(read.mock.calls.map(call => call.arguments[0]), [chat.id]);
+  assert.equal(app().loaded[other.id], undefined);
+  assert.equal(await app().loadChat(other.id), true);
+  assert.equal(app().messages[other.id][0].text, "new");
 });
 
 it("reserves room for the live browser and control requests when several chat windows are open", async t => {
