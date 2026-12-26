@@ -3,12 +3,16 @@
 //   node server/boot.mjs                  starts the outside Vault Broker, which starts the runtime
 //   node server/boot.mjs --role=runtime   what the broker runs inside the OS sandbox
 //
+// A built app has the server compiled already (see compiled.mjs). Otherwise tsx compiles it here.
+//
 // Why not the `tsx` command: tsx keeps a cache of compiled files in the temp folder
 // (`$TMPDIR/tsx-<uid>`) and trusts whatever it finds there. Sandboxed processes can write to the
 // temp folder, and the broker runs outside the sandbox, so a planted cache entry would be code the
 // broker runs with full access. The switch below turns the cache off. It has to be set before tsx
 // is loaded, because tsx decides when it loads: hence the dynamic import after the assignment.
 // (A static import would be hoisted above it.)
+
+import { loadCompiledServer } from "./compiled.mjs";
 
 // Node opens its debugger on a local port when it is sent SIGUSR1, and any process of the same
 // user can send that signal, including a sandboxed one. A debugger is full control of this process.
@@ -23,8 +27,10 @@ const runtime = process.argv.includes("--role=runtime");
 if (runtime) process.env.UNSWITCH_ROLE = "runtime";
 else delete process.env.UNSWITCH_ROLE;
 
-const { register } = await import("tsx/esm/api");
-register();
+if (!loadCompiledServer()) {
+  const { register } = await import("tsx/esm/api");
+  register();
+}
 
 if (runtime) {
   const { readSecretLine, isInheritedPipe } = await import("./security/secret-pipe.ts");

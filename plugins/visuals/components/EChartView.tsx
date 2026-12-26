@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { echarts } from "../charts";
+import type { ECharts, EChartsCoreOption } from "echarts/core";
+
+let library: typeof import("../echarts") | undefined;
+
+/** The chart library is only downloaded for a card that has a chart. Printing waits for it, because it can't draw later. */
+export const loadCharts = async () => (library ??= await import("../echarts"));
 
 /** Tracks the document's active light/dark theme reactively so ECharts SVGs stay in sync. */
 export function useIsDarkTheme(forceLight = false): boolean {
@@ -26,36 +31,44 @@ export function EChartView({
   label,
   printMode = false,
 }: {
-  option: echarts.EChartsCoreOption;
+  option: EChartsCoreOption;
   height?: number;
   label?: string;
   printMode?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const instanceRef = useRef<echarts.ECharts | null>(null);
+  const instanceRef = useRef<ECharts | null>(null);
+  const optionRef = useRef(option);
+  const [, fail] = useState<never>();
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const chart = echarts.init(el, undefined, { renderer: "svg" });
-    instanceRef.current = chart;
-
-    const ro =
-      typeof ResizeObserver !== "undefined" && !printMode
-        ? new ResizeObserver(() => {
-            chart.resize();
-          })
-        : null;
-    ro?.observe(el);
+    let closed = false;
+    let ro: ResizeObserver | null = null;
+    const draw = ({ echarts }: NonNullable<typeof library>) => {
+      if (closed) return;
+      const chart = echarts.init(el, undefined, { renderer: "svg" });
+      chart.setOption(optionRef.current, true);
+      instanceRef.current = chart;
+      if (typeof ResizeObserver === "undefined" || printMode) return;
+      ro = new ResizeObserver(() => chart.resize());
+      ro.observe(el);
+    };
+    if (library) draw(library);
+    // A failed download goes to the error boundary around the card, which offers to load it again.
+    else loadCharts().then(draw).catch((error: unknown) => fail(() => { throw error; }));
 
     return () => {
+      closed = true;
       ro?.disconnect();
-      chart.dispose();
+      instanceRef.current?.dispose();
       instanceRef.current = null;
     };
   }, [printMode]);
 
   useEffect(() => {
+    optionRef.current = option;
     instanceRef.current?.setOption(option, true);
   }, [option]);
 

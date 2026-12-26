@@ -6,22 +6,24 @@
 import { IconButton, Menu, MenuItem } from "@/design/ui";
 import { downloadBlob, safeFilename } from "@/lib/download";
 import { useT } from "@/lib/i18n";
+import { useApp } from "@/lib/store";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 import type { VisualSpec } from "@shared/types";
 import { AgentCardsProvider } from "@unswitch/cards";
 import { brandCopy } from "../../../shared/brand";
 import { Download, FileText, FolderArchive } from "lucide-react";
 import { createRoot } from "react-dom/client";
-import { buildVisualExportBundle } from "../exportBundle";
 import { resolveRenderSpec } from "../validate";
+import { loadCharts } from "./EChartView";
 import { hueSwatch } from "./palette";
 import { VisualRenderContext, visualRegistry } from "./registry";
 
 const safeName = (title: string) => safeFilename(title, "visual");
 
 /** Downloads a portable `.zip` containing `report.md` and standalone vector `charts/*.svg` files. */
-export function exportVisualAsZip(spec: VisualSpec): void {
-  const bundle = buildVisualExportBundle(spec, true);
+async function exportVisualAsZip(spec: VisualSpec): Promise<void> {
+  const { buildVisualExportBundle } = await import("../exportBundle");
+  const bundle = await buildVisualExportBundle(spec);
   const copy = new Uint8Array(bundle.zipBytes.byteLength);
   copy.set(bundle.zipBytes);
   downloadBlob(new Blob([copy], { type: "application/zip" }), `${safeName(spec.title)}.zip`);
@@ -70,8 +72,8 @@ function PrintSheet({ spec }: { spec: VisualSpec }) {
  */
 let activePrintCleanup: (() => void) | null = null;
 
-export function exportVisualAsPdf(spec: VisualSpec): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
+async function exportVisualAsPdf(spec: VisualSpec): Promise<void> {
+  await loadCharts();
 
   // Clean up any previous in-flight print session so stale timers/listeners cannot tear down this one.
   activePrintCleanup?.();
@@ -130,6 +132,7 @@ export function exportVisualAsPdf(spec: VisualSpec): void {
 
 export function VisualExportMenu({ spec, compact = false }: { spec: VisualSpec; compact?: boolean }) {
   const t = useT();
+  const save = (exporting: Promise<void>) => void exporting.catch(() => useApp.getState().toast(t("errors.exportFailed"), "bad"));
   return (
     <Menu
       align="end"
@@ -150,10 +153,10 @@ export function VisualExportMenu({ spec, compact = false }: { spec: VisualSpec; 
         )
       }
     >
-      <MenuItem icon={<FileText className="size-4" />} onSelect={() => exportVisualAsPdf(spec)}>
+      <MenuItem icon={<FileText className="size-4" />} onSelect={() => save(exportVisualAsPdf(spec))}>
         {t("visual.savePdf")}
       </MenuItem>
-      <MenuItem icon={<FolderArchive className="size-4" />} onSelect={() => exportVisualAsZip(spec)}>
+      <MenuItem icon={<FolderArchive className="size-4" />} onSelect={() => save(exportVisualAsZip(spec))}>
         {t("visual.saveZip")}
       </MenuItem>
     </Menu>

@@ -1,20 +1,12 @@
-// Apache ECharts (SVG renderer, tree-shaken) chart option builders and pure-JS SSR SVG export.
-// Works identically in the browser (interactive tooltips & hover) and in Node / export pipelines
-// (deterministic vector SVG string generation for Markdown + SVG `.zip` bundles).
+// Chart option builders for Apache ECharts, the same for the interactive chart in the browser and the
+// SVG in an export. Only types come from the library here: echarts.ts loads it when a chart is drawn.
 
-import { BarChart, CandlestickChart, LineChart, PieChart } from "echarts/charts";
-import { GridComponent, LegendComponent, MarkLineComponent, TooltipComponent } from "echarts/components";
-import * as echarts from "echarts/core";
-import { SVGRenderer } from "echarts/renderers";
+import type { EChartsCoreOption } from "echarts/core";
 import { escapeHtml } from "../../shared/format.ts";
 import type { VisualHue, VisualTone } from "../../shared/types/visual.ts";
 import type { BarChartProps, CandlestickChartProps, DonutChartProps, LineChartProps } from "./catalog.ts";
 import { formatCardValue } from "../../shared/cards.ts";
 import { hueAt, LIGHT_HUES } from "./components/palette.ts";
-
-echarts.use([LineChart, BarChart, PieChart, CandlestickChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, SVGRenderer]);
-
-export { echarts };
 
 const DARK_HUES: Record<VisualHue, string> = {
   blue: "#6ea2ff",
@@ -131,7 +123,7 @@ function baseTooltip(dark: boolean, trigger: "axis" | "item" = "axis") {
   };
 }
 
-export function buildLineOption(props: LineChartProps, dark: boolean, theme?: VisualHue, staticExport = false): echarts.EChartsCoreOption {
+export function buildLineOption(props: LineChartProps, dark: boolean, theme?: VisualHue, staticExport = false): EChartsCoreOption {
   const p = palette(dark);
   const showLegend = props.series.length > 1;
   const markLine = buildMarkLine(props.markLines, props.unit, dark);
@@ -230,7 +222,7 @@ export function buildLineOption(props: LineChartProps, dark: boolean, theme?: Vi
   };
 }
 
-export function buildBarOption(props: BarChartProps, dark: boolean, theme?: VisualHue, staticExport = false): echarts.EChartsCoreOption {
+export function buildBarOption(props: BarChartProps, dark: boolean, theme?: VisualHue, staticExport = false): EChartsCoreOption {
   const p = palette(dark);
   const horizontal = props.orientation !== "vertical";
   const hasMulti = Boolean(props.series?.length && props.labels?.length);
@@ -340,7 +332,7 @@ export function buildBarOption(props: BarChartProps, dark: boolean, theme?: Visu
   };
 }
 
-export function buildDonutOption(props: DonutChartProps, dark: boolean, staticExport = false): echarts.EChartsCoreOption {
+export function buildDonutOption(props: DonutChartProps, dark: boolean, staticExport = false): EChartsCoreOption {
   const p = palette(dark);
 
   return {
@@ -381,7 +373,7 @@ export function buildDonutOption(props: DonutChartProps, dark: boolean, staticEx
   };
 }
 
-export function buildCandlestickOption(props: CandlestickChartProps, dark: boolean, staticExport = false): echarts.EChartsCoreOption {
+export function buildCandlestickOption(props: CandlestickChartProps, dark: boolean, staticExport = false): EChartsCoreOption {
   const p = palette(dark);
   const overlays = props.overlays ?? [];
   const showLegend = overlays.length > 0;
@@ -463,15 +455,4 @@ export function buildCandlestickOption(props: CandlestickChartProps, dark: boole
       }),
     ],
   };
-}
-
-/** Renders an ECharts option synchronously to a standalone vector SVG string (zero DOM required). */
-export function renderEChartToSvg(option: echarts.EChartsCoreOption, width = 720, height = 320): string {
-  const chart = echarts.init(null, null, { renderer: "svg", ssr: true, width, height });
-  try {
-    chart.setOption(option);
-    return chart.renderToSVGString();
-  } finally {
-    chart.dispose();
-  }
 }

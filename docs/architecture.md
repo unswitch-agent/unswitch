@@ -112,6 +112,10 @@ Four integrations authenticate via OAuth/sign-in rather than static API keys: Ch
 - Transient network failures retry once after 2 seconds and surface as connectivity errors instead of falsely logging the user out.
 - Only an explicit rejection from the provider marks a sign-in as expired.
 
+## Build Output (`scripts/build-output.ts`)
+
+`npm run build` writes the web app to `dist/`, a compressed copy beside each script and style, and the server's TypeScript as JavaScript in `dist/server/`. [boot.mjs](../server/boot.mjs) uses the compiled server only while the hash of every source file matches the one that was compiled. After an edit or a pull without a new build, `tsx` compiles the server at the start. The compiled files are never served, and sandboxed processes can't change them.
+
 ## Data Storage (`server/store/`)
 
 The broker holds an exclusive profile lock. The [storage registry](../server/store/profile-files.ts) selects owned data by name. A stable store ID and independent device and recovery slots live under `broker-private/storage-v2`. [Migration](../server/store/profile-migration.ts) authenticates the source, writes an encrypted backup, verifies a staged copy, journals reversible renames and publishes an authenticated activation record. A directory at `state.json` makes a legacy state write fail. The original data survives until verified startup. See [recovery procedures](storage-recovery.md) and [release criteria](local-data-encryption-plan.md).
