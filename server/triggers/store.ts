@@ -113,26 +113,16 @@ export interface CreateTriggerInput {
   now?: number;
 }
 
-export function createTrigger(
-  userId: string,
-  input: CreateTriggerInput,
-): { ok: true; trigger: TriggerDefinition; cursor: TriggerCursor } | { ok: false; status: 400 | 403; error: string } {
-  const state = user(userId);
-  const check = validateTriggerEnrollment(state, input.sourceKind, input.scope);
-  if (!check.ok) return { ok: false, status: 403, error: check.error };
-  if (!input.name.trim()) return { ok: false, status: 400, error: "Provide a trigger name." };
-
-  const now = input.now ?? Date.now();
-  const id = newId("trig");
-  const trigger: TriggerDefinition = {
+/** A watch as the person asked for it, within the limits every watch has. */
+export function newWatch(id: string, input: CreateTriggerInput, now: number): TriggerDefinition {
+  return {
     id,
     name: input.name.trim().slice(0, 100),
     sourceKind: input.sourceKind,
     enabled: true,
     paused: false,
     projectId: input.projectId ?? null,
-    scope: input.sourceKind === "note-changed" ? input.scope :
-      { ...input.scope, enrollmentDigest: watchEnrollment(state,input.scope) },
+    scope: input.scope,
     predicate: {
       ignoreSelfOrigin: true,
       ...(typeof input.minChangedChars === "number" && input.minChangedChars >= 0
@@ -153,6 +143,23 @@ export function createTrigger(
     updatedAt: now,
     permissionRevision: 1,
   };
+}
+
+export function createTrigger(
+  userId: string,
+  input: CreateTriggerInput,
+): { ok: true; trigger: TriggerDefinition; cursor: TriggerCursor } | { ok: false; status: 400 | 403; error: string } {
+  const state = user(userId);
+  const check = validateTriggerEnrollment(state, input.sourceKind, input.scope);
+  if (!check.ok) return { ok: false, status: 403, error: check.error };
+  if (!input.name.trim()) return { ok: false, status: 400, error: "Provide a trigger name." };
+
+  const now = input.now ?? Date.now();
+  const id = newId("trig");
+  const trigger = newWatch(id, {
+    ...input,
+    scope: input.sourceKind === "note-changed" ? input.scope : { ...input.scope, enrollmentDigest: watchEnrollment(state, input.scope) },
+  }, now);
 
   const baselineDigest =
     input.baselineContent !== undefined ? digestNoteContent(input.baselineContent) : undefined;
@@ -183,6 +190,8 @@ export function setTriggerPaused(
   paused: boolean,
   reason?: string,
   now = Date.now(),
+  /** The note as it is now, for a watch that has nothing to compare with yet. */
+  baseline?: { content: string; updatedAt?: number },
 ): TriggerDefinition | null {
   let updated: TriggerDefinition | null = null;
   commitTriggers(
@@ -203,8 +212,17 @@ export function setTriggerPaused(
       if (paused && reason) def.pausedReason = reason;
       if (!paused) {
         delete def.pausedReason;
+        // Only a restore turns a watch off as well, and Resume is the one way to turn it back on.
+        def.enabled = true;
         const cur = triggers.cursors[triggerId];
-        if (cur) cur.consecutiveSelfLoops = 0;
+        if (cur) {
+          cur.consecutiveSelfLoops = 0;
+          if (baseline && cur.baselineContent === undefined) {
+            cur.baselineContent = baseline.content;
+            cur.baselineDigest = digestNoteContent(baseline.content);
+            cur.baselineUpdatedAt = baseline.updatedAt;
+          }
+        }
       }
       updated = def;
     },

@@ -71,6 +71,12 @@ export function AdvancedSection() {
     if (totalMemories > 0) parts.push(t("settings.advanced.importCountMemories", { count: totalMemories }));
     if (summary.files > 0) parts.push(t("settings.advanced.importCountFiles", { count: summary.files }));
     if (summary.notes > 0) parts.push(t("settings.advanced.importCountNotes", { count: summary.notes }));
+    if (summary.tiles > 0) parts.push(t("settings.advanced.importCountTiles", { count: summary.tiles }));
+    if (summary.docks > 0) parts.push(t("settings.advanced.importCountDocks", { count: summary.docks }));
+    if (summary.goals > 0) parts.push(t("settings.advanced.importCountGoals", { count: summary.goals }));
+    if (summary.workflows > 0) parts.push(t("settings.advanced.importCountWorkflows", { count: summary.workflows }));
+    if (summary.watches > 0) parts.push(t("settings.advanced.importCountWatches", { count: summary.watches }));
+    if (summary.preferences) parts.push(t("settings.advanced.importPreferences"));
 
     const skippedProvider = summary.notesSkipped > 0 && summary.notesSkippedProvider ? "Obsidian" : null;
 

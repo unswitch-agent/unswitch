@@ -240,9 +240,10 @@ export function deleteSchedule(userId: string, id: string): boolean {
 const SCHEDULE_ID_RE = /^sch_[a-f0-9]{16}$/;
 const VALID_RUN_STATUSES = new Set<ScheduledTask["lastRunStatus"]>(["idle", "ok", "error", "needs-approval"]);
 
-/** Restore has a single durable commit, including all independently prepared non-policy collections. */
+/** Restore has a single durable commit, including all independently prepared collections. What could act by itself arrives turned off. */
 type RestoredCollections = Pick<UserState, "projects" | "chats" | "messages" | "transcripts" | "artifacts"
-  | "memories" | "memorySuggestions" | "graph">;
+  | "memories" | "memorySuggestions" | "graph">
+  & Partial<Pick<UserState, "tiles" | "tileEvidence" | "docks" | "today" | "learning" | "triggers" | "pages" | "personality" | "settings">>;
 
 export function commitImportedData(
   userId: string,
@@ -362,6 +363,8 @@ export function commitImportedData(
   const schedules = added.length
     ? [...added, ...state.schedules].sort((a, b) => b.updatedAt - a.updatedAt)
     : state.schedules;
+  // Revocations are remembered per settings object. The new one starts revoked, so no waiting call outlives the old one.
+  if (changes.settings) invalidatePendingSends(changes.settings);
   commitPermission(state, { ...changes, schedules });
   if (added.length) notifySchedules(userId);
   return { schedules: added.length, skippedSchedules };

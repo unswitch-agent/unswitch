@@ -60,7 +60,7 @@ import { getBrokerClient } from "../broker/client.ts";
 import { DATA_DIR, emit, flush, isResetting, LOCAL_USER, removeStateBackups, resetUser, save, setResetting, user } from "../store/db.ts";
 import { clearElevenLabsCache } from "../voice/elevenlabs.ts";
 import { bootstrap } from "./session.ts";
-import { oneOf, optionalJsonObject, parseJsonObject, personalityFields, PRESETS, SETUP_STEPS } from "./validation.ts";
+import { cleanProfileName, oneOf, optionalJsonObject, parseJsonObject, personalityFields, PRESETS, SETUP_STEPS } from "./validation.ts";
 
 const uid = LOCAL_USER;
 const LOCALE_CODES = SUPPORTED_LOCALES.map((l) => l.code) as readonly Locale[];
@@ -216,7 +216,7 @@ settingsRoutes.patch("/settings", async (c) => {
   const previousLocale = locale;
 
   if (typeof body.profileName === "string") {
-    settings.profileName = body.profileName.replace(/[\u0000-\u001f<>]/g, " ").trim().slice(0, 60);
+    settings.profileName = cleanProfileName(body.profileName);
   }
   if ("defaultModel" in body) {
     const model = body.defaultModel === null ? null : knownModel(body.defaultModel);

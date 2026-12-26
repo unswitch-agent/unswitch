@@ -96,11 +96,20 @@ export interface DataImportSummary {
   memorySuggestions: number;
   files: number;
   notes: number;
+  tiles: number;
+  docks: number;
+  goals: number;
+  workflows: number;
+  watches: number;
+  /** The personality, the look or other choices this computer still had at their defaults. */
+  preferences: boolean;
   skippedChats: number;
   skippedProjects: number;
   skippedSchedules: number;
   skippedMemories: number;
   skippedFiles: number;
+  /** Tiles, docks, goals, learned workflows and watches that were already here. */
+  skippedOther: number;
   notesSkipped: number;
   notesSkippedProvider?: "obsidian";
 }
