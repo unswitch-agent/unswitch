@@ -29,10 +29,17 @@ function matchesPin(saved: FolderPin, current: FolderPin) {
     : saved.volumeUuid === current.volumeUuid);
 }
 
-// Policy intersections and the two samples around a prompt must agree on
-// every field, including whether a stable identity was available.
+// Policy intersections must agree on every field, including whether a stable
+// identity was available.
 function samePin(a: FolderPin, b: FolderPin) {
   return a.dev === b.dev && a.ino === b.ino && a.volumeUuid === b.volumeUuid;
+}
+
+// The two samples around a prompt must show the same device and directory. The
+// volume lookup can fail for the first sample and succeed for the second, so a
+// UUID may be learned in between, but a known one must never change or go missing.
+function unchangedPin(before: FolderPin, after: FolderPin) {
+  return before.dev === after.dev && matchesPin(before, after);
 }
 export type ObserverPermissions = { prompt: boolean; typed: boolean; ghost: boolean; endpoint: string };
 const noObserver = (): ObserverPermissions => ({ prompt: false, typed: false, ghost: false, endpoint: "" });
@@ -958,7 +965,7 @@ export class HostPermissions {
           const access = mode === "write" ? "read and change" : "read";
           await this.requestConfirmation(`The disk number changed. Allow ${brandCopy().name} to continue to ${access} files here with the existing chat and scheduled permissions?\n\n${displayPath(path)}`);
         }
-        if (!samePin(before, await this.pinAsync(path))) throw new Error("The selected folder changed.");
+        if (!unchangedPin(before, await this.pinAsync(path))) throw new Error("The selected folder changed.");
         return { ...this.state, folders: this.state.folders.map(g => g === saved ? { ...saved, ...before } : g) };
       });
     } else {
@@ -981,8 +988,8 @@ export class HostPermissions {
           await this.requestConfirmation(`Allow ${brandCopy().name} to ` + (mode === "write" ? "read and change" : "read") + " files in this folder?\n\n" + displayPath(folder));
         }
         const after = await this.pinAsync(folder);
-        if (!samePin(before, after)) throw new Error("The selected folder changed.");
-        folders.push({ path: folder, mode, source, ...before });
+        if (!unchangedPin(before, after)) throw new Error("The selected folder changed.");
+        folders.push({ path: folder, mode, source, ...after });
       } else if (existing?.mode === "read" && folders.some(g => g.mode === "write" && inside(g.path, folder))) {
         await this.requestConfirmation("Remove read-only protection from this folder? Its enclosing folder allows changes.\n\n" + displayPath(folder));
       }

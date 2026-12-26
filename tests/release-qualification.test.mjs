@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { parse } from "yaml";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,18 +68,43 @@ test("guest caches expire when only toolchain pins change", t => {
   for (const workflow of [release, guest]) assert.match(workflow, /node scripts\/guest-cache-key\.mjs/);
 });
 
+test("nothing is published unless every policy check ran and passed", () => {
+  const { jobs } = parse(release);
+  assert.ok(jobs.publish.needs.includes("qualify"));
+  assert.match(jobs.publish.if, /&& needs\.qualify\.result == 'success'$/);
+  assert.equal(jobs.qualify.uses, "./.github/workflows/ci.yml");
+  assert.equal(jobs.qualify.if, undefined);
+
+  const { "policy-verification": policy, verdict } = parse(ci).jobs;
+  assert.equal(policy["runs-on"], "macos-15");
+  assert.equal(policy.if, undefined);
+  assert.equal(policy["continue-on-error"], undefined);
+  for (const cmd of ["check:policy-kernel", "check:mutations", "check:cargo-mutants", "check:formal", "verify:policy-kernel"]) {
+    const step = policy.steps.find(item => item.run?.includes("npm run " + cmd));
+    assert.ok(step, cmd);
+    assert.equal(step["continue-on-error"], undefined, cmd);
+    // Only a recorded pass can skip a check, and a release never looks for one.
+    assert.ok([undefined, "steps.proof.outputs.passed != 'true'"].includes(step.if), cmd);
+  }
+  const lookup = policy.steps.find(step => step.id === "earlier");
+  assert.match(lookup.if, /&& !inputs\.release &&/);
+
+  // The verdict fails the called workflow, so qualify cannot succeed without policy verification.
+  const green = Object.fromEntries(verdict.needs.map(name => [name, { result: "success" }]));
+  const run = results => spawnSync(process.execPath, ["-e", verdict.steps[0].run], {
+    env: { ...process.env, RESULTS: JSON.stringify(results) },
+  }).status;
+  assert.equal(run(green), 0);
+  for (const result of ["failure", "cancelled", "skipped"]) {
+    assert.equal(run({ ...green, "policy-verification": { result } }), 1, result);
+  }
+});
+
 test("publication requires same-ref CI, verified helper components and installer provenance", () => {
   const { permissions, jobs } = parse(release);
   assert.deepEqual(permissions, { contents: "read" });
   assert.equal(jobs.qualify.uses, "./.github/workflows/ci.yml");
   assert.equal(jobs.qualify.with.release, "${{ startsWith(github.ref, 'refs/tags/v') }}");
-  assert.deepEqual(jobs["build-app"].needs, ["verify-policy"]);
-  assert.equal(jobs["verify-policy"]["runs-on"], "macos-15");
-  const verifyCmds = jobs["verify-policy"].steps.map(step => step.run).filter(Boolean).join("\n");
-  for (const cmd of ["check:policy-kernel", "check:mutations", "check:cargo-mutants", "check:formal", "verify:policy-kernel"]) {
-    assert.match(verifyCmds, new RegExp(`npm run ${cmd}`));
-  }
-  assert.match(verifyCmds, /cargo install --locked cargo-mutants --version 27\.1\.0/);
   assert.deepEqual(jobs.publish.needs, ["build-app", "build-platform", "qualify"]);
   assert.equal(jobs.publish.if, "startsWith(github.ref, 'refs/tags/v') && needs.qualify.result == 'success'");
   assert.equal(jobs.publish.permissions.contents, "write");
