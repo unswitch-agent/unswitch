@@ -318,6 +318,7 @@ describe("security audit remediation regressions", () => {
       const interactiveReview = await tool.review?.(args, {
         userId: LOCAL_USER,
         chatId: "chat_live",
+        reviewedTarget: "elevenlabs:generation_fixture",
       } as never);
       assert.equal(interactiveReview?.outcome, "ask");
       if (interactiveReview?.outcome === "ask") {
@@ -1360,7 +1361,7 @@ describe("security architecture & policy hardening", () => {
     const { syncDirectConnections, upsertDirectSecretAsync, removeAllDirectAccountsAsync } = await import("../server/connectors/direct/store.ts");
     const { setHostCapabilities } = await import("../plugins/fastforward/settings.ts");
     const { startTestBroker } = await import("./helpers/broker-harness.ts");
-    const { withoutId3 } = await import("../plugins/podcast/elevenlabs.ts");
+    const { stripId3Tags } = await import("../server/voice/mp3.ts");
     const { DATA_DIR } = await import("../server/store/db.ts");
 
     const state = user(LOCAL_USER);
@@ -1532,13 +1533,13 @@ describe("security architecture & policy hardening", () => {
       yahoo.standing = prevYahoo.standing;
     }
 
-    // 5. withoutId3 strips both leading ID3v2 and trailing 128-byte ID3v1 "TAG" metadata
+    // 5. stripId3Tags strips both leading ID3v2 and trailing 128-byte ID3v1 "TAG" metadata
     const id3v2Header = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x41, 0x42, 0x43, 0x44]);
     const audioPayload = Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x01, 0x02, 0x03, 0x04]);
     const id3v1Tag = Buffer.alloc(128, 0);
     id3v1Tag.write("TAG", 0, "latin1");
     const combined = Buffer.concat([id3v2Header, audioPayload, id3v1Tag]);
-    assert.deepEqual(withoutId3(combined), audioPayload, "withoutId3 must strip leading ID3v2 and trailing 128-byte ID3v1 tag");
+    assert.deepEqual(stripId3Tags(combined), audioPayload, "stripId3Tags must strip leading ID3v2 and trailing 128-byte ID3v1 tag");
   });
 
   it("sandbox profiles, Notes/rules, review-card, connectors, memory, SSRF, registry, TTY sanitization, downloads, and approval parity", async () => {

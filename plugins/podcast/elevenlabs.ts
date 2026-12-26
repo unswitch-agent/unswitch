@@ -1,28 +1,14 @@
 // Optional hyper-realistic podcast recording via ElevenLabs v4 Turbo (`eleven_v4_turbo`).
 
-import { boundedBody } from "../../server/connectors/bounded-http.ts";
 import { writeAudioFile } from "../../server/store/audio.ts";
-import { stripId3Tags } from "../../server/voice/mp3.ts";
-import {
-  DEFAULT_ELEVENLABS_VOICE,
-  ELEVENLABS_VOICE_MODEL,
-  ELEVENLABS_VOICES,
-  explainElevenLabsError,
-  fetchElevenLabs,
-  getAvailableElevenLabsVoices,
-  readElevenLabsError,
-} from "../../server/voice/elevenlabs.ts";
+import { DEFAULT_ELEVENLABS_VOICE, ELEVENLABS_VOICE_MODEL, ELEVENLABS_VOICES, getAvailableElevenLabsVoices } from "../../server/voice/elevenlabs.ts";
+import { mp3Seconds, recordingBudget, speak } from "../../server/voice/elevenlabs-recording.ts";
 import type { Recording, Turn } from "./types.ts";
 
-export const ELEVEN_MODEL = ELEVENLABS_VOICE_MODEL;
-const OUTPUT_FORMAT = "mp3_44100_128";
-const BITS_PER_SECOND = 128_000;
 const PIECE_CHARS = 3000;
 const AT_ONCE = 2;
 const TIMEOUT_MS = 120_000;
-const MAX_ATTEMPTS = 4;
-const MAX_PIECE_BYTES = 16 * 1024 * 1024;
-const MAX_PODCAST_BYTES = 64 * 1024 * 1024;
+const STOPPED = "The recording was stopped.";
 
 const DEFAULT_SAM_VOICE = ELEVENLABS_VOICES.find((v) => v.id === DEFAULT_ELEVENLABS_VOICE) ?? ELEVENLABS_VOICES[0];
 const DEFAULT_ALEX_VOICE = ELEVENLABS_VOICES.find((v) => v.id === "6WwXjDDEMyNmFG95zycZ") ?? ELEVENLABS_VOICES[1] ?? DEFAULT_SAM_VOICE;
@@ -31,15 +17,6 @@ export const ELEVEN_VOICES: Record<string, { id: string; name: string }> = {
   Alex: { id: DEFAULT_ALEX_VOICE.id, name: DEFAULT_ALEX_VOICE.name.split(" ")[0] },
   Sam: { id: DEFAULT_SAM_VOICE.id, name: DEFAULT_SAM_VOICE.name.split(" ")[0] },
 };
-
-async function request(path: string, key: string | undefined, init: RequestInit, signal?: AbortSignal): Promise<Response> {
-  try {
-    return await fetchElevenLabs(path, key, init, signal, TIMEOUT_MS);
-  } catch (err) {
-    if (signal?.aborted) throw new Error("The recording was stopped.");
-    throw new Error("ElevenLabs could not be reached. Check your internet connection and try again.", { cause: err });
-  }
-}
 
 export function pieces(script: Turn[]): Turn[] {
   const out: Turn[] = [];
@@ -57,30 +34,6 @@ export function pieces(script: Turn[]): Turn[] {
   return out;
 }
 
-export const withoutId3 = stripId3Tags;
-
-const pause = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    if (signal?.aborted) return resolve();
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-
-async function readBoundedBytes(response: Response, maxBytes: number): Promise<Buffer> {
-  try {
-    return await boundedBody(response, maxBytes);
-  } catch {
-    throw new Error("ElevenLabs returned an unexpectedly large audio segment.");
-  }
-}
-
 async function resolvePodcastVoices(key?: string, signal?: AbortSignal): Promise<Record<string, string>> {
   const voices = await getAvailableElevenLabsVoices(key, signal);
   const alex = voices.find((v) => v.id === ELEVEN_VOICES.Alex.id)?.id ?? voices[0]?.id ?? ELEVEN_VOICES.Alex.id;
@@ -91,57 +44,28 @@ async function resolvePodcastVoices(key?: string, signal?: AbortSignal): Promise
   return { Alex: alex, Sam: sam };
 }
 
-async function speakPiece(piece: Turn, voiceId: string, key: string | undefined, signal?: AbortSignal): Promise<Buffer> {
-  for (let attempt = 1; ; attempt++) {
-    if (signal?.aborted) throw new Error("The recording was stopped.");
-    const response = await request(
-      `/text-to-speech/${encodeURIComponent(voiceId)}?output_format=${OUTPUT_FORMAT}`,
-      key,
-      { method: "POST", headers: { "Content-Type": "application/json", Accept: "audio/mpeg" }, body: JSON.stringify({ text: piece.text, model_id: ELEVEN_MODEL }) },
-      signal,
-    );
-    if (response.ok) {
-      const data = withoutId3(await readBoundedBytes(response, MAX_PIECE_BYTES));
-      if (!data.length) throw new Error("ElevenLabs returned no audio. Try again.");
-      return data;
-    }
-    const err = await readElevenLabsError(response);
-    const retryable = response.status === 429 || response.status >= 500;
-    if (!retryable || attempt >= MAX_ATTEMPTS) throw new Error(explainElevenLabsError(response.status, err, "podcast"));
-    const wait = Number(response.headers.get("retry-after"));
-    if (Number.isFinite(wait) && wait > 30) throw new Error(explainElevenLabsError(429, err, "podcast"));
-    await pause((Number.isFinite(wait) && wait > 0 ? wait : 2 ** attempt) * 1000, signal);
-  }
-}
-
-export async function recordWithElevenLabs(id: string, script: Turn[], key?: string, signal?: AbortSignal, progress?: (done: number) => void): Promise<Recording> {
-  const voiceMap = await resolvePodcastVoices(key, signal);
+export async function recordWithElevenLabs(id: string, script: Turn[], signal?: AbortSignal): Promise<Recording> {
+  const voices = await resolvePodcastVoices(undefined, signal);
   const list = pieces(script);
   const parts: Buffer[] = Array.from({ length: list.length });
   const stop = new AbortController();
-  const both = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  const request = { signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal, timeoutMs: TIMEOUT_MS, stopped: STOPPED, context: "podcast" as const };
+  const withinBudget = recordingBudget("podcast");
   let next = 0;
-  let done = 0;
-  let totalBytes = 0;
   const worker = async () => {
     while (next < list.length) {
       const index = next++;
-      const piece = list[index];
-      const voiceId = voiceMap[piece.speaker] ?? voiceMap.Alex;
-      const audio = await speakPiece(piece, voiceId, key, both);
-      totalBytes += audio.length;
-      if (totalBytes > MAX_PODCAST_BYTES) throw new Error("The recorded podcast exceeded the maximum allowed audio size.");
-      parts[index] = audio;
-      progress?.(++done / list.length);
+      const { speaker, text } = list[index];
+      const voice = encodeURIComponent(voices[speaker] ?? voices.Alex);
+      parts[index] = withinBudget(await speak(`/text-to-speech/${voice}`, { text, model_id: ELEVENLABS_VOICE_MODEL }, request));
     }
   };
   try {
     await Promise.all(Array.from({ length: Math.min(AT_ONCE, list.length) }, worker));
   } catch (err) {
     stop.abort();
-    throw signal?.aborted ? new Error("The recording was stopped.") : err;
+    throw signal?.aborted ? new Error(STOPPED) : err;
   }
-  const audio = Buffer.concat(parts, totalBytes);
-  const file = writeAudioFile(id, "mp3", audio);
-  return { file, seconds: (audio.length * 8) / BITS_PER_SECOND, bytes: audio.length, format: "mp3" };
+  const audio = Buffer.concat(parts);
+  return { file: writeAudioFile(id, "mp3", audio), seconds: mp3Seconds(audio.length), bytes: audio.length, format: "mp3" };
 }

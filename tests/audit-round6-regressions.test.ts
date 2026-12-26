@@ -43,7 +43,7 @@ import { writeAudioFile } from "../server/store/audio.ts";
 import { DATA_DIR, LOCAL_USER, user } from "../server/store/db.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { withWebPolicyOwner } from "./helpers/web-policy-owner.ts";
-import { currentDisclosurePolicy, setPodcastDisclosurePolicy, setPodcastVoice } from "../plugins/podcast/settings.ts";
+import { podcastVoice } from "../plugins/podcast/settings.ts";
 import { saveOuraManualToken } from "../plugins/oura/settings.ts";
 import { desktopTools } from "../plugins/fastforward/desktop-tools.ts";
 import { DesktopSessionManager } from "../plugins/fastforward/core/agent-desktop.ts";
@@ -635,16 +635,16 @@ describe("Round-6 connectors, MCP, disclosure & voice/health lifecycles", () => 
     delete user(LOCAL_USER).pluginSettings.podcast;
     const pCtx = pluginContextFor(LOCAL_USER, "podcast");
 
-    const noKeyTrust = await setPodcastDisclosurePolicy(pCtx, "trust");
+    const noKeyTrust = await podcastVoice.setDisclosure(pCtx, "trust");
     assert.equal(noKeyTrust.ok, false);
-    const firstSave = await setPodcastVoice(pCtx, "hyper", "sk_eleven_first_1234567890");
+    const firstSave = await podcastVoice.save(pCtx, { quality: "hyper" }, { key: "sk_eleven_original_fixture_key" });
     assert.equal(firstSave.ok, true);
-    const trusted = await setPodcastDisclosurePolicy(pCtx, "trust");
+    const trusted = await podcastVoice.setDisclosure(pCtx, "trust");
     assert.equal(trusted.ok, true);
     assert.equal((user(LOCAL_USER).pluginSettings.podcast as Record<string, unknown> | undefined)?.disclosurePolicy, "trust");
-    const replaced = await setPodcastVoice(pCtx, "hyper", "sk_eleven_second_1234567890");
+    const replaced = await podcastVoice.save(pCtx, { quality: "hyper" }, { key: "sk_eleven_replacement_fixture_key" });
     assert.equal(replaced.ok, true);
-    assert.equal(currentDisclosurePolicy(pCtx), "ask", "replacing ElevenLabs key must reset disclosurePolicy to ask");
+    assert.equal(podcastVoice.disclosure(pCtx), "ask", "replacing ElevenLabs key must reset disclosurePolicy to ask");
 
     // Oura: saving a new manual token without email clears stale email from previous account in broker vault.
     const ouraCtx = pluginContextFor(LOCAL_USER, "oura");

@@ -60,7 +60,7 @@ import { findExistingObserverBinary } from "../server/desktop/observer-binary.ts
 import { garminPlugin } from "../plugins/garmin/server.ts";
 import { ouraPlugin } from "../plugins/oura/server.ts";
 import { podcastPlugin } from "../plugins/podcast/server.ts";
-import { podcastVoiceStatus, setPodcastDisclosurePolicy, setPodcastVoice } from "../plugins/podcast/settings.ts";
+import { podcastVoice } from "../plugins/podcast/settings.ts";
 import { visualsPlugin } from "../plugins/visuals/server.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
@@ -628,8 +628,8 @@ describe("Round-5 security and coherence regressions", () => {
     t.after(() => broker.close());
     await broker.vault.writeSecret("elevenlabs", "sk_test_r5_1234567890");
     const pCtx = pluginContextFor(LOCAL_USER, "podcast");
-    await setPodcastDisclosurePolicy(pCtx, "trust");
-    assert.equal((await podcastVoiceStatus(pCtx)).disclosurePolicy, "trust");
+    await podcastVoice.setDisclosure(pCtx, "trust");
+    assert.equal((await podcastVoice.status(pCtx)).disclosurePolicy, "trust");
     await setExtensionEnabledAsync(LOCAL_USER, "podcast", false);
     const pApp = new Hono();
     mountPluginRoutes(pApp);
@@ -640,7 +640,7 @@ describe("Round-5 security and coherence regressions", () => {
 
     // Hyper mode accepts BCP-47 languages (e.g. "es") during review without rejecting as "English or Portuguese".
     user(LOCAL_USER).pluginSettings.podcast = { quality: "hyper" };
-    assert.equal((await podcastVoiceStatus(pCtx)).quality, "hyper", "stale hyper quality stays visible so UI can reset to standard");
+    assert.equal((await podcastVoice.status(pCtx)).quality, "hyper", "stale hyper quality stays visible so UI can reset to standard");
     const createPodcast = podcastPlugin.tools!(pCtx)[0];
     const esReview = createPodcast.review!(
       { title: "Noticias", language: "es", turns: [{ speaker: "Alex", text: "Hola." }, { speaker: "Sam", text: "Buenas." }] },
@@ -648,9 +648,9 @@ describe("Round-5 security and coherence regressions", () => {
     );
     assert.equal(esReview.outcome, "ask", "ElevenLabs hyper mode must accept non-EN/PT languages like 'es'");
     // Switching back to standard works cleanly without an ElevenLabs key.
-    const backToStd = await setPodcastVoice(pCtx, "standard");
+    const backToStd = await podcastVoice.save(pCtx, { quality: "standard" });
     assert.equal(backToStd.ok, true);
-    assert.equal((await podcastVoiceStatus(pCtx)).quality, "standard");
+    assert.equal((await podcastVoice.status(pCtx)).quality, "standard");
 
     // P-3: Visuals, Garmin, and Oura reject invalid enums explicitly.
     const vApp = new Hono();
