@@ -244,7 +244,7 @@ A line is a task when it starts with `- [ ]`, `- [/]` or `- [x]`. `📅 2026-12-
 
 ## 5. Unswitch Cards
 
-Version 0.2.0 adds tiles under `@unswitch/cards/tiles`. The nine chat cards don't change.
+Version 0.2.0 adds tiles under `@unswitch/cards/tiles`, and version 0.3.0 gives them two sides, days for tasks, and parts for tiles that the app draws itself. The nine chat cards don't change.
 
 | In the package | In Unswitch |
 | --- | --- |
