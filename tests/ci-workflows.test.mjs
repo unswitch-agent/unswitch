@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
 import { changedFiles, selectLanguages } from "../scripts/ci-codeql.mjs";
 import { fileFilterSetup, importRuntime, runBounded } from "../scripts/ci-wsl.mjs";
+import { LONG_POLICY_CHECKS, POLICY_PROOF_INPUTS, policyProofKey } from "../scripts/policy-proof-key.mjs";
 import { checkPiTurn } from "../scripts/smoke-wsl-worker.mjs";
 
 const workflow = name => parse(readFileSync(".github/workflows/" + name + ".yml", "utf8"));
@@ -82,6 +84,130 @@ test("PR and release checks rebuild the shipped policy with locked dependencies 
   assert.match(scripts.check, /check-policy-kernel-if-present\.mjs/);
   assert.match(scripts["check:policy-kernel"], /build-policy-kernel\.mjs --check/);
   assert.match(scripts["check:policy-kernel"], /check-decision-tables\.mjs --check/);
+});
+
+test("only a pull request or a push to main can skip the long policy checks, and only after the same inputs passed", () => {
+  const { steps } = jobs["policy-verification"];
+  const step = id => steps.find(item => item.id === id);
+  const skippable = steps.filter(item => item.if === "steps.proof.outputs.passed != 'true'").map(item => item.run);
+  assert.equal(skippable.length, LONG_POLICY_CHECKS.length);
+  for (const name of LONG_POLICY_CHECKS) assert.ok(skippable.some(run => run.includes("npm run " + name)), name);
+  for (const name of ["check:policy-kernel", "check:formal"]) {
+    assert.equal(steps.find(item => item.run?.includes("npm run " + name)).if, undefined, name);
+  }
+  const evidence = steps.find(item => item.run === "node scripts/check-policy-evidence.mjs");
+  assert.equal(evidence.if, "steps.proof.outputs.passed == 'true'");
+
+  // These operators mean the same in a workflow expression and in JavaScript.
+  const looks = (event_name, ref, { release, key = "a" } = {}) => runInNewContext(step("earlier").if,
+    { github: { event_name, ref }, inputs: { release }, steps: { inputs: { outputs: { key } } } });
+  assert.equal(looks("pull_request", "refs/pull/1/merge"), true);
+  assert.equal(looks("push", "refs/heads/main"), true);
+  for (const release of [true, false]) assert.equal(looks("push", "refs/tags/v1.0.0", { release }), false);
+  assert.equal(looks("push", "refs/heads/main", { release: true }), false);
+  for (const event of ["schedule", "workflow_dispatch", "merge_group"]) assert.equal(looks(event, "refs/heads/main"), false, event);
+  assert.equal(looks("pull_request", "refs/pull/1/merge", { key: "" }), false);
+
+  const lookup = step("earlier");
+  const save = steps.at(-1);
+  assert.match(save.uses, /^actions\/cache\/save@/);
+  assert.deepEqual(save.with, lookup.with);
+  assert.equal(lookup.with["restore-keys"], undefined);
+  assert.equal(lookup.with.key, "policy-proof-v1-${{ steps.inputs.outputs.key }}");
+  // Without a status function such as always(), the save waits for every earlier step to succeed.
+  assert.equal(save.if, "steps.inputs.outputs.key != '' && steps.proof.outputs.passed != 'true'");
+  for (const id of ["inputs", "earlier"]) assert.equal(step(id)["continue-on-error"], true);
+});
+
+test("the long policy checks run unless the recorded pass names these inputs", { skip: process.platform === "win32" }, t => {
+  const root = fixture(t);
+  const { run } = jobs["policy-verification"].steps.find(step => step.id === "proof");
+  const key = "a".repeat(64);
+  const skips = (env, marker) => {
+    rmSync(join(root, "policy-proof.txt"), { force: true });
+    if (marker !== undefined) writeFileSync(join(root, "policy-proof.txt"), marker);
+    writeFileSync(join(root, "output"), "");
+    const result = spawnSync("bash", ["-e", "-c", run], {
+      env: { PATH: "/usr/bin:/bin", RUNNER_TEMP: root, GITHUB_OUTPUT: join(root, "output"), GITHUB_STEP_SUMMARY: join(root, "summary"), ...env },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(join(root, "output"), "utf8") === "passed=true\n";
+  };
+  assert.equal(skips({ KEY: key, HIT: "true" }, key + "\n"), true);
+  assert.equal(skips({ KEY: key, HIT: "false" }, key + "\n"), false);
+  assert.equal(skips({ KEY: key, HIT: "" }), false);
+  assert.equal(skips({ KEY: key, HIT: "true" }), false);
+  assert.equal(skips({ KEY: key, HIT: "true" }, "b".repeat(64) + "\n"), false);
+  assert.equal(skips({ KEY: "", HIT: "true" }, ""), false);
+});
+
+test("the policy input hash covers every script the long checks load", () => {
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  const pending = LONG_POLICY_CHECKS.map(name => scripts[name].match(/^node (scripts\/\S+\.mjs)$/)[1]);
+  const loaded = new Set();
+  for (const file of pending) {
+    if (loaded.has(file)) continue;
+    loaded.add(file);
+    for (const [, from] of readFileSync(file, "utf8").matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)"/g)) {
+      pending.push(posix.join(posix.dirname(file), from));
+    }
+  }
+  assert.ok(loaded.size > LONG_POLICY_CHECKS.length);
+  assert.deepEqual([...loaded].filter(file => !POLICY_PROOF_INPUTS.includes(file)), []);
+});
+
+test("the policy input hash changes with each input and is refused when it could miss one", t => {
+  const root = fixture(t);
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const tracked = spawnSync("git", ["ls-files", "-z", "--", "package.json", ...POLICY_PROOF_INPUTS], { encoding: "utf8" })
+    .stdout.split("\0").filter(Boolean);
+  for (const file of tracked) cpSync(file, join(root, file), { recursive: true });
+  git("init", "-q");
+  git("add", "-A", "-f");
+  const initial = policyProofKey(root);
+  assert.match(initial, /^[a-f0-9]{64}$/);
+
+  const withFile = (file, text, check) => {
+    const target = join(root, file);
+    const before = existsSync(target) ? readFileSync(target) : null;
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, text(before?.toString("utf8") ?? ""));
+    git("add", "-f", file);
+    check();
+    if (before) writeFileSync(target, before);
+    else rmSync(target);
+    git("add", "-A", "-f");
+    assert.equal(policyProofKey(root), initial, file);
+  };
+  const changes = (file, text) => withFile(file, text, () => assert.notEqual(policyProofKey(root), initial, file));
+  const refuses = (file, text) => withFile(file, text, () => assert.throws(() => policyProofKey(root), /outside rust/, file));
+
+  for (const input of POLICY_PROOF_INPUTS) changes(tracked.find(file => file === input || file.startsWith(input + "/")), text => text + "\n");
+  for (const file of ["rust/.cargo/mutants.toml", "rust/policy-kernel/src/kani_proofs.rs", "rust/policy-kernel/src/host_rules.generated.rs",
+    ".cargo/config.toml", "rust-toolchain.toml", ".npmrc"]) changes(file, text => text + "\n");
+  changes("package.json", text => text.replace("check-cargo-mutants.mjs", "check-cargo-mutants.mjs --fast"));
+  changes("package.json", text => text.replace('"check:mutations"', '"precheck:mutations": "true",\n    "check:mutations"'));
+  // Other package.json changes, such as a dependency, do not affect these checks.
+  withFile("package.json", text => text.replace('"scripts": {', '"scripts": {\n    "other": "true",'),
+    () => assert.equal(policyProofKey(root), initial));
+
+  refuses("rust/policy-kernel/src/lib.rs", text => text + '\nconst X: &str = include_str!("../../../shared/x.json");\n');
+  refuses("rust/policy-kernel/src/lib.rs", text => text + '\ninclude!(concat!(env!("HOME"), "/x.rs"));\n');
+  refuses("rust/policy-kernel/src/lib.rs", text => text + '\n#[cfg_attr(kani, path = "/tmp/x.rs")]\nmod x;\n');
+  refuses("rust/policy-kernel/Cargo.toml", text => text + '\n[dependencies.x]\npath = "../../x"\n');
+  refuses("rust/policy-kernel/build.rs", () => "fn main() {}\n");
+
+  git("rm", "-q", "--cached", ".gitignore");
+  assert.throws(() => policyProofKey(root), /Missing input \.gitignore/);
+  git("add", "-A", "-f");
+  const link = git("hash-object", "-w", "rust/Cargo.toml").trim();
+  git("update-index", "--cacheinfo", "120000," + link + ",rust/Cargo.toml");
+  assert.throws(() => policyProofKey(root), /not a regular committed file/);
 });
 
 test("protected checks retain full platform coverage and independent retry boundaries", () => {

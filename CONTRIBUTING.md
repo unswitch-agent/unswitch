@@ -112,6 +112,8 @@ Register each Quint model, its invariants, mandatory scenarios and runtime repla
 
 Run `npm run check:mutations` after fetching locked Rust dependencies. It verifies a clean baseline and checks that each deliberate regression fails its named assertion in a temporary workspace. Add a mutation when a critical fix depends on a new guard.
 
+In CI, `check:mutations`, `check:cargo-mutants` and `verify:policy-kernel` take most of the policy job. A pull request or a push to `main` skips these three when the same inputs already passed, and still runs `check:policy-kernel`, `check:formal` and the evidence comparison. Releases, the scheduled run and manual runs always run everything. `scripts/policy-proof-key.mjs` lists the inputs and explains what is left out. When one of the three starts reading another file or using another tool, add it there. CI runs everything if it cannot compute the hash or find a recorded pass.
+
 Change connector metadata in `shared/connector-policy-tables.mjs` and regenerate Rust and TypeScript with `npm run build:policy-kernel`. For incompatible wire changes bump `policy_abi_version` and the expected loader version together. Test unknown verdicts and bridge failures before accepting a new grant path.
 
 ### Approval lifecycle verification
