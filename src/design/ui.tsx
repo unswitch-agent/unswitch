@@ -127,7 +127,7 @@ export function Tip({ label, children, side = "bottom" }: { label: ReactNode; ch
         <Tooltip.Content
           side={side}
           sideOffset={6}
-          className="z-[80] max-w-64 animate-pop rounded-lg bg-ink px-2.5 py-1.5 text-xs font-medium text-surface shadow-float"
+          className="float-tip z-[80] max-w-64 animate-pop rounded-lg bg-ink px-2.5 py-1.5 text-xs font-medium text-surface shadow-float"
         >
           {label}
         </Tooltip.Content>
@@ -433,7 +433,7 @@ export function Modal({
           {...(!trigger && focus)}
           {...(!description ? { "aria-describedby": undefined } : {})}
           className={cn(
-            "fixed z-50 flex max-h-[92dvh] w-full flex-col bg-bg shadow-overlay outline-none",
+            "dialog-card fixed z-50 flex max-h-[92dvh] w-full flex-col bg-bg shadow-overlay outline-none",
             "inset-x-0 bottom-0 animate-sheet",
             "sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:animate-pop sm:rounded-xl dark:sm:border dark:sm:border-line",
             size === "sm" && "sm:max-w-md",
@@ -494,7 +494,7 @@ export function Menu({
           sideOffset={6}
           collisionPadding={12}
           className={cn(
-            "z-[70] max-h-[min(var(--radix-dropdown-menu-content-available-height,28rem),28rem)] min-w-52 max-w-[min(var(--radix-dropdown-menu-content-available-width,calc(100vw_-_1.5rem)),calc(100vw_-_1.5rem))] animate-pop overflow-y-auto overscroll-contain rounded-xl border border-line bg-raised p-1 shadow-float outline-none",
+            "float-plate z-[70] max-h-[min(var(--radix-dropdown-menu-content-available-height,28rem),28rem)] min-w-52 max-w-[min(var(--radix-dropdown-menu-content-available-width,calc(100vw_-_1.5rem)),calc(100vw_-_1.5rem))] animate-pop overflow-y-auto overscroll-contain rounded-xl border border-line bg-raised p-1 shadow-float outline-none",
             contentClassName,
           )}
         >
@@ -615,24 +615,31 @@ export const TabPanel = ({ value, children, className }: { value: string; childr
 /** True inside a tab. Its name is above the page already, so the page keeps its title for assistive technology only. */
 export const TabContext = createContext(false);
 
-export function Page({ title, named, back, description, brief, actions, foot, wide, children }: { title: string; named?: boolean; /** The description is one short line, so the buttons can stand beside it. */ brief?: boolean; /** Uses the whole window, for tiles and boards. */ wide?: boolean; back?: ReactNode; description?: ReactNode; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
+export function Page({ title, named, back, description, brief, actions, foot, wide, held, children }: { title: string; named?: boolean; /** The description is one short line, so the buttons can stand beside it. */ brief?: boolean; /** Uses the whole window, for tiles and boards. */ wide?: boolean; /** What is on it stays in view, and a picture behind it moves it as it scrolls (src/features/scene). */ held?: boolean; back?: ReactNode; description?: ReactNode; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
   const inTab = useContext(TabContext);
+  const content = (
+    <>
+      {inTab && <h1 className="sr-only">{title}</h1>}
+      {(!inTab || back || description || actions) && (
+        <header className="page-head" data-brief={brief || undefined} data-depth="0.06">
+          <div>
+            {back && <div className="page-back">{back}</div>}
+            {!inTab && <h1 className={cn("page-title", !named && "page-name")}>{title}</h1>}
+            {description && <p className="page-lead">{description}</p>}
+          </div>
+          {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
+        </header>
+      )}
+      <div className="page-body" data-depth="0.12">{children}</div>
+    </>
+  );
+  const below = foot && <div className="page-foot"><div>{foot}</div></div>;
   return (
-    <div className="page" data-wide={wide || undefined}>
+    <div className="page" data-wide={wide || undefined} data-held={held || undefined}>
       <div className="page-scroll">
-        {inTab && <h1 className="sr-only">{title}</h1>}
-        {(!inTab || back || description || actions) && (
-          <header className="page-head" data-brief={brief || undefined} data-depth="0.06">
-            <div>
-              {back && <div className="page-back">{back}</div>}
-              {!inTab && <h1 className={cn("page-title", !named && "page-name")}>{title}</h1>}
-              {description && <p className="page-lead">{description}</p>}
-            </div>
-            {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
-          </header>
-        )}
-        <div className="page-body" data-depth="0.12">{children}</div>
-        {foot && <div className="page-foot"><div>{foot}</div></div>}
+        {held
+          ? <><div className="page-hold"><div className="page-view"><div className="page-held">{content}</div></div>{below}</div><div key="length" className="page-length" aria-hidden /></>
+          : <>{content}{below}</>}
       </div>
     </div>
   );

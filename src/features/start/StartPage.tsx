@@ -2,25 +2,27 @@ import "./start.css";
 import { TILE_CATALOG, type TileSize } from "@unswitch/cards/tiles";
 import { useFlip, useLiveTiles } from "@unswitch/cards/tiles/react";
 import { ArrowRight, Check, LayoutGrid, Pencil, Plus, RotateCcw } from "lucide-react";
-import { type CSSProperties, Suspense, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, Suspense, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { classifyTodayInbox } from "@shared/today-inbox";
 import type { TodayView } from "@shared/types";
 import { isAppTile, START_TILES, startsAt, type StartTile, type StartTileName } from "@shared/start-layout";
-import { openTile } from "@/app/openTile";
+import { openTile, pressedTile } from "@/app/openTile";
 import { PLACES, usePlaces, useStartLayout } from "@/app/places";
 import { useWaiting } from "@/app/waiting";
 import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, EmptyState, Modal, Notice, Page } from "@/design/ui";
 import { NewChatComposer } from "@/features/chat/NewChatComposer";
+import { useScene } from "@/features/scene/sceneContext";
 import { useTasksCurrent } from "@/features/pages/livePages";
 import { toneOf } from "@/features/tiles/savedTiles";
 import { AppTiles } from "@/features/tiles/TileWords";
 import { jobTitle } from "@/features/today/jobText";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { EditTile } from "./EditTile";
+import { EditTile, OpenOptions } from "./EditTile";
 import { StartTileFace } from "./StartTile";
+import { useCarry } from "./useCarry";
 import { useOwnTiles } from "./useOwnTiles";
 import { useStartToday } from "./useStartToday";
 
@@ -77,8 +79,11 @@ export function StartPage() {
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<"add" | "reset" | null>(null);
   const [said, setSaid] = useState("");
-  const [dragged, setDragged] = useState<StartTileName | null>(null);
+  const [options, setOptions] = useState<StartTileName | null>(null);
   const wall = useRef<HTMLUListElement>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  const anchor = useRef<HTMLElement | null>(null);
+  const scene = useScene();
   useTasksCurrent(layout.tiles.some(tile => tile.name === "tile_tasks" && tile.size !== "small" || tile.name === "brief"));
 
   const { tiles } = layout;
@@ -86,23 +91,26 @@ export function StartPage() {
   // A tile for something that is turned off keeps its place in the file and comes back with it.
   const shown = tiles.flatMap(tile => { const place = placeOf(tile.name); return place ? [{ tile, place }] : []; });
   const label = (name: StartTileName) => placeOf(name)?.name ?? "";
-  useFlip(wall, tiles.map(({ name, size }) => `${name} ${size}`).join());
-  useLiveTiles(wall, { lean: !editing, turn: turns && !editing });
+  const placed = useFlip(wall, tiles.map(({ name, size }) => `${name} ${size}`).join());
+  useLiveTiles(wall, { lean: !editing && !scene, turn: turns && !editing && !options });
 
   const save = (next: readonly StartTile[], message: string) => {
     void store({ ...layout, tiles: next });
     setSaid(message);
   };
   const resize = (name: StartTileName, size: StartTile["size"]) => save(tiles.map(tile => tile.name === name ? { name, size } : tile), "");
+  /** Saves the order of the tiles on the wall after one of them moved. One that is turned off stays beside the tile it was next to. */
+  const reorder = (order: readonly StartTile[], name: StartTileName) => {
+    const at = order.findIndex(tile => tile.name === name), was = shown.findIndex(item => item.tile.name === name);
+    const tile = order[at], beside = order[at < was ? at + 1 : at - 1], others = tiles.filter(item => item.name !== name);
+    if (!tile || !beside) return;
+    const to = others.findIndex(item => item.name === beside.name) + (at < was ? 0 : 1);
+    save(others.toSpliced(to, 0, tile), t("start.moved", { name: label(name), position: at + 1, total: order.length }));
+  };
   /** Puts a tile where another one is. */
-  const move = (name: StartTileName, target: StartTileName | undefined) => {
-    const from = tiles.findIndex(tile => tile.name === name);
-    const to = tiles.findIndex(tile => tile.name === target);
-    const tile = tiles[from];
-    if (!tile || to < 0 || from === to) return;
-    const next = tiles.toSpliced(from, 1).toSpliced(to, 0, tile);
-    const position = next.filter(item => placeOf(item.name)).indexOf(tile) + 1;
-    save(next, t("start.moved", { name: label(name), position, total: shown.length }));
+  const move = (name: StartTileName, by: 1 | -1) => {
+    const order = shown.map(item => item.tile), from = order.findIndex(tile => tile.name === name), tile = order[from];
+    if (tile && order[from + by]) reorder(order.toSpliced(from, 1).toSpliced(from + by, 0, tile), name);
   };
   const remove = (name: StartTileName) => save(tiles.filter(tile => tile.name !== name), t("start.removed", { name: label(name) }));
   /** The size its type is made for. */
@@ -111,11 +119,24 @@ export function StartPage() {
     return type ? TILE_CATALOG[type].startsAt : isAppTile(name) ? startsAt(name) : "medium";
   };
   const add = (name: StartTileName) => save([...tiles, { name, size: firstSize(name) }], t("start.added", { name: label(name) }));
+  const showOptions = (name: StartTileName | null) => { scene?.room.current?.spot(name && anchor.current); setOptions(name); };
+  useCarry(shown.length ? scene ? "held" : "free" : "", {
+    wall, slot, tiles: shown.map(item => item.tile), room: scene?.room, placed, onMove: reorder,
+    onOptions: (tile, name) => { if (editing) tile.querySelector("button")?.click(); else { anchor.current = tile; showOptions(name); } },
+  });
+  /** In the lit themes a tab slides in, and any other page opens on the back of its tile. */
+  const open = (event: MouseEvent) => {
+    const pressed = pressedTile(event), room = scene?.room.current, as = pressed && scene?.opensAs(pressed.link.pathname);
+    if (!pressed || !room || !as || as === "page") { openTile(event, to => void navigate(to)); return; }
+    event.preventDefault();
+    if (as === "back") room.take(pressed.tile);
+    void navigate(pressed.link.pathname + pressed.link.search, as === "back" ? { state: { over: "start" } } : undefined);
+  };
   const missing = [...saved.map(tile => tile.id), ...START_TILES].filter(name => placeOf(name) && !tiles.some(tile => tile.name === name));
 
   const addButton = <Button id="start-add" className="min-h-11" icon={<Plus className="size-4" aria-hidden />} onClick={() => setDialog("add")}>{t("start.add")}</Button>;
   return (
-    <Page title={t("nav.start")} wide description={<span className="page-date">{new Date(now).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}</span>}
+    <Page title={t("nav.start")} wide held={!!scene} description={<span className="page-date">{new Date(now).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}</span>}
       actions={!broken && (shown.length > 0 || editing) && (
         <Button variant="ghost" className="min-h-11" aria-pressed={editing} icon={editing ? <Check className="size-4" aria-hidden /> : <Pencil className="size-4" aria-hidden />}
           onClick={() => setEditing(!editing)}>{t(editing ? "common.done" : "start.edit")}</Button>
@@ -138,31 +159,30 @@ export function StartPage() {
         <Waiting view={view} now={now} />
         {shown.length ? (
           <AppTiles now={now}>
-            <ul className="uc-wall" ref={wall} onClickCapture={event => openTile(event, to => void navigate(to))} aria-label={t("start.tiles")} data-editing={editing || undefined}>
+            <ul className="uc-wall" ref={wall} onClickCapture={open} aria-label={t("start.tiles")} data-editing={editing || undefined}>
               {shown.map(({ tile, place }, index) => {
                 const { name, size } = tile;
                 const neighbor = shown[index + 1] ?? shown[index - 1];
                 const look = {
-                  className: editing ? "uc-tile start-tile" : "uc-tile uc-tile-live start-tile", "data-size": size, "data-tile": name, "data-flip": name,
+                  className: editing || scene ? "uc-tile start-tile" : "uc-tile uc-tile-live start-tile", "data-size": size, "data-tile": name, "data-flip": name,
                   "data-tone": place.saved ? toneOf(place.saved) : isAppTile(name) ? PLACES[name].tone : "paper",
                   // Tiles further to the right travel further when a tab moves, up to a point.
                   "data-depth": (0.12 + (index % 5) * 0.055).toFixed(3),
                   style: { "--i": index } as CSSProperties,
                 };
-                if (!editing) return <li key={name} {...look}><StartTileFace tile={tile} place={place} content={contentOf} /></li>;
+                const actions = {
+                  tile, place, onResize: (next: TileSize) => resize(name, next), onRemove: () => remove(name),
+                  onEarlier: index > 0 ? () => move(name, -1) : undefined, onLater: index < shown.length - 1 ? () => move(name, 1) : undefined,
+                };
                 return (
-                  <li key={name} {...look} data-dragged={dragged === name || undefined}
-                    draggable onDragStart={event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", place.name); setDragged(name); }}
-                    onDragEnd={() => setDragged(null)}
-                    onDragOver={event => { if (dragged) event.preventDefault(); }}
-                    onDrop={event => { if (!dragged) return; event.preventDefault(); setDragged(null); move(dragged, name); }}>
-                    <EditTile tile={tile} place={place} focusAfterRemove={neighbor ? `start-tile-${neighbor.tile.name}` : "start-add"} onResize={next => resize(name, next)} onRemove={() => remove(name)}
-                      onEarlier={index > 0 ? () => move(name, shown[index - 1]?.tile.name) : undefined}
-                      onLater={index < shown.length - 1 ? () => move(name, shown[index + 1]?.tile.name) : undefined} />
+                  <li key={name} {...look}>
+                    {editing ? <EditTile {...actions} focusAfterRemove={neighbor ? `start-tile-${neighbor.tile.name}` : "start-add"} /> : <StartTileFace tile={tile} place={place} content={contentOf} />}
+                    {options === name && !editing && <OpenOptions {...actions} anchor={anchor} focusAfterRemove={neighbor?.tile.name ?? name} onClose={() => showOptions(null)} />}
                   </li>
                 );
               })}
             </ul>
+            <div className="start-slot" ref={slot} aria-hidden hidden />
           </AppTiles>
         ) : <EmptyState icon={<LayoutGrid className="size-5" aria-hidden />} title={t("start.empty")} action={!editing && addButton}>{t("start.emptyBody")}</EmptyState>}
       </div>

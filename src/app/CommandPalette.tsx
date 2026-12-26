@@ -118,7 +118,7 @@ export function CommandPalette() {
         <Dialog.Overlay className="fixed inset-0 z-[60] bg-scrim" />
         <Dialog.Content {...focus}
           aria-describedby={undefined}
-          className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] mx-auto flex max-h-[min(32rem,80dvh)] max-w-xl flex-col overflow-hidden rounded-3xl border border-line bg-raised shadow-overlay outline-none sm:top-[14vh]"
+          className="dialog-card fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] mx-auto flex max-h-[min(32rem,80dvh)] max-w-xl flex-col overflow-hidden rounded-3xl border border-line bg-raised shadow-overlay outline-none sm:top-[14vh]"
         >
           <Dialog.Title className="sr-only">{t("palette.title")}</Dialog.Title>
           <div className="flex items-center gap-3 border-b border-line px-5">

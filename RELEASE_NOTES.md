@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Themes with real light and depth.** **Settings → Appearance → Theme** now offers **Flat 3D**, **Daylight**, with the sun coming in through a window, and **After dark**, lit by neon. Tiles fly in and turn over in 3D, and pages, menus, dialogs and side panels stand on the same wall. **Flat** stays the default, looks as it did and is the lightest. A device that can't draw 3D uses it by itself. The earlier Theme choice is now called **Light or dark**.
+- **Move tiles by holding them.** Hold a tile, with a finger or the mouse, and drag it to its new place. A right click, or a hold without moving, opens its size and other options.
 - **Backups hold everything you made.** **Export everything** now also saves tiles and Start, docks, Today's history and goals, learned workflows, change triggers on notes, the personality and your preferences. Import adds what is not there yet and keeps the settings you already changed. A ZIP made by this version needs this version or a newer one to import.
 - **An encrypted restore no longer forgets.** `unswitch storage restore` also brings back docks, Today's history and goals, your name and the look of the app. If you had turned memory off, chosen local models only or set a daily budget, that stays. Restored change triggers can be resumed.
 

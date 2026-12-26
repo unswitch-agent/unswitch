@@ -657,7 +657,7 @@ export function PresentationPreview({
           <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim" />
           <Dialog.Content
             aria-describedby={undefined}
-            className="safe-t safe-b fixed inset-2 z-50 flex flex-col overflow-hidden rounded-3xl border border-line-strong bg-surface shadow-overlay outline-none sm:inset-5"
+            className="dialog-card safe-t safe-b fixed inset-2 z-50 flex flex-col overflow-hidden rounded-3xl border border-line-strong bg-surface shadow-overlay outline-none sm:inset-5"
           >
             <Dialog.Title className="sr-only">
               {t("artifact.previewLabel", { kind: t("artifact.presentation"), title: compiled.title })}

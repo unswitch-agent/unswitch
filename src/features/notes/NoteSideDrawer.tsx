@@ -44,7 +44,7 @@ export function NoteSideDrawer() {
       />
       <aside
         aria-label={t("notes.drawer.title")}
-        className="safe-t safe-b fixed inset-y-0 right-0 z-30 flex w-full animate-fade flex-col bg-surface sm:w-[27rem] sm:border-l sm:border-line sm:shadow-overlay lg:static lg:z-auto lg:w-[27rem] lg:shrink-0 lg:pt-0 lg:pb-0 lg:shadow-none xl:w-[32rem]"
+        className="side-panel safe-t safe-b fixed inset-y-0 right-0 z-30 flex w-full animate-fade flex-col bg-surface sm:w-[27rem] sm:border-l sm:border-line sm:shadow-overlay lg:static lg:z-auto lg:w-[27rem] lg:shrink-0 lg:pt-0 lg:pb-0 lg:shadow-none xl:w-[32rem]"
       >
         <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line pr-2 pl-4">
           <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent" aria-hidden>

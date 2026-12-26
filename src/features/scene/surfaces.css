@@ -1,0 +1,168 @@
+/* What stands on the wall in the lit themes. The wall is drawn behind the whole app (Wall.ts), and these are the things in front of it: the browser draws
+   them, so words stay sharp and everything scrolls, sticks and takes the keyboard as it does in Flat. A little of the light behind shows through each of them.
+   `data-light` is on the document, so dialogs and menus have it too. `data-wall` is on the app, for what lies straight on the wall. */
+
+.scene { position: fixed; z-index: -1; inset: 0; overflow: hidden; background: var(--bg); pointer-events: none; transition: translate 0.5s var(--ease); }
+.scene-light { display: block; width: 100%; height: 100%; }
+/* It moves aside with the page when the menu comes in. */
+[data-menu] > .scene { translate: 2.75rem; }
+@media (prefers-reduced-motion: reduce) { [data-menu] > .scene { translate: none; } }
+
+/* The colors as the app has them, for what doesn't lie straight on the wall. */
+:root, [data-theme] { --own-ink-2: var(--ink-2); --own-ink-3: var(--ink-3); --own-accent: var(--accent); }
+
+/* ---------- The light ---------- */
+
+[data-light] {
+  /* How much of its own color a surface has. */
+  --face: 84%;
+  --rim-light: rgb(255 255 255 / 0.85); --rim-dark: rgb(16 33 60 / 0.1);
+  --cast: 24 36 64; --near: 0.16; --far: 0.2; --blur: 5px;
+  /* The side of something thick, and how the light falls on a large face. */
+  --side: color-mix(in oklab, var(--bg) 78%, rgb(24 36 64)); --falls: none; --falls-size: 100% 100%;
+}
+[data-light="flat-3d"] { --face: 90%; --near: 0.1; --far: 0.18; --blur: 9px; --falls: linear-gradient(rgb(255 255 255 / 0.75), transparent 14rem); }
+[data-light="daylight"] { --falls: var(--window-light, none); --falls-size: auto max(100%, 38rem); }
+/* As wide as the window. */
+[data-light="daylight"] .dialog-card.inset-2 { --falls-size: cover; }
+[data-light][data-theme="dark"], [data-light] [data-theme="dark"] { --rim-light: rgb(214 228 255 / 0.13); --rim-dark: rgb(0 0 0 / 0.3); --cast: 0 0 0; --near: 0.4; --far: 0.45; --side: color-mix(in oklab, var(--bg) 55%, #000); }
+[data-light="flat-3d"][data-theme="dark"], [data-light] [data-theme="dark"] { --falls: linear-gradient(rgb(214 228 255 / 0.05), transparent 14rem); }
+[data-light="after-dark"], [data-light="after-dark"] [data-theme="dark"] {
+  --face: 90%; --rim-light: color-mix(in oklab, var(--own-accent) 38%, transparent); --rim-dark: rgb(255 72 30 / 0.2); --near: 0.5; --far: 0.55; --blur: 9px;
+  --falls: radial-gradient(34rem 20rem at 0 0, color-mix(in oklab, var(--own-accent) 15%, transparent), transparent), radial-gradient(30rem 18rem at 100% 100%, rgb(255 72 30 / 0.11), transparent);
+}
+[data-light], [data-light] [data-theme="dark"] {
+  --rim: inset 1px 1px 0 var(--rim-light), inset -1px -1px 0 var(--rim-dark);
+  /* A sheet stands on the wall, a part stands on a sheet, a plate floats over them, and a card is nearest to the eye. */
+  --sheet: calc(var(--fall-x) * 6px) calc(var(--fall-y) * 6px + 1px) var(--blur) -1px rgb(var(--cast) / var(--near)), calc(var(--fall-x) * 14px) calc(var(--fall-y) * 14px + 2px) calc(var(--blur) * 2.4) -2px rgb(var(--cast) / var(--far));
+  --part: calc(var(--fall-x) * 2px) calc(var(--fall-y) * 2px + 1px) calc(var(--blur) * 0.6) rgb(var(--cast) / var(--near)), calc(var(--fall-x) * 6px) calc(var(--fall-y) * 6px + 1px) calc(var(--blur) * 1.5) -1px rgb(var(--cast) / var(--far));
+  --plate: calc(var(--fall-x) * 2px) 2px 0 var(--side), calc(var(--fall-x) * 10px) calc(var(--fall-y) * 10px + 3px) 12px -2px rgb(var(--cast) / var(--near)), calc(var(--fall-x) * 24px) calc(var(--fall-y) * 24px + 10px) 40px -6px rgb(var(--cast) / calc(var(--far) + 0.1));
+  --card: calc(var(--fall-x) * 3px) 3px 0 var(--side), calc(var(--fall-x) * 14px) calc(var(--fall-y) * 14px + 5px) 20px -4px rgb(var(--cast) / calc(var(--near) + 0.06)), calc(var(--fall-x) * 46px) calc(var(--fall-y) * 46px + 26px) 84px -12px rgb(var(--cast) / calc(var(--far) + 0.28));
+  --shine: inset 1px 1px 0 rgb(255 255 255 / 0.26), inset -1px -1px 0 rgb(0 0 0 / 0.16);
+  /* A place that is set into its sheet. */
+  --sunk: inset calc(var(--fall-x) * 1px) calc(var(--fall-y) * 1px + 1px) 3px rgb(var(--cast) / var(--near)), inset -1px -1px 0 var(--rim-dark);
+}
+/* The light on these is uneven, so their quieter words stand out a little more. */
+[data-light]:is([data-light="daylight"], [data-light="after-dark"]) :is(.menu, .side-panel, .float-plate:not([data-theme]), .dialog-card, .uc-picker) { --ink-2: color-mix(in oklab, var(--own-ink-2) 82%, var(--ink)); --ink-3: color-mix(in oklab, var(--own-ink-3) 78%, var(--ink)); }
+/* The neon is on both sides of what is near. */
+[data-light="after-dark"] { --glow: -20px -14px 72px -18px color-mix(in oklab, var(--tile-accent) 80%, transparent), 24px 18px 80px -20px rgb(255 72 30 / 0.55); }
+
+[data-wall] {
+  background: none;
+  /* Words straight on the wall can be in a shadow, so they are all as dark as words get. */
+  --ink-2: var(--ink); --ink-3: var(--ink);
+}
+[data-wall]:is([data-wall="daylight"], [data-wall="after-dark"]) { --accent: color-mix(in oklab, var(--own-accent) 74%, var(--ink)); }
+
+/* ---------- The page itself has no background of its own ---------- */
+
+[data-wall] :is(.page, .pivot-view, .chat-view, .canvas-view) { background: none; }
+[data-wall] .page::before, [data-wall] .page::after, [data-wall] .pivot-shapes { display: none; content: none; }
+/* The page passes under the message box, which stands in front of it. */
+[data-wall] .page-foot::before { content: none; }
+
+[data-wall] .pivot-names a { opacity: 1 !important; }
+
+/* ---------- Sheets ---------- */
+
+[data-wall] :where(.menu, .side-panel, .float-plate:not([data-theme]), .dialog-card, .bg-surface, .bg-bg, .bg-sunken, .bg-raised, .bg-accent-soft, .input, .composer-shell, .menu-toggle, .today-row, .chat-sheet, .note-panes > *,
+  .uc-reader, .uc-task, .uc-lanes:not([data-view="list"]) .uc-lane, .uc-day, .uc-days button, .uc-event, .uc-below > *, .uc-month > button:not([data-out]), .uc-inbox-list li, .uc-choices, .uc-steps, .uc-day-field > button, [data-dock-view]) { --ink-2: var(--own-ink-2); --ink-3: var(--own-ink-3); --uc-t-ink-2: var(--own-ink-2); --accent: var(--own-accent); }
+
+[data-wall] :is(.bg-surface, .today-row, .uc-reader, .uc-inbox-list li, .note-panes > *, .uc-month > button:not([data-out], [data-today]), .uc-lanes[data-view="list"] ul), [data-wall] .chat-sheet::before { background-color: color-mix(in oklab, var(--surface) var(--face), transparent); box-shadow: var(--rim), var(--sheet); }
+/* A sheet on a sheet of the same color is one sheet. What floats or sticks still hides what passes under it. */
+[data-wall] :is(.bg-surface, .today-row, .uc-reader) .bg-surface { background-color: transparent; box-shadow: none; }
+[data-wall] .bg-surface:is(.absolute, .sticky, .fixed) { background-color: var(--surface) !important; }
+[data-wall] .bg-surface { border-color: transparent; }
+[data-wall] .today-row[data-today-item="brief"]:not([data-closed]) { background-color: color-mix(in oklab, var(--tile-tint) var(--face), transparent); }
+
+/* ---------- Parts: what someone presses or moves ---------- */
+
+[data-light] :is(.uc-event, .btn-primary, .btn-soft, .uc-month > [data-today], .uc-tile:not(.start-tile, .start-waiting .uc-tile)) { box-shadow: var(--shine), var(--part); }
+[data-light] :is(.input, .menu-toggle, .uc-day-field > button, .btn-secondary) { box-shadow: var(--rim), var(--part); }
+[data-light] .btn-secondary { border-color: transparent; background-color: var(--surface); }
+[data-light] .btn-secondary:hover { background-color: color-mix(in oklab, var(--ink) 7%, var(--surface)); }
+[data-wall] :is(.composer-shell, .uc-below > *) { box-shadow: var(--rim), var(--sheet); }
+[data-light] .composer-shell:is(:focus-within, [data-dragging]) { box-shadow: 0 0 0 1.5px var(--accent), var(--sheet); }
+/* Choices beside each other are set into their sheet, and the chosen one stands in it. */
+[data-light] [role="radiogroup"].bg-sunken { box-shadow: var(--sunk); }
+[data-light] [role="radiogroup"].bg-sunken > [data-state="checked"] { box-shadow: var(--shine), var(--part); }
+
+/* ---------- The menu ---------- */
+
+[data-light] .menu { background: var(--falls) 20% 0 / var(--falls-size), var(--surface); }
+[data-wall] > .menu-docked { border: 0; padding: 0.5rem 0 0.5rem 0.5rem; }
+[data-wall] > .menu-docked > .menu { overflow: hidden; border-radius: 0.25rem; background: color-mix(in oklab, var(--surface) var(--face), transparent); box-shadow: var(--rim), var(--sheet); }
+[data-light] .menu-sheet { box-shadow: 3px 0 0 var(--side), 24px 0 70px -8px rgb(var(--cast) / 0.55), var(--glow, 0 0 transparent); transform-origin: 0 50%; }
+[data-light] .menu-sheet[data-state="open"] { animation-name: menu-swing; }
+[data-light] .menu-sheet[data-state="closed"] { animation-name: menu-swing; }
+[data-light] .menu-search { box-shadow: var(--sunk); }
+[data-light] .menu-top .menu-toggle { box-shadow: none; }
+[data-light] .menu-item:is([aria-current="page"], [data-current], .menu-wait) { box-shadow: var(--shine), var(--part); }
+@keyframes menu-swing { from { transform: perspective(1400px) translateX(-104%) rotateY(34deg); } }
+
+/* ---------- Dialogs, menus and what else floats ---------- */
+
+/* The page behind gets darker toward the edges, so the light stays on the dialog. */
+[data-light] .bg-scrim { background: radial-gradient(farthest-corner at 42% 34%, rgb(16 28 54 / 0.3), rgb(12 20 40 / 0.62)); }
+[data-light][data-theme="dark"] .bg-scrim { background: radial-gradient(farthest-corner at 42% 34%, rgb(3 6 16 / 0.44), rgb(2 4 10 / 0.76)); }
+
+[data-light] .dialog-card { border-color: transparent; background-image: var(--falls); background-size: var(--falls-size); background-position: 40% 30%; box-shadow: var(--rim), var(--card), var(--glow, 0 0 transparent); }
+[data-light] .float-plate { border-color: transparent; background-image: var(--falls); background-size: var(--falls-size); background-position: 30% 20%; box-shadow: var(--rim), var(--plate), var(--glow, 0 0 transparent); }
+[data-light] .uc-picker { box-shadow: var(--rim), var(--plate), var(--glow, 0 0 transparent); }
+[data-light] .float-tip { box-shadow: var(--part); }
+/* On the face of a dialog, a sheet is a part. */
+[data-light] .dialog-card .bg-surface:not(.rounded-full, .bg-surface *) { box-shadow: var(--rim), var(--part); }
+
+[data-light] .float-plate:not([role="status"]) { animation: plate-in 0.22s var(--ease); transform-origin: var(--radix-dropdown-menu-content-transform-origin, var(--radix-popover-content-transform-origin, 50% 0)); }
+[data-light] .float-plate[data-side="top"] { --tilt: 18deg; }
+@keyframes plate-in { from { opacity: 0; transform: perspective(900px) rotateX(var(--tilt, -18deg)) scale(0.97); } }
+/* On a phone a dialog comes up from below, as it does in Flat. */
+@media (width >= 40rem) { [data-light] .dialog-card { animation: card-in 0.36s var(--ease); } }
+@keyframes card-in { from { opacity: 0; transform: perspective(1400px) translateY(24px) translateZ(-140px) rotateX(10deg); } }
+
+/* ---------- Side panels: over the page they float, and beside it they stand on the wall ---------- */
+
+[data-light] .side-panel { border-color: transparent; background-image: var(--falls); background-size: cover; box-shadow: var(--rim), -3px 0 0 var(--side), -20px 0 70px -8px rgb(var(--cast) / 0.5), var(--glow, 0 0 transparent); transform-origin: 100% 50%; animation: panel-swing 0.38s var(--ease); }
+@keyframes panel-swing { from { opacity: 0; transform: perspective(1400px) translateX(3rem) rotateY(-16deg); } }
+@media (width >= 64rem) { [data-wall] .side-panel.lg\:static { margin: 0.5rem 0.5rem 0.5rem 0.25rem; overflow: hidden; border-radius: 0.25rem; background: color-mix(in oklab, var(--surface) 94%, transparent) !important; box-shadow: var(--rim), var(--sheet); } }
+@media (width >= 80rem) { [data-wall] .side-panel.xl\:static { margin: 0.5rem 0.5rem 0.5rem 0.25rem; overflow: hidden; border-radius: 0.25rem; background: color-mix(in oklab, var(--surface) 94%, transparent) !important; box-shadow: var(--rim), var(--sheet); } }
+
+/* ---------- Calendar: every day is a sheet, and events stand on it ---------- */
+
+[data-wall] .uc-days button:not([aria-pressed="true"]) { background-color: color-mix(in oklab, var(--surface) var(--face), transparent); }
+[data-wall] .uc-days button { box-shadow: var(--rim), var(--part); }
+[data-wall] .uc-day { background: repeating-linear-gradient(var(--line) 0 1px, transparent 1px 3.25rem), color-mix(in oklab, var(--surface) var(--face), transparent); box-shadow: var(--rim), var(--sheet); }
+[data-wall] :is(.uc-days, .uc-grid) [data-today] { --surface: var(--tile-tint); --uc-t-ink-2: var(--ink); }
+/* Where the days stand beside each other, each is one sheet with its name at the top. */
+@container uc-view (width >= 44rem) {
+  [data-wall] .uc-days:has(+ .uc-grid) { margin-bottom: 0; }
+  [data-wall] .uc-days button { background-color: color-mix(in oklab, var(--surface) var(--face), transparent); }
+  [data-wall] .uc-days:has(+ .uc-grid) button { border-radius: 0.25rem 0.25rem 0 0; box-shadow: inset 1px 1px 0 var(--rim-light), inset -1px 0 0 var(--rim-dark); }
+  [data-wall] .uc-days:has(+ .uc-grid) + .uc-grid .uc-day { border-radius: 0 0 0.25rem 0.25rem; box-shadow: inset 1px 0 0 var(--rim-light), inset -1px -1px 0 var(--rim-dark), var(--sheet); }
+}
+
+/* ---------- Tasks ---------- */
+
+[data-wall] .uc-lanes:not([data-view="list"]) .uc-lane { background: color-mix(in oklab, var(--sunken) 62%, transparent); box-shadow: var(--rim), var(--sheet); }
+[data-wall] .uc-lanes:not([data-view="list"]) .uc-task { background: var(--surface); box-shadow: var(--rim), var(--part); }
+
+/* In a list, the tasks of one day share a sheet. */
+[data-wall] .uc-lanes[data-view="list"] ul { max-width: 60rem; border-radius: 0.25rem; padding-inline: 0.875rem 0.75rem; }
+[data-wall] .uc-lanes[data-view="list"] .uc-task:last-child { border-bottom: 0; }
+
+/* ---------- Inbox ---------- */
+
+[data-wall] .uc-inbox-list li + li { margin-top: 0.375rem; }
+[data-wall] :is(.uc-choices, .uc-steps) { border-radius: 0.25rem; background: color-mix(in oklab, var(--surface) var(--face), transparent); box-shadow: var(--rim), var(--part); }
+
+/* ---------- Chats and notes: a long read has a whole sheet ---------- */
+
+[data-wall] .chat-sheet::before { position: absolute; inset: 0.25rem max(0.25rem, calc(50% - 24.5rem)) 0.375rem; border-radius: 0.25rem; content: ""; pointer-events: none; }
+[data-wall] .chat-sheet { --face: 92%; }
+[data-wall] .note-panes { gap: 0.625rem; padding: 0.5rem 0.625rem 0.75rem; overflow: clip; }
+[data-wall] .note-panes > * { --face: 92%; border: 0; border-radius: 0.25rem; height: auto; }
+
+/* A dock is one sheet with everything in it. */
+[data-wall] .canvas-view > [data-dock-view] { margin: 0 0.5rem 0.5rem; border-radius: 0.25rem; background-color: color-mix(in oklab, var(--surface) 92%, transparent); box-shadow: var(--rim), var(--sheet); }
+[data-wall] .canvas-dock { --dv-background-color: transparent; --dv-group-view-background-color: transparent; }
+[data-wall] .canvas-view .chat-sheet::before { content: none; }

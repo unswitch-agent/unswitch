@@ -1,5 +1,6 @@
+import "./appearance.css";
 import { SUPPORTED_LOCALES, type Locale } from "@shared/brand";
-import { THEME_COLORS, type TextSize, type ThemeChoice, type ThemeColor, themeColorOf } from "@shared/types";
+import { START_THEMES, type StartTheme, startThemeOf, type TextSize, THEME_COLORS, type ThemeChoice, themeChoiceFor, type ThemeColor, themeColorOf } from "@shared/types";
 import { Check } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { useEffect, useState } from "react";
@@ -33,10 +34,30 @@ function ColorChoice({ value, onChange }: { value: ThemeColor; onChange: (color:
   );
 }
 
+/** A small picture of each theme, in the theme color. */
+function LookChoice({ value, onChange }: { value: StartTheme; onChange: (look: StartTheme) => void }) {
+  const t = useT();
+  return (
+    <RadioGroup.Root value={value} onValueChange={(next) => onChange(startThemeOf(next))} aria-label={t("settings.appearance.look")} className="grid w-full grid-cols-2 gap-3 sm:w-fit sm:grid-cols-4">
+      {START_THEMES.map((look) => (
+        <RadioGroup.Item key={look} value={look} className="look-choice">
+          <span className="look-picture" data-look={look} aria-hidden><i /><i /><i /><i /><i /></span>
+          <span className="flex items-center gap-1 ui-hint text-ink">
+            {t(`settings.appearance.look.${look}`)}
+            <RadioGroup.Indicator asChild><Check className="size-4 text-accent" strokeWidth={3} aria-hidden /></RadioGroup.Indicator>
+          </span>
+        </RadioGroup.Item>
+      ))}
+    </RadioGroup.Root>
+  );
+}
+
 export function AppearanceSection() {
   const t = useT();
   const locale = useApp(state => state.settings.locale);
-  const theme = useApp((s) => s.settings.theme);
+  const look = useApp((s) => startThemeOf(s.settings.startTheme));
+  const theme = useApp((s) => themeChoiceFor(look, s.settings.theme));
+  const decided = look === "daylight" || look === "after-dark";
   const color = useApp((s) => themeColorOf(s.settings.themeColor));
   const textSize = useApp((s) => s.settings.textSize);
   const canvas = useApp((s) => s.settings.canvas === true);
@@ -70,8 +91,12 @@ export function AppearanceSection() {
             ))}
           </Select>
         </SettingRow>
-        <SettingRow title={t("settings.appearance.theme")} description={t("settings.appearance.themeDesc")}>
+        <SettingRow title={t("settings.appearance.look")} description={t("settings.appearance.lookDesc")} stack>
+          <LookChoice value={look} onChange={(next) => void useApp.getState().patchSettings({ startTheme: next })} />
+        </SettingRow>
+        <SettingRow title={t("settings.appearance.theme")} description={t(decided ? "settings.appearance.lookDecides" : "settings.appearance.themeDesc")}>
           <Segmented<ThemeChoice>
+            disabled={decided}
             label={t("settings.appearance.theme")}
             className="[&>button]:h-10"
             value={theme}

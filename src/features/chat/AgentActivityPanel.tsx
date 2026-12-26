@@ -116,7 +116,7 @@ export function AgentActivityPanel({
       />
       <aside
         aria-label={t("chat.activity.title")}
-        className={cn("safe-t safe-b fixed inset-y-0 right-0 z-30 flex w-full animate-fade flex-col bg-bg sm:w-[25rem] sm:border-l sm:border-line sm:shadow-overlay",
+        className={cn("side-panel safe-t safe-b fixed inset-y-0 right-0 z-30 flex w-full animate-fade flex-col bg-bg sm:w-[25rem] sm:border-l sm:border-line sm:shadow-overlay",
           !overlay && "lg:static lg:z-auto lg:w-[23rem] lg:shrink-0 lg:bg-sunken/35 lg:pt-0 lg:pb-0 lg:shadow-none xl:w-[26rem]")}
       >
         <header className="flex h-14 shrink-0 items-center gap-2.5 px-3.5">

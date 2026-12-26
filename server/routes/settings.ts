@@ -31,6 +31,7 @@ import {
   MAX_IMPORT_ZIP_BYTES,
   PROMPT_CACHE_RETENTIONS,
   SETUP_STARTER_JOB_IDS,
+  START_THEMES,
   THEME_COLORS,
   THINKING_EFFORTS,
   type DataImportResponse,
@@ -211,8 +212,8 @@ settingsRoutes.patch("/settings", async (c) => {
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const body = input;
   const state = user(uid);
-  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, tilesTurn, startLayout, startUndo, routing, automationBudget } = state.settings;
-  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, tilesTurn, startLayout, startUndo, routing, automationBudget };
+  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, startTheme, tilesTurn, startLayout, startUndo, routing, automationBudget } = state.settings;
+  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, startTheme, tilesTurn, startLayout, startUndo, routing, automationBudget };
   const previousLocale = locale;
 
   if (typeof body.profileName === "string") {
@@ -252,6 +253,7 @@ settingsRoutes.patch("/settings", async (c) => {
   if (typeof body.showTechnicalDetails === "boolean") settings.showTechnicalDetails = body.showTechnicalDetails;
   if (typeof body.canvas === "boolean") settings.canvas = body.canvas;
   if (typeof body.start === "boolean") settings.start = body.start;
+  settings.startTheme = oneOf(body.startTheme, START_THEMES) ?? settings.startTheme;
   if (typeof body.tilesTurn === "boolean") settings.tilesTurn = body.tilesTurn;
   if ("startLayout" in body) {
     const tiles = typeof body.startLayout === "string" ? readStart(body.startLayout) : null;

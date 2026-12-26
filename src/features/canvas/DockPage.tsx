@@ -73,7 +73,7 @@ function View({ dock }: { dock: Dock }) {
   const ids = useMemo(() => dock.panels.map(({ id }) => id), [dock.panels]);
   const body = useCallback((id: string) => <PanelBody id={id} />, []);
   return (
-    <div className="flex h-full min-w-0 flex-col bg-bg">
+    <div className="canvas-view flex h-full min-w-0 flex-col bg-bg">
       <Header dock={dock} phone={phone} />
       <Conflict dock={dock} />
       {dock.layoutLost && <div className="shrink-0 px-3 py-2"><Notice tone="warn">{t("canvas.layoutLost")}</Notice></div>}

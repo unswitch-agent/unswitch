@@ -58,6 +58,14 @@ export type ThemeColor = (typeof THEME_COLORS)[number];
 /** A color that is missing, or that this version doesn't know, is blue. */
 export const themeColorOf = (value: unknown): ThemeColor => THEME_COLORS.find(color => color === value) ?? "blue";
 
+/** How Start and its tabs look. Flat is the app as it always was. The others light the same tiles in 3D (src/features/scene). */
+export const START_THEMES = ["flat", "flat-3d", "daylight", "after-dark"] as const;
+export type StartTheme = (typeof START_THEMES)[number];
+/** A theme that is missing, or that this version doesn't know, is Flat. */
+export const startThemeOf = (value: unknown): StartTheme => START_THEMES.find(theme => theme === value) ?? "flat";
+/** Two of them are a time of day, so they decide between light and dark by themselves. */
+export const themeChoiceFor = (start: StartTheme, theme: ThemeChoice): ThemeChoice => start === "daylight" ? "light" : start === "after-dark" ? "dark" : theme;
+
 export const PROMPT_CACHE_RETENTIONS = ["short", "long"] as const;
 export type PromptCacheRetention = (typeof PROMPT_CACHE_RETENTIONS)[number];
 
@@ -147,6 +155,8 @@ export interface Settings {
   canvas?: boolean;
   /** Start, the page of tiles and tabs that opens first. On unless the person turns it off. */
   start?: boolean;
+  /** How Start and its tabs look. Absent means Flat. */
+  startTheme?: StartTheme;
   /** Tiles on Start turn over now and then to show their back. On unless the person turns it off. */
   tilesTurn?: boolean;
   /** The Start file (see shared/start-layout.ts). Absent or null shows the starter tabs and tiles. */

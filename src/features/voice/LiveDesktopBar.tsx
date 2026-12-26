@@ -195,7 +195,7 @@ export function LiveDesktopConsentModal({
       aria-label={t("voice.liveDesktop.consentTitle")}
       className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-3"
     >
-      <div className="flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-line-strong bg-surface shadow-overlay sm:max-h-[min(90dvh,100%)]">
+      <div className="dialog-card flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-line-strong bg-surface shadow-overlay sm:max-h-[min(90dvh,100%)]">
         <header className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3">
           <ShieldCheck className="size-4 text-warn" aria-hidden />
           <h3 className="text-sm font-semibold text-ink">{t("voice.liveDesktop.consentTitle")}</h3>

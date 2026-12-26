@@ -7,7 +7,7 @@ import { useShallow } from "zustand/react/shallow";
 import { fileKind, readableMarkdown } from "@shared/cards";
 import type { AppTileName, StartTile } from "@shared/start-layout";
 import { classifyTodayInbox, todayItemState } from "@shared/today-inbox";
-import { themeColorOf, type TodayView } from "@shared/types";
+import { startThemeOf, themeChoiceFor, themeColorOf, type TodayView } from "@shared/types";
 import { PLACES } from "@/app/places";
 import { AppIcon } from "@/design/icons";
 import { useLiveTile } from "@/features/pages/livePages";
@@ -265,7 +265,8 @@ export function useOwnTiles(tiles: readonly StartTile[], view: TodayView | undef
     settings(size) {
       const model = findModel(providers, settings.defaultModel, providerCatalogs)?.name;
       if (size === "small") return small("settings", undefined, model ? [model] : []);
-      const look = settings.theme === "dark" ? "settings.appearance.themeDark" : settings.theme === "light" ? "settings.appearance.themeLight" : "settings.appearance.themeSystem";
+      const theme = startThemeOf(settings.startTheme), light = themeChoiceFor(theme, settings.theme);
+      const look = theme === "daylight" || theme === "after-dark" ? `settings.appearance.look.${theme}` as const : light === "dark" ? "settings.appearance.themeDark" : light === "light" ? "settings.appearance.themeLight" : "settings.appearance.themeSystem";
       const lines: TileRow[] = [
         { id: "model", title: t("settings.nav.model"), value: model ?? t("settings.model.notConnected"), href: "/settings" },
         { id: "look", title: t("settings.nav.appearance"), value: `${t(`settings.appearance.color.${themeColorOf(settings.themeColor)}`)}, ${t(look)}`, href: "/settings?section=appearance" },

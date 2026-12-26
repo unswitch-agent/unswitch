@@ -353,7 +353,7 @@ function FastForwardGlobalOverlay() {
       role="status"
       aria-live="polite"
       className={cn(
-        "fixed left-1/2 z-[68] flex w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise flex-wrap items-center justify-between gap-2.5 rounded-3xl border border-accent/35 bg-surface px-3.5 py-2.5 shadow-float",
+        "float-plate fixed left-1/2 z-[68] flex w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise flex-wrap items-center justify-between gap-2.5 rounded-3xl border border-accent/35 bg-surface px-3.5 py-2.5 shadow-float",
         showWebCue ? "top-12" : "top-3.5",
       )}
     >
@@ -409,7 +409,7 @@ function FastForwardGlobalOverlay() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-4 left-1/2 z-[65] flex w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise flex-wrap items-center justify-between gap-3 rounded-3xl border border-accent/35 bg-surface px-4 py-3 shadow-float"
+          className="float-plate fixed top-4 left-1/2 z-[65] flex w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise flex-wrap items-center justify-between gap-3 rounded-3xl border border-accent/35 bg-surface px-4 py-3 shadow-float"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
@@ -445,7 +445,7 @@ function FastForwardGlobalOverlay() {
       <div
         role="status"
         aria-live="polite"
-        className="fixed top-4 left-1/2 z-[65] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise rounded-3xl border border-accent/35 bg-surface px-4 py-3 shadow-float"
+        className="float-plate fixed top-4 left-1/2 z-[65] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 animate-rise rounded-3xl border border-accent/35 bg-surface px-4 py-3 shadow-float"
       >
         <div className="flex items-center gap-3">
           <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">

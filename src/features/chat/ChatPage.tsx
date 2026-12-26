@@ -197,7 +197,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
   };
 
   return (
-    <div data-decision-view className="flex h-full min-w-0 bg-bg">
+    <div data-decision-view className="chat-view flex h-full min-w-0 bg-bg">
       <div className="flex min-w-0 flex-1 flex-col">
         <header className={cn("flex shrink-0 items-center gap-1", docked ? "h-11 px-1" : "h-14 px-3")}>
           {!docked && <NavToggle />}
@@ -272,7 +272,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
           </IconButton>
         </header>
 
-        <div className="relative min-h-0 flex-1">
+        <div className="chat-sheet relative min-h-0 flex-1">
           <div ref={scroller} onScroll={onScroll} className={cn("relative h-full overflow-x-hidden overflow-y-auto", !waiting && "chat-scroll-fade")} tabIndex={-1}>
             <div className="mx-auto w-full max-w-[47.5rem] space-y-6 px-4 pt-6 pb-6" aria-live="polite" aria-relevant="additions">
               {!loaded && (

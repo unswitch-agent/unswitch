@@ -141,7 +141,7 @@ export function ArtifactPanel({ overlay = false }: { overlay?: boolean } = {}) {
       className={
         overlay
           ? "safe-t safe-b absolute inset-0 z-20 flex animate-fade flex-col overflow-hidden bg-surface"
-          : "safe-t fixed inset-0 z-30 flex animate-fade flex-col bg-surface xl:static xl:z-auto xl:w-[46%] xl:max-w-[46rem] xl:min-w-[26rem] xl:shrink-0 xl:border-l xl:border-line xl:pt-0"
+          : "side-panel safe-t fixed inset-0 z-30 flex animate-fade flex-col bg-surface xl:static xl:z-auto xl:w-[46%] xl:max-w-[46rem] xl:min-w-[26rem] xl:shrink-0 xl:border-l xl:border-line xl:pt-0"
       }
     >
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line pr-2 pl-4">
