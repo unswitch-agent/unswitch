@@ -23,6 +23,7 @@ import { displayOtherAppName } from "../../../shared/format.ts";
 import type { ActionKind, AppId } from "../../../shared/types.ts";
 import { registerToolProvider, type AccountRead, type ConnectorTransfer, type Review, type ToolContext, type ToolSpec } from "../../core/tools.ts";
 import { registerSignInFlow } from "../../engine/signin.ts";
+import { askFirstNote, runConnections } from "../../schedules/connectors.ts";
 import { user } from "../../store/db.ts";
 import { wrapUntrusted } from "../../security/untrusted-text.ts";
 import { appForSlug, ensureOtherAppsRegistered, judge, otherAppId, classifyAction, TOOLKIT, trustForSlug, VERIFIED_SEARCH_READS, type Judged, type JudgeOptions, type PlannedCall, sourceForSlug } from "../access.ts";
@@ -298,17 +299,17 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
   const trustOpts = { appUntrusted: onlyAppUntrusted, otherUntrusted: onlyOtherUntrusted };
 
   const outboundTrust = asking.some(c => c.outbound) ? resolveOutboundDisclosureTrust(asking.map(trustCall), trustOpts) : undefined;
+  const connections = runConnections(user(userId), opts);
   // Trusting the destination would leave the change itself asking on the next call, so offer both together.
   const withTrust = outboundTrust?.kind === "connection";
   const unsaved = asking.filter(c => {
-    const conn = c.outbound && c.app && c.kind ? user(userId).connections.find(item => item.app === c.app) : undefined;
+    const conn = c.outbound && c.app && c.kind ? connections.find(item => item.app === c.app) : undefined;
     return !conn || !c.kind || !(c.sensitive ? c.sensitive.allowed
       : changeAllowedWithoutReview(conn, c.kind, resolveSourceAccountId(userId, c.app, c.account)));
   });
   const grants = unsaved.map(c => {
     if (!c.app || !c.kind || c.sensitive || c.lasting || (c.outbound && !withTrust) || c.unverified || hasAlternateAccount(c.app, c.args)) return;
-    const conn = user(userId).connections.find(item => item.app === c.app);
-    return standingGrant(conn, c.kind, resolveSourceAccountId(userId, c.app, c.account));
+    return standingGrant(connections.find(item => item.app === c.app), c.kind, resolveSourceAccountId(userId, c.app, c.account));
   });
   const offered = collectBatchSensitiveGrants(only.app, unsaved.map(c => ({
     app: c.app, unverified: c.unverified, outbound: c.outbound && !withTrust, alternateAccount: Boolean(c.app && hasAlternateAccount(c.app, c.args)), missing: c.sensitive?.missing,
@@ -320,7 +321,7 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
     value: t("connector.review.outgoing", { app }),
   });
   const sensitiveFields = (c: typeof only) => {
-    if (!c.sensitive) return [];
+    if (!c.sensitive) return c.app && c.kind && !c.lasting && !c.unverified ? askFirstNote(user(userId), c.app, locale, opts) : [];
     const label = t("connector.review.sensitive");
     if (c.sensitive.scopes.length) return c.sensitive.scopes.map(scope => ({ label, value: sensitiveLabel(scope, locale) }));
     if (c.kind === "send") return [];
@@ -627,7 +628,7 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
       tool.name === "COMPOSIO_MULTI_EXECUTE_TOOL"
         ? (args, ctx) => {
           const opts: JudgeOptions = {
-            chatId: ctx.chatId,
+            chatId: ctx.chatId, scheduled: ctx.scheduled,
             liveDelegation: ctx.liveDelegation, privateSources: ctx.privateSources, userPromptUrls: ctx.userPromptUrls, userRequestText: ctx.userRequestText,
             publishedControl: (c, key, value) => publishedReadControl(c.slug, key, value, schemaEnvelopes.get(c.slug)),
             issuedReference: (c, k, v) => references(ctx).permits(accountScope(c), c, k, v),

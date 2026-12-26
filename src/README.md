@@ -6,7 +6,7 @@ The frontend is a React 19 + Vite + Tailwind CSS v4 single-page application desi
 
 | Folder | Responsibility |
 |---|---|
-| `design/` | Design tokens (`tokens.css`), reusable UI primitives (`ui.tsx`), pages side by side (`Pivot.tsx`, `usePivot.ts`, `pivot.css`), page and tile styles (`tile.css`), error boundaries (`ErrorBoundary.tsx`), and iconography (`icons.tsx`) |
+| `design/` | Design tokens (`tokens.css`), the theme colors other than blue (`colors.css`), reusable UI primitives (`ui.tsx`), pages side by side (`Pivot.tsx`, `usePivot.ts`, `pivot.css`), page and tile styles (`tile.css`), error boundaries (`ErrorBoundary.tsx`), and iconography (`icons.tsx`) |
 | `locales/` | Typed UI catalogs. English is in `en/startup.ts` and `en/later.ts`, joined by `en.ts`. Brazilian Portuguese is `pt-BR.ts` and Bulgarian is `bg.ts`. `pages/` holds the words of the Calendar, Inbox and Tasks pages |
 | `lib/` | API client (`api.ts`), Zustand app store (`store.ts`), SSE event stream (`events.ts`), i18n hooks (`i18n.ts`), locale-aware formatting (`format.ts`), namespaced storage (`storage.ts`), web/disclosure approval helpers (`webApproval.ts`, `disclosureDecision.ts`), and plugin UI slot registry (`pluginUi.tsx`) |
 | `app/` | Router (`App.tsx`), the frame and its menu, hidden until opened (`Shell.tsx`), the tabs of Start (`Hub.tsx`), the name, icon and address of every page (`places.ts`), what is waiting for the person (`waiting.ts`), command palette (`CommandPalette.tsx`), chat menu (`ChatMenu.tsx`), toasts (`Toasts.tsx`), and plugin client registration (`plugins.ts`) |

@@ -13,10 +13,11 @@ import { NewChatComposer } from "@/features/chat/NewChatComposer";
 import { CalendarTile } from "@/features/pages/CalendarTile";
 import { aboutPage, NOTHING, type PageFocus, type SetFocus } from "@/features/pages/focus";
 import { InboxTile } from "@/features/pages/InboxTile";
-import { tickInNote, useLiveTile, usePageCurrent, useTasksCurrent } from "@/features/pages/livePages";
-import { AddAccountButton, PageAccounts, PageStart, PageTop, useUpdatePage } from "@/features/pages/PageSources";
+import { tickInNote, useLiveTile, useTasksCurrent } from "@/features/pages/livePages";
+import { AddAccountButton, PageAccounts, PageStart, PageTop } from "@/features/pages/PageSources";
 import { TaskDialog } from "@/features/pages/TaskDialog";
-import { AddOwnTask, TasksNote, TasksNotice, useOwnTasks } from "@/features/pages/TasksNote";
+import { useTaskDays } from "@/features/pages/taskDays";
+import { AddTask, TasksNote, TasksNotice, useOwnTasks } from "@/features/pages/TasksNote";
 import { usePageT } from "@/features/pages/usePageT";
 import { useScheduleSummary } from "@/features/schedules/scheduleSummary";
 import { api } from "@/lib/api";
@@ -50,30 +51,36 @@ function Empty({ tile }: { tile: SavedTile }) {
   );
 }
 
+/** A new task goes to the person's note, or stays on the tile. */
+function QuickTask({ tile, own, now }: { tile: SavedTile; own: boolean; now: number }) {
+  const t = useT();
+  const { onAdd } = useTaskDays(tile);
+  const items = !own && tile.content.type === "tasks" ? tile.content.items : [];
+  const clear = () => void changeTile(() => api.updateTile(tile.id, { content: { type: "tasks", items: items.filter(item => item.status !== "done") }, revision: tile.revision }));
+  return (
+    <AppTiles now={now}><AddTask onAdd={onAdd}>
+      {items.some(item => item.status === "done") && <Button variant="ghost" className="h-11" icon={<Check className="size-4" aria-hidden />} onClick={clear}>{t("tile.clearDone")}</Button>}
+    </AddTask></AppTiles>
+  );
+}
+
 /** One line to add a row. The assistant sees it the next time it reads the tile. */
-function QuickAdd({ tile }: { tile: SavedTile & { content: Extract<TileContent, { type: "tasks" | "list" }> } }) {
+function QuickAdd({ tile }: { tile: SavedTile & { content: Extract<TileContent, { type: "list" }> } }) {
   const t = useT();
   const [text, setText] = useState("");
   const { content, id, revision } = tile;
-  const finished = content.type === "tasks" ? content.items.filter(item => item.status === "done").length : 0;
-  const save = (next: TileContent) => changeTile(() => api.updateTile(id, { content: next, revision }));
   const add = async (event: FormEvent) => {
     event.preventDefault();
     const title = text.trim();
     if (!title) return;
     const row = `mine-${crypto.randomUUID()}`;
-    const next: TileContent = content.type === "tasks"
-      ? { type: "tasks", items: [{ id: row, title, status: "todo" }, ...content.items] }
-      : { type: "list", items: [{ id: row, title, ...(content.items.some(item => item.done !== undefined) ? { done: false } : {}) }, ...content.items] };
-    if (await save(next)) setText("");
+    const next: TileContent = { type: "list", items: [{ id: row, title, ...(content.items.some(item => item.done !== undefined) ? { done: false } : {}) }, ...content.items] };
+    if (await changeTile(() => api.updateTile(id, { content: next, revision }))) setText("");
   };
   return (
     <form onSubmit={event => void add(event)} className="mb-5 flex max-w-2xl flex-wrap gap-2">
-      <TextInput value={text} onChange={event => setText(event.target.value)} maxLength={300} aria-label={t(content.type === "tasks" ? "tile.addTask" : "tile.addRow")} placeholder={t(content.type === "tasks" ? "tile.addTask" : "tile.addRow")} className="min-w-0 flex-1 basis-56" />
+      <TextInput value={text} onChange={event => setText(event.target.value)} maxLength={300} aria-label={t("tile.addRow")} placeholder={t("tile.addRow")} className="min-w-0 flex-1 basis-56" />
       <Button type="submit" className="h-11" disabled={!text.trim()}>{t("common.add")}</Button>
-      {content.type === "tasks" && finished > 0 && (
-        <Button variant="ghost" className="h-11" icon={<Check className="size-4" aria-hidden />} onClick={() => void save({ type: "tasks", items: content.items.filter(item => item.status !== "done") })}>{t("tile.clearDone")}</Button>
-      )}
     </form>
   );
 }
@@ -90,9 +97,15 @@ function useTick(tile: SavedTile, content: TileContent) {
 
 function Shown({ tile, content, now, focus, onFocus }: { tile: SavedTile; content: TileContent; now: number; focus: PageFocus; onFocus: SetFocus }) {
   const tick = useTick(tile, content);
+  const days = useTaskDays(tile);
   const [task, setTask] = useState<string>();
   const file = useApp(s => s.artifacts.find(item => item.id === tile.artifactId));
   const [view, setView] = useTileView(tile.id);
+  const repicked = (was: string) => (id: string | undefined) => { if (focus.picked === was) onFocus({ picked: id }); };
+  const onDue = (id: string, due: string | null) => {
+    const task = content.type === "tasks" ? content.items.find(item => item.id === id) : undefined;
+    if (task) void days.onDue(task, due).then(next => { if (next && next !== id) repicked(id)(next); });
+  };
   if (file && (RICH.has(file.kind) || file.kind === "audio")) return (
     <ErrorBoundary compact resetKey={file.id}>
       <Suspense fallback={<Spinner />}><div className="tile-file" data-kind={file.kind}><ArtifactBody artifact={file} /></div></Suspense>
@@ -104,9 +117,10 @@ function Shown({ tile, content, now, focus, onFocus }: { tile: SavedTile; conten
       {tile.id === "tile_inbox" && content.type === "inbox" ? <InboxTile content={content} focus={focus} onFocus={onFocus} />
         : tile.id === "tile_calendar" && content.type === "calendar" ? <CalendarTile content={content} view={view} onView={setView} onFocus={onFocus} />
           : <TileView content={content} view={view} onView={setView} onStatus={(id, status) => void tick(id, status)}
-            onPick={picked => onFocus({ picked })} onOpen={content.type === "tasks" ? setTask : undefined} />}
+            onPick={picked => onFocus({ picked })} onOpen={content.type === "tasks" ? setTask : undefined}
+            onDue={onDue} onAdd={tile.artifactId ? undefined : days.onAdd} />}
       {content.type === "tasks" && content.items.filter(item => item.id === task).map(item => (
-        <TaskDialog key={item.id} task={item} tile={tile} onClose={() => setTask(undefined)} onChanged={id => { if (focus.picked === item.id) onFocus({ picked: id }); }} />
+        <TaskDialog key={item.id} task={item} tile={tile} onClose={() => setTask(undefined)} onChanged={repicked(item.id)} />
       ))}
     </AppTiles>
   );
@@ -171,8 +185,6 @@ function OneTile({ id }: { id: TileId }) {
   const live = useLiveTile();
   const accounts = useApp(s => !!page && s.pages[page].sources.length > 0);
   const own = useOwnTasks();
-  const reading = useUpdatePage(page);
-  usePageCurrent(page ?? "calendar", !!page, false);
   useTasksCurrent(tasks);
   if (!tile) return <Page title={t("tile.gone")}><EmptyState icon={<LayoutGrid className="size-5" aria-hidden />} title={t("tile.gone")}>{t("tile.goneBody")}</EmptyState></Page>;
   const { content } = tile;
@@ -180,9 +192,8 @@ function OneTile({ id }: { id: TileId }) {
   const empty = isEmptyTile(shown) && !accounts;
   const name = nameOf(tile);
   const about = aboutPage(tile, shown, name, focus, words, t, locale);
-  const busy = asking || reading.busy || progress.state === "updating";
+  const busy = asking || progress.state === "updating";
   const update = async () => {
-    if (page) return reading.update();
     if (!tile.instructions || progress.state === "waiting") return;
     setAsking(true);
     await changeTile(() => api.refreshTile(id));
@@ -193,14 +204,15 @@ function OneTile({ id }: { id: TileId }) {
       actions={<>
         <AddToStart tile={tile} />
         {page && !empty && <AddAccountButton page={page} />}
-        {(tile.instructions || accounts) && <HeadButton icon={<RefreshCw className="size-4" aria-hidden />} loading={busy} disabled={busy || !accounts && progress.state === "waiting"} onClick={() => void update()}>{t("tile.updateNow")}</HeadButton>}
+        {!page && tile.instructions && <HeadButton icon={<RefreshCw className="size-4" aria-hidden />} loading={busy} disabled={busy || progress.state === "waiting"} onClick={() => void update()}>{t("tile.updateNow")}</HeadButton>}
         {!isBuiltInTile(id) && <IconButton label={t("tile.options")} onClick={() => setDetails(true)}><SlidersHorizontal className="size-5" /></IconButton>}
       </>}
       foot={<NewChatComposer about={about} placeholder={words("about.ask")} />}>
       {tile.proposed && !tile.instructions && (
         <Notice className="mb-5 max-w-3xl flex-wrap" title={t("tile.check")} action={<Button size="sm" onClick={() => setDetails(true)}>{t("tile.check.open")}</Button>}>{t("tile.check.body")}</Notice>
       )}
-      {tasks && own ? <AddOwnTask /> : (content.type === "tasks" || content.type === "list") && !tile.artifactId && <QuickAdd tile={{ ...tile, content }} />}
+      {(tasks && own || content.type === "tasks" && !tile.artifactId) && <QuickTask tile={tile} own={tasks && own} now={now} />}
+      {content.type === "list" && !tile.artifactId && <QuickAdd tile={{ ...tile, content }} />}
       {tasks && <TasksNotice />}
       {page && !empty && <PageTop page={page} />}
       {!empty ? <Shown tile={tile} content={shown} now={now} focus={focus} onFocus={onFocus} /> : page ? <PageStart page={page} /> : <Empty tile={tile} />}

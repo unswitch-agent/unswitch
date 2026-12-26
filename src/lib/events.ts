@@ -28,7 +28,7 @@ import type {
   Settings,
   SignInState,
 } from "@shared/types";
-import type { Pages } from "@shared/pages";
+import { type Pages, withNewer } from "@shared/pages";
 import type { SavedTile } from "@shared/tiles";
 import { api, invalidateListenerProof, isUnauthorizedError } from "./api";
 import { replaceLiveOwner } from "./live-owner";
@@ -283,7 +283,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       set((s) => ({ tiles: s.tiles.some((tile) => tile.id === event.tile.id) ? s.tiles.map((tile) => tile.id === event.tile.id ? event.tile : tile) : [...s.tiles, event.tile] }));
       return;
     case "page":
-      set((s) => ({ pages: { ...s.pages, ...event.page } }));
+      set((s) => ({ pages: withNewer(s.pages, event.page) }));
       return;
     case "tile.removed":
       set((s) => ({ tiles: s.tiles.filter((tile) => tile.id !== event.id) }));

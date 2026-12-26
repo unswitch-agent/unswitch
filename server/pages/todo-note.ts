@@ -16,12 +16,10 @@ const MAX_TASKS = 300;
 
 type Row = { line: number; id: string; mark: string; text: string; group?: string };
 
-/** An ID comes from the words, so a task keeps it when lines move above it. Equal words are told apart by their order. */
 function rows(lines: readonly string[]): Row[] { return read(lines).found; }
 function read(lines: readonly string[]): { found: Row[]; loose: number } {
-  const found: Row[] = [];
+  const found: Omit<Row, "id">[] = [];
   let loose = 0;
-  const seen = new Map<string, number>();
   let fence: string | undefined, group: string | undefined;
   for (const [line, raw] of lines.entries()) {
     const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(raw)?.[1];
@@ -39,11 +37,25 @@ function read(lines: readonly string[]): { found: Row[]; loose: number } {
       continue;
     }
     const [, , state = " ", , text = ""] = row;
-    const nth = (seen.get(text) ?? 0) + 1;
-    seen.set(text, nth);
-    found.push({ line, id: createHash("sha256").update(`${nth}\n${text}`).digest("hex").slice(0, 24), mark: state, text, ...(group ? { group } : {}) });
+    found.push({ line, mark: state, text, ...(group ? { group } : {}) });
   }
-  return { found, loose };
+  return { found: withIds(found), loose };
+}
+
+const plain = (text: string) => text.replace(DUE, "").replace(FINISHED, "").trim();
+/**
+ * An ID comes from the words, so a task keeps it when lines move above it and when it gets another day. Tasks with the same
+ * words are told apart by their day and order, so a page that is a moment old can never change the wrong one.
+ */
+function withIds(found: readonly Omit<Row, "id">[]): Row[] {
+  const same = new Map<string, number>(), seen = new Map<string, number>();
+  for (const { text } of found) same.set(plain(text), (same.get(plain(text)) ?? 0) + 1);
+  return found.map(row => {
+    const nth = (seen.get(row.text) ?? 0) + 1;
+    seen.set(row.text, nth);
+    const words = (same.get(plain(row.text)) ?? 0) > 1 ? `${nth}\n${row.text}` : plain(row.text);
+    return { ...row, id: createHash("sha256").update(words).digest("hex").slice(0, 24) };
+  });
 }
 /** Lines of a list that have no checkbox, so they are no tasks. What is indented belongs to the line above it. */
 export const looseLines = (content: string): number => read(content.split("\n")).loose;
@@ -90,7 +102,7 @@ export function addTask(content: string, { title, due, mail }: NewTask): string 
   return lines.join("\n");
 }
 
-/** Changes the words or the date of one task. Its ID comes from its words, so the new one is returned with the note. */
+/** Changes the words or the date of one task. New words give it a new ID, which is returned with the note. */
 export function editTask(content: string, id: string, { title, due }: { title?: string; due?: string | null }): { content: string; id: string } | undefined {
   const lines = content.split("\n");
   const row = rows(lines).find(item => item.id === id);

@@ -206,6 +206,7 @@ export const ptBR = {
   "connector.review.truncated": "Alguns campos internos foram cortados. Confira os detalhes completos abaixo.",
   "connector.review.unverifiedChat": "O efeito desta operação ainda não foi verificado. A aprovação vale só para esta chamada, a menos que você libere para esta conversa.",
   "connector.review.unverifiedOnce": "O efeito desta operação ainda não foi verificado. A aprovação vale somente para esta chamada.",
+  "connector.review.askFirstTasks": "Este app está definido como Perguntar antes nas tarefas agendadas. Mude isso em Acesso das tarefas agendadas.",
   "connector.review.why": "Motivo",
   "connector.review.write": "Fazer esta alteração em {app}?",
 

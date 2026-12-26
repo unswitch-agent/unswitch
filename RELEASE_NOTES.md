@@ -1,5 +1,13 @@
 # Release Notes
 
+## Unreleased
+
+- **Live tiles.** Every tile on Start now has something to say at every size: files show as pictures, projects with what is in them, notes with their text. Now and then a tile turns over to show more, and turns back. **Settings → Appearance → Live tiles** keeps them still.
+- **Calendar and Inbox update themselves.** There is nothing to press anymore. While Unswitch is on screen, direct connections are looked at every minute, and accounts through Composio every five minutes on their page and every 15 minutes on Start. What you or Unswitch changed shows moments later.
+- **Tasks have days.** Drag a task to its day under **Days**, or press the day on it to choose one. Every day takes new tasks of its own, and each change can be undone. The day is written on the task's line in your note.
+- **Theme colors.** Choose blue, teal, green, amber, rose, plum, violet or graphite in **Settings → Appearance**, in light and dark.
+- **More depth.** Pages are lit from above, tiles cast a soft shadow, and the shapes behind them move in two layers.
+
 ## v0.1.20
 
 - **A new design around Start.** Unswitch opens on a page of tiles, with what needs your decision first and tabs across the top. Choose your own tabs and tiles, or ask Unswitch to arrange them. The menu waits behind a button in the corner, and the sections of Settings are pages side by side. To open on a new chat instead, turn off **Settings → Appearance → Open on Start**.

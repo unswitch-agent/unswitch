@@ -48,6 +48,7 @@ import { taskWaits, useWaiting } from "./waiting";
 const ArtifactPanel = lazyImport(() => import("@/features/chat/ArtifactPanel"), m => m.ArtifactPanel);
 const NoteSideDrawer = lazyImport(() => import("@/features/notes/NoteSideDrawer"), m => m.NoteSideDrawer);
 const PageCount = lazyImport(() => import("@/features/pages/PageCount"), m => m.PageCount);
+const KeepCurrent = lazyImport(() => import("@/features/pages/KeepCurrent"), m => m.KeepCurrent);
 
 const CHAT_DRAG_MIME = "application/x-unswitch-chat";
 
@@ -645,6 +646,7 @@ export function Shell() {
 
   return (
     <div className="canvas flex h-dvh overflow-clip" data-docked={docked || undefined} data-menu={navOpen || undefined}>
+      <ErrorBoundary compact resetKey="keep-current"><Suspense fallback={null}><KeepCurrent /></Suspense></ErrorBoundary>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-sm focus:text-surface">
         {t("nav.skipToContent")}
       </a>

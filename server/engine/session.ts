@@ -44,7 +44,7 @@ import { offerRefusedPermission, offerSchedulePermission } from "../schedules/co
 import { permissionAccountName } from "../connectors/unconfirmed-reads.ts";
 import { extractUrlsFromText } from "../security/prompt-urls.ts";
 import { unwrapUntrustedForDisplay } from "../security/untrusted-text.ts";
-import { isScheduledRun, scheduledConnections, setScheduledReadChoice, scheduledAccessSignal, scheduledAccessBinding, canScheduleTool, canScheduleConnector } from "../schedules/connectors.ts";
+import { isScheduledRun, runConnections, setScheduledReadChoice, scheduledAccessSignal, scheduledAccessBinding, canScheduleTool, canScheduleConnector } from "../schedules/connectors.ts";
 import { todayAccessBinding, todayCall, todayConnector } from "../today/access.ts";
 import { validNotePath } from "../../shared/today-source.ts";
 import { beginTodayAction, liveTodayScope, settleTodayAction } from "../today/store.ts";
@@ -1791,7 +1791,7 @@ export class RunSession {
   }
 
   private accountReadPlan(spec: ToolSpec, args: unknown) {
-    return planAccountReads(spec.accountReads?.(args ?? {}, this.ctx) ?? [], this.scheduled ? scheduledConnections(this.state) : this.state.connections, this.chat, this.state.settings.locale);
+    return planAccountReads(spec.accountReads?.(args ?? {}, this.ctx) ?? [], runConnections(this.state, this), this.chat, this.state.settings.locale);
   }
 
   /** Check exact returned fields under their original account. All other copies keep full provenance. */

@@ -3,7 +3,7 @@
 import { arr, bool, int, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { compileTilePrompt, TASK_STATUSES, TILE_CATALOG, TILE_SIZES, TILE_TYPES, tileAdvice, type TileContent } from "@unswitch/cards/tiles";
 import { translator } from "../../shared/messages.ts";
-import { type AppTileName, MAX_TABS, sizesOf, START_TABS, START_TILES } from "../../shared/start-layout.ts";
+import { type AppTileName, MAX_TABS, START_TABS, START_TILES } from "../../shared/start-layout.ts";
 import { accountPageOf, isBuiltInTile, isEmptyTile, MAX_TILE_INSTRUCTIONS, refreshOf, scheduleForTile, tilesNamedIn, type SavedTile, type TileId } from "../../shared/tiles.ts";
 import { readRoom } from "../core/read-budget.ts";
 import { registerToolProvider, type ToolContext, type ToolOutcome, type ToolSpec } from "../core/tools.ts";
@@ -91,17 +91,17 @@ function describe(ctx: ToolContext, tile: SavedTile): string {
   ].filter(Boolean).join("\n");
 }
 
-const MORE: Partial<Record<AppTileName, string>> = { brief: "the day in short, written each morning", goals: "the person's goals", jobs: "work running in the background", schedules: "scheduled tasks", chat: "starts a new chat" };
+const MORE: Partial<Record<AppTileName, string>> = { brief: "the day in short, written each morning", goals: "the person's goals", jobs: "work running in the background", schedules: "scheduled tasks", chat: "a new chat and the latest ones", today: "what needs the person, and what is being worked on", files: "the newest files", notes: "the newest notes", memory: "what is remembered", connections: "connected apps, and any to repair", skills: "what is on, with something to ask", settings: "the model, look and version in use" };
 /** Start and its tabs as they are, and what else could be there. */
 function describeStart(ctx: ToolContext): string {
   const { settings } = user(ctx.userId), now = startNow(ctx.userId);
   if (!now) return "Start's layout can't be read, so it can't be arranged. The person can reset it on Start with Edit tiles.";
   const { layout: { tabs, tiles }, mark } = now, on = (name: string) => name !== "canvas" || settings.canvas === true;
-  const left = (Object.keys(START_TILES) as AppTileName[]).filter(name => on(name) && !tiles.some(tile => tile.name === name));
+  const left = START_TILES.filter(name => on(name) && !tiles.some(tile => tile.name === name));
   const words = (name: string) => { const about = Object.hasOwn(MORE, name) ? MORE[name as AppTileName] : undefined; return about ? `${name} (${about})` : name; };
   return [
     `Start, layout ${mark}. In this order: ${tiles.filter(({ name }) => on(name)).map(({ name, size }) => `${words(name)} ${size}`).join(", ") || "nothing"}.`,
-    left.length && `The app's own tiles that are not on it: ${left.map(name => `${words(name)} [${sizesOf(name).join("/")}]`).join(", ")}.`,
+    left.length && `The app's own tiles that are not on it: ${left.map(words).join(", ")}. Each can have any size.`,
     `Tabs: ${tabs.filter(on).join(", ")}. Other pages that can be tabs: ${START_TABS.filter(name => on(name) && !tabs.includes(name)).join(", ") || "none"}, and any tile.`,
     settings.start === false && "Start is turned off in Settings, so the person doesn't see any of this.",
   ].filter(Boolean).join("\n");

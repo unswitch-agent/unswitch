@@ -2,7 +2,7 @@
 // bootstrap snapshot, so components never load defaults over existing drafts.
 import { api, ApiError, browserStorageKey } from "./api";
 import { unlockBrowserData } from "./browserData";
-import { STORAGE_KEYS } from "./storage";
+import { ENCRYPTED_KEYS } from "./storage";
 
 export function takeLaunchKeyFromHash(): string | null {
   const key = /(?:^#|&)k=([A-Za-z0-9]+)/.exec(window.location.hash)?.[1] ?? null;
@@ -22,7 +22,7 @@ export async function redeemLaunchKey(key: string): Promise<string | null> {
 
 export async function openBrowserData(id: string) {
   try {
-    await unlockBrowserData(id, browserStorageKey, Object.values(STORAGE_KEYS));
+    await unlockBrowserData(id, browserStorageKey, ENCRYPTED_KEYS);
     return true;
   } catch (error) {
     if (error instanceof ApiError) throw error;

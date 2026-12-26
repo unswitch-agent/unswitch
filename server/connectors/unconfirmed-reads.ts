@@ -1,12 +1,13 @@
-// The runtime's read settings and the vault's signed rows are two records of one choice. A default or an older
-// setting can allow a read the vault never confirmed, which shows up as another card. This names those gaps.
+// The runtime's settings and the vault's signed rows are two records of one choice. A default or an older
+// setting can allow a read or a routine edit the vault never confirmed, which shows up as another card. This names those gaps.
 import { createHash } from "node:crypto";
+import { isRoutineEdit } from "../../shared/account-changes.ts";
 import type { DispatchPermission, DispatchPermissions } from "../../shared/dispatch-permissions.ts";
 import { formatAccountLabel } from "../../shared/format.ts";
-import { scheduledConnectorEnabled, SCHEDULED_PERMISSIONS, scheduledPermission } from "../../shared/scheduled-connectors.ts";
+import { scheduledConnectorEnabled, SCHEDULED_PERMISSIONS, scheduledPermission, type ScheduledReadChoice } from "../../shared/scheduled-connectors.ts";
 import type { Connection } from "../../shared/types/connections.ts";
 import { scheduledReadChoice } from "../schedules/connectors.ts";
-import { user } from "../store/db.ts";
+import { user, type UserState } from "../store/db.ts";
 import { connectionIsOff } from "./connection-permissions.ts";
 import { healthReadPolicy, scheduledHealthReadPolicy } from "./health-consent.ts";
 import { effectivePluginRead, pluginReadPolicy } from "./plugin-consent.ts";
@@ -45,6 +46,23 @@ function allowedAccounts(conn: Connection, everything: boolean): Match[] {
   });
 }
 
+/** Apps with routine edits the vault would still stop. Edits allowed before they covered schedules were saved for chats alone. */
+function unconfirmedEdits({ connections, settings }: UserState, saved: readonly DispatchPermission[], choice: (app: string) => ScheduledReadChoice): string[] {
+  return connections.filter(conn => {
+    // The files worker owns iCloud Drive's folder, so the vault never reviews it.
+    if (conn.app === "icloud-drive" || conn.state !== "ready" || connectionIsOff(conn)) return false;
+    const inTasks = scheduledConnectorEnabled(settings.scheduledConnectors, conn.app) && choice(conn.app) !== "ask";
+    const rows = saved.filter(row => row.changes?.app === conn.app && row.changes.list.some(isRoutineEdit) && (!inTasks || row.reach === "everywhere"));
+    return (conn.accounts ?? []).some(account => {
+      const id = conn.connector === "direct" ? account.id : account.composioId;
+      if (!id || account.status !== "active") return false;
+      const allowed = conn.access === "write" || conn.standing.some(grant => isRoutineEdit(grant) && grant.accountId === id && grant.connectedAt === account.connectedAt);
+      // A row without an account covers every account of one Composio sign-in.
+      return allowed && !rows.some(row => [undefined, shortId(id)].includes(rowAccount(row).id));
+    });
+  }).map(conn => conn.app);
+}
+
 export function unconfirmedReads(uid: string, saved: readonly DispatchPermission[]): NonNullable<DispatchPermissions["unconfirmed"]> {
   const state = user(uid);
   const chats: string[] = [], schedules: string[] = [];
@@ -77,5 +95,5 @@ export function unconfirmedReads(uid: string, saved: readonly DispatchPermission
       compare(id, chat, choice === "ask" ? [] : choice === "allow" ? allowedAccounts(conn, true) : chat);
     }
   }
-  return { chats, schedules };
+  return { chats, schedules, edits: unconfirmedEdits(state, saved, app => scheduledReadChoice(state, app)) };
 }

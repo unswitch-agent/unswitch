@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { TILE_CATALOG, tileToMarkdown, validateTile, type TileContent, type TileSize, type TileType } from "@unswitch/cards/tiles";
 import { answerTile, fileTile } from "../../shared/cards.ts";
 import { isRecord } from "../../shared/record.ts";
-import { isAppTab, isAppTile, MAX_TABS, readStart, sizesOf, STARTER_LAYOUT, type StartLayout, type StartTab, type StartTile, writeStart } from "../../shared/start-layout.ts";
+import { isAppTab, isAppTile, MAX_TABS, readStart, STARTER_LAYOUT, startsAt, type StartLayout, type StartTab, type StartTile, writeStart } from "../../shared/start-layout.ts";
 import { accountPageOf, BUILT_IN_TILES, isBuiltInTile, isTileId, MAX_TILE_INSTRUCTIONS, MAX_TILE_TITLE, MAX_TILES, type SavedTile, type TileId, type TileSource } from "../../shared/tiles.ts";
 import type { Artifact, Chat } from "../../shared/types.ts";
 import { chatDisclosureEvidence } from "../disclosure/model-transfer.ts";
@@ -204,9 +204,8 @@ export function arrangeStart(userId: string, { mark, tiles, tabs }: Arrangement)
   once(tiles.map(tile => tile.name));
   const wall = tiles.map(({ name, size }): StartTile => {
     if (!isAppTile(name) && !there(name)) throw new TileError("invalid", `There is no tile called ${name.slice(0, 40)}. tile_read lists them all.`);
-    const sizes = sizesOf(name), kept = now.layout.tiles.find(tile => tile.name === name)?.size;
-    if (size && !sizes.includes(size)) throw new TileError("invalid", `${name} can only be ${sizes.join(" or ")}.`);
-    return { name, size: size ?? kept ?? (isAppTile(name) ? sizes[0] ?? "small" : TILE_CATALOG[readTile(state, name).content.type].startsAt) };
+    const kept = now.layout.tiles.find(tile => tile.name === name)?.size;
+    return { name, size: size ?? kept ?? (isAppTile(name) ? startsAt(name) : TILE_CATALOG[readTile(state, name).content.type].startsAt) };
   });
   if (!wall.length) throw new TileError("invalid", "Leave at least one tile.");
   if (state.settings.canvas !== true && [...tiles.map(tile => tile.name), ...tabs ?? []].includes("canvas")) throw new TileError("invalid", "canvas is turned off in Settings.");

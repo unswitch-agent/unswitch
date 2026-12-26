@@ -1,6 +1,6 @@
 // What the person does with mail on the Inbox page: mark, archive, delete, move and send. The vault lets each of these
 // through once, because the person's click named it. See server/broker/page-changes.ts.
-import { mailRef, type MailChange, type OutgoingMail } from "../../shared/page-changes.ts";
+import { afterChange, changesInbox, mailRef, type MailChange, type OutgoingMail } from "../../shared/page-changes.ts";
 import { isMailApp, type PageAccount } from "../../shared/pages.ts";
 import type { MailPlacement, MovedMail } from "../connectors/direct/imap-operations.ts";
 import { placementOf, plannedMail } from "../connectors/direct/mail-page.ts";
@@ -9,19 +9,17 @@ import { getBrokerClient } from "../broker/client.ts";
 import { user } from "../store/db.ts";
 import { hostedChange, hostedFiles } from "./hosted.ts";
 import { secretOf } from "./inbox.ts";
-import { afterChange, followInLists } from "./mail-store.ts";
+import { followInLists } from "./mail-store.ts";
 import { forgetOutgoing, outgoing } from "./outgoing-files.ts";
 import { PageError } from "./page-error.ts";
 import { type Change, changeAt } from "./refresh.ts";
-import { connected, inboxShelf, update } from "./shown-accounts.ts";
+import { connected, inboxShelf, revisionOf, update } from "./shown-accounts.ts";
 
 const mailApp = ({ app }: PageAccount) => { if (isMailApp(app)) return app; throw new PageError(404, "This account has no mail."); };
 
 /** The lists follow at once. The next look at the account confirms it. */
 function follow(userId: string, change: MailChange) {
-  // A Gmail message can leave another label and stay in the inbox.
-  const elsewhere = change.account.app === "gmail" && change.do === "move" && change.from !== undefined && change.from !== "INBOX";
-  if (!elsewhere) update(inboxShelf, userId, change.account, source => ({ ...source, messages: afterChange(source.messages, change) }));
+  if (changesInbox(change)) update(inboxShelf, userId, change.account, source => ({ ...source, messages: afterChange(source.messages, change) }));
   followInLists(user(userId), change);
 }
 
@@ -49,11 +47,11 @@ async function carryOut(userId: string, change: MailChange, { signal, look, send
   return back.flatMap(item => item.refs).length === refs.length ? back : [];
 }
 
-/** `undo` is what takes this back. It is a change like any other, so it needs a click of its own. */
-export async function changeMail(userId: string, change: MailChange): Promise<{ ok: true; undo?: MailChange[] }> {
+/** `undo` is what takes this back. It is a change like any other, so it needs a click of its own. `revision`: the first inbox that knows about this. */
+export async function changeMail(userId: string, change: MailChange): Promise<{ ok: true; undo?: MailChange[]; revision: number }> {
   const undo = await changeAt(inboxShelf, userId, change.account, steps => carryOut(userId, change, steps));
   follow(userId, change);
-  return { ok: true, ...(undo.length ? { undo } : {}) };
+  return { ok: true, ...(undo.length ? { undo } : {}), revision: revisionOf(user(userId), "inbox") };
 }
 
 type Receipt = { failure: "recipients" | "unconfirmed" } | { visible: Record<"accepted" | "rejected" | "unconfirmed", string[]>; blind: Record<"accepted" | "rejected" | "unconfirmed", number> };

@@ -30,9 +30,11 @@ function problemOf(err: unknown, t: PageT): string {
   return t(known?.[1] ?? "write.refused");
 }
 
-export function MailEditor({ draft, title, accounts, onClose }: { draft: MailDraft; title: string; accounts: readonly ShownAccount[]; onClose: () => void }) {
+export function MailEditor({ draft, title, accounts: offered, onClose }: { draft: MailDraft; title: string; accounts: readonly ShownAccount[]; onClose: () => void }) {
   const app = useT(), t = usePageT();
   const field = useId();
+  // Settled when it opens, so an account with a hiccup never changes who a message half written is from.
+  const [accounts] = useState(offered);
   const [fields, setFields] = useState<Fields>(() => unsent.get(draft.key) ?? { to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, files: [], from: 0, original: true });
   const [opened] = useState(() => fields.words ?? draft.start);
   const [copies, setCopies] = useState(!!(fields.cc || fields.bcc));

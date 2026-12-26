@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { Hono } from "hono";
 import { TILE_SIZES } from "@unswitch/cards/tiles";
-import { type AppTileName, MAX_TABS, readStart, START_TABS, START_TILES, STARTER_LAYOUT, writeStart } from "../shared/start-layout.ts";
+import { MAX_TABS, readStart, START_TABS, START_TILES, STARTER_LAYOUT, writeStart } from "../shared/start-layout.ts";
 import type { JobState, TodayItem } from "../shared/types.ts";
 import { startTestBroker, type TestBrokerHarness } from "./helpers/broker-harness.ts";
 
@@ -15,11 +15,9 @@ const SAVED = "tile_00000000000000ab";
 const tiles = (text: string) => readStart(text)?.tiles ?? null;
 
 describe("the Start file", () => {
-  it("reads back every tile at every size it offers", () => {
-    for (const name of Object.keys(START_TILES) as AppTileName[]) for (const size of TILE_SIZES) {
-      const offered = START_TILES[name].includes(size as never);
-      assert.deepEqual(tiles(file(`${name} | ${size}`)), offered ? [{ name, size }] : null, `${name} ${size}`);
-    }
+  it("reads back every tile at every size", () => {
+    assert.equal(START_TILES.length, 14);
+    for (const name of START_TILES) for (const size of TILE_SIZES) assert.deepEqual(tiles(file(`${name} | ${size}`)), [{ name, size }], `${name} ${size}`);
     for (const size of TILE_SIZES) assert.deepEqual(tiles(file(`${SAVED} | ${size}`, `tile_inbox | ${size}`)), [{ name: SAVED, size }, { name: "tile_inbox", size }]);
     assert.deepEqual(readStart(writeStart(STARTER_LAYOUT)), STARTER_LAYOUT);
     assert.deepEqual(tiles(writeStart({ ...STARTER_LAYOUT, tiles: [] })), [], "an empty Start is a choice, not a damaged file");

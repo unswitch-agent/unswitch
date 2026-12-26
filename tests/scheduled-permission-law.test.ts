@@ -1,6 +1,7 @@
 // One rule for every connector whose reads have a scheduled choice:
 //   a chat reads without a card     exactly when chat allows it, whatever schedules may do
 //   an automatic run reads silently exactly when its own choice allows it, or it follows a chat that does
+//   a routine edit in an automatic run follows chat too, except under Ask first
 // Checked through the signed Settings routes, the runtime's review and the vault process, in every state.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -8,19 +9,21 @@ import { syncBuiltinESMExports } from "node:module";
 import { it } from "node:test";
 import { registerBuiltInPlugins, SERVER_PLUGINS } from "../plugins/index.ts";
 import { ProviderCheckChannel } from "../server/broker/provider-authority.ts";
+import { digest } from "../server/broker/read-scopes.ts";
 import { effectiveAccountScope } from "../server/connectors/composio/operations.ts";
 import { registerHealthConnectionProbe, reviewHealthRead } from "../server/connectors/health-consent.ts";
 import { reviewPluginRead, setPluginReadPolicy } from "../server/connectors/plugin-consent.ts";
 import { planAccountReads } from "../server/connectors/read-policy.ts";
 import { unconfirmedReads } from "../server/connectors/unconfirmed-reads.ts";
 import type { ToolContext } from "../server/core/tools.ts";
-import { scheduledConnections, setScheduledAccess } from "../server/schedules/connectors.ts";
+import { runConnection, runConnections, setScheduledAccess } from "../server/schedules/connectors.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 import { isScheduledCapabilityLocked, SCHEDULED_CAPABILITY_META } from "../shared/capabilities.ts";
 import { CATALOG_READ_TOOLS } from "../shared/connector-policy-tables.mjs";
 import { PLUGIN_READ_POLICIES } from "../shared/consent-registry.ts";
 import { SCHEDULE_DEFAULTS, SCHEDULED_PERMISSIONS, SCHEDULED_READ_CHOICES, scheduledPermission, type ScheduledReadChoice } from "../shared/scheduled-connectors.ts";
 import { HEALTH_PROVIDERS } from "../shared/types/connections.ts";
+import { changeAllowedWithoutReview } from "../shared/standing-grants.ts";
 import { APP_IDS, isDirectApp, type AppId } from "../shared/types/policy-primitives.ts";
 import { pairedReadFixture } from "./helpers/paired-read.ts";
 
@@ -33,6 +36,17 @@ interface Subject {
   asks: (scheduled: boolean) => boolean;
   /** The vault process lets the read through. Absent where the runtime alone owns the read. */
   read?: (scheduled: boolean) => Promise<unknown>;
+  /** Only apps can make routine edits. Garmin, Oura and OpenBudget are read only. */
+  edits?: {
+    save: (patch: object) => Promise<unknown>;
+    exception: { kind: "write"; accountId: string; connectedAt: number };
+    /** The runtime makes the edit without a card. */
+    runs: (scheduled: boolean) => boolean;
+    /** The vault's own copy covers it. */
+    signed?: (scheduled: boolean) => boolean;
+    /** The vault's copy as it was saved before routine edits covered schedules. */
+    older: () => void;
+  };
 }
 
 it("every scheduled connector is classified, and reads are exactly the connectors that ask before reading", () => {
@@ -73,12 +87,20 @@ it("chat and scheduled reads follow one rule for every connector, in the runtime
     if (direct) broker.vault.writeBlob("direct:accounts", [account]);
     const readAccounts = direct ? {} : { readAccounts: [accountId] };
     const operation = direct ? id.includes("calendar") ? "PROPFIND" : "search" : CATALOG_READ_TOOLS[id][0]!;
+    const edit = { app: id, fingerprint: digest(accountId), connectedAt, changes: [{ kind: "write" as const }] };
     return {
       id,
+      edits: {
+        save: patch => sign("connections/" + id, patch, "PATCH"),
+        exception: { kind: "write", accountId, connectedAt },
+        runs: scheduled => changeAllowedWithoutReview(runConnection(state, conn, { scheduled }), "write", accountId),
+        ...(id === "icloud-drive" ? {} : { signed: (scheduled: boolean) => Boolean(tx.grants.changes.covered([edit], scheduled)) }),
+        older: () => { tx.grants.changes.clear(); tx.grants.changes.save(edit); },
+      },
       chat: allow => sign("connections/" + id, allow ? { readPolicy: "allow", ...readAccounts } : { readPolicy: "each" }, "PATCH"),
       schedule: choose(id, readAccounts),
       asks: scheduled => planAccountReads([{ app: id, accountId, connectedAt, providerScope: effectiveAccountScope(id, {}), label: email, operation: "read", args: {} }],
-        scheduled ? scheduledConnections(state) : state.connections, chat).reviews.length > 0,
+        runConnections(state, { scheduled }), chat).reviews.length > 0,
       // The files worker owns iCloud Drive's folder. It has no account call to the vault.
       ...(id === "icloud-drive" ? {} : { read: (scheduled: boolean) => run(scheduled, () => direct
         ? tx.direct("read", { app: id, accountId, connectedAt, op: operation }, email, signal, scheduled, later())
@@ -117,6 +139,35 @@ it("chat and scheduled reads follow one rule for every connector, in the runtime
   for (const id of Object.keys(SERVER_PLUGINS)) state.enabledExtensions[id] = true;
   for (const id of HEALTH_PROVIDERS) state.pluginSettings[id] = {};
 
+  const editLaw = async ({ id, schedule }: Subject, { save, exception, runs, signed, older }: NonNullable<Subject["edits"]>) => {
+    const unconfirmed = () => unconfirmedReads(uid, tx.grants.snapshot().saved).edits.includes(id);
+    // Account-wide, asking, then one account's exception. Each is a choice in the app's Changes section.
+    for (const [allow, patches] of [[true, [{ access: "write" }]], [false, [{ access: "ask" }]],
+      [true, [{ standingDecision: { ...exception, allow: true } }]], [false, [{ standingDecision: { ...exception, allow: false } }]], [true, [{ access: "write" }]]] as const) {
+      for (const patch of patches) await save(patch);
+      for (const choice of SCHEDULED_READ_CHOICES) {
+        await schedule(choice);
+        const where = JSON.stringify([id, patches, choice]);
+        assert.deepEqual([runs(false), runs(true)], [allow, allow && choice !== "ask"], where);
+        // The vault keeps chat's answer for both. Ask first stops in the runtime, before the vault is asked.
+        if (signed) assert.deepEqual([signed(false), signed(true)], [allow, allow], where + " vault");
+        assert.equal(unconfirmed(), false, where + " is confirmed by its own settings");
+      }
+    }
+    if (!signed) return;
+    await schedule("inherit");
+    older();
+    assert.deepEqual([signed(false), signed(true), unconfirmed()], [true, false, true], id + ": an older choice still covers chats alone, and Settings says so");
+    await schedule("ask");
+    assert.equal(unconfirmed(), false, id + ": nothing to confirm while tasks ask first");
+    await schedule("inherit");
+    await save({ access: "write" });
+    assert.deepEqual([signed(true), unconfirmed()], [true, false], id + ": saving the same choice again confirms it");
+    await save({ access: "read" });
+    assert.deepEqual([runs(true), signed(false), signed(true), unconfirmed()], [false, false, false, false], id + ": Read only");
+    await save({ access: "ask" });
+  };
+
   const covered: string[] = [];
   for (const make of [...APP_IDS.map(id => () => app(id)), ...HEALTH_PROVIDERS.map(id => () => health(id)), budget]) {
     const subject = make();
@@ -151,6 +202,7 @@ it("chat and scheduled reads follow one rule for every connector, in the runtime
       assert.deepEqual(gaps(), [false, false], subject.id + " is confirmed by saving the same choice again");
       for (const scheduled of [false, true]) await subject.read(scheduled);
     }
+    if (subject.edits) await editLaw(subject, subject.edits);
     // Turning the connector off withdraws the wider choice, so turning it on again starts from chat.
     await subject.chat(false);
     await subject.schedule("allow");

@@ -13,7 +13,7 @@ import { useSavedPermissions } from "@/lib/useSavedPermissions";
 import { consentControlId, disclosureTrustControlId } from "./consentControls";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
 import { ReadPolicyChoices } from "./PluginReadPermissionsControl";
-import { SensitiveChanges } from "./SensitiveChanges";
+import { confirmRoutineEdits, SensitiveChanges } from "./SensitiveChanges";
 import { accessOptions, allAccountsOf, ConnectionPill, unavailableHostedAccounts } from "./shared";
 
 export const openConnect = (app: AppId, addAnother = false) =>
@@ -186,6 +186,8 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
   const gaps = permissions?.unconfirmed;
   // Confirming saves the choice shown here again, this time with the vault.
   const unconfirmed = (conn.readPolicy ?? "allow") === "allow" && Boolean(gaps?.chats.includes(conn.app) || gaps?.schedules.includes(conn.app));
+  const unconfirmedEdits = Boolean(gaps?.edits.includes(conn.app));
+  const confirmEdits = () => access === "write" ? api.setAccess(conn.app, access) : confirmRoutineEdits(conn);
   const save = async (request: () => Promise<Connection>) => {
     setBusy(true);
     try {
@@ -379,6 +381,14 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             options={accessOptions(conn)}
             disabled={!linked || busy}
           />
+          {unconfirmedEdits && linked && (
+            <Notice className="mt-3 flex-wrap" action={
+              <Button size="sm" disabled={busy} aria-label={t("connections.edits.confirmFor", { name: conn.name })}
+                onClick={() => void save(confirmEdits).then(reload)}>
+                {t("connections.readPolicy.confirm")}
+              </Button>
+            }>{t("connections.edits.unconfirmed")}</Notice>
+          )}
           <SensitiveChanges conn={conn} busy={busy} save={save} />
         </section>
 

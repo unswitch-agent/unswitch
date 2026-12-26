@@ -451,7 +451,7 @@ test("the assistant arranges Start in one go, and the person can take it back", 
   const mark = async () => /layout ([0-9a-f]{8})/.exec((await call("tile_read", {})).text)?.[1] ?? "";
   const first = (await call("tile_read", {})).text;
   assert.match(first, /In this order: brief \(the day in short, written each morning\) large, tile_calendar wide/);
-  assert.match(first, /not on it: jobs \(work running in the background\) \[small\/medium\/wide\/large\]/);
+  assert.match(first, /not on it: jobs \(work running in the background\)\. Each can have any size\./);
   assert.doesNotMatch(first.split("Tabs:")[0] ?? "", /canvas/, "what is turned off isn't offered");
   const tiles = [{ name: "tile_tasks", size: "large" }, { name: books }, { name: "brief" }, { name: "chat", size: "small" }];
   const done = await call("tile_arrange", { layout: await mark(), tiles, tabs: ["tile_tasks", books, "notes"] });
@@ -465,7 +465,7 @@ test("the assistant arranges Start in one go, and the person can take it back", 
   const kept = user().settings.startLayout, now = await mark();
   for (const [args, why] of [
     [{ layout: "00000000", tiles }, /changed since you looked/], [{ layout: now, tiles: [] }, /at least one/], [{ layout: now, tiles: [{ name: "weather" }] }, /no tile called weather/],
-    [{ layout: now, tiles: [{ name: "tile_gone0000" }] }, /no tile called/], [{ layout: now, tiles: [{ name: "chat", size: "large" }] }, /chat can only be small or medium/], [{ layout: now, tiles: [{ name: "chat" }, { name: "chat" }] }, /only once/],
+    [{ layout: now, tiles: [{ name: "tile_gone0000" }] }, /no tile called/], [{ layout: now, tiles: [{ name: "chat" }, { name: "chat" }] }, /only once/],
     [{ layout: now, tiles, tabs: ["settings"] }, /no page called settings/], [{ layout: now, tiles: [{ name: "canvas" }] }, /turned off/], [{ layout: now, tiles, tabs: Array.from({ length: MAX_TABS }, (_, i) => i ? "notes" : "files") }, /only once|room for/],
   ] as const) {
     const refused = await call("tile_arrange", args);

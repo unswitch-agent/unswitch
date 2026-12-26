@@ -99,14 +99,17 @@ test("every connector in Scheduled task access shows the control its registry en
   const { Tooltip } = await import("radix-ui");
   const { ScheduledAccessCard } = await import("../src/features/connections/ScheduledAccessCard.tsx");
   const plugins = Object.keys(PLUGIN_CAPABILITY_META).map(id => ({ id, state: "ready" }));
-  const connections = user(LOCAL_USER).connections.map(conn => ({ ...conn, state: "ready", userDisabled: false, readPolicy: "chat",
+  // One app per answer that chats can give about changes. Slack's exception covers a single account.
+  const access = { gmail: "write", notion: "write", outlook: "read" };
+  const connections = user(LOCAL_USER).connections.map(conn => ({ ...conn, state: "ready", userDisabled: false, readPolicy: "chat", access: access[conn.app] ?? "ask",
+    standing: conn.app === "slack" ? [{ kind: "write", accountId: "ca_fixture", connectedAt: 1 }] : [],
     accounts: [{ id: "one", composioId: "ca_fixture", label: "one@example.test", status: "active", connectedAt: 1 }] }));
   assert.deepEqual(connections.map(c => c.app).sort(), [...APP_IDS].sort());
   const status = { connected: true, readPolicy: "chat", scheduledReadPolicy: "inherit" };
   t.mock.method(api, "getHealthPermissions", async () => ({ policies: { garmin: status, oura: status } }));
   t.mock.method(api, "getOpenBudgetReads", async () => ({ connected: true, readPolicy: "allow", investmentReadPolicy: "each" }));
   // The vault holds no signed copy of Notion's Allow, so its row must not promise automatic reads.
-  t.mock.method(api, "dispatchPermissions", async () => ({ pending: null, saved: [], unconfirmed: { chats: ["notion"], schedules: ["notion"] } }));
+  t.mock.method(api, "dispatchPermissions", async () => ({ pending: null, saved: [], unconfirmed: { chats: ["notion"], schedules: ["notion"], edits: ["notion"] } }));
   const saves = [];
   t.mock.method(api, "setScheduledReads", async (id, policy, accounts) => {
     saves.push([id, policy, accounts?.length ?? 0]);
@@ -135,7 +138,18 @@ test("every connector in Scheduled task access shows the control its registry en
       if (kind === "reads" || kind === "lookups") {
         assert.deepEqual([...select.options].map(o => [o.value, o.textContent]), choices, id + " offers the same three answers");
         assert.ok([...select.options].every(o => !o.disabled), id);
-        assert.ok(row.textContent.includes(copy["schedules.inChat"].replace("{permission}", "")), id + " shows what chat allows now");
+        const shows = (key, permission = "") => assert.ok(row.textContent.includes(copy[key].replace("{permission}", permission)), id + " shows what chat allows now: " + key);
+        if (APP_IDS.includes(id)) {
+          shows("schedules.inChat.reads", copy["connections.readPolicy.chat"]);
+          shows("schedules.inChat.changes", copy[{ write: "connections.access.write", read: "connections.access.read" }[access[id]] ?? "connections.access.askDefault"]);
+          const edits = { gmail: "allowed", slack: "allowed", notion: "unconfirmed", outlook: "blocked" }[id] ?? "asks";
+          for (const key of ["allowed", "asks", "askFirst", "blocked", "unconfirmed"])
+            assert.equal(row.textContent.includes(copy["schedules.edits." + key]), key === edits, `${id} says what tasks do with routine edits: ${key}`);
+          // Allowed edits say nothing about reads. Every app here asks once per chat before reading.
+          assert.ok(!row.textContent.includes(copy["health.scheduled.hint.inheritAllow"]), id + " must not promise reads");
+          if (id !== "notion") assert.ok(row.textContent.includes(copy["health.scheduled.hint.inheritChat"]), id);
+          assert.equal(select.getAttribute("aria-label"), copy["schedules.permissionFor"].replace("{name}", connections.find(c => c.app === id).name));
+        } else shows("schedules.inChat");
       } else {
         assert.equal(select, null, id);
         if (kind === "locked") assert.ok(isScheduledCapabilityLocked(id) && row.querySelector("[role=switch]").disabled, id);
@@ -153,6 +167,19 @@ test("every connector in Scheduled task access shows the control its registry en
       assert.equal(document.querySelector(`[data-scheduled-connector="${id}"] select`).value, "allow", id);
     }
     assert.deepEqual(saves.splice(0), [["gmail", "allow", 1], ["openbudget", "allow", 0]]);
+    // Always allow is about reads, so edits still follow chat. Ask first covers both.
+    const said = id => document.querySelector(`[data-scheduled-connector="${id}"]`).textContent;
+    assert.ok(said("gmail").includes(copy["schedules.edits.allowed"]));
+    for (const [id, key] of [["gmail", "askFirst"], ["notion", "askFirst"], ["outlook", "blocked"]]) {
+      await act(async () => {
+        const select = document.querySelector(`[data-scheduled-connector="${id}"] select`);
+        Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set.call(select, "ask");
+        select.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      assert.ok(said(id).includes(copy["schedules.edits." + key]), id);
+      assert.ok(!said(id).includes(copy["schedules.edits.unconfirmed"]), id + " has nothing to confirm under Ask first");
+    }
+    saves.length = 0;
   }
 });
 
@@ -164,7 +191,7 @@ test("an Allow the vault never confirmed can be confirmed once from the app's ow
   const conn = { ...user(LOCAL_USER).connections.find(c => c.app === "notion"), state: "ready", userDisabled: false, live: true, readPolicy: "allow",
     accounts: [{ id: "one", composioId: "ca_fixture", label: "one@example.test", status: "active", connectedAt: 1 }] };
   let confirmed = false;
-  t.mock.method(api, "dispatchPermissions", async () => ({ pending: null, saved: [], unconfirmed: confirmed ? { chats: [], schedules: [] } : { chats: ["notion"], schedules: [] } }));
+  t.mock.method(api, "dispatchPermissions", async () => ({ pending: null, saved: [], unconfirmed: confirmed ? { chats: [], schedules: [], edits: [] } : { chats: ["notion"], schedules: [], edits: [] } }));
   const saves = [];
   t.mock.method(api, "setReadPolicy", async (app, policy, accounts) => {
     saves.push([app, policy, accounts.length]);
@@ -182,5 +209,42 @@ test("an Allow the vault never confirmed can be confirmed once from the app's ow
     await act(async () => { button.click(); });
     assert.deepEqual(saves.splice(0), [["notion", "allow", 1]]);
     assert.ok(!document.body.textContent.includes(copy["connections.readPolicy.unconfirmed"]), "the notice leaves once the vault has the choice");
+  }
+});
+
+test("routine edits saved for chats alone are confirmed once, from Changes in the app's own settings", async t => {
+  const { root, useApp, api, window } = await dom(t);
+  const { MemoryRouter } = await import("react-router");
+  const { Tooltip } = await import("radix-ui");
+  const { ConnectionDetailsModal } = await import("../src/features/connections/ConnectionDetailsModal.tsx");
+  const account = (id, status = "active") => ({ id, composioId: "ca_fixture_" + id, label: id + "@example.test", status, connectedAt: 1 });
+  const edit = id => ({ kind: "write", accountId: "ca_fixture_" + id, connectedAt: 1 });
+  const base = { ...user(LOCAL_USER).connections.find(c => c.app === "notion"), state: "ready", userDisabled: false, live: true, readPolicy: "allow",
+    accounts: [account("one"), account("two"), account("old", "expired")] };
+  let confirmed = false;
+  t.mock.method(api, "dispatchPermissions", async () => ({ pending: null, saved: [], unconfirmed: { chats: [], schedules: [], edits: confirmed ? [] : ["notion"] } }));
+  const saves = [];
+  const saved = conn => async (app, choice, allow) => { saves.push([app, choice.accountId ?? choice, allow]); confirmed = true; return { ...conn }; };
+  for (const [conn, expected] of [
+    [{ ...base, access: "write", standing: [] }, [["notion", "write", undefined]]],
+    [{ ...base, access: "ask", standing: [edit("one"), edit("two"), edit("old"), { ...edit("one"), kind: "invite" }] },
+      [["notion", "ca_fixture_one", true], ["notion", "ca_fixture_two", true]]],
+  ]) {
+    t.mock.method(api, "setAccess", saved(conn));
+    t.mock.method(api, "setStanding", saved(conn));
+    for (const [locale, copy] of locales) for (const width of [1280, 360]) {
+      window.innerWidth = width;
+      confirmed = false;
+      await act(async () => {
+        useApp.setState(s => ({ settings: { ...s.settings, locale }, connections: [conn] }));
+        root.render(createElement(MemoryRouter, { key: locale + width + conn.access }, createElement(Tooltip.Provider, {}, createElement(ConnectionDetailsModal, { conn, onClose() {} }))));
+      });
+      assert.ok(document.body.textContent.includes(copy["connections.edits.unconfirmed"]));
+      assert.ok(!document.body.textContent.includes(copy["connections.readPolicy.unconfirmed"]), "reads are already confirmed");
+      const button = document.querySelector(`button[aria-label="${copy["connections.edits.confirmFor"].replace("{name}", conn.name)}"]`);
+      await act(async () => { button.click(); });
+      assert.deepEqual(saves.splice(0), expected, "saves the same choice again, for accounts that are still signed in");
+      assert.ok(!document.body.textContent.includes(copy["connections.edits.unconfirmed"]), "the notice leaves once the vault has the choice");
+    }
   }
 });

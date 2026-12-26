@@ -368,7 +368,7 @@ it("paired inline consent binds the visible scope, survives Settings edits and c
   assert.equal((await decide("once", permission)).status, 200);
   await first;
   assert.deepEqual(await reconnect(), { type: "permissions.changed", pendingPermission: null });
-  assert.deepEqual(await list(), { pending: null, saved: [], unconfirmed: { chats: [], schedules: [] } });
+  assert.deepEqual(await list(), { pending: null, saved: [], unconfirmed: { chats: [], schedules: [], edits: [] } });
   const next = changed();
   const concurrent = Promise.all([read(), read()]);
   await next;
@@ -390,7 +390,7 @@ it("paired inline consent binds the visible scope, survives Settings edits and c
   await run(true);
   assert.equal(sends.mock.callCount(), 6);
   assert.equal((await decide("revoke", kept!)).status, 200);
-  assert.deepEqual(await list(), { pending: null, saved: [], unconfirmed: { chats: [], schedules: [] } });
+  assert.deepEqual(await list(), { pending: null, saved: [], unconfirmed: { chats: [], schedules: [], edits: [] } });
   await assert.rejects(run(true), /manually/);
   const last = changed();
   const rejected = assert.rejects(read(), /declined/);
@@ -412,7 +412,7 @@ it("paired inline consent binds the visible scope, survives Settings edits and c
   assert.equal((await decide("once", review)).status, 200);
   await send;
   assert.equal((await decide("once", review)).status, 409);
-  assert.deepEqual(await list(), { pending: null, saved: [], unconfirmed: { chats: [], schedules: [] } });
+  assert.deepEqual(await list(), { pending: null, saved: [], unconfirmed: { chats: [], schedules: [], edits: [] } });
   assert.equal(sends.mock.callCount(), 7);
 });
 

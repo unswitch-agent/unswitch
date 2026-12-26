@@ -1,31 +1,13 @@
 // The Start file: Markdown with one `tabs` block, where each line is a page across the top, and one `wall` block, where
 // each line is a tile and its size. Approvals are not tiles. The app draws them itself, so nothing here can add, move or hide one.
 
-import type { TileSize } from "@unswitch/cards/tiles";
+import { TILE_SIZES, type TileSize } from "@unswitch/cards/tiles";
 import { isTileId, type TileId } from "./tiles.ts";
 
-const EVERY: readonly TileSize[] = ["small", "medium", "wide", "large"];
-const SHORTCUT: readonly TileSize[] = ["small", "medium"];
+/** Tiles the app fills by itself. Each one has something to say at every size. Saved tiles are listed by their ID instead. */
+export const START_TILES = ["brief", "today", "goals", "jobs", "schedules", "chat", "projects", "files", "notes", "memory", "canvas", "connections", "skills", "settings"] as const;
 
-/** Tiles the app fills by itself, with the sizes they can be read at. Saved tiles are listed by their ID instead. */
-export const START_TILES = {
-  brief: EVERY,
-  goals: EVERY,
-  jobs: EVERY,
-  schedules: EVERY,
-  chat: SHORTCUT,
-  today: SHORTCUT,
-  projects: SHORTCUT,
-  memory: SHORTCUT,
-  canvas: SHORTCUT,
-  files: SHORTCUT,
-  notes: SHORTCUT,
-  connections: SHORTCUT,
-  skills: SHORTCUT,
-  settings: SHORTCUT,
-} as const satisfies Record<string, readonly TileSize[]>;
-
-export type AppTileName = keyof typeof START_TILES;
+export type AppTileName = (typeof START_TILES)[number];
 export type StartTileName = AppTileName | TileId;
 export interface StartTile { name: StartTileName; size: TileSize }
 
@@ -45,13 +27,15 @@ export const STARTER_LAYOUT: StartLayout = {
     { name: "tile_inbox", size: "medium" },
     { name: "chat", size: "medium" },
     { name: "tile_tasks", size: "wide" },
+    { name: "notes", size: "medium" },
     { name: "goals", size: "medium" },
+    { name: "files", size: "wide" },
+    { name: "projects", size: "medium" },
     { name: "schedules", size: "medium" },
-    { name: "projects", size: "small" },
-    { name: "files", size: "small" },
-    { name: "notes", size: "small" },
+    { name: "connections", size: "medium" },
+    { name: "today", size: "small" },
     { name: "memory", size: "small" },
-    { name: "connections", size: "small" },
+    { name: "skills", size: "small" },
     { name: "settings", size: "small" },
   ],
 };
@@ -60,9 +44,10 @@ const MAX_START_CHARS = 8_000;
 export const MAX_TABS = 12;
 const START_FILE = /^\s*(?:# .*\n\s*)?(?:```tabs[ \t]*\n((?:(?!```).*\n)*)```\s*\n\s*)?```wall[ \t]*\n((?:(?!```).*\n)*)```\s*$/;
 
-export const isAppTile = (value: string): value is AppTileName => Object.hasOwn(START_TILES, value);
+export const isAppTile = (value: string): value is AppTileName => START_TILES.some(name => name === value);
 export const isAppTab = (value: string): value is AppTabName => START_TABS.some(name => name === value);
-export const sizesOf = (name: StartTileName): readonly TileSize[] => isAppTile(name) ? START_TILES[name] : EVERY;
+/** The size one of the app's own tiles has until someone picks another. The brief is a text to read. */
+export const startsAt = (name: AppTileName): TileSize => name === "brief" ? "large" : "medium";
 
 const lines = (block: string) => block.split("\n").map(line => line.trim().toLowerCase()).filter(Boolean);
 
@@ -80,7 +65,7 @@ function readTiles(block: string): StartTile[] | null {
   for (const line of lines(block)) {
     const [name = "", wanted = "", ...rest] = line.split("|").map(part => part.trim());
     if (rest.length || !(isAppTile(name) || isTileId(name)) || tiles.some(tile => tile.name === name)) return null;
-    const size = sizesOf(name).find(option => option === wanted);
+    const size = TILE_SIZES.find(option => option === wanted);
     if (!size) return null;
     tiles.push({ name, size });
   }

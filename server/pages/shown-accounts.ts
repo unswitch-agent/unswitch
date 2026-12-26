@@ -5,15 +5,17 @@ import { type AccountPage, accountOnly, type CalendarSource, type InboxSource, P
 import type { DispatchPermission } from "../../shared/dispatch-permissions.ts";
 import { isRecord } from "../../shared/record.ts";
 import { emit, save, user, type UserState } from "../store/db.ts";
-import { keepInbox, keepOnly, mailBox } from "./mail-store.ts";
+import { inboxLooked, keepInbox, keepOnly, mailBox } from "./mail-store.ts";
 
 /** Where one page keeps its accounts. */
 export interface Shelf<S extends PageSource> {
   page: AccountPage;
   read: (state: UserState) => S[];
   keep: (state: UserState, sources: S[]) => void;
+  /** Notes when an account was read that has nothing new. Only in memory, because it isn't worth writing a file for. */
+  looked: (state: UserState, source: S, at: number) => void;
   blank: (account: PageAccount) => S;
-  shown: (sources: S[]) => Partial<Pages>;
+  shown: (sources: S[], revision: number) => Partial<Pages>;
 }
 
 /** Events are saved in the encrypted profile, so the calendar is there at once and without a connection. */
@@ -21,8 +23,9 @@ export const calendarShelf: Shelf<CalendarSource> = {
   page: "calendar",
   read: state => state.pages?.calendar?.sources ?? [],
   keep: (state, sources) => { state.pages = { ...state.pages, calendar: { sources } }; save(); },
+  looked: (_state, source, at) => { source.checkedAt = at; },
   blank: account => ({ ...accountOnly(account), events: [] }),
-  shown: sources => ({ calendar: { sources } }),
+  shown: (sources, revision) => ({ calendar: { sources, revision } }),
 };
 
 /** The profile saves which accounts to show, never a message or who wrote it. Mail has encrypted files of its own, see mail-store.ts. */
@@ -37,21 +40,43 @@ export const inboxShelf: Shelf<InboxSource> = {
     keepOnly(state, accounts);
     save();
   },
+  looked: inboxLooked,
   blank: account => ({ ...accountOnly(account), messages: [] }),
-  shown: sources => ({ inbox: { sources } }),
+  shown: (sources, revision) => ({ inbox: { sources, revision } }),
 };
 
-export const shownPages = (state: UserState): Pages => ({ calendar: { sources: calendarShelf.read(state) }, inbox: { sources: inboxShelf.read(state) } });
+/** Goes up with every change of what a page shows. It starts with the clock, so it is never lower after a restart or for another profile. */
+let revision = Date.now();
+const revisions = new WeakMap<UserState, Record<AccountPage, number>>();
+function revisionsOf(state: UserState) {
+  const known = revisions.get(state) ?? { calendar: ++revision, inbox: revision };
+  revisions.set(state, known);
+  return known;
+}
+export const revisionOf = (state: UserState, page: AccountPage) => revisionsOf(state)[page];
+
+export const shownPages = (state: UserState): Pages => ({
+  calendar: { sources: calendarShelf.read(state), revision: revisionOf(state, "calendar") }, inbox: { sources: inboxShelf.read(state), revision: revisionOf(state, "inbox") },
+});
 
 function keep<S extends PageSource>(shelf: Shelf<S>, userId: string, sources: S[]) {
-  shelf.keep(user(userId), sources);
-  emit(userId, { type: "page", page: shelf.shown(sources) });
+  const state = user(userId);
+  shelf.keep(state, sources);
+  revisionsOf(state)[shelf.page] = ++revision;
+  emit(userId, { type: "page", page: shelf.shown(sources, revision) });
 }
 
-/** Changes one account's entry, if the page still shows that account. */
+/** The same but for the moment it was read. That it was read at all still counts. */
+const sameFinds = <S extends PageSource>({ checkedAt, ...a }: S, { checkedAt: before, ...b }: S) => !checkedAt === !before && isDeepStrictEqual(a, b);
+
+/** Changes one account's entry, if the page still shows that account. With nothing new in it, nothing is saved or sent. */
 export function update<S extends PageSource>(shelf: Shelf<S>, userId: string, account: PageAccount, change: (source: S) => S) {
-  const sources = shelf.read(user(userId));
-  if (sources.some(source => samePageAccount(source, account))) keep(shelf, userId, sources.map(source => samePageAccount(source, account) ? change(source) : source));
+  const state = user(userId), sources = shelf.read(state);
+  const before = sources.find(source => samePageAccount(source, account));
+  if (!before) return;
+  const after = change(before);
+  if (!sameFinds(after, before)) keep(shelf, userId, sources.map(source => source === before ? after : source));
+  else if (after.checkedAt) shelf.looked(state, before, after.checkedAt);
 }
 
 export function connected(state: UserState, account: PageAccount) {

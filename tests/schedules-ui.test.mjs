@@ -593,6 +593,10 @@ describe("SchedulesPage timeout configuration and readable error display", () =>
         }
         const choice = box() ?? assert.fail("no Always allow on " + where);
         if (label !== true) assert.ok(choice.closest("label").textContent.includes(tr(label)), where);
+        // Saving a read here ends Ask first for the whole app, which also lets routine edits follow chat again.
+        assert.ok(!choice.closest("label").textContent.includes(tr("dispatch.endsAskFirst")), where);
+        await act(async () => useApp.setState(s => ({ settings: { ...s.settings, scheduledReads: { gmail: "ask" } } })));
+        assert.equal(choice.closest("label").textContent.includes(tr("dispatch.endsAskFirst")), disposition.remember?.kind === "account-read-auto", where);
         const { refused } = disposition;
         const changes = refused?.changes?.list ?? disposition.changeAccess?.changes;
         if (changes) {

@@ -52,6 +52,12 @@ export interface DailyAutomationBudget {
 export type ThemeChoice = "system" | "light" | "dark";
 export type TextSize = "small" | "default" | "large";
 
+/** The colors the app can take. Each one but blue has a light and a dark block in src/design/colors.css. */
+export const THEME_COLORS = ["blue", "teal", "green", "amber", "rose", "plum", "violet", "graphite"] as const;
+export type ThemeColor = (typeof THEME_COLORS)[number];
+/** A color that is missing, or that this version doesn't know, is blue. */
+export const themeColorOf = (value: unknown): ThemeColor => THEME_COLORS.find(color => color === value) ?? "blue";
+
 export const PROMPT_CACHE_RETENTIONS = ["short", "long"] as const;
 export type PromptCacheRetention = (typeof PROMPT_CACHE_RETENTIONS)[number];
 
@@ -128,6 +134,8 @@ export interface Settings {
   /** The user's own faster model. Absent means the one recommended for the chat's provider. */
   backgroundModel?: ModelRef | null;
   theme: ThemeChoice;
+  /** Color of the buttons, tiles and pages. Absent means blue. */
+  themeColor?: ThemeColor;
   textSize: TextSize;
   /** UI & assistant preference locale (e.g. "en", "pt-BR"). */
   locale: Locale;
@@ -139,6 +147,8 @@ export interface Settings {
   canvas?: boolean;
   /** Start, the page of tiles and tabs that opens first. On unless the person turns it off. */
   start?: boolean;
+  /** Tiles on Start turn over now and then to show their back. On unless the person turns it off. */
+  tilesTurn?: boolean;
   /** The Start file (see shared/start-layout.ts). Absent or null shows the starter tabs and tiles. */
   startLayout?: string | null;
   /** Start as it was before the assistant arranged it, until the person takes it back, keeps it or changes Start. */

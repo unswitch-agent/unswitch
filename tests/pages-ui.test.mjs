@@ -7,6 +7,8 @@ import { $, api, app, builtIn, db, main, named, now, open, press, until, wait, w
 
 let pageApi, ApiError;
 before(async () => {
+  // The pretend browser only takes its own.
+  globalThis.AbortController = window.AbortController;
   ({ pageApi } = await import("../src/features/pages/pageApi.ts"));
   ({ ApiError } = await import("../src/lib/api.ts"));
   await import("../src/features/pages/MailWriter.tsx");
@@ -150,11 +152,13 @@ describe("the Calendar page", () => {
     assert.deepEqual(plain(show.mock.calls[0].arguments), ["calendar", [known("google-calendar")], false]);
   });
 
-  it("looks again when the page opens, and at once on Update now", async t => {
+  it("looks when the page opens, and at once on Check now beside the accounts", async t => {
     const { refresh } = await calendar(t, { connections: connections({ "google-calendar": "ready" }), pages: pages(source("google-calendar", [event("Dentist")])) });
     await until(() => refresh.mock.callCount() === 1, "it looked once");
-    assert.deepEqual(plain(refresh.mock.calls[0].arguments), ["calendar", { free: false }]);
-    await press("Update now");
+    assert.deepEqual(plain(refresh.mock.calls[0].arguments), ["calendar", { seen: "page" }]);
+    assert.ok(!named("Update now"), "the page does that by itself");
+    await press("1 calendar · Up to date");
+    await press("Check now", dialog());
     assert.deepEqual(plain(refresh.mock.calls[1].arguments), ["calendar", { force: true }]);
   });
 
@@ -193,7 +197,7 @@ describe("the Calendar page", () => {
     await until(() => button("Dentist"), "it is shown");
     const key = (title, name, more = {}) => act(async () => { button(title).dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...more })); });
     const move = async () => { await key("Dentist", "ArrowDown", { altKey: true }); await key("Dentist", "Enter"); };
-    const begins = () => (Date.parse(app.getState().pages.calendar.sources[0].events[0].start) - start) / 60_000;
+    const begins = () => { const [, hours, minutes] = /(\d+):(\d+)/.exec(button("Dentist").getAttribute("aria-label")); return (hours - 12) * 60 + Number(minutes); };
     await move();
     assert.equal(begins(), 15, "it is there before the account knows");
     await move();
@@ -319,21 +323,6 @@ describe("the Calendar page", () => {
   });
 });
 
-it("Start leaves out accounts that count against a limit", async t => {
-  const refresh = t.mock.method(api, "refreshPage", async page => app.getState().pages[page]);
-  await t.test("hosted", async t => {
-    await open(t, { path: "/start", connections: connections({ "google-calendar": "ready" }), pages: pages(source("google-calendar", [event("Dentist")])) });
-    await until(() => $(".start"), "Start is open");
-    await act(async () => wait(20));
-    assert.equal(refresh.mock.callCount(), 0);
-  });
-  await t.test("on this computer", async t => {
-    await open(t, { path: "/start", connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [event("Dentist")])) });
-    await until(() => refresh.mock.callCount() === 1, "it looked");
-    assert.deepEqual(plain(refresh.mock.calls[0].arguments), ["calendar", { free: true }]);
-  });
-});
-
 describe("the Inbox page", () => {
   const post = (id, from, subject, more = {}) => ({ id, from, subject, address: `${from.toLowerCase()}@example.test`, at: new Date(now - hour).toISOString(), ...more });
   const box = (name, messages, more = {}) => { const { events: _events, ...rest } = source(name, [], more); return { ...rest, messages }; };
@@ -362,13 +351,13 @@ describe("the Inbox page", () => {
     await until(() => main().includes("Dinner on Friday?"), "the mail is shown");
     assert.doesNotMatch(main(), /A copy|Filled by/);
     for (const name of ["Tile options", "Empty it"]) assert.ok(!named(name));
-    await press("Update now");
-    assert.deepEqual([update.mock.callCount(), refresh.mock.calls.at(-1).arguments[1].force], [0, true]);
     await act(async () => all("#main button").find(node => node.textContent.startsWith("1 mail account")).click());
     await until(dialog, "the accounts are open");
     assert.match(dialog().textContent, /Your mail accounts/);
     assert.ok(dialog().querySelector('[role="switch"][aria-checked="true"]'));
     assert.equal(dialog().querySelector("textarea"), null, "there is nothing to instruct");
+    await press("Check now", dialog());
+    assert.deepEqual([update.mock.callCount(), refresh.mock.calls.at(-1).arguments[1].force], [0, true]);
   });
 
   it("shows a mailbox that is connected already with one press, without a chat or a schedule", async t => {
@@ -550,7 +539,7 @@ describe("the Inbox page", () => {
 
   it("puts deleted messages back with a click of its own", async t => {
     const undo = [{ account: known("imap-mail"), do: "move", refs: [JSON.stringify(["Trash", 9, "3"])], to: "INBOX" }];
-    const change = t.mock.method(pageApi, "changeMail", async ({ do: action }) => action === "trash" ? { ok: true, undo } : { ok: true });
+    const change = t.mock.method(pageApi, "changeMail", async ({ do: action }) => action === "trash" ? { ok: true, undo, revision: 1 } : { ok: true, revision: 1 });
     const { refresh } = await mailbox(t, [at("back-1", "Ana", "Dinner"), at("back-2", "Bo", "Lunch")]);
     await until(() => main().includes("Dinner"), "the list is shown");
     const before = app.getState().pages;
@@ -558,7 +547,7 @@ describe("the Inbox page", () => {
     await press("Delete");
     await until(() => named("Undo"), "it can be taken back");
     assert.ok(!main().includes("Dinner"));
-    refresh.mock.mockImplementation(async page => before[page]);
+    refresh.mock.mockImplementation(async page => ({ ...before[page], revision: 2 }));
     await press("Undo");
     await until(() => main().includes("Dinner"), "it is back");
     assert.deepEqual(plain(change.mock.calls[1].arguments), undo);
@@ -576,7 +565,7 @@ describe("the Inbox page", () => {
     await until(item, "the folders are listed");
     await act(async () => item().click());
     await until(() => main().includes("Itinerary"), "the folder is shown");
-    assert.deepEqual(plain(look.mock.calls.map(call => call.arguments)), [[known("imap-mail"), "Travel", true], [known("imap-mail"), "Travel", false]]);
+    assert.deepEqual(plain(look.mock.calls.map(call => call.arguments)), [[known("imap-mail"), "Travel", { kept: true }], [known("imap-mail"), "Travel", null]]);
     assert.ok(!main().includes("Dinner"));
     assert.equal($(".composer-about").textContent, "Travel, 1 message");
   });
@@ -584,7 +573,7 @@ describe("the Inbox page", () => {
   it("shows a known folder at once, and keeps it when the look behind it fails", async t => {
     t.mock.method(pageApi, "folders", async () => ({ folders: [{ ref: "Travel", name: "Travel" }] }));
     let answer, asked = 0;
-    t.mock.method(pageApi, "folder", (_account, _folder, kept) => { asked++; return kept ? Promise.resolve({ messages: [at("far-1", "Air", "Itinerary")], checkedAt: Date.now() - 600_000 }) : new Promise((resolve, reject) => { answer = { resolve, reject }; }); });
+    t.mock.method(pageApi, "folder", (_account, _folder, when) => { asked++; return when?.kept ? Promise.resolve({ messages: [at("far-1", "Air", "Itinerary")], checkedAt: Date.now() - 600_000 }) : new Promise((resolve, reject) => { answer = { resolve, reject }; }); });
     await mailbox(t, [at("near-1", "Ana", "Dinner")]);
     await until(() => main().includes("Dinner"), "the inbox is shown");
     const menu = all("#main button").find(node => node.textContent.startsWith("Folders"));
@@ -735,6 +724,7 @@ describe("the Tasks page", () => {
   const row = (id, title, status = "todo") => ({ id, title, status });
   const note = (items, more = {}) => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do" }, items, notes: ["To-Do.md", "Work/Plan.md"], ...more });
   const box = title => all("#main button, #main input").find(node => (node.getAttribute("aria-label") ?? "").includes(title));
+  const day = add => { const on = new Date(); on.setDate(on.getDate() + add); return [on.getFullYear(), on.getMonth() + 1, on.getDate()].map(part => String(part).padStart(2, "0")).join("-"); };
   const tasks = async (t, page, state) => {
     t.mock.method(api, "tasksPage", typeof page === "function" ? page : async () => page);
     await open(t, { path: "/tasks", tasksPage: null, ...state });
@@ -782,16 +772,60 @@ describe("the Tasks page", () => {
   });
 
   it("adds to the note, and starts one when there is none", async t => {
-    const add = t.mock.method(api, "addPageTask", async title => note([row("n", title)]));
+    const add = t.mock.method(pageApi, "addTask", async ({ title, due }) => note([{ ...row("n", title), ...(due ? { due } : {}) }]));
     await tasks(t, note([], { note: null, notes: [] }));
     await until(() => main().includes("A new to-do note"), "it says where the task will go");
     const field = $('#main input[aria-label="Add a task"]');
     await type(field, "  Pack  ");
     await press("Add");
     await until(() => main().includes("Pack"), "the task is shown");
-    assert.deepEqual(add.mock.calls[0].arguments, ["Pack"]);
+    assert.deepEqual(add.mock.calls[0].arguments, [{ title: "Pack" }]);
     assert.equal(field.value, "");
     assert.match(main(), /Kept in /, "and it says which note that was");
+  });
+
+  it("gives a new task the day that was chosen", async t => {
+    const add = t.mock.method(pageApi, "addTask", async task => note([{ ...row("n", task.title), due: task.due }]));
+    await tasks(t, note([]));
+    await until(() => $('#main input[aria-label="Add a task"]'), "the field is there");
+    await type($('#main input[aria-label="Add a task"]'), "Pack");
+    await press("Day for Pack: No day");
+    await act(async () => all(".uc-usual").find(node => node.textContent.startsWith("Tomorrow")).click());
+    await press("Add");
+    await until(() => main().includes("Pack"), "the task is shown");
+    assert.deepEqual(add.mock.calls[0].arguments, [{ title: "Pack", due: day(1) }]);
+    assert.ok(named("Day for new task: No day") ?? named("Day for the new task: No day"), "the next one starts without a day");
+  });
+
+  it("moves a task to another day, and takes that back", async t => {
+    window.localStorage.clear();
+    const items = [{ ...row("a", "Call Maya"), due: day(0) }, row("b", "Pay rent")];
+    const edit = t.mock.method(pageApi, "editTask", async (id, { due }) => ({ ...note(app.getState().tasksPage.items.map(({ due: was, ...item }) => ({ ...item, ...(item.id === id ? due ? { due } : {} : was ? { due: was } : {}) }))), changed: id }));
+    await tasks(t, note(items));
+    await until(() => named("Days"), "the tasks are shown");
+    await press("Days");
+    const lane = title => all(".uc-task").find(node => node.textContent.includes(title)).closest("[data-lane]").dataset.lane;
+    assert.deepEqual([lane("Call Maya"), lane("Pay rent")], [day(0), "none"]);
+    await press("Day for Pay rent: No day");
+    await act(async () => all(".uc-usual").find(node => node.textContent.startsWith("Tomorrow")).click());
+    assert.equal(lane("Pay rent"), day(1), "it is there at once");
+    await until(() => app.getState().toasts.length, "it says what happened");
+    assert.deepEqual(edit.mock.calls[0].arguments, ["b", { due: day(1) }]);
+    assert.match(document.body.textContent, /Due tomorrow: Pay rent/);
+    await press("Undo");
+    await until(() => lane("Pay rent") === "none", "it is back");
+    assert.deepEqual(edit.mock.calls[1].arguments, ["b", { due: null }]);
+  });
+
+  it("leaves a task where it was when its day can't be saved", async t => {
+    window.localStorage.clear();
+    t.mock.method(pageApi, "editTask", async () => { throw new Error("offline"); });
+    await tasks(t, note([{ ...row("a", "Call Maya"), due: day(0) }]));
+    await until(() => named("Day for Call Maya: Today"), "the task is shown");
+    await press("Day for Call Maya: Today");
+    await act(async () => all(".uc-usual").find(node => node.textContent === "No day").click());
+    await until(() => named("Day for Call Maya: Today"), "its day is back");
+    assert.equal(app.getState().toasts.length, 1);
   });
 
   it("opens a task to change it, and puts a deleted one back", async t => {

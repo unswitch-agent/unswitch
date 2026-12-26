@@ -2,7 +2,7 @@ import { VERIFIED_SEARCH_READS_LIST } from "../../shared/connector-policy-tables
 import { message } from "../../shared/messages.ts";
 import { displayOtherAppName, formatOtherAppName } from "../../shared/format.ts";
 import { commitPermission } from "../store/permission-commit.ts";
-import { clearScheduledAccess } from "../schedules/connectors.ts";
+import { clearScheduledAccess, runConnection } from "../schedules/connectors.ts";
 import { hasOtherAppChatGrant, revokeOtherAppChatGrants } from "./read-policy.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { parameterCoverage, invalidParameterFields } from "./composio/parameters.ts";
@@ -271,6 +271,8 @@ export interface Judged extends PlannedCall {
 
 export interface JudgeOptions {
   liveDelegation?: boolean;
+  /** A scheduled run follows its own choice for each app, which can be stricter than chat. */
+  scheduled?: boolean;
   /** Addresses the person typed in their own message this turn. Skips only the connector/MCP unprompted-URL check; private-context disclosure and built-in `web_fetch` review still apply. */
   userPromptUrls?: readonly string[];
   userRequestText?: string;
@@ -534,7 +536,8 @@ export function judge(userId: string, calls: PlannedCall[], opts: JudgeOptions =
     const hasCrossSourceSeen = seen.some((source) => source !== targetSource);
     const mentionGuests = argsMentionGuests(call.args);
     if (app) {
-      const conn = state.connections.find((c) => c.app === app);
+      const saved = state.connections.find((c) => c.app === app);
+      const conn = saved && runConnection(state, saved, opts);
       const appName = conn?.name ?? tidy(app);
       const connStatus = !conn || conn.uninstalled
         ? "not-installed"

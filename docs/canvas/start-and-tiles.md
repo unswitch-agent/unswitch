@@ -54,23 +54,24 @@ A plain word is a page or tile the app fills. A name starting with `tile_` is a 
 
 A tile has a type, a size and a tone. The [package](https://github.com/unswitch-agent/unswitch-cards) owns the schema, the preview at each size, the full view and the Markdown and spoken versions.
 
-| Type | Small | Medium | Wide | Large | Full page |
-| --- | --- | --- | --- | --- | --- |
-| **List** | An icon and how many rows there are | The first two or three rows, and how many there are | Three rows with their details and values | Six rows with their details and values | Every row, with ticks when the rows can be ticked |
-| **Tasks** | An icon and how many are open | The next two or three, by day | A small board: to do, doing and done | The next five with their days, and how much is done | A list, a board to drag between, or days |
-| **Inbox** | An icon and how many are unread | How many need you, taking turns with who wrote | The three newest: who, what and when | The six newest, those that need a reply marked | The whole list with filters, beside the message that is open |
-| **Calendar** | The date, and how many events are left today | What is next, when and where | What is next, beside a line of the day | What is next, the rest of the day, and a line of the day | A week, a month or one day |
-| **Today** | An icon and how many tasks are open | The headline | The headline and the first lines | The headline, the text, what is next and what is due | Everything, with the day's events and tasks side by side |
-| **Note** | An icon | The title and the first lines | The title beside more of the text | The title and the passage | All of it |
-| **File** | An icon for the kind of file | A sketch of the file and its name | A sketch beside the name and one line about it | A large sketch, the name and one line about it | The file itself, drawn by the app that keeps it |
-| **Audio** | A play button | A play button and how long it is | A play button, the sound as a wave, and how long it is | The same, with the first words spoken | The same, with the whole transcript |
-| **Chart** | The line on its own | The latest value and the line | The latest value beside the line and its ends, or up to four named bars | The latest value above the line, with as many names as fit | The chart with a readout for each point, and a table |
-| **Number** | The value | The value, what it is, and how it changed | The same, beside its trend | The same, above its trend | The value, its change and its trend |
-| **Stats** | The first value | The first value, then the next two in short | Up to six values with their names | Up to six values, with how each changed and its trend | Every value with its details, change and trend |
-| **Progress** | An icon and the average, as a percentage | Two bars with their names | Two bars with their names and details | Five bars with their names and details | Every bar |
+| Type | Small | Medium | Wide | Large | On its back | Full page |
+| --- | --- | --- | --- | --- | --- | --- |
+| **List** | An icon and how many rows there are | The first two or three rows, and how many there are | Three rows with their details and values | Six rows with their details and values | The next rows, or their names on a small one | Every row, with ticks when the rows can be ticked |
+| **Tasks** | An icon and how many are open | The next two or three, by day | A small board: to do, doing and done | The next five with their days, and how much is done | What is due by today, and the week with its tasks | A list, a board, or days to drag tasks to |
+| **Inbox** | An icon and how many are unread | How many need you, and who wrote | The three newest: who, what and when | The one that matters most, and the five others that are newest | The messages that need a reply, one at a time, or those not read yet | The whole list with filters, beside the message that is open |
+| **Calendar** | The date, and how many events are left today | What is next, when and where | What is next, beside a line of the day | What is next, the rest of the day, and a line of the day | The week with its events, and what comes after the next one | A week, a month or one day |
+| **Today** | An icon and how many tasks are open | The headline | The headline and the first lines | The headline, the text, what is next and what is due | The day's events and tasks | Everything, with the day's events and tasks side by side |
+| **Note** | An icon | The title and the first lines | The title beside more of the text | The title and the passage | The rest of the text | All of it |
+| **File** | An icon for the kind of file | A sketch of the file and its name | A sketch beside the name and one line about it | A large sketch, the name and one line about it | The line about it | The file itself, drawn by the app that keeps it |
+| **Audio** | A play button | A play button and how long it is | A play button, the sound as a wave, and how long it is | The same, with the first words spoken | Nothing: it stays still, so its button never moves | The same, with the whole transcript |
+| **Chart** | The line on its own | The latest value and the line | The latest value beside the line and its ends, or up to four named bars | The latest value above the line, with as many names as fit | The highest, the lowest and the average, or the numbers themselves on a large one | The chart with a readout for each point, and a table |
+| **Number** | The value | The value, what it is, and how it changed | The same, beside its trend | The same, above its trend | Its trend, or the highest, the lowest and the average | The value, its change and its trend |
+| **Stats** | The first value | The first value, then the next two in short | Up to six values with their names | Up to six values, with how each changed and its trend | One measure at a time, with how it went | Every value with its details, change and trend |
+| **Progress** | An icon and the average, as a percentage | Two bars with their names | Two bars with their names and details | Five bars with their names and details | One of them at a time, as a large percentage | Every bar |
 
 - **Calendar, Tasks and Inbox always exist**, each with its own page. The app fills them from the person's [own accounts and to-do note](#4-your-calendar-tasks-and-mail), and nothing is saved on them. The assistant can place them and give them a tab. What it collects goes on a tile of its own.
-- **App tiles** (`brief`, `goals`, `jobs`, `schedules`) and **shortcuts** are filled from what the app already has. They use the same types.
+- **The app fills 14 tiles of its own** from what it already has: the brief, Today, goals, jobs, scheduled tasks, chats, projects, files, notes, memory, canvas, connections, skills and settings. Each has something to say at every size, and something helpful while there is nothing yet. A row opens what it names, and the rest of the tile opens its page.
+- **Tiles are live.** Now and then one turns over, shows more on its back and turns to its front again. A tile only has a back when there is more to show. Never two at once, never the one someone points at or has reached with the keyboard, never while tiles are being arranged, and not in a hidden window or with reduced motion. **Settings → Appearance → Live tiles** keeps them all still. What needs a decision or repair is always on the front, because a back is only there for a moment. Screen readers get the front.
 - **A type also says how often it can be brought up to date**, and what suits it. A note stays as it is unless the person says otherwise, a chart is updated each morning, and a day's summary can't be hourly.
 - **Nothing is cut or covered.** The package draws every type at every size and on every page layout in a real browser, with content that is hard to fit: long names, long figures, many rows, big text. `npm run check:faces` there fails when a word is cut off, runs into another or leaves its tile. A tile that is short of room leaves out a whole part.
 - **What would read badly is sent back.** A sentence where one figure belongs, or bars in different units, is refused with a hint before it is saved, so the assistant picks a better type.
@@ -86,6 +87,7 @@ A tile has a type, a size and a tone. The [package](https://github.com/unswitch-
 | Saving, updating, schedules | [`server/tiles/`](../../server/tiles/store.ts), with the scheduled task in [`schedule.ts`](../../server/tiles/schedule.ts) |
 | Tabs and their motion | [`src/design/Pivot.tsx`](../../src/design/Pivot.tsx), [`src/app/Hub.tsx`](../../src/app/Hub.tsx) |
 | Which pages can be tabs or tiles | [`src/app/places.ts`](../../src/app/places.ts) |
+| What the app's own tiles say | [`src/features/start/useOwnTiles.tsx`](../../src/features/start/useOwnTiles.tsx) |
 | Start, and tile pages | [`src/features/start/`](../../src/features/start/StartPage.tsx), [`src/features/tiles/`](../../src/features/tiles/TilePage.tsx) |
 
 ## 3. From chat to tile
@@ -134,7 +136,7 @@ The app reads the person's own calendars, mail and to-do note itself. No model, 
 | --- | --- |
 | **Nothing connected** | What to connect, best choice first. Connecting happens on the page. There are no sample rows, because they look like the person's own. |
 | **An account connected, not shown here yet** | That account with **Show here**, and **Show all** when there are several. There is no new sign-in. |
-| **Accounts shown here** | Their events or messages, when they were last read, and **Add calendar** or **Add inbox** for more |
+| **Accounts shown here** | Their events or messages, how many accounts there are and that they are up to date, and **Add calendar** or **Add inbox** for more |
 | **One that failed** | The others as usual, and a line that names the one that failed with what to do about it. A failure is never shown as an empty day or mailbox. |
 
 The same offer appears right after connecting an account, and as a switch in the connection's details.
@@ -159,7 +161,24 @@ Someone who already connected Google or Outlook through Composio keeps that conn
 - **Mail is kept sealed, and only while it is listed.** The newest 50 messages of each account, its folders and the folders that were opened are in one encrypted file for each account, with the text of messages in those lists. The text of the newest 20 is read ahead for accounts with a direct connection, and otherwise when a message is opened. Neither marks it as read. The file goes away with the account, and is in no backup or export.
 - **Search** looks in what is listed while the person types, and in the account itself after Enter.
 - **How a message looks.** A message with formatting keeps it, in a frame that can't run scripts or load anything. Pictures come through the app, only after **Show pictures**.
-- **It reads when someone looks.** Opening a page reads accounts that are more than five minutes old, and **Update now** reads them at once. One that failed is tried again after a minute. Start does the same only for accounts with a direct connection, because reads through Composio can count against the person's plan. Nothing runs in the background.
+- **It reads while someone looks.** See [Staying up to date](#staying-up-to-date).
+
+### Staying up to date
+
+Nobody has to press anything. While a window is on screen, the app looks at the accounts again by itself. Reads through Composio count against the person's plan, so those accounts are asked less often.
+
+| | Its page is open | Shown on Start | Anywhere else in the app |
+| --- | --- | --- | --- |
+| **Direct connection** | Every minute | Every minute | Every minute, for the counts in the menu |
+| **Through Composio** | Every 5 minutes | Every 15 minutes | Not at all |
+
+- **The server decides what is due.** [One file](../../server/pages/pace.ts) has the times and what they cost. The window only says where the person is, so two windows and a phone together ask no more often than one.
+- **A hidden window asks nothing.** Coming back to it looks at once, within the same times. An account that keeps failing is asked less and less often, up to every 15 minutes.
+- **A change made here is followed by a look.** Two seconds after mail or a calendar was changed on a page, by the assistant or by a scheduled task, the page looks at that account again, also when it is a Composio one. Several changes need one look, and those that cost a request are at least 30 seconds apart. The app notices the change [in one place](../../server/pages/noticed-changes.ts), where the vault's answers arrive. It is the page's own look, with the page's own permission, and only for accounts the page shows.
+- **A look never undoes a change.** One that began before a change finished is dropped or done again. The window shows what the person did over anything that arrives before the app has it.
+- **What is open stays.** The open message stays in the list even when it was filed away elsewhere. So do ticks, a search, a half-written answer and an open event. New rows above the ones on screen don't move them.
+- **No news costs nothing.** An answer without news is one line, nothing is drawn again, and the encrypted profile isn't written.
+- **The line beside the title** says *Up to date*. It names a time only when that was more than seven minutes ago or an account failed. It opens the accounts, where **Check now** reads all of them at once.
 
 The assistant is told that the page also shows connected accounts. It receives only [what goes along with a message](#asking-about-what-is-open). It still needs its own permission to read more from an account in a chat.
 
@@ -169,7 +188,7 @@ The assistant is told that the page also shows connected accounts. It receives o
 | --- | --- |
 | **Inbox** | Reply, reply to all, forward and write, with formatting and files. Mark as read or unread, archive, move and delete, for one message or several. Open other folders. Make a task or an event of a message. |
 | **Calendar** | Double-click an event, or tap it, for its details, change or delete it. Drag it to another time. Double-click a free time to add one. |
-| **Tasks** | Tick, add, change and delete lines of the note |
+| **Tasks** | Tick, add, change and delete lines of the note. Give a task a day by dragging it, or with the small calendar on it. |
 
 - **Mouse and finger differ.** A mouse picks a row with one click and opens it with two, and always has a box to tick. A finger opens a row with one tap. It gets the boxes after **Select** or a long press, and from then on a tap ticks.
 - **What can be done with the ticked messages stays in view** while the list scrolls. It takes the place of the search and the folders, so nothing moves away under the finger.
@@ -201,6 +220,8 @@ A Google calendar can arrive through Mac Calendar and Composio at once, and a ma
 
 Tasks are the lines with a checkbox in the to-do note, wherever notes are kept: in Unswitch, a folder or Obsidian. Ticking, adding, changing or deleting one changes the note, so the assistant, Obsidian and the page always agree. The person can choose another note. Notes no longer live in Notion: its pages have no file to look at, so each look would be a call to Notion. Someone who had chosen it is told once, and their pages stay where they are.
 
+**Every task can have a day.** **Days** starts with the tasks that have none yet, beside a column for each of the next seven days. Drag a task to its day, or press the day on it to choose one. That works in the list and on the board too. Each column takes a new task for its day, and **Add a task** has a day to choose. The page says what it changed and offers **Undo**. In the note, only the date on that line changes.
+
 A line is a task when it starts with `- [ ]`, `- [/]` or `- [x]`. `📅 2026-12-24` or `due: 2026-12-24` is its due date, and a `##` heading is its group. The built-in **Tasks and to-do lists** skill teaches the assistant this form, and offers to rewrite a list that has none. The page follows changes made in Obsidian or another app within a few seconds.
 
 ### Where the code is
@@ -210,6 +231,7 @@ A line is a task when it starts with `- [ ]`, `- [/]` or `- [x]`. `📅 2026-12-
 | Which reads a page may make | [`server/broker/page-reads.ts`](../../server/broker/page-reads.ts) |
 | One pressed change | [`server/broker/page-changes.ts`](../../server/broker/page-changes.ts), [`shared/page-changes.ts`](../../shared/page-changes.ts) |
 | Reading calendars and mail | [`server/pages/`](../../server/pages/refresh.ts) |
+| When they are read again | [`server/pages/pace.ts`](../../server/pages/pace.ts), [`noticed-changes.ts`](../../server/pages/noticed-changes.ts), and [`KeepCurrent.ts`](../../src/features/pages/KeepCurrent.ts) in the window |
 | What goes along with a message | [`server/pages/context.ts`](../../server/pages/context.ts), [`shared/chat-about.ts`](../../shared/chat-about.ts) |
 | What both sides agree on | [`shared/pages.ts`](../../shared/pages.ts) |
 | The pages | [`src/features/pages/`](../../src/features/pages/PageSources.tsx) |
@@ -222,7 +244,7 @@ A line is a task when it starts with `- [ ]`, `- [/]` or `- [x]`. `📅 2026-12-
 
 ## 5. Unswitch Cards
 
-Version 0.2.0 adds tiles under `@unswitch/cards/tiles`. The nine chat cards don't change.
+Version 0.2.0 adds tiles under `@unswitch/cards/tiles`, and version 0.3.0 gives them two sides, days for tasks, and parts for tiles that the app draws itself. The nine chat cards don't change.
 
 | In the package | In Unswitch |
 | --- | --- |

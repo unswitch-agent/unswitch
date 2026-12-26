@@ -1,4 +1,4 @@
-import { Plus, SlidersHorizontal } from "lucide-react";
+import { Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { CONNECTION_GROUPS } from "@shared/connection-requirements";
@@ -11,9 +11,9 @@ import { useConnectOrder, WHY_FIRST } from "@/features/connections/useConnectOrd
 import { relativeTimeMidSentence } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { lookAtPage } from "./livePages";
 import { HeadButton } from "@/features/tiles/HeadButton";
-import { type ShownAccount, showOnPage, usePageAccounts } from "./pageAccounts";
+import { useMinute } from "@/features/tiles/useMinute";
+import { lookAtPage, type ShownAccount, showOnPage, useLastLook, usePageAccounts } from "./pageAccounts";
 
 const GROUPS = { calendar: CONNECTION_GROUPS.calendar, inbox: CONNECTION_GROUPS.email };
 const WRAP = "h-auto! min-h-11 max-w-full py-2 whitespace-normal!";
@@ -60,10 +60,10 @@ function Choices({ page, title, children }: { page: AccountPage; title: string; 
 
 function AccountRow({ item, children }: { item: ShownAccount; children: ReactNode }) {
   const t = useT();
-  const locale = useLocale();
-  const { conn, name, source } = item;
+  const locale = useLocale(), lastLook = useLastLook();
+  const { conn, name, source } = item, looked = source && lastLook(source);
   const state = conn.state === "disabled" ? t("pages.isOff") : needsSignIn(item) ? t("connections.accountNeedsAttention")
-    : source?.checkedAt ? t("pages.checked", { when: relativeTimeMidSentence(source.checkedAt, locale) }) : undefined;
+    : looked ? t("pages.checked", { when: relativeTimeMidSentence(looked, locale) }) : undefined;
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 py-3">
       <AppIcon app={conn.app} />
@@ -129,6 +129,7 @@ function AccountsDialog({ page, onClose }: { page: AccountPage; onClose: () => v
   const t = useT();
   const accounts = usePageAccounts(page);
   const [busy, setBusy] = useState<string>();
+  const { busy: looking, update } = useUpdatePage(page);
   // The connect window opens over this one.
   const connecting = useApp(s => !!s.connectApp);
   const change = async (item: ShownAccount, on: boolean) => {
@@ -139,7 +140,10 @@ function AccountsDialog({ page, onClose }: { page: AccountPage; onClose: () => v
   if (connecting) return null;
   return (
     <Modal open onOpenChange={open => { if (!open) onClose(); }} title={t(`pages.${page}.manage`)} description={t("pages.direct")}
-      footer={<Button variant="primary" onClick={onClose}>{t("common.done")}</Button>}>
+      footer={<>
+        {accounts.some(item => item.source) && <Button className="mr-auto" loading={looking} disabled={looking} icon={<RefreshCw className="size-4" aria-hidden />} onClick={() => void update()}>{t("pages.checkNow")}</Button>}
+        <Button variant="primary" onClick={onClose}>{t("common.done")}</Button>
+      </>}>
       {accounts.length > 0 && (
         <ul className="mb-6 divide-y divide-line" data-consent-control={consentControlId("account-read-page")}>
           {accounts.map(item => (
@@ -155,9 +159,10 @@ function AccountsDialog({ page, onClose }: { page: AccountPage; onClose: () => v
   );
 }
 
-function Problem({ page, item, source: { problem, checkedAt } }: { page: AccountPage; item: ShownAccount; source: PageSource }) {
+function Problem({ page, item, source }: { page: AccountPage; item: ShownAccount; source: PageSource }) {
   const t = useT();
   const locale = useLocale();
+  const { problem } = source, checkedAt = useLastLook()(source);
   const [busy, setBusy] = useState(false);
   if (!problem) return null;
   const { conn, name } = item;
@@ -219,15 +224,18 @@ export function PageTop({ page }: { page: AccountPage }) {
   return <><Notices page={page} />{offered.length > 0 && <div className="max-w-3xl"><ShowHere page={page} accounts={offered} onLater={putOff} /></div>}</>;
 }
 
-/** How many accounts the page shows and when they were read, beside its title. It opens the list of them. */
+/** Longer than any account waits for its next look while its page is open, with room for a slow answer. */
+const UP_TO_DATE = 7 * 60_000;
+/** How many accounts the page shows, beside its title. When they were read is only said once that matters. It opens the list of them. */
 export function PageAccounts({ page }: { page: AccountPage }) {
-  const t = useT(), locale = useLocale();
+  const t = useT(), locale = useLocale(), now = useMinute(), lastLook = useLastLook();
   const [open, setOpen] = useState(false);
   const sources: readonly PageSource[] = useApp(s => s.pages[page].sources);
   if (!sources.length) return null;
   // The oldest look counts: everything on the page is at least that recent.
-  const looked = sources.flatMap(source => source.checkedAt ?? []);
-  const read = looked.length ? t("pages.checked", { when: relativeTimeMidSentence(Math.min(...looked), locale) }) : null;
+  const looked = sources.map(source => lastLook(source) ?? 0).filter(Boolean), oldest = Math.min(...looked);
+  const fine = looked.length === sources.length && !sources.some(source => source.problem) && now - oldest < UP_TO_DATE;
+  const read = fine ? t("pages.upToDate") : looked.length ? t("pages.checked", { when: relativeTimeMidSentence(oldest, locale) }) : null;
   return <>
     <button type="button" title={t(`pages.${page}.manage`)} onClick={() => setOpen(true)} className="-ml-1 inline-flex min-h-11 max-w-full items-center gap-2 rounded-sm px-1 text-left hover:text-ink">
       <span className="min-w-0">{[t(`pages.${page}.count`, { count: sources.length }), read].filter(Boolean).join(" · ")}</span><SlidersHorizontal className="size-4 shrink-0" aria-hidden />
@@ -246,11 +254,10 @@ export function AddAccountButton({ page }: { page: AccountPage }) {
 }
 
 /** Reads every account on the page again, whatever its last time was. */
-export function useUpdatePage(page: AccountPage | undefined): { busy: boolean; update: () => Promise<void> } {
+function useUpdatePage(page: AccountPage): { busy: boolean; update: () => Promise<void> } {
   const t = useT();
   const [busy, setBusy] = useState(false);
   return { busy, update: async () => {
-    if (!page) return;
     setBusy(true);
     await lookAtPage(page, { force: true }).catch(() => useApp.getState().toast(t(`pages.${page}.failed`), "bad"));
     setBusy(false);

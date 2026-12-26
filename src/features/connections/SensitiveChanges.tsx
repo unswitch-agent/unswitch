@@ -4,11 +4,21 @@ import { Button, Card, Switch, TextInput } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useLocale, useT } from "@/lib/i18n";
 import type { ConnectedAccount, Connection, StandingGrant } from "@shared/types";
+import { isRoutineEdit } from "@shared/account-changes";
 import { normalizeRecipientEmail } from "@shared/mail-address";
 import { hasStandingGrant, sameStandingGrant, standingGrant } from "@shared/standing-grants";
 import { sensitiveChanges, supportedChanges, supportsWholeAccount, type SensitiveChange } from "@shared/sensitive-changes";
 import { consentControlId } from "./consentControls";
 import { accountChangeLabel, allAccountsOf, displayAccount, effectTitle, isDirectMail, ordinaryChangeLabel } from "./shared";
+
+/** Saves each signed-in account's routine edits again, so the vault's copy covers scheduled tasks too. */
+export async function confirmRoutineEdits(conn: Connection): Promise<Connection> {
+  const live = (grant: StandingGrant) => allAccountsOf(conn).some(a => a.status === "active" && a.connectedAt === grant.connectedAt &&
+    (conn.connector === "direct" ? a.id : a.composioId) === grant.accountId);
+  let updated = conn;
+  for (const grant of conn.standing) if (isRoutineEdit(grant) && live(grant)) updated = await api.setStanding(conn.app, grant, true);
+  return updated;
+}
 
 type Props = { conn: Connection; busy: boolean; save: (request: () => Promise<Connection>) => Promise<boolean> };
 type AccountProps = Props & { account: ConnectedAccount; saved: StandingGrant[] };

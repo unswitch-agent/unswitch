@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { act } from "react";
-import { readStart, STARTER_LAYOUT, writeStart } from "../shared/start-layout.ts";
+import { readStart, START_TILES, STARTER_LAYOUT, writeStart } from "../shared/start-layout.ts";
 import { $, api, app, applyServerEvent, chat, db, main, named, now, open, openStart, press, until, view, waitingChats, window } from "./helpers/app-ui.mjs";
 
 const withJobs = { startLayout: writeStart({ ...STARTER_LAYOUT, tiles: [...STARTER_LAYOUT.tiles, { name: "jobs", size: "wide" }] }) };
@@ -130,6 +130,56 @@ describe("Start", () => {
   });
 });
 
+describe("the app's own tiles", () => {
+  const at = 86_400_000, all = START_TILES.filter(name => name !== "canvas");
+  const wall = (names, size) => ({ startLayout: writeStart({ ...STARTER_LAYOUT, tiles: names.map(name => ({ name, size })) }) });
+  const files = ["Guest list.csv", "Plan.md"].map((title, index) => ({ id: `f${index}`, title, kind: "document", projectId: "p1", chatId: "c2", createdAt: now - at }));
+  const filled = {
+    artifacts: files, projects: [{ id: "p1", name: "Garden", description: "The spring plan", color: 1, createdAt: now, updatedAt: now }],
+    memories: [{ id: "m1", text: "Maya can't eat nuts", createdAt: now, updatedAt: now }], memorySuggestions: [],
+    connections: [{ app: "notion", name: "Notion", state: "ready", lastUsedAt: now }, { app: "slack", name: "Slack", state: "needs-attention", attention: "Sign in again" }],
+    plugins: [{ id: "weather", name: "Weather", description: "The next days", state: "included", examples: ["Will it rain on Friday?"] }],
+    schedules: [{ id: "s1", name: "Week in review", prompt: "", model: null, projectId: null, schedule: { kind: "daily" }, enabled: true, createdAt: now, updatedAt: now, nextRunAt: now + at, lastRunAt: null, lastRunChatId: null, runCount: 0, lastRunStatus: null }],
+  };
+  const front = name => $(`[data-tile="${name}"] .uc-face[data-now]`)?.textContent ?? "";
+
+  for (const size of ["medium", "wide", "large"]) it(`say something real at ${size}`, async t => {
+    await openStart(t, { settings: { ...wall(all, size), memoryEnabled: true }, ...filled });
+    await until(() => front("brief").includes("Two venues replied"), "Today is here");
+    const said = { brief: /Two venues replied/, today: /Pick a venue/, goals: /Compare venues/, jobs: /Weekly update/, schedules: /Week in review/, chat: /New chat.*Send the invoice|New chat.*Garden ideas/, projects: /Garden/, files: /Guest list/, memory: /1 ?thing remembered|Maya can't eat nuts/, connections: /Slack.*Sign in again/, skills: /1 ?skill ready|Weather/ };
+    for (const [name, words] of Object.entries(said)) assert.match(front(name), words, name);
+  });
+
+  it("say what there is on a small tile, and mark what needs repair", async t => {
+    await openStart(t, { settings: { ...wall(all, "small"), memoryEnabled: true }, ...filled });
+    const count = name => $(`[data-tile="${name}"] .uc-count`)?.textContent;
+    await until(() => count("goals"), "Today is here");
+    assert.deepEqual(["files", "projects", "schedules", "memory", "skills", "connections"].map(count), ["2", "1", "1", "1", "1", "1"]);
+    assert.ok(named("Open Connections, 1 connection to fix", $(".start")) ?? [...document.querySelectorAll(".start a")].find(node => /Connections.*fix/.test(node.getAttribute("aria-label") ?? "")), "the link says it in words");
+  });
+
+  it("say what to do while there is nothing yet", async t => {
+    await openStart(t, { settings: { ...wall(all, "medium"), memoryEnabled: true }, chats: [], memories: [], memorySuggestions: [] });
+    for (const name of ["files", "projects", "schedules", "memory", "skills", "connections"]) assert.ok(front(name).length > name.length + 12, `${name}: ${front(name)}`);
+  });
+
+  it("open what a row names, and the tile's own page anywhere else", async t => {
+    await openStart(t, { settings: wall(["chat"], "wide"), openChat: async () => {}, messages: { c2: [] }, loaded: { c2: true } });
+    const row = $('[data-tile="chat"] a.uc-row-link[href="/chat/c2"]');
+    assert.equal(row.textContent || row.getAttribute("aria-label"), "Garden ideas");
+    await act(async () => row.click());
+    await until(() => !$(".start"), "the chat is open");
+  });
+
+  it("stay still once that is turned off", async t => {
+    await openStart(t, { settings: wall(["chat"], "medium") });
+    await act(async () => app.getState().patchSettings({ tilesTurn: false }));
+    assert.equal(db.user().settings.tilesTurn, false);
+    await act(async () => app.getState().patchSettings({ tilesTurn: true }));
+    assert.equal(db.user().settings.tilesTurn, true);
+  });
+});
+
 describe("editing tiles", () => {
   const edit = async (t, options) => { await openStart(t, options); await press("Edit tiles"); };
   const options = async name => {
@@ -142,15 +192,15 @@ describe("editing tiles", () => {
     assert.deepEqual(tiles(), starter);
     await options("projects");
     await press("Move earlier");
-    await until(() => savedTiles()?.[6] === "projects small", "the move is saved");
-    assert.match(document.body.textContent, /Projects is now tile 7 of 13/);
+    await until(() => savedTiles()?.[7] === "projects medium", "the move is saved");
+    assert.match(document.body.textContent, /Projects is now tile 8 of 15/);
     assert.ok($('[role="dialog"]'), "the options stay open for the next step");
-    await press("Medium");
-    await until(() => savedTiles()?.[6] === "projects medium", "the size is saved");
+    await press("Wide");
+    await until(() => savedTiles()?.[7] === "projects wide", "the size is saved");
     await press("Remove from Start");
-    await until(() => savedTiles()?.length === 12, "the removal is saved");
+    await until(() => savedTiles()?.length === 14, "the removal is saved");
     assert.deepEqual(tiles(), savedTiles());
-    await until(() => document.activeElement?.id === "start-tile-schedules", "focus is on the next tile");
+    await until(() => document.activeElement?.id === "start-tile-files", "focus is on the next tile");
   });
 
   it("does nothing past either end", async t => {

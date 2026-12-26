@@ -1,18 +1,47 @@
 import { SUPPORTED_LOCALES, type Locale } from "@shared/brand";
-import type { TextSize, ThemeChoice } from "@shared/types";
+import { THEME_COLORS, type TextSize, type ThemeChoice, type ThemeColor, themeColorOf } from "@shared/types";
+import { Check } from "lucide-react";
+import { RadioGroup } from "radix-ui";
 import { useEffect, useState } from "react";
 import { Card, Segmented, Select, SettingRow, Switch, TextInput } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { Section } from "./SectionFrame";
 
+/** One square per color, each in its own color (see .swatch in src/design/colors.css). The name of the chosen one is below them. */
+function ColorChoice({ value, onChange }: { value: ThemeColor; onChange: (color: ThemeColor) => void }) {
+  const t = useT();
+  return (
+    <>
+      <RadioGroup.Root value={value} onValueChange={(next) => onChange(themeColorOf(next))} aria-label={t("settings.appearance.color")} className="grid w-fit grid-cols-4 gap-2 sm:grid-cols-8">
+        {THEME_COLORS.map((color) => (
+          <RadioGroup.Item
+            key={color}
+            value={color}
+            data-color={color}
+            aria-label={t(`settings.appearance.color.${color}`)}
+            className="swatch grid size-9 place-items-center rounded-md bg-tile-accent text-white transition-[filter] forced-color-adjust-none hover:brightness-90 pointer-coarse:size-[44px]"
+          >
+            <RadioGroup.Indicator>
+              <Check className="size-5" strokeWidth={3} aria-hidden />
+            </RadioGroup.Indicator>
+          </RadioGroup.Item>
+        ))}
+      </RadioGroup.Root>
+      <p className="mt-2 ui-hint text-ink-2" aria-hidden>{t(`settings.appearance.color.${value}`)}</p>
+    </>
+  );
+}
+
 export function AppearanceSection() {
   const t = useT();
   const locale = useApp(state => state.settings.locale);
   const theme = useApp((s) => s.settings.theme);
+  const color = useApp((s) => themeColorOf(s.settings.themeColor));
   const textSize = useApp((s) => s.settings.textSize);
   const canvas = useApp((s) => s.settings.canvas === true);
   const start = useApp((s) => s.settings.start !== false);
+  const turns = useApp((s) => s.settings.tilesTurn !== false);
   const profileName = useApp((s) => s.settings.profileName);
   const [name, setName] = useState(profileName);
 
@@ -54,6 +83,9 @@ export function AppearanceSection() {
             ]}
           />
         </SettingRow>
+        <SettingRow title={t("settings.appearance.color")} description={t("settings.appearance.colorDesc")}>
+          <ColorChoice value={color} onChange={(next) => void useApp.getState().patchSettings({ themeColor: next })} />
+        </SettingRow>
         <SettingRow title={t("settings.appearance.textSize")} description={t("settings.appearance.textSizeDesc")}>
           <Segmented<TextSize>
             label={t("settings.appearance.textSize")}
@@ -69,6 +101,9 @@ export function AppearanceSection() {
         </SettingRow>
         <SettingRow title={t("settings.appearance.start")} description={t("settings.appearance.startDesc")}>
           <Switch checked={start} onChange={(on) => void useApp.getState().patchSettings({ start: on })} label={t("settings.appearance.start")} />
+        </SettingRow>
+        <SettingRow title={t("settings.appearance.turn")} description={t("settings.appearance.turnDesc")}>
+          <Switch checked={turns} onChange={(on) => void useApp.getState().patchSettings({ tilesTurn: on })} label={t("settings.appearance.turn")} />
         </SettingRow>
         <SettingRow title={t("settings.appearance.canvas")} description={t("settings.appearance.canvasDesc")}>
           <Switch checked={canvas} onChange={(on) => void useApp.getState().patchSettings({ canvas: on })} label={t("settings.appearance.canvas")} />

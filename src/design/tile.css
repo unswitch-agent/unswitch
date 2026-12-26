@@ -10,26 +10,29 @@
   height: 100%;
   min-width: 0;
   flex-direction: column;
-  background: var(--bg);
+  background: radial-gradient(150% 34rem at 28% -7rem, var(--light), transparent) var(--bg);
   container: page / inline-size;
+  isolation: isolate;
   timeline-scope: --page-scroll;
   overflow: hidden;
 }
-/* Decoration. It drifts behind the tiles as they scroll, where the browser can do that without a script. */
-.page::before {
+/* Decoration in two layers. They drift behind the tiles as they scroll, the far one slower, where the browser can do that without a script. */
+.page::before, .page::after {
   position: absolute;
   inset: 0 0 -9rem;
   background: var(--shape);
   content: "";
+  opacity: 0.7;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2400 800' preserveAspectRatio='xMinYMin slice'%3E%3Cpath d='M400 240h250v147h236V240h250v456a368 368 0 0 1-736 0zM1600-96h250V51h236V-96h250v456a368 368 0 0 1-736 0z'/%3E%3C/svg%3E") top left / auto 100% repeat-x;
   pointer-events: none;
 }
+.page::after { --far: -4rem; z-index: -1; background: var(--shape-2); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2400 800' preserveAspectRatio='xMinYMin slice'%3E%3Cpath d='M1440 16v288a238 238 0 0 1-476 0h123a115 115 0 0 0 230 0V16zM240 208v288a238 238 0 0 1-476 0h123a115 115 0 0 0 230 0V208zM2640 208v288a238 238 0 0 1-476 0h123a115 115 0 0 0 230 0V208z'/%3E%3C/svg%3E"); }
 @media (prefers-reduced-motion: no-preference) {
   @supports (timeline-scope: --page-scroll) {
-    .page::before { animation: page-drift linear both; animation-timeline: --page-scroll; }
+    .page::before, .page::after { animation: page-drift linear both; animation-timeline: --page-scroll; }
   }
 }
-@keyframes page-drift { to { transform: translateY(-9rem); } }
+@keyframes page-drift { to { transform: translateY(var(--far, -9rem)); } }
 
 .page-scroll { position: relative; display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden auto; scroll-timeline: --page-scroll block; }
 .page-head { position: relative; display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 1.5rem; padding: 0.375rem var(--pad) 0.625rem; }
@@ -140,7 +143,7 @@ details[open] > summary:not(.list-none)::before { rotate: 90deg; }
 /* Slides in over the page, which moves aside a little. */
 .menu-sheet[data-state="open"] { animation: menu-in 0.42s var(--ease); }
 .menu-sheet[data-state="closed"] { animation: menu-in 0.26s cubic-bezier(0.4, 0, 0.8, 0.4) reverse forwards; }
-.menu-scrim { background: rgb(10 19 38 / 0.6); }
+.menu-scrim { background: color-mix(in oklab, color-mix(in oklab, var(--tile-deep), #000 42%) 60%, transparent); }
 .menu-scrim[data-state="open"] { animation: fade 0.3s ease-out; }
 .menu-scrim[data-state="closed"] { animation: fade 0.26s ease-in reverse forwards; }
 .menu-beside { display: flex; min-width: 0; flex: 1; transition: translate 0.5s var(--ease); }

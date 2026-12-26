@@ -1,6 +1,7 @@
 // The Inbox page's mail: who wrote, about what and when, for the newest messages of each account, and the text of one the
 // person opens. mail-store.ts keeps what was read, so the next look at it is immediate. Reading never marks anything as read.
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { mailRef, readMailRef, type MailPlace } from "../../shared/page-changes.ts";
 import { accountOnly, type FolderPage, type FolderRole, type InboxSource, isFreeToRead, isMailApp, type MailFolder, type MailFound, MAX_MAIL_QUERY, MAX_PAGE_MESSAGES, type OpenMessage, type PageAccount, type PageMessage, samePageAccount } from "../../shared/pages.ts";
 import { translator } from "../../shared/messages.ts";
@@ -14,6 +15,7 @@ import { hostedReader } from "./hosted.ts";
 import { hostedFolders, hostedMail, hostedMessage, type MailRow, type MailWish } from "./hosted-mail.ts";
 import { mailHtml } from "./mail-html.ts";
 import { findByMessageId, findMail, keepFolders, keepList, keepText, mailBox, type MailText } from "./mail-store.ts";
+import { lookEvery, Pace } from "./pace.ts";
 import { PageError } from "./page-error.ts";
 import { type Look, lookAt, pageRefresher } from "./refresh.ts";
 import { connected, inboxShelf } from "./shown-accounts.ts";
@@ -108,15 +110,31 @@ export async function inboxFolders(userId: string, account: PageAccount, kept = 
   return { folders };
 }
 
-/** The newest messages of one folder. `kept`: as they were last time, when they are known. */
-export async function folderMessages(userId: string, account: PageAccount, folder: string, kept = false): Promise<FolderPage> {
-  const known = keptOf(userId, account).lists.get(folder);
-  if (kept && known) return known;
-  const answer = await lookAt(inboxShelf, userId, account, look => newest(userId, look, { folder }));
-  if (!answer) throw new PageError(409, "This folder could not be read.");
-  const page: FolderPage = { messages: listed(userId, account, answer.found), ...(answer.found.length >= MAX_PAGE_MESSAGES ? { partial: true } : {}), checkedAt: Date.now() };
-  keepList(user(userId), account, folder, page);
-  return page;
+const folderPace = new Pace();
+/**
+ * The newest messages of one folder. `kept`: as they were last time, when they are known. `due`: the same, unless the
+ * folder is open for long enough to be looked at again. Nobody asked for that look, so when it fails the known ones stay.
+ */
+export async function folderMessages(userId: string, account: PageAccount, folder: string, when: "now" | "kept" | "due" = "now"): Promise<FolderPage> {
+  const known = () => keptOf(userId, account).lists.get(folder);
+  const last = known(), key = JSON.stringify([userId, accountOnly(account), folder]), now = Date.now();
+  if (last && (when === "kept" || when === "due" && !folderPace.due(key, lookEvery("page", isFreeToRead(account.app)), now, last.checkedAt))) return last;
+  for (let round = 1; ; round++) {
+    const before = refreshInbox.changes(userId, account);
+    folderPace.began(key, now);
+    const answer = await lookAt(inboxShelf, userId, account, look => newest(userId, look, { folder }), { quiet: when === "due" });
+    folderPace.ended(key, !!answer);
+    const overtaken = refreshInbox.changes(userId, account) !== before, list = known();
+    // The known list followed whatever overtook this look, and the look itself may not have. Without one it is read again.
+    if (list && (overtaken || !answer && when === "due")) return list;
+    if (!answer) throw new PageError(409, "This folder could not be read.");
+    if (overtaken && round < 3) continue;
+    const page: FolderPage = { messages: listed(userId, account, answer.found), ...(answer.found.length >= MAX_PAGE_MESSAGES ? { partial: true } : {}), checkedAt: Date.now() };
+    // Nothing is written for a folder that is as it was.
+    if (list && isDeepStrictEqual({ ...list, checkedAt: page.checkedAt }, page)) list.checkedAt = page.checkedAt;
+    else keepList(user(userId), account, folder, page);
+    return page;
+  }
 }
 
 /** Where to look when no folder is named. A mail server searches one folder at a time, so the ones people file things in come first. */
@@ -179,14 +197,17 @@ async function textOf(userId: string, { account, signal, run }: Look, place: Mai
 }
 
 const reading = new Set<string>();
+/** What was asked for ahead, for each account's texts. One that didn't come, or was too long to keep, waits until someone opens it. */
+const askedAhead = new WeakMap<object, ReadonlySet<string>>();
 /** Reads the text of the newest messages before anyone opens them, from accounts where that costs nothing. */
 export async function readAhead(userId: string): Promise<void> {
   const state = user(userId);
   await Promise.all(inboxShelf.read(state).map(async source => {
     const { app } = source, account = accountOnly(source), key = JSON.stringify(account);
     if (source.problem || reading.has(key) || !isFreeToRead(app) || !isMailApp(app)) return;
-    const { texts } = mailBox(state, account);
-    const missing = source.messages.slice(0, AHEAD).flatMap(({ ref }) => { const place = texts.has(ref) ? undefined : readMailRef(app, ref); return place && "uid" in place ? [place] : []; });
+    const { texts } = mailBox(state, account), newest = source.messages.slice(0, AHEAD), before = askedAhead.get(texts);
+    const missing = newest.flatMap(({ ref }) => { const place = texts.has(ref) || before?.has(ref) ? undefined : readMailRef(app, ref); return place && "uid" in place ? [place] : []; });
+    askedAhead.set(texts, new Set(newest.map(({ ref }) => ref)));
     reading.add(key);
     try {
       for (let index = 0; index < missing.length; index += MAX_MAIL_READ_BATCH) {

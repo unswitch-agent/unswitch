@@ -1,6 +1,6 @@
 import type { TileTone } from "@unswitch/cards/tiles";
 import { Brain, CalendarClock, CalendarDays, Files, FolderClosed, Hammer, Inbox, LayoutGrid, ListChecks, type LucideIcon, NotebookPen, PanelsTopLeft, Plug, Settings, SquarePen, Sun, Sunrise, Target, Wand } from "lucide-react";
-import { type AppTabName, type AppTileName, readStart, START_TILES, STARTER_LAYOUT, type StartLayout, type StartTab, type StartTileName, writeStart } from "@shared/start-layout";
+import { type AppTabName, type AppTileName, readStart, STARTER_LAYOUT, type StartLayout, type StartTab, type StartTileName, writeStart } from "@shared/start-layout";
 import { isTileId, type SavedTile, typeOfTile } from "@shared/tiles";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
@@ -14,7 +14,7 @@ export const PLACES: Record<AppTileName | AppTabName, Place> = {
   brief: { label: "today.item.brief", icon: Sunrise, to: "/today", tone: "accent" },
   goals: { label: "start.goals", icon: Target, to: "/today", tone: "paper" },
   jobs: { label: "start.jobs", icon: Hammer, to: "/today", tone: "deep" },
-  chat: { label: "nav.newChat", icon: SquarePen, to: "/", tone: "tint" },
+  chat: { label: "start.chats", icon: SquarePen, to: "/", tone: "tint" },
   today: { label: "nav.today", icon: Sun, to: "/today", tone: "deep" },
   projects: { label: "nav.projects", icon: FolderClosed, to: "/projects", tone: "tint" },
   schedules: { label: "nav.schedules", icon: CalendarClock, to: "/schedules", tone: "paper" },
@@ -27,9 +27,6 @@ export const PLACES: Record<AppTileName | AppTabName, Place> = {
   settings: { label: "nav.settings", icon: Settings, to: "/settings", tone: "deep" },
 };
 const TILE_ICONS: Partial<Record<string, LucideIcon>> = { tile_calendar: CalendarDays, tile_tasks: ListChecks, tile_inbox: Inbox };
-
-/** A live tile shows content. A shortcut shows a name and, at most, a count. */
-export const isLive = (name: StartTileName) => isTileId(name) || START_TILES[name].some(size => size === "wide");
 
 export interface Found { name: string; icon: LucideIcon; to: string; saved?: SavedTile }
 

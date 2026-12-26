@@ -135,9 +135,12 @@ const ENDINGS: readonly (readonly [TileFileKind, RegExp])[] = [
 ];
 
 /** What a saved result looks like on a tile, read from its own content. Its name is written on the tile already, so this leaves it out. */
+const endingOf = (file: Pick<Artifact, "title">) => /\.([a-z0-9]{1,5})$/i.exec(file.title)?.[1]?.toLowerCase();
+/** Which of the drawings stands for this file. */
+export const fileKind = (file: Pick<Artifact, "title" | "kind">): TileFileKind => ENDINGS.find(([, pattern]) => pattern.test(endingOf(file) ?? ""))?.[0] ?? PLAIN[file.kind];
+
 export function fileTile(file: Artifact): { content: TileContent; tone: TileTone } {
-  const ending = /\.([a-z0-9]{1,5})$/i.exec(file.title)?.[1]?.toLowerCase();
-  const kind = ENDINGS.find(([, pattern]) => pattern.test(ending ?? ""))?.[0] ?? PLAIN[file.kind];
+  const ending = endingOf(file), kind = fileKind(file);
   const plain = { content: { type: "file", kind, title: ending ?? file.kind } as const, tone: "deep" } as const;
   switch (file.kind) {
     case "visual": {

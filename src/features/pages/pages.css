@@ -39,3 +39,6 @@
 .mail-acts:empty { display: none; }
 .mail-why { flex-basis: 100%; font-size: 0.875rem; color: var(--ink-3); text-align: start; }
 .mail-acts + .mail-why { padding: 0.375rem 0.75rem 0.5rem; }
+
+/* Steady.tsx keeps these rows in place in every browser. One that does it by itself would do it twice. */
+.uc-inbox-list, .uc-hours { overflow-anchor: none; }

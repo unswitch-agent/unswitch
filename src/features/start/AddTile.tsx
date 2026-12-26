@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 import { useNavigate } from "react-router";
 import type { StartTileName } from "@shared/start-layout";
 import { isTileId, MAX_TILE_INSTRUCTIONS } from "@shared/tiles";
-import { isLive, usePlaces } from "@/app/places";
+import { usePlaces } from "@/app/places";
 import { Button, Field, Modal, TextArea } from "@/design/ui";
 import { type Refresh, RefreshFields, refreshFor } from "@/features/tiles/RefreshFields";
 import { changeTile, MADE_TYPES, type MadeType, tilePath } from "@/features/tiles/savedTiles";
@@ -66,8 +66,7 @@ export function AddTile({ missing, onAdd, onClose }: { missing: readonly StartTi
   };
   const groups = [
     { title: t("start.kinds.saved"), names: missing.filter(isTileId) },
-    { title: t("start.kinds.live"), names: missing.filter(name => !isTileId(name) && isLive(name)) },
-    { title: t("start.kinds.shortcut"), names: missing.filter(name => !isLive(name)) },
+    { title: t("start.kinds.own"), names: missing.filter(name => !isTileId(name)) },
   ];
   return (
     <Modal open onOpenChange={open => { if (!open) onClose(); }} title={t("start.add")} size="lg"

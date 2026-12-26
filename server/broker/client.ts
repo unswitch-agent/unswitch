@@ -185,6 +185,7 @@ export class BrokerClient {
   private pending = new Map<number, PendingCall>();
   private children = new Map<string, BrokerChildHandle>();
   private shutdownListeners = new Set<() => void>();
+  private answerListeners = new Set<(method: string, request: Record<string, unknown>, result: unknown) => void>();
   private hostEventListeners = new Set<
     (event: "fastforward_hotkey" | "hardware_escape" | "observation_activity" | "permissions_changed", payload?: Record<string, unknown>) => void
   >();
@@ -298,6 +299,12 @@ export class BrokerClient {
     return () => { this.shutdownListeners.delete(listener); };
   }
 
+  /** Told about every request a connected account answered, whoever made it. */
+  onAnswer(listener: (method: string, request: Record<string, unknown>, result: unknown) => void): () => void {
+    this.answerListeners.add(listener);
+    return () => { this.answerListeners.delete(listener); };
+  }
+
   onHostEvent(
     listener: (event: "fastforward_hotkey" | "hardware_escape" | "observation_activity" | "permissions_changed", payload?: Record<string, unknown>) => void,
   ): () => void {
@@ -341,6 +348,10 @@ export class BrokerClient {
         const scope = authority && policy ? { ...policy, id: authority } : policy;
         const result = await this.sendRequest<T>("connector.dispatch", { id }, opts, scope);
         if (authority) policy?.direct?.observe?.(method, payload, result);
+        for (const fn of this.answerListeners) {
+          // The account has done it by now. A listener that fails must not make it look undone, or it would be done twice.
+          try { fn(method, payload, result); } catch { console.warn("A page could not follow a change in an account."); }
+        }
         return result;
       } catch (err) {
         await this.sendRequest("connector.discard", { id }, { signal: AbortSignal.timeout(5_000) }).catch(() => {});

@@ -4,7 +4,7 @@ import { TASK_STATUSES } from "@unswitch/cards/tiles";
 import { downloadName, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { isMessageId } from "../../shared/mail-link.ts";
 import { readEventChange, readMailChange, readOutgoingMail, readPictures } from "../../shared/page-changes.ts";
-import type { PageAccount, PageSource } from "../../shared/pages.ts";
+import { accountOnly, type NothingNew, type PageAccount, type PageSource, SEEN_ON, type SeenOn } from "../../shared/pages.ts";
 import { pictureKind } from "../files/picture-kind.ts";
 import { refreshCalendar } from "../pages/calendar.ts";
 import { changeEvent } from "../pages/event-changes.ts";
@@ -23,15 +23,15 @@ import { oneOf, parseJsonObject, plainError } from "./validation.ts";
 const uid = LOCAL_USER;
 export const pageRoutes = new Hono<{ Variables: { permissionUpdated?: boolean } }>();
 
-type Look = { force?: boolean; free?: boolean };
+type Look = { force?: boolean; seen?: SeenOn };
 /** A page that shows accounts: how to change which ones, and how to look at them again. */
-const accountPage = <S extends PageSource>(shelf: Shelf<S>, refresh: (userId: string, look?: Look) => Promise<{ sources: S[] }>) => ({
+const accountPage = <S extends PageSource>(shelf: Shelf<S>, refresh: (userId: string, look?: Look) => Promise<{ sources: S[]; revision: number }>) => ({
   name: shelf.page, refresh, show: (accounts: PageAccount[], on: boolean) => showAccounts(shelf, uid, accounts, on),
 });
 const ACCOUNT_PAGES = [accountPage(calendarShelf, refreshCalendar), accountPage(inboxShelf, async (userId, look) => {
   const page = await refreshInbox(userId, look);
-  // The person is looking at their mail, so what they open next can be there already. Start only shows the list.
-  if (!look?.free) void readAhead(userId);
+  // The person is looking at their mail, so what they open next can be there already. Anywhere else only shows the list.
+  if ((look?.seen ?? "page") === "page") void readAhead(userId);
   return page;
 })];
 const pageOf = (c: Context) => ACCOUNT_PAGES.find(page => page.name === c.req.param("page"));
@@ -52,7 +52,10 @@ pageRoutes.post("/pages/:page/refresh", async c => {
   const page = pageOf(c);
   if (!page) return c.notFound();
   const body = await parseJsonObject(c);
-  return c.json(await page.refresh(uid, { force: body?.force === true, free: body?.free === true }));
+  const { sources, revision } = await page.refresh(uid, { force: body?.force === true, seen: oneOf(body?.seen, SEEN_ON) });
+  // A window asks every minute and mostly has everything already.
+  return c.json(body?.have === revision
+    ? { revision, looked: sources.map(source => ({ ...accountOnly(source), checkedAt: source.checkedAt })) } satisfies NothingNew : { sources, revision });
 });
 
 async function reply(c: Context, work: () => Promise<unknown>) {
@@ -91,7 +94,7 @@ pageRoutes.post("/pages/inbox/folders", async c => {
 });
 pageRoutes.post("/pages/inbox/folder", async c => {
   const { body, account } = await askedAccount(c);
-  return reply(c, () => account && isFolder(body?.folder) ? folderMessages(uid, account, body.folder, body.kept === true) : noAccount());
+  return reply(c, () => account && isFolder(body?.folder) ? folderMessages(uid, account, body.folder, body.due === true ? "due" : body.kept === true ? "kept" : "now") : noAccount());
 });
 /** In all accounts, or in the one folder that is open. */
 pageRoutes.post("/pages/inbox/search", async c => {

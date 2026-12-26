@@ -6,6 +6,10 @@ import { calDavRange } from "../server/connectors/direct/caldav-page.ts";
 import { connectDirectAccount, removeDirectAccountAsync } from "../server/connectors/direct/index.ts";
 import { listDirectSecrets } from "../server/connectors/direct/store.ts";
 import { digest } from "../server/broker/read-scopes.ts";
+import { refreshCalendar } from "../server/pages/calendar.ts";
+import { refreshInbox } from "../server/pages/inbox.ts";
+import { noticeChange } from "../server/pages/noticed-changes.ts";
+import { calendarShelf, inboxShelf, showAccounts, shownPages } from "../server/pages/shown-accounts.ts";
 import { chooseTasksNote, moveTasksToNote, newTask, setTask, tasksPage } from "../server/pages/tasks.ts";
 import { createNoteAsync, readNoteAsync, writeNoteAsync } from "../server/notes/store.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
@@ -83,6 +87,72 @@ it("keeps an Outlook choice for the calendar away from its mail", { timeout: 20_
   grants.revoke("Composio");
   assert.deepEqual(await saved(), [], "signing out does not");
   await assert.rejects(ask("OUTLOOK_LIST_EVENTS"));
+});
+
+const hostedTools = [{ name: "COMPOSIO_MULTI_EXECUTE_TOOL", inputSchema: { type: "object", properties: { tools: { type: "array", items: { type: "object", properties: { tool_slug: { type: "string" }, arguments: { type: "object" }, account: { type: "string" } } } } } } }];
+it("asks hosted accounts seldom, not at all away from their page and Start, and once after a change", { timeout: 30_000 }, async t => {
+  resetUser(LOCAL_USER);
+  const asked: string[] = [];
+  const broker = startTestBroker({ reviewPermissionForTest: async p => { asked.push(p.category); return "once"; } });
+  t.after(() => { broker.vault.writeBlob("composio:oauth", undefined); broker.close(); resetUser(LOCAL_USER); });
+  broker.vault.writeBlob("composio:oauth", { brokerEnrollment: "fixture" });
+  broker.client.onAnswer(noticeChange);
+  const sent: [slug: string, account: string][] = [];
+  let failing = "";
+  const { grants } = broker.broker["transactions"], composio = broker.broker["composio"];
+  t.mock.method(composio, "composioListTools", async () => hostedTools);
+  t.mock.method(composio, "composioCallTool", async (_name: string, args: { tools: { tool_slug: string; account: string }[] }) => {
+    sent.push(...args.tools.map(({ tool_slug, account }): [string, string] => [tool_slug, account]));
+    const data = (slug: string) => slug === "GOOGLECALENDAR_LIST_CALENDARS" ? { items: ["me@example.test", "team@group.calendar.example", "off@group.calendar.example"].map((id, index) => ({ id, primary: !index, selected: index < 2 })) }
+      : slug === "GOOGLECALENDAR_EVENTS_LIST" ? { items: [] } : slug === "OUTLOOK_LIST_EVENTS" || slug === "OUTLOOK_LIST_MESSAGES" ? { value: [] } : { messages: [] };
+    return { text: "", structured: { results: args.tools.map(({ tool_slug }, index) => ({ index, tool_slug, response: tool_slug === failing ? { successful: false, error: "No such message" } : { successful: true, data: data(tool_slug) } })) } };
+  });
+  grants.revoke();
+  const accounts = { gmail: "ca_gmail_primary", "google-calendar": "ca_calendar_primary", outlook: "ca_outlook_primary" };
+  for (const conn of user(LOCAL_USER).connections) for (const [app, id] of Object.entries(accounts)) if (conn.app === app)
+    Object.assign(conn, { state: "ready", connector: "composio", access: "ask", accounts: [{ id, composioId: id, label: app + "@example.test", status: "active", connectedAt: 1 }, { id: id + "_2", composioId: id + "_2", label: "other@example.test", status: "active", connectedAt: 1 }] });
+  const gmail = { app: "gmail", accountId: accounts.gmail } as const, google = { app: "google-calendar", accountId: accounts["google-calendar"] } as const, outlook = { app: "outlook", accountId: accounts.outlook } as const;
+  grants.pageSettings("inbox", { show: true, accounts: [gmail, outlook] }, () => true)?.();
+  grants.pageSettings("calendar", { show: true, accounts: [google, outlook] }, () => true)?.();
+  showAccounts(inboxShelf, LOCAL_USER, [gmail, outlook], true);
+  showAccounts(calendarShelf, LOCAL_USER, [google, outlook], true);
+  const begun = Date.now(), at = (minutes: number) => begun + minutes * 60_000;
+  const look = async (seen: "page" | "start" | "elsewhere", minutes: number) => { sent.length = 0; await Promise.all([refreshInbox(LOCAL_USER, { seen }, at(minutes)), refreshCalendar(LOCAL_USER, { seen }, at(minutes))]); return sent.length; };
+  assert.equal(await look("elsewhere", 0), 0, "not even the first time");
+  // One request for each mailbox and for Outlook's calendar. Google wants its list first, and then each calendar.
+  assert.equal(await look("start", 0), 3 + 1 + 2);
+  assert.deepEqual(sent.map(([slug]) => slug).sort(), ["GMAIL_FETCH_EMAILS", "GOOGLECALENDAR_EVENTS_LIST", "GOOGLECALENDAR_EVENTS_LIST", "GOOGLECALENDAR_LIST_CALENDARS", "OUTLOOK_LIST_EVENTS", "OUTLOOK_LIST_MESSAGES"]);
+  assert.deepEqual([...shownPages(user(LOCAL_USER)).inbox.sources, ...shownPages(user(LOCAL_USER)).calendar.sources].map(source => source.problem), [undefined, undefined, undefined, undefined]);
+  for (const [seen, minutes, requests] of [["page", 4, 0], ["start", 14, 0], ["elsewhere", 60, 0], ["page", 5, 6], ["start", 19, 0], ["start", 20, 6]] as const) assert.equal(await look(seen, minutes), requests, `${seen}, minute ${minutes}`);
+  // Now the assistant changes something in some of them.
+  sent.length = 0;
+  const event = { calendar_id: "primary", summary: "Offsite", start_datetime: "2026-12-28T10:00:00Z", end_datetime: "2026-12-28T11:00:00Z" };
+  const run = (...tools: [slug: string, account: string][]) => withProviderDispatch(() => {}, undefined, () => getBrokerClient().call("composio.callTool", { name: "COMPOSIO_MULTI_EXECUTE_TOOL",
+    args: { sync_response_to_workbench: false, tools: tools.map(([tool_slug, account]) => ({ tool_slug, arguments: tool_slug.startsWith("GOOGLE") ? event : { user_id: "me", message_id: "msg_fixture_0001", ...(tool_slug === failing ? { is_read: true } : {}) }, account })) } }));
+  await run(["GMAIL_MOVE_TO_TRASH", accounts.gmail]);
+  await run(["GMAIL_ADD_LABEL_TO_EMAIL", accounts.gmail], ["GMAIL_MOVE_TO_TRASH", accounts.gmail + "_2"], ["GMAIL_FETCH_EMAILS", accounts.gmail]);
+  await run(["GOOGLECALENDAR_CREATE_EVENT", accounts["google-calendar"]]);
+  failing = "OUTLOOK_UPDATE_EMAIL";
+  await run(["OUTLOOK_UPDATE_EMAIL", accounts.outlook]);
+  assert.equal(refreshInbox.changes(LOCAL_USER, outlook), 0, "a step that failed changed nothing");
+  sent.length = 0;
+  asked.length = 0;
+  await new Promise(resolve => setTimeout(resolve, 2_600));
+  assert.deepEqual(sent.map(String).sort(), [["GMAIL_FETCH_EMAILS", accounts.gmail], ...["EVENTS_LIST", "EVENTS_LIST", "LIST_CALENDARS"].map(name => ["GOOGLECALENDAR_" + name, accounts["google-calendar"]])].map(String), "one look at each account that changed, and at no other");
+  assert.deepEqual(asked, []);
+  // The next change follows soon after. That look costs a request too, so it waits a little. A listener that fails doesn't undo it.
+  const warned = t.mock.method(console, "warn", () => {}), stop = broker.client.onAnswer(() => { throw new Error("A broken page"); });
+  await run(["GMAIL_MOVE_TO_TRASH", accounts.gmail]);
+  stop();
+  assert.equal(warned.mock.callCount(), 1);
+  sent.length = 0;
+  await new Promise(resolve => setTimeout(resolve, 2_600));
+  assert.deepEqual(sent, []);
+  // A message with files goes out by transfer. Only its last step sends it.
+  const before = refreshInbox.changes(LOCAL_USER, outlook), counts = [];
+  noticeChange("composio.transferBegin", { plan: outlook }, "transfer-1");
+  for (const action of ["upload", "deliver", "deliver"]) { noticeChange("composio.transferStep", { id: "transfer-1", action }, {}); counts.push(refreshInbox.changes(LOCAL_USER, outlook) - before); }
+  assert.deepEqual(counts, [0, 1, 1]);
 });
 
 it("keeps tasks in the to-do note", { timeout: 30_000, skip: process.platform === "win32" ? "Requires OS file-worker sandbox (macOS Seatbelt or Linux bwrap)" : false }, async t => {
