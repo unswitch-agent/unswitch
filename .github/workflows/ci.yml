@@ -14,6 +14,7 @@ on:
         default: false
   schedule:
     # Touch main's Gondolin/QEMU/WSL2/reviewer caches every 4 days so GitHub's 7-day cache TTL never evicts them.
+    # Also run every policy check, including the long ones that pushes skip when their inputs already passed.
     - cron: '17 9 */4 * *'
 
 concurrency:
@@ -92,7 +93,6 @@ jobs:
           shellcheck -S error install.sh scripts/prepare-guest-toolchains.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
 
   policy-verification:
-    if: github.event_name != 'schedule'
     name: Verify policy kernel and permission models
     # Pin the compiler host too. The same rustc release on Linux and Apple
     # Silicon can produce different module bytes for wasm32-unknown-unknown.
@@ -105,6 +105,36 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22.24.0'
+      # Mutation tests and Kani proofs give the same result for the same inputs, so a pull request or a push
+      # to main skips them when those inputs passed before. scripts/policy-proof-key.mjs lists the inputs.
+      # Releases, the scheduled run and manual runs never look for an earlier pass. A failed or unclear
+      # step here leaves `passed` unset, and everything runs.
+      - name: Hash everything the long policy checks read
+        id: inputs
+        continue-on-error: true
+        run: |
+          key="$(node scripts/policy-proof-key.mjs)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Look for an earlier pass with the same inputs
+        id: earlier
+        if: steps.inputs.outputs.key != '' && !inputs.release && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/policy-proof.txt
+          key: policy-proof-v1-${{ steps.inputs.outputs.key }}
+      - name: Decide whether the long policy checks must run
+        id: proof
+        env:
+          KEY: ${{ steps.inputs.outputs.key }}
+          HIT: ${{ steps.earlier.outputs.cache-hit }}
+        run: |
+          if [ "$HIT" = true ] && [ -n "$KEY" ] && [ "$(cat "$RUNNER_TEMP/policy-proof.txt")" = "$KEY" ]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            echo "Skipping mutation tests and Kani proofs: inputs $KEY already passed." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Running mutation tests and Kani proofs." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Prepare the pinned Rust compiler and locked dependencies
         run: |
           rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown --no-self-update
@@ -119,8 +149,10 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: node scripts/check-decision-tables.mjs --diff-base "$BASE_REF"
       - name: Require detection of curated security regressions
+        if: steps.proof.outputs.passed != 'true'
         run: npm run check:mutations
       - name: Require zero surviving mutants on policy decision cores
+        if: steps.proof.outputs.passed != 'true'
         run: |
           cargo install --locked cargo-mutants --version 27.1.0
           npm run check:cargo-mutants
@@ -129,10 +161,27 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/quint" --ignore-scripts --no-audit --no-fund @informalsystems/quint@0.35.0
           UNSWITCH_QUINT_BIN="$RUNNER_TEMP/quint/node_modules/.bin/quint" npm run check:formal
       - name: Verify the Rust policy proofs
+        if: steps.proof.outputs.passed != 'true'
         run: |
           cargo install --locked kani-verifier --version 0.68.0
           cargo kani setup
           npm run verify:policy-kernel
+      # verify:policy-kernel also compares the evidence registry with production code, which is not in the hash.
+      - name: Compare the evidence registry with production code when the proofs are skipped
+        if: steps.proof.outputs.passed == 'true'
+        run: node scripts/check-policy-evidence.mjs
+      - name: Write down which inputs passed
+        if: steps.inputs.outputs.key != '' && steps.proof.outputs.passed != 'true'
+        env:
+          KEY: ${{ steps.inputs.outputs.key }}
+        run: printf '%s\n' "$KEY" > "$RUNNER_TEMP/policy-proof.txt"
+      - name: Save the pass for later runs
+        if: steps.inputs.outputs.key != '' && steps.proof.outputs.passed != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/policy-proof.txt
+          key: policy-proof-v1-${{ steps.inputs.outputs.key }}
 
   guest-linux:
     name: Build Gondolin on ubuntu-24.04
