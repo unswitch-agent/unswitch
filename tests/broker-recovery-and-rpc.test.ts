@@ -1445,7 +1445,7 @@ describe("Harness 2B: Broker RPC, downloads, LLM allowlist, Composio, CalDAV, we
     skip: process.platform !== "darwin" || !canRunLiveSandbox(),
     timeout: 20_000,
   }, async (t) => {
-    const { swiftSourceFiles } = await import("../server/desktop/observer-binary.ts");
+    const { observerBinary } = await import("../server/desktop/mac-helper-binary.ts");
     const { fileSha256 } = await import("../server/security/sealed-binary.ts");
     const { attachJsonLineReader } = await import("../server/workers/framing.mjs");
 
@@ -1475,7 +1475,7 @@ describe("Harness 2B: Broker RPC, downloads, LLM allowlist, Composio, CalDAV, we
 
     const swiftDir = join(process.cwd(), "plugins/fastforward/native");
     const h = createHash("sha256");
-    for (const name of swiftSourceFiles()) {
+    for (const name of observerBinary.sources()) {
       const f = join(swiftDir, name);
       if (existsSync(f)) {
         h.update(name);

@@ -1,5 +1,5 @@
 import { translator } from "../../shared/messages.ts";
-import { observerChildEnv } from "../../server/desktop/observer-binary.ts";
+import { observerChildEnv } from "../../server/desktop/mac-helper-binary.ts";
 import { promisify } from "node:util";
 import type { EventEmitter } from "node:events";
 import { type BrokerChildHandle, getBrokerClient } from "../../server/broker/client.ts";

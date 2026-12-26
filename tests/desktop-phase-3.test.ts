@@ -25,11 +25,8 @@ import { LIVE_TARGET_NOTICES } from "../server/desktop/window-title.ts";
 import { captureRedactedWindow } from "../plugins/fastforward/desktop-review.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
 import { sanitizeSpawnProfile, SpawnRefusedError } from "../server/broker/spawn-policy.ts";
-import {
-  INPUT_HELPER_BINARY_NAME,
-  resolveInputHelperBinary,
-  verifyInputHelperBinary,
-} from "../server/desktop/input-helper-binary.ts";
+import { inputHelperBinary } from "../server/desktop/mac-helper-binary.ts";
+import { verifyDigestFile } from "../server/security/sealed-binary.ts";
 import {
   ALL_MAC_PROFILES,
   buildDesktopInputMacProfile,
@@ -1234,23 +1231,23 @@ if (process.platform === "darwin") {
     const appPathVar = envName("APP_PATH");
     const prevAppPath = process.env[appPathVar];
     try {
-      const built = await resolveInputHelperBinary(dir);
+      const built = await inputHelperBinary.resolve(dir);
       assert.ok(built.path, built.error ?? "unswitch-input must compile cleanly");
-      const binHashFile = path.join(dir, `${INPUT_HELPER_BINARY_NAME}.bin.sha256`);
-      assert.equal(verifyInputHelperBinary(built.path, binHashFile), true);
+      const binHashFile = path.join(dir, "unswitch-input.bin.sha256");
+      assert.equal(verifyDigestFile(built.path, binHashFile), true);
 
       // Tampering the sealed digest must fail verification immediately.
       const fakeDigest = path.join(dir, "tampered.sha256");
       fs.writeFileSync(fakeDigest, "0".repeat(64) + "\n", { mode: 0o600 });
-      assert.equal(verifyInputHelperBinary(built.path, fakeDigest), false);
+      assert.equal(verifyDigestFile(built.path, fakeDigest), false);
 
       // Packaged-build fail-closed check: pointing UNSWITCH_APP_PATH at an unsigned/tampered bundle refuses to compile or run.
       const fakeBundle = path.join(dir, "Fake.app");
       fs.mkdirSync(path.join(fakeBundle, "Contents", "Resources", "runtime"), { recursive: true });
-      fs.copyFileSync(built.path, path.join(fakeBundle, "Contents", "Resources", "runtime", INPUT_HELPER_BINARY_NAME));
+      fs.copyFileSync(built.path, path.join(fakeBundle, "Contents", "Resources", "runtime", "unswitch-input"));
       fs.writeFileSync(path.join(fakeBundle, "Contents", "Resources", "input-helper.sha256"), "0".repeat(64) + "\n");
       process.env[appPathVar] = fakeBundle;
-      const bundledFail = await resolveInputHelperBinary(path.join(dir, "unused"));
+      const bundledFail = await inputHelperBinary.resolve(path.join(dir, "unused"));
       assert.equal(bundledFail.path, null, "Tampered packaged bundle must fail closed");
       if (prevAppPath === undefined) delete process.env[appPathVar];
       else process.env[appPathVar] = prevAppPath;

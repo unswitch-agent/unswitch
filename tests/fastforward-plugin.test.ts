@@ -817,7 +817,7 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
 
     // Observer binary verification checks regular file, POSIX mode, and SHA-256 integrity sidecar (macOS/POSIX).
     if (process.platform !== "win32") {
-      const { verifyObserverBinary } = await import("../server/desktop/observer-binary.ts");
+      const { verifyDigestFile } = await import("../server/security/sealed-binary.ts");
       const binDir = mkdtempSync(join(tmpdir(), "unswitch-obs-verify-"));
       try {
         const binFile = join(binDir, "unswitch-observer");
@@ -826,22 +826,22 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
         writeFileSync(binFile, payload, { mode: 0o700 });
         const digest = createHash("sha256").update(payload).digest("hex");
         writeFileSync(hashFile, `${digest}\n`, { mode: 0o600 });
-        assert.equal(verifyObserverBinary(binFile, hashFile), true);
+        assert.equal(verifyDigestFile(binFile, hashFile), true);
 
         // Tampering with the binary fails verification.
         writeFileSync(binFile, Buffer.from("#!/bin/sh\necho pwn\n"), { mode: 0o700 });
-        assert.equal(verifyObserverBinary(binFile, hashFile), false);
+        assert.equal(verifyDigestFile(binFile, hashFile), false);
 
         // World-writable binary fails verification even with matching hash.
         writeFileSync(binFile, payload, { mode: 0o700 });
         chmodSync(binFile, 0o777);
-        assert.equal(verifyObserverBinary(binFile, hashFile), false);
+        assert.equal(verifyDigestFile(binFile, hashFile), false);
 
         // Symlink fails verification.
         chmodSync(binFile, 0o700);
         const linkPath = join(binDir, "link-observer");
         symlinkSync(binFile, linkPath);
-        assert.equal(verifyObserverBinary(linkPath, hashFile), false);
+        assert.equal(verifyDigestFile(linkPath, hashFile), false);
       } finally {
         rmSync(binDir, { recursive: true, force: true });
       }

@@ -302,14 +302,14 @@ it("enrolls each feature only from Settings and discards runtime permission flag
 it("starts the compiled native observer inside its Mac profile without prompting for system access", {skip: process.platform !== "darwin", timeout: 180_000}, async t => {
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
-  const { resolveObserverBinary } = await import("../server/desktop/observer-binary.ts");
+  const { observerBinary } = await import("../server/desktop/mac-helper-binary.ts");
   const { wrapObserverCommand } = await import("../server/security/process-sandbox.ts");
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-observer-profile-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const code = join(dir, "child-work", "observer-code"), tmp = join(dir, "child-work", "observer-tmp");
   mkdirSync(code, { recursive: true });
   mkdirSync(tmp);
-  const binary = await resolveObserverBinary(code);
+  const binary = await observerBinary.resolve(code);
   assert.ok(binary.path, binary.error ?? "Missing native observer executable");
   const policy = { desktop: false, prompt: false, typed: false, ghost: false, endpoint: "", blocked: [], ownPorts: [] };
   const spec = wrapObserverCommand(binary.path, ["--check-permissions"], {

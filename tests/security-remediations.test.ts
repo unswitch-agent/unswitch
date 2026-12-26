@@ -335,8 +335,8 @@ describe("security audit remediation regressions", () => {
   });
 
   it("Fast-Forward observer bridge discovers Swift sources dynamically including RecorderWindowTarget.swift", async () => {
-    const { swiftSourceFiles } = await import("../server/desktop/observer-binary.ts");
-    const discovered = swiftSourceFiles().map((p) => p.split("/").at(-1)).sort();
+    const { observerBinary } = await import("../server/desktop/mac-helper-binary.ts");
+    const discovered = observerBinary.sources().map((p) => p.split("/").at(-1)).sort();
     const onDisk = readdirSync(join(process.cwd(), "plugins/fastforward/native"))
       .filter((f) => f.endsWith(".swift"))
       .sort();

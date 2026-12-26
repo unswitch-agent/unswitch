@@ -48,7 +48,7 @@ import {
 import type { LiveActionState } from "../desktop/live-action-state.ts";
 import { LIVE_TARGET_NOTICES, sameWindowDocument } from "../desktop/window-title.ts";
 import { MAX_STANDARD_BODY_BYTES } from "../security/http-gateway.ts";
-import { observerChildEnv, resolveObserverBinary } from "../desktop/observer-binary.ts";
+import { observerBinary, observerChildEnv } from "../desktop/mac-helper-binary.ts";
 import { spawnWrapped, wrapComputerUseCommand, wrapObserverCommand, type WrappedSpawn } from "../security/process-sandbox.ts";
 import { brokerDirectory } from "../store/private.ts";
 import { desktopChatKey, desktopScope, isDesktopScope } from "./desktop-state.ts";
@@ -158,7 +158,7 @@ async function inspectTargetMac(
   if (process.platform !== "darwin") {
     return { ok: false, errorCode: "UNSUPPORTED_PLATFORM" };
   }
-  const resolved = await resolveObserverBinary(path.join(opts.dataDir, "child-work", "observer-code"));
+  const resolved = await observerBinary.resolve(path.join(opts.dataDir, "child-work", "observer-code"));
   const binary = resolved.path;
   if (!binary) {
     return { ok: false, errorCode: "OBSERVER_UNAVAILABLE" };

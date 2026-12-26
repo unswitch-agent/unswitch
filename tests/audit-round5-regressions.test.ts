@@ -56,7 +56,7 @@ import { splitPunctuation } from "../server/voice/g2p-shared.mjs";
 import { MAX_PHONEME_CHARS, splitPhonemeChunks } from "../server/voice/kokoro.mjs";
 import { encodeJsonLine } from "../server/workers/framing.mjs";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
-import { findExistingObserverBinary } from "../server/desktop/observer-binary.ts";
+import { observerBinary } from "../server/desktop/mac-helper-binary.ts";
 import { garminPlugin } from "../plugins/garmin/server.ts";
 import { ouraPlugin } from "../plugins/oura/server.ts";
 import { podcastPlugin } from "../plugins/podcast/server.ts";
@@ -236,7 +236,7 @@ describe("Round-5 security and coherence regressions", () => {
       const prevAppPath = process.env.UNSWITCH_APP_PATH;
       process.env.UNSWITCH_APP_PATH = fakeApp;
       try {
-        assert.equal(await findExistingObserverBinary(join(dir, "bin")), null, "packaged observer must fail closed when sealed binary is invalid");
+        assert.equal(await observerBinary.findExisting(join(dir, "bin")), null, "packaged observer must fail closed when sealed binary is invalid");
       } finally {
         if (prevAppPath === undefined) delete process.env.UNSWITCH_APP_PATH;
         else process.env.UNSWITCH_APP_PATH = prevAppPath;

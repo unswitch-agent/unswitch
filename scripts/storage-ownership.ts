@@ -27,8 +27,7 @@ const writers = new Set([
   // Public packages, model/version stamps, isolation probes and in-memory WASM.
   "broker/main.ts", // Launcher readiness metadata, replaced on each authenticated startup.
   "broker/browser-guest-installer.ts",
-  "desktop/input-helper-binary.ts",
-  "desktop/observer-binary.ts",
+  "desktop/mac-helper-binary.ts",
   "documents/recognize.mjs",
   "files/sandbox/self-test.ts",
   "guest/browser-alpine-cache.ts",

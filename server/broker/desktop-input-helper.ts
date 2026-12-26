@@ -9,8 +9,7 @@
 // - Any verification failure or crash fails closed so callers fall back to `agent-desktop`.
 
 import path from "node:path";
-import { resolveInputHelperBinary } from "../desktop/input-helper-binary.ts";
-import { observerChildEnv } from "../desktop/observer-binary.ts";
+import { inputHelperBinary, observerChildEnv } from "../desktop/mac-helper-binary.ts";
 import type { WindowBounds } from "../desktop/agent-desktop-parse.ts";
 import { spawnWrapped, wrapDesktopInputCommand } from "../security/process-sandbox.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
@@ -135,7 +134,7 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
 
   constructor(
     private readonly dataDir: string,
-    private readonly resolveBinary: (dir: string) => Promise<{ path: string | null; error?: string }> = resolveInputHelperBinary,
+    private readonly resolveBinary: (dir: string) => Promise<{ path: string | null; error?: string }> = inputHelperBinary.resolve,
   ) {}
 
   get available(): boolean {
