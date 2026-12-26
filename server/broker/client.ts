@@ -51,6 +51,11 @@ const scheduledDispatch = new AsyncLocalStorage<{ task: string; unattended: bool
 export function withScheduledDispatch<T>(task: string, unattended: boolean, work: () => T): T {
   return scheduledDispatch.run({ task, unattended }, work);
 }
+/** Keeps the scheduled task of the current run for work that arrives later on a request of its own. */
+export function bindScheduledDispatch(): <T>(work: () => T) => T {
+  const task = scheduledDispatch.getStore();
+  return work => task ? scheduledDispatch.run(task, work) : work();
+}
 // A provider adapter can replace the broker's error with its own wording. Record
 // a missing task permission here, so a run never reports it as a failed request.
 const taskRefusals = new AsyncLocalStorage<{ refused?: TaskRefusal }>();

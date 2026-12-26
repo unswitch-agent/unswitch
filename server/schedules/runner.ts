@@ -155,6 +155,11 @@ export function clearScheduledRunTimers(): void {
   activeRuns.clear();
 }
 
+/** Names the task in every request to the vault, which then uses the permissions saved for scheduled tasks. */
+function permissionTask(task: ScheduledTask) {
+  return task.id + "." + createHash("sha256").update(JSON.stringify([task.prompt, task.schedule, task.model, task.projectId, task.approvedUrls])).digest("hex");
+}
+
 /**
  * Triggers a scheduled task right away (used by both the background tick loop and the UI "Run now" button).
  * Automatic memory extraction stays off. Manual runs can wait for review.
@@ -227,8 +232,7 @@ export function runScheduledTaskNow(
   publishSchedules(userId);
 
   try {
-    const scope = createHash("sha256").update(JSON.stringify([task.prompt, task.schedule, task.model, task.projectId, task.approvedUrls])).digest("hex");
-    const started = withScheduledDispatch(task.id + "." + scope, !opts.manual, () => sendMessage(userId, chat.id, { text: task.prompt }, {
+    const started = withScheduledDispatch(permissionTask(task), !opts.manual, () => sendMessage(userId, chat.id, { text: task.prompt }, {
       unattended: !opts.manual, approvedUrls: task.createdBy === "user" ? undefined : task.approvedUrls ?? [],
     }));
     if (!started.ok) throw new Error(started.error);
@@ -312,13 +316,17 @@ onChatRetry(({ userId, chatId }) => {
   const retryModel = retryChat?.model ?? task?.model ?? null;
   // Retries are attended, like Run now. Completion releases the slot even for an older run.
   reserveScheduledSlot(userId, chatId, undefined, retryModel);
-  if (!task) return;
+  // An older run of the task has no status to update, but it keeps the task's permissions.
+  const owner = task ?? state.schedules.find(t => t.id === retryChat?.scheduledTaskId);
+  const asTask = owner && (<T>(work: () => T) => withScheduledDispatch(permissionTask(owner), false, work));
+  if (!task) return asTask;
   discardSchedulePermission(task);
   task.stoppedFor = undefined;
   task.lastError = undefined;
   task.lastRunStatus = "running";
   task.updatedAt = Date.now();
   publishSchedules(userId);
+  return asTask;
 });
 
 let timer: NodeJS.Timeout | null = null;

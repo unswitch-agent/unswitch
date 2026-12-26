@@ -192,9 +192,13 @@ async function automaticLaw({ call, broker }: Pick<Fixture, "call" | "broker">, 
       if (routine) {
         const followed = await automatic();
         assert.deepEqual([followed.error, followed.cards.length, followed.prompts.length, followed.sent], [undefined, 0, 0, 1], where + ": follows chat");
-        // As it was saved before routine edits covered schedules.
+        // As it was saved before routine edits said that they cover schedules.
         grants.changes.clear();
         grants.changes.save(access);
+        const older = await automatic();
+        assert.deepEqual([older.error, older.cards.length, older.prompts.length, older.sent], [undefined, 0, 0, 1], where + ": an older choice follows chat too");
+        // Only a choice the vault never confirmed stops the run there.
+        grants.changes.clear();
       }
     }
     const stopped = await automatic();

@@ -556,6 +556,7 @@ export const startup = {
   "dispatch.rememberReads": "Always allow reads from this account in chats and enabled scheduled tasks until I revoke it in Settings",
   "dispatch.remember": "Always allow this in chats and enabled scheduled tasks until I revoke it in Settings",
   "dispatch.interactive": "Chats only",
+  "dispatch.chatsAndEdits": "Chats only. Routine edits also cover enabled scheduled tasks.",
   "dispatch.rememberModel": "Always allow this model in chats, Today and scheduled tasks until I revoke it in Settings",
   "dispatch.rememberScheduledReads": "Always allow reads from this account in scheduled tasks until I revoke it in Settings",
   "dispatch.everywhere": "Chats and enabled scheduled tasks",
