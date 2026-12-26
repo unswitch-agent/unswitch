@@ -2,7 +2,7 @@
 
 **Deferred draft · Not approved for implementation**
 
-[Canvas](../canvas.md) · Previous: [Start and tiles](start-and-tiles.md) · Next: [Generated apps](generated-apps.md)
+[Canvas](../canvas.md) · Previous: [Sharing tiles](sharing-tiles.md) · Next: [Generated apps](generated-apps.md)
 
 Let the assistant and other people build small tools from tested parts, save them as templates and share the parts in a public repository. The first release has one fixed calculator. This draft covers what happens if people need many different ones.
 

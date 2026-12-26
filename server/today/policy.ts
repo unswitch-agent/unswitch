@@ -15,13 +15,16 @@ const account = z.strictObject({
   connectedAt: z.number().int().positive().optional(),
   channels: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,100}$/)).max(50).optional(),
 });
-export const settingsSchema = z.strictObject({
-  enabled: z.boolean(), paused: z.boolean(), notifications: z.boolean(),
+const hours = {
+  notifications: z.boolean(),
   days: z.array(z.number().int().min(0).max(6)).min(1).max(7),
   startTime: time, endTime: time, briefTime: time,
   intervalMinutes: z.number().int().min(15).max(720),
   reminderMinutes: z.number().int().min(0).max(120),
   quietHours: z.strictObject({ enabled: z.boolean(), start: time, end: time }).optional(),
+};
+export const settingsSchema = z.strictObject({
+  enabled: z.boolean(), paused: z.boolean(), ...hours,
   model: z.object({ provider: identifier, id: identifier }).nullable(),
   accounts: z.array(account).max(100),
   projectIds: z.array(identifier).max(100),
@@ -160,6 +163,13 @@ const storedAssignment = z.strictObject({
     tokens: z.array(z.string().min(1)).max(512), sources: z.array(z.string().min(1)), metadata: z.array(z.string().min(1)),
     incomplete: z.boolean(), untrusted: z.boolean(),
   }).optional(),
+});
+
+/** Today in an export. It has no accounts and nothing a goal may deliver to. Anything else in the file is dropped. */
+export const archivedToday = z.object({
+  settings: z.object(hours).refine(s => s.startTime < s.endTime),
+  runs: z.array(storedRun).max(10_000), items: z.array(storedItem).max(10_000),
+  goals: z.array(storedGoal.omit({ action: true, actionStatus: true, nextRunAt: true }).extend({ notes: z.boolean(), memory: z.boolean() })).max(5_000),
 });
 
 /** Corrupt permission records are never repaired from a potentially broader current selection. */

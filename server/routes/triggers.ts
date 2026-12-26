@@ -104,7 +104,22 @@ triggerRoutes.post("/triggers/:id/control", async (c) => {
   if (action !== "pause" && action !== "resume") {
     return c.json({ error: "Choose pause or resume." }, 400);
   }
-  const updated = setTriggerPaused(uid, c.req.param("id"), action === "pause", action === "pause" ? "user-paused" : undefined);
+  const id = c.req.param("id"), triggers = user(uid).triggers;
+  const watch = triggers?.definitions.find((t) => t.id === id);
+  let baseline: { content: string; updatedAt?: number } | undefined;
+  if (watch && action === "resume") {
+    if (!validateTriggerEnrollment(user(uid), watch.sourceKind, watch.scope).ok) {
+      return c.json({ error: "This watch needs the account or note it was made with. Remove it and make a new one." }, 409);
+    }
+    if (watch.scope.notePath && triggers?.cursors[id]?.baselineContent === undefined) {
+      try {
+        baseline = await readNoteAsync(uid, watch.scope.notePath);
+      } catch {
+        return c.json({ error: "Could not read the note this watch follows. Check that it is still there." }, 409);
+      }
+    }
+  }
+  const updated = setTriggerPaused(uid, id, action === "pause", action === "pause" ? "user-paused" : undefined, Date.now(), baseline);
   if (!updated) return c.json({ error: "Trigger was not found." }, 404);
   return c.json({ trigger: updated });
 });

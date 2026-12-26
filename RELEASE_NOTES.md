@@ -1,5 +1,10 @@
 # Release Notes
 
+## Unreleased
+
+- **Backups hold everything you made.** **Export everything** now also saves tiles and Start, docks, Today's history and goals, learned workflows, change triggers on notes, the personality and your preferences. Import adds what is not there yet and keeps the settings you already changed. A ZIP made by this version needs this version or a newer one to import.
+- **An encrypted restore no longer forgets.** `unswitch storage restore` also brings back docks, Today's history and goals, your name and the look of the app. If you had turned memory off, chosen local models only or set a daily budget, that stays. Restored change triggers can be resumed.
+
 ## v0.1.21
 
 - **Live tiles.** Every tile on Start now has something to say at every size: files show as pictures, projects with what is in them, notes with their text. Now and then a tile turns over to show more, and turns back. **Settings → Appearance → Live tiles** keeps them still.
