@@ -68,14 +68,15 @@ function allowedLlmOptions(options: unknown): Record<string, unknown> {
 }
 
 function finalizeErroredReply(
-  kind: "completion" | "stream",
+  kind: "completion" | "stream" | "event",
   providerId: string,
   modelId: string,
   reply: { stopReason?: string; errorMessage?: string; model?: string; streamDiagnostics?: SafeStreamDiagnostics },
-  diagnostics: SafeStreamDiagnostics,
+  stream?: ReturnType<typeof createStreamDiagnosticsCollector>,
 ): void {
   if (reply.stopReason !== "error") return;
-  enrichStreamErrorMessage(reply, diagnostics);
+  enrichStreamErrorMessage(reply, stream?.diagnostics ?? reply.streamDiagnostics ?? {}, { providerId, status: stream?.responseStatus });
+  if (kind === "event") return; // Log once, when the stream ends.
   const summary = formatSafeDiagnosticSummary(reply.streamDiagnostics ?? {});
   if (summary) {
     console.warn(`[broker] ${providerId}/${modelId} ${kind} error:`, scrubLogMessage(summary));
@@ -288,8 +289,7 @@ export class BrokerLlmHandlers {
       }
       const context = (params.context ?? { messages: [] }) as Parameters<LocalLlmService["completeSimple"]>[1];
       const reply = await this.deps.localLlm.completeSimple(modelId, context, allowedLlmOptions(params.options), signal);
-      const replyDiag = (reply as { streamDiagnostics?: SafeStreamDiagnostics }).streamDiagnostics ?? {};
-      finalizeErroredReply("completion", providerId, modelId, reply, replyDiag);
+      finalizeErroredReply("completion", providerId, modelId, reply);
       return reply;
     }
     const rawModel = await this.resolveBrokerModel(providerId, modelId, signal);
@@ -317,6 +317,7 @@ export class BrokerLlmHandlers {
     const zdrOption = enforceZdr
       ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
       : {};
+    const checkCredential = apiKeyOverride ? undefined : this.deps.vault.bindCredentialEnrollment(providerId);
     const run = async () => {
       if (apiKeyOverride && params.saveIfOk === true && (await this.deps.vault.read(providerId))?.type === "oauth") {
         throw new Error("Remove the existing browser sign-in before saving an API key.");
@@ -336,7 +337,9 @@ export class BrokerLlmHandlers {
         ...(apiKeyOverride ? { apiKey: apiKeyOverride } : {}),
         signal,
       });
-      finalizeErroredReply("completion", providerId, model.id, reply, streamDiag.diagnostics);
+      // A late refusal belongs to the credential that sent the request, never its replacement.
+      if (reply.stopReason === "error") checkCredential?.();
+      finalizeErroredReply("completion", providerId, model.id, reply, streamDiag);
       if (apiKeyOverride && params.saveIfOk === true && reply.stopReason !== "error" && reply.stopReason !== "aborted") {
         if ((await this.deps.vault.read(providerId))?.type === "oauth") {
           throw new Error("Remove the existing browser sign-in before saving an API key.");
@@ -346,7 +349,7 @@ export class BrokerLlmHandlers {
       }
       return reply;
     };
-    return apiKeyOverride ? run() : withCredentialCheck(this.deps.vault.bindCredentialEnrollment(providerId), run);
+    return checkCredential ? withCredentialCheck(checkCredential, run) : run();
   }
 
   private async handleLlmStreamSimple(
@@ -365,8 +368,7 @@ export class BrokerLlmHandlers {
         emitEvent,
         signal,
       );
-      const replyDiag = (finalMsg as { streamDiagnostics?: SafeStreamDiagnostics }).streamDiagnostics ?? {};
-      finalizeErroredReply("stream", providerId, modelId, finalMsg, replyDiag);
+      finalizeErroredReply("stream", providerId, modelId, finalMsg);
       return finalMsg;
     }
     const rawModel = await this.resolveBrokerModel(providerId, modelId, signal);
@@ -379,7 +381,8 @@ export class BrokerLlmHandlers {
     const zdrOption = enforceZdr
       ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
       : {};
-    return withCredentialCheck(this.deps.vault.bindCredentialEnrollment(providerId), async () => {
+    const checkCredential = this.deps.vault.bindCredentialEnrollment(providerId);
+    return withCredentialCheck(checkCredential, async () => {
       if (!(await this.deps.vault.read(providerId))) {
         throw new Error(`Add this provider in ${brandCopy().name} first.`);
       }
@@ -407,13 +410,15 @@ export class BrokerLlmHandlers {
             }
           ).error;
           if (errObj && errObj.stopReason === "error") {
-            enrichStreamErrorMessage(errObj, streamDiag.diagnostics);
+            checkCredential();
+            finalizeErroredReply("event", providerId, model.id, errObj, streamDiag);
           }
         }
         emitEvent(ev);
       }
       const finalMsg = await stream.result();
-      finalizeErroredReply("stream", providerId, model.id, finalMsg, streamDiag.diagnostics);
+      if (finalMsg.stopReason === "error") checkCredential();
+      finalizeErroredReply("stream", providerId, model.id, finalMsg, streamDiag);
       return finalMsg;
     });
   }

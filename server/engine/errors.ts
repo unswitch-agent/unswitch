@@ -176,7 +176,13 @@ export function explainVerifyFailure(
     const { title, detail } = refusedLocally(providerName, merged.errorType);
     return { problem: title, hint: detail };
   }
-  if (signedIn && (kind === "refused" || merged.reasonCategory === "auth")) {
+  if (merged.reasonCategory === "context_changed") {
+    return {
+      problem: "The connection or permissions changed during the test.",
+      hint: "Run the connection test again with the current settings.",
+    };
+  }
+  if (signedIn && merged.reasonCategory === "auth") {
     return { problem: "Your sign-in has expired.", hint: `${providerName} is asking you to sign in again.` };
   }
   if (signedIn && merged.reasonCategory === "oauth_refresh_network") {
@@ -238,8 +244,8 @@ export function explainVerifyFailure(
       };
     }
     return {
-      problem: `This key does not have access to ${modelName}.`,
-      hint: "Pick a different model, or enable this one in your provider account.",
+      problem: `${providerName} denied access to ${modelName}.`,
+      hint: "Check model permissions and account restrictions, or pick a different model.",
     };
   }
   if (merged.reasonCategory === "zdr") {
@@ -317,7 +323,7 @@ export function friendlyRunError(
   const t = translator(opts?.locale);
 
   // Keep diagnostics out of spoken replies and completion notifications, which use only the detail.
-  const providerError = (card: Pick<ErrorCard, "title" | "detail">): ErrorCard => {
+  const providerError = (card: Pick<ErrorCard, "title" | "detail" | "action">): ErrorCard => {
     const phase = opts?.phase;
     const request = opts?.failedRequest;
     const stage = phase?.kind === "waiting-for-model" && phase.label
@@ -328,7 +334,7 @@ export function friendlyRunError(
       merged.finishReason && `finish_reason=${merged.finishReason}`,
       request && `attempts=${request.attempts}, elapsed_ms=${request.elapsedMs}, failed_at=${new Date(request.failedAt).toISOString()}`,
     ].filter(Boolean).join("\n");
-    return { ...card, ...(stage && { stage }), ...(technicalDetails && { technicalDetails }), action: "retry" };
+    return { action: "retry", ...card, ...(stage && { stage }), ...(technicalDetails && { technicalDetails }) };
   };
 
   if (/macOS is waiting for permission to access/i.test(raw)) {
@@ -354,13 +360,13 @@ export function friendlyRunError(
     return { ...refusedLocally(providerName, merged.errorType, opts?.locale), action: "retry" };
   }
   if (merged.reasonCategory === "billing") {
-    return {
+    return providerError({
       title: "The model account cannot answer right now",
       detail: merged.errorCode === "429"
         ? `${providerName} limited the request rate (HTTP 429). Wait a moment before trying again.`
         : `${providerName} reports a usage or billing limit${infoSuffix}. Check your account with the provider, or switch models.`,
       action: "model-settings",
-    };
+    });
   }
   if (merged.reasonCategory === "zdr") {
     if (isOpenRouterFreeModelId(merged.routedModel ?? "")) {
@@ -412,11 +418,10 @@ export function friendlyRunError(
     merged.reasonCategory === "content_filter" ||
     isContentFilterNativeReason(merged.nativeFinishReason)
   ) {
-    return {
+    return providerError({
       title: "The model blocked this response",
       detail: `${providerName}${upstreamSuffix} stopped the reply due to a content or safety filter${nativeTag}. Try rephrasing your request or switching models.`,
-      action: "retry",
-    };
+    });
   }
   if (isMalformedToolNativeReason(merged.nativeFinishReason) || merged.reasonCategory === "malformed_tool") {
     return {
@@ -464,7 +469,7 @@ export function friendlyRunError(
   if (!isStreamTermination && unreachableCandidate) {
     return providerError(connectionProblem(providerName, merged, opts?.locale));
   }
-  if (kind === "refused" || merged.reasonCategory === "auth" || merged.reasonCategory === "permission") {
+  if (merged.reasonCategory === "auth" || merged.reasonCategory === "permission") {
     if (localOnly) {
       return {
         title: "The local model needs attention",
@@ -472,11 +477,16 @@ export function friendlyRunError(
         action: "model-settings",
       };
     }
+    if (merged.reasonCategory === "permission") {
+      return providerError({
+        title: "The model request was denied",
+        detail: `${providerName} denied access${infoSuffix}. Check model permissions and account restrictions, or switch models.`,
+        action: "model-settings",
+      });
+    }
     return {
       title: "The model connection needs attention",
-      detail: merged.reasonCategory === "permission"
-        ? `${providerName} denied access${infoSuffix}. Check the model permissions for your account.`
-        : `${providerName} did not accept the saved credentials${infoSuffix}. Check your sign-in or key, then try again.`,
+      detail: `${providerName} did not accept the saved credentials${infoSuffix}. Check your sign-in or key, then try again.`,
       action: "model-settings",
     };
   }
