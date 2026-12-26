@@ -7,6 +7,9 @@ import { unwrapUntrustedForDisplay } from "../security/untrusted-text.ts";
 export const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
+/** The name the assistant uses for the person. */
+export const cleanProfileName = (name: string) => name.replace(/[\u0000-\u001f<>]/g, " ").trim().slice(0, 60);
+
 /** Parses a JSON object request body, returning null if malformed or not a plain object. */
 export async function parseJsonObject(c: Context): Promise<Record<string, unknown> | null> {
   const parsed = await parseJsonValue(c);

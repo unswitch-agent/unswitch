@@ -1,4 +1,5 @@
-// ZIP data export & import service for chats, projects, memory, files/audio, and built-in notes.
+// ZIP data export & import service for chats, projects, memory, files/audio, built-in notes, and the rest of the workspace
+// (tiles, docks, Today, learned workflows, watches and preferences, see data-transfer-workspace.ts).
 // Built-in notes are exported and restored ONLY when Notes is not connected to Obsidian,
 // and all built-in note I/O routes strictly through the OS-sandboxed file-worker.
 
@@ -31,9 +32,7 @@ import {
 } from "./chat-files.ts";
 import { emit, newId, recoverExternalOrigin, user } from "./db.ts";
 import {
-  ARTIFACT_ID_RE,
   asRecord,
-  exportArtifactMeta,
   exportChat,
   exportMemoryPayload,
   exportMessagesMap,
@@ -43,18 +42,20 @@ import {
   parseSafeJson,
   planChatImports,
   planProjectImports,
-  sanitizeArtifactStructure,
   sanitizeMessagesForChat,
   sanitizeTranscript,
-  type PlannedArtifactImport,
 } from "./data-transfer-sanitize.ts";
 import { checkTransferLimits, DataTransferError } from "./data-transfer-limits.ts";
+import { ARTIFACT_ID_RE, exportArtifactMeta, type PlannedArtifactImport, sanitizeArtifactStructure } from "./data-transfer-artifacts.ts";
 import { collectBuiltInNotesForExport, NoteRestore } from "./data-transfer-notes.ts";
+import { countWorkspace, exportWorkspace, planWorkspaceImport } from "./data-transfer-workspace.ts";
 import { readZipArchive, writeZipArchive, ZipArchiveError, type ZipWriteEntry } from "./zip-archive.ts";
 
 export { DataTransferError };
 export const EXPORT_ARCHIVE_FORMAT = "unswitch-export";
-export const EXPORT_ARCHIVE_VERSION = 1;
+/** Version 1 had no workspace.json. It can still be imported, and a version of the app that only knows 1 refuses 2. */
+export const EXPORT_ARCHIVE_VERSION = 2;
+const READABLE_VERSIONS: readonly unknown[] = [1, EXPORT_ARCHIVE_VERSION];
 
 const MAX_ARCHIVE_ENTRIES = 10_000;
 const MAX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024;
@@ -74,6 +75,7 @@ export interface ExportManifest {
     schedules: true;
     memory: true;
     files: true;
+    workspace: true;
     notes: boolean;
     notesProvider: NotesProvider;
   };
@@ -84,7 +86,7 @@ export interface ExportManifest {
     memories: number;
     files: number;
     notes: number;
-  };
+  } & ReturnType<typeof countWorkspace>;
 }
 
 /**
@@ -103,6 +105,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
   const messages = exportMessagesMap(state.messages);
   const transcripts = exportTranscriptsMap(state.chats, state.transcripts, state.messages);
   const memoryPayload = exportMemoryPayload(state);
+  const workspace = exportWorkspace(userId);
 
   checkTransferLimits({
     projects, chats, schedules, messages, transcripts, memory: memoryPayload, artifacts: state.artifacts,
@@ -184,6 +187,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
       schedules: true,
       memory: true,
       files: true,
+      workspace: true,
       notes: includeNotes,
       notesProvider: notesCfg.provider,
     },
@@ -194,6 +198,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
       memories: memoryPayload.memories.length,
       files: exportedArtifacts.length,
       notes: builtInNotes.notes.length,
+      ...countWorkspace(workspace),
     },
   };
 
@@ -203,6 +208,8 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
   entries.push({ path: "data/schedules.json", data: JSON.stringify({ schedules }), mtimeMs: now });
   entries.push({ path: "data/memory.json", data: JSON.stringify(memoryPayload), mtimeMs: now });
   entries.push({ path: "data/files.json", data: JSON.stringify({ artifacts: exportedArtifacts }), mtimeMs: now });
+
+  entries.push({ path: "data/workspace.json", data: JSON.stringify(workspace), mtimeMs: now });
 
   for (const bin of binaryEntries) entries.push(bin);
 
@@ -258,13 +265,16 @@ function parseJsonEntry(data: Buffer, label: string): Record<string, unknown> {
   return rec;
 }
 
+const size = (value: unknown) => Array.isArray(value) ? value.length : 0;
+
 /**
- * Validates and imports chats, projects, memory, files/audio, and built-in notes from a
+ * Validates and imports chats, projects, memory, files/audio, workspace, and built-in notes from a
  * previously exported Unswitch ZIP archive.
  *
  * Security & atomicity guarantees:
  * - Restores schedules paused, with review required and no URL grants.
- * - Keeps credentials, permissions, external notes and existing files untouched.
+ * - Restores goals and watches paused and learned workflows off. Nothing starts by itself.
+ * - Keeps credentials, permissions, external notes, existing files and settings the person already chose untouched.
  * - Stages a create-only file journal, then commits all state together before notifying clients.
  */
 export async function importUserDataZip(userId: string, zipBytes: Buffer): Promise<DataImportSummary> {
@@ -311,7 +321,8 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
       entry.path === "data/chats.json" ||
       entry.path === "data/schedules.json" ||
       entry.path === "data/memory.json" ||
-      entry.path === "data/files.json"
+      entry.path === "data/files.json" ||
+      entry.path === "data/workspace.json"
     ) {
       byPath.set(entry.path, entry.data);
       continue;
@@ -352,14 +363,15 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
   if (manifest.format !== EXPORT_ARCHIVE_FORMAT) {
     throw new DataTransferError("This ZIP is not a valid Unswitch export archive.", 400);
   }
-  if (manifest.version !== EXPORT_ARCHIVE_VERSION) {
-    throw new DataTransferError(`Unsupported export archive version (${String(manifest.version)}).`, 422);
+  if (!READABLE_VERSIONS.includes(manifest.version)) {
+    throw new DataTransferError(`Unsupported export archive version (${String(manifest.version)}). Update Unswitch and try again.`, 422);
   }
 
   const projectsDoc = byPath.has("data/projects.json") ? parseJsonEntry(byPath.get("data/projects.json")!, "data/projects.json") : {};
   const chatsDoc = byPath.has("data/chats.json") ? parseJsonEntry(byPath.get("data/chats.json")!, "data/chats.json") : {};
   const schedulesDoc = byPath.has("data/schedules.json") ? parseJsonEntry(byPath.get("data/schedules.json")!, "data/schedules.json") : {};
   const memoryDoc = byPath.has("data/memory.json") ? parseJsonEntry(byPath.get("data/memory.json")!, "data/memory.json") : {};
+  const workspaceDoc = byPath.has("data/workspace.json") ? parseJsonEntry(byPath.get("data/workspace.json")!, "data/workspace.json") : {};
   const filesDoc = byPath.has("data/files.json") ? parseJsonEntry(byPath.get("data/files.json")!, "data/files.json") : {};
 
   // Validate all built-in note paths and payloads up front (rejecting traversal, dotfiles, non-.md, NUL bytes).
@@ -367,6 +379,10 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
     projects: projectsDoc.projects, chats: chatsDoc.chats, messages: chatsDoc.messages, transcripts: chatsDoc.transcripts,
     artifacts: filesDoc.artifacts, memory: memoryDoc, schedules: schedulesDoc.schedules, notes: rawNoteFiles.length,
     counts: manifest.counts, maxTasks: MAX_TASKS, maxSuggestions: MAX_MEMORY_SUGGESTIONS,
+    workspace: {
+      tiles: size(workspaceDoc.tiles), docks: size(workspaceDoc.docks), goals: size(asRecord(workspaceDoc.today)?.goals),
+      workflows: size(workspaceDoc.workflows), watches: size(workspaceDoc.watches),
+    },
   });
   const notesRoot = defaultNotesRoot();
   const seenNoteFolded = new Set<string>();
@@ -550,6 +566,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
   let restoredNotes = 0;
   let memoryResult: ReturnType<typeof planMemoryImport>;
   let scheduleResult: ReturnType<typeof commitImportedData>;
+  let workspace: ReturnType<typeof planWorkspaceImport>;
   try {
     if (shouldRestoreNotes) {
       restoredNotes = await journal.apply(plannedNoteDirs, plannedNotes);
@@ -584,6 +601,19 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
       }
     }
 
+    const chats = new Map([...state.chats, ...chatPlan.added.map(({ chat }) => chat)].map(chat => [chat.id, chat]));
+    const files = new Map([...state.artifacts, ...plannedArtifacts.map(({ artifact }) => artifact)].map(file => [file.id, file]));
+    const moved = (id: unknown, map: ReadonlyMap<string, string>) => typeof id === "string" ? map.get(id) ?? id : "";
+    workspace = planWorkspaceImport(userId, workspaceDoc, {
+      project: id => { const to = moved(id, projectPlan.projectIdMap); return projectPlan.validProjectIds.has(to) ? to : undefined; },
+      chat: id => chats.get(moved(id, chatPlan.chatIdMap)),
+      file: id => files.get(moved(id, artifactIdMap)),
+    });
+
+    // Today removes its own chats once their run is gone. One that came without its run stays, as an ordinary chat.
+    const runs = new Set((workspace.changes.today ?? state.today)?.runs.map(run => run.chatId));
+    for (const { chat } of chatPlan.added) if (chat.todayRunId && !runs.has(chat.id)) delete chat.todayRunId;
+
     // A directory fsync may fail after the atomic rename has already published the file.
     // Journal each absent target before its write so this path is also rolled back.
     for (const item of plannedArtifacts) {
@@ -600,8 +630,13 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
         writeAudioFile(item.artifact.id, item.audioBytes.format, item.audioBytes.data);
       }
     }
+    for (const dock of workspace.docks) {
+      writtenFiles.push(dock.path);
+      dock.write();
+    }
     scheduleResult = commitImportedData(userId, {
       ...memoryResult.changes,
+      ...workspace.changes,
       projects: [...state.projects, ...projectPlan.added].sort((a, b) => b.updatedAt - a.updatedAt),
       chats: [...state.chats, ...chatPlan.added.map(item => item.chat)].sort((a, b) => b.updatedAt - a.updatedAt),
       messages: { ...state.messages, ...Object.fromEntries(plannedMessages) },
@@ -621,6 +656,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
     throw new DataTransferError("Could not safely restore all files and settings from this backup.", 422);
   }
   memoryResult.notify();
+  workspace.notify();
 
   if (projectPlan.added.length > 0) {
     emit(userId, { type: "projects", projects: state.projects });
@@ -644,6 +680,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
     memorySuggestions: memoryResult.memorySuggestions,
     files: plannedArtifacts.length,
     notes: restoredNotes,
+    ...workspace.counts,
     skippedChats: chatPlan.skipped,
     skippedProjects: projectPlan.skipped,
     skippedSchedules: scheduleResult.skippedSchedules,

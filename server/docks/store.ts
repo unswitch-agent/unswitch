@@ -1,13 +1,15 @@
 // Canvas docks on disk. Each dock is its own encrypted file, because saving state.enc rewrites every chat
 // and a slider moves often. state.enc holds only the list. A dock stores references and grants no access:
 // notes and files are checked by their owners each time a panel opens.
-import { readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { checkQuantity, parseCalculator } from "../../shared/cost-calculator.ts";
 import { activatePanel, DOCK_SIDES, groupsOf, parseLayout, placePanel, removePanel, renamePanels, tabsLayout, type DockLayout, type DockSide } from "../../shared/dock-layout.ts";
 import { MAX_DOCK_BYTES, MAX_DOCK_NAME, MAX_DOCK_PANELS, MAX_DOCKS, type Dock, type DockChange, type DockFailure, type DockPanel, type DockPanelContent, type DockSummary, type NewDockPanel } from "../../shared/docks.ts";
 import { isRecord } from "../../shared/record.ts";
 import { validNotePath } from "../../shared/today-source.ts";
+import { DataTransferError } from "../store/data-transfer-limits.ts";
+import type { Artifact, Chat } from "../../shared/types.ts";
 import { DATA_DIR, emit, newId, save, user, type UserState } from "../store/db.ts";
 import { brokerDirectory } from "../store/private.ts";
 import { checkBlobDirectory, readBlob, writeBlob } from "../store/sealed-blobs.ts";
@@ -384,6 +386,58 @@ export function deleteProjectDocks(userId: string, projectId: string): void {
 export function removeAllDocks(): void {
   rmSync(root, { recursive: true, force: true });
 }
+
+/** Every dock as an export holds it. One that cannot be read stops the export, so it never looks complete when it isn't. */
+export const exportDocks = (userId: string) => listDocks(userId).map(({ id, name }) => {
+  try {
+    const { revision: _revision, layoutRevision: _layoutRevision, layoutLost: _layoutLost, ...dock } = readDock(userId, id);
+    return dock;
+  } catch {
+    throw new DataTransferError(`The dock “${name}” could not be read. Delete it before exporting.`, 422);
+  }
+});
+
+export interface DockImport { entry: DockSummary; path: string; write: () => void }
+type ImportedTo = (id: unknown) => string | undefined;
+
+/** Checks docks from an archive. Nothing is written here: the caller writes each file, then saves the list with everything else. */
+export function planDockImport(userId: string, raw: readonly unknown[], to: { project: ImportedTo; chat: (id: unknown) => Chat | undefined; file: (id: unknown) => Artifact | undefined }): { added: DockImport[]; skipped: number } {
+  const state = user(userId), listed = entries(state);
+  const linked = new Set(listed.map(dock => dock.chatId));
+  const ids = new Set(listed.map(dock => dock.id));
+  const added: DockImport[] = [];
+  let skipped = 0;
+  for (const value of raw) {
+    if (!isRecord(value) || typeof value.id !== "string" || !DOCK_ID.test(value.id)) throw new DataTransferError("The archive contains a dock that can't be read.", 422);
+    if (ids.has(value.id)) { skipped++; continue; }
+    if (listed.length + added.length >= MAX_DOCKS) throw new DataTransferError(`Restoring these docks would exceed the limit of ${MAX_DOCKS}.`, 413);
+    try {
+      const projectId = value.projectId === null ? null : to.project(value.projectId);
+      if (projectId === undefined) throw missing("project");
+      const { record } = parseRecord({ schemaVersion: SCHEMA, id: value.id, owner: userId, revision: 1, layoutRevision: 1, layout: value.layout, panels: value.panels }, value.id, userId);
+      const file = (id: string | null | undefined) => { const found = to.file(id); return found && (found.projectId ?? null) === projectId ? found.id : undefined; };
+      const panels = record.panels.map((panel): DockPanel => {
+        if (panel.type !== "file") return panel;
+        const { previous, ...rest } = panel, before = file(previous);
+        return { ...rest, artifactId: file(panel.artifactId) ?? null, ...(before ? { previous: before } : {}) };
+      });
+      const chat = to.chat(value.chatId);
+      const usable = chat && chat.projectId === projectId && !chat.scheduledTaskId && !chat.todayRunId && !chat.externalOrigin && !linked.has(chat.id);
+      // A file without an entry in the list belongs to nobody, but it is not this import's to replace.
+      const id = existsSync(dockFile(value.id)) ? newId("dock") : value.id;
+      const time = (at: unknown) => count(at) ? at : Date.now();
+      const entry: DockSummary = { id, name: cleanName(value.name), projectId, chatId: usable ? chat.id : null, createdAt: time(value.createdAt), updatedAt: time(value.updatedAt) };
+      if (entry.chatId) linked.add(entry.chatId);
+      ids.add(value.id);
+      added.push({ entry, path: dockFile(id), write: () => writeRecord({ ...record, id, panels }, true) });
+    } catch (err) {
+      throw err instanceof DockError ? new DataTransferError("The archive contains a dock that can't be read.", 422) : err;
+    }
+  }
+  return { added, skipped };
+}
+
+export const announceDocks = (userId: string, docks: readonly DockImport[]) => { for (const { entry } of docks) changed(userId, entry.id, 1, 1); };
 
 /** Removes files left by a save that never reached the list. An empty list may be a state file that was lost, so nothing is removed then. */
 export function sweepDocks(userId: string): void {
