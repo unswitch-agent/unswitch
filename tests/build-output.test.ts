@@ -37,7 +37,7 @@ test("the compiled server is used only while every source is the one that was co
   assert.equal(await compileServer(root, join(root, "dist")), 2);
   const built = run();
   assert.deepEqual(built.result, ["hello alice", pathToFileURL(join(root, "server/greet.ts")).href], "a file still knows its own place");
-  assert.match(built.stack!, /server\/entry\.ts:5:/, "errors name the line in the source");
+  assert.match(built.stack!, /build-output-\w+[\\/]server[\\/]entry\.ts:5:/, "errors name the line in the source");
 
   const source = readFileSync(join(root, "server/greet.ts"), "utf8");
   write("server/greet.ts", source.replace("hello $", "hi $"));

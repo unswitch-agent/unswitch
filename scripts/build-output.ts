@@ -2,7 +2,7 @@
 // compressed copies of the static files, and the server's TypeScript as JavaScript (read by server/compiled.mjs).
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress, constants, gzip } from "node:zlib";
 import { transform } from "esbuild";
@@ -37,7 +37,8 @@ export async function compileServer(root: string, outDir: string): Promise<numbe
   const manifest: Record<string, string> = {};
   await Promise.all(sources.map(async file => {
     const source = readFileSync(join(root, file));
-    const { code } = await transform(source, { loader: "ts", format: "esm", target: "node22", sourcefile: file, sourcemap: "inline", sourcesContent: false });
+    // Node looks for the source named here beside the module, and a compiled module has the address of its source.
+    const { code } = await transform(source, { loader: "ts", format: "esm", target: "node22", sourcefile: basename(file), sourcemap: "inline", sourcesContent: false });
     const target = join(outDir, COMPILED_FOLDER, `${file}.js`);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, code);
