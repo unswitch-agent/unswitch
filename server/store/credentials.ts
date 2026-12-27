@@ -9,7 +9,9 @@ import { DATA_DIR } from "./data-dir.ts";
 import { decryptVault, encryptVault, type KeyringStatus, resolveMasterKey } from "./keyring/index.ts";
 import { maskSecretTail } from "../security/secret-patterns.ts";
 import { privateDir, recoverPermissionFile, scrubLogMessage, stagePermissionFile, writePrivate } from "./private.ts";
-import { KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES, KEEP_KEYS_RESET_BLOBS, vaultDir, vaultFile } from "./vault-paths.ts";
+import { decodeHttpSecret, decodeStdioSecret } from "../connectors/mcp-secrets.ts";
+import { privateEndpointUrl } from "../connectors/mcp-endpoint.ts";
+import { KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES, KEEP_KEYS_RESET_BLOBS, TELEBEE_VAULT_KEY, vaultDir, vaultFile } from "./vault-paths.ts";
 import { RETIRED_PLUGIN_BLOBS } from "./retired-plugins.ts";
 
 let brokerVaultCache: { locked: boolean; keyring: KeyringStatus } | null = null;
@@ -512,20 +514,29 @@ export class EncryptedVaultStore implements CredentialStore {
   checkManagedContent(content: string) {
     this.ensureInit();
     if (this.vaultLocked) throw new Error("The credential vault is locked.");
+    const refuse = (secret: string | undefined) => {
+      if (secret && secret.length >= 8 && (content.includes(secret) || content.includes(JSON.stringify(secret).slice(1, -1)) ||
+          content.includes(encodeURIComponent(secret)))) {
+        throw new Error("Remove the managed credential before sharing this content.");
+      }
+    };
     const inspect = (value: unknown, field = "") => {
       if (typeof value === "string") {
-        if (/^(?:key|password|access|refresh|token|access_?token|refresh_?token|client_?secret|botToken|appToken|apiKey)$/i.test(field) &&
-            value.length >= 8 && (content.includes(value) || content.includes(JSON.stringify(value).slice(1, -1)) ||
-              content.includes(encodeURIComponent(value)))) {
-          throw new Error("Remove the managed credential before sharing this content.");
-        }
+        if (/^(?:key|password|access|refresh|token|access_?token|refresh_?token|client_?secret|botToken|appToken|apiKey)$/i.test(field)) refuse(value);
       } else if (value && typeof value === "object") {
         for (const [name, child] of Object.entries(value)) inspect(child, name);
       }
     };
     inspect(this.payload.credentials);
+    // What an MCP server needs is saved as text together with the address or command it belongs to.
+    for (const [id, saved] of Object.entries(this.payload.credentials)) {
+      if (saved.type !== "api_key" || !saved.key) continue;
+      if (id.startsWith("mcp:")) refuse(decodeHttpSecret(saved.key)?.token);
+      else if (id.startsWith("mcp_env:")) Object.values(decodeStdioSecret(saved.key)?.env ?? {}).forEach(refuse);
+      else if (id.startsWith("mcp_endpoint:")) refuse(privateEndpointUrl(saved.key));
+    }
     for (const [name, blob] of Object.entries(this.payload.blobs)) {
-      if (name.endsWith(":oauth") || name.endsWith(":bot") || name === "garmin:auth" || name === DIRECT_VAULT_KEY || name === "hosted-browser:logins:v1") inspect(blob);
+      if (name.endsWith(":oauth") || name.endsWith(":bot") || name === "garmin:auth" || name === TELEBEE_VAULT_KEY || name === DIRECT_VAULT_KEY || name === "hosted-browser:logins:v1") inspect(blob);
     }
   }
 

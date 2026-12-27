@@ -75,6 +75,12 @@ function parseStoredEndpoint(raw: string): { key: string; url: string; privateEn
   return null;
 }
 
+/** The saved address when it can hold a secret. Undefined for the public addresses that Settings shows in full. */
+export function privateEndpointUrl(raw: string): string | undefined {
+  const record = parseStoredEndpoint(raw);
+  return record?.privateEndpoint ? record.url : undefined;
+}
+
 export async function resolveStoredEndpointDetail(
   store: { readSecret(id: string): Promise<string | null | undefined> | string | null | undefined },
   id: string,

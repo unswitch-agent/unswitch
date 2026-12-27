@@ -4,6 +4,8 @@ import { it } from "node:test";
 import { createHash } from "node:crypto";
 import { FileTransfers } from "../server/broker/file-transfers.ts";
 import { FILE_CHUNK_BYTES } from "../server/connectors/composio/file-stage.ts";
+import { encodeStoredEndpoint } from "../server/connectors/mcp-endpoint.ts";
+import { encodeHttpSecret } from "../server/connectors/mcp-secrets.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { BrokerComposio } from "../server/broker/composio.ts";
 import { withChatDispatch, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
@@ -115,6 +117,30 @@ it("managed credentials without a recognized format and unknown operations never
   assert.throws(() => checkApplicationData({ bodyBase64: Buffer.from("opaque-device-key").toString("base64") }, broker.vault), /managed credential/);
   await assert.rejects(broker.client.call("composio.callTool", payload("opaque%252Ddevice%252Dkey")), /managed credential/);
   await assert.rejects(broker.client.call("composio.callTool", payload("text", "UNKNOWN_FIXTURE")), /Unclassified/);
+});
+
+it("finds every kind of saved credential in outgoing content", async t => {
+  const broker = startTestBroker({ confirmHostPermission: async () => assert.fail("Unexpected prompt") });
+  t.after(broker.close);
+  const { vault } = broker;
+  const opaque = (name: string) => createHash("sha256").update("synthetic " + name).digest("base64url").slice(0, 30);
+  const saved = Object.fromEntries(["mcp", "env", "endpoint", "telebeeKey", "telebeeAccess", "telebeeRefresh"].map(name => [name, opaque(name)]));
+  const privateUrl = "https://mcp.example.test/connect/" + saved.endpoint;
+  const privateEndpoint = encodeStoredEndpoint(privateUrl), publicEndpoint = encodeStoredEndpoint("https://mcp.example.test/mcp");
+  await vault.writeSecret("mcp:one", encodeHttpSecret("https://mcp.example.test/mcp", saved.mcp!));
+  await vault.writeSecret("mcp_env:one", JSON.stringify({ v: 2, command: "node", args: ["server.js"], env: { SERVICE_LOGIN: saved.env, MODE: "test" } }));
+  await vault.writeSecret("mcp_endpoint:one", privateEndpoint.encoded);
+  await vault.writeSecret("mcp_endpoint:two", publicEndpoint.encoded);
+  vault.writeBlob("telebee:auth", { mode: "api-key", enrollment: "fixture-enrollment", apiKey: saved.telebeeKey, accessToken: saved.telebeeAccess, refreshToken: saved.telebeeRefresh });
+  for (const [name, value] of Object.entries({ ...saved, endpoint: privateUrl })) {
+    for (const text of [`Notes: ${value}.`, encodeURIComponent(value)]) {
+      assert.throws(() => checkApplicationData({ text }, vault), /managed credential/, name);
+    }
+    await assert.rejects(broker.client.call("composio.callTool", payload(value)), /managed credential/, name);
+  }
+  // Addresses, commands and handles are not secrets. Requests to the server itself carry some of them.
+  checkApplicationData({ url: "https://mcp.example.test/mcp", endpointKey: privateEndpoint.endpointKey, serverId: "one",
+    text: "node server.js in test mode, fixture-enrollment, https://mcp.example.test/" }, vault);
 });
 
 it("cart changes require inline review and cannot execute unattended", async t => {
