@@ -625,11 +625,13 @@ export class BrokerTelebee {
     const raw = await this.execute(enrollment, "track_call", { call_id: cleanId }, signal);
     const normalized = normalizeLookupEvent(cleanId, raw);
     if (normalized.event === "request" && normalized.requestId) {
-      const ticket = `tbt_${randomBytes(12).toString("hex")}`;
       const now = Date.now();
       for (const [tok, entry] of this.tickets) {
         if (entry.expiresAt <= now) this.tickets.delete(tok);
+        // A question that is handed out again must not push out the ticket its answer will use.
+        else if (entry.enrollment === grant.enrollment && entry.callId === cleanId && entry.requestId === normalized.requestId) return { ...normalized, ticket: tok };
       }
+      const ticket = `tbt_${randomBytes(12).toString("hex")}`;
       if (this.tickets.size >= MAX_TICKETS) {
         const oldest = this.tickets.keys().next().value;
         if (oldest) this.tickets.delete(oldest);

@@ -24,6 +24,7 @@ import { currentBrokerStatus, currentEnrollment, currentInboundSettings, setTele
 
 const FINALIZED_POLL_MS = 30_000;
 const LIVE_DISCOVER_MS = 4_000;
+const LIVE_REPEAT_MS = 1_000;
 const LOOKUP_TIMEOUT_MS = 120_000;
 
 function formatSummaryMessage(call: TelebeeInboundCallSummary): string {
@@ -53,7 +54,8 @@ export class TelebeeInboundMonitor {
   private controller?: AbortController;
   private readonly serialize = createAsyncQueue();
   private activeChatId: string | null = null;
-  private readonly lookupsPerCall = new Map<string, number>();
+  /** The questions already taken from each call. */
+  private readonly lookups = new Map<string, Set<string>>();
 
   constructor(private readonly userId: string) {}
 
@@ -74,7 +76,7 @@ export class TelebeeInboundMonitor {
       stopRun(this.activeChatId);
       this.activeChatId = null;
     }
-    this.lookupsPerCall.clear();
+    this.lookups.clear();
   }
 
   private isActive(ctrl: AbortController, enrollment: string): boolean {
@@ -213,18 +215,23 @@ export class TelebeeInboundMonitor {
         ctrl.signal,
         () => getBrokerClient().call<TelebeeInboundLookupEvent>("telebee.trackInbound", { enrollment, callId }, { signal: ctrl.signal }),
       );
-      if (event.event === "ended" || event.event === "taken_over" || event.event === "superseded") {
-        this.lookupsPerCall.delete(callId);
+      // Sending an answer replaces this wait. The call goes on, and so does its count.
+      if (event.event === "superseded") return;
+      if (event.event === "ended" || event.event === "taken_over") {
+        this.lookups.delete(callId);
         return;
       }
       if (event.event === "request" && event.ticket && event.requestId && event.prompt) {
-        const maxLookups = currentInboundSettings().limits.maxLookupsPerCall;
-        const used = this.lookupsPerCall.get(callId) ?? 0;
-        if (used >= maxLookups) return;
-        this.lookupsPerCall.set(callId, used + 1);
-        void this.serialize(() => this.handleLookup(ctrl, enrollment, event));
+        const taken = this.lookups.get(callId) ?? new Set();
+        // Telebee can hand out the same question again until it is answered.
+        if (!taken.has(event.requestId)) {
+          if (taken.size >= currentInboundSettings().limits.maxLookupsPerCall) return;
+          this.lookups.set(callId, taken.add(event.requestId));
+          void this.serialize(() => this.handleLookup(ctrl, enrollment, event));
+        }
       }
       if (event.event === "idle") return;
+      await delay(LIVE_REPEAT_MS, undefined, { signal: ctrl.signal }).catch(() => undefined);
     }
   }
 
