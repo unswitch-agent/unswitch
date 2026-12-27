@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { messagePlainText } from "../../shared/chat.ts";
-import { message } from "../../shared/messages.ts";
+import { message, translator } from "../../shared/messages.ts";
 import { buildVoiceRedirectPrompt, summarizeCompletedDesktopSteps } from "../../shared/voice-barge-in.ts";
 import { liveChatProblem, liveChatReserved } from "../desktop/live-eligibility.ts";
 import { LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
@@ -25,7 +25,7 @@ import { reviewExchange } from "../memory/notetaker.ts";
 import { cardExcerpt, SAVED_FILES } from "../files/saved-scope.ts";
 import type { PageContext } from "../../shared/chat-about.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
-import { emit, findChat, isResetting, newId, save, touchChat, user } from "../store/db.ts";
+import { emit, findChat, isResetting, newId, save, saveSoon, touchChat, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { attachmentIntro, retainedTranscript } from "../store/transcript-privacy.ts";
 import { ToolCatalog } from "./tool-catalog.ts";
@@ -45,9 +45,16 @@ import type { SafeStreamDiagnostics } from "../models/stream-errors.ts";
 interface ActiveRun {
   userId: string;
   session: RunSession;
-  steer?: (content: string) => void;
+  /** Resolves to false if the answer ended without reading the message. */
+  steer?: (content: string) => Promise<boolean>;
   done: Promise<void>;
   resolveDone: () => void;
+}
+
+/** How far a turn got, for when it fails outside the model request. */
+interface StartedTurn {
+  run?: ActiveRun;
+  begun?: boolean;
 }
 
 const runs = new Map<string, ActiveRun>();
@@ -135,14 +142,15 @@ function needsPdfExtraction(attachments: readonly Attachment[]): boolean {
 async function prepareAttachmentsForTurn(
   session: RunSession,
   attachments: readonly Attachment[],
+  signal: AbortSignal = session.stopSignal,
 ): Promise<PreparedAttachment[]> {
-  const { userId, chatId, stopSignal: signal } = session;
+  const { userId, chatId } = session;
   const pdfCount = attachments.filter((a) => a.text === undefined && /^art_[a-f0-9]{16}$/.test(a.id) && isPdfAttachment(a.name, a.mime)).length;
   const perPdfChars = pdfCount > 0 ? Math.min(MAX_ATTACHMENT_CHARS, Math.max(10_000, Math.floor(MAX_TOTAL_PDF_INLINE_CHARS / pdfCount))) : MAX_ATTACHMENT_CHARS;
   const prepared: PreparedAttachment[] = [];
 
   for (const a of attachments) {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     if (a.text !== undefined) {
       prepared.push({ ...a, opaque: false });
       continue;
@@ -345,7 +353,9 @@ export async function redirectRun(
     emit(userId, { type: "message.upsert", chatId, message: userMessage });
     active.session.recordUserRequest(text);
     active.session.queuedSteers++;
-    active.steer(buildVoiceRedirectPrompt(text, completedSteps, { stripRefs: false }));
+    void answerUnread(active, chat, active.steer(buildVoiceRedirectPrompt(text, completedSteps, { stripRefs: false })), () => execute(userId, chat, {
+      type: "prompt", content: buildVoiceRedirectPrompt(text, completedSteps, { stripRefs: true }), request: text, voice: opts.viaVoice === true,
+    }));
     save();
     return { ok: true, mode: "steered", completedSteps };
   }
@@ -370,6 +380,16 @@ export async function redirectRun(
   const started = sendMessage(userId, chatId, { text, viaVoice: opts.viaVoice });
   if (!started.ok) return started;
   return { ok: true, mode: "sent", completedSteps };
+}
+
+/** A message added to an answer that ended without reading it gets an answer of its own, unless the person stopped that answer. */
+async function answerUnread(ended: ActiveRun, chat: Chat, read: Promise<boolean>, start: () => Promise<ChatMessage>): Promise<void> {
+  if (await read.catch(() => false)) return;
+  for (let run: ActiveRun | undefined = ended; run; run = runs.get(chat.id)) {
+    await run.done;
+    if (run.session.stopped) return;
+  }
+  if (!isResetting() && !liveChatReserved(chat.id) && findChat(user(ended.userId), chat.id) === chat) await start();
 }
 
 export function sendMessage(
@@ -415,37 +435,7 @@ export function sendMessage(
   const deferPdf = needsPdfExtraction(attachments);
   const attEvidence = attachments.length ? attachmentEvidence(attachments) : undefined;
   const cardEvidence = body.card === undefined ? undefined : cardExcerpt(state, chatId, body.card, text);
-  if (active?.steer) {
-    if (cardEvidence) active.session.recordPromptSource(SAVED_FILES, true, cardEvidence.text, cardEvidence.opaque);
-    if (opts.page) active.session.recordPage(opts.page);
-    if (deferPdf) {
-      active.session.recordUserRequest(text);
-      active.session.queuedSteers++;
-      void prepareAttachmentsForTurn(active.session, attachments)
-        .then((prepared) => {
-          if (active.session.stopped) return;
-          const ev = attachmentEvidence(prepared);
-          active.session.recordPromptSource("attachment", true, ev.text, ev.opaque);
-          active.steer?.(contentFor(text, prepared, opts.page));
-        })
-        .catch(() => {
-          if (active.session.stopped) return;
-          active.session.recordPromptSource("attachment", true, attEvidence?.text, true);
-          active.steer?.(content);
-        });
-      save();
-      return { ok: true };
-    }
-    if (attEvidence) active.session.recordPromptSource("attachment", true, attEvidence.text, attEvidence.opaque);
-    active.session.recordUserRequest(text);
-    active.session.queuedSteers++;
-    active.steer(content);
-    save();
-    return { ok: true };
-  }
-
-  if (chat.title === "New chat") chat.title = titleFrom(text || attachments[0]?.name || "");
-  void execute(
+  const start = () => execute(
     userId,
     chat,
     { type: "prompt", content, request: text, voice: body.viaVoice === true, ...(body.dock ? { dock: body.dock } : {}), ...(body.screen ? { screen: body.screen } : {}) },
@@ -456,6 +446,42 @@ export function sendMessage(
     },
     deferPdf ? attachments : undefined,
   );
+  if (active?.steer) {
+    const { steer } = active;
+    if (cardEvidence) active.session.recordPromptSource(SAVED_FILES, true, cardEvidence.text, cardEvidence.opaque);
+    if (opts.page) active.session.recordPage(opts.page);
+    if (deferPdf) {
+      active.session.recordUserRequest(text);
+      active.session.queuedSteers++;
+      // An answer that ends first leaves the file to the next one, which reads it from the start.
+      const ended = new AbortController();
+      void active.done.then(() => ended.abort());
+      const read = prepareAttachmentsForTurn(active.session, attachments, AbortSignal.any([active.session.stopSignal, ended.signal]))
+        .then((prepared) => {
+          if (active.session.stopped || ended.signal.aborted) return false;
+          const ev = attachmentEvidence(prepared);
+          active.session.recordPromptSource("attachment", true, ev.text, ev.opaque);
+          return steer(contentFor(text, prepared, opts.page));
+        })
+        .catch(() => {
+          if (active.session.stopped || ended.signal.aborted) return false;
+          active.session.recordPromptSource("attachment", true, attEvidence?.text, true);
+          return steer(content);
+        });
+      void answerUnread(active, chat, read, start);
+      save();
+      return { ok: true };
+    }
+    if (attEvidence) active.session.recordPromptSource("attachment", true, attEvidence.text, attEvidence.opaque);
+    active.session.recordUserRequest(text);
+    active.session.queuedSteers++;
+    void answerUnread(active, chat, steer(content), start);
+    save();
+    return { ok: true };
+  }
+
+  if (chat.title === "New chat") chat.title = titleFrom(text || attachments[0]?.name || "");
+  void start();
   return { ok: true };
 }
 
@@ -486,19 +512,20 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
   } catch (error) {
     return { ok: false, status: 409, error: error instanceof Error ? error.message : "Could not reserve a scheduled run." };
   }
+  // The task may be reserved by now. These changes are saved when the turn begins, which can report a failure.
   const last = list[list.length - 1];
   const lastFailed = Boolean(last?.role === "assistant" && (last.status === "error" || last.status === "stopped"));
   if (lastFailed && last) {
     const hasContent = (last.parts ?? []).some((p) => (p.type === "text" || p.type === "thinking") ? p.text.trim() : true);
     if (!hasContent) {
       list.pop();
-      save();
+      saveSoon();
       emit(userId, { type: "message.removed", chatId, messageId: last.id });
     } else if (last.status === "error" || last.stoppedFor) {
       last.status = "done";
       delete last.error;
       delete last.stoppedFor;
-      save();
+      saveSoon();
       emit(userId, { type: "message.upsert", chatId, message: last });
     }
   }
@@ -506,7 +533,7 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
     if (msg.role !== "assistant" || !msg.stoppedFor) continue;
     delete msg.stoppedFor;
     if (msg.status === "stopped") msg.status = "done";
-    save();
+    saveSoon();
     emit(userId, { type: "message.upsert", chatId, message: msg });
   }
   const transcript = ((state.transcripts[chatId] ??= []) as AgentMessage[]).filter((m) => m.role !== "system");
@@ -522,7 +549,7 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
       (typeof trailing.timestamp === "number" && trailing.timestamp >= lastUser.createdAt));
   if (lastFailed && trailingBelongsToFailedTurn) {
     transcript.pop();
-    save();
+    saveSoon();
   }
   const retryType: TurnRequest["type"] = transcript.length === 0 || transcript.at(-1)?.role === "assistant" ? "prompt" : "continue";
   emit(userId, { type: "chat.upsert", chat: { ...chat } });
@@ -546,11 +573,53 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
   return { ok: true };
 }
 
-function execute(...args: Parameters<typeof executeTurn>) {
-  return withChatDispatch(args[1].id, () => executeTurn(...args));
+/**
+ * Runs one turn. Its beginning and end save the chat, and the disk may refuse that. The chat is then
+ * free again and says why, and whoever waits for the answer hears that it failed.
+ */
+async function execute(
+  userId: string,
+  chat: Chat,
+  mode: TurnRequest,
+  opts?: RunSessionOptions,
+  pendingAttachments?: Attachment[],
+): Promise<ChatMessage> {
+  const turn: StartedTurn = {};
+  try {
+    return await withChatDispatch(chat.id, () => executeTurn(turn, userId, chat, mode, opts, pendingAttachments));
+  } catch (error) {
+    // The model has not seen this message yet, so the next turn has to include it.
+    if (!turn.begun && !opts?.liveDelegation && !pendingAttachments?.length) rememberRequest(user(userId), chat.id, mode);
+    return failTurn(turn.run, userId, chat, error);
+  }
+}
+
+function failTurn(run: ActiveRun | undefined, userId: string, chat: Chat, cause: unknown): ChatMessage {
+  console.error("[run] A chat turn could not be saved:", scrubLogMessage(cause));
+  const state = user(userId);
+  const t = translator(state.settings.locale);
+  const error = { title: t("chat.saveFailedTitle"), detail: t("chat.saveFailed"), action: "retry" as const };
+  const reply = run?.session.current ?? { id: newId("msg"), chatId: chat.id, role: "assistant", createdAt: Date.now(), status: "error", error, parts: [] };
+  if (run && runs.get(chat.id) === run) runs.delete(chat.id);
+  try {
+    if (run) run.session.finish("error", error);
+    else if (findChat(state, chat.id) === chat) {
+      (state.messages[chat.id] ??= []).push(reply);
+      emit(userId, { type: "message.upsert", chatId: chat.id, message: reply });
+      touchChat(userId, chat, { updatedAt: Date.now() });
+    }
+  } catch (again) {
+    // The failure is already on screen. Try to keep it once more in a moment, or with the next change.
+    console.error("[run] The failed turn could not be saved either:", scrubLogMessage(again));
+    saveSoon();
+  }
+  notifyRunCompleted({ userId, chatId: chat.id, status: "error", error: error.detail });
+  run?.resolveDone();
+  return reply;
 }
 
 async function executeTurn(
+  turn: StartedTurn,
   userId: string,
   chat: Chat,
   mode: TurnRequest,
@@ -560,16 +629,18 @@ async function executeTurn(
   const state = user(userId);
   const chatId = chat.id;
   let ref: ModelRef | null | undefined = opts.liveDelegation ? LIVE_DELEGATE_MODEL : effectiveChatModel(state, chat);
-  const info = ref ? modelInfoFor(ref) : { provider: "none", id: "none", name: "No model" };
+  let info = ref ? modelInfoFor(ref) : { provider: "none", id: "none", name: "No model" };
   const session = new RunSession(userId, chat, info, [], { ...opts, requestText: mode.request });
   let resolveDone = () => {};
   const done = new Promise<void>((resolve) => {
     resolveDone = resolve;
   });
   const run: ActiveRun = { userId, session, done, resolveDone };
+  turn.run = run;
   // Reserve synchronously so cancellation and a second send see this turn during provider lookup.
   runs.set(chatId, run);
   session.begin();
+  turn.begun = true;
 
   let workspace: Awaited<ReturnType<typeof codeSession>>;
   let failure: string | null = null;
@@ -609,15 +680,15 @@ async function executeTurn(
         hasAttachments: Boolean(pendingAttachments?.length),
       });
       if (routeDecision.requiresApproval) throw new Error("Select an approved model for this task before continuing.");
-      if (auto && routeDecision.localOnly && (ref.id !== routeDecision.selected.id || ref.provider !== routeDecision.selected.provider)) {
-        touchChat(userId, chat, { pinnedRoute: routeDecision.selected });
-      }
+      const pinned = Boolean(auto && routeDecision.localOnly && (ref.id !== routeDecision.selected.id || ref.provider !== routeDecision.selected.provider));
+      if (pinned) touchChat(userId, chat, { pinnedRoute: routeDecision.selected });
       ref = routeDecision.selected;
       if (state.settings.routing?.localOnlyScope && !isLocalOnlyProvider(ref.provider)) {
         throw new Error("Local-only routing requires a connected local model.");
       }
       session.current.routeDecision = routeDecision;
-      Object.assign(info, modelInfoFor(ref));
+      info = modelInfoFor(ref);
+      session.useRoute(info, pinned);
     }
     if (!session.liveDelegation && mode.images?.length) {
       session.recordPromptSource("desktop", true);

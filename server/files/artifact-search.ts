@@ -6,9 +6,9 @@ import { existsSync } from "node:fs";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { foldSearchText } from "../../shared/skill-categories.ts";
 import type { Artifact, ArtifactSearchResponse } from "../../shared/types.ts";
-import { attachmentFormat } from "../documents/attachment.ts";
+import { attachmentFormat, isPdfFile } from "../documents/attachment.ts";
 import { runDocumentWorker } from "../documents/client.ts";
-import { extractPdfText, hasPdfMagic, MAX_PDF_EXTRACT_BYTES } from "../documents/pdf.ts";
+import { extractPdfText, MAX_PDF_EXTRACT_BYTES } from "../documents/pdf.ts";
 import {
   catalogOf,
   chunkText,
@@ -237,7 +237,8 @@ interface Scan {
 /** What a file holds. Undefined when it could not be read this time. */
 async function readFileText(artifact: Artifact, file: NonNullable<Artifact["file"]>, scan: Scan, signal?: AbortSignal): Promise<string | undefined> {
   const plainText = isPlainTextFile(artifact);
-  const format = attachmentFormat({ name: artifact.title, mime: file.mime });
+  const info = { name: artifact.title, mime: file.mime };
+  const format = attachmentFormat(info);
   const isPdf = format === "pdf";
   const isOffice = format === "docx" || format === "xlsx" || format === "pptx";
   if (!plainText && !isPdf && !isOffice) return "";
@@ -247,7 +248,7 @@ async function readFileText(artifact: Artifact, file: NonNullable<Artifact["file
 
   const bytes = readChatFile(artifact.id);
   try {
-    if (plainText && !hasPdfMagic(bytes)) {
+    if (plainText && !isPdfFile(info, bytes)) {
       if (bytes.length > MAX_PLAIN_TEXT_BYTES) return "";
       let decoded: string;
       try { decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
@@ -255,7 +256,7 @@ async function readFileText(artifact: Artifact, file: NonNullable<Artifact["file
       return decoded.includes("\0") ? "" : decoded;
     }
     scan.binaryCount++;
-    if (isPdf || hasPdfMagic(bytes)) {
+    if (isPdfFile(info, bytes)) {
       const res = await extractPdfText(bytes, { maxChars: MAX_TEXT_CHARS, ocr: false }, signal);
       if (res.ok) return res.noText ? "" : res.text;
       return res.code === "extract-failed" ? undefined : "";

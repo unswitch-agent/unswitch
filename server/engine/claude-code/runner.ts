@@ -126,6 +126,8 @@ interface Attempt {
   failure?: string;
   diagnostics?: TurnResult["diagnostics"];
   signedOut?: boolean;
+  /** The request never got through, so sending it once more is safe. */
+  retryable?: boolean;
   browserProvider?: ModelProviderAdapter;
 }
 
@@ -182,6 +184,7 @@ async function runOnce(
       unregisterActiveRun(authToken);
       resolve(session.stopped ? {} : attempt);
     };
+    const startFailed = (error: string) => done({ failure: `Claude Code could not be started. ${error}`, retryable: worthRetrying(error) });
 
     registerActiveRun(authToken, {
       session, abort, queue: Promise.resolve(), calls: new Map(), readyApps,
@@ -338,7 +341,7 @@ async function runOnce(
         });
 
         const events = child as NodeJS.EventEmitter;
-        events.on("error", (err: Error) => done({ failure: `Claude Code could not be started. ${err.message}` }));
+        events.on("error", (err: Error) => startFailed(err.message));
         events.on("close", (code: number | null) => {
           if (session.stopped) return done({});
           const problem = failure ?? (code !== 0 || !gotResult ? stderr || "Claude Code stopped unexpectedly." : undefined);
@@ -351,11 +354,14 @@ async function runOnce(
           const everything = `${problem}\n${stderr}`;
           if (classifyFailure(everything) === "refused") return done({ signedOut: true, failure: "Claude Code is not signed in." });
           if (/unknown option.*--effort|unrecognized.*--effort/i.test(everything)) return done({ failure: "Unknown option --effort" });
-          done({ failure: worthRetrying(everything) ? "Claude Code could not connect to the provider." : "Claude Code could not complete this turn." });
+          if (worthRetrying(everything)) {
+            return done({ failure: "Claude Code could not connect to the provider.", diagnostics: { reasonCategory: "network" }, retryable: true });
+          }
+          done({ failure: "Claude Code could not complete this turn." });
         });
       },
       (err) => {
-        done({ failure: `Claude Code could not be started. ${err instanceof Error ? err.message : String(err)}` });
+        startFailed(err instanceof Error ? err.message : String(err));
       },
     );
   }));
@@ -377,7 +383,7 @@ export async function runClaudeCode(session: RunSession, turn: ClaudeCodeTurn, r
     attempt = await runOnce(session, activeTurn, refreshTools);
   }
   const untouched = !(session.current.parts ?? []).some(part => part.type !== "approval" && part.type !== "thinking");
-  if (attempt.failure && !attempt.signedOut && !session.stopped && untouched && worthRetrying(attempt.failure)) {
+  if (attempt.retryable && !session.stopped && untouched) {
     const cancel = new AbortController();
     const pollStop = setInterval(() => {
       if (session.stopped) cancel.abort();

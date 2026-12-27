@@ -171,7 +171,6 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
             Tooltip.Provider,
             null,
             el(RichNoteEditor, {
-              noteKey: "drag-test.md",
               value: currentValue,
               externalRevision: 0,
               placeholder: "Write...",
@@ -283,7 +282,6 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
           Tooltip.Provider,
           null,
           el(RichNoteEditor, {
-            noteKey: "todo.md",
             value: "- [ ] Buy milk",
             externalRevision: 0,
             placeholder: "Write...",
@@ -317,7 +315,6 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
           Tooltip.Provider,
           null,
           el(RichNoteEditor, {
-            noteKey: "todo.md",
             value: "- [ ] Buy milk",
             externalRevision: 0,
             placeholder: "Write...",
@@ -340,7 +337,6 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
           Tooltip.Provider,
           null,
           el(RichNoteEditor, {
-            noteKey: "todo.md",
             value: "- [ ] External note item",
             externalRevision: 1,
             placeholder: "Write...",
@@ -441,9 +437,9 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
     const refuse = (path) => { throw new ApiError("changed", 409, "note-changed", { note: disk.has(path) ? doc(path) : null }); };
     t.mock.method(api, "readNote", async (path) => { if (!disk.has(path)) throw new ApiError("missing", 404); return doc(path); });
     const writes = t.mock.method(api, "writeNote", async (path, content, version) => {
-      if (version !== undefined && disk.get(path) !== content && (!disk.has(path) || version !== `v:${disk.get(path)}`)) refuse(path);
+      if (version === undefined ? disk.has(path) : disk.get(path) !== content && version !== `v:${disk.get(path)}`) refuse(path);
       disk.set(path, content);
-      return { note: doc(path), workspace: null };
+      return { note: doc(path) };
     });
 
     let note;
@@ -510,12 +506,115 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
     await settle();
     assert.deepEqual([disk.get("a.md"), note.save], ["still writing", "saved"]);
 
+    // Someone else makes it again before the person answers. Neither text is lost.
+    await type("my draft again");
+    await elsewhere("a.md", null);
+    await act(async () => { await note.saveNow(); });
+    assert.deepEqual([note.save, note.gone], ["conflict", true]);
+    disk.set("a.md", "made again elsewhere");
+    await act(async () => note.resolve("mine"));
+    await settle();
+    assert.deepEqual([disk.get("a.md"), note.content, note.save, note.gone], ["made again elsewhere", "my draft again", "conflict", false]);
+    await act(async () => note.resolve("mine"));
+    await settle();
+    assert.deepEqual([disk.get("a.md"), note.save], ["my draft again", "saved"]);
+
     // Leaving with an unsaved edit saves it.
     await type("last words");
     await open("b.md");
     assert.equal(disk.get("a.md"), "last words");
     await act(async () => root.unmount());
     window.document.querySelector("#root").innerHTML = "";
+  });
+
+  it("shows only the newest read of a note, whichever arrives last", async (t) => {
+    setupDom(t);
+    const { act, createElement: el } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { api } = await import("../src/lib/api.ts");
+    const { useApp } = await import("../src/lib/store.ts");
+    const { useNote } = await import("../src/features/notes/useNote.ts");
+    let reads = [];
+    t.mock.method(api, "notesFingerprint", async () => ({ fingerprint: "same" }));
+    t.mock.method(api, "readNote", () => { const read = Promise.withResolvers(); reads.push(read); return read.promise; });
+    const writes = t.mock.method(api, "writeNote", async (path, content) => ({ note: { path, content, version: "saved" } }));
+    const doc = (text) => ({ path: "a.md", name: "a", content: text, updatedAt: 1, version: `v:${text}` });
+    let note;
+    const Probe = () => { note = useNote("a.md"); return null; };
+    // Opens the note, and a change arrives before the first read has ended.
+    const open = async () => {
+      reads = [];
+      const root = createRoot(document.querySelector("#root"));
+      await act(async () => root.render(el(Probe)));
+      await act(async () => useApp.setState((s) => ({ notesVersion: s.notesVersion + 1 })));
+      assert.equal(reads.length, 2);
+      return root;
+    };
+
+    let root = await open();
+    await act(async () => reads[1].resolve(doc("new words")));
+    await act(async () => reads[0].resolve(doc("old words")));
+    assert.deepEqual([note.status, note.content], ["ready", "new words"]);
+    await act(async () => { note.edit("new words, mine"); await note.saveNow(); });
+    assert.equal(writes.mock.calls[0].arguments[2], "v:new words", "the version belongs to the text on screen");
+    await act(async () => root.unmount());
+
+    // An old read that fails says nothing about the note.
+    root = await open();
+    await act(async () => reads[1].resolve(doc("new words")));
+    await act(async () => reads[0].reject(new Error("offline")));
+    assert.deepEqual([note.status, note.content], ["ready", "new words"]);
+    await act(async () => root.unmount());
+
+    // When the newest one fails and there is no text yet, the person can try again.
+    root = await open();
+    await act(async () => reads[1].reject(new Error("offline")));
+    await act(async () => reads[0].resolve(doc("old words")));
+    assert.equal(note.status, "failed");
+    await act(async () => note.reload());
+    await act(async () => reads[2].resolve(doc("new words")));
+    assert.deepEqual([note.status, note.content], ["ready", "new words"]);
+    // Text that is on screen stays there.
+    await act(async () => useApp.setState((s) => ({ notesVersion: s.notesVersion + 1 })));
+    await act(async () => reads[3].reject(new Error("offline")));
+    assert.deepEqual([note.status, note.content], ["ready", "new words"]);
+    await act(async () => root.unmount());
+  });
+
+  it("reads a note again when it was saved after the person left it", async (t) => {
+    setupDom(t);
+    const { act, createElement: el } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { api } = await import("../src/lib/api.ts");
+    const { useNote } = await import("../src/features/notes/useNote.ts");
+    const disk = new Map([["a.md", "one"], ["b.md", "other"]]);
+    const doc = (path) => ({ path, name: path, content: disk.get(path), updatedAt: 1, version: `v:${disk.get(path)}` });
+    t.mock.method(api, "notesFingerprint", async () => ({ fingerprint: "same" }));
+    t.mock.method(api, "readNote", async (path) => doc(path));
+    const saves = [];
+    t.mock.method(api, "writeNote", async (path, content) => {
+      const save = Promise.withResolvers();
+      saves.push(save);
+      await save.promise;
+      disk.set(path, content);
+      return { note: doc(path) };
+    });
+    let note;
+    const Probe = ({ path }) => { note = useNote(path); return null; };
+    const root = createRoot(document.querySelector("#root"));
+    const open = (path) => act(async () => root.render(el(Probe, { path })));
+
+    await open("a.md");
+    await act(async () => { note.edit("two"); void note.saveNow(); });
+    await act(async () => note.edit("three"));
+    await open("b.md");
+    await act(async () => saves[0].resolve());
+    await act(async () => saves[1].resolve());
+    assert.equal(disk.get("a.md"), "three");
+    disk.set("a.md", "four, from the assistant");
+    await open("a.md");
+    assert.deepEqual([note.content, note.save], ["four, from the assistant", "saved"]);
+    await act(async () => root.unmount());
   });
 
   it("handles checklist Enter and Backspace without flashing, `&nbsp;`, or indenting items below (Bugs #2 & #3)", async (t) => {
@@ -755,7 +854,6 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
               Tooltip.Provider,
               null,
               el(RichNoteEditor, {
-                noteKey: "pointer-clamping.md",
                 value: latestMd,
                 externalRevision: 0,
                 placeholder: "Write...",
@@ -788,7 +886,6 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
               Tooltip.Provider,
               null,
               el(RichNoteEditor, {
-                noteKey: "pointer-clamping.md",
                 value: `${latestMd}\n\nStale update`,
                 externalRevision: 0,
                 placeholder: "Write...",
@@ -1075,6 +1172,229 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
     assert.equal(looks.mock.callCount(), last);
   });
 
+  /** The Notes page over a pretend notes folder that answers like the routes do. `changed` is what the server says after each change. */
+  async function openNotesPage(t, files, { locale = "en", width = 1280, at = "/notes" } = {}) {
+    let close = async () => {};
+    t.after(() => close());
+    const window = setupDom(t);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    window.PointerEvent ??= window.MouseEvent;
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+    const { act, createElement: el } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { Tooltip } = await import("radix-ui");
+    const { MemoryRouter } = await import("react-router");
+    const { api, ApiError } = await import("../src/lib/api.ts");
+    const { useApp } = await import("../src/lib/store.ts");
+    const { translate } = await import("../src/locales/index.ts");
+    const { NotesPage } = await import("../src/features/notes/NotesPage.tsx");
+    const { moveUnsaved } = await import("../src/features/notes/useNote.ts");
+
+    const disk = new Map(Object.entries(files));
+    let edits = 0;
+    const doc = (path) => ({ path, name: path, content: disk.get(path), updatedAt: edits, version: `v:${disk.get(path)}` });
+    const workspace = () => ({ provider: "builtin", rootPath: "/tmp/notes", tree: [...disk.keys()].toSorted().map((path) => ({ kind: "note", name: path.replace(/\.md$/, ""), path, updatedAt: edits })) });
+    const fingerprint = () => JSON.stringify([...disk]);
+    const refuse = (path) => { throw new ApiError("Refused", 409, "note-changed", { note: disk.has(path) ? doc(path) : null }); };
+    const changed = () => { edits++; useApp.setState((s) => ({ notesVersion: s.notesVersion + 1 })); };
+    /** The event about a change made here, a moment after the answer. */
+    const tell = () => setTimeout(changed, 1);
+    const trees = t.mock.method(api, "getNotes", async () => ({ config: { provider: "builtin" }, workspace: workspace(), fingerprint: fingerprint() }));
+    t.mock.method(api, "notesFingerprint", async () => ({ fingerprint: fingerprint() }));
+    t.mock.method(api, "readNote", async (path) => { if (!disk.has(path)) throw new ApiError("Missing", 404); return doc(path); });
+    t.mock.method(api, "writeNote", async (path, content, version) => {
+      if (version === undefined ? disk.has(path) : version !== `v:${disk.get(path)}`) refuse(path);
+      disk.set(path, content);
+      tell();
+      return { note: doc(path) };
+    });
+    t.mock.method(api, "createNote", async (path, content) => {
+      if (disk.has(path)) refuse(path);
+      disk.set(path, content);
+      tell();
+      return { note: doc(path), workspace: workspace() };
+    });
+    t.mock.method(api, "renameNoteEntry", async (from, to) => {
+      disk.set(to, disk.get(from));
+      disk.delete(from);
+      tell();
+      return { path: to, workspace: workspace() };
+    });
+    t.mock.method(api, "deleteNoteEntry", async (path) => { disk.delete(path); tell(); return { ok: true, workspace: workspace() }; });
+
+    const before = useApp.getState().settings;
+    const toasts = [];
+    const root = createRoot(document.querySelector("#root"));
+    const settle = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+    const show = (element) => act(async () => root.render(el(Tooltip.Provider, null, el(MemoryRouter, { initialEntries: [at] }, element))));
+    close = async () => {
+      await act(async () => root.unmount());
+      await new Promise((r) => setTimeout(r, 25));
+      for (const path of disk.keys()) moveUnsaved(path, null);
+      useApp.setState({ settings: before });
+    };
+    useApp.setState({ settings: { ...before, locale }, toast: (...args) => toasts.push(args) });
+    await show(el(NotesPage));
+    await settle(40);
+    const say = (key, params) => translate(locale, key, params);
+    const button = (name, inside = document) => {
+      const found = [...inside.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name);
+      assert.ok(found, `expected a button "${name}"`);
+      return found;
+    };
+    const dialog = () => document.querySelector('[role="dialog"]');
+    return {
+      window, act, disk, trees, toasts, say, settle, dialog, button,
+      elsewhere: async (path, text) => { await act(async () => { if (text === null) disk.delete(path); else disk.set(path, text); changed(); }); await settle(); },
+      press: async (name, inside) => { await act(async () => button(name, inside).click()); await settle(); },
+      open: async (label) => { await act(async () => button(label, document.querySelector("aside")).click()); await settle(); },
+      menu: async (label, item) => {
+        const trigger = button(say("notes.entryActions", { name: label }));
+        await act(async () => { trigger.focus(); trigger.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+        await settle();
+        await act(async () => [...document.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent === item).click());
+        await settle();
+      },
+      fill: async (text) => {
+        const input = dialog().querySelector("input");
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, text);
+          input.dispatchEvent(new window.Event("input", { bubbles: true }));
+        });
+      },
+      editor: () => document.querySelector(".notes-editor .tiptap")?.editor,
+      heading: () => document.querySelector("section header .font-semibold")?.textContent,
+    };
+  }
+
+  it("keeps the old note and the typed name when a new note has a name that is taken, on a computer and a phone", async (t) => {
+    const { SUPPORTED_LOCALES } = await import("../shared/brand.ts");
+    for (const { code } of SUPPORTED_LOCALES) for (const width of [1280, 375]) await t.test(`${code}, ${width} wide`, async (t) => {
+      const page = await openNotesPage(t, { "Lisbon.md": "Tram 28", "Porto.md": "Bridges" }, { locale: code, width });
+      const { say, dialog } = page;
+      for (const name of ["Lisbon", "Lisbon.md"]) {
+        await page.press(say("notes.newNote"));
+        await page.fill(name);
+        await page.press(say("common.create"), dialog());
+        assert.equal(dialog().querySelector('[role="alert"]')?.textContent, say("notes.nameTaken"));
+        assert.equal(dialog().querySelector("input").value, name, "the name stays, ready to be changed");
+        assert.equal(page.disk.get("Lisbon.md"), "Tram 28");
+        assert.deepEqual(page.toasts, []);
+        await page.fill(`${name} `);
+        assert.equal(dialog().querySelector('[role="alert"]'), null, "the message goes once the name changes");
+        await page.press(say("common.cancel"), dialog());
+      }
+      await page.press(say("notes.newNote"));
+      assert.equal(dialog().querySelector('[role="alert"]'), null);
+      await page.fill("Lisbon food");
+      await page.press(say("common.create"), dialog());
+      assert.equal(dialog(), null);
+      assert.deepEqual([page.disk.get("Lisbon food.md"), page.heading()], ["# Lisbon food\n\n", "Lisbon food.md"]);
+    });
+  });
+
+  it("shows a conflict above the note and keeps the typed text, on a computer and a phone", async (t) => {
+    for (const width of [1280, 375]) await t.test(`${width} wide`, async (t) => {
+      const page = await openNotesPage(t, { "Plan.md": "First plan" }, { width });
+      const { say } = page;
+      const alert = () => document.querySelector('section [role="alert"]');
+      await page.act(async () => page.editor().commands.setContent("My plan", { contentType: "markdown" }));
+      await page.elsewhere("Plan.md", null);
+      await page.settle(650);
+      assert.match(alert().textContent, new RegExp(say("notes.conflict.gone")));
+      await page.act(async () => page.disk.set("Plan.md", "Their new plan"));
+      await page.press(say("notes.conflict.mine"));
+      assert.match(alert().textContent, new RegExp(say("notes.conflict.changed")), "a note made again in the meantime is not replaced");
+      assert.deepEqual([page.disk.get("Plan.md"), page.editor().getText()], ["Their new plan", "My plan"]);
+      await page.press(say("notes.conflict.theirs"));
+      assert.equal(alert(), null);
+      assert.equal(page.editor().getText(), "Their new plan");
+    });
+  });
+
+  it("never brings back older text with undo after the note changed elsewhere or another note was opened", async (t) => {
+    const page = await openNotesPage(t, { "A.md": "Alpha", "B.md": "Beta" });
+    const { act, editor } = page;
+    await act(async () => { editor().commands.setTextSelection(editor().state.doc.content.size); typeText(editor(), " one"); });
+    await page.settle(650);
+    assert.equal(page.disk.get("A.md"), "Alpha one");
+    // Undo still works for the person's own typing.
+    await act(async () => { editor().commands.undo(); });
+    assert.equal(editor().getText(), "Alpha");
+    await act(async () => { typeText(editor(), " two"); });
+    await page.settle(650);
+
+    await page.elsewhere("A.md", "Alpha, from the assistant");
+    await act(async () => { editor().commands.undo(); });
+    await page.settle(650);
+    assert.deepEqual([editor().getText(), page.disk.get("A.md")], ["Alpha, from the assistant", "Alpha, from the assistant"]);
+
+    // A note left with a conflict comes back with its text at once.
+    await act(async () => { typeText(editor(), "!"); page.disk.set("A.md", "Alpha, newer"); });
+    await page.settle(650);
+    await page.open("B");
+    await act(async () => { typeText(editor(), "?"); });
+    await page.settle(650);
+    await page.open("A");
+    const mine = editor().getText();
+    assert.match(mine, /Alpha, from the assistant/);
+    await act(async () => { editor().commands.undo(); });
+    assert.equal(editor().getText(), mine, "another note's text never comes back here");
+  });
+
+  it("reads the list of notes once for one edit, and again when another program changes something", async (t) => {
+    const page = await openNotesPage(t, { "A.md": "Alpha", "B.md": "Beta" });
+    const before = page.trees.mock.callCount();
+    await page.act(async () => { typeText(page.editor(), "x"); });
+    await page.settle(2_800);
+    assert.match(page.disk.get("A.md"), /x/);
+    assert.equal(page.trees.mock.callCount() - before, 1);
+    // No event says so. Only the regular look can find it.
+    page.disk.set("C.md", "Gamma");
+    await page.settle(2_200);
+    assert.equal(page.trees.mock.callCount() - before, 2);
+    assert.ok(page.button("C"));
+  });
+
+  it("moves unsaved text along with a renamed note, and forgets it with a deleted one", async (t) => {
+    const page = await openNotesPage(t, { "A.md": "Alpha", "B.md": "Beta" });
+    const { say, dialog } = page;
+    const leaveUnsaved = async (label) => {
+      await page.open(label);
+      await page.act(async () => { typeText(page.editor(), "mine "); page.disk.set(`${label}.md`, "theirs"); });
+      await page.settle(650);
+      await page.open("B");
+    };
+    await leaveUnsaved("A");
+    await page.menu("A", say("notes.renameOrMove"));
+    await page.fill("C");
+    await page.press(say("common.save"), dialog());
+    await page.open("C");
+    assert.match(page.editor().getText(), /mine/);
+    assert.ok(document.querySelector('section [role="alert"]'), "the person still chooses");
+    await page.press(say("notes.conflict.mine"));
+    assert.match(page.disk.get("C.md"), /mine/);
+
+    await leaveUnsaved("C");
+    await page.menu("C", say("common.delete"));
+    await page.press(say("common.delete"), dialog());
+    await page.press(say("notes.newNote"));
+    await page.fill("C");
+    await page.press(say("common.create"), dialog());
+    assert.doesNotMatch(page.editor().getText(), /mine/);
+    assert.equal(document.querySelector('section [role="alert"]'), null);
+  });
+
+  it("stays on the note the person opened after coming from a link to another one", async (t) => {
+    const page = await openNotesPage(t, { "A.md": "Alpha", "B.md": "Beta" }, { at: "/notes?path=B.md" });
+    assert.equal(page.heading(), "B.md");
+    await page.open("A");
+    await page.act(async () => { typeText(page.editor(), "x"); });
+    await page.settle(900);
+    assert.match(page.disk.get("A.md"), /x/);
+    assert.equal(page.heading(), "A.md");
+  });
+
   // A note as another app might write it. Each part is something the editor has no formatting button for.
   const FOREIGN_NOTE = [
     "---",
@@ -1359,7 +1679,7 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
     const root = createRoot(document.querySelector("#root"));
     await act(async () => {
       root.render(el(Tooltip.Provider, null, el(RichNoteEditor, {
-        noteKey: "a.md", value: "Text\n\n```js\nlet a;\n```\n", placeholder: "", ariaLabel: "Note",
+        value: "Text\n\n```js\nlet a;\n```\n", placeholder: "", ariaLabel: "Note",
         onChange: (markdown) => changes.push(markdown), onSaveNow() {}, onBlurSave() {},
       })));
     });

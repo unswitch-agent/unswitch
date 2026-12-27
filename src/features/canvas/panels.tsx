@@ -62,7 +62,7 @@ function NotePanel({ panel }: { panel: PanelOf<"note"> }) {
       {note.save === "conflict" && <NoteConflict gone={note.gone} onResolve={note.resolve} />}
       <div className="min-h-0 flex-1">
         <Suspense fallback={<Loading />}>
-          <RichNoteEditor noteKey={panel.path} value={note.content} externalRevision={note.revision} placeholder={t("notes.richPlaceholder")} ariaLabel={title}
+          <RichNoteEditor key={panel.path} value={note.content} externalRevision={note.revision} placeholder={t("notes.richPlaceholder")} ariaLabel={title}
             onChange={note.edit} onSaveNow={() => void note.saveNow()} onBlurSave={() => void note.saveNow()} />
         </Suspense>
       </div>

@@ -129,10 +129,20 @@ function commitSyncResult(scopeKey: string, result: WorkerSyncResult, activeHash
   }
 }
 
+const clears = new Map<string, number>();
+
+/** Tells whether any of these caches was cleared after this call. What a sync began with before that must not be kept. */
+function watchClears(...scopeKeys: string[]): () => boolean {
+  const count = () => scopeKeys.map((key) => clears.get(key) ?? 0).join();
+  const before = count();
+  return () => count() !== before;
+}
+
 /** Clears both the in-memory vector shard cache and its encrypted disk file for a shared cache key. */
 export function clearVectorCacheScope(scopeKey: string): void {
   const key = scopeKey.trim();
   if (!key) return;
+  clears.set(key, (clears.get(key) ?? 0) + 1);
   vectorCache.delete(key);
   deleteVectorCacheScope(DATA_DIR, key);
 }
@@ -282,8 +292,11 @@ function reconcile(userId: string, mayDownload = false): Promise<void> {
       .filter((m) => !m.outdated && !(typeof m.expiresAt === "number" && !m.pinned && m.expiresAt <= now) && m.text.trim())
       .map((m) => ({ id: m.id, text: m.text }));
     const cacheKey = `notes:${userId}`;
+    const cleared = watchClears(cacheKey);
     const { payload, activeHashes } = buildSyncPayload(cacheKey, notes);
     const result = await host.call<WorkerSyncResult>("sync", { userId, notes: payload }, 120_000);
+    // Turned off during the sync. `drop` waits its turn after this and empties the worker.
+    if (cleared() || !user(userId).settings.memorySearch) return;
     commitSyncResult(cacheKey, result, activeHashes, true);
     host.touch();
     if (user(userId).settings.memorySearch) {
@@ -334,13 +347,16 @@ function drop(userId: string): Promise<void> {
     clearTimeout(pending);
     timers.delete(userId);
   }
-  indexed.delete(userId);
-  notesIndexed.delete(userId);
-  clearVectorCacheScope(`notes:${userId}`);
-  notesIndexHooks?.clear(userId);
-  return enqueueUserIndexOp(userId, async () => {
+  const clear = () => {
     indexed.delete(userId);
     notesIndexed.delete(userId);
+    clearVectorCacheScope(`notes:${userId}`);
+    notesIndexHooks?.clear(userId);
+  };
+  clear();
+  return enqueueUserIndexOp(userId, async () => {
+    // Again, for what a sync that was still running saved in between.
+    clear();
     if (!host.running) return;
     try {
       await prepare(false);
@@ -543,6 +559,7 @@ export async function semanticCatalogSearch(options: {
   if (stage === "error" && Date.now() - failedAt < 60_000) return null;
 
   const digest = catalogDigest(options.items);
+  const cleared = watchClears(cacheKey, `catalog:${namespace}`);
   const warm = stage === "ready" && host.running;
   const needsSync = !warm || syncedCatalogDigests.get(namespace) !== digest;
   const budgetMs = needsSync ? 25_000 : warm ? 1_500 : 4_000;
@@ -551,6 +568,7 @@ export async function semanticCatalogSearch(options: {
     const hits = await within(
       prepare(false).then(async () => {
         if (needsSync) {
+          if (cleared()) return null;
           const { payload, activeHashes } = buildSyncPayload(cacheKey, options.items);
           const result = await host.call<WorkerSyncResult>(
             "syncCatalog",
@@ -560,6 +578,7 @@ export async function semanticCatalogSearch(options: {
             },
             22_000,
           );
+          if (cleared()) return null;
           commitSyncResult(cacheKey, result, activeHashes, pruneCache);
           syncedCatalogDigests.set(namespace, digest);
         }
@@ -567,6 +586,7 @@ export async function semanticCatalogSearch(options: {
       }),
       budgetMs,
     );
+    if (!hits) return null;
     host.touch();
     return new Map(hits.map((hit) => [hit.id, hit.score]));
   } catch {
@@ -592,11 +612,13 @@ export async function syncCatalogEmbeddings(options: {
   if (stage === "error" && Date.now() - failedAt < 60_000) return null;
 
   const digest = catalogDigest(options.items);
+  const cleared = watchClears(cacheKey, `catalog:${namespace}`);
   const warm = stage === "ready" && host.running;
   if (warm && syncedCatalogDigests.get(namespace) === digest) return options.items.length;
 
   try {
     await prepare(false);
+    if (cleared()) return null;
     const { payload, activeHashes } = buildSyncPayload(cacheKey, options.items);
     const result = await host.call<WorkerSyncResult>(
       "syncCatalog",
@@ -606,6 +628,7 @@ export async function syncCatalogEmbeddings(options: {
       },
       90_000,
     );
+    if (cleared()) return null;
     commitSyncResult(cacheKey, result, activeHashes, pruneCache);
     syncedCatalogDigests.set(namespace, digest);
     host.touch();

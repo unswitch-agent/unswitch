@@ -102,6 +102,18 @@ it("keeps every value of a spreadsheet under its own heading", async () => {
   assert.deepEqual(await rowsOf(await workbook('<row r="1"><c r="Z1"><v>26</v></c><c r="AB1"><v>28</v></c></row>')), [[...Array(25).fill(""), "26", "", "28"]]);
 });
 
+it("keeps rows and columns in place when a cell has tabs or line breaks in its text", async () => {
+  const zip = new JSZip();
+  zip.file("[Content_Types].xml", "<Types/>");
+  zip.file("xl/sharedStrings.xml", "<sst><si><t>Unit\nprice</t></si><si><r><t>Net\t</t></r><r><t>\r\ntotal</t></r></si></sst>");
+  zip.file("xl/worksheets/sheet1.xml", `<worksheet><sheetData>
+    <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="inlineStr"><is><t>First&#10;&#10;second&#9;third</t></is></c></row>
+    <row r="2"><c r="A2" t="str"><f>A1&amp;CHAR(10)</f><v>one&#13;&#10;two</v></c><c r="B2"><f>IF(A1,\n\t2, 3)</f></c><c r="C2" t="inlineStr"><is><t>&#10;</t></is></c><c r="D2"><v>7</v></c></row>
+  </sheetData></worksheet>`);
+  const text = await officeText(await zip.generateAsync({ type: "nodebuffer" }), "xlsx", 1000);
+  assert.equal(text, "--- sheet1 ---\nUnit price\tNet total\tFirst second third\t\none two\t=IF(A1, 2, 3)\t \t7\t\n");
+});
+
 it("reads spreadsheets whose XML has prefixes or whose parts are named in another case", async () => {
   const rows = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1"><v>5</v></c></row>', strings = ["Total"];
   for (const more of [{ tag: "x" }, { sheet: "xl/worksheets/Sheet1.xml" }, { shared: "xl/SharedStrings.xml" }]) assert.deepEqual(await rowsOf(await workbook(rows, { strings, ...more })), [["Total", "", "5"]], JSON.stringify(more));

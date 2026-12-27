@@ -653,13 +653,7 @@ export const api = {
     body?: { text?: string; scope?: MemoryScope; projectId?: string | null; kind?: MemoryKind; always?: boolean; expiresAt?: string | number | null },
   ) => apiRequest<Memory>("POST", `/memories/suggestions/${encodeURIComponent(id)}/accept`, body ?? {}),
   dismissMemorySuggestion: (id: string) => apiRequest<{ ok: boolean; removed?: boolean }>("DELETE", `/memories/suggestions/${encodeURIComponent(id)}`),
-  clearMemorySuggestions: (filter?: { scope?: MemoryScope; projectId?: string }) => {
-    const params = new URLSearchParams();
-    if (filter?.scope) params.set("scope", filter.scope);
-    if (filter?.projectId) params.set("projectId", filter.projectId);
-    const qs = params.toString();
-    return apiRequest<{ ok: boolean; removed: number }>("DELETE", `/memories/suggestions${qs ? `?${qs}` : ""}`);
-  },
+  dismissMemorySuggestions: (ids: string[]) => apiRequest<{ ok: boolean; removed: number }>("POST", "/memories/suggestions/dismiss", { ids }),
   setMemorySearch: (enabled: boolean) => apiRequest<MemorySearchStatus>("POST", "/memories/search", { enabled }),
 
   createProject: (body: { name: string; description?: string }) => apiRequest<Project>("POST", "/projects", body),
@@ -682,11 +676,14 @@ export const api = {
     apiRequest<{ ok: boolean }>("PUT", `/docks/${encodeURIComponent(id)}/editing`, body),
 
   notesFingerprint: () => apiRequest<{ fingerprint: string }>("GET", "/notes/fingerprint"),
-  getNotes: () => apiRequest<{ config: NotesConfig; workspace: NotesWorkspace }>("GET", "/notes"),
+  getNotes: () => apiRequest<{ config: NotesConfig; workspace: NotesWorkspace; fingerprint: string }>("GET", "/notes"),
   readNote: (path: string) => apiRequest<NoteDocument>("GET", `/notes/file?path=${encodeURIComponent(path)}`),
-  /** `version` is the one the edit started from. The save is refused if the note has changed since. */
+  /** Refused when a note with that name is there already. */
+  createNote: (path: string, content: string) =>
+    apiRequest<{ note: NoteDocument; workspace: NotesWorkspace }>("PUT", "/notes/file", { path, content }),
+  /** `version` is the one the edit started from. The save is refused if the note has changed since. A note that is gone has none, and is made again. */
   writeNote: (path: string, content: string, version?: string) =>
-    apiRequest<{ note: NoteDocument; workspace: NotesWorkspace }>("PUT", "/notes/file", { path, content, version }),
+    apiRequest<{ note: NoteDocument }>("PUT", "/notes/file", { path, content, version }),
   createNoteFolder: (path: string) =>
     apiRequest<{ path: string; workspace: NotesWorkspace }>("POST", "/notes/folder", { path }),
   renameNoteEntry: (from: string, to: string) =>

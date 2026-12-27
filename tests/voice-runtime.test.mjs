@@ -1,3 +1,4 @@
+// packaging/mac/build.sh also runs this file inside the finished app, so it can only import what the app ships.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

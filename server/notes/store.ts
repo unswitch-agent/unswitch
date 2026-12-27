@@ -168,8 +168,29 @@ function assertVaultRequest(root: string, op: string, args: object) {
   throw new Error("That path lies outside your notes folder.");
 }
 
+/** Lists of the whole folder that are on their way. */
+const listings = new Map<string, Promise<NotesWorkspace>>();
+
+/**
+ * The notes for a page that shows them. Windows that ask at the same moment share one walk through the folders.
+ * A change made here ends that, so nobody who asks after it gets a list from before it.
+ */
+export function sharedNotesWorkspace(userId: string): Promise<NotesWorkspace> {
+  const running = listings.get(userId);
+  if (running) return running;
+  const listing = getNotesWorkspaceAsync(userId).finally(() => { if (listings.get(userId) === listing) listings.delete(userId); });
+  listings.set(userId, listing);
+  return listing;
+}
+
 /** Resolves the active confined file-worker handle for either built-in Notes or Obsidian vaults. */
 export function resolveNotesWorker(userId: string, mode: "read" | "write", opts?: { scheduled?: boolean }): NotesWorkerContext {
+  const worker = openNotesWorker(userId, mode, opts);
+  if (mode === "read") return worker;
+  return { ...worker, request: <T>(op: string, args: object) => worker.request<T>(op, args).finally(() => { listings.delete(userId); }) };
+}
+
+function openNotesWorker(userId: string, mode: "read" | "write", opts?: { scheduled?: boolean }): NotesWorkerContext {
   const cfg = currentNotesConfig(userId);
   if (!sandboxAllowsFiles()) {
     throw new Error("Local file sandboxing is not active on this computer, so local notes are disabled.");
@@ -305,8 +326,7 @@ export async function listTreeSandboxed(
  * What the notes folder looks like now, as one short value. It changes when any program adds, removes, renames or saves a note,
  * so a window with notes on it can tell that it has to read them again.
  */
-export async function notesFingerprint(userId: string): Promise<string> {
-  const { provider, rootPath, vaultIssue, tree } = await getNotesWorkspaceAsync(userId);
+export function notesFingerprint({ provider, rootPath, vaultIssue, tree }: NotesWorkspace): string {
   const hash = createHash("sha256").update(JSON.stringify([provider, rootPath, vaultIssue]));
   const walk = (nodes: readonly NoteTreeNode[]) => {
     for (const { path, kind, updatedAt, size, children } of nodes) {
@@ -422,28 +442,43 @@ export async function writeNoteAsync(userId: string, relPath: string, content: s
 export async function createNoteAsync(userId: string, relPath: string, content: string): Promise<NoteDocument> {
   const ctx = resolveNotesWorker(userId, "write");
   const { full } = resolveLexicalNotePath(ctx.root, relPath, { requireMarkdown: true, forChange: true });
-  const seen = await ctx.request<{ exists?: boolean }>("inspect", { path: full });
-  if (seen.exists) throw new Error("That note already exists.");
-  return writeNoteAsync(userId, relPath, content, JSON.stringify(seen));
+  const inspect = () => ctx.request<{ exists?: boolean }>("inspect", { path: full });
+  const taken = async () => {
+    const message = "That note already exists.";
+    // One that can't be read, such as a very long one, keeps its name too.
+    return readNoteAsync(userId, relPath).then(current => new NoteChangedError(current, message), () => new Error(message));
+  };
+  const seen = await inspect();
+  if (seen.exists) throw await taken();
+  try {
+    return await writeNoteAsync(userId, relPath, content, JSON.stringify(seen));
+  } catch (err) {
+    // Another window may have made it in between.
+    if ((await inspect()).exists) throw await taken();
+    throw err;
+  }
 }
 
 const noteVersion = (content: string) => createHash("sha256").update(content).digest("hex");
 
 /** The note is not the one an edit started from. `current` is what it says now, or null when it is gone. */
 export class NoteChangedError extends Error {
-  constructor(readonly current: NoteDocument | null) {
-    super(current ? "This note was changed somewhere else." : "This note was moved or deleted somewhere else.");
+  constructor(readonly current: NoteDocument | null, message = current ? "This note was changed somewhere else." : "This note was moved or deleted somewhere else.") {
+    super(message);
   }
 }
 
 /** Saves what someone typed, unless the note changed after they opened it. `base` is the version they started from. */
-export async function saveNoteAsync(userId: string, relPath: string, content: string, base: string): Promise<NoteDocument> {
+export async function saveNoteAsync(userId: string, relPath: string, content: string, base: string, readNote = readNoteAsync): Promise<NoteDocument> {
   const ctx = resolveNotesWorker(userId, "write");
   const { full } = resolveLexicalNotePath(ctx.root, relPath, { requireMarkdown: true });
+  const inspect = () => ctx.request<{ exists?: boolean }>("inspect", { path: full });
   // Taken before the text is compared, so the write also refuses a change that lands in between.
-  const seen = await ctx.request<{ exists?: boolean }>("inspect", { path: full });
+  const seen = await inspect();
   const compare = async () => {
-    const current = await readNoteAsync(userId, relPath);
+    const current = await readNote(userId, relPath).catch(async (err: unknown) => {
+      throw (await inspect()).exists ? err : new NoteChangedError(null);
+    });
     if (current.version !== base && current.content !== content) throw new NoteChangedError(current);
     return current;
   };
@@ -545,6 +580,7 @@ function saveNotesConfigAndMemory(userId: string, provider: NotesProvider, resol
     ...more,
   };
   commitPermission(state.settings, { notes: config });
+  listings.delete(userId);
   emit(userId, { type: "settings", settings: state.settings });
   emit(userId, { type: "notes.changed" });
   return config;

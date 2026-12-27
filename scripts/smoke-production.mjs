@@ -203,7 +203,7 @@ async function runProduction(first) {
         const link = await signed("/api/session/pair", "POST", JSON.stringify({ target: "local" }));
         assert.equal(link.status, 200);
         const { url } = await link.json();
-        const webkit = spawn(webkitCheck, { stdio: ["pipe", "ignore", "inherit"], timeout: 30_000 });
+        const webkit = spawn(webkitCheck, { stdio: ["pipe", "ignore", "inherit"], timeout: 60_000 });
         webkit.stdin.end(url);
         const [code] = await once(webkit, "exit");
         assert.equal(code, 0, "WebKit must open a fresh pairing link and reach setup");

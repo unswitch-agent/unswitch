@@ -5,7 +5,7 @@ import { attempt, useApp } from "@/lib/store";
 import { scheduledConnectorEnabled } from "@shared/scheduled-connectors";
 import type { FolderGrant, FolderListing } from "@shared/types";
 import { ChevronRight, CornerLeftUp, FolderClosed, FolderPlus, RefreshCw, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type FolderPermissionMode = "read" | "ask" | "never";
 
@@ -53,19 +53,22 @@ export function FolderPicker({ open, onClose, onSelectPath, initialPath, title, 
   const [mode, setMode] = useState<FolderPermissionMode>("ask");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-
+  const asked = useRef(0);
 
   const go = useCallback(async (path?: string) => {
+    // Only the folder asked for last is shown, whichever answer comes first.
+    const mine = ++asked.current;
     setLoading(true);
     setError(null);
     try {
       const next = await api.browseFolders(path);
+      if (mine !== asked.current) return;
       setListing(next);
       setTyped(next.path);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("folders.openError"));
+      if (mine === asked.current) setError(err instanceof Error ? err.message : t("folders.openError"));
     } finally {
-      setLoading(false);
+      if (mine === asked.current) setLoading(false);
     }
   }, [t]);
 

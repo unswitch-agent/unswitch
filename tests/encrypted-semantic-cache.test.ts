@@ -88,6 +88,18 @@ test("sealed vector cache round-trips Float32 vectors without leaking plaintext 
   assert.deepEqual(readdirSync(cacheFolder), []);
 });
 
+test("a vector cache that is too large keeps its newest entries", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "unswitch-vec-newest-"));
+  t.after(() => {
+    setSealingKey(null);
+    rmSync(root, { recursive: true, force: true });
+  });
+  setSealingKey(randomBytes(32));
+  const hashes = Array.from({ length: 2_100 }, (_, n) => hashOf(`entry ${n}`));
+  saveVectorCache(root, "catalog:files", "model|q8|mean", 1, new Map(hashes.map((hash, n) => [hash, vecOf([n])])));
+  assert.deepEqual([...loadVectorCache(root, "catalog:files", "model|q8|mean").keys()], hashes.slice(-2_048));
+});
+
 test("vector and extracted-text caches refuse to write plaintext when unsealed", (t) => {
   const root = mkdtempSync(join(tmpdir(), "unswitch-vec-unsealed-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

@@ -321,11 +321,14 @@ export function clearNotesSearchCache(userId?: string): void {
   }
 }
 
-/** Invalidates cached note text after a write/rename/delete and debounces a local embedding refresh. */
-export function scheduleNotesIndexSync(userId: string): void {
+/**
+ * Forgets the text of a note that was saved, or of every note after a rename or deletion, and debounces a local embedding refresh.
+ * The next search reads only what was forgotten or changed.
+ */
+export function scheduleNotesIndexSync(userId: string, saved?: string): void {
   const prefix = `${userId}\0`;
   for (const key of textCache.keys()) {
-    if (key.startsWith(prefix)) textCache.delete(key);
+    if (key.startsWith(prefix) && (saved === undefined || key.endsWith(`\0${saved}`))) textCache.delete(key);
   }
   for (const key of lastTreeSignatures.keys()) {
     if (key.startsWith(prefix)) lastTreeSignatures.delete(key);

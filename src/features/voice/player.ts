@@ -365,7 +365,13 @@ export class SpeechPlayer {
         await lastChunkEnded;
       }
     } catch {
-      // Stream cancelled or network aborted mid-sentence.
+      // The connection broke mid-sentence. What already arrived still plays to its end before the
+      // microphone may open. After a stop the generation has moved on, and there is nothing to say.
+      if (generation === this.generation) {
+        flush(true);
+        await lastChunkEnded;
+      }
+      if (generation === this.generation) this.events.onProblem(t("errors.voicePlaybackFailed"));
     } finally {
       if (this.activeReader === reader) this.activeReader = null;
       void reader.cancel().catch(() => undefined);

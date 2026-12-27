@@ -13,6 +13,10 @@ let shown = 0;
 let looking = false;
 let last: string | undefined;
 let timer: number | undefined;
+/** What the look that raised `notesVersion` to this number saw. */
+let found: { version: number; fingerprint: string } | undefined;
+/** The fingerprint behind this `notesVersion`, or undefined when an event raised it. Whoever already shows that needn't read again. */
+export const foundAt = (version: number) => found?.version === version ? found.fingerprint : undefined;
 
 async function look() {
   window.clearTimeout(timer);
@@ -24,7 +28,10 @@ async function look() {
   looking = false;
   if (!shown) return;
   if (now !== undefined) {
-    if (last !== undefined && last !== now) useApp.setState(s => ({ notesVersion: s.notesVersion + 1 }));
+    if (last !== undefined && last !== now) {
+      found = { version: useApp.getState().notesVersion + 1, fingerprint: now };
+      useApp.setState({ notesVersion: found.version });
+    }
     last = now;
   }
   timer = window.setTimeout(() => void look(), Math.min(LATEST, Math.max(SOONEST, (performance.now() - began) * REST)));

@@ -342,9 +342,22 @@ describe("proactive memory capture & suggestions", () => {
       assert.equal(delProj.status, 200);
       assert.deepEqual(state.memorySuggestions.map((s) => s.id), [gSug.id]);
 
-      // Clear remaining suggestions cleanly.
-      const clrRes = await apiApp.request("/memories/suggestions?scope=personal", { method: "DELETE" });
-      assert.equal(clrRes.status, 200);
+      // Several can be dismissed at once, and only the ones named.
+      const hidden = addMemorySuggestion(LOCAL_USER, {
+        author: { by: "person" },
+        text: "Takes the train to work.",
+        scope: "personal",
+        kind: "fact",
+        sourceLabel: "Chat: General",
+      })!;
+      const dismiss = (body: unknown) => apiApp.request("/memories/suggestions/dismiss", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      for (const body of [{}, { ids: "all" }, { ids: [gSug.id, 1] }]) assert.equal((await dismiss(body)).status, 400);
+      assert.equal(state.memorySuggestions.length, 2);
+      assert.deepEqual(await (await dismiss({ ids: [gSug.id, "sug_unknown"] })).json(), { ok: true, removed: 1 });
+      assert.deepEqual(state.memorySuggestions.map((s) => s.id), [hidden.id]);
+      await dismiss({ ids: [hidden.id] });
       assert.equal(state.memorySuggestions.length, 0);
 
       // Direct acceptMemorySuggestion helper also works cleanly.

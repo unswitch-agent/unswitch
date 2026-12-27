@@ -2956,6 +2956,7 @@ export const ptBR = {
   "notes.newNoteInDesc": "Criando dentro de {folder}/.",
   "notes.noteNameLabel": "Nome da nota",
   "notes.noteNameHint": ".md é adicionado automaticamente. Use / para criar pastas aninhadas.",
+  "notes.nameTaken": "Já existe uma nota com este nome. Escolha outro nome.",
   "notes.noteNamePlaceholder": "Por exemplo: Plano Semanal",
   "notes.newFolderTitle": "Nova pasta",
   "notes.newFolderDesc": "Organize suas notas em pastas aninhadas.",

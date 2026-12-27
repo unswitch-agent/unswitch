@@ -7,6 +7,7 @@ import http from "node:http";
 import { connect as connectHttp2 } from "node:http2";
 import { writeSync } from "node:fs";
 import { once } from "node:events";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 // A single, already authenticated socket. No other origin, server push,
 // redirect handling or connection reuse is permitted in this worker.
@@ -39,27 +40,20 @@ function tlsHttp1Transport(tlsSocket) {
     read() {
       tlsSocket.resume();
     },
-    write(chunk, encoding, callback) {
-      if (tlsSocket.destroyed) {
-        callback(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
-        return;
-      }
-      if (tlsSocket.write(chunk, encoding)) {
-        callback();
-        return;
-      }
-      const done = (err) => {
-        tlsSocket.off("drain", onDrain);
-        tlsSocket.off("error", onErr);
-        tlsSocket.off("close", onClose);
-        callback(err);
-      };
-      const onDrain = () => done();
-      const onErr = (err) => done(err);
-      const onClose = () => done(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
-      tlsSocket.once("drain", onDrain);
-      tlsSocket.once("error", onErr);
-      tlsSocket.once("close", onClose);
+    async write(chunk, encoding, callback) {
+      const bytes = typeof chunk === "string" ? Buffer.from(chunk, encoding) : chunk;
+      try {
+        // A server can refuse a large upload and close before reading all of it. The next write
+        // then fails and takes the unread answer with it, so read between the parts.
+        for (let at = 0; at < bytes.length; at += UPLOAD_PART_BYTES) {
+          if (at) await nextTurn();
+          if (tlsSocket.destroyed) throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+          await new Promise((resolve, reject) => {
+            tlsSocket.write(bytes.subarray(at, at + UPLOAD_PART_BYTES), err => err ? reject(err) : resolve());
+          });
+        }
+      } catch (err) { callback(err); return; }
+      callback();
     },
     destroy(err, callback) {
       tlsSocket.destroy(err ?? undefined);
@@ -83,6 +77,7 @@ function tlsHttp1Transport(tlsSocket) {
   return transport;
 }
 
+const UPLOAD_PART_BYTES = 64 * 1024;
 let stage = 0;
 let session;
 let socket;
@@ -170,6 +165,8 @@ try {
     const req = http.request({ method: request.method, path: url.pathname + url.search,
       createConnection: () => transport, host: hostname,
       headers: { host: url.host, ...headers, connection: browserRetry ? "keep-alive" : "close" } });
+    // A write can still fail after the answer has started. Reading the body then decides the result.
+    req.on("error", () => {});
     const pending = once(req, "response");
     req.end(request.bodyBase64 !== undefined ? Buffer.from(request.bodyBase64, "base64") : request.body);
     const [res] = await pending;

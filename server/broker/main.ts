@@ -134,6 +134,8 @@ export function recordRuntimeReady(dataDir: string, filesReady: boolean): void {
 }
 
 export async function runBrokerSupervisor(): Promise<void> {
+  // The tray app or terminal reading these may go away first. A log line it no longer takes must not end the broker.
+  for (const out of [process.stdout, process.stderr]) out.on("error", () => undefined);
   const launcherSecret = takeLauncherSecret();
   const expectsKey = process.env[envName("MASTER_KEY_STDIN")] === "1";
   const stdinMasterKey = takeStdinMasterKey();

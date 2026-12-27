@@ -6,12 +6,19 @@ const hiddenTags = new Set(["head", "script", "style", "noscript", "svg", "ifram
 const blockTags = new Set(["p", "div", "section", "article", "header", "footer", "aside", "main", "li", "tr", "table", "blockquote", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6"]);
 const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
 const autoClosePeers = new Set(["p", "li", "dt", "dd", "td", "th", "tr", "option"]);
+// From the HTML standard. In SVG, the first group ends it and the contents of the second are HTML again.
+const endsSvg = new Set(["b", "big", "blockquote", "body", "br", "center", "code", "dd", "div", "dl", "dt", "em", "embed", "font", "h1", "h2", "h3", "h4", "h5", "h6", "head", "hr", "i", "img", "li", "listing", "menu", "meta", "nobr", "ol", "p", "pre", "ruby", "s", "small", "span", "strong", "strike", "sub", "sup", "table", "tt", "u", "ul", "var"]);
+const htmlInSvg = new Set(["foreignobject", "desc", "title"]);
 const MAX_DEPTH = 256;
 const CSS_HIDDEN_RE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important)?\s*(?:;|$)/i;
 
 interface OpenFrame {
   name: string;
   hides: boolean;
+  /** Only its own closing tag ends it, not one of an element around it. */
+  holds: boolean;
+  /** An SVG element with HTML in it, such as a description. */
+  hostsHtml: boolean;
 }
 
 const MAX_EMAIL_HREF = 8192;
@@ -140,20 +147,23 @@ export class EmailLinks {
 
 /**
  * Single-pass O(N) HTML text extractor with bounded depth and spec-safe hidden-tag isolation.
- * - Ignores trailing `/` on non-void HTML tags (so `<script/>` and `<template/>` remain hidden).
+ * - Ignores trailing `/` on non-void HTML tags (so `<script/>` and `<template/>` remain hidden). Only SVG elements close themselves.
  * - Ignores unmatched closing tags and never lets outer close tags unwind past hidden boundaries.
- * - Tracks hidden elements independently of `MAX_DEPTH` truncation so deeply nested hidden tags
- *   cannot leak invisible content.
+ * - Leaves out text deeper than `MAX_DEPTH`, and tracks elements there like any other, so deeply nested
+ *   hidden tags cannot leak invisible content.
  * - Suppresses text inside elements carrying `hidden`, `aria-hidden="true"`, or CSS `display:none`/`visibility:hidden`.
  */
 export function htmlText(html: string, links?: EmailLinks): { title: string; text: string } {
   const content: string[] = [];
   const title: string[] = [];
   const openStack: OpenFrame[] = [];
-  const overflowHidden: string[] = [];
+  // Where each name, and each element that holds, is open. Closing never searches the stack.
+  const openAt = new Map<string, number[]>();
+  const heldAt: number[] = [];
+  // Open elements whose contents are surely SVG. Anything unusual empties this, so what follows is read as HTML.
+  const svgFrames = new Set<OpenFrame>();
   const rowCells: number[] = [];
   let hidden = 0;
-  let depth = 0;
   let inTitle = false;
   let currentTag = "";
   let currentAttr = "";
@@ -190,12 +200,20 @@ export function htmlText(html: string, links?: EmailLinks): { title: string; tex
     attrLimit = 0;
   };
 
-  const closeFrame = (frame: OpenFrame) => {
+  const inSvg = () => svgFrames.size > 0 && svgFrames.has(openStack[openStack.length - 1]!);
+
+  const closeTop = () => {
+    const depth = openStack.length;
+    const frame = openStack.pop();
+    if (!frame) return;
+    openAt.get(frame.name)?.pop();
+    if (frame.holds) heldAt.pop();
+    svgFrames.delete(frame);
+    if (frame.hides) hidden--;
+    if (depth > MAX_DEPTH) return;
     if (anchor?.depth === depth) finishAnchor();
-    depth = Math.max(0, depth - 1);
     if (frame.name === "tr" && rowCells.length) rowCells.pop();
     if (frame.name === "title") inTitle = false;
-    if (frame.hides && hidden > 0) hidden--;
     if (!hidden && blockTags.has(frame.name)) content.push("\n");
   };
 
@@ -204,33 +222,36 @@ export function htmlText(html: string, links?: EmailLinks): { title: string; tex
     const hidesByAttr = currentHidesByAttr;
     currentHidesByAttr = false;
     if (!name) return;
+    if (!inSvg() || endsSvg.has(name)) svgFrames.clear();
+    // A list of choices leaves out the SVG tags in it.
+    const svg = (name === "svg" && !openAt.get("select")?.length) || inSvg();
     // In HTML5, only void elements and foreign elements (e.g., `<svg/>`) can self-close.
     // Non-void hidden elements like `<script/>`, `<style/>`, `<template/>`, `<iframe>`, `<noscript/>`
     // MUST stay open so their content is never leaked as visible text.
-    const effectiveSelfClosing = voidTags.has(name) || (selfClosing && name === "svg");
+    const effectiveSelfClosing = voidTags.has(name) || (selfClosing && (svg || name === "svg"));
     if (effectiveSelfClosing) {
-      if (depth <= MAX_DEPTH && !hidden && blockTags.has(name)) content.push("\n");
-      if (anchor && depth <= MAX_DEPTH && !hidden && !hidesByAttr) {
+      const shown = openStack.length <= MAX_DEPTH && !hidden;
+      if (shown && blockTags.has(name)) content.push("\n");
+      if (anchor && shown && !hidesByAttr) {
         if (name === "img") anchor.label += imageAlt.slice(0, MAX_LABEL - anchor.label.length);
         if (name === "br" && anchor.label.length < MAX_LABEL) anchor.label += " ";
       }
       return;
     }
-    if (depth > 0 && depth <= MAX_DEPTH && autoClosePeers.has(name) && openStack[openStack.length - 1]?.name === name) {
-      const top = openStack.pop();
-      if (top) closeFrame(top);
-    }
+    if (autoClosePeers.has(name) && openStack[openStack.length - 1]?.name === name) closeTop();
     const hides = hiddenTags.has(name) || hidesByAttr;
-    depth++;
-    if (depth > MAX_DEPTH) {
-      if (hides) {
-        overflowHidden.push(name);
-        hidden++;
-      }
-      return;
-    }
-    openStack.push({ name, hides });
+    const hostsHtml = svg && htmlInSvg.has(name);
+    const holds = openStack[openStack.length - 1]?.hostsHtml || (hiddenTags.has(name) && (!svg || name === "svg"));
+    const frame = { name, hides, holds, hostsHtml };
+    const positions = openAt.get(name);
+    if (positions) positions.push(openStack.length);
+    else openAt.set(name, [openStack.length]);
+    if (frame.holds) heldAt.push(openStack.length);
+    openStack.push(frame);
+    if (svg && !hostsHtml) svgFrames.add(frame);
     if (hides) hidden++;
+    const depth = openStack.length;
+    if (depth > MAX_DEPTH) return;
     if (links && !hidden && name === "a") {
       finishAnchor();
       if (href) anchor = { depth, href, label: "", button };
@@ -246,7 +267,7 @@ export function htmlText(html: string, links?: EmailLinks): { title: string; tex
   };
 
   const emitText = (value: string) => {
-    if (depth > MAX_DEPTH || !value) return;
+    if (openStack.length > MAX_DEPTH || !value) return;
     if (inTitle) title.push(value);
     if (!hidden) content.push(value);
     if (!hidden && anchor) anchor.label += value.slice(0, MAX_LABEL - anchor.label.length);
@@ -256,6 +277,7 @@ export function htmlText(html: string, links?: EmailLinks): { title: string; tex
   const tokenizer = new Tokenizer(
     { decodeEntities: true },
     {
+      isInForeignContext: inSvg,
       onopentagname(start, end) {
         currentTag = html.slice(start, end).toLowerCase();
         currentAttr = "";
@@ -304,36 +326,12 @@ export function htmlText(html: string, links?: EmailLinks): { title: string; tex
       },
       onclosetag(start, end) {
         const name = html.slice(start, end).toLowerCase();
-        if (!name || voidTags.has(name)) return;
-        if (depth > MAX_DEPTH) {
-          const ovIdx = overflowHidden.lastIndexOf(name);
-          if (ovIdx >= 0) {
-            for (let i = overflowHidden.length - 1; i >= ovIdx; i--) {
-              overflowHidden.pop();
-              if (hidden > 0) hidden--;
-            }
-          }
-          depth--;
-          return;
-        }
-        if (depth === 0) return;
-        // Close top match within the bounded stack (max 256 entries -> O(1) worst-case).
-        // Ignore unmatched closing tags and never unwind past a hidden-tag boundary (e.g. `<div><template></div>`).
-        let idx = -1;
-        for (let i = openStack.length - 1; i >= 0; i--) {
-          const entry = openStack[i];
-          if (!entry) break;
-          if (entry.name === name) {
-            idx = i;
-            break;
-          }
-          if (hiddenTags.has(entry.name)) break;
-        }
-        if (idx < 0) return;
-        for (let i = openStack.length - 1; i >= idx; i--) {
-          const frame = openStack.pop();
-          if (frame) closeFrame(frame);
-        }
+        if (!name) return;
+        // Ignore unmatched closing tags and never unwind past an element that holds (e.g. `<div><template></div>`).
+        const at = voidTags.has(name) ? -1 : openAt.get(name)?.at(-1) ?? -1;
+        const matches = at >= 0 && at >= (heldAt.at(-1) ?? 0);
+        if (!matches || at < openStack.length - 1) svgFrames.clear();
+        while (matches && openStack.length > at) closeTop();
       },
       ontext(start, end) {
         emitText(html.slice(start, end));

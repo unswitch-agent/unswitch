@@ -357,6 +357,7 @@ export class RunSession {
   private readonly historyRevision: number;
   private readonly todayRunId?: string;
   private readonly initialTodayAccess?: string;
+  private readonly constructed: boolean = false;
   private promptMemories: { note: Memory; revision: number }[] = [];
   private userWaitMs = 0;
   private userWaitListeners = new Set<(waiting: boolean) => void>();
@@ -522,6 +523,14 @@ export class RunSession {
     this.ctx = ctxBase as ToolContext;
     this.current = this.newMessage();
     if (this.liveDelegation) this.current.liveDelegation = this.liveDelegation;
+    this.constructed = true;
+  }
+
+  /** Settles the model before anything is sent. Only a route this turn pinned itself also becomes the chat's reviewed choice. */
+  useRoute(model: ModelInfo, pinned: boolean): void {
+    this.activeModel = model;
+    this.current.model = model;
+    if (pinned) this.boundModelSelection = modelSelectionKey(model);
   }
 
   /** True once this chat has read private data: outbound requests are reviewed from then on. */
@@ -831,7 +840,13 @@ export class RunSession {
       overflow: this.evidenceOverflow,
       incomplete: this.incompletePrivateEvidence,
     };
-    save();
+    this.saveEvidence();
+  }
+
+  /** What a new turn starts with is saved by begin(), where a disk that refuses it can still be reported in the chat. */
+  private saveEvidence(): void {
+    if (this.constructed) save();
+    else saveSoon();
   }
 
   private recordTokens(text: string, owner?: string | readonly string[]): void {
@@ -903,7 +918,7 @@ export class RunSession {
       this.externalUntrustedRead = true;
       this.chat.untrustedContentRead = true;
     }
-    if (this.isLive()) save();
+    if (this.isLive()) this.saveEvidence();
   }
 
   recordUserRequest(text: string): void {
@@ -2205,7 +2220,7 @@ export class RunSession {
     return message;
   }
 
-  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: StagedWebReview & { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureScope, approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void, onDesktopSessionApproved?: () => void): Promise<string | null> {
+  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: StagedWebReview & { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureScope, approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void, onDesktopSessionApproved?: () => void, expiresAt?: number): Promise<string | null> {
     if (this.stopped || signal?.aborted) return "Stopped.";
     const { userId, chat } = this;
     const { request } = review;
@@ -2415,7 +2430,7 @@ export class RunSession {
     this.addPart(this.current, card);
     this.setStep(callId, { status: "waiting" });
     if (this.isLive()) touchChat(userId, chat, { waiting: "approval" });
-    const decision = await this.waitFor(card, signal, staged?.expires ?? signed?.expires);
+    const decision = await this.waitFor(card, signal, staged?.expires ?? signed?.expires ?? expiresAt);
     clearReviewPayload(card);
     if (this.onPromptWaiting) await this.onPromptWaiting(false);
     if (this.isLive()) touchChat(userId, chat, { waiting: null });
@@ -2734,6 +2749,13 @@ export class RunSession {
     return this.callDigest(this.userText, [this.exposureRevision, this.externalUntrustedRead, [...this.privateSources].sort()]);
   }
 
+  /** Forgets the approval of a call that will not run after all. */
+  private async dropReview(callId: string): Promise<void> {
+    const permit = this.callBindings.get(callId)?.egressPermit;
+    this.callBindings.delete(callId);
+    if (permit) await getBrokerClient().call("web.discard", { id: permit }).catch(() => {});
+  }
+
   /** Runs the tool itself (after the checks). */
   async execute(callId: string, toolName: string, args: unknown, signal?: AbortSignal): Promise<ToolResultInfo> {
     const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
@@ -2830,6 +2852,7 @@ export class RunSession {
                 () => {
                   allowSession = true;
                 },
+                input.expiresAt,
               );
               if (blocked) return { approved: false as const, reason: blocked };
               this.setStep(callId, { status: "running" });
@@ -3087,8 +3110,11 @@ export class RunSession {
         p.revision === receipt.revision && p.version === receipt.version && p.status === "active" &&
         !p.needsReview && (p.scope === "personal" || p.projectId === this.chat.projectId)));
     const workflowStopped = "Workflow changed or was disabled. Review it before continuing.";
-    const blocked = staleWorkflow() ? workflowStopped :
-      (await this.gate(callId, toolName, args, signal)) ?? (staleWorkflow() ? workflowStopped : null);
+    let blocked = staleWorkflow() ? workflowStopped : await this.gate(callId, toolName, args, signal);
+    if (!blocked && staleWorkflow()) {
+      blocked = workflowStopped;
+      await this.dropReview(callId);
+    }
     const reviewMs = isDesktop ? Math.max(0, performance.now() - reviewStart - (this.userWaitMs - reviewWaitBefore)) : undefined;
     const grant = spec?.app === "desktop" && spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant ? this.desktopGrant() : undefined;
     const execWaitBefore = this.userWaitMs;

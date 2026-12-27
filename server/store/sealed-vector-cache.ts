@@ -144,8 +144,9 @@ export function saveVectorCache(
   for (const [hashHex, vec] of entries) {
     if (!SHA256_HEX_RE.test(hashHex) || vec.byteLength !== vecBytes) continue;
     valid.push([Buffer.from(hashHex, "hex"), vec]);
-    if (valid.length >= MAX_VEC_COUNT) break;
   }
+  // The newest entries come last.
+  if (valid.length > MAX_VEC_COUNT) valid.splice(0, valid.length - MAX_VEC_COUNT);
   if (valid.length === 0) {
     removeCacheFile(root, fileName);
     return;

@@ -179,3 +179,60 @@ for (const scenario of ["tool result", "tool error", "trusted repeated reads"]) 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Pi reports whether a message added to a running answer was read", { skip: process.platform === "win32", timeout: 240_000 }, async (t) => {
+  if (macHvfUnsupported) {
+    t.skip("Virtualized macOS CI runner does not expose nested Hypervisor.framework (HVF)");
+    return;
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-broker-"));
+  const broker = new BrokerServer({ dataDir: dir });
+  const [left, right] = duplexPair();
+  broker.attach(left);
+  const client = new BrokerClient(right);
+  _setBrokerClientForTest(client);
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const model = faux.getModel();
+  const session = new RunSession(LOCAL_USER, {
+    id: "pi-steer-fixture", privateSources: [], title: "Fixture", projectId: null, pinned: false, createdAt: 1, updatedAt: 1,
+    preview: "", model: { provider: model.provider, id: model.id }, memoryPaused: true, waiting: null, running: false,
+  }, { provider: model.provider, id: model.id, name: model.name }, []);
+  session.state.chats.push(session.chat);
+  let steer: (content: string) => Promise<boolean> = async () => assert.fail("Steering was not offered");
+  let read: Promise<boolean> | undefined;
+  let unread: Promise<boolean> | undefined;
+  faux.setResponses([
+    () => {
+      read = steer("One more thing");
+      return fauxAssistantMessage("first");
+    },
+    () => {
+      unread = steer("And another");
+      return fauxAssistantMessage("", { stopReason: "error", errorMessage: "The request failed." });
+    },
+  ]);
+  try {
+    const result = await runPiTurn({
+      identity: {}, resolveModel: () => model, streamFn: models.streamSimple.bind(models), checkAuth: async () => true, isOAuth: async () => false,
+    }, model.provider, model.id, { session, setSteer: fn => { steer = fn; }, refreshTools: async () => {} }, { type: "prompt", request: "hello", content: "hello" });
+    if (allowSkipNoHvf && String(result.failure ?? "").includes("HV_UNSUPPORTED")) {
+      t.skip("Virtualized macOS CI runner does not expose nested Hypervisor.framework (HV_UNSUPPORTED)");
+      return;
+    }
+    assert.ok(result.failure);
+    assert.deepEqual([await read, await unread, await steer("Too late")], [true, false, false]);
+    const said = JSON.stringify(session.state.transcripts[session.chatId]);
+    assert.match(said, /One more thing/);
+    assert.doesNotMatch(said, /And another|Too late/);
+  } finally {
+    session.stop();
+    session.state.chats = session.state.chats.filter(c => c !== session.chat);
+    delete session.state.transcripts[session.chatId];
+    _setBrokerClientForTest(null);
+    await broker.stop();
+    client.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

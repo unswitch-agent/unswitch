@@ -35,6 +35,7 @@ import {
   type WinHostRequestFrame,
 } from "../server/broker/win-host-bridge.ts";
 import { pluginContextFor } from "../server/core/plugins.ts";
+import type { ToolSpec } from "../server/core/tools.ts";
 import { detectProcessSandboxEngine } from "../server/security/sandbox-platform.ts";
 import {
   clearDesktopTimings,
@@ -55,6 +56,7 @@ import { LOCAL_USER, subscribe, user } from "../server/store/db.ts";
 import { resolveCardConsent } from "../server/security/card-consent.ts";
 import { approvalPrompt, spokenDecision } from "../src/features/voice/voiceApproval.ts";
 import { translate } from "../src/locales/index.ts";
+import { translator } from "../shared/messages.ts";
 import type { ApprovalPart, Chat } from "../shared/types.ts";
 import type { Message } from "@earendil-works/pi-ai";
 
@@ -1479,6 +1481,33 @@ test("Phase 2: end-to-end RunSession routes broker commit-gate pauses through vo
     winBridge?.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a confirmation card for a desktop action closes when the action can no longer be confirmed", { timeout: 10_000 }, async t => {
+  let answer: unknown;
+  const tool: ToolSpec = {
+    name: "desktop_fixture", app: "desktop", label: "Send", description: "Fixture", parameters: { type: "object", properties: {} },
+    readsPrivateData: false, readsUntrustedExternal: false,
+    running: () => "Sending",
+    run: async (_args, ctx, signal) => {
+      answer = await ctx.requestDesktopCommitApproval!({ kind: "send", title: "Send this message?", fields: [], expiresAt: Date.now() + 100 }, signal);
+      return { text: "Finished", summary: "Finished" };
+    },
+  };
+  const chat = makeTestChat("chat_late_commit", "Late confirmation");
+  const session = new RunSession(LOCAL_USER, chat, { provider: "openai", id: "gpt-4o", name: "GPT-4o" }, [tool]);
+  t.after(() => session.stop());
+  // Neither the card's own timer nor AbortSignal.timeout keeps Node running until the card closes. This one does.
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), 3_000);
+  t.after(() => clearTimeout(timer));
+  await session.callTool("late", "desktop_fixture", {}, limit.signal);
+  assert.equal(limit.signal.aborted, false, "the card must close by itself");
+  assert.deepEqual(answer, { approved: false, reason: translator("en")("approval.expired") });
+  const card = session.current.parts?.find(part => part.type === "approval");
+  assert.ok(card?.type === "approval");
+  assert.equal(card.status, "expired");
+  assert.equal(session.decide({ partId: card.id, decision: "approve" }), false);
 });
 
 test("Phase 2: broker never converts a single-use token into a session grant and preserves hard refusals", async () => {

@@ -339,4 +339,35 @@ Always open with a friendly greeting.
       setBrokerVaultStatus(null);
     }
   });
+
+  it("an upload that stops arriving ends with 408 and gives its room back", async (t) => {
+    const { readUpload } = await import("../server/routes/uploads.ts");
+    const { MAX_CONNECTOR_FILE_BYTES } = await import("../shared/connector-files.ts");
+    const uploads = new Hono();
+    // Each asks for all the room there is, so a second one only fits when the first is over.
+    uploads.post("/", async (c) => {
+      const upload = await readUpload(c, 2 * MAX_CONNECTOR_FILE_BYTES);
+      return "refused" in upload ? upload.refused : c.json({ size: upload.data.length });
+    });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({ start: (controller) => { source = controller; }, cancel: () => { cancelled = true; } });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const stalled = uploads.request("/", { method: "POST", body, duplex: "half" } as RequestInit);
+    source.enqueue(new Uint8Array(10));
+    await settle();
+    t.mock.timers.tick(29_000);
+    source.enqueue(new Uint8Array(10));
+    await settle();
+    t.mock.timers.tick(29_000);
+    await settle();
+    assert.equal((await uploads.request("/", { method: "POST", body: "x" })).status, 429, "a slow upload keeps its place");
+    t.mock.timers.tick(1_000);
+    const answer = await stalled;
+    assert.equal(answer.status, 408);
+    assert.match(((await answer.json()) as { error: string }).error, /stopped arriving/);
+    assert.equal(cancelled, true);
+    assert.notEqual((await uploads.request("/", { method: "POST", body: "x" })).status, 429);
+  });
 });

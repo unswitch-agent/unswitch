@@ -387,7 +387,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
         await access.request("write", { path: full, content: finalContent, maxBytes: MAX_NOTE_BYTES, expected: ctx.reviewedTarget });
         recordSelfNoteWrite(userId, rel, finalContent);
         emit(userId, { type: "notes.changed", path: rel });
-        scheduleNotesIndexSync(userId);
+        scheduleNotesIndexSync(userId, rel);
         return {
           text: `Saved "${rel}" (${finalContent.length} chars). It is now visible live in the Notes menu.${asTasks(rel, finalContent)}`,
           confirmedAction: true,

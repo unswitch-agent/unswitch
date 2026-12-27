@@ -5,8 +5,9 @@ import { createServer } from "node:https";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
+import { createServer as createTlsServer } from "node:tls";
 import { fileURLToPath } from "node:url";
-import { connectPinned } from "../server/egress/dispatch.ts";
+import { connectAny } from "../server/egress/dispatch.ts";
 import { detectProcessSandboxEngine, spawnWrapped, wrapEgressWorkerCommand } from "../server/security/process-sandbox.ts";
 import { createTestTlsCa, issueTestDnsCert, type TestTlsCa } from "./helpers/test-tls.ts";
 
@@ -155,6 +156,40 @@ test("isolated TLS HTTP/1.1 reads finish after the last body bytes", isolated, a
   });
 });
 
+test("an answer sent before the whole upload was read is delivered", isolated, async t => {
+  const host = "uploads.example.test";
+  const refusal = "The file is too large.";
+  const ca = createTestTlsCa();
+  const cert = issueTestDnsCert(ca, [host]);
+  const server = createTlsServer({ key: cert.keyPem, cert: cert.certPem }, socket => {
+    socket.on("error", () => {}); // The upload is still arriving when this side closes.
+    socket.once("data", () => {
+      socket.pause();
+      socket.write(`HTTP/1.1 413 Content Too Large\r\nContent-Length: ${refusal.length}\r\nConnection: close\r\n\r\n${refusal}`,
+        () => setTimeout(() => socket.destroy(), 250));
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  // A slow computer, on which sending all of it takes far longer than this side waits before it closes.
+  const run = tlsWorker(t, host, address.port, ca, `
+    import { TLSSocket } from "node:tls";
+    const { write } = TLSSocket.prototype;
+    TLSSocket.prototype.write = function (chunk, ...rest) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, chunk.length / 32_768);
+      return write.call(this, chunk, ...rest);
+    };
+  `);
+  const bodyBase64 = Buffer.alloc(24 * 1024 * 1024, "u").toString("base64");
+  for (let upload = 1; upload <= 3; upload++) {
+    const result = await run("/upload", { method: "POST", bodyBase64 });
+    assert.deepEqual([result.code, result.status, result.body], [0, 413, refusal], `Upload ${upload}: ${result.errors}`);
+  }
+});
+
 function tlsWorker(t: TestContext, host: string, port: number, ca: TestTlsCa, preload = "") {
   const origin = "https://" + host;
   // Only this test worker trusts the ephemeral CA. It still verifies the real
@@ -165,10 +200,10 @@ function tlsWorker(t: TestContext, host: string, port: number, ca: TestTlsCa, pr
   });
 
   return async function run(path: string | undefined, options: {
-    retry?: boolean; method?: string; body?: string; limit?: number; complete?: boolean;
+    retry?: boolean; method?: string; body?: string; bodyBase64?: string; limit?: number; complete?: boolean;
   } = {}) {
-    const { retry, method = "GET", body: payload, limit = 65_536, complete = true } = options;
-    const socket = await connectPinned("127.0.0.1", port, t.signal);
+    const { retry, method = "GET", body: payload, bodyBase64, limit = 65_536, complete = true } = options;
+    const socket = await connectAny(["127.0.0.1"], port, t.signal);
     const fd = (socket as typeof socket & { _handle?: { fd: number } })._handle?.fd;
     assert.ok(fd !== undefined && fd >= 0);
     const child = spawnWrapped(worker, { cwd: "/", stdio: ["pipe", "pipe", "pipe", fd, "pipe"] });
@@ -184,7 +219,7 @@ function tlsWorker(t: TestContext, host: string, port: number, ca: TestTlsCa, pr
       if (ready.done) assert.fail("Worker failed before TLS readiness: " + (await finished)[2]);
       assert.deepEqual(ready.value, Buffer.from([1]));
       if (path) {
-        const request = { method, url: origin + path, headers: { accept: "text/html" }, body: payload };
+        const request = { method, url: origin + path, headers: { accept: "text/html" }, body: payload, bodyBase64 };
         child.stdin!.end(JSON.stringify({ request, limit, complete }));
       } else {
         // Release no request after TLS. The worker must close the socket on its own.

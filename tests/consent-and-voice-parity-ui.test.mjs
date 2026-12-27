@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { JSDOM } from "jsdom";
+import { act, createElement } from "react";
 import { SUPPORTED_LOCALES } from "../shared/brand.ts";
 import { CONSENT_REGISTRY } from "../shared/consent-registry.ts";
 import { approvalServiceName } from "../src/features/chat/approvalCopy.ts";
@@ -173,5 +175,46 @@ describe("Frontend consent UI owners and localized approval presentation parity"
         assert.equal(label.includes("parts.approval."), false, `Raw key leaked for ${source} in ${loc.code}`);
       }
     }
+  });
+});
+
+describe("a permission card that takes the place of another", () => {
+  it("does not take the second half of a double click as its answer", async t => {
+    const { window } = new JSDOM('<main id="root"></main>', { url: "http://localhost/", pretendToBeVisual: true });
+    const keys = ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLInputElement", "Node", "Event", "localStorage", "IS_REACT_ACT_ENVIRONMENT"];
+    const before = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: window[key] ?? true });
+    const { createRoot } = await import("react-dom/client");
+    const { PendingPermission } = await import("../src/features/chat/DispatchPermissions.tsx");
+    const { api } = await import("../src/lib/api.ts");
+    const { useApp } = await import("../src/lib/store.ts");
+    const root = createRoot(window.document.getElementById("root"));
+    t.after(async () => {
+      await act(async () => root.unmount());
+      useApp.setState({ pendingPermission: null });
+      window.close();
+      for (const [key, was] of before) if (was) Object.defineProperty(globalThis, key, was); else delete globalThis[key];
+    });
+    let now = 10_000;
+    t.mock.method(performance, "now", () => now);
+    const permission = id => ({ id, provider: "fixture", purpose: "Conversation", category: "conversation text", model: "fixture/" + id });
+    const decided = [];
+    t.mock.method(api, "decideDispatch", async ({ id }, choice) => {
+      decided.push([id, choice]);
+      useApp.setState({ pendingPermission: id === "first" ? permission("second") : null });
+      return { ok: true };
+    });
+    useApp.setState({ pendingPermission: permission("first") });
+    await act(async () => root.render(createElement(PendingPermission)));
+    const press = name => act(async () => [...window.document.querySelectorAll("button")].find(b => b.textContent === name).click());
+    await press("Allow just this once");
+    assert.match(window.document.body.textContent, /fixture\/second/);
+    now += 300;
+    await press("Allow just this once");
+    await press("Deny");
+    assert.deepEqual(decided, [["first", "once"]]);
+    now += 700;
+    await press("Deny");
+    assert.deepEqual(decided, [["first", "once"], ["second", "deny"]]);
   });
 });

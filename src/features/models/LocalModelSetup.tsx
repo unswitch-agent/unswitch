@@ -46,10 +46,18 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
   const [verifyError, setVerifyError] = useState<{ modelId: string; problem: string; hint?: string } | null>(null);
   const [readyModel, setReadyModel] = useState<ModelInfo | null>(null);
   const wasDownloadingRef = useRef(false);
+  /** Status requests sent so far, and the newest one whose answer counts. */
+  const asked = useRef(0);
+  const answered = useRef(0);
+  const gone = useRef(false);
 
   const refresh = useCallback(async (refreshProviders = false) => {
+    const mine = ++asked.current;
     const next = await attempt(() => api.localLlmStatus());
-    if (next) setStatus(next);
+    if (next && mine > answered.current) {
+      answered.current = mine;
+      setStatus(next);
+    }
     setLoading(false);
     if (refreshProviders) {
       const providers = await attempt(() => api.providers());
@@ -57,8 +65,16 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
     }
   }, []);
 
+  /** Shows the status a change answered with. Anything asked before that is older news. */
+  const showChange = (next: LocalLlmStatus) => {
+    answered.current = asked.current;
+    setStatus(next);
+  };
+
   useEffect(() => {
+    gone.current = false;
     void refresh(false);
+    return () => { gone.current = true; };
   }, [refresh]);
 
   const anyDownloading = Boolean(status?.models.some((m) => m.downloading));
@@ -80,14 +96,14 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
     setVerifyError(null);
     const next = await attempt(() => api.localLlmDownload(modelId));
     setBusyModel(null);
-    if (next) setStatus(next);
+    if (next) showChange(next);
   };
 
   const cancelDownload = async (modelId: string) => {
     setBusyModel(modelId);
     const next = await attempt(() => api.localLlmCancel(modelId));
     setBusyModel(null);
-    if (next) setStatus(next);
+    if (next) showChange(next);
   };
 
   const removeModel = async (modelId: string) => {
@@ -96,7 +112,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
     const res = await attempt(() => api.localLlmDelete(modelId));
     setBusyModel(null);
     if (res) {
-      setStatus(res.status);
+      showChange(res.status);
       useApp.getState().setProviders(res.providers);
       useApp.getState().set({ settings: res.settings });
       if (readyModel?.id === modelId) setReadyModel(null);
@@ -110,6 +126,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
     setVerifyingModel(null);
     if (!res) return;
     useApp.getState().setProviders(res.providers);
+    if (gone.current) return;
     if (res.result.ok && res.result.model) {
       setReadyModel(res.result.model);
       onDone(res.result.model);

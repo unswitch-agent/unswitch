@@ -63,10 +63,13 @@ function chunksOf(dir: string, chat: string, entry: ArchivedEntrySummary): strin
   return chunks;
 }
 
-export function* archivedRecords(root: string, chatId: string) {
+/** Every saved output of a chat with its text, or only the one with this ID. */
+export function* archivedRecords(root: string, chatId: string, id?: string) {
   const dir = directory(root);
   const chat = digest(chatId);
-  for (const meta of catalog(dir, chat)) yield { meta, chunks: chunksOf(dir, chat, meta) };
+  for (const meta of catalog(dir, chat)) {
+    if (!id || meta.id === id) yield { meta, chunks: chunksOf(dir, chat, meta) };
+  }
 }
 
 export function storeArchiveEntry(root: string, chatId: string, entry: ArchivedEntrySummary, chunks: string[], limit: number) {

@@ -47,7 +47,12 @@ const ABBREVIATIONS = new Set([
   "p.m",
   "fig",
 ]);
-const TERMINAL = /[.!?…]["'”’)\]]*$/;
+/**
+ * Marks that end a sentence with no space after them, as Chinese and Japanese write them. A quotation mark
+ * after one goes to the next sentence: by then it looks the same whether it opens or closes.
+ */
+const WIDE_END = "[。！？]+[」』）]*";
+const TERMINAL = new RegExp(String.raw`(?:[.!?…]["'”’)\]]*|${WIDE_END})$`);
 
 /** Removes inline Markdown so a line reads the way it would be said. */
 export function spokenLine(text: string, locale = "en"): string {
@@ -83,7 +88,7 @@ export function spokenLine(text: string, locale = "en"): string {
 export function splitSentences(text: string): string[] {
   const out: string[] = [];
   let start = 0;
-  const re = /[.!?…]+["'”’)\]]*(?=\s+|$)/g;
+  const re = new RegExp(String.raw`[.!?…]+["'”’)\]]*(?=\s+|$)|${WIDE_END}`, "g");
   for (let m = re.exec(text); m; m = re.exec(text)) {
     const end = m.index + m[0].length;
     const before = text.slice(start, m.index);
@@ -102,6 +107,21 @@ export function splitSentences(text: string): string[] {
   return out;
 }
 
+/** Cuts text that has no comma to break at: after the last space or wide comma that fits, else at the limit. */
+function cutToFit(text: string): string[] {
+  const pieces: string[] = [];
+  let rest = text;
+  while (rest.length > MAX_SENTENCE) {
+    let at = Math.max(rest.lastIndexOf(" ", MAX_SENTENCE), ...["，", "、", "；", "："].map((mark) => rest.lastIndexOf(mark, MAX_SENTENCE - 1) + 1));
+    if (at <= 0) at = /[\uD800-\uDBFF]/.test(rest[MAX_SENTENCE - 1] ?? "") ? MAX_SENTENCE - 1 : MAX_SENTENCE;
+    // A closing mark alone is nothing to say, so it stays with the words before it.
+    if (rest.length - at < MIN_SENTENCE && !/[\p{L}\p{N}]/u.test(rest.slice(at))) break;
+    pieces.push(rest.slice(0, at).trim());
+    rest = rest.slice(at).trim();
+  }
+  return [...pieces, rest];
+}
+
 /** Breaks an over-long sentence at commas so no single request to the voice is too large. */
 function splitLong(sentence: string): string[] {
   if (sentence.length <= MAX_SENTENCE) return [sentence];
@@ -116,7 +136,7 @@ function splitLong(sentence: string): string[] {
     }
   }
   if (current) parts.push(current);
-  return parts.flatMap((p) => (p.length <= MAX_SENTENCE ? [p] : (p.match(new RegExp(`.{1,${MAX_SENTENCE}}(\\s|$)`, "g")) ?? [p]).map((x) => x.trim())));
+  return parts.flatMap(cutToFit);
 }
 
 /** True when the text stops at something like "Dr." or "e.g.", where the sentence carries on. */
@@ -202,7 +222,8 @@ export function toSpokenSentences(markdown: string, final: boolean, locale = "en
     const lineStart = source.lastIndexOf("\n") + 1;
     const tail = source.slice(lineStart);
     let cut = 0;
-    const re = /[.!?…]+["'”’)\]]*\s/g;
+    // A wide mark ends its sentence once something that cannot belong to it follows.
+    const re = new RegExp(String.raw`[.!?…]+["'”’)\]]*\s|${WIDE_END}(?=[^。！？」』）])`, "g");
     for (let m = re.exec(tail); m; m = re.exec(tail)) {
       const candidate = m.index + m[0].length;
       if (!isInsideUnclosedSyntax(tail.slice(0, candidate))) cut = candidate;

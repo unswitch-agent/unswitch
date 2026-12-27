@@ -130,7 +130,9 @@ export function voiceStatus(locale?: string | null, opts: { requireSynthesis?: b
   const requireSynthesis = (opts.requireSynthesis ?? true) && LOCAL_SYNTHESIS;
   let current: VoiceStage = stage === "not-downloaded" && downloaded ? "idle" : stage;
   if (current === "ready" && requireSynthesis && !synthesisLoaded) {
-    current = downloaded ? "idle" : "not-downloaded";
+    // Listening already works while the voice for speaking is on its way.
+    if (preparingSynthesis) current = downloaded ? "loading" : "downloading";
+    else current = downloaded ? "idle" : "not-downloaded";
   }
   return {
     ready: current === "ready",
@@ -261,6 +263,8 @@ const HALLUCINATIONS = new Set([
 /** Turns a clip (mono, 16 kHz) into text. Returns an empty string for silence and noise. */
 export function transcribe(samples: Float32Array, signal?: AbortSignal, locale?: string | null, spokenLanguage?: string): Promise<{ text: string; language?: string }> {
   return inOrder(async () => {
+    // Adding the voice for speaking restarts the engine. A clip from that moment waits for it.
+    if (!host.running && preparing) await preparing;
     if (signal?.aborted) return { text: "" };
     if (stage !== "ready" && !whisperLoaded) throw new Error("Voice is not ready yet.");
     host.touch();

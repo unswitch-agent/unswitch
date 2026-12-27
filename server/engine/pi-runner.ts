@@ -240,7 +240,7 @@ export async function runPiTurn(
   const streamFn = deps.streamFn;
   const calls = new Map<string, ToolCall>();
   const completed = new Set<string>();
-  const users: { content: string; steer: boolean }[] = [];
+  const users: { content: string; steer: boolean; read?: (read: boolean) => void }[] = [];
   if (mode.type === "prompt") users.push({ content: mode.content, steer: false });
   const canUseArchive = session.specs.has("search_tool_output");
   const resolveSource = (toolName: string, args?: unknown) => resolveArchiveToolSource(session, toolName, args);
@@ -367,6 +367,7 @@ export async function runPiTurn(
             if (!user.steer) currentRequest = entry;
             transcript.push(entry);
             reviewedNext = undefined;
+            user.read?.(true);
             if (user.steer && session.queuedSteers > 0) {
               session.queuedSteers--;
               session.nextMessage();
@@ -757,16 +758,18 @@ export async function runPiTurn(
         model: { id: model.id, api: model.api, provider: model.provider, reasoning: model.reasoning },
         mode: { type: mode.type, content: mode.content } });
       armIdle();
-      ctx.setSteer(content => {
-        users.push({ content, steer: true });
+      ctx.setSteer(content => new Promise(read => {
+        if (cancel.signal.aborted) return read(false);
+        users.push({ content, steer: true, read });
         send({ op: "steer", content });
-      });
+      }));
     });
   } catch (err) {
     failure = err instanceof Error ? err.message : String(err);
     failureDiagnostics = toSafeStreamDiagnostics(failureDiagnostics, failure, model.id);
   } finally {
     finish();
+    for (const unread of users) unread.read?.(false);
     // A deletion may have already scrubbed the persisted history while this run was awaiting a provider.
     if (!session.liveDelegation && state.chats.includes(chat) && session.historyCurrent()) state.transcripts[chatId] = transcript;
   }

@@ -112,7 +112,7 @@ function VoiceSession({ voiceFor, onClose }: { voiceFor: string; onClose: () => 
   }, [s.chatId, voiceFor, navigate]);
   const live = useLiveDesktop(s.chatId, {
     muted: s.muted || s.mediaPlaying || s.speaking,
-    hasStandardApproval: Boolean(s.approval || s.question),
+    hasStandardApproval: Boolean(s.approval || s.question || s.permission),
     ensureChatId: ensureLiveChatId,
     onAudioOwnershipChange: s.onLiveAudioOwnershipChange,
   });

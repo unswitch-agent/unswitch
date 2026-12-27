@@ -844,6 +844,64 @@ it("isolates file operations from a replaced sibling share while keeping nested 
   assert.equal(fs.existsSync(dest), false);
 });
 
+it("changes only the letter case of a file or folder name, and still never replaces another entry", async (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-case-rename-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const vault = path.join(dir, "vault");
+  fs.mkdirSync(path.join(vault, "Projects"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "empty"));
+  for (const [name, text] of [["readme.txt", "words"], ["other.txt", "other"], ["vault/plan.md", "# Plan\n"], ["vault/Projects/idea.md", "# Idea\n"]] as const) {
+    fs.writeFileSync(path.join(dir, name), text);
+  }
+  const rename = (from: string, to: string) => runWorkerOp([{ path: dir, mode: "write" }], "rename", { from: path.join(dir, from), to: path.join(dir, to) }, [], [vault]);
+  const listed = (folder = ".") => fs.readdirSync(path.join(dir, folder)).sort();
+
+  for (const [from, to] of [["readme.txt", "README.txt"], ["empty", "Empty"], ["vault/plan.md", "vault/Plan.md"], ["vault/Projects/idea.md", "vault/projects/Idea.md"]] as const) {
+    // On a disk that tells the two apart, the last one names a folder that is not there yet.
+    if (to.startsWith("vault/projects") && !fs.existsSync(path.join(vault, "projects"))) continue;
+    const result = await rename(from, to);
+    assert.equal(result.ok, true, `${from}: ${result.error}`);
+    assert.equal(path.basename((result.result as { path: string }).path), path.basename(to));
+  }
+  assert.deepEqual(listed(), ["Empty", "README.txt", "other.txt", "vault"]);
+  assert.ok(listed("vault").includes("Plan.md") && listed("vault").includes("Projects"));
+  assert.equal(fs.readFileSync(path.join(dir, "README.txt"), "utf8"), "words");
+  assert.equal(fs.readFileSync(path.join(vault, "Plan.md"), "utf8"), "# Plan\n");
+  if (fs.existsSync(path.join(vault, "projects"))) assert.deepEqual(listed("vault/Projects"), ["Idea.md"]);
+
+  // The same name again changes nothing. Another entry keeps its place, in any letter case, also when it is the same file by a second name.
+  assert.equal((await rename("README.txt", "README.txt")).ok, true);
+  fs.linkSync(path.join(dir, "README.txt"), path.join(dir, "second.txt"));
+  const insensitive = fs.existsSync(path.join(dir, "OTHER.txt"));
+  for (const to of ["other.txt", "second.txt", "vault", ...(insensitive ? ["OTHER.txt", "Second.txt"] : [])]) {
+    const refused = await rename("README.txt", to);
+    assert.equal(refused.ok, false, to);
+  }
+  // A folder with something in it stays as it is, as with any other new name.
+  assert.match((await rename("vault/Projects", "vault/PROJECTS")).error ?? "", /empty folders/i);
+  assert.deepEqual(listed(), ["Empty", "README.txt", "other.txt", "second.txt", "vault"]);
+  assert.equal(fs.readFileSync(path.join(dir, "other.txt"), "utf8"), "other");
+});
+
+it("finds files by a single character, and nothing for a blank search", async (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-short-search-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [name, text] of [["Plan 7.txt", "words"], ["list.md", "7 eggs"], ["other.txt", "nothing here"], ["photo.png", "7"], ["a tax report.txt", "words"]] as const) {
+    fs.writeFileSync(path.join(dir, name), text);
+  }
+  const search = async (query: string) => {
+    const { ok, result, error } = await runWorkerOp([{ path: dir, mode: "read" }], "search", { root: dir, query }, []);
+    assert.equal(ok, true, error);
+    const { hits, complete } = result as { hits: { path: string; match: string }[]; complete: boolean };
+    return { hits: hits.map(hit => `${path.basename(hit.path)}: ${hit.match}`).sort(), complete };
+  };
+  assert.deepEqual(await search("7"), { hits: ["Plan 7.txt: name", "list.md: content"], complete: true });
+  assert.deepEqual(await search("7 n"), { hits: ["Plan 7.txt: name"], complete: true });
+  for (const blank of ["", "  \n"]) assert.deepEqual(await search(blank), { hits: [], complete: true });
+  // With a longer word, a single letter beside it still counts for nothing.
+  assert.deepEqual(await search("z report"), { hits: ["a tax report.txt: name"], complete: true });
+});
+
 it("binds a chat approval to the document inspected by the sandboxed file worker", async (t) => {
   const { startTestBroker } = await import("./helpers/broker-harness.ts");
   const broker = startTestBroker();

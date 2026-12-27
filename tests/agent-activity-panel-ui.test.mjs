@@ -578,6 +578,48 @@ test("ChatPage moves thoughts and tool calls to the collapsible Agent Activity r
   assert.equal(Boolean(document.querySelector('aside[aria-label="Дейност на агента"]')), false, "Esc dismisses mobile sheet");
 });
 
+test("a piece of a streaming reply does not work out the steps before it again", async (t) => {
+  const { cleanup } = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { MemoryRouter } = await import("react-router");
+  const { Tooltip } = await import("radix-ui");
+  const { AgentActivityPanel } = await import("../src/features/chat/AgentActivityPanel.tsx");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    cleanup();
+  });
+  // A step's trace is read whenever the step is worked out or put into words.
+  let reads = 0;
+  const step = (id, label) => {
+    const { trace, ...part } = sampleAssistantMessage().parts.find((p) => p.type === "activity");
+    return Object.defineProperty({ ...part, id, label }, "trace", { enumerable: true, get: () => { reads++; return trace; } });
+  };
+  const finished = sampleAssistantMessage({ id: "msg-earlier", parts: [step("step-earlier", "Earlier step"), { type: "text", id: "txt-earlier", text: "Done." }] });
+  let streaming = sampleAssistantMessage({ id: "msg-now", status: "streaming", parts: [
+    step("step-now", "Step in this reply"), { type: "thinking", id: "th-now", text: "Looking", status: "streaming" },
+  ] });
+  const chat = sampleChat({ running: true });
+  const draw = () => act(async () => root.render(el(MemoryRouter, {}, el(Tooltip.Provider, {},
+    el(AgentActivityPanel, { chat, messages: [finished, streaming], open: true, onClose: () => {} })))));
+  await draw();
+  assert.match(document.body.textContent, /Earlier step.*Step in this reply.*Looking/s);
+  const before = reads;
+  assert.ok(before > 0);
+  for (const piece of [" at", " the", " accounts"]) {
+    streaming = { ...streaming, parts: streaming.parts.map((p) => (p.id === "th-now" ? { ...p, text: p.text + piece } : p)) };
+    await draw();
+  }
+  assert.match(document.body.textContent, /Looking at the accounts/);
+  assert.equal(reads, before);
+
+  // A step that changes is still drawn again.
+  streaming = { ...streaming, parts: streaming.parts.map((p) => (p.id === "step-now" ? step("step-now", "Step that failed") : p)) };
+  await draw();
+  assert.match(document.body.textContent, /Step that failed/);
+  assert.ok(reads > before);
+});
+
 test("applyServerEvent appends part.delta to ThinkingPart", async () => {
   const { applyServerEvent } = await import("../src/lib/events.ts");
   const { createFreshSensitiveState } = await import("../src/lib/storeDefaults.ts");
@@ -668,9 +710,12 @@ test("the full chat shell renders a broker request in the active reply only and 
   const setPending = async pendingPermission => act(async () => useApp.setState({ pendingPermission }));
   const card = () => document.querySelector('main [role="region"][aria-label="Allow this request?"]');
   await render("/chat/" + chat.id);
+  const { now } = performance;
   for (const width of [1280, 360]) {
     window.innerWidth = width;
     window.innerHeight = width === 360 ? 320 : 800;
+    // The second round comes a second later, so its press is not taken for a double click.
+    if (width === 360) t.mock.method(performance, "now", () => now.call(performance) + 1_000);
     await setPending({ ...permission, chatId: "other-chat" });
     assert.equal(card(), null);
     await setPending(permission);

@@ -13,7 +13,7 @@ import { SKILL_CATEGORY_IDS } from "../../shared/skill-categories.ts";
 import { readLearnedProcedure } from "../learning/retrieve.ts";
 import { readReadyExtension, searchReadyExtensionsAsync } from "../core/plugins.ts";
 import { modelCategoriesForSource } from "../store/model-context.ts";
-import { searchArchivedOutputs } from "../engine/context-archive.ts";
+import { archivedSources, searchArchivedOutputs } from "../engine/context-archive.ts";
 import { readRoom, startPosition } from "../core/read-budget.ts";
 import { registerToolProvider, type ToolContext, type ToolSpec } from "../core/tools.ts";
 import { type Checked, checkNote, isGroundedGraphLabel, NoteRefused } from "../memory/guard.ts";
@@ -38,8 +38,8 @@ import {
   validateMemoryMapPatch,
 } from "../memory/store.ts";
 import { pdfFormTools } from "./pdf-forms.ts";
-import { attachmentFormat, attachmentText, ocrFallback, onlineOcrParameter, readPdfDocument, startAtParameter } from "../documents/attachment.ts";
-import { hasPdfMagic, isPdfAttachment, pdfPaginationHint, textContinuationHint } from "../documents/pdf.ts";
+import { attachmentFormat, attachmentText, isPdfFile, ocrFallback, onlineOcrParameter, readPdfDocument, startAtParameter } from "../documents/attachment.ts";
+import { pdfPaginationHint, textContinuationHint } from "../documents/pdf.ts";
 import { textWindow } from "../documents/text-window.mjs";
 import { OFFICE_MIME, officeName, SPREADSHEET_FORMATS, type OfficeFormat, type OfficeSource } from "../../shared/office.ts";
 import { spreadsheetPreview } from "../documents/spreadsheet.mjs";
@@ -350,7 +350,7 @@ export const TOOLS: ToolSpec[] = [
       const fallback = ocrFallback(ctx, a.online_ocr, () => chatFile(ctx.userId, ctx.chatId, file.id) === file);
       const startAt = startPosition(a.start_at);
       const maxChars = readRoom(ctx);
-      if (isPdfAttachment(file.title, file.file?.mime) || hasPdfMagic(bytes)) {
+      if (isPdfFile({ name: file.title, mime: file.file?.mime }, bytes)) {
         const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
         const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
         const res = await readPdfDocument(file.title, bytes, { startPage, endPage, startAt, maxChars }, signal, fallback);
@@ -445,16 +445,13 @@ export const TOOLS: ToolSpec[] = [
     readsUntrustedExternal: true,
     sources: (a, ctx) => {
       const args = a && typeof a === "object" ? (a as Record<string, unknown>) : {};
-      const res = searchArchivedOutputs({
-        chatId: ctx.chatId,
-        query: typeof args.query === "string" ? args.query : undefined,
-        id: typeof args.id === "string" ? args.id : undefined,
-        offset: typeof args.offset === "number" ? args.offset : undefined,
-      });
       const sources = [
         ...new Set(
-          res.matches
-            .map((m) => m.source)
+          archivedSources({
+            chatId: ctx.chatId,
+            query: typeof args.query === "string" ? args.query : undefined,
+            id: typeof args.id === "string" ? args.id : undefined,
+          })
             .filter(Boolean)
             .map((source) => (modelCategoriesForSource(source) ? source : "search_tool_output")),
         ),
@@ -1223,7 +1220,7 @@ export const TOOLS: ToolSpec[] = [
         }
         const bytes = readChatFile(artifact.id);
         try {
-          if (isPdfAttachment(artifact.title, artifact.file.mime) || hasPdfMagic(bytes)) {
+          if (isPdfFile({ name: artifact.title, mime: artifact.file.mime }, bytes)) {
             const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
             const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
             const res = await readPdfDocument(artifact.title, bytes, { startPage, endPage, startAt, maxChars }, signal);

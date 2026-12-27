@@ -6,7 +6,7 @@ import nodemailer from "nodemailer";
 import { spawnWrapped, wrapEgressWorkerCommand } from "../security/process-sandbox.ts";
 import { mailEffect } from "../broker/direct-effect.ts";
 import { authorizeProviderSend } from "../broker/provider-authority.ts";
-import { checkProviderPolicy, connectPinned } from "./dispatch.ts";
+import { checkProviderPolicy, connectAny } from "./dispatch.ts";
 import { isLoopbackHost } from "../../shared/http-target.ts";
 import { assertSafePublicUrlWithPin } from "../security/ssrf.ts";
 import { buildImapOptions, buildSmtpTransportOptions, type DirectMailAppId, type MailTransportAccount } from "../broker/direct-mail-transport.ts";
@@ -55,14 +55,14 @@ export async function mailConnection(
   };
   checkWebPolicy();
   await authorizeProviderSend();
-  const address = local
-    ? (bareHost === "::1" ? "::1" : "127.0.0.1")
-    : (await assertSafePublicUrlWithPin("https://" + bareHost)).pinned.address;
+  const addresses = local
+    ? [bareHost === "::1" ? "::1" : "127.0.0.1"]
+    : (await assertSafePublicUrlWithPin("https://" + bareHost)).addresses.map(a => a.address);
   await authorizeProviderSend();
   checkWebPolicy();
   if (activeMailWorkers >= maxMailWorkers) throw new Error("The mail gateway is busy. Try again shortly.");
   const signal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(300_000)]) : AbortSignal.timeout(300_000);
-  const socket = await connectPinned(address, port, signal);
+  const socket = await connectAny(addresses, port, signal);
   try {
     await authorizeProviderSend();
     signal.throwIfAborted();

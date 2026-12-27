@@ -16,6 +16,8 @@ const maxHttpWorkers = 24;
 const maxBridgeWorkers = 8;
 const maxBrowserWorkers = 8;
 const maxBrowserQueue = 64;
+/** How long one address may take to answer while another is left to try. */
+const CONNECT_ATTEMPT_MS = 5_000;
 let activeHttpWorkers = 0;
 let activeBridgeWorkers = 0;
 let activeBrowserWorkers = 0;
@@ -230,7 +232,7 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
   } catch (error) { kill(); throw error; }
 }
 
-async function connectAndFetch(dataDir: string, request: CheckedWebRequest, address: string,
+async function connectAndFetch(dataDir: string, request: CheckedWebRequest, addresses: string[],
   signal: AbortSignal, authorize: () => void | Promise<void>, limit: number, complete: boolean,
   opts: ConnectionOptions = {}) {
   await authorizeProviderSend();
@@ -245,7 +247,7 @@ async function connectAndFetch(dataDir: string, request: CheckedWebRequest, addr
   connectTimer.unref();
   let socket: net.Socket;
   try {
-    socket = await connectPinned(address, Number(url.port || (url.protocol === "https:" ? 443 : 80)), connectAbort.signal);
+    socket = await connectAny(addresses, Number(url.port || (url.protocol === "https:" ? 443 : 80)), connectAbort.signal);
   } catch (error) {
     if (opts.providerDeadline && connectAbort.signal.aborted && (!signal.aborted || providerDeadlineExpired(opts, signal))) {
       throw new Error("The HTTP connection timed out.");
@@ -259,7 +261,7 @@ async function connectAndFetch(dataDir: string, request: CheckedWebRequest, addr
   catch (error) { socket.destroy(); throw error; }
 }
 
-export async function connectPinned(address: string, port: number, signal: AbortSignal) {
+async function connectPinned(address: string, port: number, signal: AbortSignal) {
   if (!net.isIP(address)) throw new Error("A numeric destination is required.");
   signal.throwIfAborted();
   const socket = net.createConnection({ host: address, port });
@@ -279,14 +281,29 @@ export async function connectPinned(address: string, port: number, signal: Abort
   }
 }
 
-/** Resolve after authorization and connect to that numeric address. The worker cannot open a second socket. */
+/** Connects to the first of these checked addresses that answers. Nothing has been sent yet, so any request can use this. */
+export async function connectAny(addresses: string[], port: number, signal: AbortSignal) {
+  const [first, ...others] = addresses;
+  if (!first) throw new Error("A numeric destination is required.");
+  // Networks that drop one address family usually carry the other, so try that one second.
+  const second = others.findIndex(address => net.isIP(address) !== net.isIP(first));
+  const order = second > 0 ? [first, ...others.splice(second, 1), ...others] : addresses;
+  for (const address of order.slice(0, -1)) {
+    try {
+      return await connectPinned(address, port, AbortSignal.any([signal, AbortSignal.timeout(CONNECT_ATTEMPT_MS)]));
+    } catch { signal.throwIfAborted(); }
+  }
+  return connectPinned(order.at(-1)!, port, signal);
+}
+
+/** Resolve after authorization and connect to a numeric address from that answer. The worker cannot open a second socket. */
 export async function dispatchPublic(dataDir: string, request: CheckedWebRequest, signal: AbortSignal,
   authorize: () => void, limit = MAX_STANDARD_BODY_BYTES, complete = true): Promise<WebReply> {
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
   await authorizeProviderSend();
   authorize();
-  const { pinned } = await assertSafePublicUrlWithPin(request.url);
-  const response = await connectAndFetch(dataDir, request, pinned.address, timeout, authorize, limit, complete);
+  const { addresses } = await assertSafePublicUrlWithPin(request.url);
+  const response = await connectAndFetch(dataDir, request, addresses.map(a => a.address), timeout, authorize, limit, complete);
   const body = response.body ? await readBoundedStream(response.body, limit) : Buffer.alloc(0);
   if (body === null) throw new Error("The isolated HTTP response exceeded its size limit.");
   return { status: response.status, location: response.headers.get("location"), contentType: response.headers.get("content-type") ?? "",
@@ -371,7 +388,7 @@ export async function dispatchBrowser(
       timeout.throwIfAborted();
       const address = candidates[addressIndex % candidates.length]!;
       try {
-        response = await connectAndFetch(dataDir, request, address, timeout, authorize, limit, true, {
+        response = await connectAndFetch(dataDir, request, [address], timeout, authorize, limit, true, {
           browserSlotHeld: true,
           // A reset can be specific to HTTP/1.1. Negotiate on a fresh socket
           // for the second read, leaving the last attempt as a 1.1 fallback.
@@ -441,12 +458,14 @@ export function isolatedFetch(dataDir: string, options: {
     const providerDeadline = AbortSignal.timeout(options.timeoutMs ?? 120_000);
     const timeout = AbortSignal.any([request.signal, providerDeadline]);
     const bareHost = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    const address = local ? (bareHost === "::1" ? "::1" : "127.0.0.1") : (await assertSafePublicUrlWithPin(url.href)).pinned.address;
+    const addresses = local
+      ? [bareHost === "::1" ? "::1" : "127.0.0.1"]
+      : (await assertSafePublicUrlWithPin(url.href)).addresses.map(a => a.address);
     const body = request.body ? await readBoundedStream(request.body, options.requestLimit ?? 32 * 1024 * 1024) : undefined;
     if (body === null) throw new Error("Provider request exceeds its size limit.");
     const headers = stripHopByHopHeaders(Object.fromEntries(request.headers), ["host", "content-length"]);
     const outgoing = { url: url.href, headers, method: request.method, ...(body ? { bodyBase64: body.toString("base64") } : {}) };
-    const response = await connectAndFetch(dataDir, outgoing, address, timeout, authorize, options.responseLimit ?? 32 * 1024 * 1024, true, {
+    const response = await connectAndFetch(dataDir, outgoing, addresses, timeout, authorize, options.responseLimit ?? 32 * 1024 * 1024, true, {
       providerDeadline,
       idleTimeoutMs: options.idleTimeoutMs,
       bridgePool: options.bridgePool,

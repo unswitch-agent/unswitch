@@ -394,61 +394,65 @@ function passiveContent(ext, content, isSafeLocalRef, pdfCopy) {
     // Token-aware PDF syntax sanitizer: treats `<<`/`>>` as 2-char dictionary delimiters, skips `%` comments
     // outside strings, and optionally masks `(...)` literal and validated `<hex>` string interiors.
     const sanitizePdfSyntax = (raw, maskStrings = false) => {
-      let out = "";
+      // Unchanged stretches are joined once at the end. Adding single characters takes many times the size of the file.
+      const parts = [];
+      let kept = 0;
       let idx = 0;
+      const replaceFrom = (start, text) => {
+        parts.push(raw.slice(kept, start), text);
+        kept = idx;
+      };
       while (idx < raw.length) {
+        const start = idx;
         const ch = raw[idx];
-        if (ch === "<" && raw[idx + 1] === "<") {
-          out += "<<";
-          idx += 2;
-          continue;
-        }
-        if (ch === ">" && raw[idx + 1] === ">") {
-          out += ">>";
+        if ((ch === "<" || ch === ">") && raw[idx + 1] === ch) {
           idx += 2;
           continue;
         }
         if (ch === "(") {
           let depth = 1;
-          out += maskStrings ? " " : "(";
           idx++;
           while (idx < raw.length && depth > 0) {
             const c = raw[idx];
             if (c === "\\") {
-              if (!maskStrings) out += raw.slice(idx, idx + 2);
               idx += 2;
               continue;
             }
             if (c === "(") depth++;
             else if (c === ")") depth--;
-            if (!maskStrings) out += c;
             idx++;
           }
-          if (maskStrings) out += " ";
+          if (maskStrings) replaceFrom(start, "  ");
           continue;
         }
         if (ch === "<") {
           const endHex = raw.indexOf(">", idx + 1);
           if (endHex >= 0 && /^[0-9a-fA-F\s]*$/.test(raw.slice(idx + 1, endHex))) {
-            out += maskStrings ? " " : raw.slice(idx, endHex + 1);
             idx = endHex + 1;
+            if (maskStrings) replaceFrom(start, " ");
             continue;
           }
         }
         if (ch === "%") {
           while (idx < raw.length && raw[idx] !== "\n" && raw[idx] !== "\r") idx++;
-          out += " ";
+          replaceFrom(start, " ");
           continue;
         }
-        out += ch;
         idx++;
       }
-      return out;
+      parts.push(raw.slice(kept));
+      return parts.join("");
     };
-    const activePdfRe = /\/(?:JavaScript|JS|Launch|OpenAction|AA|SubmitForm|ImportData|GoToR|GoToE|RichMedia|XFA)(?=[\x00\s/<([\]{})%]|$)/i;
+    const activePdfRe = /\/(?:JavaScript|Launch|OpenAction|SubmitForm|ImportData|GoToR|GoToE|RichMedia|XFA)(?=[\x00\s/<([\]{})%]|$)/i;
+    // Two letters turn up by chance in large images. They count when a value they can have, or a comment, follows:
+    // text or a reference for JS, a dictionary or a reference for the others.
+    const shortScriptRe = /\/JS(?:[\x00\s]*(?:[(%]|<(?!<)|$)|[\x00\s]+[\d+.-])/i;
+    const shortActionsRe = /\/AA(?:[\x00\s]*(?:<<|%|$)|[\x00\s]+[\d+.-])/i;
+    const shortFileRe = /\/EF(?:[\x00\s]*(?:<<|%|$)|[\x00\s]+[\d+.-])/i;
     const active = raw => {
       const names = decodePdfNames(raw);
-      if (pdfCopy && /\/(?:EmbeddedFiles?|FileAttachment|EF)(?=[\x00\s/<([\]{})%]|$)/i.test(names)) return true;
+      if (shortScriptRe.test(names) || shortActionsRe.test(names)) return true;
+      if (pdfCopy && (/\/(?:EmbeddedFiles?|FileAttachment)(?=[\x00\s/<([\]{})%]|$)/i.test(names) || shortFileRe.test(names))) return true;
       // Only exempt a direct initial page view confirmed by PDF.js. Action dictionaries stay blocked.
       return activePdfRe.test(pdfCopy?.opensAtPage ? names.replace(/\/OpenAction(?=\s*\[)/g, " ") : names);
     };

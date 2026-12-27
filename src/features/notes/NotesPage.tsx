@@ -10,7 +10,7 @@ import {
   Segmented,
   Spinner,
 } from "@/design/ui";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
@@ -35,10 +35,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { MovedFromNotion } from "./MovedFromNotion";
 import { NoteActionModals } from "./NoteActionModals";
-import { useNotesLive } from "./notesLive";
+import { foundAt, useNotesLive } from "./notesLive";
 import { NoteConflict } from "./NoteConflict";
 import { RichNoteEditor } from "./RichNoteEditor";
-import { useNote } from "./useNote";
+import { moveUnsaved, useNote } from "./useNote";
 import { vaultIssueHints } from "./vaultStatus";
 
 type ViewMode = "rich" | "markdown";
@@ -219,12 +219,15 @@ export function NotesPage() {
   const t = useT();
   const [searchParams] = useSearchParams();
   const requestedPath = searchParams.get("path");
-  const requestedPathRef = useRef(requestedPath);
-  requestedPathRef.current = requestedPath;
+  /** The note the address asks for, until it or another one was opened. */
+  const requestedPathRef = useRef<string | null>(null);
+  useEffect(() => { requestedPathRef.current = requestedPath; }, [requestedPath]);
   const notesVersion = useApp((s) => s.notesVersion);
   useNotesLive();
 
   const [workspace, setWorkspace] = useState<NotesWorkspace | null>(null);
+  /** The fingerprint of the notes when the list was read. */
+  const listedAt = useRef<string | undefined>(undefined);
   const [loadingTree, setLoadingTree] = useState(true);
   const [activePath, setActivePath] = useState<string | null>(null);
   const note = useNote(activePath);
@@ -241,6 +244,7 @@ export function NotesPage() {
   const [renameTarget, setRenameTarget] = useState<NoteTreeNode | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<NoteTreeNode | null>(null);
   const [draftInput, setDraftInput] = useState("");
+  const [nameTaken, setNameTaken] = useState(false);
   const [modalBusy, setModalBusy] = useState(false);
 
   const activePathRef = useRef<string | null>(null);
@@ -251,7 +255,10 @@ export function NotesPage() {
   // Leaving a note saves it. An edit that can't be saved is kept until the note is opened again.
   const openNote = useCallback((relPath: string, asked = true) => {
     setActivePath(relPath);
-    if (asked) setMobileShowList(false);
+    if (asked) {
+      requestedPathRef.current = null;
+      setMobileShowList(false);
+    }
     setExpanded((prev) => {
       const ancestors = ancestorFolders(relPath);
       if (ancestors.every((a) => prev.has(a))) return prev;
@@ -264,18 +271,20 @@ export function NotesPage() {
 
   // Initial load & live refresh when assistant modifies notes (SSE notes.changed)
   useEffect(() => {
+    // The page's own save raises the version twice: by its event, and by the next look, which finds what is listed already.
+    if (!requestedPathRef.current && listedAt.current !== undefined && listedAt.current === foundAt(notesVersion)) return;
     let alive = true;
     void api
       .getNotes()
       .then((res) => {
         if (!alive) return;
+        listedAt.current = res.fingerprint;
         setWorkspace(res.workspace);
         setLoadingTree(false);
         if (res.workspace.vaultIssue) return;
         const cur = activePathRef.current;
         const wanted = requestedPathRef.current;
         if (wanted && containsNote(res.workspace.tree, wanted)) {
-          requestedPathRef.current = null;
           openNote(wanted);
         } else if (!cur || (!containsNote(res.workspace.tree, cur) && noteRef.current.save === "saved")) {
           const first = firstNotePath(res.workspace.tree);
@@ -304,6 +313,7 @@ export function NotesPage() {
 
   const openCreateNote = (folder = "") => {
     setDraftInput("");
+    setNameTaken(false);
     setCreateNoteModal({ folder });
   };
 
@@ -320,12 +330,13 @@ export function NotesPage() {
     const withExt = combined.toLowerCase().endsWith(".md") ? combined : `${combined}.md`;
     setModalBusy(true);
     try {
-      const res = await api.writeNote(withExt, starterNoteContent(withExt));
+      const res = await api.createNote(withExt, starterNoteContent(withExt));
       setWorkspace(res.workspace);
       openNote(res.note.path);
       setCreateNoteModal(null);
     } catch (err) {
-      useApp.getState().toast(err instanceof Error ? err.message : t("notes.createError"), "bad");
+      if (err instanceof ApiError && err.code === "note-changed") setNameTaken(true);
+      else useApp.getState().toast(err instanceof Error ? err.message : t("notes.createError"), "bad");
     } finally {
       setModalBusy(false);
     }
@@ -370,6 +381,7 @@ export function NotesPage() {
         return;
       }
       const res = await api.renameNoteEntry(renameTarget.path, nextPath);
+      moveUnsaved(renameTarget.path, res.path);
       setWorkspace(res.workspace);
       const cur = activePathRef.current;
       if (cur) {
@@ -398,6 +410,7 @@ export function NotesPage() {
     try {
       const target = deleteTarget;
       const res = await api.deleteNoteEntry(target.path);
+      moveUnsaved(target.path, null);
       setWorkspace(res.workspace);
       setDeleteTarget(null);
       const cur = activePathRef.current;
@@ -645,7 +658,7 @@ export function NotesPage() {
               </div>
             ) : viewMode === "rich" ? (
               <RichNoteEditor
-                noteKey={activePath}
+                key={activePath}
                 value={content}
                 externalRevision={note.revision}
                 placeholder={t("notes.richPlaceholder")}
@@ -697,8 +710,12 @@ export function NotesPage() {
         deleteTargetName={deleteTarget ? displayLabel(deleteTarget) : ""}
         onCloseDelete={() => setDeleteTarget(null)}
         onSubmitDelete={() => void submitDelete()}
+        nameTaken={nameTaken}
         draftInput={draftInput}
-        onDraftInputChange={setDraftInput}
+        onDraftInputChange={(value) => {
+          setDraftInput(value);
+          setNameTaken(false);
+        }}
         modalBusy={modalBusy}
       />
     </div>

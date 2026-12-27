@@ -9,10 +9,14 @@ import { ReadReferences } from "../server/connectors/composio/read-references.ts
 import { planAccountReads } from "../server/connectors/read-policy.ts";
 import { readTemporaryFiles } from "../server/documents/attachment.ts";
 import { RunSession } from "../server/engine/session.ts";
+import { clearArtifactSearchCache, searchArtifacts } from "../server/files/artifact-search.ts";
+import { storeChatFile } from "../server/store/chat-files.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
+import { TOOLS } from "../server/tools/index.ts";
 import type { ApprovalPart, Chat } from "../shared/types.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { assemblePdf } from "./helpers/pdf.ts";
 
 const account = "ca_gmail_primary", message = "msg_fixture_0001", id = "att_fixture_0001";
 const params = { account, app: "gmail", selector: "account", message, id, name: "Receipt.txt", mime: "text/plain", bytes: 5 };
@@ -325,6 +329,42 @@ for (const app of ["outlook", "google-drive"] as const) {
     assert.equal(run.current.parts?.filter(p => p.type === "approval").length, 0);
   });
 }
+
+it("reads and searches a text file that mentions the PDF marker, and still recognises a PDF without its name", async t => {
+  const broker = startTestBroker();
+  const state = resetUser(LOCAL_USER);
+  t.after(() => { clearArtifactSearchCache(); broker.close(); });
+  const mine = { ...chat(), projectId: "project_fixture" };
+  state.chats.push(mine);
+  const ctx = { userId: LOCAL_USER, chatId: mine.id, chatTitle: mine.title, projectId: mine.projectId, memoryAllowed: true };
+  const tool = (name: string) => TOOLS.find(spec => spec.name === name)!;
+  const words = "Every such file starts with %PDF-1.7 and then some zebra bytes.\n";
+  const line = "BT /F 12 Tf 30 700 Td (Walrus invoice) Tj ET";
+  const pdf = assemblePdf([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F 5 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${line.length} >>\nstream\n${line}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ]);
+
+  for (const [name, mime, bytes, text] of [
+    ["notes.txt", "text/plain", Buffer.from(words), /zebra bytes/],
+    ["notes.md", "application/octet-stream", Buffer.from("# Formats\n\n" + words), /zebra bytes/],
+    ["download", "application/octet-stream", pdf, /Walrus invoice/],
+    ["invoice.docx", "application/octet-stream", pdf, /Walrus invoice/],
+  ] as const) {
+    // Windows itself has no process sandbox to read a PDF in. There, the app does this inside WSL2.
+    if (bytes === pdf && process.platform === "win32") continue;
+    // Mail names every file it offers, and one without a known type is not read at all.
+    if (name !== "download") assert.match((await readTemporaryFiles([{ name, mime }], async () => Buffer.from(bytes), {})).text, text, name);
+    const file = storeChatFile(state, mine.id, name, mime, Buffer.from(bytes), "upload");
+    assert.match((await tool("read_chat_file").run({ file_id: file.id }, ctx)).text, text, name);
+    assert.match((await tool("search_saved_files").run({ file_id: file.id }, ctx)).text, text, name);
+  }
+  const { matches } = await searchArtifacts(LOCAL_USER, { query: "zebra" });
+  assert.deepEqual(matches.map(({ id }) => state.artifacts.find(a => a.id === id)?.title).sort(), ["notes.md", "notes.txt"]);
+});
 
 it("wipes temporary buffers on partial failure and cancellation", async () => {
   const good = Buffer.from("ok"), bad = Buffer.from([0, 1]);

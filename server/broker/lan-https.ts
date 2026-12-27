@@ -2,6 +2,7 @@ import { once } from "node:events";
 import http from "node:http";
 import https from "node:https";
 import type net from "node:net";
+import { MAX_UPLOAD_MS } from "../../shared/connector-files.ts";
 import { isCanonicalApiPath } from "../security/gate-helpers.ts";
 import {
   buildTailscaleOrigin,
@@ -36,6 +37,8 @@ export interface StartLanHttpsProxyOptions {
   bindAddresses: string[];
   /** Answers the one callback address of a sign-in started on a paired device. */
   signInReturn?: SignInReturn;
+  /** How long a request may pause before all of it has arrived. */
+  uploadIdleMs?: number;
   allowLoopbackForTest?: boolean;
 }
 
@@ -111,6 +114,9 @@ export async function startLanHttpsProxy(opts: StartLanHttpsProxyOptions): Promi
   let boundPort = 0;
 
   const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
+    // Without a handler for it, Node closes the connection when the time is up.
+    req.setTimeout(opts.uploadIdleMs ?? 30_000);
+    req.once("end", () => req.setTimeout(0));
     const rawHost = (req.headers.host ?? "").trim().toLowerCase();
     if (rawHost !== `${currentHostname}:${boundPort}`) {
       return rejectJson(res, 403, "Not allowed.");
@@ -186,6 +192,7 @@ export async function startLanHttpsProxy(opts: StartLanHttpsProxyOptions): Promi
           upstreamReq.setTimeout(0);
         }
         res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+        upstreamRes.on("error", () => res.destroy());
         upstreamRes.pipe(res);
       },
     );
@@ -214,7 +221,7 @@ export async function startLanHttpsProxy(opts: StartLanHttpsProxyOptions): Promi
     // Bound concurrent connections and slow-loris / unauthenticated stalls on the broker TLS listener.
     srv.maxConnections = 128;
     srv.headersTimeout = 15_000;
-    srv.requestTimeout = 30_000;
+    srv.requestTimeout = MAX_UPLOAD_MS;
     srv.keepAliveTimeout = 15_000;
     srv.on("connection", (socket) => {
       sockets.add(socket);

@@ -6,6 +6,8 @@ import { verifiedBody } from "../security/gate.ts";
 
 let pendingUploadBytes = 0, pendingUploads = 0;
 const MAX_PENDING_UPLOAD_BYTES = 2 * MAX_CONNECTOR_FILE_BYTES;
+/** Without a single byte for this long, the upload has stopped. A slow one may take as long as it needs. */
+const UPLOAD_IDLE_MS = 30_000;
 
 /** The bytes, or the answer that says why there are none. */
 export async function readUpload(c: Context, room: number): Promise<{ data: Buffer } | { refused: Response }> {
@@ -17,13 +19,14 @@ export async function readUpload(c: Context, room: number): Promise<{ data: Buff
   }
   pendingUploads++;
   pendingUploadBytes += limit;
-  let data;
+  let data, stopped = false;
   try {
-    data = await readBoundedStream(c.req.raw.body, limit);
+    data = await readBoundedStream(c.req.raw.body, limit, { idleTimeoutMs: UPLOAD_IDLE_MS, onTimeout: () => { stopped = true; } });
   } finally {
     pendingUploadBytes -= limit;
     pendingUploads--;
   }
+  if (stopped) return { refused: c.json({ error: "The file stopped arriving. Try again." }, 408) };
   if (!data) return { refused: c.json({ error: "File exceeds the allowed upload size limit." }, 413) };
   if (!verifiedBody(c, data)) return { refused: c.json({ error: "The authenticated request body changed." }, 401) };
   return { data };

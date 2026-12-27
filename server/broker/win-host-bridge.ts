@@ -227,8 +227,8 @@ export class WinHostBridge {
   private onEvent?: (evt: WinHostBridgeEvent) => void;
   private readonly pending = new Map<string, PendingCall>();
   private lastEventSeq = 0;
-  private buf: Buffer<ArrayBufferLike> = Buffer.alloc(0);
-  private droppingLine = false;
+  private parts: Buffer[] = [];
+  private lineBytes = 0;
   private closed = false;
   private readonly onData: (chunk: Buffer | string) => void;
   private readonly onEnd: () => void;
@@ -254,6 +254,8 @@ export class WinHostBridge {
     this.input.on("end", this.onEnd);
     this.input.on("close", this.onEnd);
     this.input.on("error", this.onError);
+    // Never removed: this stream also carries log lines, and a later write to a broken pipe must not end the broker.
+    this.output.on("error", this.onError);
     if (typeof (this.input as { resume?: () => void }).resume === "function") {
       (this.input as { resume: () => void }).resume();
     }
@@ -283,39 +285,22 @@ export class WinHostBridge {
     this.onEvent?.({ event: "hardware_escape_state", ready: false });
   }
 
+  /** Joins a line once, when its end arrives. A line over the limit is skipped up to its end. */
   private handleChunk(chunk: Buffer): void {
-    if (this.closed) return;
-    let combined = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk;
     let offset = 0;
-    while (offset < combined.length) {
-      const nl = combined.indexOf(0x0a, offset);
-      if (nl === -1) {
-        const tailLen = combined.length - offset;
-        if (this.droppingLine) {
-          this.buf = Buffer.alloc(0);
-          return;
-        }
-        if (tailLen > MAX_BRIDGE_LINE_BYTES) {
-          this.droppingLine = true;
-          this.buf = Buffer.alloc(0);
-          return;
-        }
-        this.buf = offset === 0 ? combined : Buffer.from(combined.subarray(offset));
-        return;
-      }
-      if (this.droppingLine) {
-        this.droppingLine = false;
-        offset = nl + 1;
-        continue;
-      }
-      const lineLen = nl - offset;
-      if (lineLen > 0 && lineLen <= MAX_BRIDGE_LINE_BYTES) {
-        const line = combined.subarray(offset, nl).toString("utf8").replace(/\r$/, "").trim();
-        if (line) this.handleLine(line);
-      }
+    while (!this.closed && offset < chunk.length) {
+      const nl = chunk.indexOf(0x0a, offset);
+      const part = chunk.subarray(offset, nl === -1 ? chunk.length : nl);
+      this.lineBytes += part.length;
+      if (this.lineBytes > MAX_BRIDGE_LINE_BYTES) this.parts = [];
+      else this.parts.push(part);
+      if (nl === -1) return;
+      const line = this.lineBytes > MAX_BRIDGE_LINE_BYTES ? "" : Buffer.concat(this.parts, this.lineBytes).toString("utf8").trim();
+      this.parts = [];
+      this.lineBytes = 0;
+      if (line) this.handleLine(line);
       offset = nl + 1;
     }
-    this.buf = Buffer.alloc(0);
   }
 
   private handleLine(line: string): void {

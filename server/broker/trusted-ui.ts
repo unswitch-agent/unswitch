@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { isVoiceLocalFallbackReason } from "../../shared/voice.ts";
 import { BRAND } from "../../shared/brand.ts";
+import { MAX_UPLOAD_MS } from "../../shared/connector-files.ts";
 import { buildSecurityHeadersRecord, PRODUCTION_SECURE_HEADERS } from "../../shared/security-headers.ts";
 import { registerProductionStatic } from "../static-spa.ts";
 import type { TailscaleProxyConfig } from "./tailscale.ts";
@@ -159,6 +160,7 @@ export async function openTrustedUI(port: number, dist: string, proxy: () => Tai
       if (/^\/(?:api|oauth|internal|mcp)(?:\/|\?|$)/.test(req.url)) return relay(req, res, socketPath, port);
       void assets(req, res);
     });
+    server.requestTimeout = MAX_UPLOAD_MS;
     server.listen({ host, port, ipv6Only: host === "::1" });
     await once(server, "listening");
     servers.push(server);

@@ -1,5 +1,8 @@
 import "./setup-env.mjs";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   checkLearningEligibility,
@@ -12,6 +15,7 @@ import {
 } from "../server/learning/maintenance.ts";
 import {
   eligibleLearnedProcedures,
+  learnedNamespace,
   readLearnedProcedure,
   suggestLearnedProceduresForTurn,
 } from "../server/learning/retrieve.ts";
@@ -27,8 +31,14 @@ import {
   setLearningSettings,
   updateProcedureLifecycle,
 } from "../server/learning/store.ts";
+import { PermissionSaveError } from "../server/store/permission-commit.ts";
+import { _setWritePrivateHooksForTest } from "../server/store/private.ts";
+import { setSealingKey } from "../server/store/sealed.ts";
+import { saveVectorCache } from "../server/store/sealed-vector-cache.ts";
 import { validateLearnedProcedure } from "../server/learning/validate.ts";
-import { LOCAL_USER, newId, user } from "../server/store/db.ts";
+import { DATA_DIR, LOCAL_USER, newId, user } from "../server/store/db.ts";
+import { SUPPORTED_LOCALES } from "../shared/brand.ts";
+import type { LearnedProcedureVersion } from "../shared/types/learning.ts";
 import type { Chat } from "../shared/types.ts";
 
 function makeChat(overrides: Partial<Chat> = {}): Chat {
@@ -308,5 +318,67 @@ describe("Phase 1 continuous learning (L1-L4)", () => {
     // Project deletion removes all project-scoped procedures cleanly.
     purgeProjectLearning(LOCAL_USER, p1.id);
     assert.equal(state.learning!.procedures.some((p) => p.projectId === p1.id), false);
+  });
+});
+
+describe("saved workflows", () => {
+  function savedWorkflow(overrides: Partial<LearnedProcedureVersion> = {}): LearnedProcedureVersion {
+    const proc: LearnedProcedureVersion = {
+      id: newId("lp"), namespace: "learned", version: 1, revision: 1, scope: "personal", projectId: null, language: "en",
+      createdAt: 1, updatedAt: 1, title: "Weekly status update", whenToUse: "When preparing the weekly update", exclusions: [], inputs: [],
+      example: "Prepare the weekly update", steps: [{ id: "step_1", kind: "compose-draft", title: "Draft", instruction: "Write the three sections.", capabilityIds: [], inputRefs: [] }],
+      requiredCapabilities: [], grounding: { observedRunCount: 1 }, status: "active", locked: false,
+      successCount: 0, correctionCount: 0, consecutiveFailures: 0, recentReasonCodes: [], ...overrides,
+    };
+    user(LOCAL_USER).learning = { procedures: [proc], candidates: [], dismissals: [], observations: [] };
+    return proc;
+  }
+  const saved = () => user(LOCAL_USER).learning!.procedures;
+
+  it("nothing of a workflow's search index stays after a change of language or place", (t) => {
+    setSealingKey(randomBytes(32));
+    t.after(() => setSealingKey(null));
+    const indexes = () => readdirSync(join(DATA_DIR, "memory-index")).length;
+    const index = (scope: string) => {
+      for (const { code } of SUPPORTED_LOCALES) {
+        saveVectorCache(DATA_DIR, `catalog:${learnedNamespace(LOCAL_USER, scope, code)}`, "model|q8|mean", 1, new Map([["ab".repeat(32), Buffer.alloc(4)]]));
+      }
+    };
+    const { id } = savedWorkflow();
+    index("personal");
+    assert.equal(indexes(), SUPPORTED_LOCALES.length);
+    assert.equal(updateProcedureLifecycle(LOCAL_USER, id, "delete").ok, true);
+    assert.equal(indexes(), 0);
+
+    const project = savedWorkflow({ scope: "project", projectId: "proj_fixture" });
+    index("proj_fixture");
+    const moved = activateProcedure(LOCAL_USER, { procedureId: project.id, scope: "personal", projectId: null, confirmPersonal: true, via: "click" });
+    assert.ok(moved.ok, JSON.stringify(moved));
+    assert.equal(indexes(), 0);
+    assert.deepEqual(saved().map((p) => [p.version, p.scope, p.status]), [[1, "project", "disabled"], [2, "personal", "active"]]);
+  });
+
+  it("a change that cannot be saved leaves a workflow as it was, and then works", () => {
+    const { id, version } = savedWorkflow({ grounding: { observedRunCount: 1, sourceChatId: "chat_fixture" } });
+    const changes: [string, () => unknown][] = [
+      ["count a use", () => recordProcedureOutcome(LOCAL_USER, id, version, { verified: false, reasonCode: "missing-section" })],
+      ["lock", () => updateProcedureLifecycle(LOCAL_USER, id, "lock")],
+      ["unlock", () => updateProcedureLifecycle(LOCAL_USER, id, "unlock")],
+      ["forget its chat", () => scrubLearningForDeletedSource(LOCAL_USER, { chatId: "chat_fixture" })],
+      ["replace", () => activateProcedure(LOCAL_USER, { procedureId: id, scope: "personal", projectId: null, via: "click" })],
+      ["turn off", () => updateProcedureLifecycle(LOCAL_USER, id, "disable")],
+      ["archive", () => updateProcedureLifecycle(LOCAL_USER, id, "archive")],
+      ["delete", () => updateProcedureLifecycle(LOCAL_USER, id, "delete")],
+    ];
+    for (const [name, change] of changes) {
+      const before = structuredClone(saved());
+      _setWritePrivateHooksForTest({ onFileFsync() { throw new Error("disk full"); } });
+      try { assert.throws(change, PermissionSaveError, name); }
+      finally { _setWritePrivateHooksForTest(null); }
+      assert.deepEqual(saved(), before, name);
+      change();
+      assert.notDeepEqual(saved(), before, name);
+    }
+    assert.deepEqual(saved(), []);
   });
 });

@@ -449,6 +449,61 @@ confined("fails closed for dynamic XFA, signed/DocMDP PDFs, and trojan hybrid XF
   }
 });
 
+/** The same bytes each time, as hard to compress as a photo. Without `/`, they can't hold a name by chance. */
+function photo(length: number) {
+  const bytes = Buffer.alloc(length);
+  let seed = 0x12345678;
+  for (let i = 0; i < length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    bytes[i] = seed >>> 24 === 0x2f ? 0x30 : seed >>> 24;
+  }
+  return bytes.toString("latin1");
+}
+
+const image = (data: string) => `<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /DCTDecode /Length ${data.length} >>\nstream\n${data}\nendstream`;
+
+confined("fills a scanned form of ten pages and 12 MB", async t => {
+  const session = await sessionFor(t);
+  const state = user(LOCAL_USER);
+  const pages = Array.from({ length: 10 }, (_, i) => 4 + i * 2);
+  const scan = photo(1_200_000);
+  const original = assemblePdf([
+    "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R] /DA (/Helv 12 Tf 0 g) >> >>",
+    `<< /Type /Pages /Kids [${pages.map(id => id + " 0 R").join(" ")}] /Count ${pages.length} >>`,
+    "<< /Subtype /Widget /F 4 /FT /Tx /T (Name) /Rect [100 680 300 710] /P 4 0 R >>",
+    ...pages.flatMap((id, i) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Scan ${id + 1} 0 R >> >> ${i ? "" : "/Annots [3 0 R]"} >>`,
+      image(scan),
+    ]),
+  ]);
+  assert.ok(original.length > 12_000_000);
+  const file = storeChatFile(state, session.chat.id, "scan.pdf", "application/pdf", original, "upload");
+  const filled = await session.callTool("fill-scan", "fill_pdf_form", { file_id: file.id, fields: [{ name: "Name", value: "Alex" }] });
+  assert.equal(filled.isError, false, filled.text);
+  const bytes = readChatFile(state.artifacts[0].id);
+  assert.ok(bytes.subarray(0, original.length).equals(original));
+  assert.match(bytes.subarray(original.length).toString("latin1"), /Alex/);
+});
+
+it("takes a short name for an action only when a value it can have follows, wherever it is in the file", () => {
+  const passes = (pdf: Buffer) => [safeNoteContent("pdf", pdf), passivePdfCopy(pdf, false)];
+  // What image data can hold by chance.
+  for (const chance of ["/JS\x00\x91", "/JS]\xd8", "/js{1", "/JS<<", "/AA\n\xe0", "/AA(k", "/aA/", "/AA<\x05", "/EF[\x80", "/EF \xff"]) {
+    assert.deepEqual(passes(assemblePdf(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>", image(`\xff\xd8${chance}\x07\xff\xd9`)])), [true, true], JSON.stringify(chance));
+  }
+  for (const [used, note] of [
+    ...["/JS(x)", "/JS (x)", "/JS\x00\r\n(x)", "/JS<78>", "/JS <7 8>", "/JS 9 0 R", "/JS%c\n(x)", "/JS %c\n9 0 R", "/J#53 (x)",
+      "/AA<</O 9 0 R>>", "/AA << /O 9 0 R >>", "/AA\n9 0 R", "/AA%c\n<<>>", "/#41A 9 0 R"].map(text => [text, false] as const),
+    // Embedded files are refused only in a copy.
+    ...["/EF<</F 9 0 R>>", "/EF << /F 9 0 R >>", "/EF 9 0 R", "/EF%c\n<<>>"].map(text => [text, true] as const),
+  ]) {
+    const object = `<< /S /Rendition ${used} >>`;
+    for (const body of [object, image(`\xff\xd8\n8 0 obj\n${object}\nendobj\n`)]) {
+      assert.deepEqual(passes(assemblePdf(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>", body])), [note, false], JSON.stringify(used));
+    }
+  }
+});
+
 confined("serves paginated offline PNG previews for PDFs and rejects invalid requests safely", async t => {
   const session = await sessionFor(t);
   const state = user(LOCAL_USER);

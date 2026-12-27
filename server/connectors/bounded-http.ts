@@ -4,7 +4,7 @@ import { MAX_STANDARD_BODY_BYTES } from "../security/http-gateway.ts";
 export async function readBoundedStream(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
-  opts: { truncate?: boolean; idleTimeoutMs?: number; totalTimeoutMs?: number } = {},
+  opts: { truncate?: boolean; idleTimeoutMs?: number; totalTimeoutMs?: number; onTimeout?: () => void } = {},
 ): Promise<Buffer | null> {
   if (!body) return Buffer.alloc(0);
   const reader = body.getReader();
@@ -16,6 +16,7 @@ export async function readBoundedStream(
       let readResult: Awaited<ReturnType<typeof reader.read>>;
       const remaining = deadline !== undefined ? deadline - Date.now() : undefined;
       if (remaining !== undefined && remaining <= 0) {
+        opts.onTimeout?.();
         await reader.cancel().catch(() => undefined);
         return null;
       }
@@ -40,6 +41,7 @@ export async function readBoundedStream(
           ]);
         } catch (err) {
           if (timedOut) {
+            opts.onTimeout?.();
             await reader.cancel().catch(() => undefined);
             return null;
           }

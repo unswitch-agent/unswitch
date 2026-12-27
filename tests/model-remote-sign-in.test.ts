@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { Server } from "node:net";
 import { it, type TestContext } from "node:test";
 import { registerPiProviders } from "../server/engine/models.ts";
+import { ensureSignedIn, registerSignIn, signInAttention, SignInError, signInSettled } from "../server/engine/renewal.ts";
 import { answerSignIn, cancelSignIn, signInState, startSignIn } from "../server/engine/signin.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
@@ -125,4 +126,22 @@ it("a sign-in on this computer keeps returning by itself", async t => {
   const callback = new URL(new URL(signInState("openrouter").url!).searchParams.get("callback_url")!);
   assert.equal(callback.hostname, "127.0.0.1");
   assert.equal(sent.length, 0);
+});
+
+it("keeps a fresh sign-in when an older renewal is refused late", async () => {
+  const renewals: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  registerSignIn({ id: "fixture", name: "Fixture", expiresAt: () => 1, renew: () => new Promise<void>((resolve, reject) => { renewals.push({ resolve, reject }); }) });
+  const started = async (count: number) => { while (renewals.length < count) await new Promise(resolve => setImmediate(resolve)); };
+  const older = ensureSignedIn("fixture");
+  await started(1);
+  signInSettled("fixture");
+  const newer = ensureSignedIn("fixture");
+  await started(2);
+  renewals[0]!.reject(new Error("invalid_grant"));
+  await assert.rejects(older, SignInError);
+  assert.equal(signInAttention("fixture"), undefined);
+  assert.equal(ensureSignedIn("fixture"), newer, "The renewal in progress is still shared");
+  renewals[1]!.reject(new Error("invalid_grant"));
+  await assert.rejects(newer, SignInError);
+  assert.match(signInAttention("fixture") ?? "", /sign in again/);
 });

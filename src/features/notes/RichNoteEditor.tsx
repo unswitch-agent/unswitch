@@ -24,9 +24,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+/** Give it the note's path as `key`, so undo never reaches into another note. */
 export interface RichNoteEditorProps {
-  /** Unique key for the currently open note (e.g. relative file path). */
-  noteKey: string;
   /** Canonical Markdown string from disk / state. */
   value: string;
   /** Monotonic counter bumped only when external content (disk load, create, SSE reload) replaces `value`. */
@@ -44,7 +43,6 @@ export interface RichNoteEditorProps {
  * quotes, code blocks, links, and tables directly while files stay plain `.md` on disk.
  */
 export function RichNoteEditor({
-  noteKey,
   value,
   externalRevision = 0,
   placeholder,
@@ -55,7 +53,6 @@ export function RichNoteEditor({
 }: RichNoteEditorProps) {
   const t = useT();
   const initialContentRef = useRef(value);
-  const lastKeyRef = useRef<string>(noteKey);
   const lastExternalRevRef = useRef<number>(externalRevision);
   /** The Markdown last loaded or reported, so a change that writes nothing new, such as an added empty line, isn't saved. */
   const markdownRef = useRef<string | null>(null);
@@ -109,27 +106,24 @@ export function RichNoteEditor({
     },
   });
 
-  // Sync only genuine external updates (switching notes, mode changes, or external SSE reloads),
+  // Sync only genuine external updates (such as SSE reloads),
   // never stale React prop commits during fast typing/backspacing.
   useEffect(() => {
     if (!editor) return;
-    const keyChanged = noteKey !== lastKeyRef.current;
-    const revChanged = externalRevision !== lastExternalRevRef.current;
-    if (!keyChanged && !revChanged) return;
-    lastKeyRef.current = noteKey;
+    if (externalRevision === lastExternalRevRef.current) return;
     lastExternalRevRef.current = externalRevision;
-    if (keyChanged) setLinkOpen(false);
-    if (!keyChanged && value === editor.getMarkdown()) return;
-    const wasFocused = !keyChanged && editor.isFocused;
+    if (value === editor.getMarkdown()) return;
+    const wasFocused = editor.isFocused;
     const prevFrom = editor.state.selection.from;
-    editor.commands.setContent(value, { contentType: "markdown", emitUpdate: false });
+    // Not the person's own step, so undo must not take it back.
+    editor.chain().setMeta("addToHistory", false).setContent(value, { contentType: "markdown", emitUpdate: false }).run();
     markdownRef.current = editor.getMarkdown();
     if (wasFocused) {
       const clampedPos = Math.max(0, Math.min(prevFrom, editor.state.doc.content.size));
       const tr = editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(clampedPos)));
       editor.view.dispatch(tr);
     }
-  }, [editor, noteKey, value, externalRevision]);
+  }, [editor, value, externalRevision]);
 
   const active = useEditorState({
     editor,

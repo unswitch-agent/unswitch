@@ -48,7 +48,7 @@ export function isClaudeCodeLinked(): boolean {
 
 export function setClaudeCodeLinked(linked: boolean): Promise<void> {
   brokerLinkedCache = linked;
-  cachedStatus = null;
+  forgetStatus();
   return getBrokerClient().call("vault.setFlag", { key: LINKED_BLOB_KEY, value: linked ? true : null }).then(() => undefined, () => undefined);
 }
 
@@ -56,6 +56,12 @@ export function setClaudeCodeLinked(linked: boolean): Promise<void> {
 export function unlinkClaudeCode(): Promise<void> {
   signInSettled("claude-code");
   return setClaudeCodeLinked(false);
+}
+
+/** A check that is still running may describe the earlier sign-in, so its answer is not kept either. */
+function forgetStatus(): void {
+  cachedStatus = null;
+  statusInFlight = null;
 }
 
 async function readStatus(): Promise<ClaudeCodeStatus> {
@@ -79,8 +85,10 @@ export async function claudeCodeStatus(force = false): Promise<ClaudeCodeStatus>
   if (!force && cachedStatus && Date.now() - cachedStatus.at < STATUS_TTL_MS) return cachedStatus.value;
   if (!force && statusInFlight) return statusInFlight;
   const request = readStatus().then((value) => {
-    cachedStatus = { at: Date.now(), value };
-    if (statusInFlight === request) statusInFlight = null;
+    if (statusInFlight === request) {
+      cachedStatus = { at: Date.now(), value };
+      statusInFlight = null;
+    }
     return value;
   });
   statusInFlight = request;
@@ -104,7 +112,7 @@ registerSignIn({
 
 /** Clears cached status and marks Claude Code as needing sign-in when a request is refused. */
 export function claudeCodeRefused(raw: string): Error {
-  cachedStatus = null;
+  forgetStatus();
   return signInRefused("claude-code", raw) ?? new Error(raw);
 }
 
@@ -266,7 +274,7 @@ export function handleClaudeLogin(child: ChildProcess | BrokerChildHandle, updat
 }
 
 export async function signOutClaudeCode(): Promise<void> {
-  setClaudeCodeLinked(false);
+  await setClaudeCodeLinked(false);
   const status = await claudeCodeStatus();
   if (!status.installed) return;
   await exec({ action: "logout" }, { timeoutMs: 20_000 });

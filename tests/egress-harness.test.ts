@@ -3,16 +3,18 @@
 // Covers: F34, F54, F90 (local-completion), F92, F154, F192, F290, F326.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import dns from "node:dns/promises";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { duplexPair } from "node:stream";
 import { describe, it } from "node:test";
 import { installBrokerEgress, SDK_PROVIDER_ORIGINS } from "../server/broker/main.ts";
-import { _setProviderPolicyForTest, checkProviderPolicy, isolatedFetch } from "../server/egress/dispatch.ts";
+import { _setProviderPolicyForTest, checkProviderPolicy, dispatchPublic, isolatedFetch } from "../server/egress/dispatch.ts";
 import { attachLocalCompletion } from "../server/egress/local-completion.ts";
 import { withProviderAuthority } from "../server/broker/provider-authority.ts";
 import { once } from "node:events";
@@ -272,6 +274,60 @@ describe("Harness 1: Broker egress, TLS worker, mail relay & local completion", 
     );
     const mailSrc = readFileSync(join(process.cwd(), "server/egress/mail.ts"), "utf8");
     assert.match(mailSrc, /new ImapFlow\(\{\s*\.\.\.options,\s*transport:\s*\{/, "mailReader must pass relayed transport to ImapFlow");
+  });
+
+  it("tries the next address when the first one does not answer", { timeout: 20_000 }, async (t) => {
+    if (!canRunLiveSandbox()) {
+      if (process.env.CI && ["darwin", "linux"].includes(process.platform)) {
+        assert.fail("Live sandbox must be available on macOS/Linux CI");
+      }
+      t.skip("Requires live macOS Seatbelt or Linux bubblewrap");
+      return;
+    }
+    const dir = mkdtempSync(join(tmpdir(), "unswitch-next-address-"));
+    const prevPolicy = _setProviderPolicyForTest(() => {});
+    const web = http.createServer((req, res) => { res.end(`${req.method} answered`); });
+    const mail = net.createServer((sock) => { sock.on("error", () => {}); sock.write("* OK ready\r\n"); });
+    for (const server of [web, mail]) {
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+    }
+    const loopback = (server: net.Server) => ({ host: "127.0.0.1", port: (server.address() as net.AddressInfo).port });
+    const lookup = t.mock.method(dns, "lookup", async () =>
+      ["2606:2800:220:1::1", "2606:2800:220:1::2", "93.184.216.34"].map((address) => ({ address, family: net.isIP(address) })));
+    syncBuiltinESMExports();
+    // Only numeric destinations are mapped to loopback. The IPv6 route swallows every attempt.
+    const open = net.createConnection;
+    const tried: string[] = [];
+    t.mock.method(net, "createConnection", (dest: net.TcpNetConnectOpts) => {
+      tried.push(`${dest.host} ${dest.port}`);
+      return net.isIP(dest.host!) === 6 ? new net.Socket() : open(loopback(dest.port === 80 ? web : mail));
+    });
+    const timeout = AbortSignal.timeout;
+    // Shorten the wait for one address. The limits for a whole request stay as they are.
+    t.mock.method(AbortSignal, "timeout", (ms: number) => timeout.call(AbortSignal, ms < 10_000 ? 50 : ms));
+    t.after(() => {
+      lookup.mock.restore();
+      syncBuiltinESMExports();
+      _setProviderPolicyForTest(prevPolicy);
+      web.close();
+      mail.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    let authorized = 0;
+    const reply = await dispatchPublic(dir, { url: "http://site.example.test/form", method: "POST", headers: {}, body: "a=1" },
+      new AbortController().signal, () => { authorized++; });
+    assert.equal(reply.status, 200);
+    assert.equal(Buffer.from(reply.bodyBase64, "base64").toString(), "POST answered");
+    assert.deepEqual(tried.splice(0), ["2606:2800:220:1::1 80", "93.184.216.34 80"]);
+    assert.equal(authorized, 3, "the request is checked again before it is sent");
+
+    const inbox = await mailConnection(dir, "icloud-mail", "imap.mail.me.com", 993, undefined, { protocol: "imap", operation: "read" });
+    const [greeting] = await once(inbox, "data");
+    assert.equal(String(greeting), "* OK ready\r\n");
+    inbox.destroy();
+    assert.deepEqual(tried, ["2606:2800:220:1::1 993", "93.184.216.34 993"]);
   });
 
   it("F192/F90: attachLocalCompletion enforces revision invalidation, redirect refusal, busy teardown, and oversized frame/reply rejection", async (t) => {

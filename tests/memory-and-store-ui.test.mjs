@@ -342,3 +342,87 @@ test("MemoryMap renders populated entities, relations, and AboutPanel details ac
     assert.match(document.body.textContent ?? "", /Works at Horizon Labs in Porto\./);
   }
 });
+
+test("Dismiss all leaves the suggestions a search hides", async (t) => {
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { MemoryRouter } = await import("react-router");
+  const { Tooltip } = await import("radix-ui");
+  const { MemoryListTab } = await import("../src/features/memory/MemoryListTab.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.setState({ memorySuggestions: [] });
+    window.close();
+  });
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (String(url).startsWith("/api/memories/suggestions")) {
+      sent.push([options.method, url, options.body && JSON.parse(options.body)]);
+      return Response.json({ ok: true, removed: 2 });
+    }
+    return Response.json({});
+  });
+  const suggestion = (id, text) => ({ id, text, scope: "personal", kind: "fact", origin: "stated", sourceLabel: "Chat: General", createdAt: 1 });
+  await act(async () => {
+    useApp.setState((s) => ({
+      settings: { ...s.settings, locale: "en" },
+      memories: [], projects: [], chats: [],
+      memorySuggestions: [suggestion("sug_tea", "Drinks green tea."), suggestion("sug_train", "Takes the train to work."), suggestion("sug_mug", "Has a favorite tea mug.")],
+    }));
+    root.render(el(MemoryRouter, {}, el(Tooltip.Provider, {}, el(MemoryListTab))));
+  });
+  const search = document.querySelector('input[type="search"], input[placeholder*="earch"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(search, "tea");
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  assert.doesNotMatch(document.body.textContent, /train/);
+  await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Dismiss all").click());
+  assert.deepEqual(sent, [["POST", "/api/memories/suggestions/dismiss", { ids: ["sug_tea", "sug_mug"] }]]);
+  assert.deepEqual(useApp.getState().memorySuggestions.map((s) => s.id), ["sug_train"]);
+});
+
+test("the memory map keeps its places while the entries it joins stay the same, and stays quick with hundreds", async (t) => {
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { MemoryRouter } = await import("react-router");
+  const { MemoryMap } = await import("../src/features/memory/MemoryMap.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.setState({ graph: { entities: [], relations: [] } });
+    window.close();
+  });
+  const graph = (count, name = "Entry") => ({
+    entities: [{ id: "self", name: "You", type: "person" }, ...Array.from({ length: count }, (_, i) => ({ id: "ent_" + i, name: `${name} ${i}`, type: "topic" }))],
+    relations: Array.from({ length: count }, (_, i) => ({ id: "rel_" + i, from: i % 3 ? "ent_" + (i - 1) : "self", to: "ent_" + i, label: "about", memoryId: "mem_1" })),
+  });
+  const show = (next) => act(async () => {
+    useApp.setState({ graph: next });
+    root.render(el(MemoryRouter, {}, el(MemoryMap)));
+  });
+  const places = () => [...document.querySelectorAll("svg g[transform]")].map((g) => g.getAttribute("transform"));
+  // Every round measures how far each entry is about to move, so these calls count the work.
+  const hypot = t.mock.method(Math, "hypot");
+  const worked = () => { const calls = hypot.mock.callCount(); hypot.mock.resetCalls(); return calls; };
+
+  await show(graph(30));
+  assert.ok(worked() > 0);
+  const before = places();
+  assert.equal(before.length, 31);
+  assert.equal(before[0], "translate(410 270)");
+  assert.ok(new Set(before).size === 31, "no two entries lie on each other");
+  await show(graph(30, "Renamed"));
+  assert.match(document.body.textContent, /Renamed 4/);
+  assert.equal(worked(), 0);
+  assert.deepEqual(places(), before);
+  await show(graph(31));
+  assert.ok(worked() > 0, "a new entry gets its place");
+
+  await show(graph(500));
+  assert.equal(places().length, 501);
+  assert.ok(worked() <= 41 * 1_001, "a large map takes far fewer rounds than a small one");
+});
