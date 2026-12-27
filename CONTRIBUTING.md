@@ -110,7 +110,13 @@ The release workflow calls CI at the same revision and requires all prerequisite
 
 CI splits `npm test` into shards that run at the same time: three on Linux and Windows, two on macOS, where fewer runners are available. `scripts/run-tests.mjs` deals the test files out in name order. To repeat one shard locally, run `TEST_SHARD=2/3 npm test`. A shard cannot finish before its longest file, so split a file that takes more than about a minute.
 
-A pull request that passes leaves an artifact named after the exact files it tested. When a merge puts the same files on `main`, the test jobs there skip and the run links to the one that passed. They run in full if the files differ, `package-lock.json` changed, the pull request came from a fork, or the lookup fails. Releases and manual runs always run every test.
+`main` takes changes through a merge queue. When a pull request is ready, choose **Merge when ready**. GitHub then runs CI on the pull request together with the latest `main` and anything ahead of it in the queue, and merges it if every required check passes. There is no need to update the branch first. A pull request that fails there leaves the queue, and its page links to the failed run.
+
+Few macOS runners are available at once, so a pull request leaves the Mac jobs to the queue unless it needs them: macOS tests, packaging, the guest build and policy verification. It runs them when it changes native code, something those jobs build or verify, or a function that names `darwin`. `scripts/ci-mac-jobs.mjs` lists the inputs; add new ones there. The **macos-latest** check passes on a pull request that left them out, and its summary says so. The queue always runs them. To run them earlier, start the CI workflow by hand on your branch.
+
+Each required platform check leaves an artifact named after the exact files it tested. The queue and `main` skip the tests of a system that already passed on the same files, and link to the run that passed. They run in full if the files differ, the pull request came from a fork, or the lookup fails. `main` also runs them when `package-lock.json` changed, to refresh the npm caches. Releases and manual runs always run every test.
+
+A workflow that reports a required check must also start on `merge_group`. Otherwise the queue waits for that check until it times out.
 
 ### Policy verification workflow
 
@@ -118,7 +124,7 @@ Register each Quint model, its invariants, mandatory scenarios and runtime repla
 
 Run `npm run check:mutations` after fetching locked Rust dependencies. It verifies a clean baseline and checks that each deliberate regression fails its named assertion in a temporary workspace. Add a mutation when a critical fix depends on a new guard.
 
-In CI, `check:mutations`, `check:cargo-mutants` and `verify:policy-kernel` take most of the policy job. A pull request or a push to `main` skips these three when the same inputs already passed, and still runs `check:policy-kernel`, `check:formal` and the evidence comparison. Releases, the scheduled run and manual runs always run everything. `scripts/policy-proof-key.mjs` lists the inputs and explains what is left out. When one of the three starts reading another file or using another tool, add it there. CI runs everything if it cannot compute the hash or find a recorded pass.
+In CI, `check:mutations`, `check:cargo-mutants` and `verify:policy-kernel` take most of the policy job. A pull request, the merge queue or a push to `main` skips these three when the same inputs already passed, and still runs `check:policy-kernel`, `check:formal` and the evidence comparison. Releases, the scheduled run and manual runs always run everything. `scripts/policy-proof-key.mjs` lists the inputs and explains what is left out. When one of the three starts reading another file or using another tool, add it there. CI runs everything if it cannot compute the hash or find a recorded pass.
 
 Change connector metadata in `shared/connector-policy-tables.mjs` and regenerate Rust and TypeScript with `npm run build:policy-kernel`. For incompatible wire changes bump `policy_abi_version` and the expected loader version together. Test unknown verdicts and bridge failures before accepting a new grant path.
 
