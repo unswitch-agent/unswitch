@@ -246,6 +246,16 @@ export function runScheduledTaskNow(
   return { task, chat };
 }
 
+/** Works out when a task runs next. Returns false if that changed nothing, as for a date that never comes. */
+function planNextRun(task: ScheduledTask, now: number): boolean {
+  const next = computeNextRun(task.schedule, now);
+  const finished = next === null && task.schedule.kind === "once";
+  if (next === task.nextRunAt && !finished) return false;
+  task.nextRunAt = next;
+  if (finished) task.enabled = false;
+  return true;
+}
+
 /** Checks every enabled task and triggers any whose `nextRunAt` has passed, up to the concurrency cap. */
 export function tickSchedules(userId: string, now = Date.now()): number {
   if (isResetting()) return 0;
@@ -258,11 +268,7 @@ export function tickSchedules(userId: string, now = Date.now()): number {
     if (task.lastRunStatus === "running") continue;
 
     if (task.nextRunAt === null) {
-      task.nextRunAt = computeNextRun(task.schedule, now);
-      if (task.nextRunAt === null && task.schedule.kind === "once") {
-        task.enabled = false;
-      }
-      changed = true;
+      if (planNextRun(task, now)) changed = true;
       continue;
     }
 
@@ -342,10 +348,7 @@ export function startScheduler(userId: string): void {
   let normalized = false;
   for (const task of state.schedules) {
     if (task.enabled && (task.nextRunAt === null || task.nextRunAt < now - 5 * 60_000)) {
-      const next = computeNextRun(task.schedule, now);
-      task.nextRunAt = next;
-      if (next === null && task.schedule.kind === "once") task.enabled = false;
-      normalized = true;
+      if (planNextRun(task, now)) normalized = true;
     }
   }
   if (normalized) publishSchedules(userId);

@@ -15,7 +15,7 @@ import { knownModel } from "../core/providers.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { DataTransferError } from "../store/data-transfer-limits.ts";
 import { emit, newId, save, user, type UserState } from "../store/db.ts";
-import { computeNextRun, normalizeScheduleSpec } from "./cron.ts";
+import { computeNextRun, normalizeScheduleSpec, restoreScheduleSpec } from "./cron.ts";
 
 export const MAX_TASKS = 100;
 
@@ -95,7 +95,7 @@ export function createSchedule(
   const model = cleanModel(input.model);
   const projectId = cleanProject(userId, input.projectId);
   const timeoutMinutes = cleanTimeoutMinutes(input.timeoutMinutes);
-  const schedule = normalizeScheduleSpec(input.schedule);
+  const schedule = normalizeScheduleSpec(input.schedule, state.settings.locale);
   const enabled = input.enabled !== false;
   const nextRunAt = enabled ? computeNextRun(schedule, now) : null;
 
@@ -181,21 +181,24 @@ export function updateSchedule(
   if (patch.timeoutMinutes !== undefined) {
     task.timeoutMinutes = cleanTimeoutMinutes(patch.timeoutMinutes);
   }
-  if (patch.schedule !== undefined) task.schedule = normalizeScheduleSpec(patch.schedule);
+  if (patch.schedule !== undefined) task.schedule = normalizeScheduleSpec(patch.schedule, state.settings.locale);
   if (typeof patch.enabled === "boolean") task.enabled = patch.enabled;
 
+  const sameTiming = stored.enabled === task.enabled && JSON.stringify(stored.schedule) === JSON.stringify(task.schedule);
   task.updatedAt = now;
-  task.nextRunAt = task.enabled ? computeNextRun(task.schedule, now) : null;
+  // Editing something else must not postpone a run. A clock time still ahead is worked out again, because the
+  // computer may be in another time zone by now.
+  const keepsDue = sameTiming && task.enabled && stored.nextRunAt !== null && (stored.nextRunAt <= now || task.schedule.kind === "interval");
+  if (!keepsDue) task.nextRunAt = task.enabled ? computeNextRun(task.schedule, now) : null;
   const previousUrls = stored.approvedUrls ?? [];
   const nextUrls = task.approvedUrls ?? [];
   const intersectedUrls = previousUrls.filter((url) => nextUrls.includes(url));
   const withdrewDestination = previousUrls.some((url) => !nextUrls.includes(url));
   const fallbackEnabled = stored.enabled && task.enabled && !withdrewDestination;
   if (
-    stored.enabled !== task.enabled ||
+    !sameTiming ||
     stored.prompt !== task.prompt ||
     stored.timeoutMinutes !== task.timeoutMinutes ||
-    JSON.stringify(stored.schedule) !== JSON.stringify(task.schedule) ||
     stored.projectId !== task.projectId ||
     stored.model?.id !== task.model?.id || stored.model?.provider !== task.model?.provider ||
     withdrewDestination
@@ -282,7 +285,7 @@ export function commitImportedData(
 
     let schedule: ScheduledTask["schedule"];
     try {
-      schedule = normalizeScheduleSpec(rec.schedule);
+      schedule = restoreScheduleSpec(rec.schedule);
     } catch {
       throw new DataTransferError("Invalid schedule in archive.");
     }

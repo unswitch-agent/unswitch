@@ -124,6 +124,20 @@ test("import never grants scheduled URLs or activates tasks, including across re
   assert.deepEqual(saved.approvedUrls, []);
 });
 
+test("a backup with timing that can no longer be entered still restores, and asks for new timing on review", async () => {
+  const crons = ["0 8 31 2 *", "/15 * * * *"];
+  await importUserDataZip(uid, archive({ schedules: { schedules: crons.map((cron, n) =>
+    ({ ...schedule, id: `sch_000000000000000${n}`, name: `Task ${n}`, schedule: { kind: "cron", cron } })) } }));
+  const tasks = user(uid).schedules;
+  assert.deepEqual(tasks.map(task => task.schedule.cron).sort(), [...crons].sort());
+  for (const task of tasks) {
+    const reviewed = { ...schedule, model: null, schedule: task.schedule };
+    assert.throws(() => updateSchedule(uid, task.id, reviewed, Date.now(), "signed-form"), /never comes|Cron fields/);
+    updateSchedule(uid, task.id, { ...reviewed, schedule: { kind: "cron", cron: "0 8 28 2 *" } }, Date.now(), "signed-form");
+  }
+  assert.ok(user(uid).schedules.every(task => task.enabled && task.nextRunAt));
+});
+
 test("failed durable commit publishes no restored state and removes new binaries", async () => {
   const id = "art_abcddcba12344321";
   const zip = writeZipArchive([

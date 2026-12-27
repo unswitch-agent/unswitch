@@ -197,6 +197,8 @@ export const en = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connect
   "schedule.onceAt": "Once on {date}",
   "schedule.once": "One time",
   "schedule.cron": "Cron: {expression}",
+  "schedule.cronForm": "Cron fields take only whole numbers, *, commas, - and /. For example: */15 8-18 * * 1-5.",
+  "schedule.impossibleDate": "That date never comes. Choose a day that exists in the chosen month.",
   "schedule.stopped": "This task stopped because “{title}” needs your approval.",
   "schedule.currentRun": "Current run",
   "schedule.finish": "The run in progress will finish.",
