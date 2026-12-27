@@ -1,6 +1,6 @@
 # Release Notes
 
-## Unreleased
+## v0.1.23
 
 - **Start is easier to read.** It opens with eight tiles instead of fifteen: Daily brief, Calendar, Inbox, Chats, Tasks, Files, Notes and Scheduled tasks. Every tile shows its icon and name, and a large number counts what needs you. What waits for your decision is one tile with a short list. The other tiles are under **Add a tile**. If you changed your Start, your tiles stay.
 - **Use Unswitch by voice.** Voice Mode opens as a bar, so the page stays in view. Say "go to my inbox", "open the second one", "reply" or the name of a button. Short phrases work without a model in English, Portuguese and Bulgarian. Sending mail and changing an event always ask first. When the assistant presses something that does more than open, close or filter, it waits for your Yes. It can't press approvals or change permissions, passwords or keys.
@@ -14,6 +14,7 @@
 - **You can't go back to an earlier version.** On its first start, this version saves each chat in its own encrypted file, so replies save faster. Earlier versions then refuse to open the profile. To keep a way back, stop Unswitch before you update and run `unswitch storage backup NEW_DIRECTORY`. Your current version can restore that backup into a new folder.
 - **Upgrading from v0.1.3 or earlier takes one more step.** This version no longer converts a profile that is not encrypted. Open it once with v0.1.22 first, then update. An older profile is left as it is, and Unswitch says so when it starts.
 - **A quicker, cheaper model for background tasks with OpenAI.** **Faster model** under **Settings → Model → Background tasks** now uses GPT-6 Luna instead of GPT-6 Astra. If you use it, Unswitch asks once for your permission for the new model. A model you picked there yourself stays.
+- **Fixes.** A spreadsheet value stays under its own heading when the cells before it are blank. A message with an unreadable date no longer keeps Inbox and mail search from loading. A moved event can be moved back, and that undone too. Opening another draft shows its own recipient and text. What you typed on a tile or in a dock survives a reconnect. Styles in received mail are cleaned more strictly.
 
 ## v0.1.22
 

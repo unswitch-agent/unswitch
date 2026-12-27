@@ -6,6 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -25,11 +26,12 @@ permissions:
   contents: read
 
 jobs:
-  # A merge usually puts files on main that a pull request run already tested. This finds that run, and the
-  # test jobs then skip. Pull requests, releases and manual runs always test. scripts/ci-tested-tree.mjs explains.
+  # Decides what this run can leave out. A pull request leaves the Mac jobs to the merge queue when it changes
+  # nothing made for a Mac (scripts/ci-mac-jobs.mjs). The queue and main skip tests that already passed on
+  # exactly these files (scripts/ci-tested-tree.mjs). Releases and manual runs leave nothing out.
+  # A failed or unclear lookup leaves its output unset, and the jobs then run.
   earlier:
-    if: github.event_name != 'schedule'
-    name: Look for an earlier pass on the same files
+    name: Decide which jobs this run needs
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -37,21 +39,33 @@ jobs:
       actions: read
     outputs:
       tree: ${{ steps.files.outputs.tree }}
-      passed: ${{ steps.lookup.outputs.passed }}
+      linux_passed: ${{ steps.lookup.outputs.linux_passed }}
+      windows_passed: ${{ steps.lookup.outputs.windows_passed }}
+      macos_passed: ${{ steps.lookup.outputs.macos_passed }}
+      defer_mac: ${{ steps.mac.outputs.defer_mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2 # A pull request is tested as a merge commit. This includes the base it is compared with.
       - name: Name the files under test
         id: files
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
-      - name: Look for a pull request run that passed on them
+      - name: Look for tests that already passed on them
         id: lookup
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.release
+        if: github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.release)
         continue-on-error: true
         env:
           BEFORE: ${{ github.event.before }}
           TREE: ${{ steps.files.outputs.tree }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci-tested-tree.mjs
+      - name: Look for changes that need a Mac
+        id: mac
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-mac-jobs.mjs
 
   secrets:
     if: github.event_name != 'schedule'
@@ -121,6 +135,8 @@ jobs:
           shellcheck -S error install.sh scripts/prepare-guest-toolchains.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
 
   policy-verification:
+    if: (github.event_name != 'pull_request' || needs.earlier.outputs.defer_mac != 'true') && (github.event_name != 'merge_group' || needs.earlier.outputs.macos_passed != 'true')
+    needs: earlier
     name: Verify policy kernel and permission models
     # Pin the compiler host too. The same rustc release on Linux and Apple
     # Silicon can produce different module bytes for wasm32-unknown-unknown.
@@ -133,8 +149,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22.24.0'
-      # Mutation tests and Kani proofs give the same result for the same inputs, so a pull request or a push
-      # to main skips them when those inputs passed before. scripts/policy-proof-key.mjs lists the inputs.
+      # Mutation tests and Kani proofs give the same result for the same inputs, so a pull request, the merge
+      # queue or a push to main skips them when those inputs passed before. scripts/policy-proof-key.mjs lists the inputs.
       # Releases, the scheduled run and manual runs never look for an earlier pass. A failed or unclear
       # step here leaves `passed` unset, and everything runs.
       - name: Hash everything the long policy checks read
@@ -145,7 +161,7 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
       - name: Look for an earlier pass with the same inputs
         id: earlier
-        if: steps.inputs.outputs.key != '' && !inputs.release && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        if: steps.inputs.outputs.key != '' && !inputs.release && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -220,6 +236,8 @@ jobs:
       - uses: ./.github/actions/build-guest
 
   guest-macos:
+    if: (github.event_name != 'pull_request' || needs.earlier.outputs.defer_mac != 'true') && (github.event_name != 'merge_group' || needs.earlier.outputs.macos_passed != 'true')
+    needs: earlier
     name: Build Gondolin on macos-latest
     runs-on: macos-latest
     timeout-minutes: 40
@@ -228,7 +246,7 @@ jobs:
       - uses: ./.github/actions/build-guest
 
   test-linux:
-    if: github.event_name != 'schedule' && needs.earlier.outputs.passed != 'true'
+    if: github.event_name != 'schedule' && needs.earlier.outputs.linux_passed != 'true'
     needs: [earlier, guest-linux]
     name: Linux tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -306,7 +324,7 @@ jobs:
         run: node scripts/smoke-production.mjs
 
   test-windows:
-    if: github.event_name != 'schedule' && needs.earlier.outputs.passed != 'true'
+    if: github.event_name != 'schedule' && needs.earlier.outputs.windows_passed != 'true'
     needs: earlier
     name: Windows tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-latest
@@ -392,7 +410,7 @@ jobs:
 
   # Two shards, not three: few macOS runners are available at once, and jobs that wait for one gain nothing.
   test-macos:
-    if: github.event_name != 'schedule' && needs.earlier.outputs.passed != 'true'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || needs.earlier.outputs.defer_mac != 'true') && needs.earlier.outputs.macos_passed != 'true'
     needs: [earlier, guest-macos]
     name: macOS tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER || 'macos-latest' }}
@@ -450,8 +468,8 @@ jobs:
         run: node scripts/smoke-production.mjs
 
   package-macos:
-    if: github.event_name != 'schedule'
-    needs: guest-macos
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || needs.earlier.outputs.defer_mac != 'true') && (github.event_name != 'merge_group' || needs.earlier.outputs.macos_passed != 'true')
+    needs: [earlier, guest-macos]
     name: macOS packaging
     runs-on: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 30
@@ -520,7 +538,10 @@ jobs:
           ! printf '%s\n' "$entitlements" | grep -q 'com.apple.security.cs.allow-unsigned-executable-memory'
 
   # Keep the protected check names while letting each leg be retried independently.
-  # Tests may only be skipped when `earlier` found a pass on the same files.
+  # Tests may only be skipped when `earlier` found a pass on the same files, and Mac jobs also when it left them
+  # to the merge queue. Each check records its own pass before it reports. The queue merges as soon as the
+  # required checks report, so a record that a later job wrote could come too late for the push to main.
+  # Every job of a run checks out the same commit, so its tree names what they all tested.
   linux:
     if: always() && github.event_name != 'schedule'
     name: ubuntu-24.04
@@ -531,7 +552,21 @@ jobs:
         env:
           BUILD: ${{ needs.guest-linux.result }}
           TESTS: ${{ needs.test-linux.result }}
-          PASSED: ${{ needs.earlier.outputs.passed }}
+          PASSED: ${{ needs.earlier.outputs.linux_passed }}
+      - name: Write down which files passed
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        env:
+          TREE: ${{ needs.earlier.outputs.tree }}
+        run: printf '%s\n' "$TREE" > "$RUNNER_TEMP/tree.txt"
+      - name: Save the pass for the merge queue and main
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-passed-linux-${{ needs.earlier.outputs.tree }}
+          path: ${{ runner.temp }}/tree.txt
+          retention-days: 14
+          overwrite: true
 
   windows:
     if: always() && github.event_name != 'schedule'
@@ -543,21 +578,60 @@ jobs:
         env:
           BUILD: ${{ needs.guest-linux.result }}
           TESTS: ${{ needs.test-windows.result }}
-          PASSED: ${{ needs.earlier.outputs.passed }}
+          PASSED: ${{ needs.earlier.outputs.windows_passed }}
           RUNTIME: ${{ needs.wsl.result }}
+      - name: Write down which files passed
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        env:
+          TREE: ${{ needs.earlier.outputs.tree }}
+        run: printf '%s\n' "$TREE" > "$RUNNER_TEMP/tree.txt"
+      - name: Save the pass for the merge queue and main
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-passed-windows-${{ needs.earlier.outputs.tree }}
+          path: ${{ runner.temp }}/tree.txt
+          retention-days: 14
+          overwrite: true
 
+  # Includes policy verification: it runs on a Mac, and nobody is watching when the queue merges.
   macos:
     if: always() && github.event_name != 'schedule'
     name: macos-latest
-    needs: [earlier, guest-macos, test-macos, package-macos]
+    needs: [earlier, guest-macos, test-macos, package-macos, policy-verification]
     runs-on: ubuntu-latest
     steps:
-      - run: test "$BUILD" = success && test "$PACKAGE" = success && { test "$TESTS" = success || test "$TESTS/$PASSED" = skipped/true; }
+      - run: |
+          case "$BUILD/$TESTS/$PACKAGE/$POLICY" in
+            success/success/success/success) ;;
+            success/skipped/success/success) test "$PASSED" = true ;;
+            skipped/skipped/skipped/skipped)
+              test "$DEFERRED" = true || test "$PASSED" = true
+              if test "$DEFERRED" = true; then echo "The Mac jobs run in the merge queue." | tee -a "$GITHUB_STEP_SUMMARY"; fi ;;
+            *) exit 1 ;;
+          esac
         env:
           BUILD: ${{ needs.guest-macos.result }}
           TESTS: ${{ needs.test-macos.result }}
-          PASSED: ${{ needs.earlier.outputs.passed }}
           PACKAGE: ${{ needs.package-macos.result }}
+          POLICY: ${{ needs.policy-verification.result }}
+          PASSED: ${{ needs.earlier.outputs.macos_passed }}
+          DEFERRED: ${{ needs.earlier.outputs.defer_mac }}
+      - name: Write down which files passed
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.earlier.outputs.defer_mac != 'true'
+        env:
+          TREE: ${{ needs.earlier.outputs.tree }}
+        run: printf '%s\n' "$TREE" > "$RUNNER_TEMP/tree.txt"
+      - name: Save the pass for the merge queue and main
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.earlier.outputs.defer_mac != 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-passed-macos-${{ needs.earlier.outputs.tree }}
+          path: ${{ runner.temp }}/tree.txt
+          retention-days: 14
+          overwrite: true
 
   verdict:
     name: CI verdict
@@ -568,29 +642,22 @@ jobs:
       - name: Require every CI and release check to have succeeded
         env:
           RESULTS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
         shell: node {0}
         run: |
           const jobs = JSON.parse(process.env.RESULTS);
           const required = ["earlier", "secrets", "static-analysis", "policy-verification", "guest-linux", "guest-macos", "test-linux",
             "test-windows", "wsl", "test-macos", "package-macos", "linux", "windows", "macos"];
-          const tested = jobs.earlier?.outputs?.passed === "true" ? ["test-linux", "test-windows", "test-macos"] : [];
-          const failed = required.filter(name => jobs[name]?.result !== "success" && !(tested.includes(name) && jobs[name]?.result === "skipped"));
+          const mac = ["guest-macos", "test-macos", "package-macos", "policy-verification"];
+          const found = jobs.earlier?.outputs ?? {};
+          const maySkip = [
+            ...(found.linux_passed === "true" ? ["test-linux"] : []),
+            ...(found.windows_passed === "true" ? ["test-windows"] : []),
+            ...(found.macos_passed === "true" ? (process.env.EVENT === "merge_group" ? mac : ["test-macos"]) : []),
+            ...(process.env.EVENT === "pull_request" && found.defer_mac === "true" ? mac : []),
+          ];
+          const failed = required.filter(name => jobs[name]?.result !== "success" && !(maySkip.includes(name) && jobs[name]?.result === "skipped"));
           if (failed.length || Object.keys(jobs).length !== required.length) {
             console.error("Unexpected job list or unsuccessful CI dependencies", failed);
             process.exit(1);
           }
-      # Every job of this run checked out the same merge commit, so its tree names what they all tested.
-      - name: Write down which files passed
-        if: github.event_name == 'pull_request'
-        env:
-          TREE: ${{ needs.earlier.outputs.tree }}
-        run: printf '%s\n' "$TREE" > "$RUNNER_TEMP/tree.txt"
-      - name: Save the pass for the push to main
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ci-passed-tree-${{ needs.earlier.outputs.tree }}
-          path: ${{ runner.temp }}/tree.txt
-          retention-days: 14
-          overwrite: true

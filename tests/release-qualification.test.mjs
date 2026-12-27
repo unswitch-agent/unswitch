@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { guestCacheKey } from "../scripts/guest-cache-key.mjs";
 import { BUILD_SOURCE_INPUTS } from "../server/guest/build-inputs.mjs";
 import { supportsNode } from "../shared/node-support.mjs";
@@ -77,7 +78,13 @@ test("nothing is published unless every policy check ran and passed", () => {
 
   const { "policy-verification": policy, verdict } = parse(ci).jobs;
   assert.equal(policy["runs-on"], "macos-15");
-  assert.equal(policy.if, undefined);
+  // A pull request may leave this job to the merge queue, and the queue may reuse a pass on the same files.
+  // Releases, manual and scheduled runs and main always run it, whatever an earlier job found.
+  const found = { linux_passed: "true", windows_passed: "true", macos_passed: "true", defer_mac: "true" };
+  const always = ["push", "workflow_dispatch", "schedule"];
+  for (const event_name of always) {
+    assert.equal(runInNewContext(policy.if, { github: { event_name }, needs: { earlier: { outputs: found } } }), true, event_name);
+  }
   assert.equal(policy["continue-on-error"], undefined);
   for (const cmd of ["check:policy-kernel", "check:mutations", "check:cargo-mutants", "check:formal", "verify:policy-kernel"]) {
     const step = policy.steps.find(item => item.run?.includes("npm run " + cmd));
@@ -91,12 +98,15 @@ test("nothing is published unless every policy check ran and passed", () => {
 
   // The verdict fails the called workflow, so qualify cannot succeed without policy verification.
   const green = Object.fromEntries(verdict.needs.map(name => [name, { result: "success" }]));
-  const run = results => spawnSync(process.execPath, ["-e", verdict.steps[0].run], {
-    env: { ...process.env, RESULTS: JSON.stringify(results) },
-  }).status;
-  assert.equal(run(green), 0);
-  for (const result of ["failure", "cancelled", "skipped"]) {
-    assert.equal(run({ ...green, "policy-verification": { result } }), 1, result);
+  green.earlier.outputs = found;
+  for (const EVENT of always) {
+    const run = results => spawnSync(process.execPath, ["-e", verdict.steps[0].run], {
+      env: { ...process.env, EVENT, RESULTS: JSON.stringify(results) },
+    }).status;
+    assert.equal(run(green), 0);
+    for (const result of ["failure", "cancelled", "skipped"]) {
+      assert.equal(run({ ...green, "policy-verification": { result } }), 1, EVENT + " " + result);
+    }
   }
 });
 

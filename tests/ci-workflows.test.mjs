@@ -11,6 +11,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
 import { changedFiles, selectLanguages } from "../scripts/ci-codeql.mjs";
+import { MAC_INPUTS, macFiles } from "../scripts/ci-mac-jobs.mjs";
 import { fileFilterSetup, importRuntime, runBounded } from "../scripts/ci-wsl.mjs";
 import { passingRun } from "../scripts/ci-tested-tree.mjs";
 import { LONG_POLICY_CHECKS, POLICY_PROOF_INPUTS, policyProofKey } from "../scripts/policy-proof-key.mjs";
@@ -25,13 +26,55 @@ function fixture(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+/** An empty Git repository, with helpers to run Git and to commit files. */
+function repository(t) {
+  const root = fixture(t);
+  const git = (...args) => {
+    const result = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "core.autocrlf=false", ...args], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const commit = files => {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), text);
+    }
+    git("add", "-A");
+    git("commit", "-q", "-m", "fixture");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q");
+  return { root, git, commit };
+}
+/** Runs a CI script against a local GitHub API that answers `reply(url)`, and returns its exit code and output. */
+async function runCiScript(t, script, { cwd, env, reply }) {
+  const server = createServer((req, res) => {
+    assert.equal(req.headers.authorization, "Bearer fixture-token");
+    const body = reply(req.url);
+    res.writeHead(body ? 200 : 403, { "content-type": "application/json" });
+    res.end(JSON.stringify(body ?? {}));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const files = fixture(t);
+  writeFileSync(join(files, "output"), "");
+  const child = spawn(process.execPath, [join(process.cwd(), script)], { cwd, stdio: "ignore", env: { ...process.env,
+    GITHUB_API_URL: "http://127.0.0.1:" + server.address().port, GITHUB_REPOSITORY: "example/repo", GITHUB_REPOSITORY_ID: "7",
+    GITHUB_TOKEN: "fixture-token", GITHUB_OUTPUT: join(files, "output"), GITHUB_STEP_SUMMARY: join(files, "summary"), ...env } });
+  const [code] = await once(child, "exit");
+  server.close();
+  return [code, readFileSync(join(files, "output"), "utf8")];
+}
+// The operators in these conditions mean the same in a workflow expression and in JavaScript.
+const evaluate = (condition, context) => runInNewContext(condition, context);
+const MAC_JOBS = ["guest-macos", "test-macos", "package-macos", "policy-verification"];
 
 test("PR and release verdict rejects each missing, skipped, failed or cancelled job", () => {
   const { verdict, ...required } = jobs;
   assert.equal(verdict.if, "always() && github.event_name != 'schedule'");
   assert.deepEqual(verdict.needs.toSorted(), Object.keys(required).sort());
   const [step] = verdict.steps;
-  assert.equal(step.env.RESULTS, "${{ toJSON(needs) }}");
+  assert.deepEqual(step.env, { RESULTS: "${{ toJSON(needs) }}", EVENT: "${{ github.event_name }}" });
   assert.equal(step.shell, "node {0}");
   const green = Object.fromEntries(verdict.needs.map(name => [name, { result: "success" }]));
   const run = results => spawnSync(process.execPath, ["-e", step.run], {
@@ -48,64 +91,128 @@ test("PR and release verdict rejects each missing, skipped, failed or cancelled 
   }
 });
 
-test("tests may be skipped only when a pull request run passed on the same files", () => {
-  const testJobs = ["test-linux", "test-windows", "test-macos"];
-  const evaluate = (condition, context) => runInNewContext(condition, context);
-  for (const name of testJobs) {
-    const runs = (event_name, passed) => evaluate(jobs[name].if, { github: { event_name }, needs: { earlier: { outputs: { passed } } } });
-    assert.ok(jobs[name].needs.includes("earlier"));
-    assert.equal(runs("push", "true"), false);
-    for (const passed of [undefined, "", "false"]) assert.equal(runs("pull_request", passed), true);
+test("jobs are left out only after a pass on the same files, or for the merge queue to run", () => {
+  const leftOut = (event_name, outputs) => Object.keys(jobs).filter(name => {
+    const { if: condition } = jobs[name];
+    return condition && !condition.startsWith("always()") &&
+      !evaluate(condition, { github: { event_name }, needs: { earlier: { outputs } } });
+  }).sort();
+  const sorted = names => names.toSorted();
+  for (const event of ["pull_request", "merge_group", "push", "workflow_dispatch"]) {
+    for (const value of [undefined, "", "false"]) {
+      assert.deepEqual(leftOut(event, { linux_passed: value, windows_passed: value, macos_passed: value, defer_mac: value }), [], event);
+    }
+    assert.deepEqual(leftOut(event, { linux_passed: "true" }), ["test-linux"]);
+    assert.deepEqual(leftOut(event, { windows_passed: "true" }), ["test-windows"]);
   }
-  // Every other job always runs. Those also fill the caches that pull requests read from main.
-  for (const [name, job] of Object.entries(jobs)) {
-    if (!testJobs.includes(name)) assert.ok(!JSON.stringify(job.if ?? "").includes("passed"), name);
-  }
+  assert.deepEqual(leftOut("pull_request", { defer_mac: "true" }), sorted(MAC_JOBS));
+  for (const event of ["merge_group", "push", "workflow_dispatch"]) assert.deepEqual(leftOut(event, { defer_mac: "true" }), [], event);
+  assert.deepEqual(leftOut("merge_group", { macos_passed: "true" }), sorted(MAC_JOBS));
+  // On main the others still run, because they fill the caches that pull requests and the queue read.
+  assert.deepEqual(leftOut("push", { macos_passed: "true" }), ["test-macos"]);
+  for (const name of ["test-linux", "test-windows", ...MAC_JOBS]) assert.ok([jobs[name].needs].flat().includes("earlier"), name);
+  // The scheduled run refreshes these, so the job they wait for must run then too.
+  assert.equal(jobs.earlier.if, undefined);
+  for (const name of ["guest-linux", "guest-macos", "policy-verification"]) assert.ok(!leftOut("schedule", {}).includes(name), name);
 
   const step = id => jobs.earlier.steps.find(item => item.id === id);
   const looks = (event_name, ref, release) => evaluate(step("lookup").if, { github: { event_name, ref }, inputs: { release } });
   assert.equal(looks("push", "refs/heads/main"), true);
+  assert.equal(looks("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc"), true);
   assert.equal(looks("push", "refs/heads/main", true), false);
   assert.equal(looks("push", "refs/tags/v1.0.0", true), false);
-  for (const event of ["pull_request", "workflow_dispatch"]) assert.equal(looks(event, "refs/heads/main"), false, event);
-  assert.equal(step("lookup")["continue-on-error"], true);
+  for (const event of ["pull_request", "workflow_dispatch", "schedule"]) assert.equal(looks(event, "refs/heads/main"), false, event);
+  // Only a pull request leaves the Mac jobs to the queue.
+  assert.equal(step("mac").if, "github.event_name == 'pull_request'");
+  for (const id of ["lookup", "mac"]) assert.equal(step(id)["continue-on-error"], true);
   assert.match(step("files").run, /git rev-parse 'HEAD\^\{tree\}'/);
+  // Compares a pull request with the first parent of the merge commit under test.
+  assert.equal(jobs.earlier.steps[0].with["fetch-depth"], 2);
+  assert.deepEqual(jobs.earlier.outputs, { tree: "${{ steps.files.outputs.tree }}", defer_mac: "${{ steps.mac.outputs.defer_mac }}",
+    ...Object.fromEntries(["linux", "windows", "macos"].map(name => [name + "_passed", "${{ steps.lookup.outputs." + name + "_passed }}"])) });
 
-  const [check, write, save] = jobs.verdict.steps;
-  for (const item of [write, save]) assert.equal(item.if, "github.event_name == 'pull_request'");
-  assert.equal(save.with.name, "ci-passed-tree-${{ needs.earlier.outputs.tree }}");
-  const verdict = (passed, result, skipped = testJobs) => spawnSync(process.execPath, ["-e", check.run], { env: { ...process.env,
+  const [check] = jobs.verdict.steps;
+  const verdict = (EVENT, outputs, skipped, result = "skipped") => spawnSync(process.execPath, ["-e", check.run], { env: { ...process.env, EVENT,
     RESULTS: JSON.stringify(Object.fromEntries(jobs.verdict.needs.map(name =>
-      [name, { result: skipped.includes(name) ? result : "success", outputs: name === "earlier" ? { passed } : {} }]))) } }).status;
-  assert.equal(verdict("true", "skipped"), 0);
-  assert.equal(verdict("true", "failure"), 1);
-  assert.equal(verdict("true", "skipped", ["wsl"]), 1);
-  for (const passed of [undefined, "", "false"]) assert.equal(verdict(passed, "skipped"), 1);
+      [name, { result: skipped.includes(name) ? result : "success", outputs: name === "earlier" ? outputs : {} }]))) } }).status;
+  for (const [event, outputs] of [["push", { linux_passed: "true" }], ["push", { windows_passed: "true" }], ["push", { macos_passed: "true" }],
+    ["merge_group", { macos_passed: "true" }], ["pull_request", { defer_mac: "true" }]]) {
+    const skipped = leftOut(event, outputs);
+    assert.equal(verdict(event, outputs, skipped), 0, event + JSON.stringify(outputs));
+    assert.equal(verdict(event, outputs, skipped, "failure"), 1);
+    assert.equal(verdict(event, outputs, [...skipped, "wsl"]), 1);
+    assert.equal(verdict(event, {}, skipped), 1);
+  }
+  assert.equal(verdict("push", { macos_passed: "true" }, MAC_JOBS), 1);
+  for (const event of ["merge_group", "push"]) assert.equal(verdict(event, { defer_mac: "true" }, MAC_JOBS), 1, event);
 });
 
-test("the protected platform checks fail unless their tests passed now or before", { skip: process.platform === "win32" }, () => {
-  for (const [name, others] of [["linux", ["BUILD"]], ["windows", ["BUILD", "RUNTIME"]], ["macos", ["BUILD", "PACKAGE"]]]) {
+test("the protected platform checks fail unless their tests passed now or before, or the queue will run them", { skip: process.platform === "win32" }, t => {
+  const summary = join(fixture(t), "summary");
+  const check = (name, env) => {
     const [step] = jobs[name].steps;
-    assert.deepEqual(Object.keys(step.env).sort(), [...others, "PASSED", "TESTS"].sort());
+    assert.deepEqual(Object.keys(env).filter(key => !(key in step.env)), []);
+    return spawnSync("bash", ["-e", "-c", step.run], { env: { PATH: "/usr/bin:/bin", GITHUB_STEP_SUMMARY: summary,
+      ...Object.fromEntries(Object.keys(step.env).map(key => [key, ""])), ...env } }).status;
+  };
+  for (const [name, others] of [["linux", ["BUILD"]], ["windows", ["BUILD", "RUNTIME"]], ["macos", ["BUILD", "PACKAGE", "POLICY"]]]) {
+    assert.equal(jobs[name].steps[0].env.PASSED, "${{ needs.earlier.outputs." + name + "_passed }}");
     const green = Object.fromEntries(others.map(key => [key, "success"]));
-    const run = env => spawnSync("bash", ["-e", "-c", step.run], { env: { PATH: "/usr/bin:/bin", PASSED: "", ...green, ...env } }).status;
-    assert.equal(run({ TESTS: "success" }), 0);
-    assert.equal(run({ TESTS: "skipped", PASSED: "true" }), 0);
-    for (const TESTS of ["skipped", "failure", "cancelled"]) assert.equal(run({ TESTS }), 1, name + " " + TESTS);
-    for (const TESTS of ["failure", "cancelled"]) assert.equal(run({ TESTS, PASSED: "true" }), 1, name + " " + TESTS);
-    for (const key of others) assert.equal(run({ TESTS: "success", [key]: "failure" }), 1, name + " " + key);
+    assert.equal(check(name, { ...green, TESTS: "success" }), 0);
+    assert.equal(check(name, { ...green, TESTS: "skipped", PASSED: "true" }), 0);
+    for (const TESTS of ["skipped", "failure", "cancelled"]) assert.notEqual(check(name, { ...green, TESTS }), 0, name + " " + TESTS);
+    for (const TESTS of ["failure", "cancelled"]) assert.notEqual(check(name, { ...green, TESTS, PASSED: "true" }), 0, name + " " + TESTS);
+    for (const key of others) {
+      for (const result of ["failure", "cancelled", "skipped"]) {
+        assert.notEqual(check(name, { ...green, TESTS: "success", [key]: result }), 0, name + " " + key + " " + result);
+      }
+    }
+  }
+  const skipped = { BUILD: "skipped", TESTS: "skipped", PACKAGE: "skipped", POLICY: "skipped" };
+  assert.equal(jobs.macos.steps[0].env.DEFERRED, "${{ needs.earlier.outputs.defer_mac }}");
+  assert.notEqual(check("macos", skipped), 0);
+  assert.equal(check("macos", { ...skipped, DEFERRED: "true" }), 0);
+  assert.equal(check("macos", { ...skipped, PASSED: "true" }), 0);
+  // A Mac job that failed or was cancelled is never taken for one that the queue will run.
+  for (const key of Object.keys(skipped)) {
+    for (const result of ["failure", "cancelled"]) assert.notEqual(check("macos", { ...skipped, [key]: result, DEFERRED: "true", PASSED: "true" }), 0, key);
   }
 });
 
-test("only a successful pull request run of this repository counts as an earlier pass", async () => {
-  const good = { path: ".github/workflows/ci.yml", event: "pull_request", conclusion: "success", html_url: "https://example.test/run" };
-  const find = (run, artifact) => passingRun({ tree: "abc", repositoryId: 7, api: async path => {
+test("each protected platform check records its own pass before it reports, and never one it left to the queue", () => {
+  for (const name of ["linux", "windows", "macos"]) {
+    const [, write, save, ...rest] = jobs[name].steps;
+    assert.deepEqual(rest, []);
+    assert.equal(save.with.name, "ci-passed-" + name + "-${{ needs.earlier.outputs.tree }}");
+    // Without a status function such as always(), both wait for the check above them to succeed.
+    for (const { if: condition } of [write, save]) {
+      const records = (event_name, defer_mac) => evaluate(condition, { github: { event_name }, needs: { earlier: { outputs: { defer_mac } } } });
+      for (const event of ["pull_request", "merge_group"]) assert.equal(records(event), true, name + " " + event);
+      for (const event of ["push", "workflow_dispatch"]) assert.equal(records(event), false, name + " " + event);
+      assert.equal(records("pull_request", "true"), name !== "macos");
+    }
+  }
+  assert.equal(jobs.verdict.steps.length, 1);
+});
+
+test("the merge queue runs every workflow that reports a protected check", () => {
+  // The queue waits for a check that never reports until it times out, and nothing merges.
+  for (const name of ["ci", "install-links"]) assert.ok("merge_group" in workflow(name).on, name);
+  // Nobody is watching when the queue merges, so a check outside the protected ones must be part of one.
+  assert.ok(jobs.macos.needs.includes("policy-verification"));
+  assert.ok(jobs.windows.needs.includes("wsl"));
+});
+
+test("only a pull request or queue run of this repository counts as an earlier pass", async () => {
+  const good = { path: ".github/workflows/ci.yml", event: "pull_request", html_url: "https://example.test/run" };
+  const find = (run, artifact) => passingRun({ artifact: "ci-passed-linux-abc", repositoryId: 7, api: async path => {
     if (path === "actions/runs/5") return { ...good, ...run };
-    assert.equal(path, "actions/artifacts?per_page=100&name=ci-passed-tree-abc");
+    assert.equal(path, "actions/artifacts?per_page=100&name=ci-passed-linux-abc");
     return { artifacts: artifact === null ? [] : [{ expired: false, workflow_run: { id: 5, head_repository_id: 7 }, ...artifact }] };
   } });
   assert.equal((await find()).html_url, good.html_url);
-  for (const run of [{ conclusion: "failure" }, { conclusion: null }, { event: "push" }, { path: ".github/workflows/other.yml" }]) {
+  assert.equal((await find({ event: "merge_group" })).html_url, good.html_url);
+  for (const run of [{ event: "push" }, { event: "workflow_dispatch" }, { path: ".github/workflows/other.yml" }]) {
     assert.equal(await find(run), undefined, JSON.stringify(run));
   }
   for (const artifact of [null, { expired: true }, { workflow_run: { id: 5, head_repository_id: 8 } }, { workflow_run: null }]) {
@@ -113,55 +220,78 @@ test("only a successful pull request run of this repository counts as an earlier
   }
 });
 
-test("main looks up its own files, and runs every test after a lockfile change or an API error", { skip: process.platform === "win32" }, async t => {
-  const root = fixture(t);
-  const git = (...args) => {
-    const result = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args], { cwd: root, encoding: "utf8" });
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout.trim();
-  };
-  const commit = (file, text) => {
-    writeFileSync(join(root, file), text);
-    git("add", "-A");
-    git("commit", "-q", "-m", "fixture");
-    return git("rev-parse", "HEAD");
-  };
-  git("init", "-q");
+test("the queue and main skip what passed on their files, and main runs every test after a lockfile change", { skip: process.platform === "win32" }, async t => {
+  const { root, git, commit } = repository(t);
   git("remote", "add", "origin", root);
-  const first = commit("package-lock.json", "{}");
-  const second = commit("app.txt", "new code");
+  const first = commit({ "package-lock.json": "{}" });
+  const second = commit({ "app.txt": "new code" });
   const tree = git("rev-parse", "HEAD^{tree}");
-  let status = 200;
-  const server = createServer((req, res) => {
-    assert.equal(req.headers.authorization, "Bearer fixture-token");
-    res.writeHead(status, { "content-type": "application/json" });
-    const known = req.url === "/repos/example/repo/actions/artifacts?per_page=100&name=ci-passed-tree-" + tree;
-    res.end(JSON.stringify(req.url.endsWith("/actions/runs/5")
-      ? { path: ".github/workflows/ci.yml", event: "pull_request", conclusion: "success", html_url: "https://example.test/run" }
-      : { artifacts: known ? [{ expired: false, workflow_run: { id: 5, head_repository_id: 7 } }] : [] }));
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => server.close());
-  const lookup = async (BEFORE, TREE) => {
-    writeFileSync(join(root, "output"), "");
-    const child = spawn(process.execPath, [join(process.cwd(), "scripts/ci-tested-tree.mjs")], { cwd: root, stdio: "ignore", env: {
-      ...process.env, BEFORE, TREE, GITHUB_API_URL: "http://127.0.0.1:" + server.address().port, GITHUB_REPOSITORY: "example/repo",
-      GITHUB_REPOSITORY_ID: "7", GITHUB_TOKEN: "fixture-token", GITHUB_OUTPUT: join(root, "output"), GITHUB_STEP_SUMMARY: join(root, "summary"),
+  const lookup = (GITHUB_EVENT_NAME, BEFORE, { TREE = tree, passed = ["linux", "windows", "macos"], down = false } = {}) =>
+    runCiScript(t, "scripts/ci-tested-tree.mjs", { cwd: root, env: { GITHUB_EVENT_NAME, BEFORE, TREE }, reply: url => {
+      if (down) return undefined;
+      if (url === "/repos/example/repo/actions/runs/5") return { path: ".github/workflows/ci.yml", event: "merge_group", html_url: "https://example.test/run" };
+      const known = passed.some(name => url === "/repos/example/repo/actions/artifacts?per_page=100&name=ci-passed-" + name + "-" + tree);
+      return { artifacts: known ? [{ expired: false, workflow_run: { id: 5, head_repository_id: 7 } }] : [] };
     } });
-    const [code] = await once(child, "exit");
-    return [code, readFileSync(join(root, "output"), "utf8")];
+  const all = "linux_passed=true\nwindows_passed=true\nmacos_passed=true\n";
+  assert.deepEqual(await lookup("push", first), [0, all]);
+  assert.deepEqual(await lookup("merge_group", ""), [0, all]);
+  // A pull request that left the Mac jobs to the queue records only the other two.
+  assert.deepEqual(await lookup("merge_group", "", { passed: ["linux", "windows"] }), [0, "linux_passed=true\nwindows_passed=true\n"]);
+  assert.deepEqual(await lookup("push", first, { TREE: "f".repeat(40) }), [0, ""]);
+  assert.deepEqual(await lookup("push", first, { down: true }), [1, ""]);
+  assert.deepEqual(await lookup("push", "0".repeat(40)), [1, ""]);
+  commit({ "package-lock.json": '{"changed":true}' });
+  assert.deepEqual(await lookup("push", second), [0, ""]);
+  assert.deepEqual(await lookup("merge_group", ""), [0, all]);
+});
+
+test("a change needs a Mac when it touches native code, a Mac job's inputs or a function that names macOS", { skip: process.platform === "win32" }, t => {
+  for (const input of MAC_INPUTS) assert.ok(existsSync(input), input);
+  const { root, commit } = repository(t);
+  const code = (a, b) => `export function onMac() {\n  const x = ${a};\n${"  step();\n".repeat(20)}  return process.platform === "darwin" && x;\n}\n` +
+    `\nexport function elsewhere() {\n${"  step();\n".repeat(20)}  return ${b};\n}\n`;
+  let before = commit({ "server/app.ts": code(1, 1), "tests/old.test.mjs": "// darwin\n", "tests/helper.swift": "let a = 1\n" });
+  const needs = files => {
+    const after = commit(files);
+    const found = macFiles(before, after, root);
+    before = after;
+    return found;
   };
-  assert.deepEqual(await lookup(first, tree), [0, "passed=true\n"]);
-  assert.deepEqual(await lookup(first, "f".repeat(40)), [0, ""]);
-  status = 403;
-  assert.deepEqual(await lookup(first, tree), [1, ""]);
-  status = 200;
-  assert.deepEqual(await lookup("0".repeat(40), tree), [1, ""]);
-  rmSync(join(root, "output"));
-  rmSync(join(root, "summary"));
-  commit("package-lock.json", '{"changed":true}');
-  assert.deepEqual(await lookup(second, tree), [0, ""]);
+  // The platform is named 20 lines away from the change, in the same function or in another one.
+  assert.deepEqual(needs({ "server/app.ts": code(2, 1) }), ["server/app.ts"]);
+  assert.deepEqual(needs({ "server/app.ts": code(2, 2) }), []);
+  assert.deepEqual(needs({ "src/page.tsx": "export {};\n", "server/plain.ts": "export {};\n", "public/a b.bin": "\0" }), []);
+  assert.deepEqual(needs({ "packaging/mac/x.sh": "a\n", "rust/lib.rs": "a\n", "formal/quint/x.qnt": "a\n", ".github/workflows/ci.yml": "a\n",
+    "tests/helper.swift": "let a = 2\n", "packaging/macos.txt": "a\n" }),
+  [".github/workflows/ci.yml", "formal/quint/x.qnt", "packaging/mac/x.sh", "rust/lib.rs", "tests/helper.swift"]);
+  // The queue covers these: a new package version, and text that no Mac job of ci.yml reads.
+  assert.deepEqual(needs({ "package-lock.json": '{"os":["darwin"]}', "docs/x.md": "darwin", "packaging/mac/README.md": "a",
+    ".github/workflows/release.yml": "darwin" }), []);
+  rmSync(join(root, "tests/old.test.mjs"));
+  assert.deepEqual(needs({}), ["tests/old.test.mjs"]);
+});
+
+test("a pull request leaves the Mac jobs to the queue only when its branch has one and nothing needs a Mac", { skip: process.platform === "win32" }, async t => {
+  const { root, git, commit } = repository(t);
+  commit({ "app.ts": "1\n" });
+  const main = git("rev-parse", "--abbrev-ref", "HEAD");
+  const merge = files => {
+    git("checkout", "-q", "-B", "change", main);
+    commit(files);
+    git("checkout", "-q", main);
+    git("merge", "-q", "--no-ff", "-m", "fixture", "change");
+  };
+  const decide = rules => runCiScript(t, "scripts/ci-mac-jobs.mjs", { cwd: root, env: { GITHUB_BASE_REF: "release/next" },
+    reply: url => url === "/repos/example/repo/rules/branches/release%2Fnext" ? rules : undefined });
+  const queue = [{ type: "deletion" }, { type: "merge_queue" }];
+  assert.deepEqual(await decide(queue), [1, ""]); // Not a merge commit.
+  merge({ "app.ts": "2\n" });
+  assert.deepEqual(await decide(queue), [0, "defer_mac=true\n"]);
+  assert.deepEqual(await decide([{ type: "deletion" }]), [0, ""]);
+  assert.deepEqual(await decide(undefined), [1, ""]);
+  merge({ "app.ts": "3\n", "packaging/mac/build.sh": "a\n" });
+  assert.deepEqual(await decide(queue), [0, ""]);
 });
 
 test("a release grants CI every permission its jobs ask for", () => {
@@ -209,7 +339,7 @@ test("a PR cannot point the README at an unpublished release, and publication do
   const links = workflow("install-links");
   assert.deepEqual(links.permissions, { contents: "read" });
   // No path or branch filter: a required check that never reports would block unrelated PRs.
-  assert.deepEqual(links.on, { pull_request: null });
+  assert.deepEqual(links.on, { pull_request: null, merge_group: null });
   const [job] = Object.values(links.jobs);
   assert.equal(job.name, "README installs a public release");
   assert.equal(job.if, undefined);
@@ -247,7 +377,7 @@ test("PR and release checks rebuild the shipped policy with locked dependencies 
   assert.match(scripts["check:policy-kernel"], /check-decision-tables\.mjs --check/);
 });
 
-test("only a pull request or a push to main can skip the long policy checks, and only after the same inputs passed", () => {
+test("only a pull request, the merge queue or a push to main can skip the long policy checks, and only after the same inputs passed", () => {
   const { steps } = jobs["policy-verification"];
   const step = id => steps.find(item => item.id === id);
   const skippable = steps.filter(item => item.if === "steps.proof.outputs.passed != 'true'").map(item => item.run);
@@ -259,14 +389,14 @@ test("only a pull request or a push to main can skip the long policy checks, and
   const evidence = steps.find(item => item.run === "node scripts/check-policy-evidence.mjs");
   assert.equal(evidence.if, "steps.proof.outputs.passed == 'true'");
 
-  // These operators mean the same in a workflow expression and in JavaScript.
-  const looks = (event_name, ref, { release, key = "a" } = {}) => runInNewContext(step("earlier").if,
+  const looks = (event_name, ref, { release, key = "a" } = {}) => evaluate(step("earlier").if,
     { github: { event_name, ref }, inputs: { release }, steps: { inputs: { outputs: { key } } } });
   assert.equal(looks("pull_request", "refs/pull/1/merge"), true);
+  assert.equal(looks("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc"), true);
   assert.equal(looks("push", "refs/heads/main"), true);
   for (const release of [true, false]) assert.equal(looks("push", "refs/tags/v1.0.0", { release }), false);
   assert.equal(looks("push", "refs/heads/main", { release: true }), false);
-  for (const event of ["schedule", "workflow_dispatch", "merge_group"]) assert.equal(looks(event, "refs/heads/main"), false, event);
+  for (const event of ["schedule", "workflow_dispatch"]) assert.equal(looks(event, "refs/heads/main"), false, event);
   assert.equal(looks("pull_request", "refs/pull/1/merge", { key: "" }), false);
 
   const lookup = step("earlier");
@@ -377,7 +507,7 @@ test("protected checks retain full platform coverage and independent retry bound
   assert.equal(jobs.linux.name, "ubuntu-24.04");
   assert.deepEqual(jobs.linux.needs, ["earlier", "guest-linux", "test-linux"]);
   assert.deepEqual(jobs.windows.needs, ["earlier", "guest-linux", "test-windows", "wsl"]);
-  assert.deepEqual(jobs.macos.needs, ["earlier", "guest-macos", "test-macos", "package-macos"]);
+  assert.deepEqual(jobs.macos.needs, ["earlier", ...MAC_JOBS]);
   assert.equal(jobs["test-windows"].needs, "earlier");
   assert.deepEqual(jobs["test-linux"].needs, ["earlier", "guest-linux"]);
   assert.equal(jobs.wsl.needs, "guest-linux");
