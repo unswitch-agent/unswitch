@@ -81,6 +81,21 @@ it("names the app's own controls to the assistant, and leaves out what it didn't
   assert.ok(!outcome.text.includes("Garden"));
 });
 
+it("leaves what the page has no control for to the other tools, instead of giving up", async () => {
+  const { buildSystemPrompt } = await import("../server/engine/prompt.ts"), { describeSight } = await import("../server/screen/sight.ts");
+  const state = db.resetUser(db.LOCAL_USER), chat = { id: "c1", title: "Hello", createdAt: 1, updatedAt: 1, projectId: null } as Parameters<typeof buildSystemPrompt>[2];
+  const prompt = (voice: boolean) => buildSystemPrompt(state, db.LOCAL_USER, chat, { always: [], relevant: [] }, { voice });
+  assert.match(prompt(true), /none of its controls does what they ask[^\n]*with your other tools/);
+  assert.doesNotMatch(prompt(false), /none of its controls/);
+  const controls = [{ name: "Archive", kind: "button" as const }];
+  assert.match(describeSight({ page: "inbox", controls }) ?? "", /What none of them does, do with your other tools\./);
+  const { outcome } = await run({ steps: [{ do: "press", what: "Make a task" }] }, { answer: "not_found", done: 0, page: "inbox", controls });
+  assert.match(outcome.text, /^Status: not_found\.[^\n]*When none does, do what they asked with your other tools/);
+  const user = db.user(db.LOCAL_USER), other = { name: "notes_write" } as Parameters<typeof tools.withScreen>[2][number];
+  user.messages["c1"] = [{ id: "m1", chatId: "c1", role: "user", createdAt: 1, status: "done", viaVoice: true }];
+  assert.deepEqual(tools.withScreen(db.LOCAL_USER, "c1", [other]).map(tool => tool.name), ["notes_write", "screen"], "a spoken message has them all");
+});
+
 it("tells the assistant about the page only with a spoken message", async () => {
   const { readScreenSight } = await import("../shared/screen.ts"), { describeSight } = await import("../server/screen/sight.ts"), { buildTurnContext } = await import("../server/engine/prompt.ts");
   const state = db.resetUser(db.LOCAL_USER), chat = { id: "c1", title: "Hello", createdAt: 1, updatedAt: 1, projectId: null } as Parameters<typeof buildTurnContext>[2];

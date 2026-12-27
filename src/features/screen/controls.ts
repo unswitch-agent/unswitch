@@ -42,7 +42,7 @@ function pieces(at: Element): string[] {
   walk(at);
   return found;
 }
-const said = (at: Element) => pieces(at).join(" ");
+export const said = (at: Element) => pieces(at).join(" ");
 const byIds = (ids: string | null) => tidy(ids?.split(/\s+/).map(id => { const there = document.getElementById(id); return there ? said(there) : ""; }).join(" "));
 const labelled = (at: Element) => byIds(at.getAttribute("aria-labelledby")) || tidy(at.getAttribute("aria-label"));
 
