@@ -1058,7 +1058,10 @@ enum AXHelper {
         )
     }
 
-    static func frontmostWindowInfo(pid: pid_t, bundleId: String = "", appName: String = "", ownPorts: [Int]? = nil) -> FrontmostWindowInfo {
+    /// Without `scanSecureFields` the window counts as not scanned, so nothing may be captured from it.
+    static func frontmostWindowInfo(
+        pid: pid_t, bundleId: String = "", appName: String = "", ownPorts: [Int]? = nil, scanSecureFields: Bool
+    ) -> FrontmostWindowInfo {
         let trusted = AXIsProcessTrusted()
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.15)
@@ -1145,7 +1148,9 @@ enum AXHelper {
             )
         }
 
-        let scan = collectSecureFieldRects(appElement: appEl, root: chosenWin, windowFrame: resolvedFrame, bundleId: bundleId)
+        let scan = scanSecureFields
+            ? collectSecureFieldRects(appElement: appEl, root: chosenWin, windowFrame: resolvedFrame, bundleId: bundleId)
+            : SecureFieldScanResult(rects: [], coverage: .missingRoot)
         return FrontmostWindowInfo(
             title: resolvedTitle,
             frame: resolvedFrame,

@@ -32,6 +32,8 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
     private var axObserver: AXObserver?
     private var axObservedPid: pid_t = 0
     private var pendingAXRefresh: DispatchWorkItem?
+    private var pendingThrottledRefresh: DispatchWorkItem?
+    private var lastFrontmostRefresh: TimeInterval = 0
     private var signalSources: [DispatchSourceSignal] = []
     private var shuttingDown = false
     private var configEpoch: UInt64 = 0
@@ -276,6 +278,8 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
     private func detachAXObserver() {
         pendingAXRefresh?.cancel()
         pendingAXRefresh = nil
+        pendingThrottledRefresh?.cancel()
+        pendingThrottledRefresh = nil
         if let obs = axObserver {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .defaultMode)
             axObserver = nil
@@ -295,6 +299,23 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
     }
 
+    /// Dragging a window sends a stream of notifications, and each refresh can read the whole window.
+    /// The first one refreshes at once. Later ones share a refresh, never more than 100 ms away,
+    /// so the areas to black out stay current during the drag.
+    private func throttleFrontmostRefresh() {
+        guard pendingThrottledRefresh == nil else { return }
+        let wait = lastFrontmostRefresh + 0.1 - ProcessInfo.processInfo.systemUptime
+        guard wait > 0 else { return refreshFrontmost() }
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.pendingThrottledRefresh = nil
+                self?.refreshFrontmost()
+            }
+        }
+        pendingThrottledRefresh = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
+    }
+
     private func attachAXObserver(pid: pid_t) {
         if axObservedPid == pid && axObserver != nil { return }
         detachAXObserver()
@@ -302,11 +323,14 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
         let callback: AXObserverCallback = { _, _, notif, refcon in
             guard let refcon else { return }
             let coordinator = Unmanaged<ObserverCoordinator>.fromOpaque(refcon).takeUnretainedValue()
-            let isFocusChange = (notif as String) == (kAXFocusedUIElementChangedNotification as String)
+            let name = notif as String
             Task { @MainActor in
-                if isFocusChange {
+                switch name {
+                case kAXFocusedUIElementChangedNotification:
                     coordinator.scheduleAXFocusRefresh()
-                } else {
+                case kAXWindowMovedNotification, kAXWindowResizedNotification, kAXTitleChangedNotification:
+                    coordinator.throttleFrontmostRefresh()
+                default:
                     coordinator.refreshFrontmost()
                 }
             }
@@ -355,7 +379,8 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
         )
     }
 
-    private func refreshFrontmost(force: Bool = false) {
+    private func refreshFrontmost(force: Bool = false, scanSecureFields: Bool = false) {
+        defer { lastFrontmostRefresh = ProcessInfo.processInfo.systemUptime }
         let secureInput = NativeGuardrails.isSecureInputEnabled()
         TapState.shared.secureInputEnabled = secureInput
         TapState.shared.lastPasteboardChangeCount = NSPasteboard.general.changeCount
@@ -405,7 +430,14 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
             attachAXObserver(pid: app.processIdentifier)
         }
         AXHelper.enableRendererAccessibility(pid: app.processIdentifier, bundleId: bid)
-        let info = AXHelper.frontmostWindowInfo(pid: app.processIdentifier, bundleId: bid, appName: name, ownPorts: config.ownPorts)
+        let info = AXHelper.frontmostWindowInfo(
+            pid: app.processIdentifier,
+            bundleId: bid,
+            appName: name,
+            ownPorts: config.ownPorts,
+            // Only a recording needs the areas to black out. Ghost Text alone needs the app and the title.
+            scanSecureFields: scanSecureFields || (observing && config.promptPrepEnabled)
+        )
         frontWindowTitle = info.title
         let unswitchWindow = info.focusedIsUnswitch || NativeGuardrails.isUnswitchWindowTitle(info.title, ownPorts: config.ownPorts)
         recorder.updateFrontmost(
@@ -853,7 +885,8 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
             let expectedApp = cmd.app
             let extraBlocked = config.extraBlockedBundleIds
             let ownPorts = config.ownPorts ?? []
-            refreshFrontmost()
+            // Without a window ID the capture may pick the window in front, which counts only once it is scanned.
+            refreshFrontmost(scanSecureFields: windowId == nil)
             recorder.captureWindowScreenshot(
                 windowID: windowId,
                 expectedBundleId: expectedBundle,
