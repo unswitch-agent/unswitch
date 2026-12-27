@@ -162,7 +162,7 @@ describe("the Calendar page", () => {
     assert.deepEqual(plain(refresh.mock.calls[1].arguments), ["calendar", { force: true }]);
   });
 
-  const own = (title, more = {}) => ({ id: title, ...event(title, 0), ref: { key: title, version: "1", start: "x" }, ...more });
+  const own = (title, more = {}) => ({ id: title, identity: title, ...event(title, 0), ref: { key: title, version: "1", start: "x" }, ...more });
   const can = ["create", "edit", "delete"];
   const button = title => all("#main .uc-event").find(node => node.textContent.includes(title));
 
@@ -250,6 +250,105 @@ describe("the Calendar page", () => {
     await press("Save", dialog());
     await until(() => change.mock.callCount() === 5, "it can still be changed");
     assert.equal(change.mock.calls[4].arguments[0].ref.version, time);
+  });
+
+  describe("another event with the same words and time", () => {
+    const noon = new Date(now); noon.setHours(12, 0, 0, 0);
+    const time = minutes => new Date(+noon + minutes * 60_000).toISOString();
+    /** The server gives an event an ID from its time, and an identity from the event itself. */
+    const focus = (file, from, version, to = from + 60) => ({ id: `${file} ${from}`, identity: file, title: "Focus", start: time(from), end: time(to), ref: { url: `https://calendar.example.test/main/${file}.ics`, version } });
+    const shows = (...events) => pages(source("caldav-calendar", events, { can }));
+    const start = async (t, ...events) => {
+      await calendar(t, { connections: connections({ "caldav-calendar": "ready" }), pages: shows(...events) });
+      await until(() => button("Focus"), "it is shown");
+    };
+    const at = () => all("#main .uc-event").filter(node => node.textContent.includes("Focus")).map(node => /\d+:\d+/.exec(node.getAttribute("aria-label"))[0]).sort();
+    const drag = async (from, name = "ArrowDown", more = { altKey: true }) => {
+      const node = all("#main .uc-event").find(item => item.getAttribute("aria-label").includes(from));
+      const key = (key, more) => act(async () => node.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more })));
+      await key(name, more); await key("Enter");
+    };
+    const toast = () => app.getState().toasts.at(-1);
+    const files = change => plain(change.mock.calls.map(({ arguments: [asked] }) => [asked.ref.url.split("/").at(-1), asked.ref.version, asked.event.start, asked.event.end]));
+
+    it("takes back the one that was moved, in whatever order the calendar lists them", async t => {
+      for (const order of [list => list, list => list.toReversed()]) await t.test(String(order), async t => {
+        // The other one came into the calendar while the first was moved.
+        const other = focus("other", 15, "a1");
+        const change = t.mock.method(pageApi, "changeEvent", async () => shows(...order([other, focus("mine", 15, "2")])).calendar);
+        await start(t, focus("mine", 0, "1"));
+        await drag("12:00");
+        await until(() => toast(), "it is saved");
+        change.mock.mockImplementation(async () => shows(...order([other, focus("mine", 0, "3")])).calendar);
+        await act(async () => toast().undo.run());
+        await until(() => change.mock.callCount() === 2, "it is taken back");
+        assert.deepEqual(files(change), [["mine.ics", "1", time(15), time(75)], ["mine.ics", "2", time(0), time(60)]]);
+        await until(() => at().join() === "12:00,12:15", "only that one moved");
+      });
+    });
+
+    it("takes back a longer time from the one that got it", async t => {
+      const other = focus("other", 0, "a1", 75);
+      const change = t.mock.method(pageApi, "changeEvent", async () => shows(other, focus("mine", 0, "2", 75)).calendar);
+      await start(t, focus("mine", 0, "1"));
+      await drag("12:00", "ArrowDown", { altKey: true, shiftKey: true });
+      await until(() => toast(), "it is saved");
+      await act(async () => toast().undo.run());
+      await until(() => change.mock.callCount() === 2, "it is taken back");
+      assert.deepEqual(files(change), [["mine.ics", "1", time(0), time(75)], ["mine.ics", "2", time(0), time(60)]]);
+    });
+
+    it("offers no way back when it isn't clear where the event is", async t => {
+      for (const [name, events] of [
+        ["it left", [focus("other", 15, "a1")]],
+        ["it is there twice", [focus("mine", 15, "2"), { ...focus("mine", 15, "2"), id: "again" }]],
+        ["it is somewhere else", [focus("mine", 300, "3"), focus("other", 15, "a1")]],
+        ["an older version doesn't say which one it is", [{ ...focus("mine", 15, "2"), identity: undefined }]],
+      ]) await t.test(name, async t => {
+        t.mock.method(pageApi, "changeEvent", async () => shows(...events).calendar);
+        await start(t, focus("mine", 0, "1"));
+        await drag("12:00");
+        await until(() => toast(), "it is saved");
+        assert.match(toast().text, /^Moved to/);
+        assert.equal(toast().undo, undefined);
+      });
+    });
+
+    it("moves it from where the calendar has it, after it was moved back elsewhere", async t => {
+      const change = t.mock.method(pageApi, "changeEvent", async () => shows(focus("mine", 15, "2")).calendar);
+      await start(t, focus("mine", 0, "1"));
+      await drag("12:00");
+      await until(() => toast(), "it is saved");
+      const back = toast().undo.run;
+      // The very same version as before, which some calendars give again.
+      await act(async () => app.setState({ pages: shows(focus("mine", 0, "1")) }));
+      await act(async () => back());
+      assert.match(toast().text, /changed or moved in the meantime/);
+      assert.equal(change.mock.callCount(), 1, "nothing is taken back that is no longer there");
+      await twice(button("Focus"));
+      await until(dialog, "its details are open");
+      await type(labelled("Title", dialog()), "Focus time");
+      change.mock.mockImplementation(async () => shows(focus("mine", 0, "4")).calendar);
+      await press("Save", dialog());
+      await until(() => change.mock.callCount() === 2, "it is saved");
+      await drag("12:00");
+      await until(() => change.mock.callCount() === 3, "it is moved");
+      assert.deepEqual(files(change).map(([file, version]) => [file, version]), [["mine.ics", "1"], ["mine.ics", "1"], ["mine.ics", "4"]]);
+    });
+
+    it("leaves an event alone that someone moved while another move was on its way", async t => {
+      let answer;
+      const change = t.mock.method(pageApi, "changeEvent", () => new Promise(resolve => { answer = resolve; }));
+      await start(t, focus("mine", 0, "1"));
+      await drag("12:00");
+      await drag("12:15");
+      assert.deepEqual(at(), ["12:30"]);
+      await act(async () => answer(shows(focus("mine", 300, "9")).calendar));
+      await until(() => app.getState().toasts.length === 2, "both are over");
+      assert.equal(change.mock.callCount(), 1);
+      assert.match(toast().text, /changed or moved in the meantime/);
+      await until(() => at().join() === "5:00", "it stands where the calendar has it");
+    });
   });
 
   it("deletes one only when that can't be taken back anymore", async t => {

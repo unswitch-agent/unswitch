@@ -303,6 +303,13 @@ it("changes one CalDAV event and keeps the rest of it", { timeout: 20_000 }, asy
   assert.equal((await f.send("pages/calendar/changes", { account, do: "delete", ref: two.ref, guests: two.guests })).status, 200);
   assert.deepEqual([writes[4]!.method, new URL(writes[4]!.url).pathname], ["DELETE", "/calendars/main/two.ics"]);
   assert.deepEqual(f.cards, []);
+  // At another time, the calendar still says which event it is.
+  const early = { start: soon(1, "08:00:00.000"), end: soon(1, "10:00:00.000") };
+  stored = ics("one", "Review").replace("DTSTART:" + stamp(soon(1)), "DTSTART:" + stamp(early.start));
+  const after = (await f.send("pages/calendar/changes", { ...edit, event: { ...edit.event, ...early, title: "Review" } })).json as unknown as CalendarPage;
+  const [now, still] = after.sources[0]?.events ?? [];
+  assert.deepEqual([now?.start, now?.identity, still?.id, still?.identity], [early.start, one.identity, two.id, two.identity]);
+  assert.ok(one.identity && two.identity && one.identity !== two.identity && now?.id !== one.id);
 });
 
 it("matches a new calendar file by what it says", () => {

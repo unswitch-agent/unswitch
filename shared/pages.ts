@@ -54,6 +54,8 @@ export interface PageEvent extends CalendarEvent {
   link?: string;
   untitled?: true;
   ref?: EventRef;
+  /** The event itself, whatever its time and version are now. Only where its calendar tells one event from another. */
+  identity?: string;
   /** `alone`: one of a series that was changed by itself, so it no longer follows the others. */
   repeats?: "series" | "alone";
   guests?: Guests;

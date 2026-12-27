@@ -4,65 +4,77 @@ import type { NewTime } from "@unswitch/cards/tiles/react";
 import { create } from "zustand";
 import type { EventField } from "@shared/page-changes";
 import { type CalendarSource, type EventRef, type PageAccount, type PageEvent, samePageAccount } from "@shared/pages";
+import { ApiError } from "@/lib/api";
 import { useApp } from "@/lib/store";
 import { lookAtPage, setPage } from "./pageAccounts";
 import { changeProblem, pageApi } from "./pageApi";
 import type { PageT } from "./usePageT";
 
-interface Move { id: string; account: PageAccount; to: NewTime }
-/** The ID an event got when its time changed. */
-const became = new Map<string, string>();
-const now = (id: string): string => { const next = became.get(id); return next ? now(next) : id; };
-/** The version an event got when the person moved it, by the one it had. */
-const renewed = new Map<string, EventRef>();
-/** What a change has to name for an event that was opened before a move of it was saved. */
-export const latestRef = (ref: EventRef): EventRef => { const next = renewed.get(JSON.stringify(ref)); return next ? latestRef(next) : ref; };
-/** An event that goes back to an earlier time can get its earlier ID and version again. That one is the latest then, so it leads nowhere else. */
-function follow<T>(steps: Map<string, T>, from: string, to: string, value: T) {
-  steps.delete(to);
-  if (from !== to) steps.set(from, value);
-}
+interface Move { event: PageEvent; account: PageAccount; to: NewTime }
+/** The ID comes from the time an event is at, so an event that moves has another one afterwards. */
+const nameOf = ({ identity, id }: PageEvent) => identity ?? id;
+/** What the person's own moves made of an event: every version it had before them, the one it got last, and where that one is. */
+interface Moved { was: ReadonlySet<string>; ref: EventRef; at: NewTime }
+const ownMoves = new Map<string, Moved>();
 const useMoves = create<{ waiting: readonly Move[] }>(() => ({ waiting: [] }));
 let turn: Promise<unknown> = Promise.resolve();
 
-const eventsIn = (account: PageAccount) => useApp.getState().pages.calendar.sources.find(source => samePageAccount(source, account))?.events ?? [];
+const versionOf = (ref: EventRef) => JSON.stringify(ref);
 const sameTime = (a?: string, b?: string) => a === b || !!a && !!b && a.length > 10 && b.length > 10 && Date.parse(a) === Date.parse(b);
-const timeOf = ({ start, end }: PageEvent): NewTime => ({ start, ...(end ? { end } : {}) });
+const timeOf = ({ start, end }: NewTime): NewTime => ({ start, ...(end ? { end } : {}) });
+/** The event as its account has it now. Nothing when it is gone, or when two of them could be meant. */
+function inCalendar(event: PageEvent, account: PageAccount): PageEvent | undefined {
+  const source = useApp.getState().pages.calendar.sources.find(item => samePageAccount(item, account));
+  const found = source?.events.filter(item => nameOf(item) === nameOf(event)) ?? [];
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/**
+ * What a change has to name for an event that was opened before a move of it was saved. Once the calendar shows anything but
+ * what that move made, it is the version the person saw, and the account says whether that one is still there.
+ */
+export function latestRef(seen: EventRef, event: PageEvent, account: PageAccount): EventRef {
+  const own = ownMoves.get(nameOf(event)), now = inCalendar(event, account)?.ref;
+  return own?.was.has(versionOf(seen)) && now && versionOf(now) === versionOf(own.ref) ? own.ref : seen;
+}
 
 /** The calendars with every event where the person put it, although its account doesn't know yet. */
 export function useMovedEvents(): readonly CalendarSource[] {
   const sources = useApp(s => s.pages.calendar.sources), { waiting } = useMoves();
   if (!waiting.length) return sources;
   return sources.map(source => {
-    const places = new Map(waiting.flatMap(({ id, account, to }) => samePageAccount(source, account) ? [[now(id), to] as const] : []));
-    return places.size ? { ...source, events: source.events.map(event => { const to = places.get(event.id), { end: _end, ...rest } = event; return to ? { ...rest, ...to } : event; }) } : source;
+    const places = new Map(waiting.flatMap(({ event, account, to }) => samePageAccount(source, account) ? [[nameOf(event), to] as const] : []));
+    return places.size ? { ...source, events: source.events.map(event => { const to = places.get(nameOf(event)), { end: _end, ...rest } = event; return to ? { ...rest, ...to } : event; }) } : source;
   });
 }
 
-async function save({ id, account, to }: Move, before: NewTime) {
-  const event = eventsIn(account).find(item => item.id === now(id));
-  if (!event?.ref) throw new Error("This event is no longer here.");
-  const only: EventField[] = [...(sameTime(before.start, to.start) ? [] : ["start" as const]), ...(sameTime(before.end, to.end) ? [] : ["end" as const])];
-  const { ref, untitled, title, place: where, notes } = event;
-  const known = new Set(eventsIn(account).map(item => item.id));
+/** Where the event was, and whether it is certain that it can go back there. */
+async function save({ event, account, to }: Move): Promise<{ before: NewTime; certain: boolean }> {
+  const there = inCalendar(event, account), ref = event.ref && latestRef(event.ref, event, account);
+  // What someone else changed meanwhile is for the person to see first.
+  if (!there?.ref || !ref || versionOf(there.ref) !== versionOf(ref)) throw new ApiError("This event changed or moved.", 404);
+  const only: EventField[] = [...(sameTime(there.start, to.start) ? [] : ["start" as const]), ...(sameTime(there.end, to.end) ? [] : ["end" as const])];
+  const { untitled, title, place: where, notes } = there, name = nameOf(there);
   setPage("calendar", await pageApi.changeEvent({ account, do: "edit", ref, only, event: { title: untitled ? "" : title, ...to, ...(where ? { place: where } : {}), ...(notes ? { notes } : {}) } }));
-  // Its ID comes from its time, so a longer event keeps it and a moved one has another.
-  const later = eventsIn(account), after = later.find(item => !known.has(item.id) && item.title === title && sameTime(item.start, to.start));
-  if (after) follow(became, event.id, after.id, after.id);
-  const { ref: next } = after ?? later.find(item => item.id === event.id) ?? {};
-  if (next) follow(renewed, JSON.stringify(ref), JSON.stringify(next), next);
+  const after = inCalendar(event, account), next = after && sameTime(after.start, to.start) && (!to.end || sameTime(after.end, to.end)) ? after.ref : undefined;
+  const own = ownMoves.get(name), was = own && versionOf(own.ref) === versionOf(ref) ? own.was : [];
+  if (after && next) ownMoves.set(name, { was: new Set([...was, versionOf(ref)]), ref: next, at: timeOf(after) });
+  else ownMoves.delete(name);
+  return { before: timeOf(there), certain: !!next };
 }
 
 /** `say`: how the new time reads. Taking it back is a move like any other. It says when the calendar has it, and nothing if that failed. */
 export function moveEvent(event: PageEvent, account: PageAccount, to: NewTime, t: PageT, say: (event: PageEvent) => string): Promise<string | undefined> {
-  const move: Move = { id: event.id, account, to }, before = timeOf(event);
+  const move: Move = { event, account, to };
   useMoves.setState(({ waiting }) => ({ waiting: [...waiting, move] }));
-  const saved = turn.then(() => save(move, before)).then(() => {
+  const saved = turn.then(() => save(move)).then(({ before, certain }) => {
     const { end: _end, ...rest } = event, words = t("event.moved", { when: say({ ...rest, ...to }) });
-    useApp.getState().toast(words, "ok", { run: () => {
-      const there = eventsIn(account).find(item => item.id === now(event.id));
-      if (there) void moveEvent(there, account, before, t, say);
-    } });
+    useApp.getState().toast(words, "ok", certain ? { run: () => {
+      const there = inCalendar(event, account), own = ownMoves.get(nameOf(event));
+      // Only from where the person put it last. Moved by someone else, it stays there.
+      if (there && own && sameTime(there.start, own.at.start) && sameTime(there.end, own.at.end)) void moveEvent(there, account, before, t, say);
+      else useApp.getState().toast(t("change.gone"), "bad");
+    } } : undefined);
     return words;
   }, (err: unknown) => {
     useApp.getState().toast(changeProblem(err, t), "bad");
