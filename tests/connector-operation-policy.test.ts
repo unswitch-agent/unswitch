@@ -19,6 +19,7 @@ import { actions, readTools, catalogEffect, unsupportedDelivery, unsupportedDeli
 import { hostedParameterContracts, parameterCoverage } from "../server/connectors/composio/parameters.ts";
 import { buildCalDavCalendarTools, buildICloudCalendarTools } from "../server/connectors/direct/caldav.ts";
 import { buildMacCalendarTools } from "../server/connectors/direct/mac-calendar.ts";
+import { buildDropboxTools } from "../server/connectors/direct/dropbox.ts";
 import { buildICloudDriveTools } from "../server/connectors/direct/icloud-drive.ts";
 import type { ImapFlow } from "imapflow";
 import { mailPlacement } from "../server/connectors/direct/imap-operations.ts";
@@ -28,6 +29,7 @@ import type { ToolSpec } from "../server/core/tools.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { enrollDropbox } from "./helpers/dropbox.ts";
 import { mockMacCalendarEnrollment } from "./helpers/mac-calendar.ts";
 
 type Example = [read: string, args: Record<string, unknown>, change: string, kind: ActionKind];
@@ -74,6 +76,7 @@ const direct = {
   "mac-calendar": ["mac_calendar_list_events", {}, "mac_calendar_create_event", "write",
     { title: "Fixture", start: "2026-11-26T09:00:00Z", end: "2026-11-26T10:00:00Z" }],
   "icloud-drive": ["icloud_drive_list", {}, "icloud_drive_write", "write", { path: "fixture.txt", content: "fixture" }],
+  dropbox: ["dropbox_list", {}, "dropbox_create_folder", "write", { path: "/Fixture" }],
 } satisfies Record<DirectAppId, [...Example, Record<string, unknown>]>;
 
 const directMailApps = DIRECT_APP_IDS.filter(isDirectMailApp);
@@ -168,6 +171,9 @@ for (const app of [...Object.keys(hosted), ...Object.keys(direct)] as AppId[]) {
         fixtureTarget = join(realpathSync(folderPath), "fixture.txt");
         await upsertDirectSecretAsync(LOCAL_USER, { app: id, folderPath });
         tools = buildICloudDriveTools();
+      } else if (id === "dropbox") {
+        await enrollDropbox(t, broker.client);
+        tools = buildDropboxTools();
       } else if (id === "mac-calendar") {
         const enroll = mockMacCalendarEnrollment(t, broker.client);
         await enroll("Work");
@@ -181,6 +187,7 @@ for (const app of [...Object.keys(hosted), ...Object.keys(direct)] as AppId[]) {
         targetIdentity: id === "mac-calendar" ? tool.targetIdentity : tool.name.endsWith("_calendar_create_event") ? () => JSON.stringify({ accountId: conn.accounts![0].id,
           connectedAt: conn.accounts![0].connectedAt, name: "Home",
           url: id === "caldav-calendar" ? "https://calendar.example.test/home/" : "https://caldav.icloud.com/home/" })
+          : id === "dropbox" && tool.targetIdentity ? () => JSON.stringify({ change: "", places: [{ path: "/Fixture", kind: "none" }] })
           : tool.targetIdentity ? () => JSON.stringify({ exists: false, path: fixtureTarget, mode: 0, size: 0, identity: "" }) : undefined,
         run: args => {
           dispatched.push(tool.name);

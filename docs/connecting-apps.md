@@ -142,6 +142,29 @@ Calendar and Inbox keep themselves up to date while Unswitch is on screen. Direc
 
 Direct connections bypass Composio. Unswitch keeps passwords and tokens for these connections in the encrypted vault on this computer. It renews Google Calendar and Microsoft mail access as needed. Approved content can still reach your chosen model and remain in chat history. Adding a direct account leaves existing Composio connections intact. If you are switching, remove the old connection and revoke its access with the provider.
 
+## Dropbox
+
+Open **Connections → Dropbox** and choose **Sign in with Dropbox**. Sign in on Dropbox’s page, allow the access it lists, then return to Unswitch. On a paired phone or another computer, Dropbox shows a code instead: copy it, return to Unswitch, paste it and choose **Continue** within 10 minutes. You don’t need to register an app or create a password. Choose **Add another account** for a second Dropbox and give each one a label.
+
+Dropbox’s page lists permission to read, change and share files. Allow all of it, or the connection fails. In a chat you can ask Unswitch to:
+
+- **Browse** a folder, including shared folders and your team’s folders, or list what was deleted from it.
+- **Search** by name and, where Dropbox indexes it, by content. Up to 50 matches are shown, and very recent changes may be missing.
+- **Read** up to ten files at a time: PDF, Word, Excel, PowerPoint, text, and JPEG or PNG through offline OCR. Each file can be up to 20 MiB. Unswitch extracts the text and keeps no copy of the file.
+- **Create folders** and **save files** up to 20 MiB: text written in the chat, or a file from the chat, such as a document Unswitch made. Replacing an existing file is always named on the card.
+- **Move, rename and copy** files and folders. Nothing at the new path is replaced.
+- **Delete** files and folders. A folder is deleted with everything in it.
+- **Restore** a deleted file or an earlier version of one. Dropbox keeps them for 30 days or longer, depending on your plan. Restore a whole deleted folder on Dropbox’s website.
+- **Share** an item by inviting up to 20 people by email or by creating a link, with view or edit access. **Stop sharing** by removing one person, everyone who was invited, or every link.
+
+Paper documents and Google files stored in Dropbox have no file to download, so they open only in Dropbox and can’t be replaced here. Scripts and app settings files can’t be saved to Dropbox. Unswitch can’t delete anything permanently.
+
+**Reads** starts with **Ask once per chat**, and **Changes** with **Ask by default**. **Allow routine edits** covers creating, saving, replacing, moving, copying and restoring in folders that only you can open. A file or folder that you shared only by link counts as one of these, so people with the link can see such edits. Under **Sensitive changes** you can allow each of these separately, for the whole account or for one path: changes in a shared folder, deletion, inviting people, each kind of link, and removing access. Everyone with access to a shared folder sees what changes in it, so the card names that folder. If the item changes between the card and your approval, nothing happens and Unswitch asks again.
+
+A search, or a path you didn’t get from Dropbox, is reviewed first if the chat has read private context from another source. The text Unswitch reads reaches the AI model you chose. Access tokens stay in the encrypted vault on this computer. Disconnecting deletes them here. To withdraw the access at Dropbox as well, open [Connected apps](https://www.dropbox.com/account/connected_apps) in your Dropbox settings.
+
+If sign-in can’t start on the computer running Unswitch, another app may be using ports 28787–28789. Close it and try again. If the window says the publisher hasn’t enabled Dropbox sign-in, this build has no Dropbox app key.
+
 ## 1. Everyday Apps via Composio Connect (Primary)
 
 Gmail, Google Calendar, Google Drive, Docs, Sheets, Slides, Google Meet, Outlook, OneDrive, Microsoft Teams, Zoom, Slack and Notion connect through **your own Composio account** using browser OAuth sign-in. Unswitch uses no shared project key, and you can sign in without copying an API key.
@@ -177,7 +200,7 @@ Turning off an account-wide rule leaves separately saved destinations in place. 
 
 On an eligible text or voice card, approve once or click **Always allow these changes** to save the displayed scope. A spoken Yes approves only this request. Publishing an event to its calendar’s readers, explicitly making it public, inviting guests and giving them editing rights have separate permissions. The sensitive-data setting still controls disclosure of private context. A scheduled task stops if any required permission is missing. File attachments, new outgoing messages, unverified operations and changes requiring provider handoff keep their existing controls.
 
-Under **Connections → your app → Reads**, choose **Allow**, **Ask once per chat**, or **Ask every time**. **IMAP / SMTP**, **CalDAV** and **Mac Calendar** start with **Ask once per chat**. Other built-in app connections default to **Allow**. Read permissions apply independently of change permissions. A chat approval covers the account named on the card. If Composio supplies only a default account with no stable ID, each request needs its own approval in either ask mode. Preparatory reads, such as finding a calendar or mailbox before changing it, follow the same rule. Changing the read setting clears prior chat consent for that app.
+Under **Connections → your app → Reads**, choose **Allow**, **Ask once per chat**, or **Ask every time**. **IMAP / SMTP**, **CalDAV**, **Mac Calendar** and **Dropbox** start with **Ask once per chat**. Other built-in app connections default to **Allow**. Read permissions apply independently of change permissions. A chat approval covers the account named on the card. If Composio supplies only a default account with no stable ID, each request needs its own approval in either ask mode. Preparatory reads, such as finding a calendar or mailbox before changing it, follow the same rule. Changing the read setting clears prior chat consent for that app.
 
 With **Allow**, summarizing unread Gmail can look up tools, follow pages, and narrow a search to senders returned by the same mailbox during the turn. Ordinary search options such as page size and how much detail to return work silently. If a read would send private text from another source to a provider or account, a one-time lookup card shows the destination and outgoing details. Sending information or writing it into another service after reading private context has a separate review. A scheduled task stops at a read that needs your approval and records why.
 

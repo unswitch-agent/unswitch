@@ -18,6 +18,11 @@ import { isMicrosoftMail, resolveDirectServers } from "../../shared/direct-serve
 import { createKeyedLock } from "../core/async-lock.ts";
 import { serverSettings } from "../connectors/direct/server-settings.ts";
 import { googleCalendarUrl } from "../../shared/calendar-providers.ts";
+import { Dropbox, type DropboxTokens } from "./dropbox.ts";
+import { dropboxFetch, DropboxRootChanged, DropboxSession, type DropboxRoots } from "./dropbox-api.ts";
+import { changeDropbox } from "./dropbox-changes.ts";
+import { readDropbox } from "./dropbox-files.ts";
+import { checkedDropboxRequest, dropboxEffect, changesDropbox, type DropboxRequest } from "../connectors/direct/dropbox-protocol.ts";
 import { GoogleCalendar, type GoogleCalendarTokens } from "./google-calendar.ts";
 import { MicrosoftMail, type MailTokens } from "./microsoft-mail.ts";
 import { assertCalDavBase, verifyGoogleCalendar, discoverCalDavService, fetchCalDavCalendar, assertICloudEventUrl, assertSafeICloudUrl, fetchICloudCalendar, isStrongEventTag } from "./direct-caldav-transport.ts";
@@ -155,11 +160,15 @@ export function hasExplicitVerifyCredentials(value: unknown): value is { email: 
     typeof candidate.password === "string" && candidate.password.length > 0;
 }
 
-type StoredAccount = DirectAccountSecret & { submissions?: string[]; microsoft?: MailTokens; google?: GoogleCalendarTokens; macCalendarId?: string };
+const dropboxChanged = () => new Error("The Dropbox connection changed. Select the account again.");
+
+type StoredAccount = DirectAccountSecret & { submissions?: string[]; microsoft?: MailTokens; google?: GoogleCalendarTokens;
+  dropbox?: DropboxTokens; macCalendarId?: string };
 
 export class DirectAccounts {
   readonly microsoft: MicrosoftMail;
   readonly googleCalendar: GoogleCalendar;
+  readonly dropbox: Dropbox;
   readonly macCalendar = new MacCalendar();
   private readonly withRefreshLock = createKeyedLock();
 
@@ -167,11 +176,13 @@ export class DirectAccounts {
     private readonly fixtureFetch?: typeof fetch) {
     this.microsoft = new MicrosoftMail(dataDir, fixtureFetch);
     this.googleCalendar = new GoogleCalendar(dataDir, fixtureFetch);
+    this.dropbox = new Dropbox(dataDir, fixtureFetch);
   }
 
   cancelEnrollments() {
     this.microsoft.cancel();
     this.googleCalendar.cancel();
+    this.dropbox.cancel();
     this.macCalendar.cancel();
   }
 
@@ -224,10 +235,11 @@ export class DirectAccounts {
     });
   }
 
-  private saveServer(app: "imap-mail" | "caldav-calendar" | "mac-calendar", fields: Omit<StoredAccount, "app" | "id" | "connectedAt">) {
+  private saveServer(app: "imap-mail" | "caldav-calendar" | "mac-calendar" | "dropbox", fields: Omit<StoredAccount, "app" | "id" | "connectedAt">) {
     const list = this.directReadAll();
     const existing = list.find(s => s.app === app && (fields.macCalendarId
-      ? s.macCalendarId === fields.macCalendarId : !!fields.email && s.email === fields.email));
+      ? s.macCalendarId === fields.macCalendarId : fields.dropbox
+      ? s.dropbox?.accountId === fields.dropbox.accountId : !!fields.email && s.email === fields.email));
     const next = {
       ...fields, app, id: existing?.id ?? `dir_${randomBytes(6).toString("hex")}`,
       alias: fields.alias ?? existing?.alias,
@@ -255,6 +267,12 @@ export class DirectAccounts {
     return this.saveServer("mac-calendar", { ...enrolled, alias: cleanAlias(alias) });
   }
 
+  finishDropbox(id: unknown, protect: () => void) {
+    const enrolled = this.dropbox.take(id);
+    protect();
+    return this.saveServer("dropbox", enrolled);
+  }
+
   finishMicrosoft(id: unknown, protect: () => void) {
     const enrolled = this.microsoft.take(id);
     protect();
@@ -264,6 +282,7 @@ export class DirectAccounts {
   directUpsertAccount(params: Record<string, unknown>) {
     const app = String(params.app) as DirectAppId;
     if (app === "mac-calendar") throw new Error("Confirm this calendar on the Mac.");
+    if (app === "dropbox") throw new Error("Sign in to Dropbox to add this account.");
     const email = typeof params.email === "string" ? params.email.trim().toLowerCase() : undefined;
     const folderPath = typeof params.folderPath === "string" ? params.folderPath.trim() : undefined;
     const alias = cleanAlias(typeof params.alias === "string" ? params.alias : undefined);
@@ -298,12 +317,14 @@ export class DirectAccounts {
     if (existing && existing.app !== app) return false;
     if (app === "imap-mail") this.microsoft.cancel();
     if (app === "caldav-calendar") this.googleCalendar.cancel();
+    if (app === "dropbox") this.dropbox.cancel();
     return this.vault.eraseDirectAccounts([accountId]);
   }
 
   directRemoveAllAccounts(app: DirectAppId): number {
     if (app === "imap-mail") this.microsoft.cancel();
     if (app === "caldav-calendar") this.googleCalendar.cancel();
+    if (app === "dropbox") this.dropbox.cancel();
     const ids = this.directReadAll().filter(s => s.app === app).map(s => s.id);
     this.vault.eraseDirectAccounts(ids);
     return ids.length;
@@ -369,25 +390,27 @@ export class DirectAccounts {
       if (app === "caldav-calendar" && (!account || account.connectedAt !== params.connectedAt)) {
         throw new Error("The CalDAV connection changed. Select the account again.");
       }
+      if (app === "dropbox" && (!account || account.connectedAt !== params.connectedAt)) throw dropboxChanged();
       if (!account) throw new Error(app === "icloud-calendar" ? "iCloud Calendar credentials were not found." : "Direct mail account credentials were not found.");
       if (account.connectedAt !== params.connectedAt) throw new Error(app === "icloud-calendar" ? "The iCloud Calendar connection changed. Select the account again." : "The mail connection changed. Select the account again.");
       if (app === "mac-calendar") {
         if (!account.macCalendar || !account.macCalendarId) throw new Error("Reconnect the Mac calendar.");
         return undefined;
       }
-      if (params.mac !== undefined || !account.email || (!account.password && !account.microsoft && !account.google)) throw new Error("Account credentials were not found.");
+      if (params.mac !== undefined || !account.email || (!account.password && !account.microsoft && !account.google && !account.dropbox)) throw new Error("Account credentials were not found.");
       return account.email;
     };
     const owner = check();
     const mail = isDirectMailApp(app);
     if (mail && (params.op === "send" || params.op === "draft")) mailBody((params.args as Record<string, unknown>) ?? {});
-    const effect = mail ? mailEffect(params.op, params.args ?? {}) : owner === undefined ? macCalendarEffect(params) : calendarEffect(params, owner);
-    const method = mail ? "direct.mailOp" : app === "mac-calendar" ? "direct.macCalendarOp" : "direct.caldavOp";
+    const dropbox = app === "dropbox";
+    const effect = mail ? mailEffect(params.op, params.args ?? {}) : dropbox ? dropboxEffect(params) : owner === undefined ? macCalendarEffect(params) : calendarEffect(params, owner);
+    const method = mail ? "direct.mailOp" : dropbox ? "direct.dropboxOp" : app === "mac-calendar" ? "direct.macCalendarOp" : "direct.caldavOp";
     if (!ctx.preparedId || !providerAuthority() || ctx.authority !== directBinding(method, params, effect)(ctx.preparedId)) {
       throw new Error("This account operation requires a matching direct connector authorization.");
     }
     if (!ctx.directReview) throw new Error("Missing broker review for this account operation.");
-    await ctx.directReview(effect, owner, { ...params, app, ...(!mail && owner !== undefined ? { headers: calendarHeaders(params) } : {}) });
+    await ctx.directReview(effect, owner, { ...params, app, ...(!mail && !dropbox && owner !== undefined ? { headers: calendarHeaders(params) } : {}) });
     // Check before even refreshing a token. The same callback and enrollment
     // remain in force for discovery, authentication and every pending send.
     return withCredentialCheck(check, async () => {
@@ -569,6 +592,42 @@ export class DirectAccounts {
       this.directWriteAll(accounts);
       return renewed.accessToken;
     });
+  }
+
+  /** For the broker's own requests to Dropbox. The token never crosses to the runtime. */
+  async dropboxAccess({ accountId, connectedAt }: Pick<DropboxRequest, "accountId" | "connectedAt">, signal: AbortSignal, roots?: DropboxRoots) {
+    return this.withRefreshLock(accountId, async () => {
+      const same = (item: StoredAccount) => item.app === "dropbox" && item.id === accountId && item.connectedAt === connectedAt;
+      const tokens = this.directReadAll().find(same)?.dropbox;
+      if (!tokens) throw dropboxChanged();
+      let next = tokens.expiresAt > Date.now() + 60_000 ? tokens : await this.dropbox.refresh(tokens, signal);
+      signal.throwIfAborted();
+      if (roots) next = { ...next, ...roots };
+      if (next !== tokens) {
+        const accounts = this.directReadAll();
+        const latest = accounts.find(same);
+        if (latest?.dropbox?.refreshToken !== tokens.refreshToken) throw dropboxChanged();
+        latest.dropbox = next;
+        this.directWriteAll(accounts);
+      }
+      return { token: next.accessToken, root: next.root, home: next.home };
+    });
+  }
+
+  async directDropboxOp(params: Record<string, unknown>, signal: AbortSignal) {
+    const request = checkedDropboxRequest(params);
+    const run = async (roots?: DropboxRoots) => {
+      const session = new DropboxSession(dropboxFetch(this.dataDir, this.fixtureFetch), await this.dropboxAccess(request, signal, roots), signal);
+      return changesDropbox(request) ? changeDropbox(session, request) : readDropbox(session, request);
+    };
+    try {
+      return await run();
+    } catch (error) {
+      // The person joined or left a team. Paths start from another folder now, so follow it once.
+      // Dropbox refused the request, so a change has not been made and is checked again under the new folder.
+      if (!(error instanceof DropboxRootChanged) || (request.op === "list" && request.cursor)) throw error;
+      return run(error.roots);
+    }
   }
 
   discoverCalDav(url: string, signal: AbortSignal) {

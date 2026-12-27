@@ -74,7 +74,7 @@ function AddDestination({ conn, account, effect, busy, save }: Props & { account
       if (!busy && grant && !duplicate && await save(() => api.setStanding(conn.app, grant, true))) setInput(null);
     }}>
       <label className="block space-y-1 text-[0.875rem] text-ink-2">
-        <span>{t(recipient ? "sensitive.recipient" : folder ? "connections.mail.folder" : "sensitive.destination")}</span>
+        <span>{t(recipient ? "sensitive.recipient" : folder ? "connections.mail.folder" : conn.app === "dropbox" ? "sensitive.path" : "sensitive.destination")}</span>
         <TextInput value={input} onChange={event => setInput(event.target.value)}
           autoFocus autoComplete="off" autoCapitalize="none" spellCheck={false} inputMode={recipient ? "email" : "text"}
           maxLength={recipient ? 320 : 2048} disabled={busy} aria-invalid={invalid} />

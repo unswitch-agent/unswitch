@@ -64,6 +64,7 @@ const ACCOUNT_TYPE: Record<DirectAppId, string> = {
   "imap-mail": "Direct IMAP/SMTP",
   "caldav-calendar": "Direct CalDAV",
   "mac-calendar": "Apple Calendar",
+  dropbox: "Dropbox sign-in",
 };
 
 /** Non-secret metadata mirror when running under the outside Vault Broker (stored passwords are never returned to the runtime; newly entered enrollment passwords pass through the runtime once to reach the broker). */

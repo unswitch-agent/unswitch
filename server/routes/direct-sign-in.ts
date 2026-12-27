@@ -19,20 +19,28 @@ interface Attempt {
   controller: AbortController;
   generation: number;
   status: "waiting" | "error" | "done";
+  /** Why sign-in could not start, when the person can fix it. */
+  code?: string;
 }
 
 type Provider =
   | { app: "imap-mail"; path: "microsoft"; rpc: "direct.microsoft" }
-  | { app: "caldav-calendar"; path: "google"; rpc: "direct.googleCalendar" };
+  | { app: "caldav-calendar"; path: "google"; rpc: "direct.googleCalendar" }
+  | { app: "dropbox"; path: "sign-in"; rpc: "direct.dropbox" };
 
 // Keep the binding even when a legacy pairing has no browser ID. Never retain a raw cookie.
 const session = (c: Context) => verifiedSessionId(c) ?? createHash("sha256").update(cookieOf(c)).digest("hex");
 
-/** One independent attempt per provider. Only the host browser that initiated it can poll or cancel.
+/** One independent attempt per provider. Only the browser that initiated it can poll or cancel.
  * Start and completion share the account mutation lock, leaving it free during external sign-in. */
-export function directSignIn({ app, path, rpc, name, accepts }: Provider & {
+export function directSignIn({ app, path, rpc, name, accepts, needsEmail = true, elsewhere = false, explain }: Provider & {
   name: string;
   accepts: (input: Record<string, unknown>) => boolean;
+  /** Some providers choose the account on their own page. */
+  needsEmail?: boolean;
+  /** The provider can show a code to paste, so a paired phone or computer can sign in too. */
+  elsewhere?: boolean;
+  explain?: (error: unknown) => string | undefined;
 }) {
   const routes = new Hono();
   const base = `/connections/${app}/${path}`;
@@ -48,7 +56,7 @@ export function directSignIn({ app, path, rpc, name, accepts }: Provider & {
 
   routes.use(base + "/*", async (c, next) => {
     const origin = resolveRequestOrigin(c);
-    if (origin.allowed && !origin.isHttps) return next();
+    if (origin.allowed && (elsewhere || !origin.isHttps)) return next();
     if (c.req.method === "GET" && c.req.path.endsWith(base)) return c.json({ available: false });
     return c.json({ error: `Start ${name} sign-in on this computer.` }, 403);
   });
@@ -60,8 +68,8 @@ export function directSignIn({ app, path, rpc, name, accepts }: Provider & {
 
   routes.post(base, async c => {
     const input = await parseJsonObject(c);
-    const email = normalizeRecipientEmail(input?.email);
-    if (!input || !email || email.length > 254 || !accepts(input) ||
+    const email = needsEmail ? normalizeRecipientEmail(input?.email) : undefined;
+    if (!input || (needsEmail && (!email || email.length > 254)) || !accepts(input) ||
         (input.alias !== undefined && typeof input.alias !== "string")) {
       return c.json({ error: `Check the account for ${name}.` }, 400);
     }
@@ -77,7 +85,7 @@ export function directSignIn({ app, path, rpc, name, accepts }: Provider & {
     let show!: (url: string | undefined) => void;
     const ready = new Promise<string | undefined>(resolve => { show = resolve; });
     const broker = getBrokerClient();
-    void broker.call<{ id: string }>(rpc + "Begin", { ...input, email }, {
+    void broker.call<{ id: string }>(rpc + "Begin", { ...input, ...(email ? { email } : {}), ...(elsewhere ? { remote: resolveRequestOrigin(c).isHttps } : {}) }, {
       signal: row.controller.signal,
       onEvent: event => {
         if (active(row) && isRecord(event) && typeof event.url === "string") show(event.url);
@@ -96,17 +104,26 @@ export function directSignIn({ app, path, rpc, name, accepts }: Provider & {
       syncDirectConnections(uid, app);
       if (current.state === "ready") connectionChanged(uid, app);
       row.status = "done";
-    })).catch(() => {
+    })).catch(error => {
       row.status = "error";
+      row.code = explain?.(error);
       show(undefined);
     });
     const url = await ready;
-    return url && active(row) ? c.json({ id: row.id, url }) : c.json({ error: `Could not start ${name} sign-in.` }, 400);
+    return url && active(row) ? c.json({ id: row.id, url }) : c.json({ error: `Could not start ${name} sign-in.`, ...(row.code ? { code: row.code } : {}) }, 400);
   });
 
   routes.get(base + "/:id", c => {
     if (!pending || !active(pending) || !owns(c, pending)) return c.json({ status: "error" });
     return c.json({ status: pending.status, ...(pending.status === "done" ? { connection: connection() } : {}) });
+  });
+
+  // It can hold a code that opens the account, so never log it.
+  if (elsewhere) routes.post(base + "/:id/code", async c => {
+    const input = await parseJsonObject(c);
+    if (!pending || !active(pending) || !owns(c, pending)) return c.json({ error: `Start ${name} sign-in again.` }, 409);
+    const { accepted } = await getBrokerClient().call<{ accepted: boolean }>(rpc + "Code", { code: input?.code });
+    return c.json({ accepted: accepted === true });
   });
 
   routes.delete(base + "/:id", async c => {

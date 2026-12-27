@@ -308,7 +308,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             </Notice>
           )}
           <p className="mt-2.5 text-[0.875rem] text-ink-3">
-            {conn.app === "mac-calendar" ? t("serverAccount.macLimits") : isDirect
+            {conn.app === "mac-calendar" ? t("serverAccount.macLimits") : conn.app === "dropbox" ? `${t("dropbox.limits")} ${t("connections.directAccountNote")}` : isDirect
               ? conn.app === "icloud-drive"
                 ? t("connections.directDriveNote")
                 : `${t("connections.multiAccountHint", { name: conn.name })} ${t("connections.directAccountNote")}`

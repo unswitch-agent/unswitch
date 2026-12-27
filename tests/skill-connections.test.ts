@@ -47,7 +47,7 @@ it("checks each supported provider independently, including Outlook in both role
   const calendars = new Set(["google-calendar", "outlook", "mac-calendar", "caldav-calendar", "icloud-calendar"]);
   assert.deepEqual(new Set(CONNECTION_GROUPS.email), mail);
   assert.deepEqual(new Set(CONNECTION_GROUPS.calendar), calendars);
-  assert.deepEqual(new Set(CONNECTION_GROUPS.drive), new Set(["google-drive", "onedrive", "icloud-drive"]));
+  assert.deepEqual(new Set(CONNECTION_GROUPS.drive), new Set(["google-drive", "onedrive", "icloud-drive", "dropbox"]));
 
   const state = setup();
   for (const app of APP_IDS) {
@@ -60,7 +60,7 @@ it("checks each supported provider independently, including Outlook in both role
       assert.equal(readReadyExtension(LOCAL_USER, id).ok, expected, id + " with " + app);
     }
     assert.equal(resolveRequirement("gmail", state.connections).ready.length, Number(app === "gmail"));
-    assert.equal(resolveRequirement("drive", state.connections).ready.length, Number(["google-drive", "onedrive", "icloud-drive"].includes(app)));
+    assert.equal(resolveRequirement("drive", state.connections).ready.length, Number(["google-drive", "onedrive", "icloud-drive", "dropbox"].includes(app)));
   }
 });
 
