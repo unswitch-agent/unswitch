@@ -9,6 +9,7 @@ import { encodeStoredEndpoint, resolveStoredEndpoint } from "../../connectors/mc
 import { encodeHttpSecret } from "../../connectors/mcp-secrets.ts";
 import type { EncryptedVaultStore } from "../../store/credentials.ts";
 import { clearRuntimeLogs } from "../../store/private.ts";
+import { removeSealedLogs } from "../../store/profile-cleanup.ts";
 import { VAULT_PRIVATE_FILES } from "../../store/vault-paths.ts";
 import type { BrokerComposio } from "../composio.ts";
 import type { BrokerTelegram } from "../telegram.ts";
@@ -222,7 +223,11 @@ export async function dispatchVaultAndConnectorsRpc(
       deps.vault.eraseBlobs(["runtime:device-id"]);
       return { handled: true, result: { ok: true } };
     case "logs.clear":
-      return { handled: true, result: { ok: true, cleared: clearRuntimeLogs() } };
+      try {
+        return { handled: true, result: { ok: true, cleared: clearRuntimeLogs() } };
+      } finally {
+        removeSealedLogs(deps.dataDir);
+      }
 
     case "composio.status":
       return { handled: true, result: await deps.composio.composioStatus() };

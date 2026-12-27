@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -559,6 +559,28 @@ describe("Direct Vault Broker RPC coverage", () => {
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
+  });
+
+  it("logs.clear removes the encrypted logs that earlier releases kept in the profile", async () => {
+    const profile = join(tempDir, "broker-private", "storage-v2");
+    const logs = join(profile, "logs");
+    const name = "runtime.log.1-" + "a".repeat(64) + ".enc";
+    mkdirSync(logs, { recursive: true });
+    for (const file of [name.replace(".1", ""), name, name + ".tmp-4321-0123456789ab"]) writeFileSync(join(logs, file), "sealed");
+    await harness.client.call("logs.clear");
+    assert.equal(existsSync(logs), false);
+    assert.ok(existsSync(profile));
+
+    // Anything else in there stays, and what cannot be removed is reported.
+    mkdirSync(logs);
+    writeFileSync(join(logs, name), "sealed");
+    writeFileSync(join(logs, "notes.txt"), "not a log");
+    await harness.client.call("logs.clear");
+    assert.deepEqual(readdirSync(logs), ["notes.txt"]);
+    mkdirSync(join(logs, name));
+    await assert.rejects(harness.client.call("logs.clear"));
+    assert.equal(readFileSync(join(logs, "notes.txt"), "utf8"), "not a log");
+    rmSync(profile, { recursive: true });
   });
 
   it("covers direct.* RPCs including mailOp non-string/oversize body rejection, connectedAt binding, and caldavOp guards", async () => {
