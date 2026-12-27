@@ -35,7 +35,7 @@ const pages = { inbox: { sources: [{ ...known("imap-mail"), checkedAt: now, mess
 const bar = () => $("[data-voice-bar]"), question = () => $(".voice-ask"), editor = () => $(".mail-write .tiptap");
 
 /** The app with voice mode open. `say` is what the microphone hears next. */
-async function talk(t, { path = "/inbox", voiceFor = "c1", ...state } = {}) {
+async function talk(t, { path = "/inbox", voiceFor = "c1", speech = "kokoro", beforeSpeech = async () => {}, ...state } = {}) {
   let capture;
   const heard = [];
   let seen;
@@ -43,8 +43,8 @@ async function talk(t, { path = "/inbox", voiceFor = "c1", ...state } = {}) {
   t.mock.method(MicCapture.prototype, "start", async function () { capture = this; });
   t.mock.method(globalThis, "fetch", async (url, init) => {
     const { pathname } = new URL(url, "http://localhost");
-    if (pathname === "/api/voice/status") return Response.json({ ready: true, stage: "ready", provider: "kokoro", voice: "af_heart", voices: [{ id: "af_heart", name: "Heart", locale: "en" }] });
-    if (pathname === "/api/voice/speak") { spoken.push(JSON.parse(init.body).text); return new Response(new Uint8Array(4)); }
+    if (pathname === "/api/voice/status") return Response.json({ ready: true, stage: "ready", provider: speech, voice: "af_heart", voices: [{ id: "af_heart", name: "Heart", locale: "en" }] });
+    if (pathname === "/api/voice/speak") { await beforeSpeech(); spoken.push(JSON.parse(init.body).text); return new Response(new Uint8Array(4)); }
     if (pathname === "/api/voice/transcribe") return Response.json({ text: heard.shift() ?? "" });
     return normal(url, init);
   });
@@ -488,8 +488,53 @@ describe("talking over the assistant", () => {
   });
 });
 
+describe("a permission that is asked for while voice is a bar", () => {
+  const permission = { id: "p1", provider: "ElevenLabs", purpose: "Speech synthesis", category: "Text", chatId: "c1" };
+  const chat = { id: "c1", title: "Voice", createdAt: now, updatedAt: now, projectId: null, running: false };
+  const reply = status => ({ c1: [{ id: "a1", chatId: "c1", role: "assistant", createdAt: now, status, parts: [{ type: "text", text: "Ana wrote about the garden room. It seats twelve." }] }] });
+  const asks = () => $('[data-pending-review="p1"]');
+  /** The vault holds the first sentence back until the person has answered. */
+  async function asked(t, more = {}) {
+    let answer, asks = 0;
+    const answered = new Promise(resolve => { answer = resolve; });
+    const decide = t.mock.method(api, "decideDispatch", async () => { answer(); return { ok: true }; });
+    const talked = await talk(t, { speech: "elevenlabs", chats: [chat], beforeSpeech: () => {
+      if (!asks++) applyServerEvent({ type: "permissions.changed", pendingPermission: permission }, app.setState, app.getState);
+      return answered;
+    }, ...more });
+    await act(async () => { app.setState({ chats: [{ ...chat, running: true }], messages: reply("streaming") }); });
+    await until(() => app.getState().pendingPermission, "the vault asks");
+    return { ...talked, decide };
+  }
+
+  it("is shown over the page, and speech goes on after the answer", async t => {
+    const { decide, spoken, capture } = await asked(t);
+    await until(asks, "the question is on screen");
+    assert.match(asks().textContent, /ElevenLabs/);
+    assert.match(bar().textContent, /I need your OK/);
+    assert.doesNotMatch(bar().textContent, /Speaking/, "nothing is said yet");
+    assert.equal(capture().listening, false, "a word can't answer it, so nothing is heard");
+    assert.deepEqual(spoken, []);
+    await press("Allow just this once", asks());
+    assert.deepEqual(decide.mock.calls.map(({ arguments: [{ id }, choice] }) => [id, choice]), [["p1", "once"]]);
+    await act(async () => { app.setState({ chats: [chat], messages: reply("done") }); });
+    await until(() => spoken.length === 2, "both sentences are said");
+    await until(() => capture().listening, "the microphone is open again");
+    assert.equal(asks(), null);
+    assert.equal(question(), null);
+  });
+
+  it("is shown once where the conversation itself shows it", async t => {
+    await asked(t, { path: "/chat/c1", voiceBar: true, loaded: { c1: true } });
+    await until(asks, "the question is on screen");
+    assert.equal(all('[data-pending-review="p1"]').length, 1);
+    assert.equal(question(), null);
+  });
+});
+
 describe("the model voice suggests", () => {
-  const provider = (id, name, models, more = {}) => ({ id, name, product: name, tagline: "", routes: [], status: "ready", models: models.map(model => ({ provider: id, name: model, id: model, thinkingLevels: ["low", "medium", "high"] })), ...more });
+  const names = { "gemini-helium": "Gemini Helium", "gpt-6.1-sol": "GPT-6.1 Sol", "gpt-6.1-terra": "GPT-6.1 Terra" };
+  const provider = (id, name, models, more = {}) => ({ id, name, product: name, tagline: "", routes: [], status: "ready", models: models.map(model => ({ provider: id, name: names[model] ?? model, id: model, thinkingLevels: ["low", "medium", "high"] })), ...more });
   const providers = [provider("anthropic", "Claude", ["claude-sonnet-5-5"]), provider("google", "Google Gemini", ["gemini-helium"]), provider("local", "On this computer", ["small"], { localOnly: true })];
   const chat = (from, model) => ({ id: "c1", title: "Voice", createdAt: now, updatedAt: now, model: { provider: from, id: model }, thinkingEffort: "high", running: false });
   const tip = () => $("[data-voice-tip]"), helium = { model: { provider: "google", id: "gemini-helium" }, thinkingEffort: "low" };
@@ -514,12 +559,24 @@ describe("the model voice suggests", () => {
     await act(async () => { app.setState({ voiceFor: "new", voiceNewChatOptions: undefined }); });
     await until(() => app.getState().voiceNewChatOptions?.model, "a new voice chat starts with it");
     assert.deepEqual(app.getState().voiceNewChatOptions, helium);
+    assert.match(bar().textContent, /Gemini Helium · Low/, "the bar says which model answers");
   });
 
   it("says who would get what was said before", async t => {
     await start(t, undefined, { messages: { c1: [{ id: "u1", chatId: "c1", role: "user", createdAt: now, status: "done", parts: [{ type: "text", text: "Hello" }] }] } });
     await until(tip, "it is suggested");
     assert.match(tip().textContent, /Google Gemini would get this chat’s history/);
+  });
+
+  it("stays with the company that has the chat, where that one has a quick model", async t => {
+    const gpt = provider("openai", "OpenAI", ["gpt-6.1-sol", "gpt-6.1-terra"]);
+    await start(t, chat("openai", "gpt-6.1-sol"), { providers: [gpt, ...providers], messages: { c1: [{ id: "u1", chatId: "c1", role: "user", createdAt: now, status: "done", parts: [{ type: "text", text: "Hello" }] }] } });
+    await until(tip, "it is suggested");
+    assert.match(tip().textContent, /GPT-6\.1 Terra with low effort answers faster/);
+    assert.doesNotMatch(tip().textContent, /history/, "nobody new gets the chat");
+    assert.match(bar().textContent, /GPT-6\.1 Sol · High/);
+    await press("Switch to Terra", tip());
+    assert.deepEqual(applied, [["c1", { model: { provider: "openai", id: "gpt-6.1-terra" }, thinkingEffort: "low" }]]);
   });
 
   it("isn't made again after a No, nor for a chat that stays on this computer", async t => {

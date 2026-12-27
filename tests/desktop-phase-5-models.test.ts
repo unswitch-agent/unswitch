@@ -2,6 +2,7 @@
 // local-only isolation, paired-model Full Control consent,
 // and model-disclosure coverage for non-desktop private sources.
 
+import { suggestForVoice } from "../src/features/voice/voiceModel.ts";
 import assert from "node:assert/strict";
 import { afterEach, before, describe, it } from "node:test";
 import { models, registerPiProviders } from "../server/engine/models.ts";
@@ -161,6 +162,25 @@ describe("Phase 5: Computer Use candidate models & ordinary-chat routing", () =>
     const result = await recommend();
     assert.deepEqual(result?.model, { provider: "openrouter", id: "google/gemini-helium" });
     assert.equal(result.thinkingEffort, "low");
+  });
+
+  it("suggests the same maker's quick model on OpenRouter for voice only when an eligible endpoint is available", async (t) => {
+    const from = { provider: "openrouter", id: "" };
+    const suggested = async (...listed: string[]) => {
+      // The vault keeps the list it got, so each one gets its own vault.
+      const broker = startTestBroker({ providerFetch: async () => Response.json({ data: listed.map(model_id => ({ model_id })) }) });
+      t.after(() => broker.close());
+      await broker.vault.writeSecret("openrouter", "synthetic-key");
+      const info = await getModelProvider("openrouter")?.listInfo();
+      assert.ok(info);
+      return ["~anthropic/claude-sonnet-latest", "~openai/gpt-sol-latest"].map(id => suggestForVoice({ ...from, id }, "high", [info]));
+    };
+    const helium = { kind: "switch", model: { ...from, id: "google/gemini-helium" }, effort: "low", name: "Gemini Helium", newcomer: "OpenRouter" };
+    assert.deepEqual(await suggested("google/gemini-helium"), [helium, helium]);
+    assert.deepEqual(await suggested("google/gemini-helium", "openai/gpt-6.1-terra", "anthropic/claude-haiku-5.5"), [
+      { kind: "switch", model: { ...from, id: "anthropic/claude-haiku-5.5" }, effort: "low", name: "Claude Haiku 5.5" },
+      { kind: "switch", model: { ...from, id: "openai/gpt-6.1-terra" }, effort: "low", name: "GPT-6.1 Terra" },
+    ]);
   });
 
   it("sends low thinking and preserves Helium tool IDs, signatures and screenshots in Google requests", async () => {

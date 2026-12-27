@@ -83,14 +83,40 @@ describe("the model voice suggests", () => {
   const model = (from: string, id: string): ModelRef => ({ provider: from, id });
 
   it("is Gemini Helium at low effort", () => {
-    assert.deepEqual(suggestForVoice(model("anthropic", "claude-sonnet-5-5"), "high", [claude, google]), { kind: "switch", model: model("google", "gemini-helium"), effort: "low", provider: "google" });
-    assert.deepEqual(suggestForVoice(model("google", "gemini-helium"), "high", [google]), { kind: "effort", model: model("google", "gemini-helium"), effort: "low", provider: "google" });
+    assert.deepEqual(suggestForVoice(model("anthropic", "claude-sonnet-5-5"), "high", [claude, google]), { kind: "switch", model: model("google", "gemini-helium"), effort: "low", name: "Gemini Helium", newcomer: "google" });
+    assert.deepEqual(suggestForVoice(model("google", "gemini-helium"), "high", [google]), { kind: "effort", model: model("google", "gemini-helium"), effort: "low", name: "Gemini Helium" });
     assert.equal(suggestForVoice(model("google", "gemini-helium"), "low", [google]), undefined, "there is nothing left to suggest");
   });
 
   it("stays with OpenRouter for those who use it, and asks for a connection where there is none", () => {
-    assert.deepEqual(suggestForVoice(model("openrouter", "openai/gpt"), "medium", [google, openrouter])?.kind === "switch" && suggestForVoice(model("openrouter", "openai/gpt"), "medium", [google, openrouter]), { kind: "switch", model: model("openrouter", "google/gemini-helium"), effort: "low", provider: "openrouter" });
+    assert.deepEqual(suggestForVoice(model("openrouter", "meta/llama"), "medium", [google, openrouter]), { kind: "switch", model: model("openrouter", "google/gemini-helium"), effort: "low", name: "Gemini Helium", newcomer: "openrouter" });
     assert.deepEqual(suggestForVoice(model("anthropic", "claude-sonnet-5-5"), "high", [claude, { ...google, status: "needs-setup" }]), { kind: "connect" });
+  });
+
+  it("is the quick one from the same maker for GPT and Claude, so nobody new gets the conversation", () => {
+    const quick = (id: string, name: string) => ({ id, name, thinkingLevels: ["low", "medium", "high"] });
+    const terra = quick("gpt-6.1-terra", "GPT-6.1 Terra"), haiku = quick("claude-haiku-5-5", "Claude Haiku 5.5");
+    const gpt = provider("openai", [quick("gpt-6.1-sol", "GPT-6.1 Sol"), terra, quick("gpt-6-luna", "GPT-6 Luna")]), anthropic = provider("anthropic", [haiku]);
+    const code = provider("claude-code", [quick("haiku", "Claude Haiku")]);
+    const router = provider("openrouter", [{ ...helium, id: "google/gemini-helium", name: "Google: Gemini Helium" }, { ...terra, id: "openai/gpt-6.1-terra", name: "OpenAI: GPT-6.1 Terra", noRetention: true }, { ...haiku, id: "anthropic/claude-haiku-5.5", name: "Anthropic: Claude Haiku 5.5", noRetention: true }]);
+    const all = [google, gpt, anthropic, code, router];
+    for (const [from, id, to, name] of [
+      ["openai", "gpt-6.1-sol", "gpt-6.1-terra", "GPT-6.1 Terra"],
+      ["anthropic", "claude-opus-5-5", "claude-haiku-5-5", "Claude Haiku 5.5"],
+      ["claude-code", "opus", "haiku", "Claude Haiku"],
+      ["openrouter", "~openai/gpt-sol-latest", "openai/gpt-6.1-terra", "GPT-6.1 Terra"],
+      ["openrouter", "~anthropic/claude-sonnet-latest", "anthropic/claude-haiku-5.5", "Claude Haiku 5.5"],
+      ["openrouter", "google/gemini-4-neon", "google/gemini-helium", "Gemini Helium"],
+    ] as const) assert.deepEqual(suggestForVoice(model(from, id), "medium", all), { kind: "switch", model: model(from, to), effort: "low", name });
+    // A quick one the person picked themselves stays, and only thinks for less long.
+    assert.deepEqual(suggestForVoice(model("openai", "gpt-6-luna"), "medium", all), { kind: "effort", model: model("openai", "gpt-6-luna"), effort: "low", name: "GPT-6 Luna" });
+    assert.equal(suggestForVoice(model("openrouter", "anthropic/claude-haiku-5.5"), "low", all), undefined);
+  });
+
+  it("names models the app really offers", async () => {
+    const { models } = await import("../server/engine/models.ts");
+    const { suggestions } = await import("../src/features/voice/voiceModel.ts");
+    for (const { provider, id } of suggestions) if (provider !== "claude-code") assert.ok(models.getModel(provider, id), `${provider} has ${id}`);
   });
 
   it("is nothing for a chat that stays on this computer", () => {
