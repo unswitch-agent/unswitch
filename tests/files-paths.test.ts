@@ -31,7 +31,7 @@ const {
   isSecretFile,
   realTarget,
 } = await import("../server/files/paths.ts");
-const { isAutoRunOrScript } = await import("../server/files/rules.mjs");
+const { decideHostWrite, isAutoRunOrScript } = await import("../server/files/rules.mjs");
 const { FILE_TOOLS, reviewedFile } = await import("../server/files/tools.ts");
 const { DATA_DIR, defaultDataDir, user } = await import("../server/store/db.ts");
 
@@ -1064,6 +1064,34 @@ it("restores a failed save on a volume without hard links", t => {
   assert.throws(() => withReviewedFile(file, fileTarget(file).identity, () => { throw new Error("Publication failed"); }), /Publication failed/);
   assert.equal(fs.readFileSync(file, "utf8"), "prior contents");
   assert.deepEqual(fs.readdirSync(dir), ["first.txt"]);
+});
+
+it("recognizes a shared folder written with other letter case or accents only when it is the same folder on disk", t => {
+  const base = realTarget(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-folder-names-")));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const root = path.join(base, "Caf\u00e9 Work");
+  fs.mkdirSync(path.join(root, "Documents"), { recursive: true });
+  const grant = { path: root, mode: "write", writePolicy: "ask" } as const;
+  const decide = (folder: string, name: string) => decideHostWrite({ path: path.join(folder, name), grant, content: "text" }).outcome;
+  for (const spelling of ["caf\u00e9 work", "Cafe\u0301 Work", "CAFE\u0301 WORK"]) {
+    const other = path.join(base, spelling);
+    const same = fs.existsSync(other);
+    assert.equal(decide(other, "note.txt"), same ? "ask" : "refuse", spelling);
+    for (const name of [".zshrc", ".ssh/config", "run.sh"]) assert.equal(decide(other, name), "refuse", spelling + " " + name);
+
+    // A folder that only looks the same is not the shared one.
+    const missing = { ...grant, path: path.join(base, "Other", "Caf\u00e9") };
+    assert.equal(decideHostWrite({ path: path.join(base, "Other", "CAFE\u0301", "note.txt"), grant: missing, content: "text" }).outcome, "refuse");
+
+    t.mock.method(os, "homedir", () => root);
+    const reason = unshareable(path.join(other, "Documents"));
+    if (same) assert.equal(reason, null, spelling);
+    assert.ok(unshareable(path.join(other, ".config")), spelling);
+    t.mock.restoreAll();
+  }
+  assert.equal(decide(root, "note.txt"), "ask");
+  assert.equal(decideHostWrite({ path: root + "/../note.txt", grant, content: "text" }).outcome, "refuse");
+  if (process.platform === "darwin") assert.ok(fs.existsSync(path.join(base, "CAFE\u0301 WORK")), "macOS temporary folders ignore case and accents");
 });
 
 it("applies one file policy to new and existing documents across all three folder choices", async t => {

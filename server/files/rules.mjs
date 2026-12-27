@@ -281,6 +281,20 @@ export function folderDestinationRefusal(dst, grantPaths, denied) {
   return null;
 }
 
+/**
+ * The part of `target` below `root`, or null when it is not inside. Both must already be resolved.
+ * `inside()` ignores letter case and accents, but some disks do not. A different spelling of `root`
+ * counts only when it is the same folder on disk. Otherwise the result starts with `..` and is refused.
+ */
+export function relativeInside(root, target) {
+  if (!inside(root, target)) return null;
+  const relative = path.relative(root, target);
+  if (!relative.startsWith("..")) return relative;
+  const depth = path.resolve(root).split(path.sep).length;
+  const names = path.resolve(target).split(path.sep);
+  return realTarget(names.slice(0, depth).join(path.sep)) === realTarget(root) ? names.slice(depth).join(path.sep) : relative;
+}
+
 /** The most specific shared folder containing the target. */
 export function bestGrant(grants, target, caseInsensitive = CASE_INSENSITIVE_FS) {
   let best;
@@ -443,8 +457,7 @@ export function decideHostWrite({
 }) {
   if (grant?.mode !== "write") return { outcome: "refuse", reason: "This folder is shared for reading only." };
   const notes = Boolean(notesRoot && inside(notesRoot, target));
-  const baseRoot = grant?.path && inside(grant.path, target) ? grant.path : notes ? notesRoot : null;
-  const name = baseRoot ? path.relative(baseRoot, target) : target;
+  const name = (grant?.path ? relativeInside(grant.path, target) : null) ?? (notes ? relativeInside(notesRoot, target) : null) ?? target;
   // The kernel handles the path. Only content inspectors need the extension here.
   const ext = !directory && content !== undefined ? path.extname(foldName(path.basename(name))).slice(1) : "";
   const allowedNoteType = !directory && notes && NOTE_FILE_TYPES.has(ext);

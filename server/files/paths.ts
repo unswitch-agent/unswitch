@@ -16,6 +16,7 @@ import {
   isPathWithin,
   isSecretFile,
   realTarget,
+  relativeInside,
   SECRET_BASENAMES,
   SECRET_DIRS,
 } from "./rules.mjs";
@@ -214,10 +215,10 @@ export function unshareable(resolved: string): string | null {
   }
   // Hidden folders directly in the home folder (~/.config, ~/.local, ~/.nvm, ~/.cargo, ...) plus
   // ~/bin, ~/go/bin, ~/Applications, and ~/AppData hold settings, executables, or credentials.
-  if (inside(home, resolved)) {
-    const first = path.relative(home, resolved).split(path.sep)[0] ?? "";
+  const belowHome = relativeInside(home, resolved);
+  if (belowHome !== null) {
     if (
-      first.startsWith(".") ||
+      belowHome.startsWith(".") ||
       insideFolded(path.join(home, "bin"), resolved) ||
       insideFolded(path.join(home, "go", "bin"), resolved) ||
       insideFolded(path.join(home, "Applications"), resolved) ||
