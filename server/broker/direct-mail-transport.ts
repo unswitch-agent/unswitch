@@ -69,7 +69,8 @@ export function buildImapOptions(app: DirectMailAppId, secret: MailTransportAcco
     doSTARTTLS: !ep.imapSecure,
     maxLiteralSize: MAX_INLINE_MAIL_BYTES,
     maxResponseSize: 4 * 1024 * 1024,
-    maxLineLength: 256 * 1024,
+    // A search is answered on one line with a number for every message found. This is enough for 250,000 of them.
+    maxLineLength: 2 * 1024 * 1024,
     maxResponseTokens: 16_384,
     auth,
     logger: false,
