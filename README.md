@@ -206,6 +206,7 @@ tests/          Automated unit and UI test suite (`npm test`)
 ## Documentation
 
 - [Release Notes](RELEASE_NOTES.md) — Highlights and changes by version
+- [Privacy Policy](PRIVACY.md) — What stays on your computer, what each online service receives, and how to delete it
 - [Security Policy & Model](SECURITY.md) — Privacy principles, process isolation, vault encryption, and reporting
 - [Architecture Overview](docs/architecture.md) — Processes, trust boundaries, tool gate, and storage
 - [Proposed Harness Roadmap](docs/harness-roadmap/README.md) — Six phases, feature priorities, requirements, and release criteria
