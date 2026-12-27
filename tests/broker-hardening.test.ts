@@ -3,7 +3,11 @@ import { createHash, createHmac } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { after, describe, it, type TestContext } from "node:test";
+import { encodeStoredEndpoint } from "../server/connectors/mcp-endpoint.ts";
+import { deferred } from "./helpers/deferred.ts";
 import { DesktopAuthority } from "../server/broker/desktop-authority.ts";
 import { desktopCommand } from "../server/broker/desktop-command.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
@@ -666,5 +670,82 @@ rl.on("line", (line) => {
     await assert.rejects(() => vault.writeSecret("openai", "sk-test-123456"), /locked|keychain/i);
     assert.equal(vault.locked, true, "vault must transition to locked=true on keyring failure even when vault.enc does not exist");
     assert.equal(existsSync(vaultFile(dir, "vault.enc")), false, "no vault.enc may be written when keyring failed");
+  });
+});
+
+describe("custom MCP servers over HTTP", { skip: process.platform === "win32" ? "Requires POSIX OS-isolated HTTP egress (macOS Seatbelt or Linux bwrap)" : false }, () => {
+  /** A server that gives every client a session, and notes which ones were ended. */
+  async function mcpServer(t: TestContext, list: (listing: number) => unknown) {
+    const seen = { opened: 0, ended: [] as string[], listings: 0 };
+    const server = createServer(async (req, res) => {
+      if (req.method === "DELETE") {
+        seen.ended.push(String(req.headers["mcp-session-id"]));
+        res.writeHead(200).end();
+        return;
+      }
+      if (req.method !== "POST") { res.writeHead(405).end(); return; }
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const msg = JSON.parse(Buffer.concat(chunks).toString());
+      if (!("id" in msg)) { res.writeHead(202).end(); return; }
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      let result: unknown = {};
+      if (msg.method === "initialize") {
+        headers["mcp-session-id"] = `session-${++seen.opened}`;
+        result = { protocolVersion: msg.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "Fixture", version: "1" } };
+      }
+      if (msg.method === "tools/list") result = { tools: await list(++seen.listings) };
+      res.writeHead(200, headers).end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const { encoded, endpointKey, canonicalUrl } = encodeStoredEndpoint(`http://127.0.0.1:${address.port}/mcp`);
+    const harness = startTestBroker({ dataDir: makeTemp("unswitch-bh-mcp-") });
+    await harness.vault.writeSecret("mcp_endpoint:fixture", encoded);
+    t.after(() => {
+      harness.close();
+      server.closeAllConnections();
+      server.close();
+    });
+    const listTools = (signal?: AbortSignal) => harness.client.call<{ tools: { name: string }[] }>("mcpHttp.op",
+      { action: "listTools", serverId: "fixture", url: canonicalUrl, endpointKey }, { signal });
+    return { seen, listTools };
+  }
+  const inspect = [{ name: "inspect", inputSchema: { type: "object" } }];
+
+  it("ends the session of a server whose list of tools is not valid", async (t) => {
+    const { seen, listTools } = await mcpServer(t, () => [{ name: 7 }]);
+    await assert.rejects(listTools(), /Invalid tool entry/);
+    assert.deepEqual(seen.ended, ["session-1"]);
+  });
+
+  it("opens one session for calls that arrive together", async (t) => {
+    const { seen, listTools } = await mcpServer(t, () => inspect);
+    const answers = await Promise.all([listTools(), listTools(), listTools()]);
+    assert.deepEqual(answers.map(({ tools }) => tools.map((tool) => tool.name)), [["inspect"], ["inspect"], ["inspect"]]);
+    assert.deepEqual(seen, { opened: 1, ended: [], listings: 1 });
+  });
+
+  it("still answers a call that waited for one that was stopped", async (t) => {
+    const listing = deferred(), stopped = deferred();
+    const { seen, listTools } = await mcpServer(t, async (count) => {
+      if (count === 1) {
+        listing.resolve();
+        await stopped.promise;
+      }
+      return inspect;
+    });
+    const controller = new AbortController();
+    const first = listTools(controller.signal);
+    await listing.promise;
+    const second = listTools();
+    controller.abort();
+    await assert.rejects(first);
+    assert.equal((await second).tools[0]?.name, "inspect");
+    stopped.resolve();
+    assert.equal(seen.opened, 2);
+    assert.deepEqual(seen.ended, ["session-1"]);
   });
 });

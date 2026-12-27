@@ -31,8 +31,24 @@ interface HttpMcpEntry {
   generation: number;
 }
 
+interface OpeningHttpMcp extends Pick<HttpMcpEntry, "url" | "useSavedAuth" | "current" | "generation"> {
+  /** Resolves either way. Whoever waits then looks for the client, and opens its own when there is none. */
+  done: Promise<void>;
+}
+
+/** Waits for `work`, but no longer than the caller itself is wanted. */
+async function untilDone(work: Promise<void>, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  let stop!: () => void;
+  const stopped = new Promise<void>((resolve) => { stop = resolve; });
+  signal.addEventListener("abort", stop, { once: true });
+  await Promise.race([work, stopped]).finally(() => signal.removeEventListener("abort", stop));
+  signal.throwIfAborted();
+}
+
 export class BrokerHttpMcpPool {
   private readonly clients = new Map<string, HttpMcpEntry>();
+  private readonly opening = new Map<string, OpeningHttpMcp>();
   private readonly generations = new Map<string, number>();
   private toolsSeq = 0;
 
@@ -114,13 +130,18 @@ export class BrokerHttpMcpPool {
             openGetStream: false,
           }),
         );
-        const tools = await listMcpToolsBounded(client, {
-          signal,
-          maxTools: 40,
-          maxBytes: MAX_HTTP_MCP_TOOLS_BYTES,
-          maxPages: 10,
-        });
-        return { client, tools };
+        try {
+          const tools = await listMcpToolsBounded(client, {
+            signal,
+            maxTools: 40,
+            maxBytes: MAX_HTTP_MCP_TOOLS_BYTES,
+            maxPages: 10,
+          });
+          return { client, tools };
+        } catch (err) {
+          await client.close().catch(() => undefined);
+          throw err;
+        }
       };
 
       if (action === "test") {
@@ -129,17 +150,16 @@ export class BrokerHttpMcpPool {
         return { tools };
       }
 
-      let entry = this.clients.get(serverId);
-      if (
-        !entry ||
-        entry.url !== target ||
-        entry.useSavedAuth !== useSavedAuth ||
-        entry.generation !== generation ||
-        !entry.current() ||
-        entry.client.connectionState !== "connected"
-      ) {
-        await entry?.client.close().catch(() => undefined);
+      const same = (other: Pick<HttpMcpEntry, "url" | "useSavedAuth" | "current" | "generation"> | undefined) =>
+        other?.url === target && other.useSavedAuth === useSavedAuth && other.generation === generation && other.current();
+      const connected = () => {
+        const found = this.clients.get(serverId);
+        return found && same(found) && found.client.connectionState === "connected" ? found : undefined;
+      };
+      const openClient = async (): Promise<HttpMcpEntry> => {
+        const previous = this.clients.get(serverId);
         this.clients.delete(serverId);
+        await previous?.client.close().catch(() => undefined);
         const { client, tools } = await connectClient();
         if (!stillValid()) {
           await client.close().catch(() => undefined);
@@ -152,8 +172,8 @@ export class BrokerHttpMcpPool {
           this.clients.delete(oldestKey);
           void evicted?.client.close().catch(() => undefined);
         }
-        entry = { url: target, useSavedAuth, current, client, tools, toolsRevision: ++this.toolsSeq, generation };
-        this.clients.set(serverId, entry);
+        const opened: HttpMcpEntry = { url: target, useSavedAuth, current, client, tools, toolsRevision: ++this.toolsSeq, generation };
+        this.clients.set(serverId, opened);
         client.onNotification("notifications/tools/list_changed", () => {
           const liveEntry = this.clients.get(serverId);
           if (liveEntry?.client === client) liveEntry.toolsStale = true;
@@ -161,8 +181,28 @@ export class BrokerHttpMcpPool {
         client.onClose(() => {
           if (this.clients.get(serverId)?.client === client) this.clients.delete(serverId);
         });
-      } else {
-        // Refresh LRU recency.
+        return opened;
+      };
+
+      let entry = connected();
+      while (!entry) {
+        const other = this.opening.get(serverId);
+        if (other && same(other)) {
+          // Another call is opening this server. If that one is stopped or fails, this call opens it itself.
+          await untilDone(other.done, signal);
+          authorize();
+          entry = connected();
+          continue;
+        }
+        const work = openClient().finally(() => {
+          if (this.opening.get(serverId) === mine) this.opening.delete(serverId);
+        });
+        const mine: OpeningHttpMcp = { url: target, useSavedAuth, current, generation, done: work.then(() => undefined, () => undefined) };
+        this.opening.set(serverId, mine);
+        entry = await work;
+      }
+      // Refresh LRU recency.
+      if (this.clients.get(serverId) === entry) {
         this.clients.delete(serverId);
         this.clients.set(serverId, entry);
       }
