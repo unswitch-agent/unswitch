@@ -18,7 +18,7 @@ interface Pending {
   layout?: { tree: DockLayout; base: number; tabsOnly: boolean };
   values: Record<string, { base: number; change: CalculatorChange }>;
 }
-interface Session { id: string; saved: Dock | null; pending: Pending; timer?: number; queue: Promise<unknown> }
+interface Session { id: string; saved: Dock | null; pending: Pending; timer?: number; queue: Promise<unknown>; signIn: number }
 
 interface DockState {
   id: string | null;
@@ -42,6 +42,8 @@ const EMPTY: DockState = { id: null, status: "loading", dock: null, save: "saved
 export const useDock = create<DockState>(() => EMPTY);
 
 let current: Session | null = null;
+/** Goes up when the browser is locked. What was not saved before that is never sent after it. */
+let signIn = 0;
 /** The panel used since the last message. One used long before says nothing about what a new message means. */
 let used: string | null = null;
 const editing = new Set<string>();
@@ -118,7 +120,7 @@ async function pull(session: Session): Promise<void> {
 async function push(session: Session): Promise<void> {
   window.clearTimeout(session.timer);
   const { saved, pending } = session;
-  if (!saved || !hasChanges(pending) || isStale(saved, pending)) return;
+  if (session.signIn !== signIn || !saved || !hasChanges(pending) || isStale(saved, pending)) return;
   const { layout } = pending;
   const values = Object.entries(pending.values);
   const changes: DockChange[] = values.map(([panelId, { base, change }]) => ({ op: "set", panelId, revision: base, ...change }));
@@ -153,11 +155,11 @@ async function push(session: Session): Promise<void> {
 const flush = (session: Session) => enqueue(session, () => push(session));
 function schedule(session: Session, wait = SAVE_MS): void {
   window.clearTimeout(session.timer);
-  session.timer = window.setTimeout(() => void flush(session), wait);
+  if (session.signIn === signIn) session.timer = window.setTimeout(() => void flush(session), wait);
 }
 
 export function openDock(id: string): () => void {
-  const session: Session = { id, saved: null, pending: { values: {} }, queue: Promise.resolve() };
+  const session: Session = { id, saved: null, pending: { values: {} }, queue: Promise.resolve(), signIn };
   current = session;
   used = null;
   useDock.setState({ ...EMPTY, id });
@@ -174,7 +176,7 @@ export function openDock(id: string): () => void {
     if (current === session) { current = null; useDock.setState(EMPTY); }
   };
 }
-registerLogoutCleanup(() => { current = null; editing.clear(); useDock.setState(EMPTY); });
+registerLogoutCleanup(() => { signIn++; current = null; editing.clear(); useDock.setState(EMPTY); });
 
 /** Called when the runtime announces a change. Our own saves come back this way too and are already here. */
 export function dockChanged(revision: number | undefined): void {
@@ -197,9 +199,15 @@ export function reloadDock(): void {
 }
 
 /** Makes a change that needs no local preview. A layout that moved on in the meantime is read again once. */
-export async function changeDock(changes: DockChange[]): Promise<Dock | null> {
+export const changeDock = (changes: DockChange[]): Promise<Dock | null> => dockChanger()(changes);
+
+/** Changes the dock that is open now, also when another one is open by the time the change is ready. */
+export function dockChanger(): (changes: DockChange[]) => Promise<Dock | null> {
   const session = current;
-  if (!session) return null;
+  return async changes => session && session.signIn === signIn ? changeIn(session, changes) : null;
+}
+
+async function changeIn(session: Session, changes: DockChange[]): Promise<Dock | null> {
   await flush(session);
   return enqueue(session, async () => {
     for (let attempt = 0; session.saved; attempt++) {

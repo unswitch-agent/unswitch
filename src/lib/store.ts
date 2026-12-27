@@ -38,6 +38,7 @@ import {
   type SignInState,
   type ThinkingEffort,
 } from "@shared/types";
+import type { DockSummary } from "@shared/docks";
 import { type Pages, type TasksPage, withNewer } from "@shared/pages";
 import type { SavedTile } from "@shared/tiles";
 import { create } from "zustand";
@@ -46,7 +47,7 @@ import { lockBrowserData } from "./browserData";
 import { proofMarker } from "./browserProof";
 import { openBrowserData, redeemLaunchKey, takeLaunchKeyFromHash } from "./browserSession";
 import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachments";
-import { ConversationCache, dockDraftKey } from "./conversationCache";
+import { ConversationCache, dockDraftKey, dockDraftKeys } from "./conversationCache";
 import type { ScreenSight } from "@shared/screen";
 import { askedHere, dockFocus, useDockHere } from "./dock-link";
 import { connectEvents, disconnectEvents, inBootstrap, inChat, readWithEvents, withEvents } from "./events";
@@ -186,6 +187,8 @@ interface State {
   removeProject: (id: string) => void;
   replaceProjects: (projects: Project[]) => void;
   removeDockDraft: (dockId: string) => void;
+  /** Every dock there is. What was typed on one that is gone is forgotten here too. */
+  listDocks: () => Promise<DockSummary[]>;
   removeChat: (chatId: string) => void;
   removeChats: (chatIds: string[]) => void;
   upsertChat: (chat: Chat) => void;
@@ -276,6 +279,8 @@ export const useApp = create<State>((set, get) => {
         }
       });
       await Promise.all(workers);
+      // A dock may have been deleted while no event could say so.
+      if (dockDraftKeys(get()).length) await get().listDocks().catch(() => undefined);
       return true;
     } catch (err) {
       if (outdated()) return true;
@@ -747,6 +752,15 @@ export const useApp = create<State>((set, get) => {
       return { projects, ...cache.remove(s, s.projects.filter(p => !ids.has(p.id)).map(p => `new:${p.id}`)) };
     }),
     removeDockDraft: id => set(s => cache.remove(s, [dockDraftKey(id)])),
+    listDocks: async () => {
+      const epoch = sessionEpoch;
+      // A dock made while the list is on its way isn't in it, so only what was typed before that is compared.
+      const typed = dockDraftKeys(get());
+      const { docks } = await api.listDocks();
+      const there = new Set(docks.map(({ id }) => dockDraftKey(id)));
+      if (epoch === sessionEpoch) set(s => cache.remove(s, typed.filter(key => !there.has(key))));
+      return docks;
+    },
     removeChat: id => set(s => ({ ...cache.remove(s, [id]), chats: s.chats.filter(c => c.id !== id) })),
     removeChats: ids => {
       const idSet = new Set(ids);

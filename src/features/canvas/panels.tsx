@@ -1,7 +1,7 @@
 import type { Dock, DockPanel } from "@shared/docks";
 import type { Attachment, Chat } from "@shared/types";
 import { FileQuestion, MessageSquare, NotebookPen, Undo2 } from "lucide-react";
-import { memo, Suspense, useState } from "react";
+import { memo, Suspense, useRef, useState } from "react";
 import { ErrorBoundary, lazyImport } from "@/design/ErrorBoundary";
 import { ArtifactIcon, artifactLabel } from "@/design/icons";
 import { Button, EmptyState, IconButton, Spinner } from "@/design/ui";
@@ -18,7 +18,7 @@ import { relativeTimeMidSentence } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import { CalculatorPanel } from "./CalculatorPanel";
-import { changeDock, putInPanel, useDock } from "./dock-store";
+import { changeDock, dockChanger, putInPanel, useDock } from "./dock-store";
 import { useEditing } from "./hooks";
 import { FilePicker, NotePicker } from "./pickers";
 import { usePanelTitle } from "./titles";
@@ -104,13 +104,23 @@ function NewConversation({ dock }: { dock: Dock }) {
   const draftKey = dockDraftKey(dock.id);
   const pending = useApp(s => s.pendingModels[draftKey] ?? null);
   const effort = useApp(s => s.pendingEfforts[draftKey] ?? null);
+  const made = useRef<Chat>(undefined);
   const start = async (): Promise<Chat | null> => {
-    const chat = await attempt(() => api.createChat(dock.projectId));
+    // The person may open another dock before this is done. The conversation still belongs to this one.
+    const change = dockChanger();
+    // A try that failed halfway left an empty conversation, which the next one uses.
+    const known = useApp.getState().chats.some(({ id }) => id === made.current?.id) ? made.current : undefined;
+    let chat = known ?? await attempt(() => api.createChat(dock.projectId));
     if (!chat) return null;
-    useApp.setState(s => ({ chats: s.chats.some(({ id }) => id === chat.id) ? s.chats : [chat, ...s.chats],
-      loaded: { ...s.loaded, [chat.id]: true }, messages: { ...s.messages, [chat.id]: s.messages[chat.id] ?? [] } }));
-    if (pending || effort) await attempt(() => api.patchChat(chat.id, { model: pending, thinkingEffort: effort }));
-    return await changeDock([{ op: "link", chatId: chat.id }]) ? chat : null;
+    made.current = chat;
+    const { id } = chat;
+    // Another model than the one on screen must never answer, so nothing is sent when this fails.
+    if (known || pending || effort) chat = await attempt(() => api.patchChat(id, { model: pending, thinkingEffort: effort }));
+    if (!chat) return null;
+    const first = chat;
+    useApp.setState(s => ({ chats: s.chats.some(item => item.id === id) ? s.chats.map(item => item.id === id ? first : item) : [first, ...s.chats],
+      loaded: { ...s.loaded, [id]: true }, messages: { ...s.messages, [id]: s.messages[id] ?? [] } }));
+    return await change([{ op: "link", chatId: id }]) ? first : null;
   };
   const send = async (text: string, attachments: Attachment[]) => {
     const chat = await start();
@@ -128,7 +138,7 @@ function NewConversation({ dock }: { dock: Dock }) {
       <PendingPermission />
       <div className="page-foot">
         <Composer draftKey={draftKey} placeholder={t("canvas.chat.placeholder")} onSend={send}
-          onVoice={() => void start().then(chat => { if (chat) useApp.getState().set({ voiceFor: chat.id }); })}
+          onVoice={() => void start().then(chat => { if (chat && useDock.getState().id === dock.id) useApp.getState().set({ voiceFor: chat.id }); })}
           modelSlot={<ModelPicker pending={pending} onPending={model => useApp.getState().setPendingModel(draftKey, model)}
             pendingEffort={effort} onPendingEffort={value => useApp.getState().setPendingEffort(draftKey, value)} />} />
       </div>

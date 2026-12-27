@@ -13,6 +13,8 @@ interface ConversationState {
 
 /** Where the words typed on a dock wait until its first message starts a conversation. */
 export const dockDraftKey = (id: string) => `dock:${id}`;
+export const dockDraftKeys = ({ drafts, pendingModels, pendingEfforts }: Pick<ConversationState, "drafts" | "pendingModels" | "pendingEfforts">) =>
+  Object.keys({ ...drafts, ...pendingModels, ...pendingEfforts }).filter(key => key.startsWith(dockDraftKey("")));
 
 function without<T>(items: Record<string, T>, gone: Set<string>): Record<string, T> {
   const next = { ...items };
@@ -69,7 +71,7 @@ export class ConversationCache {
 
   reconcile(state: ConversationState, { chats, projects, tiles = [] }: Pick<Bootstrap, "chats" | "projects" | "tiles">) {
     const live = new Set<string>(["new", ...chats.map(c => c.id), ...projects.map(p => `new:${p.id}`), ...tiles.map(tile => tile.id)]);
-    // The bootstrap doesn't list docks. A dock's words go when the dock is deleted.
+    // The bootstrap doesn't list docks. See `listDocks` in the store.
     const gone = (key: string) => !live.has(key) && !key.startsWith(dockDraftKey(""));
     const keys = new Set([...this.active.keys(), ...Object.keys(state.drafts), ...Object.keys(state.loaded),
       ...Object.keys(state.messages), ...Object.keys(state.pendingModels), ...Object.keys(state.pendingEfforts)]);

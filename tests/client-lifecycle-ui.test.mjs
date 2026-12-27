@@ -278,6 +278,8 @@ it("a change during a reconnect does not keep the rest of an old list", async t 
   const artifact = id => ({ id, chatId: chat.id, name: id + ".txt" });
   set({ chats: [chat, gone, renamed], artifacts: [artifact("art_gone")] });
   app().setDraft(made.id, "typed at once");
+  for (const id of ["dock_kept", "dock_gone"]) app().setDraft("dock:" + id, "typed there");
+  t.mock.method(api, "listDocks", async () => ({ docks: [{ id: "dock_kept" }] }));
   source.onopen();
   const send = event => source.onmessage({ data: JSON.stringify(event) });
   send({ type: "chat.upsert", chat: { ...renamed, title: "After" } });
@@ -296,6 +298,9 @@ it("a change during a reconnect does not keep the rest of an old list", async t 
   assert.deepEqual(app().artifacts.map(a => a.id), ["art_new", "art_kept"]);
   assert.equal(app().drafts[fresh.id], "typed text");
   assert.equal(app().drafts[made.id], "typed at once");
+  await waitUntil(() => !app().drafts["dock:dock_gone"]);
+  assert.equal(app().drafts["dock:dock_gone"], undefined, "a dock deleted meanwhile takes its unsent text along");
+  assert.equal(app().drafts["dock:dock_kept"], "typed there");
   assert.deepEqual([app().pages.calendar.revision, app().pages.inbox.revision], [3, 2], "the newer one of each page");
   assert.equal(app().setup.done, true, "no event tells about the setup, so a change made here stays");
 });

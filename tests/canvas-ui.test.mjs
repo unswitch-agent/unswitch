@@ -230,6 +230,55 @@ describe("an open dock", () => {
     assert.equal(await dockFocus("another_chat"), undefined);
   });
 
+  it("tries a failed save again after the dock is closed, but not once the browser is locked", async t => {
+    const dock = make();
+    const calc = calculator(dock).id;
+    const close = ds.openDock(dock.id);
+    await until(() => state().status === "ready", "the dock is open");
+    const timers = [];
+    t.mock.method(window, "setTimeout", (run, ms) => timers.push({ run, ms }));
+    const retries = () => timers.filter(({ ms }) => ms === 5_000);
+    offline = true;
+    ds.setCalculator(calc, { quantity: 21 });
+    await until(() => retries().length === 1, "the save has failed");
+    close();
+    await until(() => retries().length === 2, "leaving the dock tried once more");
+    offline = false;
+    retries()[1].run();
+    await until(() => guests(dock.id) === 21, "the change is saved after the dock was left");
+
+    await open(t, dock.id);
+    offline = true;
+    ds.setCalculator(calc, { quantity: 30 });
+    await until(() => retries().length === 3, "the save has failed again");
+    app.getState().clearSensitiveState();
+    offline = false;
+    sent = [];
+    retries()[2].run();
+    await wait(30);
+    assert.deepEqual(sent, []);
+    assert.equal(guests(dock.id), 21);
+    assert.equal(retries().length, 3);
+  });
+
+  it("forgets what was typed on a dock that was deleted while this window was away", async t => {
+    const [kept, gone] = [make(), make()];
+    const typed = () => Object.keys({ ...app.getState().drafts, ...app.getState().pendingModels });
+    app.getState().setDraft(`dock:${kept.id}`, "kept");
+    app.getState().setDraft(`dock:${gone.id}`, "gone");
+    app.getState().setPendingModel(`dock:${gone.id}`, { provider: "sample", id: "small" });
+    t.after(() => app.setState({ drafts: {}, pendingModels: {} }));
+    store.deleteDock(db.LOCAL_USER, gone.id);
+    offline = true;
+    await assert.rejects(app.getState().listDocks());
+    assert.ok(typed().includes(`dock:${gone.id}`), "a list that could not be read says nothing");
+    offline = false;
+    const listing = app.getState().listDocks();
+    app.getState().setDraft("dock:made_meanwhile", "new");
+    await listing;
+    assert.deepEqual(typed(), [`dock:${kept.id}`, "dock:made_meanwhile"]);
+  });
+
   // ---------- Results from the chat ----------
 
   /** Saved files as both sides know them. */
@@ -330,6 +379,81 @@ describe("an open dock", () => {
     assert.match(text(), /Hotel cost was added to this dock/);
     assert.equal(showing(), "Venue cost");
     await click("Show", () => showing() === "Hotel cost");
+  });
+
+  it("hides a panel added while another one fills the view", async t => {
+    const dock = make();
+    await page(t, `/canvas/${dock.id}`, () => document.querySelector("h1"));
+    await act(async () => { assistant(dock.id, [{ op: "open", panel: { type: "calculator", calculator: { ...VENUES, title: "Hotel cost" } } }]); });
+    await shown(() => button("Show"), "the notice appears");
+    const added = document.getElementById(`panel-${state().added}`);
+    assert.equal(added.style.visibility, "hidden");
+    assert.equal(added.inert, true);
+  });
+
+  /** What the first message of a dock asks of the server, with a conversation the test makes when it likes. */
+  async function firstMessage(t, id, { model } = {}) {
+    const { api } = await import("../src/lib/api.ts");
+    const made = { title: "New chat", projectId: null, createdAt: 1, updatedAt: 1, model: null, pinned: false, memoryPaused: false, running: false, waiting: null, preview: "" };
+    const creating = [];
+    t.mock.method(api, "createChat", () => { const next = Promise.withResolvers(); creating.push(next); return next.promise; });
+    const patch = t.mock.method(api, "patchChat", async (chatId, change) => ({ ...made, id: chatId, ...change }));
+    const sends = [];
+    const { send } = app.getState();
+    t.after(() => app.setState({ send }));
+    app.setState({ drafts: { [`dock:${id}`]: "For this dock" }, pendingModels: model ? { [`dock:${id}`]: model } : {}, pendingEfforts: {},
+      send: async (chatId, text) => { sends.push([chatId, text, app.getState().chats.find(item => item.id === chatId)?.model ?? null]); return chatId; } });
+    const answer = async chatId => {
+      const chat = { ...made, id: chatId };
+      db.user().chats.push(chat);
+      await act(async () => { creating.at(-1).resolve(chat); await wait(20); });
+    };
+    const press = () => act(async () => { document.querySelector(".composer-send").dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
+    return { creating, patch, sends, answer, press };
+  }
+
+  it("links a first message to the dock it was written on, also when another one is open by then", async t => {
+    const [first, second] = [make([]), make([])];
+    const { sends, answer, press } = await firstMessage(t, first.id);
+    const [{ createRoot }, { MemoryRouter }, { Tooltip }, { PanelBody }] = await Promise.all([import("react-dom/client"), import("react-router"), import("radix-ui"),
+      import("../src/features/canvas/panels.tsx")]);
+    let close = ds.openDock(first.id);
+    t.after(() => close());
+    await until(() => state().status === "ready", "the first dock is open");
+    const root = createRoot(document.querySelector("#root"));
+    t.after(() => act(async () => root.unmount()));
+    await act(async () => { root.render(el(MemoryRouter, {}, el(Tooltip.Provider, {}, el(PanelBody, { id: ds.chatPanelOf(first) })))); });
+    await press();
+    await act(async () => { close(); close = ds.openDock(second.id); });
+    await until(() => state().dock?.id === second.id, "the second dock is open");
+    await answer("chat_first");
+    await act(() => until(() => sends.length, "the message is sent"));
+    assert.equal(saved(first.id).chatId, "chat_first");
+    assert.equal(saved(second.id).chatId, null);
+    assert.deepEqual(sends, [["chat_first", "For this dock", null]]);
+  });
+
+  it("sends a first message only with the model that was chosen, and uses the same conversation when it is tried again", async t => {
+    const dock = make([]);
+    const model = { provider: "sample", id: "small" };
+    await page(t, `/canvas/${dock.id}`, () => document.querySelector(".composer-send"));
+    const { creating, patch, sends, answer, press } = await firstMessage(t, dock.id, { model });
+    await act(() => wait(5));
+    patch.mock.mockImplementationOnce(async () => { throw new Error("That model is not available."); });
+    await press();
+    await answer("chat_model");
+    await shown(() => app.getState().toasts.length, "the problem is shown");
+    assert.deepEqual(sends, []);
+    assert.equal(saved(dock.id).chatId, null);
+    assert.equal(app.getState().drafts[`dock:${dock.id}`], "For this dock", "the words are still there");
+
+    // The live connection has brought the empty conversation by now.
+    await act(async () => app.setState({ chats: [db.user().chats.find(({ id }) => id === "chat_model")] }));
+    await press();
+    await shown(() => sends.length, "the message is sent");
+    assert.equal(creating.length, 1);
+    assert.deepEqual(sends, [["chat_model", "For this dock", model]], "the message goes out for the model that was chosen");
+    assert.equal(saved(dock.id).chatId, "chat_model");
   });
 
   it("opens results and notes from the chat here, but not while Voice Mode covers the dock", async t => {

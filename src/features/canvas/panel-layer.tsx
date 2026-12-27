@@ -54,6 +54,8 @@ export const PanelLayer = memo(function PanelLayer({ ids, title, onUse, children
     place();
     return () => { listeners.delete(place); window.removeEventListener("resize", place); };
   }, []);
+  // A panel added while another fills the view has no slot of its own, and must not cover that one.
+  useLayoutEffect(placePanels, [ids]);
   return (
     // `clip`, not `hidden`: focusing a field or scrolling to a card can still scroll a hidden box, which shifts every panel.
     <div ref={layer} className="canvas-panels pointer-events-none absolute inset-0 overflow-clip">

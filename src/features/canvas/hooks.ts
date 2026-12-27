@@ -97,7 +97,7 @@ export function useDocks(): { docks: DockSummary[] | null; failed: boolean; relo
   const latest = useRef(0);
   const reload = useCallback(() => {
     const request = ++latest.current;
-    api.listDocks().then(({ docks: list }) => { if (request === latest.current) { setDocks(list); setFailed(false); } },
+    useApp.getState().listDocks().then(list => { if (request === latest.current) { setDocks(list); setFailed(false); } },
       () => { if (request === latest.current) setFailed(true); });
   }, []);
   useEffect(reload, [reload, revisions, settings]);

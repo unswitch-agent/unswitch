@@ -83,6 +83,7 @@ export function DeleteDock({ dock, onClose, onDeleted }: { dock: DockSummary; on
     const done = await attempt(() => api.deleteDock(dock.id));
     setBusy(false);
     if (!done) return;
+    useApp.getState().removeDockDraft(dock.id);
     onClose();
     onDeleted?.();
   };
