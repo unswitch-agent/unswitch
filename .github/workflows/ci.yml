@@ -26,9 +26,9 @@ permissions:
   contents: read
 
 jobs:
-  # Decides what this run can leave out. A pull request leaves the Mac jobs to the merge queue when it changes
-  # nothing made for a Mac (scripts/ci-mac-jobs.mjs). The queue and main skip tests that already passed on
-  # exactly these files (scripts/ci-tested-tree.mjs). Releases and manual runs leave nothing out.
+  # Decides what this run can leave out. A pull request leaves the Mac jobs and the approval regression check to
+  # the merge queue when it cannot change their result (scripts/ci-pull-request.mjs). The queue and main skip tests
+  # that already passed on exactly these files (scripts/ci-tested-tree.mjs). Releases and manual runs leave nothing out.
   # A failed or unclear lookup leaves its output unset, and the jobs then run.
   earlier:
     name: Decide which jobs this run needs
@@ -42,7 +42,8 @@ jobs:
       linux_passed: ${{ steps.lookup.outputs.linux_passed }}
       windows_passed: ${{ steps.lookup.outputs.windows_passed }}
       macos_passed: ${{ steps.lookup.outputs.macos_passed }}
-      defer_mac: ${{ steps.mac.outputs.defer_mac }}
+      defer_mac: ${{ steps.queue.outputs.defer_mac }}
+      defer_approval_check: ${{ steps.queue.outputs.defer_approval_check }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -59,13 +60,13 @@ jobs:
           TREE: ${{ steps.files.outputs.tree }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci-tested-tree.mjs
-      - name: Look for changes that need a Mac
-        id: mac
+      - name: Decide what to leave to the merge queue
+        id: queue
         if: github.event_name == 'pull_request'
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/ci-mac-jobs.mjs
+        run: node scripts/ci-pull-request.mjs
 
   secrets:
     if: github.event_name != 'schedule'
@@ -111,6 +112,30 @@ jobs:
       - run: npm run check
       - name: Check rendered typography in Chrome
         run: UNSWITCH_TEST_CHROME=1 npm run check:typography
+      - name: Files the app starts from are committed
+        run: sh scripts/check-committed-files.sh
+      - name: Lint shell scripts
+        run: |
+          for file in install.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start; do sh -n "$file"; done
+          for file in install.sh scripts/prepare-guest-toolchains.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh; do bash -n "$file"; done
+          shellcheck -S error install.sh scripts/prepare-guest-toolchains.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
+
+  # Plants faults in approval code and requires a named test to notice each one. `linux` requires this job.
+  approval-regressions:
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || needs.earlier.outputs.defer_approval_check != 'true')
+    needs: earlier
+    name: Approval regression check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.24.0'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - name: Install bubblewrap for document sandbox mutation checks
         run: |
           set -euo pipefail
@@ -126,13 +151,6 @@ jobs:
           fi
       - name: Require runtime approval regressions to fail their replay assertions
         run: npm run check:authorization-mutations
-      - name: Files the app starts from are committed
-        run: sh scripts/check-committed-files.sh
-      - name: Lint shell scripts
-        run: |
-          for file in install.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start; do sh -n "$file"; done
-          for file in install.sh scripts/prepare-guest-toolchains.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh; do bash -n "$file"; done
-          shellcheck -S error install.sh scripts/prepare-guest-toolchains.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
 
   policy-verification:
     if: (github.event_name != 'pull_request' || needs.earlier.outputs.defer_mac != 'true') && (github.event_name != 'merge_group' || needs.earlier.outputs.macos_passed != 'true')
@@ -538,18 +556,24 @@ jobs:
           ! printf '%s\n' "$entitlements" | grep -q 'com.apple.security.cs.allow-unsigned-executable-memory'
 
   # Keep the protected check names while letting each leg be retried independently.
-  # Tests may only be skipped when `earlier` found a pass on the same files, and Mac jobs also when it left them
-  # to the merge queue. Each check records its own pass before it reports. The queue merges as soon as the
-  # required checks report, so a record that a later job wrote could come too late for the push to main.
+  # Tests may only be skipped when `earlier` found a pass on the same files. The Mac jobs and the approval check may
+  # also be skipped when it left them to the merge queue. Each check records its own pass before it reports. The
+  # queue merges as soon as the required checks report, so a record that a later job wrote could come too late for
+  # the push to main.
   # Every job of a run checks out the same commit, so its tree names what they all tested.
   linux:
     if: always() && github.event_name != 'schedule'
     name: ubuntu-24.04
-    needs: [earlier, guest-linux, test-linux]
+    needs: [earlier, guest-linux, test-linux, approval-regressions]
     runs-on: ubuntu-latest
     steps:
-      - run: test "$BUILD" = success && { test "$TESTS" = success || test "$TESTS/$PASSED" = skipped/true; }
+      - run: |
+          test "$BUILD" = success
+          test "$TESTS" = success || test "$TESTS/$PASSED" = skipped/true
+          test "$APPROVALS" = success || test "$APPROVALS/$DEFERRED" = skipped/true
         env:
+          APPROVALS: ${{ needs.approval-regressions.result }}
+          DEFERRED: ${{ needs.earlier.outputs.defer_approval_check }}
           BUILD: ${{ needs.guest-linux.result }}
           TESTS: ${{ needs.test-linux.result }}
           PASSED: ${{ needs.earlier.outputs.linux_passed }}
@@ -636,7 +660,7 @@ jobs:
   verdict:
     name: CI verdict
     if: always() && github.event_name != 'schedule'
-    needs: [earlier, secrets, static-analysis, policy-verification, guest-linux, guest-macos, test-linux, test-windows, wsl, test-macos, package-macos, linux, windows, macos]
+    needs: [earlier, secrets, static-analysis, approval-regressions, policy-verification, guest-linux, guest-macos, test-linux, test-windows, wsl, test-macos, package-macos, linux, windows, macos]
     runs-on: ubuntu-latest
     steps:
       - name: Require every CI and release check to have succeeded
@@ -646,8 +670,8 @@ jobs:
         shell: node {0}
         run: |
           const jobs = JSON.parse(process.env.RESULTS);
-          const required = ["earlier", "secrets", "static-analysis", "policy-verification", "guest-linux", "guest-macos", "test-linux",
-            "test-windows", "wsl", "test-macos", "package-macos", "linux", "windows", "macos"];
+          const required = ["earlier", "secrets", "static-analysis", "approval-regressions", "policy-verification", "guest-linux", "guest-macos",
+            "test-linux", "test-windows", "wsl", "test-macos", "package-macos", "linux", "windows", "macos"];
           const mac = ["guest-macos", "test-macos", "package-macos", "policy-verification"];
           const found = jobs.earlier?.outputs ?? {};
           const maySkip = [
@@ -655,6 +679,7 @@ jobs:
             ...(found.windows_passed === "true" ? ["test-windows"] : []),
             ...(found.macos_passed === "true" ? (process.env.EVENT === "merge_group" ? mac : ["test-macos"]) : []),
             ...(process.env.EVENT === "pull_request" && found.defer_mac === "true" ? mac : []),
+            ...(process.env.EVENT === "pull_request" && found.defer_approval_check === "true" ? ["approval-regressions"] : []),
           ];
           const failed = required.filter(name => jobs[name]?.result !== "success" && !(maySkip.includes(name) && jobs[name]?.result === "skipped"));
           if (failed.length || Object.keys(jobs).length !== required.length) {

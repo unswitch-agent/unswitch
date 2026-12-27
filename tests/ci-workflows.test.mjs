@@ -11,7 +11,8 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
 import { changedFiles, selectLanguages } from "../scripts/ci-codeql.mjs";
-import { MAC_INPUTS, macFiles } from "../scripts/ci-mac-jobs.mjs";
+import { MAC_INPUTS, approvalFiles, macFiles } from "../scripts/ci-pull-request.mjs";
+import { APPROVAL_INPUTS } from "../scripts/check-authorization-mutations.mjs";
 import { fileFilterSetup, importRuntime, runBounded } from "../scripts/ci-wsl.mjs";
 import { passingRun } from "../scripts/ci-tested-tree.mjs";
 import { LONG_POLICY_CHECKS, POLICY_PROOF_INPUTS, policyProofKey } from "../scripts/policy-proof-key.mjs";
@@ -103,6 +104,7 @@ test("jobs are left out only after a pass on the same files, or for the merge qu
       assert.deepEqual(leftOut(event, { linux_passed: value, windows_passed: value, macos_passed: value, defer_mac: value }), [], event);
     }
     assert.deepEqual(leftOut(event, { linux_passed: "true" }), ["test-linux"]);
+    assert.deepEqual(leftOut(event, { defer_approval_check: "true" }), event === "pull_request" ? ["approval-regressions"] : [], event);
     assert.deepEqual(leftOut(event, { windows_passed: "true" }), ["test-windows"]);
   }
   assert.deepEqual(leftOut("pull_request", { defer_mac: "true" }), sorted(MAC_JOBS));
@@ -110,7 +112,7 @@ test("jobs are left out only after a pass on the same files, or for the merge qu
   assert.deepEqual(leftOut("merge_group", { macos_passed: "true" }), sorted(MAC_JOBS));
   // On main the others still run, because they fill the caches that pull requests and the queue read.
   assert.deepEqual(leftOut("push", { macos_passed: "true" }), ["test-macos"]);
-  for (const name of ["test-linux", "test-windows", ...MAC_JOBS]) assert.ok([jobs[name].needs].flat().includes("earlier"), name);
+  for (const name of ["test-linux", "test-windows", "approval-regressions", ...MAC_JOBS]) assert.ok([jobs[name].needs].flat().includes("earlier"), name);
   // The scheduled run refreshes these, so the job they wait for must run then too.
   assert.equal(jobs.earlier.if, undefined);
   for (const name of ["guest-linux", "guest-macos", "policy-verification"]) assert.ok(!leftOut("schedule", {}).includes(name), name);
@@ -122,13 +124,14 @@ test("jobs are left out only after a pass on the same files, or for the merge qu
   assert.equal(looks("push", "refs/heads/main", true), false);
   assert.equal(looks("push", "refs/tags/v1.0.0", true), false);
   for (const event of ["pull_request", "workflow_dispatch", "schedule"]) assert.equal(looks(event, "refs/heads/main"), false, event);
-  // Only a pull request leaves the Mac jobs to the queue.
-  assert.equal(step("mac").if, "github.event_name == 'pull_request'");
-  for (const id of ["lookup", "mac"]) assert.equal(step(id)["continue-on-error"], true);
+  // Only a pull request leaves jobs to the queue.
+  assert.equal(step("queue").if, "github.event_name == 'pull_request'");
+  for (const id of ["lookup", "queue"]) assert.equal(step(id)["continue-on-error"], true);
   assert.match(step("files").run, /git rev-parse 'HEAD\^\{tree\}'/);
   // Compares a pull request with the first parent of the merge commit under test.
   assert.equal(jobs.earlier.steps[0].with["fetch-depth"], 2);
-  assert.deepEqual(jobs.earlier.outputs, { tree: "${{ steps.files.outputs.tree }}", defer_mac: "${{ steps.mac.outputs.defer_mac }}",
+  assert.deepEqual(jobs.earlier.outputs, { tree: "${{ steps.files.outputs.tree }}",
+    ...Object.fromEntries(["defer_mac", "defer_approval_check"].map(name => [name, "${{ steps.queue.outputs." + name + " }}"])),
     ...Object.fromEntries(["linux", "windows", "macos"].map(name => [name + "_passed", "${{ steps.lookup.outputs." + name + "_passed }}"])) });
 
   const [check] = jobs.verdict.steps;
@@ -136,7 +139,7 @@ test("jobs are left out only after a pass on the same files, or for the merge qu
     RESULTS: JSON.stringify(Object.fromEntries(jobs.verdict.needs.map(name =>
       [name, { result: skipped.includes(name) ? result : "success", outputs: name === "earlier" ? outputs : {} }]))) } }).status;
   for (const [event, outputs] of [["push", { linux_passed: "true" }], ["push", { windows_passed: "true" }], ["push", { macos_passed: "true" }],
-    ["merge_group", { macos_passed: "true" }], ["pull_request", { defer_mac: "true" }]]) {
+    ["merge_group", { macos_passed: "true" }], ["pull_request", { defer_mac: "true" }], ["pull_request", { defer_approval_check: "true" }]]) {
     const skipped = leftOut(event, outputs);
     assert.equal(verdict(event, outputs, skipped), 0, event + JSON.stringify(outputs));
     assert.equal(verdict(event, outputs, skipped, "failure"), 1);
@@ -144,7 +147,10 @@ test("jobs are left out only after a pass on the same files, or for the merge qu
     assert.equal(verdict(event, {}, skipped), 1);
   }
   assert.equal(verdict("push", { macos_passed: "true" }, MAC_JOBS), 1);
-  for (const event of ["merge_group", "push"]) assert.equal(verdict(event, { defer_mac: "true" }, MAC_JOBS), 1, event);
+  for (const event of ["merge_group", "push"]) {
+    assert.equal(verdict(event, { defer_mac: "true" }, MAC_JOBS), 1, event);
+    assert.equal(verdict(event, { defer_approval_check: "true" }, ["approval-regressions"]), 1, event);
+  }
 });
 
 test("the protected platform checks fail unless their tests passed now or before, or the queue will run them", { skip: process.platform === "win32" }, t => {
@@ -155,7 +161,7 @@ test("the protected platform checks fail unless their tests passed now or before
     return spawnSync("bash", ["-e", "-c", step.run], { env: { PATH: "/usr/bin:/bin", GITHUB_STEP_SUMMARY: summary,
       ...Object.fromEntries(Object.keys(step.env).map(key => [key, ""])), ...env } }).status;
   };
-  for (const [name, others] of [["linux", ["BUILD"]], ["windows", ["BUILD", "RUNTIME"]], ["macos", ["BUILD", "PACKAGE", "POLICY"]]]) {
+  for (const [name, others] of [["linux", ["BUILD", "APPROVALS"]], ["windows", ["BUILD", "RUNTIME"]], ["macos", ["BUILD", "PACKAGE", "POLICY"]]]) {
     assert.equal(jobs[name].steps[0].env.PASSED, "${{ needs.earlier.outputs." + name + "_passed }}");
     const green = Object.fromEntries(others.map(key => [key, "success"]));
     assert.equal(check(name, { ...green, TESTS: "success" }), 0);
@@ -167,6 +173,10 @@ test("the protected platform checks fail unless their tests passed now or before
         assert.notEqual(check(name, { ...green, TESTS: "success", [key]: result }), 0, name + " " + key + " " + result);
       }
     }
+  }
+  assert.equal(jobs.linux.steps[0].env.DEFERRED, "${{ needs.earlier.outputs.defer_approval_check }}");
+  for (const [APPROVALS, DEFERRED, status] of [["skipped", "true", 0], ["skipped", "", 1], ["failure", "true", 1], ["cancelled", "true", 1]]) {
+    assert.equal(check("linux", { BUILD: "success", TESTS: "success", APPROVALS, DEFERRED }), status, APPROVALS + DEFERRED);
   }
   const skipped = { BUILD: "skipped", TESTS: "skipped", PACKAGE: "skipped", POLICY: "skipped" };
   assert.equal(jobs.macos.steps[0].env.DEFERRED, "${{ needs.earlier.outputs.defer_mac }}");
@@ -201,6 +211,7 @@ test("the merge queue runs every workflow that reports a protected check", () =>
   // Nobody is watching when the queue merges, so a check outside the protected ones must be part of one.
   assert.ok(jobs.macos.needs.includes("policy-verification"));
   assert.ok(jobs.windows.needs.includes("wsl"));
+  assert.ok(jobs.linux.needs.includes("approval-regressions"));
 });
 
 test("only a pull request or queue run of this repository counts as an earlier pass", async () => {
@@ -272,7 +283,14 @@ test("a change needs a Mac when it touches native code, a Mac job's inputs or a 
   assert.deepEqual(needs({}), ["tests/old.test.mjs"]);
 });
 
-test("a pull request leaves the Mac jobs to the queue only when its branch has one and nothing needs a Mac", { skip: process.platform === "win32" }, async t => {
+test("the approval regression check runs for every file it plants a fault in or relies on", () => {
+  for (const file of APPROVAL_INPUTS) assert.ok(existsSync(file), file);
+  const source = readFileSync("scripts/check-authorization-mutations.mjs", "utf8");
+  for (const [, file] of source.matchAll(/"((?:server|shared|plugins|src|tests)\/[^"*]+\.(?:ts|tsx|mjs))"/g)) assert.ok(APPROVAL_INPUTS.includes(file), file);
+  for (const { runtime } of JSON.parse(readFileSync("formal/invariants.json", "utf8")).models) assert.ok(!runtime || APPROVAL_INPUTS.includes(runtime), runtime);
+});
+
+test("a pull request leaves jobs to the queue only when its branch has one and the change cannot affect them", { skip: process.platform === "win32" }, async t => {
   const { root, git, commit } = repository(t);
   commit({ "app.ts": "1\n" });
   const main = git("rev-parse", "--abbrev-ref", "HEAD");
@@ -282,16 +300,19 @@ test("a pull request leaves the Mac jobs to the queue only when its branch has o
     git("checkout", "-q", main);
     git("merge", "-q", "--no-ff", "-m", "fixture", "change");
   };
-  const decide = rules => runCiScript(t, "scripts/ci-mac-jobs.mjs", { cwd: root, env: { GITHUB_BASE_REF: "release/next" },
+  const decide = rules => runCiScript(t, "scripts/ci-pull-request.mjs", { cwd: root, env: { GITHUB_BASE_REF: "release/next" },
     reply: url => url === "/repos/example/repo/rules/branches/release%2Fnext" ? rules : undefined });
   const queue = [{ type: "deletion" }, { type: "merge_queue" }];
   assert.deepEqual(await decide(queue), [1, ""]); // Not a merge commit.
   merge({ "app.ts": "2\n" });
-  assert.deepEqual(await decide(queue), [0, "defer_mac=true\n"]);
+  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ndefer_approval_check=true\n"]);
   assert.deepEqual(await decide([{ type: "deletion" }]), [0, ""]);
   assert.deepEqual(await decide(undefined), [1, ""]);
   merge({ "app.ts": "3\n", "packaging/mac/build.sh": "a\n" });
-  assert.deepEqual(await decide(queue), [0, ""]);
+  assert.deepEqual(await decide(queue), [0, "defer_approval_check=true\n"]);
+  merge({ "app.ts": "4\n", "server/engine/session.ts": "a\n" });
+  assert.deepEqual(await decide(queue), [0, "defer_mac=true\n"]);
+  assert.deepEqual(approvalFiles("HEAD^1", "HEAD", root), ["server/engine/session.ts"]);
 });
 
 test("a release grants CI every permission its jobs ask for", () => {
@@ -505,7 +526,7 @@ test("protected checks retain full platform coverage and independent retry bound
   assert.equal(jobs.windows.name, "windows-latest");
   assert.equal(jobs.macos.name, "macos-latest");
   assert.equal(jobs.linux.name, "ubuntu-24.04");
-  assert.deepEqual(jobs.linux.needs, ["earlier", "guest-linux", "test-linux"]);
+  assert.deepEqual(jobs.linux.needs, ["earlier", "guest-linux", "test-linux", "approval-regressions"]);
   assert.deepEqual(jobs.windows.needs, ["earlier", "guest-linux", "test-windows", "wsl"]);
   assert.deepEqual(jobs.macos.needs, ["earlier", ...MAC_JOBS]);
   assert.equal(jobs["test-windows"].needs, "earlier");
@@ -528,6 +549,7 @@ test("protected checks retain full platform coverage and independent retry bound
     assert.ok(commands(name).some(cmd => cmd.endsWith("scripts/smoke-guest.mjs")));
   }
   assert.ok(commands("static-analysis").includes("npm audit --audit-level=high"));
+  assert.ok(commands("approval-regressions").includes("npm run check:authorization-mutations"));
   assert.ok(commands("package-macos").some(cmd => cmd.includes("codesign --verify")));
   assert.ok(jobs.wsl.steps.some(step => step.if === "inputs.release" && step.run?.endsWith("scripts/smoke-wsl-release.mjs")));
 });
