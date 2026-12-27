@@ -198,56 +198,75 @@ function latestStatusLabelFor(items: readonly ActivityItem[], activeStep: Activi
   return null;
 }
 
+/**
+ * A part and a message are replaced when they change, never edited. So the step made from one is kept
+ * with it, and stays the same object while a reply streams: what shows a step can skip unchanged ones.
+ */
+const stepOfPart = new WeakMap<Part, { from: string; item: ActivityItem }>();
+const partitionOf = new WeakMap<ChatMessage, MessagePartition>();
+
+function keptStep(part: Part, from: string, make: () => ActivityItem): ActivityItem {
+  const kept = stepOfPart.get(part);
+  if (kept?.from === from) return kept.item;
+  const item = make();
+  stepOfPart.set(part, { from, item });
+  return item;
+}
+
+function partitionOfMessage(message: ChatMessage): MessagePartition {
+  let partition = partitionOf.get(message);
+  if (!partition) partitionOf.set(message, partition = partitionMessageParts(message));
+  return partition;
+}
+
 export function partitionMessageParts(message: Pick<ChatMessage, "id" | "parts" | "status" | "createdAt">): MessagePartition {
   const parts = message.parts ?? [];
   const streaming = message.status === "streaming";
   const chatParts: Part[] = [];
   const activityItems: ActivityItem[] = [];
+  const from = `${message.id} ${message.createdAt} ${streaming}`;
 
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     if (!part) continue;
     if (part.type === "thinking") {
       if (!part.text.trim() && part.status !== "streaming") continue;
-      const { title } = splitThoughtTitleAndBody(part.text, part.title);
-      activityItems.push({
+      activityItems.push(keptStep(part, from, () => ({
         id: part.id,
         messageId: message.id,
         kind: "thought",
         createdAt: part.createdAt ?? message.createdAt,
         durationMs: part.durationMs,
         status: part.status === "streaming" && streaming ? "streaming" : "done",
-        title,
+        title: splitThoughtTitleAndBody(part.text, part.title).title,
         text: part.text,
         source: "thinking",
-      });
+      })));
       continue;
     }
     if (part.type === "activity") {
-      const kind = classifyToolCategory(part);
-      activityItems.push({
+      activityItems.push(keptStep(part, from, () => ({
         id: part.id,
         messageId: message.id,
-        kind,
+        kind: classifyToolCategory(part),
         createdAt: part.startedAt ?? message.createdAt,
         durationMs: part.trace?.durationMs,
         status: part.status,
         part,
-      });
+      })));
       continue;
     }
     if (part.type === "text" && isIntermediateNarration(parts, i, streaming)) {
-      const { title } = splitThoughtTitleAndBody(part.text);
-      activityItems.push({
+      activityItems.push(keptStep(part, from, () => ({
         id: part.id,
         messageId: message.id,
         kind: "thought",
         createdAt: message.createdAt,
         status: "done",
-        title,
+        title: splitThoughtTitleAndBody(part.text).title,
         text: part.text,
         source: "narration",
-      });
+      })));
       continue;
     }
     chatParts.push(part);
@@ -314,7 +333,7 @@ export function buildConversationActivity(messages: readonly ChatMessage[]): Con
       continue;
     }
     if (msg.liveDesktop) continue;
-    const partition = partitionMessageParts(msg);
+    const partition = partitionOfMessage(msg);
     if (!partition.hasActivity) continue;
     turns.push({
       messageId: msg.id,

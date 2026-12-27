@@ -34,6 +34,37 @@ describe("voice speech segmenter", () => {
     );
   });
 
+  it("says every word of a long sentence, with or without spaces", async () => {
+    const { toSpokenSentences } = await import("../shared/voice-speech.ts");
+    const unbroken = Array.from({ length: 600 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join("");
+    const pieces = toSpokenSentences(unbroken, true).sentences;
+    assert.equal(pieces.join(""), `${unbroken}.`);
+    assert.ok(pieces.every(piece => piece.length <= 280));
+
+    const words = Array.from({ length: 120 }, (_, i) => `word${i}`).join(" ");
+    const spoken = toSpokenSentences(words, true).sentences;
+    assert.equal(spoken.join(" "), `${words}.`);
+    assert.ok(spoken.length > 1 && spoken.every(piece => piece.length <= 280));
+
+    // A cut never lands inside a character, and a lone mark is never a sentence of its own.
+    const emoji = "\u{1F600}".repeat(200);
+    assert.ok(toSpokenSentences(`a${emoji}`, true).sentences.every(piece => piece.isWellFormed()));
+    assert.ok(toSpokenSentences("x".repeat(280), true).sentences.every(piece => /[\p{L}\p{N}]/u.test(piece)));
+  });
+
+  it("ends a sentence at a full-width mark, and never says one twice while text arrives", () => {
+    const full = "\u4eca\u5929\u7684\u4f1a\u8bae\u5728\u4e0b\u5348\u4e09\u70b9\u5f00\u59cb\u8bf7\u51c6\u65f6\u3002\u201c\u6240\u6709\u6587\u4ef6\u90fd\u5df2\u7ecf\u51c6\u5907\u597d\u4e86\u5417\uff1f\u201d\u4ed6\u5728\u7535\u5b50\u90ae\u4ef6\u91cc\u8fd9\u6837\u95ee\u5927\u5bb6\u3002";
+    const sentences = [full.slice(0, 16), full.slice(16, 30), full.slice(30)];
+    assert.deepEqual(splitSentences(full), sentences);
+    const expected = sentences.map(sentence => sentence.replace(/[\u201c\u201d]/g, '"'));
+    const seg = new SpeechSegmenter();
+    const emitted: string[] = [];
+    for (let i = 1; i < full.length; i++) emitted.push(...seg.push(full.slice(0, i), false));
+    assert.ok(emitted.length >= 1, "speech starts before the reply is complete");
+    emitted.push(...seg.push(full, true));
+    assert.deepEqual(emitted, expected);
+  });
+
   it("stays prefix-monotonic across headings, single line breaks, bare URLs, inline code, and links", async () => {
     const { toSpokenSentences } = await import("../shared/voice-speech.ts");
     const samples = [

@@ -649,6 +649,14 @@ test("Live speech to first action and playback, muted boundaries, replacement an
   assert.equal(output.at(-1).source.stopped, true);
   assert.equal(tracks.at(-1).enabled, true);
   assert.equal(requests.length, beforeManual, "manual interruption never approves, stops the chat or sends a voice hold");
+  // A permission the vault asks for closes the microphone too, so no word is taken as a new request.
+  const permission = { id: "permission_fixture_01", chatId, provider: "ElevenLabs", purpose: "Speech synthesis", category: "Text" };
+  await act(async () => useApp.setState({ pendingPermission: permission }));
+  assert.equal(tracks.at(-1).enabled, false);
+  await act(async () => { feed(speech); feed(speech); });
+  assert.equal(requests.length, beforeManual);
+  await act(async () => useApp.setState({ pendingPermission: null }));
+  assert.equal(tracks.at(-1).enabled, true);
   // Only a delegated task can pause Live for a decision, and that uses the ordinary approval card.
   await act(async () => emitState({ approvalPaused: true }));
   assert.equal(tracks.at(-1).enabled, false);

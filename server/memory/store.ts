@@ -529,31 +529,14 @@ export function acceptMemorySuggestion(
   );
 }
 
-export function dismissMemorySuggestion(userId: string, suggestionId: string): boolean {
+/** Returns the ids that were still waiting. */
+export function dismissMemorySuggestions(userId: string, ids: readonly string[]): string[] {
   const state = user(userId);
-  const before = state.memorySuggestions.length;
-  state.memorySuggestions = state.memorySuggestions.filter((s) => s.id !== suggestionId);
-  if (state.memorySuggestions.length === before) return false;
+  const removed = state.memorySuggestions.filter((s) => ids.includes(s.id)).map((s) => s.id);
+  if (!removed.length) return [];
+  state.memorySuggestions = state.memorySuggestions.filter((s) => !removed.includes(s.id));
   publishSuggestions(userId, state);
-  return true;
-}
-
-export function clearMemorySuggestions(
-  userId: string,
-  filter?: { scope?: MemoryScope; projectId?: string },
-): string[] {
-  const state = user(userId);
-  const matches = (s: MemorySuggestion) => {
-    if (filter?.projectId) return s.projectId === filter.projectId;
-    if (filter?.scope) return s.scope === filter.scope;
-    return true;
-  };
-  const removedIds = state.memorySuggestions.filter(matches).map((s) => s.id);
-  if (!removedIds.length) return [];
-  const removedSet = new Set(removedIds);
-  state.memorySuggestions = state.memorySuggestions.filter((s) => !removedSet.has(s.id));
-  publishSuggestions(userId, state);
-  return removedIds;
+  return removed;
 }
 
 export function removeProjectMemorySuggestions(userId: string, projectId: string): void {

@@ -578,7 +578,11 @@ test("inline permissions reuse the displayed choice, reset between scopes and su
     updateCard();
     return { ok: true };
   });
-  const click = async el => act(async () => { assert.ok(el); el.click(); });
+  // Each press comes a second after the last one, so none is taken for a double click.
+  let presses = 0;
+  const { now } = performance;
+  t.mock.method(performance, "now", () => now.call(performance) + presses * 1_000);
+  const click = async el => act(async () => { assert.ok(el); presses++; el.click(); });
   for (const locale of ["en", "pt-BR", "bg"]) for (const width of [1280, 360]) {
     await loadCatalog(locale);
     Object.defineProperty(window, "innerWidth", { configurable: true, value: width });

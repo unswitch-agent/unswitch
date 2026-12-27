@@ -5,7 +5,7 @@ import { type MessageKey, useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import type { EntityType, Memory, MemoryEntity, MemoryGraph } from "@shared/types";
 import { Share2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 
 const W = 820;
@@ -26,60 +26,72 @@ interface Point {
   y: number;
 }
 
-function layout(graph: MemoryGraph): Map<string, Point> {
-  const nodes = graph.entities;
-  const pos = new Map<string, Point>();
-  const n = nodes.length;
-  nodes.forEach((node, i) => {
+/** Each round compares every pair of entries, so a large map gets fewer of them. */
+const rounds = (entries: number) => Math.max(40, Math.min(260, Math.round(4_000_000 / (entries * entries))));
+
+function layout({ entities, relations }: MemoryGraph): Map<string, Point> {
+  const n = entities.length;
+  const x = new Float64Array(n), y = new Float64Array(n), moveX = new Float64Array(n), moveY = new Float64Array(n);
+  const place = new Map(entities.map((entity, i) => [entity.id, i]));
+  const self = place.get("self");
+  entities.forEach(({ id }, i) => {
     let seed = 0;
-    for (const ch of node.id) seed = (seed * 31 + ch.charCodeAt(0)) % 9973;
+    for (const ch of id) seed = (seed * 31 + ch.charCodeAt(0)) % 9973;
     const angle = (i / Math.max(n, 1)) * Math.PI * 2 + (seed % 100) / 100;
-    const radius = 120 + (seed % 140);
-    pos.set(node.id, node.id === "self" ? { x: W / 2, y: H / 2 } : { x: W / 2 + Math.cos(angle) * radius, y: H / 2 + Math.sin(angle) * radius * 0.7 });
+    const radius = i === self ? 0 : 120 + (seed % 140);
+    x[i] = W / 2 + Math.cos(angle) * radius;
+    y[i] = H / 2 + Math.sin(angle) * radius * 0.7;
+  });
+  const links = relations.flatMap(({ from, to }) => {
+    const a = place.get(from), b = place.get(to);
+    return a === undefined || b === undefined ? [] : [[a, b] as const];
   });
   const k = Math.sqrt((W * H) / Math.max(n, 1)) * 0.62;
-  for (let step = 0; step < 260; step++) {
-    const heat = 14 * (1 - step / 260) + 0.4;
-    const move = new Map<string, Point>(nodes.map((node) => [node.id, { x: 0, y: 0 }]));
+  const steps = rounds(n);
+  for (let step = 0; step < steps; step++) {
+    const heat = 14 * (1 - step / steps) + 0.4;
+    moveX.fill(0);
+    moveY.fill(0);
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
-        const a = pos.get(nodes[i].id)!;
-        const b = pos.get(nodes[j].id)!;
-        const dx = a.x - b.x || 0.01;
-        const dy = a.y - b.y || 0.01;
-        const d = Math.max(Math.hypot(dx, dy), 8);
-        const f = (k * k) / d / d;
-        move.get(nodes[i].id)!.x += dx * f;
-        move.get(nodes[i].id)!.y += dy * f;
-        move.get(nodes[j].id)!.x -= dx * f;
-        move.get(nodes[j].id)!.y -= dy * f;
+        const dx = x[i] - x[j] || 0.01;
+        const dy = y[i] - y[j] || 0.01;
+        const f = (k * k) / Math.max(dx * dx + dy * dy, 64);
+        moveX[i] += dx * f;
+        moveY[i] += dy * f;
+        moveX[j] -= dx * f;
+        moveY[j] -= dy * f;
       }
     }
-    for (const rel of graph.relations) {
-      const a = pos.get(rel.from);
-      const b = pos.get(rel.to);
-      if (!a || !b) continue;
-      const dx = a.x - b.x;
-      const dy = a.y - b.y;
-      const d = Math.max(Math.hypot(dx, dy), 1);
-      const f = d / k / 2.2;
-      move.get(rel.from)!.x -= (dx / d) * d * f * 0.5;
-      move.get(rel.from)!.y -= (dy / d) * d * f * 0.5;
-      move.get(rel.to)!.x += (dx / d) * d * f * 0.5;
-      move.get(rel.to)!.y += (dy / d) * d * f * 0.5;
+    for (const [a, b] of links) {
+      const dx = x[a] - x[b];
+      const dy = y[a] - y[b];
+      const f = (Math.max(Math.hypot(dx, dy), 1) / k / 2.2) * 0.5;
+      moveX[a] -= dx * f;
+      moveY[a] -= dy * f;
+      moveX[b] += dx * f;
+      moveY[b] += dy * f;
     }
-    for (const node of nodes) {
-      if (node.id === "self") continue;
-      const p = pos.get(node.id)!;
-      const m = move.get(node.id)!;
-      m.x += (W / 2 - p.x) * 0.012;
-      m.y += (H / 2 - p.y) * 0.02;
-      const len = Math.max(Math.hypot(m.x, m.y), 0.01);
-      p.x = Math.min(W - 70, Math.max(70, p.x + (m.x / len) * Math.min(len, heat)));
-      p.y = Math.min(H - 44, Math.max(36, p.y + (m.y / len) * Math.min(len, heat)));
+    for (let i = 0; i < n; i++) {
+      if (i === self) continue;
+      const mx = moveX[i] + (W / 2 - x[i]) * 0.012;
+      const my = moveY[i] + (H / 2 - y[i]) * 0.02;
+      const len = Math.max(Math.hypot(mx, my), 0.01);
+      x[i] = Math.min(W - 70, Math.max(70, x[i] + (mx / len) * Math.min(len, heat)));
+      y[i] = Math.min(H - 44, Math.max(36, y[i] + (my / len) * Math.min(len, heat)));
     }
   }
-  return pos;
+  return new Map(entities.map(({ id }, i) => [id, { x: x[i], y: y[i] }]));
+}
+
+/** The map is sent again with every change to a memory. Its places are worked out anew only when what it joins has changed. */
+function useLayout(graph: MemoryGraph): Map<string, Point> {
+  const kept = useRef<{ graph: MemoryGraph; shape: string; places: Map<string, Point> } | null>(null);
+  if (kept.current?.graph !== graph) {
+    const shape = JSON.stringify([graph.entities.map((e) => e.id), graph.relations.map((r) => [r.from, r.to])]);
+    kept.current = { graph, shape, places: kept.current?.shape === shape ? kept.current.places : layout(graph) };
+  }
+  return kept.current.places;
 }
 
 const tint = (hue: string, strength: number) => `color-mix(in oklab, ${hue} ${strength}%, var(--surface))`;
@@ -156,7 +168,7 @@ export function MemoryMap() {
   const graph = useApp((s) => s.graph);
   const memories = useApp((s) => s.memories);
   const [picked, setPicked] = useState<string | null>(null);
-  const pos = useMemo(() => layout(graph), [graph]);
+  const pos = useLayout(graph);
   const outdated = useMemo(() => new Set(memories.filter((m) => m.outdated).map((m) => m.id)), [memories]);
   const degree = useMemo(() => {
     const d = new Map<string, number>();

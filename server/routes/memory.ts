@@ -9,8 +9,7 @@ import {
   acceptMemorySuggestion,
   addMemory,
   alwaysSize,
-  clearMemorySuggestions,
-  dismissMemorySuggestion,
+  dismissMemorySuggestions,
   forgetMemory,
   NoRoomError,
   parseExpiresAt,
@@ -147,21 +146,17 @@ memoryRoutes.post("/memories/suggestions/:id/accept", async (c) => {
 
 memoryRoutes.delete("/memories/suggestions/:id", (c) => {
   const id = c.req.param("id");
-  const removed = dismissMemorySuggestion(uid, id);
+  const removed = dismissMemorySuggestions(uid, [id]).length > 0;
   if (removed) syncSuggestionParts(id, { status: "dismissed" });
   return c.json({ ok: true, removed });
 });
 
-memoryRoutes.delete("/memories/suggestions", (c) => {
-  const rawScope = c.req.query("scope");
-  const projectId = c.req.query("projectId");
-  const scope: MemoryScope | undefined = rawScope === "personal" || rawScope === "project" ? rawScope : undefined;
-  const removedIds = clearMemorySuggestions(uid, {
-    ...(scope ? { scope } : {}),
-    ...(projectId ? { projectId } : {}),
-  });
-  for (const id of removedIds) syncSuggestionParts(id, { status: "dismissed" });
-  return c.json({ ok: true, removed: removedIds.length });
+memoryRoutes.post("/memories/suggestions/dismiss", async (c) => {
+  const ids = (await parseJsonObject(c))?.ids;
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) return c.json({ error: "Expected a list of suggestion ids." }, 400);
+  const removed = dismissMemorySuggestions(uid, ids);
+  for (const id of removed) syncSuggestionParts(id, { status: "dismissed" });
+  return c.json({ ok: true, removed: removed.length });
 });
 
 memoryRoutes.patch("/memories/:id", async (c) => {

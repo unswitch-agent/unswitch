@@ -653,13 +653,7 @@ export const api = {
     body?: { text?: string; scope?: MemoryScope; projectId?: string | null; kind?: MemoryKind; always?: boolean; expiresAt?: string | number | null },
   ) => apiRequest<Memory>("POST", `/memories/suggestions/${encodeURIComponent(id)}/accept`, body ?? {}),
   dismissMemorySuggestion: (id: string) => apiRequest<{ ok: boolean; removed?: boolean }>("DELETE", `/memories/suggestions/${encodeURIComponent(id)}`),
-  clearMemorySuggestions: (filter?: { scope?: MemoryScope; projectId?: string }) => {
-    const params = new URLSearchParams();
-    if (filter?.scope) params.set("scope", filter.scope);
-    if (filter?.projectId) params.set("projectId", filter.projectId);
-    const qs = params.toString();
-    return apiRequest<{ ok: boolean; removed: number }>("DELETE", `/memories/suggestions${qs ? `?${qs}` : ""}`);
-  },
+  dismissMemorySuggestions: (ids: string[]) => apiRequest<{ ok: boolean; removed: number }>("POST", "/memories/suggestions/dismiss", { ids }),
   setMemorySearch: (enabled: boolean) => apiRequest<MemorySearchStatus>("POST", "/memories/search", { enabled }),
 
   createProject: (body: { name: string; description?: string }) => apiRequest<Project>("POST", "/projects", body),

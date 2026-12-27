@@ -793,6 +793,68 @@ test("Settings connects Mistral with a Studio key and the selected direct model"
   assert.equal(document.querySelector('input[type="password"]'), null);
 });
 
+test("an answer that arrives after the person left a provider's setup changes nothing there", async t => {
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { Tooltip } = await import("radix-ui");
+  const { ProviderSetup } = await import("../src/features/models/ProviderSetup.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const root = createRoot(document.getElementById("root"));
+  const { loadOpenRouterFreeModels } = useApp.getState();
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.getState().clearSensitiveState();
+    useApp.setState({ loadOpenRouterFreeModels });
+    window.close();
+  });
+  const provider = (id, name) => ({ id, name, product: name, tagline: "Models", status: "none", routes: [{ kind: "api-key", label: "API key", detail: "Key", available: true }],
+    models: [{ provider: id, id: id + "-large", name: name + " Large", recommended: true }] });
+  const providers = [provider("mistral", "Mistral"), provider("openrouter", "OpenRouter")];
+  const model = providers[0].models[0];
+  let answer, catalog;
+  t.mock.method(api, "verify", () => { answer = Promise.withResolvers(); return answer.promise; });
+  t.mock.method(api, "providerModels", () => { catalog = Promise.withResolvers(); return catalog.promise; });
+  useApp.getState().clearSensitiveState();
+  useApp.setState(s => ({ status: "ready", providers, loadOpenRouterFreeModels: async () => {}, settings: { ...s.settings, locale: "en" } }));
+  const done = [];
+  const show = providerId => act(async () => root.render(el(Tooltip.Provider, {}, providerId && el(ProviderSetup, { providerId, onDone: m => done.push(m.id) }))));
+  const button = pattern => [...document.querySelectorAll("button")].find(b => pattern.test(b.textContent));
+  const verify = async () => {
+    await act(async () => setInputValue(window, document.querySelector('input[type="password"]'), "fixture-mistral-key"));
+    await act(async () => button(/Verify and use/).click());
+  };
+  const accepted = { result: { ok: true, model }, providers };
+  const afterwards = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 720)); });
+
+  // Went back before the answer, and in the moment between the answer and the next step.
+  await show("mistral");
+  await verify();
+  await show(null);
+  await act(async () => answer.resolve(accepted));
+  await show("mistral");
+  await verify();
+  await act(async () => answer.resolve(accepted));
+  await show(null);
+
+  // Went on to another provider in the same dialog.
+  await show("mistral");
+  await act(async () => button(/Show all models/).click());
+  await verify();
+  await show("openrouter");
+  await act(async () => { catalog.resolve([{ provider: "mistral", id: "mistral-extra", name: "Mistral Extra" }]); answer.resolve({ result: { ok: false, problem: "Check your Mistral key." }, providers }); });
+  assert.doesNotMatch(document.body.textContent, /Mistral/);
+  await afterwards();
+  assert.deepEqual(done, []);
+
+  // Someone who stays goes on.
+  await show("mistral");
+  await verify();
+  await act(async () => answer.resolve(accepted));
+  await afterwards();
+  assert.deepEqual(done, [model.id]);
+});
+
 test("ProviderSetup keeps curated Gemini 4 Neon Recommended at top and filters full catalog with search input", async (t) => {
   const window = setupDom();
   const { createRoot } = await import("react-dom/client");

@@ -9,12 +9,59 @@ import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import type { Chat, ChatMessage } from "@shared/types";
 import { Activity, ArrowRightToLine } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
-import { resolveActivityLinks, type ActivityLinkLabels } from "./activityLinks";
-import { buildConversationActivity, type ActivityFilter } from "./activityModel";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
+import type { ActivityLinkContext, ActivityLinkLabels } from "./activityLinks";
+import { buildConversationActivity, type ActivityFilter, type ConversationActivityTurn } from "./activityModel";
 import { ActivityStepCard } from "./ActivityStepCard";
 import { RouteBudgetCard } from "./RouteBudgetCard";
 import { useActivityPanelEffects } from "./useActivityPanel";
+
+/** The steps of one reply. A reply that is finished is not drawn again while a later one streams. */
+const ActivityTurn = memo(function ActivityTurn({ items, messageId, turnIndex, promptPreview, filter, first, showDivider, linked, linkLabels, highlightedId, onNavigate }:
+  Pick<ConversationActivityTurn, "items" | "messageId" | "turnIndex" | "promptPreview"> & {
+    filter: ActivityFilter;
+    first: boolean;
+    showDivider: boolean;
+    linked: Omit<ActivityLinkContext, "siblingTools">;
+    linkLabels: ActivityLinkLabels;
+    highlightedId: string | null;
+    onNavigate: () => void;
+  }) {
+  const t = useT();
+  // As text, so a new piece of the same reply does not count as a change.
+  const tools = items.flatMap((item) => (item.kind === "thought" ? [] : [item.part.tool])).join("\n");
+  const linkContext = useMemo(() => ({ ...linked, siblingTools: new Set(tools ? tools.split("\n") : []) }), [linked, tools]);
+  const shown = filter === "all" ? items : items.filter((item) => item.kind === filter);
+  return (
+    <section
+      data-activity-message={messageId}
+      aria-label={t("chat.activity.turnLabel", { n: turnIndex })}
+      className={cn(!first && "mt-2 border-t border-line/70 pt-3")}
+    >
+      {showDivider && (
+        <div className="mb-2.5 flex items-center gap-2 text-[0.75rem] text-ink-3">
+          <span className="shrink-0 font-semibold">
+            {t("chat.activity.turnLabel", { n: turnIndex })}
+          </span>
+          {promptPreview && (
+            <span className="min-w-0 truncate">{promptPreview}</span>
+          )}
+        </div>
+      )}
+      {shown.map((item, idx) => (
+        <ActivityStepCard
+          key={item.id}
+          item={item}
+          linkContext={linkContext}
+          linkLabels={linkLabels}
+          isLast={idx === shown.length - 1}
+          highlighted={highlightedId === item.id || highlightedId === messageId}
+          onNavigate={onNavigate}
+        />
+      ))}
+    </section>
+  );
+});
 
 export function AgentActivityPanel({
   chat,
@@ -56,9 +103,8 @@ export function AgentActivityPanel({
     itemCount: activity.counts.all,
   });
 
-  if (!open) return null;
-
-  const linkLabels: ActivityLinkLabels = {
+  const linked = useMemo(() => ({ chat, projects, artifacts, chats, todayEnabled }), [chat, projects, artifacts, chats, todayEnabled]);
+  const linkLabels = useMemo<ActivityLinkLabels>(() => ({
     today: t("nav.today"),
     files: t("nav.files"),
     notes: t("nav.notes"),
@@ -69,7 +115,14 @@ export function AgentActivityPanel({
     start: t("nav.start"),
     connections: t("nav.connections"),
     skills: t("nav.skills"),
-  };
+  }), [t]);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const closeOnMobile = useCallback(() => {
+    if (window.innerWidth < 1024) close.current();
+  }, []);
+
+  if (!open) return null;
 
   const stateLabel =
     activity.state === "running"
@@ -87,20 +140,8 @@ export function AgentActivityPanel({
     { id: "goal", label: t("chat.activity.filterGoals"), count: activity.counts.goal },
   ];
 
-  const visibleTurns = activity.turns
-    .map((turn) => ({
-      ...turn,
-      siblingTools: new Set(
-        turn.items.flatMap((it) => (it.kind === "thought" ? [] : [it.part.tool])),
-      ),
-      items: filter === "all" ? turn.items : turn.items.filter((item) => item.kind === filter),
-    }))
-    .filter((turn) => turn.items.length > 0);
-
-  const flattenedCount = visibleTurns.reduce((sum, turn) => sum + turn.items.length, 0);
-  const closeOnMobile = () => {
-    if (typeof window !== "undefined" && window.innerWidth < 1024) onClose();
-  };
+  const visibleTurns = filter === "all" ? activity.turns
+    : activity.turns.filter((turn) => turn.items.some((item) => item.kind === filter));
   const draft = messages.at(-1);
   const latestRouteMsg = [...messages].reverse().find((m) => m.role === "assistant" && (m.routeDecision || m.costBreakdown));
   const usedLearned = messages.flatMap((m) => m.learnedProceduresUsed ?? []);
@@ -217,7 +258,7 @@ export function AgentActivityPanel({
               />
             </div>
           )}
-          {flattenedCount === 0 ? (
+          {visibleTurns.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
               <span className="grid size-10 place-items-center rounded-2xl bg-sunken text-ink-3" aria-hidden>
                 <Activity className="size-5" />
@@ -228,46 +269,22 @@ export function AgentActivityPanel({
               </p>
             </div>
           ) : (
-            visibleTurns.map((turn, turnIdx) => {
-              const linkCtx = {
-                chat,
-                projects,
-                artifacts,
-                chats,
-                todayEnabled,
-                siblingTools: turn.siblingTools,
-              };
-              const showDivider = visibleTurns.length > 1;
-              return (
-                <section
-                  key={turn.messageId}
-                  data-activity-message={turn.messageId}
-                  aria-label={t("chat.activity.turnLabel", { n: turn.turnIndex })}
-                  className={cn(turnIdx > 0 && "mt-2 border-t border-line/70 pt-3")}
-                >
-                  {showDivider && (
-                    <div className="mb-2.5 flex items-center gap-2 text-[0.75rem] text-ink-3">
-                      <span className="shrink-0 font-semibold">
-                        {t("chat.activity.turnLabel", { n: turn.turnIndex })}
-                      </span>
-                      {turn.promptPreview && (
-                        <span className="min-w-0 truncate">{turn.promptPreview}</span>
-                      )}
-                    </div>
-                  )}
-                  {turn.items.map((item, idx) => (
-                    <ActivityStepCard
-                      key={item.id}
-                      item={item}
-                      links={resolveActivityLinks(item, linkCtx, linkLabels)}
-                      isLast={idx === turn.items.length - 1}
-                      highlighted={highlightedId === item.id || highlightedId === turn.messageId}
-                      onNavigate={closeOnMobile}
-                    />
-                  ))}
-                </section>
-              );
-            })
+            visibleTurns.map((turn, turnIdx) => (
+              <ActivityTurn
+                key={turn.messageId}
+                items={turn.items}
+                messageId={turn.messageId}
+                turnIndex={turn.turnIndex}
+                promptPreview={turn.promptPreview}
+                filter={filter}
+                first={turnIdx === 0}
+                showDivider={visibleTurns.length > 1}
+                linked={linked}
+                linkLabels={linkLabels}
+                highlightedId={highlightedId}
+                onNavigate={closeOnMobile}
+              />
+            ))
           )}
         </div>
       </aside>

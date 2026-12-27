@@ -141,4 +141,51 @@ describe("LocalModelSetup hardware recommendations UI", () => {
       assert.equal(btn?.disabled, true);
     }
   });
+
+  it("ignores a status that was asked for before a cancel, and does nothing after the person went back", async (t) => {
+    const window = setupDom();
+    const { createRoot } = await import("react-dom/client");
+    const { api } = await import("../src/lib/api.ts");
+    const { useApp } = await import("../src/lib/store.ts");
+    const { LocalModelSetup } = await import("../src/features/models/LocalModelSetup.tsx");
+    const root = createRoot(document.querySelector("#root"));
+    t.after(async () => {
+      await act(async () => root.unmount());
+      window.close();
+    });
+    const id = "qwen3.5-4b", hw = makeHw(32);
+    const downloading = makeStatus(hw);
+    downloading.models = downloading.models.map((m) => (m.spec.id === id ? { ...m, downloading: true, downloadedBytes: 1_000 } : m));
+    const answers = [];
+    t.mock.method(api, "localLlmStatus", () => {
+      const answer = Promise.withResolvers();
+      answers.push(answer);
+      return answer.promise;
+    });
+    t.mock.method(api, "providers", async () => []);
+    t.mock.method(api, "localLlmCancel", async () => makeStatus(hw));
+    const done = [];
+    useApp.setState((s) => ({ settings: { ...s.settings, locale: "en", defaultModel: null } }));
+    await act(async () => root.render(el(LocalModelSetup, { onDone: (model) => done.push(model) })));
+    await act(async () => answers[0].resolve(downloading));
+    const button = (name) => [...document.querySelectorAll(`li[data-model-id="${id}"] button`)].find((b) => b.textContent.trim().startsWith(name));
+    await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Re-check").click());
+    const late = answers.at(-1);
+    await act(async () => button("Cancel").click());
+    assert.ok(button("Download"));
+    await act(async () => late.resolve(downloading));
+    assert.ok(button("Download"), "the cancel stays on screen");
+    assert.equal(button("Cancel"), undefined);
+    // A status asked for afterwards counts again.
+    await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Re-check").click());
+    await act(async () => answers.at(-1).resolve(makeStatus(hw, [id])));
+    assert.equal(button("Download"), undefined);
+
+    const verified = Promise.withResolvers();
+    t.mock.method(api, "verify", () => verified.promise);
+    await act(async () => button("Use").click());
+    await act(async () => root.render(null));
+    await act(async () => verified.resolve({ result: { ok: true, model: { provider: "local", id, name: "Local" } }, providers: [] }));
+    assert.deepEqual(done, []);
+  });
 });

@@ -232,13 +232,12 @@ export function SuggestedMemoriesSection({
   if (!suggestions.length) return null;
 
   const chatIds = new Set(chats.map((c) => c.id));
-  const ids = new Set(suggestions.map((s) => s.id));
 
   const dismissAll = async () => {
+    // Exactly the ones on screen: a search or filter can hide others.
+    const ids = new Set(suggestions.map((s) => s.id));
     setClearing(true);
-    const res = await attempt(() =>
-      api.clearMemorySuggestions(lockedProjectId ? { projectId: lockedProjectId } : undefined),
-    );
+    const res = await attempt(() => api.dismissMemorySuggestions([...ids]));
     setClearing(false);
     if (res) {
       useApp.setState((s) => ({

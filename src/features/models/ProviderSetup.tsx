@@ -1,7 +1,7 @@
 import type { ModelInfo, VerifyResult } from "@shared/types";
 import { ArrowLeft, CircleAlert, CircleCheck, ExternalLink, KeyRound, LogIn, Search, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { RadioGroup } from "radix-ui";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ProviderMark } from "@/design/icons";
 import { Button, cn, Field, IconButton, Notice, RadioCard, SecretInput, Segmented, Spinner, StatusPill, TextInput } from "@/design/ui";
 import { filterCatalogModels, mergeProviderModels } from "./modelCatalog";
@@ -43,6 +43,13 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
   const [phase, setPhase] = useState<Phase>({ name: "idle" });
   const [showDetail, setShowDetail] = useState(false);
   const keyId = useId();
+  /** Goes up when the person leaves this provider or way of signing in. Answers asked for before then change nothing here. */
+  const visit = useRef(0);
+  const finishing = useRef<number | undefined>(undefined);
+  const leave = useCallback(() => {
+    visit.current++;
+    window.clearTimeout(finishing.current);
+  }, []);
 
   useEffect(() => {
     setKey("");
@@ -58,7 +65,8 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
     if (currentGroup?.id === "openrouter" || providerId === "openrouter") {
       void useApp.getState().loadOpenRouterFreeModels();
     }
-  }, [providerId]);
+    return leave;
+  }, [providerId, leave]);
 
   if (!group) return null;
 
@@ -68,6 +76,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
 
   const selectMethod = (next: AuthMethod) => {
     if (next === method) return;
+    leave();
     setMethod(next);
     setReplace(false);
     setModelId("");
@@ -139,20 +148,23 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
 
   const verify = async () => {
     if (!chosen) return;
+    const here = visit.current;
     setPhase({ name: "verifying" });
     setShowDetail(false);
     try {
       const { result, providers: nextProviders } = await api.verify(provider.id, { key: useKey ? key.trim() : undefined, modelId: chosen.id });
       useApp.getState().setProviders(nextProviders, result.ok && allModels ? { [provider.id]: allModels } : undefined);
+      if (here !== visit.current) return;
       if (result.ok && result.model) {
         setKey("");
         setReplace(false);
         setPhase({ name: "ready", model: result.model });
-        window.setTimeout(() => onDone(result.model!), 650);
+        finishing.current = window.setTimeout(() => onDone(result.model!), 650);
       } else {
         setPhase({ name: "failed", result });
       }
     } catch (err) {
+      if (here !== visit.current) return;
       setPhase({
         name: "failed",
         result: { ok: false, problem: t("models.runtimeNoAnswer"), hint: err instanceof Error ? err.message : t("models.tryAgainMoment") },
@@ -161,24 +173,26 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
   };
 
   const loadAll = async () => {
+    const here = visit.current;
     setLoadingAll(true);
     try {
       const loaded = await api.providerModels(provider.id);
-      setAllModels(mergeProviderModels(provider.models, loaded));
+      if (here === visit.current) setAllModels(mergeProviderModels(provider.models, loaded));
     } catch {
-      useApp.getState().toast(t("models.allModelsError"), "bad");
+      if (here === visit.current) useApp.getState().toast(t("models.allModelsError"), "bad");
     } finally {
-      setLoadingAll(false);
+      if (here === visit.current) setLoadingAll(false);
     }
   };
 
   const forget = async () => {
+    const here = visit.current;
     const res = await attempt(() => api.removeKey(provider.id));
     if (res) {
       useApp.getState().setProviders(res.providers);
       useApp.getState().set({ settings: res.settings });
     }
-    setReplace(true);
+    if (here === visit.current) setReplace(true);
   };
 
   const connectedText =

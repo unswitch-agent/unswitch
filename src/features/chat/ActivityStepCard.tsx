@@ -25,10 +25,10 @@ import {
   Wand,
   Wrench,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Link, useInRouterContext } from "react-router";
 import { formatToolActivity, type FormattedBlock, type FormatterLabels } from "./activityFormatters";
-import type { SystemLink, SystemLinkKind } from "./activityLinks";
+import { resolveActivityLinks, type ActivityLinkContext, type ActivityLinkLabels, type SystemLink, type SystemLinkKind } from "./activityLinks";
 import { formatClockTime, formatDurationMs, splitThoughtTitleAndBody, type ActivityItem } from "./activityModel";
 import { useLiveElapsedMs } from "./useActivityPanel";
 
@@ -443,15 +443,18 @@ function StepStatusIcon({ status }: { status: ActivityItem["status"] }) {
   return <CircleSlash className="size-3 shrink-0 text-ink-3" aria-hidden />;
 }
 
-export function ActivityStepCard({
+/** Drawn again only when its own step or what it links to changes, not with every piece of a streaming reply. */
+export const ActivityStepCard = memo(function ActivityStepCard({
   item,
-  links,
+  linkContext,
+  linkLabels,
   isLast,
   highlighted,
   onNavigate,
 }: {
   item: ActivityItem;
-  links: readonly SystemLink[];
+  linkContext: ActivityLinkContext;
+  linkLabels: ActivityLinkLabels;
   isLast: boolean;
   highlighted?: boolean;
   onNavigate?: () => void;
@@ -461,6 +464,7 @@ export function ActivityStepCard({
   const showTechnicalDetails = useApp((s) => s.settings.showTechnicalDetails);
   const [expanded, setExpanded] = useState(false);
   const [bodyExpanded, setBodyExpanded] = useState(false);
+  const links = useMemo(() => resolveActivityLinks(item, linkContext, linkLabels), [item, linkContext, linkLabels]);
 
   const isActive = item.status === "running" || item.status === "streaming";
   const liveMs = useLiveElapsedMs(isActive && item.durationMs === undefined, item.createdAt);
@@ -584,4 +588,4 @@ export function ActivityStepCard({
       </div>
     </div>
   );
-}
+});

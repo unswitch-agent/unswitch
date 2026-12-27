@@ -3,6 +3,7 @@ import { BROWSER_SITE_USES, type BrowserSiteUse } from "../../../shared/browser-
 import { useState } from "react";
 import { Button, Card } from "@/design/ui";
 import { api } from "@/lib/api";
+import { acceptDecisionClick } from "@/lib/decisionGuard";
 import { useLocale, useT } from "@/lib/i18n";
 import { accountChangeLabel } from "@/features/connections/shared";
 import { useApp } from "@/lib/store";
@@ -93,7 +94,9 @@ function PermissionReview({ permission }: { permission: DispatchPermission }) {
   const t = useT();
   const [always, setAlways] = useState(false);
   const [busy, setBusy] = useState(false);
-  const decide = async (action: DispatchChoice) => {
+  const decide = async (button: HTMLElement, action: DispatchChoice) => {
+    // The next card can appear under the same pointer. A double click answers only the first one.
+    if (busy || !acceptDecisionClick(button, permission.id)) return;
     setBusy(true);
     try {
       await api.decideDispatch(permission, action);
@@ -119,10 +122,10 @@ function PermissionReview({ permission }: { permission: DispatchPermission }) {
             <RememberPermission label={permissionRememberLabel(t, permission)}
               note={permission.changes && <ChangeList changes={permission.changes} scheduled={permission.reach === "everywhere"} />} checked={always} onChange={setAlways} disabled={busy} />
           </div>}
-          <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" disabled={busy} onClick={() => void decide(always ? "always" : "once")}>
+          <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" disabled={busy} onClick={event => void decide(event.currentTarget, always ? "always" : "once")}>
             {t(always ? "disclosure.policy.allow" : "web.permissions.once")}
           </Button>
-          <Button variant="ghost" disabled={busy} onClick={() => void decide("deny")}>{t("web.policy.deny")}</Button>
+          <Button variant="ghost" disabled={busy} onClick={event => void decide(event.currentTarget, "deny")}>{t("web.policy.deny")}</Button>
         </div>
       </Card>
     </div>
