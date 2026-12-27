@@ -15,7 +15,6 @@ import {
   MAX_TEXT_CHARS,
   normalizeWhitespace,
   rankHybrid,
-  rememberText,
   type SearchableText,
   searchQuery,
   SEMANTIC_THRESHOLD,
@@ -40,7 +39,11 @@ import {
   saveExtractedTextCache,
 } from "../store/sealed-vector-cache.ts";
 
-const MAX_CACHE_ENTRIES = 256;
+const MAX_CACHE_CHARS = 8_000_000;
+/** What a kept file counts besides its text. */
+const ENTRY_CHARS = 100;
+/** A file that could not be read is tried again after this long, but not at every search. */
+const RETRY_READ_MS = 10 * 60_000;
 const MAX_PLAIN_TEXT_BYTES = 2 * 1024 * 1024;
 const MAX_BINARY_EXTRACTIONS_PER_REQUEST = 20;
 const EXTRACTION_BUDGET_MS = 10_000;
@@ -72,6 +75,8 @@ interface CachedText {
 }
 
 const textCache = new Map<string, CachedText>();
+/** Files that could not be read, which says nothing about what they hold. Kept only until the next start. */
+const unreadable = new Map<string, { fingerprint: string; at: number }>();
 const syncTimers = new Map<string, NodeJS.Timeout>();
 const loadedCacheUsers = new Set<string>();
 let textCacheDirty = false;
@@ -81,6 +86,7 @@ function ensureCacheGeneration(userId: string): void {
   const current = generation(userId);
   if (current !== cachedGeneration) {
     textCache.clear();
+    unreadable.clear();
     loadedCacheUsers.clear();
     textCacheDirty = false;
     cachedGeneration = current;
@@ -116,6 +122,7 @@ export function evictArtifactSearchText(id: string, userId = LOCAL_USER): void {
 /** Clear cached extracted artifact text and vector scope (called on app reset / drop). */
 export function clearArtifactSearchCache(userId?: string): void {
   textCache.clear();
+  unreadable.clear();
   loadedCacheUsers.clear();
   textCacheDirty = false;
   for (const timer of syncTimers.values()) clearTimeout(timer);
@@ -126,8 +133,22 @@ export function clearArtifactSearchCache(userId?: string): void {
   cachedGeneration = -1;
 }
 
-function setCachedText(id: string, fingerprint: string, text: string): void {
-  rememberText(textCache, id, { fingerprint, text }, MAX_CACHE_ENTRIES);
+const charsOf = ({ text }: CachedText) => text.length + ENTRY_CHARS;
+
+/** A search uses every file it covers, so a new text only takes the place of files that this search leaves out. */
+function setCachedText(id: string, entry: CachedText, scan: Scan): void {
+  if (textCache.delete(id)) textCacheDirty = true;
+  let chars = charsOf(entry);
+  for (const kept of textCache.values()) chars += charsOf(kept);
+  for (const [other, kept] of textCache) {
+    if (chars <= MAX_CACHE_CHARS) break;
+    if (scan.ids.has(other)) continue;
+    textCache.delete(other);
+    chars -= charsOf(kept);
+    textCacheDirty = true;
+  }
+  if (chars > MAX_CACHE_CHARS) return;
+  textCache.set(id, entry);
   textCacheDirty = true;
 }
 
@@ -206,16 +227,46 @@ async function extractOfficeText(bytes: Buffer, format: "docx" | "xlsx" | "pptx"
   });
 }
 
-interface ExtractionBudget {
+interface Scan {
+  /** Every file of this search. */
+  ids: ReadonlySet<string>;
   startedAt: number;
   binaryCount: number;
 }
 
-async function extractArtifactBodyText(
-  artifact: Artifact,
-  budget: ExtractionBudget,
-  signal?: AbortSignal,
-): Promise<string> {
+/** What a file holds. Undefined when it could not be read this time. */
+async function readFileText(artifact: Artifact, file: NonNullable<Artifact["file"]>, scan: Scan, signal?: AbortSignal): Promise<string | undefined> {
+  const plainText = isPlainTextFile(artifact);
+  const format = attachmentFormat({ name: artifact.title, mime: file.mime });
+  const isPdf = format === "pdf";
+  const isOffice = format === "docx" || format === "xlsx" || format === "pptx";
+  if (!plainText && !isPdf && !isOffice) return "";
+  if (plainText && file.bytes > MAX_PLAIN_TEXT_BYTES) return "";
+  if (isPdf && file.bytes > MAX_PDF_EXTRACT_BYTES) return "";
+  if (isOffice && file.bytes > MAX_EMAIL_ATTACHMENT_BYTES) return "";
+
+  const bytes = readChatFile(artifact.id);
+  try {
+    if (plainText && !hasPdfMagic(bytes)) {
+      if (bytes.length > MAX_PLAIN_TEXT_BYTES) return "";
+      let decoded: string;
+      try { decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+      catch { return ""; /* Named like text, but it is not. */ }
+      return decoded.includes("\0") ? "" : decoded;
+    }
+    scan.binaryCount++;
+    if (isPdf || hasPdfMagic(bytes)) {
+      const res = await extractPdfText(bytes, { maxChars: MAX_TEXT_CHARS, ocr: false }, signal);
+      if (res.ok) return res.noText ? "" : res.text;
+      return res.code === "extract-failed" ? undefined : "";
+    }
+    return isOffice ? await extractOfficeText(bytes, format, signal) : "";
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+async function extractArtifactBodyText(artifact: Artifact, scan: Scan, signal?: AbortSignal): Promise<string> {
   const structured = artifactStructuredText(artifact);
   if (structured) return normalizeWhitespace(structured).slice(0, MAX_TEXT_CHARS);
 
@@ -226,95 +277,39 @@ async function extractArtifactBodyText(
   const file = artifact.file;
   if (!file) return "";
 
+  const { id } = artifact;
   const fingerprint = file.sha256 || `${file.bytes}:${artifact.createdAt}`;
-  const cached = textCache.get(artifact.id);
+  const cached = textCache.get(id);
   if (cached && cached.fingerprint === fingerprint) return cached.text;
+  const failed = unreadable.get(id);
+  if (failed?.fingerprint === fingerprint && Date.now() - failed.at < RETRY_READ_MS) return "";
 
   let storedPath: string;
   try {
-    storedPath = chatFilePath(artifact.id);
+    storedPath = chatFilePath(id);
   } catch {
     // Unknown or malformed artifact ID; index metadata only.
     return "";
   }
   if (!existsSync(storedPath)) return "";
+  if (!isPlainTextFile(artifact) &&
+    (scan.binaryCount >= MAX_BINARY_EXTRACTIONS_PER_REQUEST || Date.now() - scan.startedAt >= EXTRACTION_BUDGET_MS)) return "";
 
-  const plainText = isPlainTextFile(artifact);
-  if (!plainText) {
-    if (budget.binaryCount >= MAX_BINARY_EXTRACTIONS_PER_REQUEST) return "";
-    if (Date.now() - budget.startedAt >= EXTRACTION_BUDGET_MS) return "";
-  }
-
-  const format = attachmentFormat({ name: artifact.title, mime: file.mime });
-  const isPdf = format === "pdf";
-  const isOffice = format === "docx" || format === "xlsx" || format === "pptx";
-
-  if (plainText && file.bytes > MAX_PLAIN_TEXT_BYTES) {
-    setCachedText(artifact.id, fingerprint, "");
-    return "";
-  }
-  if (isPdf && file.bytes > MAX_PDF_EXTRACT_BYTES) {
-    setCachedText(artifact.id, fingerprint, "");
-    return "";
-  }
-  if (isOffice && file.bytes > MAX_EMAIL_ATTACHMENT_BYTES) {
-    setCachedText(artifact.id, fingerprint, "");
-    return "";
-  }
-  if (!plainText && !isPdf && !isOffice) {
-    setCachedText(artifact.id, fingerprint, "");
-    return "";
-  }
-
-  let bytes: Buffer | undefined;
+  let text: string | undefined;
   try {
-    bytes = readChatFile(artifact.id);
-    if (plainText && !hasPdfMagic(bytes)) {
-      if (bytes.length > MAX_PLAIN_TEXT_BYTES) {
-        setCachedText(artifact.id, fingerprint, "");
-        return "";
-      }
-      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      if (decoded.includes("\0")) {
-        setCachedText(artifact.id, fingerprint, "");
-        return "";
-      }
-      const clean = normalizeWhitespace(decoded).slice(0, MAX_TEXT_CHARS);
-      setCachedText(artifact.id, fingerprint, clean);
-      return clean;
-    }
-
-    if (isPdf || hasPdfMagic(bytes)) {
-      if (budget.binaryCount >= MAX_BINARY_EXTRACTIONS_PER_REQUEST || Date.now() - budget.startedAt >= EXTRACTION_BUDGET_MS) {
-        return "";
-      }
-      budget.binaryCount++;
-      const res = await extractPdfText(bytes, { maxChars: MAX_TEXT_CHARS, ocr: false }, signal);
-      const clean = res.ok && !res.noText ? normalizeWhitespace(res.text).slice(0, MAX_TEXT_CHARS) : "";
-      setCachedText(artifact.id, fingerprint, clean);
-      return clean;
-    }
-
-    if (isOffice) {
-      if (budget.binaryCount >= MAX_BINARY_EXTRACTIONS_PER_REQUEST || Date.now() - budget.startedAt >= EXTRACTION_BUDGET_MS) {
-        return "";
-      }
-      budget.binaryCount++;
-      const rawText = await extractOfficeText(bytes, format, signal);
-      const clean = normalizeWhitespace(rawText).slice(0, MAX_TEXT_CHARS);
-      setCachedText(artifact.id, fingerprint, clean);
-      return clean;
-    }
-
-    setCachedText(artifact.id, fingerprint, "");
-    return "";
-  } catch (err) {
-    if (signal?.aborted) throw err;
-    setCachedText(artifact.id, fingerprint, "");
-    return "";
-  } finally {
-    bytes?.fill(0);
+    text = await readFileText(artifact, file, scan, signal);
+  } catch {
+    text = undefined;
   }
+  signal?.throwIfAborted();
+  if (text === undefined) {
+    unreadable.set(id, { fingerprint, at: Date.now() });
+    return "";
+  }
+  unreadable.delete(id);
+  const clean = normalizeWhitespace(text).slice(0, MAX_TEXT_CHARS);
+  setCachedText(id, { fingerprint, text: clean }, scan);
+  return clean;
 }
 
 function sourceLabelOf(artifact: Artifact): string {
@@ -326,13 +321,13 @@ function sourceLabelOf(artifact: Artifact): string {
 /** Every file as search sees it: its name, project and kind, and the text it holds. */
 async function searchableFiles(userId: string, artifacts: readonly Artifact[], signal?: AbortSignal): Promise<SearchableText[]> {
   const projectNames = new Map(user(userId).projects.map((p) => [p.id, p.name]));
-  const budget: ExtractionBudget = { startedAt: Date.now(), binaryCount: 0 };
+  const scan: Scan = { ids: new Set(artifacts.map(({ id }) => id)), startedAt: Date.now(), binaryCount: 0 };
   const files: SearchableText[] = [];
   for (const artifact of artifacts) {
     signal?.throwIfAborted();
     const projectName = artifact.projectId ? (projectNames.get(artifact.projectId) ?? "") : "General";
     const metaHeader = [artifact.title, projectName, artifact.kind, sourceLabelOf(artifact)].filter(Boolean).join(" — ");
-    const body = await extractArtifactBodyText(artifact, budget, signal);
+    const body = await extractArtifactBodyText(artifact, scan, signal);
     files.push({
       id: artifact.id,
       nameFold: foldSearchText(artifact.title),

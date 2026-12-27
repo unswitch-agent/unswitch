@@ -5,7 +5,8 @@ import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { readChatFile, type ChatFiles } from "../server/store/chat-logs.ts";
+import { chatRoutes } from "../server/routes/chats.ts";
+import { readChatFile, type ChatFiles, saveChats } from "../server/store/chat-logs.ts";
 import {
   _reloadFromDiskForTest, DATA_DIR, flush, flushBeforeExit, freshUserState, LOCAL_USER, resetUser, savePermissions,
   stagePermissionRecovery, user, type UserState,
@@ -13,6 +14,7 @@ import {
 import { _setWritePrivateHooksForTest } from "../server/store/private.ts";
 import { BLOB_DIRS, CHATS, DATA_TREES } from "../server/store/profile-files.ts";
 import { seal, setSealingKey, unseal } from "../server/store/sealed.ts";
+import { TOOLS } from "../server/tools/index.ts";
 import type { Chat, ChatMessage } from "../shared/types.ts";
 
 const file = join(DATA_DIR, "state.enc");
@@ -81,6 +83,60 @@ test("changes made through a message that was kept at hand are saved", t => {
   other.parts = [{ type: "text", id: "t", text: "late" }];
   flushBeforeExit();
   assert.match(readChatFile(DATA_DIR, "chat_b", listed().chat_b!).bytes.toString(), /late/, "and the last save compares every chat");
+});
+
+test("the end of a reply is saved when every chat was compared while it was written", t => {
+  const state = setup(t, ["chat_a"]);
+  const [item] = state.chats, [answer] = state.messages.chat_a!;
+  const saved = () => readChatFile(DATA_DIR, "chat_a", listed().chat_a!).bytes.toString();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  item!.running = true;
+  answer!.parts = [{ type: "text", id: "t", text: "The first half" }];
+  flush();
+  t.mock.timers.tick(11 * 60_000);
+  flush(); // compares every chat
+  answer!.parts = [{ type: "text", id: "t", text: "The first half and the end" }];
+  item!.running = false;
+  flush();
+  assert.match(saved(), /and the end/);
+
+  // A turn that waits for an answer may take much longer than that, without any save.
+  item!.waiting = "approval";
+  flush();
+  t.mock.timers.tick(60 * 60_000);
+  item!.waiting = null;
+  answer!.parts = [{ type: "text", id: "t", text: "Sent after an hour" }];
+  flush();
+  answer!.parts = [{ type: "text", id: "t", text: "Sent after an hour, and done" }];
+  flush();
+  assert.match(saved(), /and done/, "and what follows soon after the end is saved as well");
+});
+
+test("opening or searching old chats doesn't make later saves compare them", async t => {
+  const ids = ["chat_a", "chat_b", "chat_c"];
+  const state = setup(t, ids);
+  for (const id of ids) state.messages[id]![0]!.text = `hello from ${id}`;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 11 * 60_000 });
+  flush();
+  const compared = () => {
+    const seen: string[] = [];
+    saveChats(LOCAL_USER, state, id => { seen.push(id); return { messages: state.messages[id], transcripts: state.transcripts[id], disclosureEvidence: state.disclosureEvidence?.[id] }; });
+    return seen;
+  };
+  assert.deepEqual(compared(), []);
+  for (const id of ids) assert.match(await (await chatRoutes.request(`/chats/${id}`)).text(), new RegExp(`hello from ${id}`));
+  const search = TOOLS.find(tool => tool.name === "search_chats")!;
+  const ctx = { userId: LOCAL_USER, chatId: "chat_new", projectId: null, memoryAllowed: true } as Parameters<typeof search.run>[1];
+  assert.match((await search.run({ query: "hello" }, ctx)).text, /hello from chat_b/);
+  assert.match((await search.run({ chat_id: "chat_b" }, ctx)).text, /hello from chat_b/);
+  assert.deepEqual(compared(), []);
+
+  assert.ok(state.messages.chat_b);
+  assert.deepEqual(compared(), ["chat_b"], "any other use may change a chat");
+  state.transcripts.chat_c = [];
+  assert.deepEqual(compared(), ["chat_b", "chat_c"]);
+  t.mock.timers.tick(9 * 60_000);
+  assert.deepEqual(compared(), ["chat_b", "chat_c"]);
 });
 
 test("replacing all chats at once and deleting one are saved", t => {

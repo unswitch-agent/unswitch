@@ -22,6 +22,29 @@ function without<T>(items: Record<string, T>, gone: Set<string>): Record<string,
   return next;
 }
 
+/** How much text the chats that are not on screen may hold. */
+const MAX_HIDDEN_CHARS = 10_000_000;
+const sizes = new WeakMap<ChatMessage[], number>();
+
+/** A list is replaced when something in it changes, so it is measured once. */
+function charsOf(messages: ChatMessage[]): number {
+  let chars = sizes.get(messages);
+  if (chars === undefined) sizes.set(messages, chars = JSON.stringify(messages).length);
+  return chars;
+}
+
+/** Forgets the messages of the oldest chats above the limit. They are read again when they are opened, and drafts stay. `hidden` starts with the oldest. */
+export function withoutOldest({ loaded, messages }: Pick<ConversationState, "loaded" | "messages">, hidden: string[]): Partial<ConversationState> {
+  let chars = hidden.reduce((sum, id) => sum + charsOf(messages[id] ?? []), 0);
+  const gone = new Set<string>();
+  for (const id of hidden) {
+    if (chars <= MAX_HIDDEN_CHARS) break;
+    chars -= charsOf(messages[id] ?? []);
+    gone.add(id);
+  }
+  return gone.size ? { loaded: without(loaded, gone), messages: without(messages, gone) } : {};
+}
+
 /** Invalidate pending reads and draft rollbacks even if an import later reuses a removed id. */
 export class ConversationCache {
   private readonly active = new Map<string, object>();

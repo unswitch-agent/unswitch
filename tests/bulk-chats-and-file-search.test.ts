@@ -6,13 +6,13 @@ import { _setCatalogSemanticProviderForTest } from "../server/memory/search.ts";
 import { artifactRoutes } from "../server/routes/artifacts.ts";
 import { chatRoutes } from "../server/routes/chats.ts";
 import { projectRoutes } from "../server/routes/projects.ts";
-import { readChatFile } from "../server/store/chat-files.ts";
+import { chatFilePath, readChatFile } from "../server/store/chat-files.ts";
 import { DATA_DIR, LOCAL_USER, newId, resetUser, subscribe } from "../server/store/db.ts";
 import { loadExtractedTextCache } from "../server/store/sealed-vector-cache.ts";
 import { setSealingKey } from "../server/store/sealed.ts";
 import { TOOLS } from "../server/tools/index.ts";
 import { randomBytes } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const json = (method: string, body: object) => ({
@@ -405,4 +405,37 @@ test("search_saved_files searches across chats with strict scope, paused-chat, m
   const delRes = await artifactRoutes.request(`/artifacts/${docA1.id}`, { method: "DELETE" });
   assert.equal(delRes.status, 200);
   assert.equal(loadExtractedTextCache(DATA_DIR, LOCAL_USER).has(docA1.id), false);
+});
+
+test("a second search opens no file again, however many there are", async t => {
+  resetUser(LOCAL_USER);
+  clearArtifactSearchCache(LOCAL_USER);
+  const chats: Chat[] = []; // Each one holds up to 64 files.
+  for (let index = 0; index < 5; index++) chats.push(await createChat());
+  const files: Artifact[] = [];
+  for (let index = 0; index < 257; index++) files.push(await upload(chats[index % 5]!, `note-${index}.txt`, `invoice number ${index}`));
+  const found = async (query: string) => (await searchArtifacts(LOCAL_USER, { query, limit: 200 })).matches.length;
+  assert.equal(await found("invoice number"), 200);
+  t.after(() => clearArtifactSearchCache(LOCAL_USER));
+  // Saved files never change, so other contents only show up if a file is opened again.
+  for (const file of files) writeFileSync(chatFilePath(file.id), "opened again");
+  assert.equal(await found("opened again"), 0);
+  assert.equal(await found("invoice number"), 200);
+});
+
+test("a file that could not be read is tried again later instead of counting as empty", async t => {
+  resetUser(LOCAL_USER);
+  clearArtifactSearchCache(LOCAL_USER);
+  const file = await upload(await createChat(), "contract.txt", "termination clause");
+  const path = chatFilePath(file.id), away = `${path}.away`;
+  const found = async () => (await searchArtifacts(LOCAL_USER, { query: "termination clause" })).matches.map(match => match.id);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  renameSync(path, away);
+  mkdirSync(path);
+  assert.deepEqual(await found(), []);
+  rmdirSync(path);
+  renameSync(away, path);
+  assert.deepEqual(await found(), [], "not at every search");
+  t.mock.timers.tick(11 * 60_000);
+  assert.deepEqual(await found(), [file.id]);
 });

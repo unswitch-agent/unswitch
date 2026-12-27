@@ -17,7 +17,7 @@ const HASH_BYTES = 32;
 
 const TEXT_MAGIC = Buffer.from("UTXT");
 const TEXT_VERSION = 1;
-const MAX_TEXT_ENTRIES = 256;
+const MAX_TEXT_ENTRIES = 10_000;
 const MAX_TEXT_TOTAL_BYTES = 4 * 1024 * 1024;
 
 const CACHE_FILE_RE = /^(?:vec|art-text)-[a-f0-9]{64}\.enc(?:\.tmp-.*)?$/;

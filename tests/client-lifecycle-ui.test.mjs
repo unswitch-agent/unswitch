@@ -367,6 +367,43 @@ it("a reconnect reads the chat on screen again in place and leaves the others fo
   assert.equal(app().messages[other.id][0].text, "new");
 });
 
+it("a long session forgets the oldest chats it no longer shows, and reads them again when they are opened", async t => {
+  const ids = ["old", "running", "spoken", "small", "recent", "shown", "opened"].map(name => `chat_${name}`);
+  const [old, running, spoken, small, recent, shown, opened] = ids;
+  const text = id => (id === small ? "a few words" : "x".repeat(4_000_000)) + id;
+  const reads = [];
+  t.mock.method(api, "getChat", async id => { reads.push(id); return { chat: { id, projectId: null, running: id === running }, messages: [{ id: `msg_${id}`, chatId: id, role: "user", text: text(id) }] }; });
+  app().applyBootstrap({ ...boot(), chats: ids.map(id => ({ id, projectId: null, running: id === running })) });
+  app().setDraft(old, "unsent");
+  for (const id of ids.slice(0, 5)) {
+    const leave = showChat(id);
+    await app().loadChat(id);
+    leave();
+  }
+  set({ voiceFor: spoken });
+  const kept = () => ids.filter(id => app().loaded[id]);
+  assert.deepEqual(kept(), ids.slice(0, 5), "below the limit everything stays");
+  t.after([showChat(shown), showChat(opened)].reduce((a, b) => () => { a(); b(); }));
+  await app().loadChat(shown);
+  assert.deepEqual(kept(), ids.slice(0, 6));
+  // Left, but only a moment ago.
+  for (const id of [old, recent]) showChat(id)();
+  set(s => ({ voiceFor: null, messages: { ...s.messages, [spoken]: [...s.messages[spoken], { id: "msg_reply", text: "spoken since" }] } }));
+  await app().loadChat(opened);
+  assert.deepEqual(kept(), [old, running, small, recent, shown, opened], "the chat that was left first goes, and one with a turn in progress stays");
+  assert.equal(app().messages[spoken], undefined);
+  assert.ok(app().chats.some(({ id }) => id === spoken), "it is still in the list");
+  assert.equal(app().drafts[old], "unsent");
+
+  // What arrives for it now is not mistaken for the whole chat.
+  emit({ type: "message.upsert", chatId: spoken, message: { id: "msg_new", chatId: spoken, role: "user", text: "from elsewhere" } });
+  assert.ok(!app().loaded[spoken]);
+  reads.length = 0;
+  await app().loadChat(spoken);
+  assert.deepEqual(reads, [spoken]);
+  assert.deepEqual(app().messages[spoken].map(({ id }) => id), [`msg_${spoken}`]);
+});
+
 it("reserves room for the live browser and control requests when several chat windows are open", async t => {
   const ticket = t.mock.method(api, "eventsTicket", async () => ({ ticket: "ticket_fixture" }));
   let focused = false;

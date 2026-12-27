@@ -47,7 +47,7 @@ import { lockBrowserData } from "./browserData";
 import { proofMarker } from "./browserProof";
 import { openBrowserData, redeemLaunchKey, takeLaunchKeyFromHash } from "./browserSession";
 import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachments";
-import { ConversationCache, dockDraftKey, dockDraftKeys } from "./conversationCache";
+import { ConversationCache, dockDraftKey, dockDraftKeys, withoutOldest } from "./conversationCache";
 import type { ScreenSight } from "@shared/screen";
 import { askedHere, dockFocus, useDockHere } from "./dock-link";
 import { connectEvents, disconnectEvents, inBootstrap, inChat, readWithEvents, withEvents } from "./events";
@@ -215,6 +215,8 @@ export function registerLogoutCleanup(fn: () => void): () => void {
 
 /** Conversations on screen, with how many places show each of them. */
 const shownChats = new Map<string, number>();
+/** Conversations that were on screen before, the one that was left last at the end. */
+const leftChats = new Set<string>();
 
 /** Keeps a conversation current while it is on screen. Returns how to stop. */
 export function showChat(chatId: string): () => void {
@@ -222,7 +224,11 @@ export function showChat(chatId: string): () => void {
   return () => {
     const left = (shownChats.get(chatId) ?? 1) - 1;
     if (left) shownChats.set(chatId, left);
-    else shownChats.delete(chatId);
+    else {
+      shownChats.delete(chatId);
+      leftChats.delete(chatId);
+      leftChats.add(chatId);
+    }
   };
 }
 
@@ -554,6 +560,12 @@ export const useApp = create<State>((set, get) => {
           messages: { ...s.messages, ...read.messages },
           chats: s.chats.some((c) => c.id === chatId) ? s.chats.map((c) => (c.id === chatId ? chat : c)) : [chat, ...s.chats],
         }));
+        // A long session would otherwise keep every chat it opened. One that is in use or waits for the person stays.
+        set((s) => {
+          const kept = new Set([chatId, s.voiceFor, ...shownChats.keys(), ...s.chats.filter((c) => c.running || c.waiting).map((c) => c.id)]);
+          const age = [...leftChats];
+          return withoutOldest(s, Object.keys(s.messages).filter((id) => !kept.has(id)).sort((a, b) => age.indexOf(a) - age.indexOf(b)));
+        });
         return true;
       } catch (err) {
         if (!valid() || get().status === "locked") return false;
