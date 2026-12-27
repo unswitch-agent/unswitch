@@ -16,16 +16,15 @@ function openRouterCodePage(address: string): string {
 }
 
 /** The address that device could not open, if it is complete and from this sign-in. A refusal counts, so it ends. */
-function returnAddress(text: string, authorization: URL): string | undefined {
-  const redirect = authorization.searchParams.get("redirect_uri");
+export function returnAddress(text: string, redirect: string | null, state: string | null, complete: readonly string[] = ["code"]): string | undefined {
   if (!redirect || !URL.canParse(text)) return undefined;
   const pasted = new URL(text);
   const expected = new URL(redirect);
   const { searchParams: got } = pasted;
   // A phone's browser can switch the address to https before it gives up, so only the scheme may differ.
   if (pasted.host !== expected.host || pasted.pathname !== expected.pathname) return undefined;
-  if (got.get("state") !== authorization.searchParams.get("state")) return undefined;
-  if (!got.get("error") && !(got.get("code") && got.get("client_id"))) return undefined;
+  if (got.get("state") !== state) return undefined;
+  if (!got.get("error") && !complete.every(name => got.get(name))) return undefined;
   expected.search = pasted.search;
   return expected.href;
 }
@@ -34,13 +33,13 @@ const shownCode = (text: string) => /^[\w.~+=-]{8,512}$/.test(text) ? text : und
 
 export function remoteModelSignIn(providerId: string, emitEvent: (event: unknown) => void, ask: Ask, signal: AbortSignal) {
   const paste = providerId === "openrouter" ? "code" : "address";
-  let authorization: URL | undefined;
+  let authorization: URLSearchParams | undefined;
   return {
     signal,
     notify(event: AuthEvent) {
       if (event.type !== "auth_url") return emitEvent({ kind: "notify", event });
       const url = paste === "code" ? openRouterCodePage(event.url) : event.url;
-      authorization = new URL(url);
+      authorization = new URL(url).searchParams;
       emitEvent({ kind: "notify", event: { ...event, url } });
     },
     /** Asks again after anything else is pasted, so a slip does not end the sign-in. It can hold a code, so it is never logged. */
@@ -49,7 +48,7 @@ export function remoteModelSignIn(providerId: string, emitEvent: (event: unknown
       const waiting = prompt.signal ? AbortSignal.any([signal, prompt.signal]) : signal;
       for (let rejected = false; ; rejected = true) {
         const text = (await ask({ type: prompt.type, message: prompt.message, paste, rejected }, waiting)).trim();
-        const answer = paste === "code" ? shownCode(text) : authorization && returnAddress(text, authorization);
+        const answer = paste === "code" ? shownCode(text) : authorization && returnAddress(text, authorization.get("redirect_uri"), authorization.get("state"), ["code", "client_id"]);
         if (answer) return answer;
       }
     },
