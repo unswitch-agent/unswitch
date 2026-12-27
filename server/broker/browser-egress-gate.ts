@@ -115,7 +115,7 @@ export type BrowserDispatchFn = (
 ) => Promise<BrowserReply>;
 
 export interface BrowserAuthorityTestHooks {
-  launchGuest?: (dataDir: string) => BrowserGuestHandle;
+  launchGuest?: (dataDir: string) => BrowserGuestHandle | Promise<BrowserGuestHandle>;
   spawnProxyWorker?: (dataDir: string) => ChildProcess;
   dispatchBrowser?: BrowserDispatchFn;
   getImageStatus?: (dataDir: string) => BrowserImageStatus;
@@ -591,7 +591,7 @@ export async function bootBrowserVmSession(opts: {
   dataDir: string;
   signal?: AbortSignal;
   spawnProxyWorkerImpl: (dataDir: string) => ChildProcess;
-  launchGuestImpl: (dataDir: string) => BrowserGuestHandle;
+  launchGuestImpl: (dataDir: string) => BrowserGuestHandle | Promise<BrowserGuestHandle>;
   onPostBootGuestLine: (guest: BrowserGuestHandle, line: string) => void;
 }) {
   let proxyWorker: ChildProcess | undefined;
@@ -634,7 +634,8 @@ export async function bootBrowserVmSession(opts: {
       pw.stdout.on("data", onData);
     });
 
-    guest = opts.launchGuestImpl(opts.dataDir);
+    guest = await opts.launchGuestImpl(opts.dataDir);
+    if (opts.signal?.aborted) throw new Error("Hosted browser startup was cancelled.");
     const g = guest;
     g.child.stdin.on("error", () => g.kill());
     const proxyFd3 = pw.stdio[3 as number] as Duplex;

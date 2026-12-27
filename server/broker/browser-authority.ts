@@ -58,7 +58,7 @@ export class BrowserAuthority {
   private startingPermissions?: BrowserPermissions;
   private startingImage?: BrowserImageStatus;
   private lastStopDurationMs: number | null = null;
-  private readonly launchGuestImpl: (dataDir: string) => BrowserGuestHandle;
+  private readonly launchGuestImpl: (dataDir: string) => BrowserGuestHandle | Promise<BrowserGuestHandle>;
   private readonly hasCustomLauncher: boolean;
   private readonly spawnProxyWorkerImpl: (dataDir: string) => ChildProcess;
   private readonly dispatchBrowserImpl: BrowserDispatchFn;
