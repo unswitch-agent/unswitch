@@ -2,13 +2,16 @@ import { fileTarget, withReviewedFile } from "../server/files/target.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { PassThrough } from "node:stream";
 import { after, describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import type { BrokerClient } from "../server/broker/client.ts";
 
 const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-files-paths-data-"));
 process.env.UNSWITCH_DATA_DIR = tempDataDir;
@@ -797,6 +800,54 @@ it("the worker verifies the reviewed identity before publishing a write or edit"
   const replaced = await runWorkerOp(grants, "write", { path: file, content: "reviewed", expected: await inspect() });
   assert.equal(replaced.ok, executeBits === 0);
   assert.equal(fs.statSync(file).mode & 0o111, executeBits);
+});
+
+it("finishes every file operation when more folders are in use at once than helpers are kept", async t => {
+  const { _setBrokerClientForTest } = await import("../server/broker/client.ts");
+  const { _setSandboxStatusForTest, fileRequest, resetFileHelper } = await import("../server/files/sandbox/index.ts");
+  const running = new Set<string>();
+  let started = 0;
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const spawnSandboxed = async ({ grants }: { grants: { path: string }[] }) => {
+    const folder = grants[0].path;
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+      kill: () => { running.delete(folder); child.emit("exit"); },
+    });
+    running.add(folder);
+    started++;
+    attachJsonLineReader(child.stdin, async line => {
+      const { id, op, args } = JSON.parse(line) as { id: number; op: string; args: unknown };
+      if (op === "read") await held;
+      child.stdout.write(encodeJsonLine({ id, ok: true, result: args }));
+    });
+    setImmediate(() => child.stdout.write(encodeJsonLine({ ready: true })));
+    return child;
+  };
+  const previous = _setBrokerClientForTest({ spawnSandboxed } as unknown as BrokerClient);
+  _setSandboxStatusForTest({ level: "os", engine: "macos-seatbelt", detail: "active" });
+  t.after(() => {
+    resetFileHelper();
+    _setSandboxStatusForTest({ level: "blocked", engine: "none", detail: "not verified" });
+    _setBrokerClientForTest(previous);
+  });
+  const folders = Array.from({ length: 6 }, (_, i) => path.join(realTarget(os.tmpdir()), "unswitch-pool", String(i)));
+  const ask = (folder: string, op = "list") =>
+    fileRequest<{ path: string }>([{ id: folder, name: folder, path: folder, mode: "read", writePolicy: "ask", addedAt: 1 }], op, { path: folder });
+
+  const listed = await Promise.all(folders.map(folder => ask(folder)));
+  assert.deepEqual(listed.map(result => result.path), folders);
+  assert.equal(running.size, 4, "helpers with nothing to do are stopped again");
+
+  const slow = ask(folders[0], "read");
+  for (const folder of folders.slice(1)) await ask(folder);
+  assert.ok(running.has(folders[0]) && running.size === 4);
+  const before = started;
+  await ask(folders[5]);
+  assert.equal(started, before, "a folder in recent use keeps its helper");
+  release();
+  assert.equal((await slow).path, folders[0]);
 });
 
 it("isolates file operations from a replaced sibling share while keeping nested and multi-folder checks", { skip: process.platform === "win32" }, async t => {

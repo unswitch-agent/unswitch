@@ -27,9 +27,15 @@ const testMode = (): boolean => process.env.NODE_ENV === "test";
 
 class Helper {
   private conn: FileHelperConnection;
+  /** Requests from the moment they are made, so one that still waits for the helper to start is in it. */
+  private active = 0;
 
   get dead(): boolean {
     return this.conn.dead;
+  }
+
+  get idle(): boolean {
+    return this.active === 0;
   }
 
   constructor(
@@ -69,8 +75,13 @@ class Helper {
       );
   }
 
-  request<T>(op: string, args: object, timeoutMs = 20_000, beforeSend?: () => void): Promise<T> {
-    return this.conn.request(op, args, timeoutMs, beforeSend);
+  async request<T>(op: string, args: object, timeoutMs = 20_000, beforeSend?: () => void): Promise<T> {
+    this.active++;
+    try {
+      return await this.conn.request<T>(op, args, timeoutMs, beforeSend);
+    } finally {
+      this.active--;
+    }
   }
 
   stop(): void {
@@ -86,6 +97,16 @@ const interactiveHelpers = new Map<string, Helper>();
 const scheduledHelpers = new Map<string, Helper>();
 let notesHelper: Helper | null = null;
 let notesHelperKey = "";
+
+/** Stops the helpers that have been idle the longest. A pool in which all are busy stays larger until one is done. */
+function trimPool(pool: Map<string, Helper>, size: number): void {
+  for (const [key, helper] of pool) {
+    if (pool.size <= size) return;
+    if (!helper.idle) continue;
+    helper.stop();
+    pool.delete(key);
+  }
+}
 
 function acquirePooledHelper(
   pool: Map<string, Helper>,
@@ -103,19 +124,14 @@ function acquirePooledHelper(
     existing.stop();
     pool.delete(key);
   }
-  // Evict dead entries first, then oldest if at capacity.
+  // Evict dead entries first, then the oldest idle ones if at capacity.
   for (const [k, h] of pool) {
     if (h.dead) {
       h.stop();
       pool.delete(k);
     }
   }
-  while (pool.size >= MAX_POOLED_HELPERS) {
-    const oldestKey = pool.keys().next().value;
-    if (oldestKey === undefined) break;
-    pool.get(oldestKey)?.stop();
-    pool.delete(oldestKey);
-  }
+  trimPool(pool, MAX_POOLED_HELPERS - 1);
   const created = create();
   pool.set(key, created);
   return created;
@@ -214,7 +230,11 @@ export async function fileRequest<T>(
   const key = JSON.stringify([grants.map((g) => [g.path, g.mode]), notesRoot, extraDenied, readOnlyRoots]);
   const pool = scheduled ? scheduledHelpers : interactiveHelpers;
   const pooled = acquirePooledHelper(pool, key, () => new Helper(grants, notesRoot, { extraDenied, readOnlyRoots }));
-  return pooled.request<T>(op, args, timeoutMs, beforeSend);
+  try {
+    return await pooled.request<T>(op, args, timeoutMs, beforeSend);
+  } finally {
+    trimPool(pool, MAX_POOLED_HELPERS);
+  }
 }
 
 /** Runs one built-in Notes operation in a dedicated confined file-worker scoped strictly to `notesDir`. */
