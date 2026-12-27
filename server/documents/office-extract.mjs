@@ -80,8 +80,10 @@ export async function officeText(bytes, format, limit) {
           strings.push(value);
         }
         if (tag === "c" && !dictionary) {
-          const text = cell.t === "s" ? (value.trim() ? strings[Number(value)] ?? "" : "") : value || (formula ? "=" + formula : "");
-          if (!text) return;
+          const found = cell.t === "s" ? (value.trim() ? strings[Number(value)] ?? "" : "") : value || (formula ? "=" + formula : "");
+          if (!found) return;
+          // Tabs and line breaks separate cells and rows here, so inside a cell they become a space.
+          const text = found.replace(/[\t\r\n]+/g, " ");
           const blank = column - written;
           append((blank > maxBlank && columnOf(cell.r) === column ? `[${cell.r}] ` : "\t".repeat(blank)) + text + "\t");
           written = column + 1;
