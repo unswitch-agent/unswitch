@@ -485,6 +485,14 @@ export class NativeObserverBridge {
     return this.enqueueLifecycle(() => this.stopLocked());
   }
 
+  /** A running helper never sees a permission that was allowed later, so a new one takes its place. */
+  private async restart(saved: { enabled: boolean; settings: FastForwardSettings }): Promise<void> {
+    const epoch = this.syncEpoch;
+    await this.stopAsync();
+    // Settings that changed meanwhile win.
+    if (this.syncEpoch === epoch + 1) await this.sync(saved.enabled, saved.settings);
+  }
+
   /** Synchronous stop for process exit hooks: closes stdin and sends SIGTERM immediately. */
   stop(): void {
     this.syncEpoch++;
@@ -605,10 +613,7 @@ export class NativeObserverBridge {
                 (fresh.accessibility && !live.accessibility) ||
                 (fresh.inputMonitoring && !live.inputMonitoring);
               if (gained && this.syncEpoch === epoch && savedSync) {
-                await this.stopAsync();
-                if (this.syncEpoch === epoch + 1) {
-                  await this.sync(savedSync.enabled, savedSync.settings);
-                }
+                await this.restart(savedSync);
                 return { ...fresh, running: this.isRunning };
               }
             } catch {
@@ -689,10 +694,7 @@ export class NativeObserverBridge {
         const fresh = JSON.parse(raw) as Record<string, unknown>;
         attr = mergeAppAttribution(attr, fresh);
         if (fresh.screenRecording === true) {
-          if (this.lastSync) {
-            await this.stopAsync();
-            await this.sync(this.lastSync.enabled, this.lastSync.settings);
-          }
+          if (this.lastSync) await this.restart(this.lastSync);
           return {
             ok: true,
             granted: true,
@@ -723,10 +725,7 @@ export class NativeObserverBridge {
           const parsed = JSON.parse(raw) as { granted?: boolean; data?: Record<string, unknown> };
           granted = parsed.granted === true;
           attr = mergeAppAttribution(attr, parsed.data);
-          if (granted && this.isRunning && this.lastSync) {
-            await this.stopAsync();
-            await this.sync(this.lastSync.enabled, this.lastSync.settings);
-          }
+          if (granted && this.isRunning && this.lastSync) await this.restart(this.lastSync);
         } catch {
           // Still open the System Settings pane below.
         }

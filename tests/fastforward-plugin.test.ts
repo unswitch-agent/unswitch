@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { after, describe, it } from "node:test";
 import { DesktopSessionManager, renderSnapshotTree } from "../plugins/fastforward/core/agent-desktop.ts";
 import { parseADResult, parseWindowList, scrubbedAgentDesktopEnv } from "../server/desktop/agent-desktop-parse.ts";
@@ -46,6 +48,67 @@ after(async () => {
   observerBridge.stop();
   rmSync(tempDir, { recursive: true, force: true });
 });
+
+/** Stands in for the broker that starts the observer. `runs` holds the output of each long-running helper it started. */
+function observerHelper(opts: {
+  /** What a one-time check answers. */
+  status: (action: string | undefined) => Record<string, unknown>;
+  /** Gets a permission request that the running helper leaves without an answer. */
+  onRequest?: () => void;
+}) {
+  const app = { responsibleAppName: "Unswitch", responsibleAppPath: "/Applications/Unswitch.app" };
+  const runs: PassThrough[] = [];
+  const calls: string[] = [];
+  const broker = {
+    call: async (method: string) => { calls.push(method); return false; },
+    spawnSandboxed: async (spec: { kind: string; action?: string }) => {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const emitter = new EventEmitter();
+      const child = Object.assign(emitter, {
+        stdin,
+        stdout,
+        stderr: new PassThrough(),
+        killed: false,
+        exitCode: null as number | null,
+        kill(sig?: string) {
+          this.killed = true;
+          this.exitCode = sig === "SIGKILL" ? 137 : 0;
+          emitter.emit("exit", this.exitCode);
+          emitter.emit("close", this.exitCode);
+          return true;
+        },
+      });
+      if (spec.action !== "run") {
+        setImmediate(() => {
+          stdout.end(JSON.stringify({ accessibility: false, inputMonitoring: false, ...app, ...opts.status(spec.action) }));
+          stdout.once("end", () => emitter.emit("close", 0));
+        });
+        return child;
+      }
+      runs.push(stdout);
+      let buffered = "";
+      stdin.on("data", (chunk) => {
+        const lines = (buffered + String(chunk)).split("\n");
+        buffered = lines.pop() ?? "";
+        for (const line of lines.filter(line => line.trim())) {
+          const msg = JSON.parse(line) as { id?: string; cmd: string };
+          if (msg.cmd === "request_permission") opts.onRequest?.();
+          else if (msg.cmd === "configure" || msg.cmd === "quit") stdout.write(JSON.stringify({ reply: msg.id, ok: true }) + "\n");
+          else if (msg.cmd === "permissions") {
+            stdout.write(JSON.stringify({
+              reply: msg.id, ok: true, data: { accessibility: false, inputMonitoring: false, ...app, ...opts.status("status") },
+            }) + "\n");
+          }
+        }
+      });
+      stdin.once("end", () => child.kill());
+      setImmediate(() => stdout.write(JSON.stringify({ event: "ready" }) + "\n"));
+      return child;
+    },
+  };
+  return { broker: broker as never, runs, calls };
+}
 
 describe("Fast-Forward core guardrails", () => {
   it("blocks default password managers, system security surfaces, terminals, and custom bundle IDs", () => {
@@ -1780,81 +1843,12 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
 
   it("surfaces screen-recording permission_required events only when macOS still reports denied", async () => {
     if (process.platform !== "darwin") return;
-    const { EventEmitter } = await import("node:events");
-    const { PassThrough } = await import("node:stream");
     const { NativeObserverBridge } = await import("../plugins/fastforward/observer-bridge.ts");
     const { _setBrokerClientForTest } = await import("../server/broker/client.ts");
 
     let screenGranted = false;
-    let runStdout!: InstanceType<typeof PassThrough>;
-
-    const prevBroker = _setBrokerClientForTest({
-      spawnSandboxed: async (spec: { kind: string; action?: string }) => {
-        const stdin = new PassThrough();
-        const stdout = new PassThrough();
-        const stderr = new PassThrough();
-        const emitter = new EventEmitter();
-        const child = Object.assign(emitter, {
-          stdin,
-          stdout,
-          stderr,
-          killed: false,
-          exitCode: null as number | null,
-          kill(sig?: string) {
-            this.killed = true;
-            this.exitCode = sig === "SIGKILL" ? 137 : 0;
-            emitter.emit("exit", this.exitCode);
-            emitter.emit("close", this.exitCode);
-            return true;
-          },
-        });
-        if (spec.action === "status") {
-          setTimeout(() => {
-            stdout.end(
-              JSON.stringify({
-                accessibility: false,
-                screenRecording: screenGranted,
-                inputMonitoring: false,
-                responsibleAppName: "Unswitch",
-                responsibleAppPath: "/Applications/Unswitch.app",
-              }),
-            );
-            emitter.emit("close", 0);
-          }, 5);
-          return child;
-        }
-        runStdout = stdout;
-        let stdinBuf = "";
-        stdin.on("data", (chunk) => {
-          stdinBuf += String(chunk);
-          const lines = stdinBuf.split("\n");
-          stdinBuf = lines.pop() ?? "";
-          for (const line of lines) {
-            if (!line.trim()) continue;
-            const msg = JSON.parse(line) as { id?: string; cmd: string };
-            if (msg.cmd === "configure" || msg.cmd === "quit") {
-              stdout.write(JSON.stringify({ reply: msg.id, ok: true }) + "\n");
-            } else if (msg.cmd === "permissions") {
-              stdout.write(
-                JSON.stringify({
-                  reply: msg.id,
-                  ok: true,
-                  data: {
-                    accessibility: false,
-                    screenRecording: screenGranted,
-                    inputMonitoring: false,
-                    responsibleAppName: "Unswitch",
-                    responsibleAppPath: "/Applications/Unswitch.app",
-                  },
-                }) + "\n",
-              );
-            }
-          }
-        });
-        setTimeout(() => stdout.write(JSON.stringify({ event: "ready" }) + "\n"), 5);
-        return child;
-      },
-    } as never);
+    const helper = observerHelper({ status: () => ({ screenRecording: screenGranted }) });
+    const prevBroker = _setBrokerClientForTest(helper.broker);
 
     const bridge = new NativeObserverBridge();
     const calls: Array<[string, string]> = [];
@@ -1878,7 +1872,7 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
         paused: false,
       });
 
-      runStdout.write(JSON.stringify({ event: "permission_required", permission: "screen-recording" }) + "\n");
+      helper.runs.at(-1)!.write(JSON.stringify({ event: "permission_required", permission: "screen-recording" }) + "\n");
       await Promise.race([
         firstCallPromise,
         new Promise((_, reject) => setTimeout(() => reject(new Error("Timed out waiting for onPermissionRequired")), 1000)),
@@ -1886,13 +1880,42 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
       assert.deepEqual(calls, [["screen-recording", "Unswitch"]]);
 
       screenGranted = true;
-      runStdout.write(JSON.stringify({ event: "permission_required", permission: "screen-recording" }) + "\n");
+      helper.runs.at(-1)!.write(JSON.stringify({ event: "permission_required", permission: "screen-recording" }) + "\n");
       await bridge.permissions();
       await new Promise((resolve) => setTimeout(resolve, 25));
       assert.deepEqual(calls, [["screen-recording", "Unswitch"]]);
     } finally {
       await bridge.stopAsync();
       _setBrokerClientForTest(prevBroker);
+    }
+  });
+
+  it("starts the desktop observer again when a request finds Screen Recording allowed", { timeout: 20_000 }, async (t) => {
+    if (process.platform !== "darwin") return;
+    const { NativeObserverBridge } = await import("../plugins/fastforward/observer-bridge.ts");
+    const { _setBrokerClientForTest } = await import("../server/broker/client.ts");
+    for (const found of ["status", "screen-recording"]) {
+      await t.test(found === "status" ? "by a fresh check" : "by a fresh request after the helper gave no answer", async (t) => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const helper = observerHelper({
+          status: (action) => ({ screenRecording: action === found, granted: action === found }),
+          onRequest: () => t.mock.timers.tick(6_000),
+        });
+        const prevBroker = _setBrokerClientForTest(helper.broker);
+        const bridge = new NativeObserverBridge();
+        try {
+          await bridge.sync(true, { ...DEFAULT_FASTFORWARD_SETTINGS, promptPrepEnabled: true, paused: false });
+          const result = await bridge.requestPermission("screen-recording");
+          assert.equal(helper.runs.length, 2, "a new helper runs, because a running one never sees the change");
+          assert.equal(bridge.isRunning, true);
+          assert.equal(result.granted, true);
+          assert.deepEqual(helper.calls, [], "System Settings stays closed");
+        } finally {
+          t.mock.timers.reset();
+          await bridge.stopAsync();
+          _setBrokerClientForTest(prevBroker);
+        }
+      });
     }
   });
 
