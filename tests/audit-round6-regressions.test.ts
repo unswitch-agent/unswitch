@@ -23,7 +23,7 @@ import {
 } from "../server/security/process-sandbox.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
 import { ModelDownloads } from "../server/broker/model-downloads.ts";
-import { htmlText } from "../server/html-text.ts";
+import { EmailLinks, htmlText } from "../server/html-text.ts";
 import { renderOffice } from "../server/documents/renderer.mjs";
 import { checkNote, NoteRefused } from "../server/memory/guard.ts";
 import { deterministicDisclosureCheck } from "../server/disclosure/precheck.ts";
@@ -479,6 +479,10 @@ describe("Round-6 file, HTML, PDF, OOXML, Markdown & Memory Guard allowlists", (
     assert.equal(htmlText('<div hidden>secret</div><span style="display: none">secret2</span><p>Visible</p>').text, "Visible");
     const deepHidden = "<div>".repeat(270) + "<template>secret</template>" + "</div>".repeat(270) + "<p>Safe</p>";
     assert.equal(htmlText(deepHidden).text, "Safe");
+    // A closing tag that matches nothing changes nothing, at any depth.
+    const stray = "<div hidden>" + "<b>".repeat(270) + "</x>".repeat(300) + "secret" + "</b>".repeat(270) + "</div><p>Safe</p>";
+    assert.equal(htmlText(stray).text, "Safe");
+    assert.equal(htmlText("<section>" + "<div>".repeat(270) + "deep</section><p>Safe</p>").text, "Safe");
 
     const nestedQuotes = "> ".repeat(15_000) + "leaf";
     const docx = await renderOffice({ kind: "document", title: "Nested", markdown: nestedQuotes }, "docx");
@@ -486,6 +490,23 @@ describe("Round-6 file, HTML, PDF, OOXML, Markdown & Memory Guard allowlists", (
     const nestedStars = "*".repeat(10_000) + "leaf" + "*".repeat(10_000);
     const docx2 = await renderOffice({ kind: "document", title: "Stars", markdown: nestedStars }, "docx");
     assert.ok(docx2.length > 0);
+  });
+
+  it("keeps the text after an inline SVG, and leaves out what a browser hides around one", () => {
+    for (const inside of ["<title/>", "<style/>", "<script/>", '<g><title /><path d="M0 0"/></g>', "<title>Logo</title><style/>", "<svg><title/></svg><style/>",
+      '<path d="M0 0"/>'.repeat(300), "<g>".repeat(300) + "<title/>" + "</g>".repeat(300)]) {
+      assert.equal(htmlText(`<p>Before</p><svg>${inside}</svg><p>After</p>`).text, "Before\nAfter", inside.slice(0, 60));
+    }
+    const links = new EmailLinks();
+    htmlText('<a href="https://shop.example/order"><svg><title/></svg> View order</a>', links);
+    assert.deepEqual(links.list(), [{ label: "View order", href: "https://shop.example/order" }]);
+
+    // Outside SVG, and in HTML inside one, these elements can't close themselves.
+    for (const html of ["<style/>secret</style>", "<svg><foreignObject><style/></svg>secret</style></foreignObject></svg>", "<svg><p><style/></svg>secret</style>",
+      "<svg><br><style/></svg>secret</style>", "<svg></br><style/></svg>secret</style>", "<div><svg></div><style/></svg>secret</style>",
+      "<svg><title><b></title><style/></svg>secret</style>", "<svg><desc><div></desc><script/></svg>secret</script>", "<math><mi><style/>secret</style></mi></math>"]) {
+      assert.doesNotMatch(htmlText(html + "<p>After</p>").text, /secret/, html);
+    }
   });
 
   it("R6-M-2 / R6-C-5: Memory Guard & disclosure precheck catch invisible fillers, inline markdown, new secrets, and CPF/CNPJ", () => {
