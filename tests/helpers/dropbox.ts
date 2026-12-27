@@ -10,7 +10,7 @@ import type { ToolSpec } from "../../server/core/tools.ts";
 import { RunSession } from "../../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../../server/store/db.ts";
 import type { ApprovalPart, Chat } from "../../shared/types.ts";
-import { startTestBroker } from "./broker-harness.ts";
+import { startTestBroker, type TestBrokerOptions } from "./broker-harness.ts";
 import { waitsForApproval } from "./wait-for-approval.ts";
 
 export const dropboxRootId = "3235641";
@@ -31,10 +31,11 @@ export async function enrollDropbox(t: TestContext, client: BrokerClient, email 
 
 type Answer = boolean | "always";
 /** Real chats, permissions and broker. Only Dropbox itself is answered by `providerFetch`. */
-export async function dropboxChats(t: TestContext, providerFetch: typeof fetch, fields: Partial<DropboxTokens> = {}) {
+export async function dropboxChats(t: TestContext, providerFetch: typeof fetch, fields: Partial<DropboxTokens> = {},
+  reviewPermissionForTest?: TestBrokerOptions["reviewPermissionForTest"]) {
   resetUser(LOCAL_USER);
   clearDropboxCaches();
-  const harness = startTestBroker({ classifyDisclosureForTest: async () => "low", providerFetch });
+  const harness = startTestBroker({ classifyDisclosureForTest: async () => "low", providerFetch, reviewPermissionForTest });
   t.after(() => harness.close());
   const row = await enrollDropbox(t, harness.client, undefined, fields);
   const conn = user(LOCAL_USER).connections.find(c => c.app === "dropbox")!;

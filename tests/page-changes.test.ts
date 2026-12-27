@@ -9,6 +9,7 @@ import { MacCalendar } from "../server/broker/mac-calendar.ts";
 import { hostedMailCalls, PageChanges } from "../server/broker/page-changes.ts";
 import { connectDirectAccount, removeDirectAccountAsync } from "../server/connectors/direct/index.ts";
 import { listDirectSecrets, syncDirectAccountsFromBroker, syncDirectConnections } from "../server/connectors/direct/store.ts";
+import { mailPictures } from "../server/pages/mail-changes.ts";
 import { pageRoutes } from "../server/routes/pages.ts";
 import { sessionRoutes } from "../server/routes/session.ts";
 import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
@@ -127,6 +128,23 @@ it("sends exactly the mail the person signed", { timeout: 20_000 }, async t => {
   f.answers(() => ({ failure: "unconfirmed" }));
   const { status } = await f.send("pages/inbox/send", { ...mail, subject: "Re: Dinner again" });
   assert.equal(status, 409, "nobody can tell whether it left, so the page says so");
+});
+
+it("counts the blind copies that weren't delivered, and never names them", { timeout: 20_000 }, async t => {
+  const f = await mailbox(t);
+  const mail = { account: f.who, to: "ana@example.test", cc: "bo@example.test", bcc: "cy@example.test, di@example.test, eva@example.test", subject: "Dinner", text: "Eight?" };
+  const none = { accepted: 0, rejected: 0, unconfirmed: 0 }, all = { accepted: ["ana@example.test", "bo@example.test"], rejected: [], unconfirmed: [] };
+  for (const [visible, blind, expected] of [
+    [all, { ...none, accepted: 3 }, {}],
+    [all, { accepted: 1, rejected: 1, unconfirmed: 1 }, { missedBlind: 2 }],
+    [{ accepted: ["ana@example.test"], rejected: ["bo@example.test"], unconfirmed: [] }, { ...none, rejected: 3 }, { missed: ["bo@example.test"], missedBlind: 3 }],
+    [{ accepted: [], rejected: ["bo@example.test"], unconfirmed: ["ana@example.test"] }, { ...none, accepted: 3 }, { missed: ["bo@example.test", "ana@example.test"] }],
+  ] as const) {
+    f.answers(() => ({ visible, blind }));
+    const { status, json } = await f.send("pages/inbox/send", { ...mail, subject: `Dinner ${JSON.stringify(blind)}` });
+    assert.deepEqual([status, json], [200, { ok: true, ...expected }]);
+    assert.doesNotMatch(JSON.stringify(json), /cy@|di@|eva@/);
+  }
 });
 
 it("lets a click stand for that change alone, once, for a minute, in that window", () => {
@@ -286,6 +304,13 @@ it("changes one CalDAV event and keeps the rest of it", { timeout: 20_000 }, asy
   assert.equal((await f.send("pages/calendar/changes", { account, do: "delete", ref: two.ref, guests: two.guests })).status, 200);
   assert.deepEqual([writes[4]!.method, new URL(writes[4]!.url).pathname], ["DELETE", "/calendars/main/two.ics"]);
   assert.deepEqual(f.cards, []);
+  // At another time, the calendar still says which event it is.
+  const early = { start: soon(1, "08:00:00.000"), end: soon(1, "10:00:00.000") };
+  stored = ics("one", "Review").replace("DTSTART:" + stamp(soon(1)), "DTSTART:" + stamp(early.start));
+  const after = (await f.send("pages/calendar/changes", { ...edit, event: { ...edit.event, ...early, title: "Review" } })).json as unknown as CalendarPage;
+  const [now, still] = after.sources[0]?.events ?? [];
+  assert.deepEqual([now?.start, now?.identity, still?.id, still?.identity], [early.start, one.identity, two.id, two.identity]);
+  assert.ok(one.identity && two.identity && one.identity !== two.identity && now?.id !== one.id);
 });
 
 it("matches a new calendar file by what it says", () => {
@@ -321,4 +346,13 @@ it("asks Composio for exactly the operation the click names", { timeout: 20_000 
   click("inbox/send", { to: "Ana <ana@example.test>", cc: "", bcc: "", subject: "Hi", text: "Hello" });
   await ask("GMAIL_SEND_EMAIL", { user_id: "me", recipient_email: "ana@example.test", subject: "Hi", body: "Hello", is_html: false });
   assert.deepEqual(sent.map(item => item.tool_slug), ["GMAIL_BATCH_MODIFY_MESSAGES", "GMAIL_SEND_EMAIL"]);
+});
+
+it("asks for no more pictures of a message once they are too large together", { timeout: 20_000 }, async t => {
+  await window(t);
+  const asked: string[] = [], data = "A".repeat(9_000_000);
+  t.mock.method(getBrokerClient(), "call", async (_op: string, { url }: { url: string }) => { asked.push(url); return { type: "image/png", data }; });
+  const { pictures } = await mailPictures(Array.from({ length: 40 }, (_, index) => `https://news.example.com/${index}.png`));
+  assert.equal(Object.keys(pictures).length, 4);
+  assert.ok(asked.length <= 4 + 6, `only those that were on their way already: ${asked.length}`);
 });

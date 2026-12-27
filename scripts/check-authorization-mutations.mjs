@@ -5,6 +5,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const session = "server/engine/session.ts";
@@ -166,7 +167,15 @@ const mutations = [
   ["lifecycle", "concurrent consumers cannot both deliver the reviewed action", session,
     "\n    this.callBindings.delete(callId);", ""],
 ];
-const registry = JSON.parse(readFileSync("formal/invariants.json", "utf8")).models;
+const registryFile = "formal/invariants.json";
+const registry = JSON.parse(readFileSync(new URL("../" + registryFile, import.meta.url), "utf8")).models;
+
+/** The code that gets a planted fault, and the tests and registry that must notice it. CI runs this check when one changes. */
+export const APPROVAL_INPUTS = [...new Set([
+  "scripts/check-authorization-mutations.mjs", registryFile, "tests/setup-env.mjs", "tests/helpers/quint-itf.ts", "tests/helpers/quint-replay-drivers.ts",
+  ...Object.values(matrices), ...registry.map(row => row.runtime).filter(Boolean), ...mutations.map(([, , file]) => file),
+])];
+
 const execute = promisify(execFile);
 async function run(cwd, name, label, mutated) {
   const model = name === "lifecycle" ? "authorization_lifecycle" : name + "_authorization";
@@ -192,13 +201,8 @@ async function run(cwd, name, label, mutated) {
   }
 }
 
-const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--",
-  "server", "shared", "plugins", "formal", "tests", "src", "packaging/guest", "package.json", "tsconfig.json"], { encoding: "utf8" }).split("\0").filter(Boolean);
-const clean = new Map(), queue = [...mutations];
-let failed = 0;
-
 // Each worker plants its faults in its own copy, one at a time.
-async function worker() {
+async function worker({ files, queue, clean, failures }) {
   const cwd = mkdtempSync(join(tmpdir(), "authorization-"));
   try {
     for (const file of files) {
@@ -226,7 +230,7 @@ async function worker() {
         await run(cwd, name, label, true);
         console.log("Detected", name, label);
       } catch (error) {
-        failed += 1;
+        failures.push(label);
         console.error("NOT DETECTED", name, label, "\n  " + from + "\n", error);
       } finally {
         writeFileSync(path, original);
@@ -237,6 +241,11 @@ async function worker() {
   }
 }
 
-await Promise.all(Array.from({ length: Math.max(1, Math.min(3, Math.floor(availableParallelism() / 2))) }, worker));
-if (failed) process.exitCode = 1;
-else console.log("All " + mutations.length + " planted faults were detected.");
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--",
+    "server", "shared", "plugins", "formal", "tests", "src", "packaging/guest", "package.json", "tsconfig.json"], { encoding: "utf8" }).split("\0").filter(Boolean);
+  const failures = [], shared = { files, queue: [...mutations], clean: new Map(), failures };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(3, Math.floor(availableParallelism() / 2))) }, () => worker(shared)));
+  if (failures.length) process.exitCode = 1;
+  else console.log("All " + mutations.length + " planted faults were detected.");
+}

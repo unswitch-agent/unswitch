@@ -10,7 +10,9 @@ import type { AttachmentPlan } from "../connectors/composio/file-stage.ts";
 import { parseSafeRecipients } from "../../shared/mail-address.ts";
 import { changedCalendar, sameEvent } from "../connectors/direct/calendar-change.ts";
 import { occurrences } from "../connectors/direct/calendar-occurrences.ts";
+import { beforeRepeating, ruleText, startRepeating } from "../connectors/direct/calendar-repeat.ts";
 import { macCalendarEffect } from "../connectors/direct/mac-calendar-protocol.ts";
+import { zonedClock, zonedInstant } from "../connectors/direct/zoned-time.ts";
 
 type Row = Record<string, unknown>;
 export interface HostedCall { slug: string; args: Row; account: string }
@@ -94,11 +96,13 @@ export function hostedFilePlan(mail: OutgoingMail): Pick<AttachmentPlan, "app" |
 const clean = ({ place, notes }: EventFields) => ({ ...(place?.trim() ? { location: place } : {}), ...(notes?.trim() ? { description: notes } : {}) });
 
 export function hostedEventCall({ account, event }: Extract<EventChange, { do: "create" }>): HostedCall {
-  const end = calendarEnd(event) ?? event.start;
+  const end = calendarEnd(event) ?? event.start, { repeat } = event, zone = repeat?.zone ?? "UTC";
   // This operation takes a time without an offset, next to the time zone it is in.
-  const utc = (value: string) => new Date(value).toISOString().slice(0, 19);
+  const clock = (value: string) => zonedClock(value, zone) ?? "";
+  const { until } = repeat ?? {}, last = until && repeat?.zone ? zonedInstant(until + "T23:59:59", zone) : until;
   return { slug: "GOOGLECALENDAR_CREATE_EVENT", account: account.accountId, args: { calendar_id: "primary", summary: event.title,
-    ...(isWholeDay(event.start) ? { start_date: event.start, end_date: end } : { start_datetime: utc(event.start), end_datetime: utc(end), timezone: "UTC" }),
+    ...(isWholeDay(event.start) ? { start_date: event.start, end_date: end } : { start_datetime: clock(event.start), end_datetime: clock(end), timezone: zone }),
+    ...(repeat ? { recurrence: ["RRULE:" + ruleText(repeat, isWholeDay(event.start) ? event.start : clock(event.start).slice(0, 10), last)] } : {}),
     ...clean(event), exclude_organizer: true, create_meeting_room: false, send_updates: "none" } };
 }
 
@@ -107,7 +111,7 @@ export function macRequestFor(change: EventChange): DirectRequest {
   const base = known(change.account);
   if (change.do === "create") {
     const { event } = change;
-    return { ...base, mac: { op: "create", title: event.title, start: event.start, end: calendarEnd(event), ...clean(event) } };
+    return { ...base, mac: { op: "create", title: event.title, start: event.start, end: calendarEnd(event), ...clean(event), ...(event.repeat ? { repeat: event.repeat } : {}) } };
   }
   const { ref } = change;
   if (!("key" in ref)) throw new Error("This event is no longer here.");
@@ -116,17 +120,21 @@ export function macRequestFor(change: EventChange): DirectRequest {
   const reach = { ...(change.which ? { span: change.which } : {}), ...(change.guests ? { guests: change.guests.count } : {}) };
   if (change.do === "delete") return { ...base, mac: { op: "delete", ...which, ...reach } };
   const { event } = change;
-  const all: Row = { title: event.title, start: event.start, end: calendarEnd(event), location: event.place ?? "", description: event.notes ?? "" };
-  const names = { title: "title", start: "start", end: "end", place: "location", notes: "description" } as const;
+  const all: Row = { title: event.title, start: event.start, end: calendarEnd(event), location: event.place ?? "", description: event.notes ?? "", repeat: event.repeat };
+  const names = { title: "title", start: "start", end: "end", place: "location", notes: "description", repeat: "repeat" } as const;
   return { ...base, mac: { op: "edit", ...which, ...reach, changes: Object.fromEntries(change.only.map(name => [names[name], all[names[name]]])) } };
 }
 
-/** A new event's file holds that event and nothing else. */
-function onlyEvent(ics: unknown, event: EventFields): boolean {
+/** A new event's file holds that event and nothing else. How it repeats is worked out again from the same event without it. */
+function onlyEvent(ics: unknown, { repeat, ...event }: EventFields): boolean {
   if (typeof ics !== "string") return false;
+  if (repeat) {
+    const once = beforeRepeating(ics);
+    return onlyEvent(once, event) && startRepeating(once, event, repeat) === ics;
+  }
   const start = Date.parse(event.start), span = 400 * 86_400_000;
   const [first, ...others] = occurrences(ics, new Date(start - span), new Date(start + span));
-  return !!first && !others.length && sameEvent(first, event);
+  return !!first && !others.length && !first.repeats && sameEvent(first, event);
 }
 
 /** When the file was written is the one thing the app adds by itself. */

@@ -29,6 +29,8 @@ export function ouraEnrollment(auth?: StoredOuraAuth) {
   if (!auth?.accessToken && !auth?.refreshToken) return null;
   return auth.enrollment ?? createHash("sha256").update(JSON.stringify([auth.clientId, auth.refreshToken, auth.accessToken])).digest("hex");
 }
+/** A sign-in that was started. It is forgotten once it is done or no longer matters. */
+type OuraSignIn = { expiresAt: number; failed?: true };
 interface StoredGarminAuth {
   apiKey: string;
   region: "global" | "cn";
@@ -63,7 +65,9 @@ export class ProviderProxies {
   private garminJwtCache: { region: "global" | "cn"; generation: number; token: string; expiresAt: number } | null = null;
 
   // Oura PKCE pending states, generation counter & serialized refresh lock (inside broker)
-  private ouraPendingStates = new Map<string, { codeVerifier: string; redirectUri: string; expiresAt: number; generation: number; clientId: string; clientSecret: string }>();
+  private ouraPendingStates = new Map<string, { codeVerifier: string; redirectUri: string; expiresAt: number; generation: number; clientId: string; clientSecret: string; signIn: OuraSignIn }>();
+  /** The last sign-in, until it is done. The page waits for this one, because an older connection keeps working meanwhile. */
+  private ouraSignIn?: OuraSignIn;
   private readonly withOuraRefreshLock = createAsyncQueue();
   private ouraGeneration = 0;
 
@@ -72,7 +76,7 @@ export class ProviderProxies {
     this.invalidateGarmin();
     await this.vault.eraseCredentials([GARMIN_SECRET_ID], [GARMIN_AUTH_KEY]);
   }
-  clear() { this.invalidateGarmin(); this.ouraGeneration++; this.ouraPendingStates.clear(); }
+  clear() { this.invalidateGarmin(); this.ouraGeneration++; this.ouraPendingStates.clear(); this.ouraSignIn = undefined; }
 
   private readGarminAuth(): StoredGarminAuth | null {
     const saved = this.vault.readBlob<StoredGarminAuth>(GARMIN_AUTH_KEY);
@@ -238,6 +242,7 @@ export class ProviderProxies {
         tokenHint: maskTail(a.accessToken),
         expiresAt: a.expiresAt,
         hasRefreshToken: Boolean(a.refreshToken),
+        signIn: !this.ouraSignIn ? "idle" : this.ouraSignIn.failed || this.ouraSignIn.expiresAt <= Date.now() ? "failed" : "waiting",
       };
     };
 
@@ -345,6 +350,7 @@ export class ProviderProxies {
     if (action === "disconnect" || action === "clearCredentials" || action === "reset") {
       this.ouraGeneration++;
       this.ouraPendingStates.clear();
+      this.ouraSignIn = undefined;
       if (action === "disconnect") this.vault.eraseOuraTokens();
       else await this.vault.eraseCredentials([], [OURA_VAULT_KEY]);
       // Drain any older refresh before confirming a completed disconnect.
@@ -363,6 +369,7 @@ export class ProviderProxies {
         const a = readAuth();
         this.ouraGeneration++;
         this.ouraPendingStates.clear();
+        this.ouraSignIn = undefined;
         writeAuth({
           ...a,
           enrollment: randomBytes(16).toString("hex"),
@@ -415,11 +422,14 @@ export class ProviderProxies {
       ) {
         throw new Error("Oura OAuth redirect URI must point to this local application's Oura callback.");
       }
-      generation = ++this.ouraGeneration;
+      // A refresh that is under way finishes first. Its refresh token works once, so dropping the answer would end the saved connection.
       await this.withOuraRefreshLock(async () => {
         if (generation !== this.ouraGeneration) throw new Error("Oura setup changed. Try again.");
+        generation = ++this.ouraGeneration;
         this.ouraPendingStates.clear();
-        writeAuth({ ...readAuth(), clientId, clientSecret });
+        const saved = readAuth();
+        // A saved refresh token only works with the credentials it came from. New ones are saved with their own tokens.
+        if (!saved.accessToken && !saved.refreshToken) writeAuth({ ...saved, clientId, clientSecret });
       });
       const now = Date.now();
       for (const [k, v] of this.ouraPendingStates) {
@@ -433,7 +443,8 @@ export class ProviderProxies {
       const state = randomBytes(32).toString("hex");
       const codeVerifier = randomBytes(32).toString("base64url");
       const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
-      this.ouraPendingStates.set(state, { codeVerifier, clientId, clientSecret, generation, redirectUri: parsedRedirect.href, expiresAt: now + 10 * 60_000 });
+      const signIn: OuraSignIn = this.ouraSignIn = { expiresAt: now + 10 * 60_000 };
+      this.ouraPendingStates.set(state, { codeVerifier, clientId, clientSecret, generation, redirectUri: parsedRedirect.href, expiresAt: signIn.expiresAt, signIn });
       return { state, codeChallenge, clientId, redirectUri: parsedRedirect.href, status: statusPayload() };
     }
     const consumeOuraState = (candidate: string) => {
@@ -452,8 +463,9 @@ export class ProviderProxies {
       return entry;
     };
     if (action === "checkState") {
-      const state = String(params.state ?? "");
-      return { valid: Boolean(consumeOuraState(state)) };
+      const declined = consumeOuraState(String(params.state ?? ""));
+      if (declined) declined.signIn.failed = true;
+      return { valid: Boolean(declined) };
     }
     if (action === "completeOAuth") {
       const gen = this.ouraGeneration;
@@ -463,57 +475,62 @@ export class ProviderProxies {
       if (!pending || pending.generation !== gen || pending.expiresAt <= Date.now()) {
         return { ok: false, problem: "This Oura sign-in link has expired or was already used. Start sign-in again from Skills & Plugins → Oura Ring." };
       }
-      const a = readAuth();
-      if (!a.clientId || !a.clientSecret) return { ok: false, problem: "Missing Oura client credentials." };
-      const tokenUrl = assertPinnedOrigin(`${ouraOrigin}/oauth/token`, PINNED_ORIGINS.oura);
-      const body = new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: pending.redirectUri,
-        client_id: pending.clientId,
-        client_secret: pending.clientSecret,
-        code_verifier: pending.codeVerifier,
-      }).toString();
-      const res = await request(tokenUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json", "User-Agent": `${BRAND.id}/${APP_VERSION}` },
-        body,
-        redirect: "error",
-        signal,
-      });
-      if (!res.ok) {
-        await res.body?.cancel().catch(() => undefined);
-        return { ok: false, problem: `Oura token exchange failed (${res.status}).` };
-      }
-      let json: { access_token?: string; refresh_token?: string; expires_in?: number };
       try {
-        json = JSON.parse((await boundedBody(res)).toString("utf8")) as { access_token?: string; refresh_token?: string; expires_in?: number };
-      } catch (err) {
-        if (err instanceof Error && /exceeds the size limit/i.test(err.message)) {
-          return { ok: false, problem: "Oura Cloud returned a response that was too large to read." };
-        }
-        return { ok: false, problem: "Oura returned an unreadable token response." };
-      }
-      if (!json.access_token) return { ok: false, problem: "Oura did not return an access token." };
-      const verified = await verifyTokenLive(json.access_token);
-      if (!verified.ok) return { ok: false, problem: verified.problem };
-      return this.withOuraRefreshLock(async () => {
-        if (this.ouraGeneration !== gen) {
-          return { ok: false, problem: "Oura Ring was disconnected while completing sign-in." };
-        }
-        const latest = readAuth();
-        this.ouraGeneration++;
-        writeAuth({
-          ...latest,
-          enrollment: randomBytes(16).toString("hex"),
-          accessToken: json.access_token,
-          refreshToken: json.refresh_token,
-          expiresAt: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,
-          authMode: "oauth",
-          email: verified.email,
+        const tokenUrl = assertPinnedOrigin(`${ouraOrigin}/oauth/token`, PINNED_ORIGINS.oura);
+        const body = new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: pending.redirectUri,
+          client_id: pending.clientId,
+          client_secret: pending.clientSecret,
+          code_verifier: pending.codeVerifier,
+        }).toString();
+        const res = await request(tokenUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json", "User-Agent": `${BRAND.id}/${APP_VERSION}` },
+          body,
+          redirect: "error",
+          signal,
         });
-        return { ok: true, email: verified.email, status: statusPayload() };
-      });
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => undefined);
+          return { ok: false, problem: `Oura token exchange failed (${res.status}).` };
+        }
+        let json: { access_token?: string; refresh_token?: string; expires_in?: number };
+        try {
+          json = JSON.parse((await boundedBody(res)).toString("utf8")) as { access_token?: string; refresh_token?: string; expires_in?: number };
+        } catch (err) {
+          if (err instanceof Error && /exceeds the size limit/i.test(err.message)) {
+            return { ok: false, problem: "Oura Cloud returned a response that was too large to read." };
+          }
+          return { ok: false, problem: "Oura returned an unreadable token response." };
+        }
+        if (!json.access_token) return { ok: false, problem: "Oura did not return an access token." };
+        const verified = await verifyTokenLive(json.access_token);
+        if (!verified.ok) return { ok: false, problem: verified.problem };
+        return await this.withOuraRefreshLock(async () => {
+          if (this.ouraGeneration !== gen) {
+            return { ok: false, problem: "Oura Ring was disconnected while completing sign-in." };
+          }
+          const latest = readAuth();
+          this.ouraGeneration++;
+          this.ouraSignIn = undefined;
+          writeAuth({
+            ...latest,
+            clientId: pending.clientId,
+            clientSecret: pending.clientSecret,
+            enrollment: randomBytes(16).toString("hex"),
+            accessToken: json.access_token,
+            refreshToken: json.refresh_token,
+            expiresAt: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,
+            authMode: "oauth",
+            email: verified.email,
+          });
+          return { ok: true, email: verified.email, status: statusPayload() };
+        });
+      } finally {
+        if (this.ouraSignIn === pending.signIn) pending.signIn.failed = true;
+      }
     }
 
     // Default: host-pinned GET fetch against PINNED_ORIGINS.oura /v2/*

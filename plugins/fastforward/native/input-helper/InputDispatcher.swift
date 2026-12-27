@@ -20,19 +20,29 @@ final class InputDispatcher {
     private let stateLock = NSLock()
     private var heldButtons: Set<String> = []
     private var heldModifierKeyCodes: Set<CGKeyCode> = []
-    private var cancelFlag = false
+    private var stopCount: UInt64 = 0
+    private var requestStopCount: UInt64 = 0
     private var lastPointerPoint: CGPoint = .zero
 
     func requestCancel() {
-        stateLock.withLock { cancelFlag = true }
+        stateLock.withLock { stopCount &+= 1 }
     }
 
-    func clearCancel() {
-        stateLock.withLock { cancelFlag = false }
+    /// How many stops there were. Take it when a request is read, and pass it to `begin` when the request runs.
+    var stops: UInt64 {
+        stateLock.withLock { stopCount }
     }
 
-    private func isCancelled() -> Bool {
-        stateLock.withLock { cancelFlag }
+    /// Starts a request. False if a stop came after it was read, also while it waited for its turn.
+    func begin(readAt stops: UInt64) -> Bool {
+        stateLock.withLock {
+            requestStopCount = stops
+            return stopCount == stops
+        }
+    }
+
+    func isCancelled() -> Bool {
+        stateLock.withLock { stopCount != requestStopCount }
     }
 
     private func makeEventSource() -> CGEventSource? {
@@ -153,7 +163,7 @@ final class InputDispatcher {
     }
 
     func hover(x: Double, y: Double) -> Bool {
-        guard AXIsProcessTrusted() else { return false }
+        guard AXIsProcessTrusted(), !isCancelled() else { return false }
         let pt = CGPoint(x: x, y: y)
         let source = makeEventSource()
         guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) else {
@@ -165,7 +175,7 @@ final class InputDispatcher {
     }
 
     func mouseClick(x: Double, y: Double, button: String, count: Int, modifiers: [String]) -> Bool {
-        guard AXIsProcessTrusted() else { return false }
+        guard AXIsProcessTrusted(), !isCancelled() else { return false }
         let pt = CGPoint(x: x, y: y)
         let source = makeEventSource()
         let spec = modifierSpec(for: modifiers)
@@ -220,7 +230,7 @@ final class InputDispatcher {
     }
 
     func drag(fromX: Double, fromY: Double, toX: Double, toY: Double, durationMs: Int, dropDelayMs: Int) -> Bool {
-        guard AXIsProcessTrusted() else { return false }
+        guard AXIsProcessTrusted(), !isCancelled() else { return false }
         let startPt = CGPoint(x: fromX, y: fromY)
         let endPt = CGPoint(x: toX, y: toY)
         let source = makeEventSource()
@@ -234,7 +244,8 @@ final class InputDispatcher {
             tagAndPost(move)
             usleep(10_000)
         }
-        guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: startPt, mouseButton: .left) else {
+        guard !isCancelled(),
+              let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: startPt, mouseButton: .left) else {
             return false
         }
         recordButtonDown("left", at: startPt)
@@ -277,7 +288,7 @@ final class InputDispatcher {
     }
 
     func mouseWheel(x: Double, y: Double, dx: Int, dy: Int) -> Bool {
-        guard AXIsProcessTrusted() else { return false }
+        guard AXIsProcessTrusted(), !isCancelled() else { return false }
         let pt = CGPoint(x: x, y: y)
         let source = makeEventSource()
         if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
@@ -285,7 +296,7 @@ final class InputDispatcher {
             tagAndPost(move)
             usleep(4_000)
         }
-        guard let wheel = CGEvent(
+        guard !isCancelled(), let wheel = CGEvent(
             scrollWheelEvent2Source: source,
             units: .line,
             wheelCount: 2,
@@ -301,7 +312,7 @@ final class InputDispatcher {
     }
 
     func pressKey(combo: String) -> Bool {
-        guard AXIsProcessTrusted() else { return false }
+        guard AXIsProcessTrusted(), !isCancelled() else { return false }
         let parts = combo
             .split(separator: "+")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
@@ -323,7 +334,8 @@ final class InputDispatcher {
             }
         }
 
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+        guard !isCancelled(),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
             return false
         }

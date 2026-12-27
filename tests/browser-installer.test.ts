@@ -16,6 +16,7 @@ import {
   wrapBrowserBuildCommand,
 } from "../server/security/process-sandbox.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
+import { deferred } from "./helpers/deferred.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -386,6 +387,50 @@ test("BrowserGuestInstaller enforces Web Policy denies, rejects tampered archive
     } finally {
       fs.rmSync(tmpDir2, { recursive: true, force: true });
     }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("BrowserGuestInstaller keeps the new setup running when a cancelled one finishes late", supportedHost, async () => {
+  const tmpDir = makeTempDir("unswitch-browser-installer-restart-");
+  try {
+    const key = `${process.platform}-${process.arch}`;
+    const fixture = makeFixtureBundleArchive();
+    const fetches: ReturnType<typeof deferred<Buffer>>[] = [];
+    const installer = new BrowserGuestInstaller(tmpDir, makePolicy(tmpDir), {
+      getImageStatus: isolatedImageStatus,
+      checkHardwareAccel: () => ({ available: true, engine: "hvf" }),
+      resolveQemu: () => "/usr/bin/qemu",
+      prebuiltImages: {
+        [key]: {
+          url: "https://github.com/unswitch-agent/unswitch/releases/download/v1/browser-vm.tar.gz",
+          sha256: fixture.sha256,
+          size: fixture.size,
+        },
+      },
+      fetchBytes: async () => {
+        const fetching = deferred<Buffer>();
+        fetches.push(fetching);
+        return await fetching.promise;
+      },
+    });
+
+    installer.startInstall();
+    const cancelled = installer.whenIdle();
+    installer.cancel();
+    assert.equal(installer.startInstall().state, "downloading");
+    assert.equal(fetches.length, 2);
+
+    fetches[0]!.resolve(fixture.archive);
+    await cancelled;
+    assert.equal(installer.getStatus().state, "downloading");
+    assert.equal(installer.startInstall().state, "downloading");
+    assert.equal(fetches.length, 2, "one setup at a time");
+
+    fetches[1]!.resolve(fixture.archive);
+    const done = await installer.whenIdle();
+    assert.equal(done.state, "ready", done.error);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

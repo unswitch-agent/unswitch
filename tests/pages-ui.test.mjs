@@ -162,7 +162,7 @@ describe("the Calendar page", () => {
     assert.deepEqual(plain(refresh.mock.calls[1].arguments), ["calendar", { force: true }]);
   });
 
-  const own = (title, more = {}) => ({ id: title, ...event(title, 0), ref: { key: title, version: "1", start: "x" }, ...more });
+  const own = (title, more = {}) => ({ id: title, identity: title, ...event(title, 0), ref: { key: title, version: "1", start: "x" }, ...more });
   const can = ["create", "edit", "delete"];
   const button = title => all("#main .uc-event").find(node => node.textContent.includes(title));
 
@@ -250,6 +250,105 @@ describe("the Calendar page", () => {
     await press("Save", dialog());
     await until(() => change.mock.callCount() === 5, "it can still be changed");
     assert.equal(change.mock.calls[4].arguments[0].ref.version, time);
+  });
+
+  describe("another event with the same words and time", () => {
+    const noon = new Date(now); noon.setHours(12, 0, 0, 0);
+    const time = minutes => new Date(+noon + minutes * 60_000).toISOString();
+    /** The server gives an event an ID from its time, and an identity from the event itself. */
+    const focus = (file, from, version, to = from + 60) => ({ id: `${file} ${from}`, identity: file, title: "Focus", start: time(from), end: time(to), ref: { url: `https://calendar.example.test/main/${file}.ics`, version } });
+    const shows = (...events) => pages(source("caldav-calendar", events, { can }));
+    const start = async (t, ...events) => {
+      await calendar(t, { connections: connections({ "caldav-calendar": "ready" }), pages: shows(...events) });
+      await until(() => button("Focus"), "it is shown");
+    };
+    const at = () => all("#main .uc-event").filter(node => node.textContent.includes("Focus")).map(node => /\d+:\d+/.exec(node.getAttribute("aria-label"))[0]).sort();
+    const drag = async (from, name = "ArrowDown", more = { altKey: true }) => {
+      const node = all("#main .uc-event").find(item => item.getAttribute("aria-label").includes(from));
+      const key = (key, more) => act(async () => node.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more })));
+      await key(name, more); await key("Enter");
+    };
+    const toast = () => app.getState().toasts.at(-1);
+    const files = change => plain(change.mock.calls.map(({ arguments: [asked] }) => [asked.ref.url.split("/").at(-1), asked.ref.version, asked.event.start, asked.event.end]));
+
+    it("takes back the one that was moved, in whatever order the calendar lists them", async t => {
+      for (const order of [list => list, list => list.toReversed()]) await t.test(String(order), async t => {
+        // The other one came into the calendar while the first was moved.
+        const other = focus("other", 15, "a1");
+        const change = t.mock.method(pageApi, "changeEvent", async () => shows(...order([other, focus("mine", 15, "2")])).calendar);
+        await start(t, focus("mine", 0, "1"));
+        await drag("12:00");
+        await until(() => toast(), "it is saved");
+        change.mock.mockImplementation(async () => shows(...order([other, focus("mine", 0, "3")])).calendar);
+        await act(async () => toast().undo.run());
+        await until(() => change.mock.callCount() === 2, "it is taken back");
+        assert.deepEqual(files(change), [["mine.ics", "1", time(15), time(75)], ["mine.ics", "2", time(0), time(60)]]);
+        await until(() => at().join() === "12:00,12:15", "only that one moved");
+      });
+    });
+
+    it("takes back a longer time from the one that got it", async t => {
+      const other = focus("other", 0, "a1", 75);
+      const change = t.mock.method(pageApi, "changeEvent", async () => shows(other, focus("mine", 0, "2", 75)).calendar);
+      await start(t, focus("mine", 0, "1"));
+      await drag("12:00", "ArrowDown", { altKey: true, shiftKey: true });
+      await until(() => toast(), "it is saved");
+      await act(async () => toast().undo.run());
+      await until(() => change.mock.callCount() === 2, "it is taken back");
+      assert.deepEqual(files(change), [["mine.ics", "1", time(0), time(75)], ["mine.ics", "2", time(0), time(60)]]);
+    });
+
+    it("offers no way back when it isn't clear where the event is", async t => {
+      for (const [name, events] of [
+        ["it left", [focus("other", 15, "a1")]],
+        ["it is there twice", [focus("mine", 15, "2"), { ...focus("mine", 15, "2"), id: "again" }]],
+        ["it is somewhere else", [focus("mine", 300, "3"), focus("other", 15, "a1")]],
+        ["an older version doesn't say which one it is", [{ ...focus("mine", 15, "2"), identity: undefined }]],
+      ]) await t.test(name, async t => {
+        t.mock.method(pageApi, "changeEvent", async () => shows(...events).calendar);
+        await start(t, focus("mine", 0, "1"));
+        await drag("12:00");
+        await until(() => toast(), "it is saved");
+        assert.match(toast().text, /^Moved to/);
+        assert.equal(toast().undo, undefined);
+      });
+    });
+
+    it("moves it from where the calendar has it, after it was moved back elsewhere", async t => {
+      const change = t.mock.method(pageApi, "changeEvent", async () => shows(focus("mine", 15, "2")).calendar);
+      await start(t, focus("mine", 0, "1"));
+      await drag("12:00");
+      await until(() => toast(), "it is saved");
+      const back = toast().undo.run;
+      // The very same version as before, which some calendars give again.
+      await act(async () => app.setState({ pages: shows(focus("mine", 0, "1")) }));
+      await act(async () => back());
+      assert.match(toast().text, /changed or moved in the meantime/);
+      assert.equal(change.mock.callCount(), 1, "nothing is taken back that is no longer there");
+      await twice(button("Focus"));
+      await until(dialog, "its details are open");
+      await type(labelled("Title", dialog()), "Focus time");
+      change.mock.mockImplementation(async () => shows(focus("mine", 0, "4")).calendar);
+      await press("Save", dialog());
+      await until(() => change.mock.callCount() === 2, "it is saved");
+      await drag("12:00");
+      await until(() => change.mock.callCount() === 3, "it is moved");
+      assert.deepEqual(files(change).map(([file, version]) => [file, version]), [["mine.ics", "1"], ["mine.ics", "1"], ["mine.ics", "4"]]);
+    });
+
+    it("leaves an event alone that someone moved while another move was on its way", async t => {
+      let answer;
+      const change = t.mock.method(pageApi, "changeEvent", () => new Promise(resolve => { answer = resolve; }));
+      await start(t, focus("mine", 0, "1"));
+      await drag("12:00");
+      await drag("12:15");
+      assert.deepEqual(at(), ["12:30"]);
+      await act(async () => answer(shows(focus("mine", 300, "9")).calendar));
+      await until(() => app.getState().toasts.length === 2, "both are over");
+      assert.equal(change.mock.callCount(), 1);
+      assert.match(toast().text, /changed or moved in the meantime/);
+      await until(() => at().join() === "5:00", "it stands where the calendar has it");
+    });
   });
 
   it("deletes one only when that can't be taken back anymore", async t => {
@@ -491,7 +590,6 @@ describe("the Inbox page", () => {
     assert.ok(named("Send", dialog()).disabled);
     await type(labelled("To", dialog()), "cy@example.test");
     await act(async () => { editor().editor.commands.setContent("<p>Here is <strong>the plan</strong></p><p></p><p>Alex</p>", { emitUpdate: true }); });
-    const choose = (...list) => act(async () => { const input = $('[role="dialog"] input[type=file]'); Object.defineProperty(input, "files", { configurable: true, value: list }); input.dispatchEvent(new window.Event("change", { bubbles: true })); });
     const plan = new File(["Meet at eight."], "plan.txt", { type: "text/plain" });
     await choose(plan, plan, new File([], "empty.txt"));
     assert.match(dialog().textContent, /“empty\.txt” is empty/);
@@ -513,6 +611,132 @@ describe("the Inbox page", () => {
     await until(() => /can’t be read any more/.test(dialog().textContent), "a file that went missing is named as the reason");
     assert.equal(mailed.mock.callCount(), 1);
     await press("Discard", dialog());
+  });
+
+  const choose = (...list) => act(async () => { const input = $('[role="dialog"] input[type=file]'); Object.defineProperty(input, "files", { configurable: true, value: list }); input.dispatchEvent(new window.Event("change", { bubbles: true })); });
+  const pick = (select, value) => act(async () => { Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set.call(select, value); select.dispatchEvent(new window.Event("change", { bubbles: true })); });
+  /** A new message to someone, with a word in it. */
+  const compose = async (to, words) => {
+    await until(() => named("New message"), "the list is shown");
+    await press("New message");
+    await until(() => editor(), "the window is open");
+    await type(labelled("To", dialog()), to);
+    await act(async () => { editor().editor.commands.setContent(`<p>${words}</p>`, { emitUpdate: true }); });
+  };
+
+  it("sends a draft from the account it was written from, or asks again when that one is gone", async t => {
+    const change = (name, more) => list => list.map(conn => conn.app === name ? { ...conn, ...more } : conn);
+    const again = list => list.map(conn => conn.app === "imap-mail" ? { ...conn, accounts: conn.accounts.map(account => ({ ...account, connectedAt: 6 })) } : conn);
+    const more = list => list.map(conn => conn.app === "imap-mail" ? { ...conn, accounts: [{ ...conn.accounts[0], id: "imap-mail-0", label: "desk@example.test" }, ...conn.accounts] } : conn);
+    const imap = box("imap-mail", [at("from-1", "Ana", "Dinner")]), gmail = box("gmail", [post("from-2", "Bo", "Lunch")]);
+    for (const [name, then, stays] of [
+      ["one more before it", list => ({ connections: more(list), pages: mail({ ...imap, accountId: "imap-mail-0", messages: [] }, imap, gmail) }), true],
+      ["read only", list => ({ connections: change("imap-mail", { access: "read" })(list) }), false],
+      ["removed", list => ({ connections: change("imap-mail", { state: "not-connected", accounts: [] })(list), pages: mail(gmail) }), false],
+      ["connected again", list => ({ connections: again(list), pages: mail({ ...imap, connectedAt: 6 }, gmail) }), false],
+    ]) await t.test(name, async t => {
+      const mailed = t.mock.method(pageApi, "sendMail", async () => ({ ok: true }));
+      t.mock.method(pageApi, "sendFile", async () => {});
+      const both = connections({ "imap-mail": "ready", gmail: "ready" });
+      await inbox(t, { connections: both, pages: mail(imap, gmail) });
+      await compose("cy@example.test", "The plan");
+      await choose(new File(["Meet at eight."], "plan.txt", { type: "text/plain" }));
+      const from = labelled("From", dialog());
+      assert.match(from.selectedOptions[0].textContent, /alex@example\.test/);
+      await press("Close", dialog());
+      await act(async () => app.setState(then(both)));
+      await press("New message");
+      await until(() => editor()?.textContent.includes("The plan"), "the draft is there");
+      assert.match(dialog().textContent, /plan\.txt/);
+      if (!stays) {
+        assert.ok(labelled("From", dialog()), "it asks, even with one account left");
+        assert.equal(labelled("From", dialog()).value, "");
+        assert.match(dialog().textContent, /can’t send any more/);
+        assert.ok(named("Send", dialog()).disabled);
+        const other = [...labelled("From", dialog()).options].find(option => option.textContent.includes("alex@work.example"));
+        await pick(labelled("From", dialog()), other.value);
+        assert.doesNotMatch(dialog().textContent, /can’t send any more/);
+      }
+      await press("Send", dialog());
+      await until(() => mailed.mock.callCount() === 1, "it is sent");
+      const [sent] = plain(mailed.mock.calls[0].arguments);
+      assert.deepEqual([sent.account, sent.to, sent.text, sent.files.length], [known(stays ? "imap-mail" : "gmail"), "cy@example.test", "The plan", 1]);
+    });
+  });
+
+  it("can't be changed while it is on its way, and stays when it didn't go", async t => {
+    let upload, answer;
+    t.mock.method(pageApi, "sendFile", () => new Promise(resolve => { upload = resolve; }));
+    const mailed = t.mock.method(pageApi, "sendMail", () => new Promise((resolve, reject) => { answer = { resolve, reject }; }));
+    await mailbox(t, [at("slow-1", "Ana", "Dinner")]);
+    await compose("cy@example.test", "The plan");
+    await choose(new File(["Meet at eight."], "plan.txt", { type: "text/plain" }));
+    const locked = () => [labelled("To", dialog()), labelled("Subject", dialog()), named("Bold", dialog()), named("Attach files", dialog()), named("Remove plan.txt", dialog()), named("Discard", dialog())].map(node => node.matches(":disabled")).concat(editor().getAttribute("contenteditable") === "false");
+    const all = value => Array(7).fill(value);
+    assert.deepEqual(locked(), all(false));
+    const { dictation } = await import("../src/lib/screenParts.ts"), voice = dictation();
+    await press("Send", dialog());
+    await until(() => upload, "the file is on its way");
+    assert.deepEqual(locked(), all(true), "during the upload");
+    await act(async () => { voice.add("Said too late."); voice.subject("Said too late"); });
+    assert.deepEqual([editor().textContent, labelled("Subject", dialog()).value], ["The plan", ""], "words that were still on their way from the microphone");
+    await act(async () => upload());
+    await until(() => answer, "the message is on its way");
+    assert.deepEqual(locked(), all(true), "during the sending");
+    await act(async () => answer.reject(new ApiError("x", 422)));
+    await until(() => /password or key/.test(dialog().textContent), "the refusal is explained");
+    assert.deepEqual(locked(), all(false));
+    await act(async () => { editor().editor.commands.insertContentAt(1, "Changed. "); });
+    upload = answer = undefined;
+    await press("Send", dialog());
+    await until(() => upload, "the file is on its way again");
+    await act(async () => upload());
+    await until(() => answer, "the message is on its way again");
+    await act(async () => answer.resolve({ ok: true }));
+    await until(() => !dialog(), "it is sent");
+    assert.equal(mailed.mock.calls[1].arguments[0].text, "Changed. The plan");
+    await press("New message");
+    await until(() => editor(), "the window is open");
+    assert.equal(editor().textContent + labelled("To", dialog()).value, "", "nothing is left of what was sent");
+    await press("Close", dialog());
+  });
+
+  it("names the field with an address that can't be sent to, before anything leaves", async t => {
+    const upload = t.mock.method(pageApi, "sendFile", async () => {}), mailed = t.mock.method(pageApi, "sendMail", async () => ({ ok: true }));
+    await mailbox(t, [at("wrong-1", "Ana", "Dinner")]);
+    await compose("cy@example.test", "The plan");
+    await choose(new File(["Meet at eight."], "plan.txt", { type: "text/plain" }));
+    await press("Add Cc or Bcc", dialog());
+    for (const name of ["To", "Cc", "Bcc"]) for (const [line, shown] of [["ana@example.test; bo@example.test", "ana@example.test; bo@example.test"], ['di@example.test, "Smith, Pat" <pat@example.test>', '"Smith, Pat" <pat@example.test>'], ["ana@", "ana@"]]) {
+      const field = labelled(name, dialog()), before = field.value;
+      await type(field, line);
+      await press("Send", dialog());
+      assert.equal($('[role="dialog"] [role="alert"]')?.textContent, `Check this address in ${name}: ${shown}`);
+      await type(field, before);
+    }
+    await type(labelled("To", dialog()), " , ");
+    assert.ok(named("Send", dialog()).disabled, "a comma is nobody");
+    assert.deepEqual([upload.mock.callCount(), mailed.mock.callCount()], [0, 0]);
+    await press("Discard", dialog());
+  });
+
+  it("says how many blind copies weren't delivered, without naming them or offering to send again", async t => {
+    let answer;
+    t.mock.method(pageApi, "sendMail", async () => answer);
+    await mailbox(t, [at("blind-1", "Ana", "Dinner")]);
+    for (const [result, text, kind] of [
+      [{ ok: true }, "Message sent", "ok"],
+      [{ ok: true, missed: ["bo@example.test"] }, "Sent, but not delivered to bo@example.test.", "bad"],
+      [{ ok: true, missedBlind: 1 }, "Sent, but not delivered to 1 Bcc address.", "bad"],
+      [{ ok: true, missed: ["bo@example.test"], missedBlind: 2 }, "Sent, but not delivered to bo@example.test and 2 Bcc addresses.", "bad"],
+    ]) {
+      answer = result;
+      await compose("cy@example.test", "The plan");
+      await press("Send", dialog());
+      await until(() => !dialog(), "it is over");
+      const toast = app.getState().toasts.at(-1);
+      assert.deepEqual([toast.text, toast.tone, toast.action, toast.undo], [text, kind, undefined, undefined]);
+    }
   });
 
   it("deletes the ticked messages at once, and brings them back when the account says no", async t => {
@@ -660,7 +884,8 @@ describe("the Inbox page", () => {
     t.mock.method(pageApi, "openMessage", async () => ({ text: "Shall we?", messageId: mail, links: [], files: [] }));
     const task = { id: "t", title: "Dinner on Friday", status: "todo", mail };
     const page = items => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do" }, items, notes: ["To-Do.md"] });
-    const add = t.mock.method(pageApi, "addTask", async () => ({ ...page([task]), added: "t" }));
+    const place = { id: "t", note: { path: "To-Do.md", folder: "f", version: "1" } };
+    const add = t.mock.method(pageApi, "addTask", async () => ({ ...page([task]), task: place }));
     const drop = t.mock.method(pageApi, "deleteTask", async () => page([]));
     await mailbox(t, [at("task-1", "Ana", "RE: Fwd: Dinner on Friday")]);
     await until(() => main().includes("Dinner"), "the list is shown");
@@ -675,7 +900,7 @@ describe("the Inbox page", () => {
     await until(() => !dialog(), "it is saved");
     assert.deepEqual(plain(add.mock.calls[0].arguments), [{ title: "Dinner on Friday", due: "2026-12-29", mail }]);
     await press("Undo");
-    assert.deepEqual(plain(drop.mock.calls[0].arguments), ["t"]);
+    assert.deepEqual(plain(drop.mock.calls[0].arguments), [place]);
   });
 
   const inboxOf = messages => mail(box("imap-mail", messages));
@@ -754,7 +979,9 @@ describe("the Inbox page", () => {
 
 describe("the Tasks page", () => {
   const row = (id, title, status = "todo") => ({ id, title, status });
-  const note = (items, more = {}) => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do" }, items, notes: ["To-Do.md", "Work/Plan.md"], ...more });
+  /** Where a task is, as the server says it. `version` changes with the list. */
+  const place = (id, version = "1", path = "To-Do.md") => ({ id, note: { path, folder: "f", version } });
+  const note = (items, more = {}) => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do", folder: "f", version: "1" }, items, notes: ["To-Do.md", "Work/Plan.md"], ...more });
   const box = title => all("#main button, #main input").find(node => (node.getAttribute("aria-label") ?? "").includes(title));
   const day = add => { const on = new Date(); on.setDate(on.getDate() + add); return [on.getFullYear(), on.getMonth() + 1, on.getDate()].map(part => String(part).padStart(2, "0")).join("-"); };
   const tasks = async (t, page, state) => {
@@ -796,7 +1023,7 @@ describe("the Tasks page", () => {
     await act(async () => box("Call Maya").click());
     const status = () => app.getState().tasksPage.items[0].status;
     assert.notEqual(status(), "todo");
-    assert.deepEqual(set.mock.calls[0].arguments, ["a", status()]);
+    assert.deepEqual(set.mock.calls[0].arguments, [place("a"), status()]);
     await act(async () => fail(new Error("offline")));
     await until(() => status() === "todo", "the tick is taken back");
     assert.equal(update.mock.callCount(), 0);
@@ -832,7 +1059,7 @@ describe("the Tasks page", () => {
   it("moves a task to another day, and takes that back", async t => {
     window.localStorage.clear();
     const items = [{ ...row("a", "Call Maya"), due: day(0) }, row("b", "Pay rent")];
-    const edit = t.mock.method(pageApi, "editTask", async (id, { due }) => ({ ...note(app.getState().tasksPage.items.map(({ due: was, ...item }) => ({ ...item, ...(item.id === id ? due ? { due } : {} : was ? { due: was } : {}) }))), changed: id }));
+    const edit = t.mock.method(pageApi, "editTask", async ({ id }, { due }) => ({ ...note(app.getState().tasksPage.items.map(({ due: was, ...item }) => ({ ...item, ...(item.id === id ? due ? { due } : {} : was ? { due: was } : {}) }))), task: place(id, "2") }));
     await tasks(t, note(items));
     await until(() => named("Days"), "the tasks are shown");
     await press("Days");
@@ -842,11 +1069,11 @@ describe("the Tasks page", () => {
     await act(async () => all(".uc-usual").find(node => node.textContent.startsWith("Tomorrow")).click());
     assert.equal(lane("Pay rent"), day(1), "it is there at once");
     await until(() => app.getState().toasts.length, "it says what happened");
-    assert.deepEqual(edit.mock.calls[0].arguments, ["b", { due: day(1) }]);
+    assert.deepEqual(edit.mock.calls[0].arguments, [place("b"), { due: day(1) }]);
     assert.match(document.body.textContent, /Due tomorrow: Pay rent/);
     await press("Undo");
     await until(() => lane("Pay rent") === "none", "it is back");
-    assert.deepEqual(edit.mock.calls[1].arguments, ["b", { due: null }]);
+    assert.deepEqual(edit.mock.calls[1].arguments, [place("b", "2"), { due: null }]);
   });
 
   it("leaves a task where it was when its day can't be saved", async t => {
@@ -861,8 +1088,9 @@ describe("the Tasks page", () => {
   });
 
   it("opens a task to change it, and puts a deleted one back", async t => {
-    const edit = t.mock.method(pageApi, "editTask", async () => ({ ...note([row("b", "Call Maya back")]), changed: "b" }));
-    const removed = { line: "- [ ] Call Maya back", below: 2 };
+    const edit = t.mock.method(pageApi, "editTask", async () => ({ ...note([row("b", "Call Maya back")]), task: place("b", "2") }));
+    const tick = t.mock.method(api, "setPageTask", async ({ id }, status) => ({ ...note([row(id, "Call Maya back", status)]), task: place(id, "3") }));
+    const removed = { line: "- [ ] Call Maya back", below: 2, note: place("b", "3").note };
     const drop = t.mock.method(pageApi, "deleteTask", async () => ({ ...note([]), removed }));
     const back = t.mock.method(pageApi, "putTaskBack", async () => note([row("b", "Call Maya back")]));
     await tasks(t, note([row("a", "Call Maya")]));
@@ -870,22 +1098,24 @@ describe("the Tasks page", () => {
     await press("Details of Call Maya");
     await until(dialog, "its details are open");
     await type(labelled("Task", dialog()), "Call Maya back");
+    await act(async () => all("[role=radio]", dialog()).find(node => node.textContent === "Doing").click());
     await press("Save", dialog());
     await until(() => !dialog() && main().includes("Call Maya back"), "the list follows");
-    assert.deepEqual(plain(edit.mock.calls[0].arguments), ["a", { title: "Call Maya back" }]);
+    assert.deepEqual(plain(edit.mock.calls[0].arguments), [place("a"), { title: "Call Maya back" }]);
+    assert.deepEqual(tick.mock.calls[0].arguments, [place("b", "2"), "doing"], "the second change is to the note as the first one left it");
     assert.equal($(".composer-about").textContent, "“Call Maya back”", "it is still the one the message is about");
     await press("Details of Call Maya back");
     await until(dialog, "its details are open");
     await press("Delete", dialog());
     await until(() => !main().includes("Call Maya back"), "it is gone");
-    assert.deepEqual(drop.mock.calls[0].arguments, ["b"]);
+    assert.deepEqual(drop.mock.calls[0].arguments, [place("b")]);
     await press("Undo");
     await until(() => main().includes("Call Maya back"), "it is back");
     assert.deepEqual(back.mock.calls[0].arguments, [removed]);
   });
 
   it("offers to untick a task, also where finished tasks leave the view", async t => {
-    const set = t.mock.method(api, "setPageTask", async (id, status) => note([row(id, "Call Maya", status)]));
+    const set = t.mock.method(api, "setPageTask", async ({ id }, status) => ({ ...note([row(id, "Call Maya", status)]), task: place(id, "2") }));
     await tasks(t, note([row("a", "Call Maya", "doing")]));
     await until(() => box("Call Maya"), "the task is shown");
     await press("Days");
@@ -894,8 +1124,48 @@ describe("the Tasks page", () => {
     assert.ok(main().includes("Call Maya"), "a finished task stays where it can be unticked");
     await press("Undo");
     await until(() => app.getState().tasksPage.items[0].status === "doing", "it is as far as it was");
-    assert.deepEqual(set.mock.calls.map(call => call.arguments), [["a", "done"], ["a", "doing"]]);
+    assert.deepEqual(set.mock.calls.map(call => call.arguments), [[place("a"), "done"], [place("a", "2"), "doing"]]);
     await press("Board");
+  });
+
+  it("takes a change back in the note it was made in, after another one was chosen", async t => {
+    // The other note has a task with the same words, which gives it the same ID.
+    const home = place("a", "2", "Home.md"), office = note([row("a", "Call Maya")], { note: { path: "Office.md", name: "Office", folder: "f", version: "9" } });
+    const first = note([row("a", "Call Maya", "doing"), row("b", "Pay rent")], { note: { path: "Home.md", name: "Home", folder: "f", version: "1" } });
+    const removed = { line: "- [ ] Call Maya", below: 0, note: home.note }, after = { ...first, task: home };
+    const calls = [], asked = name => async (...sent) => { calls.push([name, ...sent]); return { ...(calls.length % 2 ? after : office), task: home, removed }; };
+    t.mock.method(api, "setPageTask", asked("set"));
+    for (const name of ["editTask", "deleteTask", "putTaskBack"]) t.mock.method(pageApi, name, asked(name));
+    window.localStorage.clear();
+    for (const [name, make, expected] of [
+      ["a tick", () => act(async () => box("Call Maya").click()), [["set", place("a", "1", "Home.md"), "done"], ["set", home, "doing"]]],
+      ["a day", async () => { await press("Day for Call Maya: No day"); await act(async () => all(".uc-usual").find(node => node.textContent.startsWith("Tomorrow")).click()); }, [["editTask", place("a", "1", "Home.md"), { due: day(1) }], ["editTask", home, { due: null }]]],
+      ["a deletion", async () => { await press("Details of Call Maya"); await until(dialog, "its details are open"); await press("Delete", dialog()); }, [["deleteTask", place("a", "1", "Home.md")], ["putTaskBack", removed]]],
+    ]) await t.test(name, async t => {
+      calls.length = 0;
+      await tasks(t, first);
+      await until(() => box("Call Maya"), "the task is shown");
+      await make();
+      await until(() => app.getState().toasts.some(toast => toast.undo), "it can be taken back");
+      await act(async () => app.setState({ tasksPage: office }));
+      await until(() => main().includes("Kept in Office"), "another note is chosen");
+      await press("Undo");
+      await until(() => calls.length === 2, "it is taken back");
+      assert.deepEqual(plain(calls), plain(expected));
+      assert.deepEqual(app.getState().tasksPage.items, office.items, "the other note's task stays as it was");
+    });
+  });
+
+  it("reads the note again when it no longer has the task as it was", async t => {
+    let list = note([row("a", "Call Maya"), row("b", "Pay rent")]);
+    t.mock.method(pageApi, "deleteTask", async () => { list = note([row("b", "Pay rent"), row("c", "Water the plants")]); throw new ApiError("That task is no longer in your note.", 404); });
+    await tasks(t, async () => list);
+    await until(() => named("Details of Call Maya"), "the task is shown");
+    await press("Details of Call Maya");
+    await until(dialog, "its details are open");
+    await press("Delete", dialog());
+    await until(() => main().includes("Water the plants") && !main().includes("Call Maya"), "the list is as the note is");
+    assert.match(app.getState().toasts.at(-1).text, /no longer in your note/);
   });
 
   it("puts a task that waits on the page back as it is by then", async t => {
@@ -924,13 +1194,188 @@ describe("the Tasks page", () => {
     let late;
     let look = 0;
     await tasks(t, () => look++ ? new Promise(resolve => { late = resolve; }) : Promise.resolve(note([row("a", "Call Maya")])));
-    t.mock.method(api, "setPageTask", async (id, status) => note([row(id, "Call Maya", status)]));
+    t.mock.method(api, "setPageTask", async ({ id }, status) => ({ ...note([row(id, "Call Maya", status)]), task: place(id) }));
     await until(() => box("Call Maya"), "the task is shown");
     await act(async () => document.dispatchEvent(new window.Event("visibilitychange")));
     assert.ok(late, "coming back looks again");
     await act(async () => box("Call Maya").click());
     await act(async () => late(note([row("a", "Call Maya")])));
     assert.notEqual(app.getState().tasksPage.items[0].status, "todo");
+  });
+});
+
+describe("after a lock", () => {
+  const can = ["create", "edit", "delete"], noon = new Date(now);
+  noon.setHours(12, 0, 0, 0);
+  const at = (hours, version = "1") => ({ id: `d${hours}`, identity: "d", title: "Dentist", start: new Date(+noon + hours * hour).toISOString(), end: new Date(+noon + (hours + 1) * hour).toISOString(), ref: { key: "d", version, start: "x" } });
+  const events = (...list) => pages(source("mac-calendar", list, { can }));
+  const letter = { id: "lock-1", from: "Ana", address: "ana@example.test", subject: "Dinner", at: new Date(now).toISOString(), ref: JSON.stringify(["INBOX", "lock-1", "7"]) };
+  const letters = (...list) => mail(source("imap-mail", undefined, { messages: list }));
+  const row = title => all("#main .uc-event, #main button").find(node => node.textContent.includes(title));
+  const toasts = () => app.getState().toasts;
+  /** Locks the window, or signs out. The answer is how the person comes back, to the same accounts. */
+  const lock = async how => {
+    const before = app.getState();
+    await act(async () => before.clearSensitiveState(how));
+    assert.equal($("#main"), null, "the pages are gone");
+    return more => act(async () => app.setState({ ...before, toasts: [], ...more }, true));
+  };
+  const ways = [["locked", { keepPairingError: true }], ["signed out", undefined]];
+
+  it("keeps no opened mail and no text that was left behind", async t => {
+    for (const [name, how] of ways) await t.test(name, async t => {
+      const read = t.mock.method(pageApi, "openMessage", async () => ({ text: "Eight?", own: "alex@example.test", links: [], files: [] }));
+      await inboxOf(t, letters(letter));
+      const reply = async () => {
+        if (!named("Reply")) await act(async () => row("Dinner").click());
+        await until(() => named("Reply") && !named("Reply").disabled, "the message is open");
+        await press("Reply");
+        await until(() => editor(), "the answer is open");
+      };
+      await reply();
+      await act(async () => { editor().editor.commands.insertContentAt(1, "Between us."); });
+      await type(labelled("Subject", dialog()), "A secret");
+      await press("Close", dialog());
+      await until(() => !dialog(), "it is put away");
+      await reply();
+      assert.match(editor().textContent, /Between us\./, "it is kept while the person is signed in");
+      const asked = read.mock.callCount(), back = await lock(how);
+      assert.equal(read.mock.callCount(), asked, "nothing is asked for while it is locked");
+      await back();
+      await reply();
+      assert.doesNotMatch(editor().textContent, /Between us/);
+      assert.equal(labelled("Subject", dialog()).value, "Re: Dinner");
+      assert.equal(read.mock.callCount(), asked + 1, "the message is read from its account again");
+      await press("Discard", dialog());
+    });
+  });
+  const inboxOf = async (t, pages) => {
+    t.mock.method(api, "refreshPage", async page => app.getState().pages[page]);
+    await open(t, { path: "/inbox", connections: connections({ "imap-mail": "ready" }), pages });
+    await until(() => main().includes("Dinner"), "the list is shown");
+  };
+
+  it("forgets what was on its way, and shows the calendar as it is", async t => {
+    const change = t.mock.method(pageApi, "changeEvent", () => new Promise(() => {}));
+    await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: events(at(0)) });
+    await until(() => row("Dentist"), "it is shown");
+    const begins = () => row("Dentist").getAttribute("aria-label");
+    const first = begins(), key = (name, more) => act(async () => { row("Dentist").dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...more })); });
+    const move = async () => { await key("ArrowDown", { altKey: true }); await key("Enter"); };
+    await move();
+    await move();
+    assert.notEqual(begins(), first);
+    assert.equal(change.mock.callCount(), 1);
+    await (await lock())();
+    await until(() => row("Dentist"), "it is shown");
+    assert.equal(begins(), first, "it is where the calendar has it");
+    await move();
+    assert.equal(change.mock.callCount(), 2, "a new move doesn't wait for an old answer");
+    await (await lock())();
+    await until(() => row("Dentist"), "it is shown");
+    await twice(row("Dentist"));
+    await until(dialog, "its details are open");
+    await press("Delete", dialog());
+    await until(() => !row("Dentist"), "it is on its way out");
+    await (await lock())();
+    await until(() => row("Dentist"), "it stays, because nothing was deleted yet");
+    assert.equal(change.mock.callCount(), 2);
+  });
+
+  it("takes nothing from an answer that comes later", async t => {
+    const task = { id: "a", title: "Call Maya", status: "todo" }, note = { path: "To-Do.md", name: "To-Do", folder: "f", version: "1" };
+    const list = { provider: "folder", note, items: [task], notes: ["To-Do.md"] };
+    const onCalendar = { path: "/calendar", connections: connections({ "mac-calendar": "ready" }), pages: events(at(0)) };
+    const inInbox = { path: "/inbox", connections: connections({ "imap-mail": "ready" }), pages: letters(letter) };
+    const onTasks = { path: "/tasks", tasksPage: null };
+    const details = async () => { await until(() => row("Dentist"), "it is shown"); await twice(row("Dentist")); await until(dialog, "its details are open"); };
+    const reading = async t => { t.mock.method(pageApi, "openMessage", async () => ({ text: "Hello", html: '<img data-picture="0">', pictures: ["https://news.example.com/a.png"], links: [], files: [] })); await until(() => row("Dinner"), "it is shown"); await act(async () => row("Dinner").click()); await until(() => named("Reply") && !named("Reply").disabled, "the message is open"); };
+    for (const [name, page, owner, method, answer, begin] of [
+      ["a look at an account", onCalendar, () => api, "refreshPage", events(at(3)).calendar, async () => undefined],
+      ["a moved event", onCalendar, () => pageApi, "changeEvent", events(at(0.25, "2")).calendar, async () => { await until(() => row("Dentist"), "it is shown"); for (const [key, altKey] of [["ArrowDown", true], ["Enter", false]]) await act(async () => { row("Dentist").dispatchEvent(new window.KeyboardEvent("keydown", { key, altKey, bubbles: true, cancelable: true })); }); }],
+      ["a changed event", onCalendar, () => pageApi, "changeEvent", events(at(0, "2")).calendar, async () => { await details(); await type(labelled("Title", dialog()), "Dentist at last"); await press("Save", dialog()); }],
+      ["a deleted event", onCalendar, () => pageApi, "changeEvent", events(at(4)).calendar, async () => { await details(); await press("Delete", dialog()); await act(async () => app.getState().dismissToast(toasts().at(-1).id)); }],
+      ["the tasks", onTasks, () => api, "tasksPage", list, async () => undefined],
+      ["a ticked task", { ...onTasks, tasksPage: list }, () => api, "setPageTask", { ...list, task: { id: "a", note } }, async () => { await until(() => named("Details of Call Maya"), "it is shown"); await act(async () => all("#main button, #main input").find(node => (node.getAttribute("aria-label") ?? "").includes("Call Maya") && !node.getAttribute("aria-label").startsWith("Details") && !node.getAttribute("aria-label").startsWith("Day")).click()); }],
+      ["a sent message", inInbox, () => pageApi, "sendMail", { ok: true, missed: ["bo@example.test"] }, async t => { await reading(t); await press("Reply"); await until(() => editor() && !named("Send", dialog()).disabled, "the answer is open"); await press("Send", dialog()); }],
+      ["mail that was put away", inInbox, () => pageApi, "changeMail", { ok: true, revision: 9, undo: [] }, async t => { await reading(t); await press("Archive"); }],
+      ["pictures", inInbox, () => pageApi, "pictures", { pictures: { "https://news.example.com/a.png": "data:image/png;base64,AAAA" } }, async t => { await reading(t); await press("Show pictures"); }],
+      ["the email behind a task", { ...onTasks, connections: inInbox.connections, pages: inInbox.pages, tasksPage: { ...list, items: [{ ...task, mail: "<msg_fixture_0001@example.test>" }] } }, () => pageApi, "linked", { found: [{ ...known("imap-mail"), messages: [letter] }] }, async () => {
+        await until(() => named("Details of Call Maya"), "it is shown"); await press("Details of Call Maya"); await until(dialog, "its details are open"); await press("Open the email", dialog()); }],
+    ]) for (const [outcome, settle] of [["an answer", one => one.resolve(answer)], ["a refusal", one => one.reject(new ApiError("Not now", 503))]]) await t.test(`${name}: ${outcome}`, async t => {
+      const waiting = Promise.withResolvers();
+      waiting.promise.catch(() => {});
+      for (const name of ["refreshPage", "tasksPage"]) if (method !== name) t.mock.method(api, name, () => new Promise(() => {}));
+      const ask = t.mock.method(owner(), method, () => waiting.promise);
+      await open(t, page);
+      await begin(t);
+      await until(() => ask.mock.callCount(), "it is on its way");
+      await lock();
+      const { pages: before, tasksPage } = app.getState(), requests = ["refreshPage", "tasksPage"].map(name => api[name].mock.callCount());
+      assert.deepEqual([before.calendar.sources, before.inbox.sources, tasksPage, toasts()], [[], [], null, []]);
+      await act(async () => { settle(waiting); await wait(5); });
+      const after = app.getState();
+      assert.deepEqual([after.pages.calendar.sources, after.pages.inbox.sources, after.tasksPage, toasts().map(({ text }) => text)], [[], [], null, []]);
+      assert.deepEqual(["refreshPage", "tasksPage"].map(name => api[name].mock.callCount()), requests, "and nothing is asked for again");
+    });
+  });
+
+  it("doesn't put the tasks back when reading them again fails", async t => {
+    const waiting = Promise.withResolvers(), note = { path: "To-Do.md", name: "To-Do", folder: "f", version: "1" };
+    await open(t, { path: "/tasks", tasksPage: { provider: "folder", note, items: [{ id: "a", title: "Call Maya", status: "todo" }], notes: ["To-Do.md"] } });
+    t.mock.method(api, "setPageTask", async () => { throw new Error("offline"); });
+    const read = t.mock.method(api, "tasksPage", () => waiting.promise);
+    const tick = () => all("#main button, #main input").find(node => /Call Maya/.test(node.getAttribute("aria-label")) && !/^(?:Details|Day)/.test(node.getAttribute("aria-label")));
+    await until(tick, "the task is shown");
+    await act(async () => tick().click());
+    await until(() => read.mock.callCount(), "the note is read again");
+    await lock();
+    await act(async () => { waiting.reject(new Error("offline")); await wait(5); });
+    assert.equal(app.getState().tasksPage, null);
+  });
+
+  it("doesn't send a message whose files were still on their way", async t => {
+    const waiting = Promise.withResolvers(), handed = t.mock.method(pageApi, "sendFile", () => waiting.promise), sent = t.mock.method(pageApi, "sendMail", async () => ({ ok: true }));
+    await inboxOf(t, letters(letter));
+    await press("New message");
+    await until(() => editor(), "the window is open");
+    await type(labelled("To", dialog()), "cy@example.test");
+    await type(labelled("Subject", dialog()), "The plan");
+    const picker = $('[role="dialog"] input[type="file"]');
+    Object.defineProperty(picker, "files", { configurable: true, value: [new File(["Meet at eight."], "plan.txt", { type: "text/plain" })] });
+    await act(async () => picker.dispatchEvent(new window.Event("change", { bubbles: true })));
+    await until(() => !named("Send", dialog()).disabled, "it can go");
+    await press("Send", dialog());
+    await until(() => handed.mock.callCount(), "the file is on its way");
+    await lock();
+    await act(async () => { waiting.resolve(); await wait(20); });
+    assert.equal(sent.mock.callCount(), 0);
+  });
+});
+
+describe("opened messages", () => {
+  const id = (name, index) => `kept-${name}-${index}`;
+  it("keeps the ones read last, up to one size for all their words and pictures", async t => {
+    const { loadPictures, picturesOf, readMessage } = await import("../src/features/pages/openMessages.ts");
+    const big = "a".repeat(5_000_000), picture = "data:image/png;base64," + "A".repeat(20_000_000);
+    const asked = [];
+    t.mock.method(pageApi, "openMessage", async id => { asked.push(id); return { text: "", html: id.includes("words") ? big : "", links: [], files: [] }; });
+    t.mock.method(pageApi, "pictures", async ([url]) => ({ pictures: { [url]: picture } }));
+    const again = async id => { const before = asked.length; await readMessage(id); return asked.length > before; };
+    for (let index = 0; index < 60; index++) await readMessage(id("short", index));
+    assert.equal(await again(id("short", 0)), false, "short ones take next to nothing");
+    for (let index = 0; index < 5; index++) await readMessage(id("words", index));
+    await readMessage(id("words", 0));
+    await readMessage(id("words", 5));
+    assert.deepEqual([await again(id("words", 0)), await again(id("words", 5))], [false, false], "reading one again keeps it");
+    assert.equal(await again(id("words", 1)), true, "the one that wasn't read for longest makes room");
+    for (const index of [0, 1, 2]) { await readMessage(id("news", index)); await loadPictures(id("news", index), [`https://news.example.com/${index}.png`]); }
+    assert.equal(await again(id("news", 0)), true);
+    assert.deepEqual(Object.keys(picturesOf(id("news", 0))), [], "pictures count, and leave with their message");
+    assert.deepEqual(Object.keys(picturesOf(id("news", 2))), ["https://news.example.com/2.png"]);
+    await loadPictures(id("news", 2), ["https://news.example.com/3.png"]);
+    await loadPictures(id("news", 2), ["https://news.example.com/4.png"]);
+    assert.equal(await again(id("news", 2)), false, "the one that is open stays, whatever its size");
   });
 });
 

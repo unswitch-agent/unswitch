@@ -32,8 +32,8 @@ function NewTask({ title: first, mail, onClose }: { title: string; mail?: string
     const page = await changeTasks(() => pageApi.addTask({ title: words, ...(due ? { due } : {}), ...(mail ? { mail } : {}) }));
     setBusy(false);
     if (!page) return;
-    const { added } = page;
-    useApp.getState().toast(t("task.added"), "ok", added ? { run: () => void changeTasks(() => pageApi.deleteTask(added)) } : undefined);
+    const { task } = page;
+    useApp.getState().toast(t("task.added"), "ok", task && { run: () => void changeTasks(() => pageApi.deleteTask(task)) });
     onClose();
   };
   return (

@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { afterChange, changesInbox, type MailChange } from "@shared/page-changes";
 import { type InboxSource, samePageAccount } from "@shared/pages";
-import { useApp } from "@/lib/store";
+import { registerLogoutCleanup, useApp } from "@/lib/store";
 import { pageApi } from "./pageApi";
 
 /** `done`: the first inbox that has it. Until the account said yes there is none. */
@@ -11,6 +11,7 @@ interface Underway { change: MailChange; done?: number }
 const useUnderway = create<{ all: readonly Underway[] }>(() => ({ all: [] }));
 /** For answers that are on their way: every change that was made before they came. */
 const awaited = new Set<MailChange[]>();
+registerLogoutCleanup(() => { useUnderway.setState({ all: [] }); awaited.clear(); });
 
 const waitsFor = (revision = 0) => ({ done = Infinity }: Underway) => revision < done;
 

@@ -26,7 +26,7 @@ import { envName } from "../../shared/brand.ts";
 import { resolveTrustedExecutable, verifyPackagedBinary } from "../security/sealed-binary.ts";
 import { spawnWrapped, wrapLocalLlmCommand } from "../security/process-sandbox.ts";
 import { scrubLogMessage, brokerDirectory } from "../store/private.ts";
-import { inspectLocalHardware } from "./hardware.ts";
+import { hardwareForRunner, inspectLocalHardware, listRunnerDevices } from "./hardware.ts";
 import {
   buildLocalOpenAiPayload,
   LocalLlmRequestError,
@@ -114,6 +114,15 @@ export function locateLocalLlmBinary(): { path: string | null; hint?: string } {
   };
 }
 
+function removeSocketDir({ socketDir }: ActiveServer): void {
+  if (!socketDir) return;
+  try {
+    fs.rmSync(socketDir, { recursive: true, force: true });
+  } catch {
+    // Best-effort socket cleanup.
+  }
+}
+
 function isWeightsPresentQuick(weightsPath: string, expectedSize: number): boolean {
   return captureWeightsIdentity(weightsPath)?.size === expectedSize;
 }
@@ -175,6 +184,7 @@ export class LocalLlmService {
   private readonly errors = new Map<string, string>();
   private active: ActiveServer | null = null;
   private startPromise: Promise<ActiveServer> | null = null;
+  private runnerDevices?: { binary: string; listed: Promise<string> };
   private readonly highQueue: Array<() => void> = [];
   private readonly lowQueue: Array<() => void> = [];
   private queueRunning = false;
@@ -226,9 +236,24 @@ export class LocalLlmService {
     return path.join(repo, spec.filename);
   }
 
+  /** This computer as the runner can use it. A runner built without support for the graphics card works on the processor. */
+  private async hardware(): Promise<HardwareProfile> {
+    const found = await inspectLocalHardware(this.cacheDir);
+    // On a Mac the runner is always built with Metal.
+    if (found.accelerator === "cpu" || found.accelerator === "metal") return found;
+    const { path: binary } = locateLocalLlmBinary();
+    if (binary && this.runnerDevices?.binary !== binary) {
+      this.runnerDevices = { binary, listed: listRunnerDevices(binary, this.dataDir).catch((err) => {
+        console.warn("[local-llm] could not ask the runner for its devices:", scrubLogMessage(err));
+        return "";
+      }) };
+    }
+    return hardwareForRunner(found, binary ? await this.runnerDevices!.listed : "");
+  }
+
   async status(): Promise<LocalLlmStatus> {
     const binary = locateLocalLlmBinary();
-    const hardware = await inspectLocalHardware(this.cacheDir);
+    const hardware = await this.hardware();
     const models: LocalLlmModelStatus[] = LOCAL_LLM_CATALOG.map((spec) => {
       const weightsFile = this.weightsPath(spec);
       const downloaded = isWeightsPresentQuick(weightsFile, spec.size);
@@ -258,7 +283,7 @@ export class LocalLlmService {
       const spec = findLocalLlmSpec(modelId);
       if (!spec) throw new Error(`Unknown local model: ${modelId}`);
       if (this.shutdownRequested) throw new Error("Local LLM service is shutting down.");
-      const hardware = await inspectLocalHardware(this.cacheDir);
+      const hardware = await this.hardware();
       const downloaded = isWeightsPresentQuick(this.weightsPath(spec), spec.size);
       if (this.shutdownRequested) throw new Error("Local LLM service is shutting down.");
       const fit = assessLocalModelFit(spec, hardware, { downloaded });
@@ -330,7 +355,7 @@ export class LocalLlmService {
       if (!locateLocalLlmBinary().path) return { started: false, active: false };
       if (!isWeightsPresentQuick(this.weightsPath(spec), spec.size)) return { started: false, active: false };
     }
-    const hardware = await inspectLocalHardware(this.cacheDir);
+    const hardware = await this.hardware();
     if (this.shutdownRequested) return { started: false, active: false };
     if (!assessLocalModelFit(spec, hardware, { downloaded: true }).canRun) {
       return { started: false, active: false };
@@ -346,7 +371,7 @@ export class LocalLlmService {
       this.runningWarmup = true;
       try {
         if (controller.signal.aborted || this.shutdownRequested) return;
-        const freshHw = await inspectLocalHardware(this.cacheDir);
+        const freshHw = await this.hardware();
         await this.ensureRunning(spec, freshHw, controller.signal);
       } catch (err) {
         if (!controller.signal.aborted && !this.shutdownRequested) {
@@ -376,6 +401,7 @@ export class LocalLlmService {
   async unload(): Promise<void> {
     this.warmupController?.abort();
     if (!this.runningWarmup) await this.warmupTask?.catch(() => undefined);
+    await this.startPromise?.catch(() => undefined);
     await this.stopActiveServer();
   }
 
@@ -425,19 +451,38 @@ export class LocalLlmService {
         try { child.kill("SIGTERM"); } catch { clearTimeout(forceTimer); done(); }
       });
     }
-    if (server.socketDir) {
-      try {
-        fs.rmSync(server.socketDir, { recursive: true, force: true });
-      } catch {
-        // Best-effort socket cleanup.
+    removeSocketDir(server);
+  }
+
+  /** Keeps the last of what the runner says, how it ended, and removes its socket folder once it is gone. */
+  private followRunner(server: ActiveServer, child: ChildProcess): void {
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      server.stderrTail.push(chunk);
+      if (server.stderrTail.length > 24) server.stderrTail.shift();
+    });
+    child.once("error", (err) => {
+      server.exited = true;
+      server.exitError = err;
+    });
+    child.once("exit", (code, sig) => {
+      server.exited = true;
+      if (!server.exitError && code !== 0) {
+        server.exitError = new Error(`Local LLM server ${sig ? `was ended by ${sig}` : `exited with status ${code}`}.`);
       }
-    }
+      clearTimeout(server.idleTimer);
+      removeSocketDir(server);
+      if (this.active === server) this.active = null;
+    });
   }
 
   private touchIdle(server: ActiveServer): void {
     clearTimeout(server.idleTimer);
     server.idleTimer = setTimeout(() => {
-      if (this.active === server) void this.unload();
+      if (this.active !== server) return;
+      // A long reply is not idle time.
+      if (this.queueRunning) this.touchIdle(server);
+      else void this.unload();
     }, server.idleUnloadMs);
     server.idleTimer.unref();
   }
@@ -629,26 +674,11 @@ export class LocalLlmService {
       };
       clearTimeout(server.idleTimer);
 
-      child.stderr?.setEncoding("utf8");
-      child.stderr?.on("data", (chunk: string) => {
-        server.stderrTail.push(chunk);
-        if (server.stderrTail.length > 24) server.stderrTail.shift();
-      });
-      child.once("error", (err) => {
-        server.exited = true;
-        server.exitError = err;
-      });
-      child.once("exit", (code, sig) => {
-        server.exited = true;
-        if (!server.exitError && code !== 0 && code !== null) {
-          server.exitError = new Error(`Local LLM server exited with status ${code}${sig ? ` (${sig})` : ""}.`);
-        }
-        clearTimeout(server.idleTimer);
-        if (this.active === server) this.active = null;
-      });
+      this.followRunner(server, child);
 
       try {
         await this.waitHealthy(server, signal);
+        signal.throwIfAborted();
         this.active = server;
         this.touchIdle(server);
         return server;
@@ -718,7 +748,7 @@ export class LocalLlmService {
             reasonCategory: "local_unavailable",
           });
         }
-        const hardware = await inspectLocalHardware(this.cacheDir);
+        const hardware = await this.hardware();
         const server = await this.ensureRunning(spec, hardware, runSignal);
         this.touchIdle(server);
 

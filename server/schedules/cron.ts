@@ -1,5 +1,5 @@
 import type { Locale } from "../../shared/brand.ts";
-import { translator } from "../../shared/messages.ts";
+import { message, translator } from "../../shared/messages.ts";
 // Pure, zero-dependency schedule validation, human description, and local-time next-run math.
 
 import type { ScheduleKind, ScheduleSpec } from "../../shared/types.ts";
@@ -93,8 +93,28 @@ export function parseCronExpression(expr: string): ParsedCron {
   };
 }
 
+/** What a cron field may contain. parseCronExpression takes more, because schedules saved before this check must keep running. */
+const CRON_PART_RE = /^(?:\*|\d+(?:-\d+)?)(?:\/\d+)?$/;
+/** The most days that each month can have, with the leap day. */
+const LONGEST_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
 /** Validates and canonicalizes a ScheduleSpec coming from UI or tools. */
-export function normalizeScheduleSpec(raw: unknown): ScheduleSpec {
+export function normalizeScheduleSpec(raw: unknown, locale: Locale = "en"): ScheduleSpec {
+  const spec = restoreScheduleSpec(raw);
+  if (spec.kind === "cron" && spec.cron) {
+    if (!spec.cron.split(/[ ,]/).every((part) => CRON_PART_RE.test(part))) throw new Error(message(locale, "schedule.cronForm"));
+    const { daysOfMonth, months, dowWildcard } = parseCronExpression(spec.cron);
+    const firstDay = Math.min(...daysOfMonth);
+    // With a day of the week as well, either one is enough.
+    if (dowWildcard && ![...months].some((month) => firstDay <= (LONGEST_MONTH[month - 1] ?? 0))) {
+      throw new Error(message(locale, "schedule.impossibleDate"));
+    }
+  }
+  return spec;
+}
+
+/** Reads a schedule from a backup, which may hold one that an earlier version accepted. */
+export function restoreScheduleSpec(raw: unknown): ScheduleSpec {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("Provide a schedule configuration.");
   }
@@ -168,6 +188,21 @@ export function normalizeScheduleSpec(raw: unknown): ScheduleSpec {
   }
 }
 
+/**
+ * The next day that `runsOn` accepts, at a local time. Each day is built from its own date: moving one date
+ * forward would carry the hour that a clock change skipped into the days after it. On the day itself, a
+ * skipped 02:30 runs at 03:30.
+ */
+function nextDayAt(time: string | undefined, fromMs: number, runsOn = (_weekday: number) => true): number | null {
+  const { hour, minute } = parseTimeOfDay(time ?? "08:00");
+  const from = new Date(fromMs);
+  for (let n = 0; n <= 7; n++) {
+    const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + n, hour, minute);
+    if (day.getTime() > fromMs && runsOn(day.getDay())) return day.getTime();
+  }
+  return null;
+}
+
 function daysInMonth(year: number, monthIndex: number): number {
   return new Date(year, monthIndex + 1, 0).getDate();
 }
@@ -186,35 +221,13 @@ export function computeNextRun(spec: ScheduleSpec, fromMs = Date.now()): number 
       const mins = Math.max(5, Math.min(10_080, Math.round(spec.intervalMinutes ?? 60)));
       return fromMs + mins * 60_000;
     }
-    case "daily": {
-      const { hour, minute } = parseTimeOfDay(spec.time ?? "08:00");
-      const d = new Date(fromMs);
-      d.setSeconds(0, 0);
-      d.setHours(hour, minute, 0, 0);
-      if (d.getTime() <= fromMs) d.setDate(d.getDate() + 1);
-      return d.getTime();
-    }
-    case "weekdays": {
-      const { hour, minute } = parseTimeOfDay(spec.time ?? "08:00");
-      const d = new Date(fromMs);
-      d.setHours(hour, minute, 0, 0);
-      if (d.getTime() <= fromMs) d.setDate(d.getDate() + 1);
-      while (d.getDay() === 0 || d.getDay() === 6) {
-        d.setDate(d.getDate() + 1);
-      }
-      return d.getTime();
-    }
+    case "daily":
+      return nextDayAt(spec.time, fromMs);
+    case "weekdays":
+      return nextDayAt(spec.time, fromMs, (weekday) => weekday !== 0 && weekday !== 6);
     case "weekly": {
-      const { hour, minute } = parseTimeOfDay(spec.time ?? "08:00");
       const days = new Set(spec.daysOfWeek?.length ? spec.daysOfWeek : [1]);
-      const d = new Date(fromMs);
-      d.setHours(hour, minute, 0, 0);
-      if (d.getTime() <= fromMs) d.setDate(d.getDate() + 1);
-      for (let i = 0; i < 8; i++) {
-        if (days.has(d.getDay())) return d.getTime();
-        d.setDate(d.getDate() + 1);
-      }
-      return null;
+      return nextDayAt(spec.time, fromMs, (weekday) => days.has(weekday));
     }
     case "monthly": {
       const { hour, minute } = parseTimeOfDay(spec.time ?? "08:00");

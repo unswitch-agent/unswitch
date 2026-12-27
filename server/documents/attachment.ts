@@ -1,5 +1,6 @@
 import { bool, int, opt } from "@earendil-works/pi-schema";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
+import { isPermissionRefusal } from "../broker/protocol.ts";
 import type { ToolContext } from "../core/tools.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { DEFAULT_READ_CHARS } from "../core/read-budget.ts";
@@ -191,6 +192,8 @@ export async function readTemporaryFiles<T extends FileInfo>(files: T[], fetchFi
       completed++;
     } catch (error) {
       signal?.throwIfAborted();
+      // Whoever took the access back is not asked again for each of the other files.
+      if (isPermissionRefusal(error)) throw error;
       results.push(file.name + (error instanceof ReadFailure ? ": " + error.message
         : bytes ? ": Could not extract text offline. Check the file in the original app."
         : ": Download could not be verified. Check the original app."));

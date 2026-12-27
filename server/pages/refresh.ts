@@ -36,9 +36,10 @@ function checkShown<S extends PageSource>(shelf: Shelf<S>, userId: string, accou
 
 /**
  * Runs one look. What went wrong is written beside the account, where the page shows it, unless nobody asked for this look.
- * A withdrawn permission also takes along what was read with it.
+ * `part`: it is about one message, folder or search. Whoever asked is told when that fails, and only a sign-in that no
+ * longer works says something about the account. A withdrawn permission also takes along what was read with it.
  */
-export async function lookAt<S extends PageSource, T>(shelf: Shelf<S>, userId: string, account: PageAccount, work: (look: Look) => Promise<T>, { quiet = false } = {}): Promise<{ found: T } | undefined> {
+export async function lookAt<S extends PageSource, T>(shelf: Shelf<S>, userId: string, account: PageAccount, work: (look: Look) => Promise<T>, { quiet = false, part = false } = {}): Promise<{ found: T } | undefined> {
   const signal = AbortSignal.timeout(TIMEOUT);
   const check = () => checkShown(shelf, userId, account);
   const look: Look = {
@@ -48,7 +49,10 @@ export async function lookAt<S extends PageSource, T>(shelf: Shelf<S>, userId: s
   const { result, refused } = await trackTaskRefusal(() => work(look));
   if (refused) update(shelf, userId, account, () => ({ ...shelf.blank(account), problem: "permission" as const }));
   else if (result.status === "fulfilled") return { found: result.value };
-  else if (!quiet) update(shelf, userId, account, source => ({ ...source, problem: problemOf(result.reason) }));
+  else if (!quiet) {
+    const problem = problemOf(result.reason);
+    if (!part || problem === "account") update(shelf, userId, account, source => ({ ...source, problem }));
+  }
 }
 
 /** What went wrong with a change, as the page can explain it: it can't be done, the item moved on, or nobody can tell. */

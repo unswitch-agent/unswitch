@@ -10,6 +10,7 @@ import { browserBridge } from "../../plugins/browser/session-bridge.ts";
 import { browserTools } from "../../plugins/browser/tools.ts";
 import { registerBuiltInPlugins } from "../../plugins/index.ts";
 import { withChatDispatch } from "../../server/broker/client.ts";
+import { mountPluginRoutes } from "../../server/core/plugins.ts";
 import { RunSession } from "../../server/engine/session.ts";
 import { sessionRoutes } from "../../server/routes/session.ts";
 import { settingsRoutes } from "../../server/routes/settings.ts";
@@ -99,6 +100,7 @@ export async function browserRunFixture(t: TestContext, { overflow = false, pair
   app.use("/api/*", sessionOnly);
   app.route("/api", sessionRoutes);
   app.route("/api", settingsRoutes);
+  mountPluginRoutes(app);
   app.post("/api/chats/:id/decisions", async c => {
     const reservation = run.reserveDecision(await c.req.json<DecisionBody>());
     if (!reservation) return c.json({ ok: false }, 409);

@@ -58,11 +58,11 @@ export function CalendarTile({ content, view, onView, onFocus }: { content: Tile
       if (!day) { if (next) onView(next); return "done"; }
       return showDay(root.current, day, next ?? current, onView) ? "done" : "not_found";
     },
-    write: (draft, { title, start, end, place }) => {
+    write: (draft, { title, start, end, place, repeat }) => {
       if (draft !== "event") return "not_here";
-      if (!places.length) return "not_allowed";
+      if (!places.length || repeat && !places.some(({ repeats }) => repeats)) return "not_allowed";
       const whole = !!start && isDay(start);
-      setOpen({ first: { title, place, whole, start: start ? at(start) : nextHour(), ...(end && isDay(end) === whole ? { end: at(end) } : {}) } });
+      setOpen({ first: { title, place, repeat, whole, start: start ? at(start) : nextHour(), ...(end && isDay(end) === whole ? { end: at(end) } : {}) } });
       return "done";
     },
     move: (what, start, end) => {

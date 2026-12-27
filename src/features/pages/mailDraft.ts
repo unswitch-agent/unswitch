@@ -1,4 +1,5 @@
 // How an answer or a forwarded message starts. Plain functions, so they can be checked without a page.
+import { refusedRecipient, writtenRecipient } from "@shared/mail-address";
 import type { OutgoingMail } from "@shared/page-changes";
 import type { OpenMessage, PageAccount, PageMessage } from "@shared/pages";
 import { linesHtml, quotedHtml } from "./mailWords";
@@ -45,7 +46,16 @@ export function addressesIn(line: string): string[] {
 }
 /** The bare address, in small letters. */
 export const bare = (address: string) => (/<([^<>]+)>\s*$/.exec(address)?.[1] ?? address).trim().toLowerCase();
-export const looksLikeAddress = (address: string) => /^[^\s@<>,;]+@[^\s@<>,;]+$/.test(bare(address));
+/** The first entry in a line that a message can't be sent to, by the same rules as sending. A name with a comma in it is shown whole. */
+export const badAddress = (line: string) => {
+  const refused = refusedRecipient(line);
+  return refused === undefined ? undefined : addressesIn(line).find(one => refusedRecipient(one) !== undefined) ?? refused;
+};
+/** Someone a message came from or went to, as an answer can be sent to them. */
+const sendable = (one: string) => {
+  const [, name, address] = /^(.*)<([^<>]+)>$/s.exec(one) ?? [];
+  return address === undefined ? one : writtenRecipient(name ?? "", address);
+};
 
 const titled = (subject: string, mark: string, known: RegExp) => known.test(subject) ? subject : `${mark} ${subject}`;
 
@@ -72,7 +82,7 @@ const who = ({ from, address }: PageMessage) => address && address !== from ? `$
 export function answerDraft(row: PageMessage, message: OpenMessage, account: PageAccount, all: boolean, t: PageT, locale: string): MailDraft {
   const { to, cc } = answerTo(row, message, all);
   return {
-    key: `${all ? "all" : "one"} ${row.id}`, account, to: to.join(", "), cc: cc.join(", "), bcc: "", subject: titled(row.subject, "Re:", /^(?:re|res|отг)\s*(?:\[\d+\])?:/i),
+    key: `${all ? "all" : "one"} ${row.id}`, account, to: to.map(sendable).join(", "), cc: cc.map(sendable).join(", "), bcc: "", subject: titled(row.subject, "Re:", /^(?:re|res|отг)\s*(?:\[\d+\])?:/i),
     start: `${linesHtml(`\n\n${t("write.quote", { date: when(row.at, locale), name: row.from })}`)}<blockquote>${quote(message)}</blockquote>`, ...(message.messageId ? { answers: message.messageId } : {}),
   };
 }

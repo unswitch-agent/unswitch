@@ -12,7 +12,7 @@ import {
   directAccountReads, directChangeReads, directSources, resolveDirectAccounts, reviewDirectAction,
   secretDisplayLabel, touchDirectUsed, type DirectAccountSecret,
 } from "./store.ts";
-import { macCalendarEffect, macChange, macCreate, macEvents, macRequest, type MacEvent, type MacRequest } from "./mac-calendar-protocol.ts";
+import { macCalendarEffect, macChange, macCreate, macDetails, macEvents, macRequest, type MacEvent, type MacRequest } from "./mac-calendar-protocol.ts";
 
 const app = "mac-calendar";
 const name = "Mac Calendar";
@@ -92,15 +92,21 @@ export function macCalendarAuthorization(tool: string, args: Args, ctx: ToolCont
 }
 
 async function execute(request: MacRequest) {
-  const result = await getBrokerClient().call<{ ok: boolean; body: string }>(rpc, request);
+  const result = await getBrokerClient().call<{ ok: boolean; body: string; repeats?: true }>(rpc, request);
   if (result?.ok !== true || typeof result.body !== "string") throw new Error("The Mac did not confirm this calendar operation.");
-  return result.body;
+  return result;
 }
 
 /** One calendar for the Calendar page: the single request it needs, and a check that allows no other. */
 export function macCalendarRange(account: DirectAccountSecret, from: Date, to: Date) {
   const { authorize, read } = macOnce(listRequest(account, { start: from.toISOString(), end: to.toISOString() }));
-  return { authorize, read: async () => macEvents(JSON.parse(await read())) };
+  return { authorize, read: async () => { const { body, repeats } = await read(); return { events: macEvents(JSON.parse(body)), repeats }; } };
+}
+
+/** The rest of one event, for the person who has it open. The vault answers this to the Calendar page alone. */
+export function macCalendarDetails(account: DirectAccountSecret, { key, version, start }: { key: string; version: string; start: string }) {
+  const { authorize, read } = macOnce(macRequest(account, { op: "details", key, version, originalStart: start }));
+  return { authorize, read: async () => macDetails(JSON.parse((await read()).body)) };
 }
 
 /** One request to the Mac's calendar, and a check that allows no other. */
@@ -137,7 +143,7 @@ function listing(events: boolean): ToolSpec {
       for (const account of accounts(args.account)) {
         const lines = [secretDisplayLabel(account) + " (account " + account.id + ")"];
         if (events) {
-          const rows = macEvents(JSON.parse(await execute(listRequest(account, args))));
+          const rows = macEvents(JSON.parse((await execute(listRequest(account, args))).body));
           if (!rows.length) lines.push("No events in this range.");
           for (const row of rows) {
             const id = remember(account, ctx.chatId, row);

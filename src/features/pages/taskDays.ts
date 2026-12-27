@@ -6,7 +6,7 @@ import { changeTile } from "@/features/tiles/savedTiles";
 import { api } from "@/lib/api";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { changeTasks, dayInNote } from "./livePages";
+import { changeTasks, dayInNote, placeOf } from "./livePages";
 import { pageApi } from "./pageApi";
 import { usePageT } from "./usePageT";
 
@@ -40,15 +40,14 @@ export function useTaskDays(tile: SavedTile) {
   const named = (due: string) => due === today() ? app("tile.words.today").toLocaleLowerCase(locale)
     : due === today(1) ? app("tile.words.tomorrow").toLocaleLowerCase(locale)
       : new Date(`${due}T12:00`).toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" });
-  const give = (id: string, due: string | null, was: string | null) => {
-    const to = (day: string | null): Change => items => items.map(item => item.id === id ? withDay(item, day) : item);
-    return dayInNote(id, due) ?? onTile(tile.id, to(due), to(was)).then(done => done ? id : undefined);
-  };
-  /** The task is there at once, and what it was before is one press away. */
+  /** The task is there at once, and what it was before is one press away. The answer is the ID it has then. */
   const onDue = async (task: TaskItem, due: string | null): Promise<string | undefined> => {
-    const was = task.due ?? null, id = await give(task.id, due, was);
-    if (id) useApp.getState().toast(due ? t("task.dated", { day: named(due), title: task.title }) : t("task.undated", { title: task.title }), "ok", { run: () => void give(id, was, due) });
-    return id;
+    const to = (day: string | null): Change => items => items.map(item => item.id === task.id ? withDay(item, day) : item);
+    const was = task.due ?? null, place = placeOf(task.id), now = place && await dayInNote(place, due);
+    if (place ? !now : !await onTile(tile.id, to(due), to(was))) return;
+    useApp.getState().toast(due ? t("task.dated", { day: named(due), title: task.title }) : t("task.undated", { title: task.title }), "ok",
+      { run: () => void (now ? dayInNote(now, was) : onTile(tile.id, to(was), to(due))) });
+    return now ? now.id : task.id;
   };
   const onAdd = async (title: string, due?: string): Promise<boolean> => {
     if (own) return !!await changeTasks(() => pageApi.addTask({ title, ...(due ? { due } : {}) }));

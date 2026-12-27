@@ -529,7 +529,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
       const previous = _setBrokerClientForTest({
         call: async (method: string) => {
           if (method === "llm.checkAuth") return { ready: true, auth: "key" };
-          if (method === "browser.begin") return active;
+          if (method === "browser.begin" || method === "browser.current") return active;
           if (method === "browser.action") { navigations++; return { url: origin, status: 200 }; }
           if (method === "browser.status") return { active };
           return {};

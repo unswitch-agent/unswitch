@@ -575,6 +575,19 @@ esac
     assert.match(bridgeTs, /setComputerUseOverlay[\s\S]*state\.active &&[\s\S]*!this\.isRunning/);
   });
 
+  it("scans a moving window for password fields at most every 100 ms, and only while observing", () => {
+    const native = (file: string) => readFileSync(join(process.cwd(), "plugins/fastforward/native", file), "utf8");
+    const main = native("Main.swift");
+    const callback = /let callback: AXObserverCallback = [\s\S]*?\n        }\n        var obs/.exec(main)?.[0] ?? "";
+    assert.match(callback, /case kAXWindowMovedNotification, kAXWindowResizedNotification, kAXTitleChangedNotification:\s*coordinator\.throttleFrontmostRefresh\(\)/);
+    assert.match(callback, /default:[^}]*coordinator\.refreshFrontmost\(\)/, "a change of the focused window is read at once");
+    const throttle = /func throttleFrontmostRefresh\(\) \{[\s\S]*?\n    }\n/.exec(main)?.[0] ?? "";
+    assert.match(throttle, /guard pendingThrottledRefresh == nil else \{ return }/, "a refresh that waits is never put off again");
+    assert.match(throttle, /lastFrontmostRefresh \+ 0\.1 - /);
+    assert.match(main, /scanSecureFields: scanSecureFields \|\| \(observing && config\.promptPrepEnabled\)/);
+    assert.match(native("Protocol.swift"), /scanSecureFields\s*\? collectSecureFieldRects\([^)]*\)\s*: SecureFieldScanResult\(rects: \[], coverage: \.missingRoot\)/);
+  });
+
   it("#3 & #5: scrubPii is removed (while scrubCardNumbers stays), and auto-type defaults are off with Option+Right ghost accept", () => {
     assert.equal("scrubPii" in DEFAULT_FASTFORWARD_SETTINGS, false);
     assert.equal(Object.hasOwn(guardrails, "scrubPii"), false);

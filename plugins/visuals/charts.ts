@@ -79,7 +79,8 @@ function buildMarkLine(markLines: { label: string; value: number; hue?: VisualHu
   };
 }
 
-const FONT = '"Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+// Single quotes, because the chart library writes this into an attribute of the saved SVG as it is.
+const FONT = "'Inter Variable', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
 
 interface AxisTooltipParam {
   axisValueLabel?: unknown;

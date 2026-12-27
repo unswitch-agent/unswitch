@@ -10,14 +10,15 @@ import { changeTile } from "@/features/tiles/savedTiles";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { changeTasks } from "./livePages";
+import { changeTasks, placeOf } from "./livePages";
 import { OpenMail } from "./OpenMail";
 import { pageApi } from "./pageApi";
 import { usePageT } from "./usePageT";
 
-export function TaskDialog({ task, tile, onClose, onChanged }: { task: PageTask; tile: SavedTile; onClose: () => void; onChanged: (id: string | undefined) => void }) {
+export function TaskDialog({ task: shown, tile, onClose, onChanged }: { task: PageTask; tile: SavedTile; onClose: () => void; onChanged: (id: string | undefined) => void }) {
   const app = useT(), t = usePageT(), field = useId();
-  const own = useApp(s => !!s.tasksPage?.items.some(item => item.id === task.id));
+  // The task that was opened, and its note. The list may be read again meanwhile, also from another note.
+  const [{ task, place }] = useState(() => ({ task: shown, place: placeOf(shown.id) }));
   const [title, setTitle] = useState(task.title);
   const [due, setDue] = useState(task.due?.slice(0, 10) ?? "");
   const [status, setStatus] = useState<TaskStatus>(task.status);
@@ -36,14 +37,15 @@ export function TaskDialog({ task, tile, onClose, onChanged }: { task: PageTask;
     const { items } = tile.content;
     return !!await changeTile(() => api.updateTile(tile.id, { content: { type: "tasks", items: next(items) }, revision: tile.revision }));
   };
-  const save = () => run(own ? async () => {
-    let id = task.id;
+  const save = () => run(place ? async () => {
+    let now = place;
     if (retitled || moved) {
-      const worked = await changeTasks(async () => { const page = await pageApi.editTask(id, { ...(retitled ? { title: words } : {}), ...(moved ? { due: due || null } : {}) }); id = page.changed; return page; });
+      const worked = await changeTasks(() => pageApi.editTask(now, { ...(retitled ? { title: words } : {}), ...(moved ? { due: due || null } : {}) }));
       if (!worked) return false;
+      now = worked.task;
     }
-    const worked = status === task.status || !!await changeTasks(() => api.setPageTask(id, status));
-    onChanged(id);
+    const worked = status === task.status || !!await changeTasks(() => api.setPageTask(now, status));
+    onChanged(now.id);
     return worked;
   } : onTile(items => items.map(({ due: was, ...item }) => item.id === task.id ? { ...item, title: words, status, ...(due ? { due: moved ? due : was } : {}) } : { ...item, ...(was ? { due: was } : {}) })), t("task.saved"));
   const removed = useRef<object>(undefined);
@@ -57,9 +59,9 @@ export function TaskDialog({ task, tile, onClose, onChanged }: { task: PageTask;
     if (!items.some(item => item.id === task.id)) void changeTile(() => api.updateTile(now.id, { content: { type: "tasks", items: items.toSpliced(at, 0, task) }, revision: now.revision }));
   };
   const remove = () => run(async () => {
-    const page = own && await changeTasks(() => pageApi.deleteTask(task.id));
+    const page = place && await changeTasks(() => pageApi.deleteTask(place));
     if (page) removed.current = page.removed;
-    const worked = own ? !!page : await onTile(items => items.filter(item => item.id !== task.id))();
+    const worked = place ? !!page : await onTile(items => items.filter(item => item.id !== task.id))();
     if (worked) onChanged(undefined);
     return worked;
   }, t("task.deleted"), putBack);

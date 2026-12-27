@@ -1,7 +1,7 @@
 // What the Calendar, Inbox and Tasks pages ask the app for beyond looking. Each change is signed on its own, and the vault
 // lets exactly that one through.
 import type { EventChange, MailChange, OutgoingMail } from "@shared/page-changes";
-import type { CalendarPage, FolderPage, MailFolder, MailFound, OpenMessage, PageAccount, TasksPage } from "@shared/pages";
+import type { CalendarPage, EventDetails, FolderPage, MailFolder, MailFound, OpenMessage, PageAccount, TaskChanged, TaskPlace, TasksPage } from "@shared/pages";
 import { ApiError, apiFetch, apiRequest } from "@/lib/api";
 import type { PageT } from "./usePageT";
 
@@ -28,12 +28,14 @@ export const pageApi = {
     const answer = await apiFetch("/api/pages/inbox/files", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
     if (!answer.ok) throw new ApiError("The file could not be sent.", answer.status);
   },
-  sendMail: (mail: OutgoingMail) => apiRequest<{ ok: true; missed?: string[] }>("POST", "/pages/inbox/send", mail),
+  sendMail: (mail: OutgoingMail) => apiRequest<{ ok: true; missed?: string[]; missedBlind?: number }>("POST", "/pages/inbox/send", mail),
   pictures: (urls: string[]) => apiRequest<{ pictures: Record<string, string> }>("POST", "/pages/inbox/pictures", { urls }),
+  /** The rest of an event, read from its account now. */
+  eventDetails: (account: PageAccount, id: string) => apiRequest<EventDetails>("POST", "/pages/calendar/details", { account, id }),
   changeEvent: (change: EventChange) => apiRequest<CalendarPage>("POST", "/pages/calendar/changes", change),
-  addTask: (task: { title: string; due?: string; mail?: string }) => apiRequest<TasksPage & { added?: string }>("POST", "/pages/tasks", task),
-  editTask: (id: string, change: { title?: string; due?: string | null }) => apiRequest<TasksPage & { changed: string }>("PATCH", `/pages/tasks/${encodeURIComponent(id)}`, change),
-  deleteTask: (id: string) => apiRequest<TasksPage & { removed?: object }>("DELETE", `/pages/tasks/${encodeURIComponent(id)}`),
+  addTask: (task: { title: string; due?: string; mail?: string }) => apiRequest<TasksPage & Partial<TaskChanged>>("POST", "/pages/tasks", task),
+  editTask: ({ id, note }: TaskPlace, change: { title?: string; due?: string | null }) => apiRequest<TaskChanged>("PATCH", `/pages/tasks/${encodeURIComponent(id)}`, { note, ...change }),
+  deleteTask: ({ id, note }: TaskPlace) => apiRequest<TasksPage & { removed?: object }>("DELETE", `/pages/tasks/${encodeURIComponent(id)}`, { note }),
   moveTasks: () => apiRequest<TasksPage>("POST", "/pages/tasks/move"),
   putTaskBack: (task: object) => apiRequest<TasksPage>("POST", "/pages/tasks/restore", task),
 };

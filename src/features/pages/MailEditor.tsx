@@ -2,7 +2,7 @@
 import { Paperclip, Trash2 } from "lucide-react";
 import { Suspense, useId, useRef, useState } from "react";
 import { MAX_MAIL_TEXT, type OutgoingFile } from "@shared/page-changes";
-import { samePageAccount } from "@shared/pages";
+import { type PageAccount, samePageAccount } from "@shared/pages";
 import type { DraftWords } from "@shared/screen";
 import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, Checkbox, Field, Modal, Notice, Select, TextInput } from "@/design/ui";
@@ -10,8 +10,8 @@ import { askPerson, dropQuestion, useFormQuestion } from "@/features/screen/conf
 import { ApiError } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { type Outcome, useScreenPart } from "@/lib/screenParts";
-import { useApp } from "@/lib/store";
-import { addressesIn, looksLikeAddress, type MailDraft, type MailFields } from "./mailDraft";
+import { registerLogoutCleanup, sameSession, useApp } from "@/lib/store";
+import { addressesIn, badAddress, type MailDraft, type MailFields } from "./mailDraft";
 import { filesProblem, handOver, MailFiles, withFiles } from "./MailFiles";
 import { type Words, written } from "./mailWords";
 import type { Pen } from "./pen";
@@ -22,10 +22,11 @@ import { type PageT, usePageT } from "./usePageT";
 
 const MailWriter = lazyImport(() => import("./MailWriter"), m => m.MailWriter);
 
-/** `original`: whether the files of a forwarded message go along. */
-interface Fields extends MailFields { words?: Words; files: readonly File[]; from: number; original: boolean }
-/** Text left behind, until it is sent, discarded or the window closes. */
+/** `from`: the account a new message is written from. `original`: whether the files of a forwarded message go along. */
+interface Fields extends MailFields { words?: Words; files: readonly File[]; from?: PageAccount; original: boolean }
+/** Text left behind, until it is sent, discarded, or the window closes or locks. */
 const unsent = new Map<string, Fields>();
+registerLogoutCleanup(() => unsent.clear());
 
 /** What kind of message a draft is, by its key. See mailDraft.ts. */
 const KINDS = { new: "mail", one: "reply", all: "reply_all", forward: "forward" } as const;
@@ -45,7 +46,7 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
   const field = useId();
   // Settled when it opens, so an account with a hiccup never changes who a message half written is from.
   const [accounts] = useState(offered);
-  const [fields, setFields] = useState<Fields>(() => ({ ...unsent.get(draft.key) ?? { to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, files: [], from: 0, original: true }, ...(say?.to ? { to: say.to } : {}), ...(say?.subject ? { subject: say.subject } : {}) }));
+  const [fields, setFields] = useState<Fields>(() => ({ ...unsent.get(draft.key) ?? { to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, files: [], from: accounts[0]?.known, original: true }, ...(say?.to ? { to: say.to } : {}), ...(say?.subject ? { subject: say.subject } : {}) }));
   const [opened] = useState(() => fields.words ?? draft.start);
   const [copies, setCopies] = useState(!!(fields.cc || fields.bcc));
   const [problem, setProblem] = useState<string>();
@@ -53,57 +54,70 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
   const [dropping, setDropping] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const { to, cc, bcc, subject, words, from, files, original } = fields;
-  const account = draft.account ?? accounts[from]?.known;
+  // Another account never takes the place of the one a draft was written from. The person chooses again.
+  const sender = from && accounts.findIndex(({ known }) => samePageAccount(known, from));
+  const account = draft.account ?? (sender === undefined ? undefined : accounts[sender]?.known);
   /** The editor can report twice before the page is drawn again. */
   const newest = useRef(fields);
   const put = (part: Partial<Fields>) => { newest.current = { ...newest.current, ...part }; setFields(newest.current); };
+  /** From Send until the answer. What was sent is then all that was written. */
+  const locked = useRef(false);
+  const lock = (on: boolean) => { locked.current = on; setBusy(on); };
   const change = (part: Partial<Fields>) => {
+    if (locked.current) return;
     // A question that is open was about the message as it was before.
     dropQuestion();
     put(part);
     unsent.set(draft.key, newest.current);
     setProblem(undefined);
   };
-  const attach = (more: Iterable<File>) => { const chosen = [...more]; if (chosen.length && !busy) change({ files: withFiles(files, chosen) }); };
+  const attach = (more: Iterable<File>) => { const chosen = [...more]; if (chosen.length) change({ files: withFiles(files, chosen) }); };
   const tooMuch = filesProblem(files, account?.app, t);
   const { text, html } = words ? written(words) : { text: "" };
-  const ready = !!account && !!words && !!to.trim() && !tooMuch && !!(text.trim() || subject.trim() || files.length);
+  const ready = !!account && !!words && addressesIn(to).length > 0 && !tooMuch && !!(text.trim() || subject.trim() || files.length);
   const discard = () => { unsent.delete(draft.key); onClose(); };
 
   /** Why it can't go yet. */
   const notYet = () => {
-    const wrong = [to, cc, bcc].flatMap(addressesIn).find(address => !looksLikeAddress(address));
-    return wrong ? t("write.badAddress", { address: wrong }) : text.length > MAX_MAIL_TEXT ? t("write.tooLarge") : undefined;
+    for (const [label, line] of [["write.to", to], ["write.cc", cc], ["write.bcc", bcc]] as const) {
+      const wrong = badAddress(line);
+      if (wrong !== undefined) return t("write.badAddress", { field: t(label), address: wrong.length > 80 ? `${wrong.slice(0, 80)}…` : wrong });
+    }
+    return text.length > MAX_MAIL_TEXT ? t("write.tooLarge") : undefined;
   };
   /** Says what became of it. */
   const send = async (): Promise<string | undefined> => {
-    if (!account || !ready || busy) return;
+    if (!account || !ready || locked.current) return;
     const why = notYet();
     if (why) { setProblem(why); return why; }
-    setBusy(true);
+    lock(true);
     setProblem(undefined);
+    const here = sameSession();
     let sending: OutgoingFile[];
     try { sending = await handOver(files); }
     catch (err) {
       // A file that was moved or deleted since it was chosen can't be read any more. That is not the account's doing.
       const gone = err instanceof ApiError ? problemOf(err, t) : t("write.filesGone");
       setProblem(gone);
-      setBusy(false);
+      lock(false);
       return gone;
     }
+    if (!here()) return;
     try {
-      const { missed } = await pageApi.sendMail({ account, to: to.trim(), cc: cc.trim(), bcc: bcc.trim(), subject: subject.trim(), text, ...(html ? { html } : {}), ...(sending.length ? { files: sending } : {}),
+      const { missed, missedBlind } = await pageApi.sendMail({ account, to: to.trim(), cc: cc.trim(), bcc: bcc.trim(), subject: subject.trim(), text, ...(html ? { html } : {}), ...(sending.length ? { files: sending } : {}),
         ...(draft.answers ? { answers: draft.answers } : {}), ...(draft.original && original ? { forwards: draft.original.ref } : {}) });
+      if (!here()) return;
       unsent.delete(draft.key);
-      const done = missed ? t("write.missed", { addresses: missed.join(", ") }) : t("write.sent");
-      useApp.getState().toast(done, missed ? "bad" : "ok");
+      const addresses = missed?.join(", ") ?? "", short = !!missed || !!missedBlind;
+      const done = missedBlind ? t(missed ? "write.missedBoth" : "write.missedBlind", { addresses, count: missedBlind }) : missed ? t("write.missed", { addresses }) : t("write.sent");
+      useApp.getState().toast(done, short ? "bad" : "ok");
       onClose();
       // Voice says a problem that is shown like this one by itself.
-      return missed ? undefined : done;
+      return short ? undefined : done;
     } catch (err) {
       const refused = problemOf(err, t);
       setProblem(refused);
-      setBusy(false);
+      lock(false);
       return refused;
     }
   };
@@ -114,7 +128,7 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
     if (busy) return "failed";
     // What was just written has to be on screen before anyone says Yes to it.
     if (!pen.current || newest.current !== fields) return "not_here";
-    if (!account) return "not_allowed";
+    if (!account) return accounts.length ? "missing" : "not_allowed";
     if (!ready) return "missing";
     const why = notYet();
     if (why) { setProblem(why); return "missing"; }
@@ -136,7 +150,7 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
         if (by === "person") { discard(); return "done"; }
         return askPerson({ kind: "delete", app: account?.app ?? "tiles", title: t("write.discard"), fields: [{ label: t("write.subject"), value: subject.trim() }], body: text, run: () => { discard(); return Promise.resolve(undefined); } });
       },
-      undo: () => { pen.current?.takeBack(); return pen.current ? "done" : "not_here"; },
+      undo: () => { if (busy) return "failed"; pen.current?.takeBack(); return pen.current ? "done" : "not_here"; },
     },
     write: (kind, words) => {
       if (kind !== kindOf(draft.key) || busy) return "not_here";
@@ -166,30 +180,35 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
         onDragOver={event => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); setDropping(true); }}
         onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); }}
         onDrop={event => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); setDropping(false); attach(event.dataTransfer.files); }}>
-        {problem && <Notice tone="warn"><span role="alert">{problem}</span></Notice>}
-        {!draft.account && accounts.length > 1 && (
-          <Field label={t("write.from")} htmlFor={`${field}-from`}>
-            <Select id={`${field}-from`} value={String(from)} onChange={value => change({ from: Number(value) })}>{accounts.map((item, index) => <option key={index} value={index}>{item.name}</option>)}</Select>
-          </Field>
-        )}
-        {line("to", t("write.to"), t("write.addresses"))}
-        {copies ? <>{line("cc", t("write.cc"))}{line("bcc", t("write.bcc"))}</> : <Button variant="ghost" size="sm" className="-mt-2 min-h-8 justify-self-start" onClick={() => setCopies(true)}>{t("write.addCopy")}</Button>}
-        {line("subject", t("write.subject"))}
-        <div>
-          <span className="mb-1.5 block text-sm font-medium" aria-hidden>{t("write.text")}</span>
-          <Suspense fallback={<div className="mail-words" />}>
-            <MailWriter id={`${field}-text`} label={t("write.text")} start={opened} autoFocus={!!draft.to} onFiles={attach} onSend={() => void send()} penRef={pen} say={say?.text}
-              onChange={(next, opening) => { if (opening) put({ words: next }); else change({ words: next }); }} />
-          </Suspense>
-        </div>
-        <div className="flex min-w-0 flex-col items-start gap-2">
-          {files.length > 0 && <MailFiles files={files} disabled={busy} onRemove={file => change({ files: files.filter(item => item !== file) })} />}
-          {tooMuch && <p role="alert" className="text-sm text-bad">{tooMuch}</p>}
-          <input ref={picker} type="file" multiple hidden onChange={event => { attach(event.target.files ?? []); event.target.value = ""; }} />
-          <Button size="sm" disabled={busy} icon={<Paperclip className="size-4" aria-hidden />} onClick={() => picker.current?.click()}>{app("chat.attachFiles")}</Button>
-        </div>
-        {draft.original && <Checkbox checked={original} onChange={on => change({ original: on })}>{t("write.takeFiles", { count: draft.original.files })}</Checkbox>}
-        {draft.filesStay && <p className="text-sm text-ink-2">{t("write.noFiles")}</p>}
+        {problem && <Notice tone="warn"><span role="alert" className="[overflow-wrap:anywhere]">{problem}</span></Notice>}
+        <fieldset disabled={busy} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+          {!draft.account && (accounts.length > 1 || !account) && (
+            <Field label={t("write.from")} htmlFor={`${field}-from`} error={!account && t("write.fromGone")}>
+              <Select id={`${field}-from`} value={account ? String(sender) : ""} onChange={value => change({ from: accounts[Number(value)]?.known })}>
+                {!account && <option value="" disabled>{t("write.chooseFrom")}</option>}
+                {accounts.map((item, index) => <option key={index} value={index}>{item.name}</option>)}
+              </Select>
+            </Field>
+          )}
+          {line("to", t("write.to"), t("write.addresses"))}
+          {copies ? <>{line("cc", t("write.cc"))}{line("bcc", t("write.bcc"))}</> : <Button variant="ghost" size="sm" className="-mt-2 min-h-8 justify-self-start" onClick={() => setCopies(true)}>{t("write.addCopy")}</Button>}
+          {line("subject", t("write.subject"))}
+          <div>
+            <span className="mb-1.5 block text-sm font-medium" aria-hidden>{t("write.text")}</span>
+            <Suspense fallback={<div className="mail-words" />}>
+              <MailWriter id={`${field}-text`} label={t("write.text")} start={opened} autoFocus={!!draft.to} locked={busy} onFiles={attach} onSend={() => void send()} penRef={pen} say={say?.text}
+                onChange={(next, opening) => { if (opening) put({ words: next }); else change({ words: next }); }} />
+            </Suspense>
+          </div>
+          <div className="flex min-w-0 flex-col items-start gap-2">
+            {files.length > 0 && <MailFiles files={files} disabled={busy} onRemove={file => change({ files: files.filter(item => item !== file) })} />}
+            {tooMuch && <p role="alert" className="text-sm text-bad">{tooMuch}</p>}
+            <input ref={picker} type="file" multiple hidden onChange={event => { attach(event.target.files ?? []); event.target.value = ""; }} />
+            <Button size="sm" disabled={busy} icon={<Paperclip className="size-4" aria-hidden />} onClick={() => picker.current?.click()}>{app("chat.attachFiles")}</Button>
+          </div>
+          {draft.original && <Checkbox checked={original} onChange={on => change({ original: on })}>{t("write.takeFiles", { count: draft.original.files })}</Checkbox>}
+          {draft.filesStay && <p className="text-sm text-ink-2">{t("write.noFiles")}</p>}
+        </fieldset>
       </div>
     </Modal>
   );

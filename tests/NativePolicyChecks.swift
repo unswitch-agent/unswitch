@@ -441,6 +441,14 @@ struct NativePolicyChecks {
             children: { n, _ in n.children },
             now: { Date() }
         )
+        // The focused element of a password field can be the field itself or a part inside it.
+        func focusIsSecure(_ subroles: [String]) -> Bool {
+            AXHelper.inSecureField(0, subrole: { subroles[$0] }, parent: { $0 + 1 < subroles.count ? $0 + 1 : nil })
+        }
+        precondition(focusIsSecure(["AXSecureTextField", "", "AXStandardWindow"]))
+        precondition(focusIsSecure(["", "", "AXSecureTextField", ""]))
+        precondition(!focusIsSecure(["AXSearchField", "", "AXStandardWindow"]))
+
         let missingScan = AXHelper.scanSecureNodes(root: Optional<FakeAXNode>.none, windowFrame: wf, adapter: fakeAdapter)
         precondition(missingScan.coverage == .missingRoot && missingScan.unredactedSecureField)
 

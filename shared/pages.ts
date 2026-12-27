@@ -3,6 +3,7 @@
 import type { CalendarEvent, InboxMessage, TaskItem } from "@unswitch/cards/tiles";
 import type { AppId, ConnectedAccount, Connection } from "./types/connections.ts";
 import type { NotesProvider } from "./types/notes.ts";
+import type { SeenRepeat } from "./repeat.ts";
 
 /** Calendars the app can read by itself. The ones that stay between this computer and the calendar's own server come first. */
 export const CALENDAR_APPS = ["mac-calendar", "icloud-calendar", "caldav-calendar", "google-calendar", "outlook"] as const satisfies readonly AppId[];
@@ -38,6 +39,8 @@ export interface PageSource extends PageAccount {
 export interface PageRevision { revision?: number }
 /** The version of an event that was on screen. Someone else's change in between is never overwritten. */
 export type EventRef = { key: string; version: string; start: string; series?: string } | { url: string; version: string; occurrence?: string };
+/** Where an account keeps an event, to read the rest of it when the person opens it. */
+export type EventPlace = EventRef | { id: string; calendar?: string };
 /** What a change to an event that repeats is for: the one on screen, or every one of them. */
 export type Which = "one" | "all";
 /** The guests who may hear about a change. The Mac's calendar only says how many there are. */
@@ -54,12 +57,35 @@ export interface PageEvent extends CalendarEvent {
   link?: string;
   untitled?: true;
   ref?: EventRef;
+  /** The event itself, whatever its time and version are now. Only where its calendar tells one event from another. */
+  identity?: string;
   /** `alone`: one of a series that was changed by itself, so it no longer follows the others. */
   repeats?: "series" | "alone";
   guests?: Guests;
   fixed?: FixedEvent;
+  /** For an event that can only be looked at. The others are where their `ref` says. */
+  kept?: EventPlace;
 }
-export type EventAction = "create" | "edit" | "delete";
+/** Someone who takes part. `none`: no answer yet. Nothing about an answer when the calendar doesn't say. */
+export interface Person { name?: string; address?: string; answer?: "yes" | "no" | "maybe" | "none"; organizer?: true; you?: true }
+/** The rest of an event, read when the person opens it and shown to nobody else. The page never keeps it. */
+export interface EventDetails {
+  /** `cut`: there is more than fits here, so it can't be changed here either. */
+  notes?: string;
+  cut?: true;
+  /** `others`: how many more there are. */
+  people?: Person[];
+  others?: number;
+  /** Where to join an online meeting. */
+  join?: string;
+  /** A web page the event names. */
+  url?: string;
+  repeat?: SeenRepeat;
+  /** The Mac app is too old to tell. */
+  outdated?: true;
+}
+/** `repeat`: new events, and the ones that can be changed, can also get another rule. */
+export type EventAction = "create" | "edit" | "delete" | "repeat";
 export interface CalendarSource extends PageSource {
   events: PageEvent[];
   /** What this account lets the page do. */
@@ -113,10 +139,16 @@ export interface OpenMessage {
 
 /** `mail`: the ID of the email it was made from. */
 export interface PageTask extends TaskItem { mail?: string }
+/**
+ * The note a task is in. `folder` tells notes folders apart, and `version` changes with the words or the order of the tasks in the
+ * note. A change names all of it, so it can't reach a task of another note, or another task of this one.
+ */
+export interface TaskNote { path: string; folder: string; version: string }
+export interface TaskPlace { id: string; note: TaskNote }
 export interface TasksPage {
   provider: NotesProvider;
   /** The note the tasks are kept in, or null while there is none. */
-  note: { path: string; name: string } | null;
+  note: TaskNote & { name: string } | null;
   items: PageTask[];
   /** Notes to choose from. */
   notes: string[];
@@ -124,6 +156,8 @@ export interface TasksPage {
   loose?: number;
   unavailable?: true;
 }
+/** `task`: where the task that was changed or added is now. */
+export interface TaskChanged extends TasksPage { task: TaskPlace }
 export interface Pages { calendar: CalendarPage; inbox: InboxPage }
 
 /** What a window shows once an answer is there. One that isn't newer than what it has changes nothing, so nothing is drawn again. */

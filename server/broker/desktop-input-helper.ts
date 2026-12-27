@@ -90,6 +90,7 @@ type SpawnedChild = ReturnType<typeof spawnWrapped>;
 
 interface PendingCall {
   resolve: (data: Record<string, unknown> | null) => void;
+  wantsRefusal?: boolean;
   timer: NodeJS.Timeout;
   cleanupAbort?: () => void;
 }
@@ -131,6 +132,7 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
   private activeInputCount = 0;
   private activeDrag = false;
   private stopping = false;
+  private stops = 0;
 
   constructor(
     private readonly dataDir: string,
@@ -171,8 +173,11 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
 
   private async startInternal(): Promise<boolean> {
     if (this.stopping) return false;
+    const stops = this.stops;
     const binDir = path.join(this.dataDir, "child-work", "input-helper-code");
     const resolved = await this.resolveBinary(binDir).catch(() => ({ path: null }));
+    // Checking or compiling the helper can take a while, and a stop does not wait for it.
+    if (stops !== this.stops) return false;
     if (!resolved.path) {
       this.noteFailure();
       return false;
@@ -230,7 +235,7 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
           this.pending.delete(msg.reply);
           clearTimeout(entry.timer);
           entry.cleanupAbort?.();
-          if (msg.ok === true && msg.data && typeof msg.data === "object") {
+          if ((msg.ok === true || entry.wantsRefusal) && msg.data && typeof msg.data === "object") {
             entry.resolve(msg.data as Record<string, unknown>);
           } else {
             entry.resolve(null);
@@ -295,7 +300,14 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
   private async call(
     op: string,
     payload: Record<string, unknown> = {},
-    opts: { timeoutMs?: number; signal?: AbortSignal; mutatesInput?: boolean; isDrag?: boolean } = {},
+    opts: {
+      timeoutMs?: number;
+      signal?: AbortSignal;
+      mutatesInput?: boolean;
+      isDrag?: boolean;
+      /** The caller tells the reasons for a refusal apart. Without this a refusal is null, and callers fall back. */
+      wantsRefusal?: boolean;
+    } = {},
   ): Promise<Record<string, unknown> | null> {
     if (opts.signal?.aborted) return null;
     if (!(await this.ensureStarted())) return null;
@@ -341,6 +353,7 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
 
         this.pending.set(id, {
           resolve: finish,
+          wantsRefusal: opts.wantsRefusal,
           timer,
           cleanupAbort: opts.signal ? () => opts.signal!.removeEventListener("abort", onAbort) : undefined,
         });
@@ -570,7 +583,7 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
         ...(typeof req.tabIndex === "number" ? { tabIndex: req.tabIndex } : {}),
         allowPhysical: req.allowPhysical,
       },
-      { timeoutMs: 2_500, signal, mutatesInput: req.allowPhysical },
+      { timeoutMs: 2_500, signal, mutatesInput: req.allowPhysical, wantsRefusal: true },
     );
     if (!raw || typeof raw.ok !== "boolean") return null;
     return {
@@ -602,6 +615,7 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
   }
 
   async stop(): Promise<void> {
+    this.stops++;
     this.stopping = true;
     const hadHeld = this.activeDrag || this.activeInputCount > 0;
     const child = this.child;

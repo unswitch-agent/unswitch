@@ -58,11 +58,22 @@ export function occurrences(ics: string, from: Date, to: Date): Occurrence[] {
       add(event, event.startDate, event.endDate, moved ? { repeats: true } : {});
       continue;
     }
+    // One that was due after these days can have been moved into them. The rule is followed that far, for those alone.
+    const early = new Set<ICAL.Event>();
+    let until = last;
+    for (const one of Object.values(event.exceptions)) {
+      const at = (name: string, time: ICAL.Time) => instant(written(time, one.component.getFirstProperty(name)?.getParameter("tzid")));
+      const due = at("recurrence-id", one.recurrenceId);
+      if (one.uid !== event.uid || one.modifiesFuture() || due < last || at("dtstart", one.startDate) >= last) continue;
+      early.add(one);
+      until = Math.max(until, due + 1);
+    }
     const series = event.iterator();
     for (let step = 0, next = series.next(); next && step < MAX_STEPS; step++, next = series.next()) {
       const due = written(next, component.getFirstProperty("dtstart")?.getParameter("tzid"));
-      if (instant(due) >= last) break;
+      if (instant(due) >= until) break;
       const { item, startDate, endDate } = event.getOccurrenceDetails(next);
+      if (instant(due) >= last && !early.has(item)) continue;
       add(item, startDate, endDate, { repeats: true, ...(next.isDate || next.zone && next.zone !== ICAL.Timezone.localTimezone ? { occurrence: due } : {}), ...(item.component === component ? {} : { alone: true }) });
     }
   }

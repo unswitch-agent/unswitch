@@ -610,7 +610,11 @@ export class LiveDesktopController {
       for (const [id, pending] of session.calls) {
         if (id === call.id || pending.controller.signal.aborted) continue;
         pending.controller.abort();
-        responses.push({ id, name: pending.name, response: { ok: false, error: "Not run. Automation paused." } });
+        // A delegated task runs beside the queue, so it can be under way here.
+        const error = pending.started
+          ? "Stopped while running. Part of it may have completed; check before repeating."
+          : "Not run. Automation paused.";
+        responses.push({ id, name: pending.name, response: { ok: false, error } });
       }
     }
     const sent = await this.broker.sendToolResponse(session.sessionId, responses).catch(() => null);

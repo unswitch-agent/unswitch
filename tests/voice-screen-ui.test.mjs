@@ -31,7 +31,7 @@ const accounts = (...names) => db.resetUser(db.LOCAL_USER).connections.map(conn 
 const letter = (id, from, subject) => ({ id, from, subject, address: `${from.toLowerCase().replace(/\W+/g, ".")}@example.test`, at: new Date(now - hour).toISOString(), ref: JSON.stringify(["INBOX", id, "7"]) });
 const letters = [letter("m1", "Ana Kaneva", "Garden room"), letter("m2", "Bo", "Lunch on Friday"), { ...letter("m3", "Ana Petrova", "Invoice for May"), unread: true }];
 const event = (title, hours, more = {}) => ({ id: title, title, start: new Date(now + hours * hour).toISOString(), end: new Date(now + (hours + 1) * hour).toISOString(), ref: { key: title, version: "1", start: "x" }, ...more });
-const pages = { inbox: { sources: [{ ...known("imap-mail"), checkedAt: now, messages: letters }] }, calendar: { sources: [{ ...known("mac-calendar"), checkedAt: now, can: ["create", "edit", "delete"], events: [event("Dentist", 1), event("Team lunch", 3, { repeats: true })] }] } };
+const pages = { inbox: { sources: [{ ...known("imap-mail"), checkedAt: now, messages: letters }] }, calendar: { sources: [{ ...known("mac-calendar"), checkedAt: now, can: ["create", "edit", "delete", "repeat"], events: [event("Dentist", 1), event("Team lunch", 3, { repeats: true })] }] } };
 const bar = () => $("[data-voice-bar]"), question = () => $(".voice-ask"), editor = () => $(".mail-write .tiptap");
 
 /** The app with voice mode open. `say` is what the microphone hears next. */
@@ -289,6 +289,25 @@ describe("the calendar by voice", () => {
     await until(() => moved.mock.callCount() === 1, "it is added");
     const [{ do: what, event }] = moved.mock.calls[0].arguments;
     assert.deepEqual([what, event.title, event.start], ["create", "Call the bank", new Date(`${tomorrow}T09:30`).toISOString()]);
+  });
+
+  it("says how a new event repeats before it is added", async t => {
+    const { ask, say, moved } = await talk(t, { path: "/calendar" });
+    assert.equal((await ask({ do: "write", draft: "event", title: "Water the plants", start: `${tomorrow}T09:30`, repeat: "week" })).answer, "done");
+    await until(() => $('[role="dialog"]'), "the form is open");
+    await say("Save it");
+    await until(question, "it asks");
+    const weekday = new Intl.DateTimeFormat("en", { weekday: "long" }).format(day);
+    assert.match(question().textContent, new RegExp(`Repeats.*Every week on ${weekday}`, "s"));
+    // Another wish changes the form, and the old question goes.
+    assert.equal((await ask({ do: "write", draft: "event", repeat: "day" })).answer, "done");
+    assert.ok(!question());
+    await say("Save it");
+    await until(question, "it asks again");
+    await say("Yes");
+    await until(() => moved.mock.callCount() === 1, "it is added");
+    const { repeat } = moved.mock.calls[0].arguments[0].event;
+    assert.deepEqual([repeat.every, repeat.by], ["day", 1]);
   });
 });
 

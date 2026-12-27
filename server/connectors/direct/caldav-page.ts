@@ -2,6 +2,7 @@
 // a chat can't change an event it never listed itself. The person's own changes are allowed by server/broker/page-changes.ts.
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { calendarEnd, type EventFields, isWholeDay } from "../../../shared/page-changes.ts";
 import type { PageEvent } from "../../../shared/pages.ts";
 import type { DirectAuthorization } from "../../broker/direct-effect.ts";
 import { calendarMismatch } from "./calendar-authorization.ts";
@@ -10,6 +11,7 @@ import { isStrongEventTag } from "./caldav-url.ts";
 import { calendarAuthorization, type CalendarApp, createRequest, eventQuery, eventUrlFor, pickCalendar, veventComponents } from "./caldav.ts";
 import { calendarEffect, schedulingAudience } from "./calendar-effect.ts";
 import { type Occurrence, occurrences } from "./calendar-occurrences.ts";
+import { startRepeating } from "./calendar-repeat.ts";
 import type { DirectAccountSecret } from "./store.ts";
 
 /** One account for the Calendar page. Repeats are worked out here, because not every server can. */
@@ -32,10 +34,13 @@ export function calDavRange(app: CalendarApp, account: DirectAccountSecret, from
           const audience = schedulingAudience(veventComponents(data), account.email);
           const fixed = audience.role === "attendee" ? "invited" : audience.role === "unknown" ? "guests" : undefined;
           const who = audience.role === "organizer" ? audience.recipients : [];
-          const ref = fixed ? undefined : eventRef(account, cal, directChildTag(node, "href")?.text.trim() ?? "", property(node, "getetag")?.text.trim() ?? "");
-          rows.push(...found.map(({ occurrence, repeats, ...row }): CalDavOccurrence => ({ ...row, ...(repeats ? { repeats } : {}), ...(who.length ? { guests: { count: who.length, who } } : {}),
+          const ref = eventRef(account, cal, directChildTag(node, "href")?.text.trim() ?? "", property(node, "getetag")?.text.trim() ?? "");
+          rows.push(...found.map(({ occurrence, repeats, ...row }): CalDavOccurrence => {
+            const place = ref && { ...ref, ...(occurrence ? { occurrence } : {}) };
             // One of a series has to have a name there before it can be changed.
-            ...(fixed ? { fixed } : ref && (!repeats || occurrence) ? { ref: { ...ref, ...(occurrence ? { occurrence } : {}) } } : {}) })));
+            return { ...row, ...(repeats ? { repeats } : {}), ...(who.length ? { guests: { count: who.length, who } } : {}), ...(fixed ? { fixed } : {}),
+              ...(place && (fixed || repeats && !occurrence) ? { kept: place } : place ? { ref: place } : {}) };
+          }));
         }
       }
       return { rows, calendars: calendars.map(({ url, name }) => ({ url, name })), usual: calendars.length ? pickCalendar(calendars).url : undefined };
@@ -44,7 +49,7 @@ export function calDavRange(app: CalendarApp, account: DirectAccountSecret, from
 }
 
 /** An event on the Calendar page, and the exact version of it that a change would replace. */
-export type CalDavOccurrence = Omit<Occurrence, "occurrence"> & Pick<PageEvent, "ref" | "fixed" | "guests">;
+export type CalDavOccurrence = Omit<Occurrence, "occurrence"> & Pick<PageEvent, "ref" | "kept" | "fixed" | "guests">;
 
 /** Nothing when the server gives no safe address or version. Then the page only shows the event. */
 function eventRef(account: DirectAccountSecret, cal: CalDavCalendar, href: string, version: string) {
@@ -58,7 +63,7 @@ function eventRef(account: DirectAccountSecret, cal: CalDavCalendar, href: strin
 
 /** What each kind of calendar server can do safely. Google's needs its own app for new events, and Outlook's for deleting. */
 export const calDavCan = ({ calendarProvider }: DirectAccountSecret) =>
-  (["create", "edit", "delete"] as const).filter(action => !(action === "create" && calendarProvider === "google") && !(action === "delete" && calendarProvider === "outlook"));
+  (["create", "edit", "delete", "repeat"] as const).filter(action => !(action === "create" && calendarProvider === "google") && !(action === "delete" && calendarProvider === "outlook"));
 
 /** One request, and a check that lets nothing else out. */
 function calDavOnce(account: DirectAccountSecret, request: ReturnType<typeof calendarRequest>) {
@@ -82,5 +87,8 @@ export const calDavEvent = (account: DirectAccountSecret, url: string, version: 
   write: (body: string) => calDavOnce(account, calendarRequest(account, url, { method: "PUT", etag: version, body, contentType: "text/calendar; charset=utf-8" })),
   remove: () => calDavOnce(account, calendarRequest(account, url, { method: "DELETE", etag: version })),
 });
-export const calDavCreate = (account: DirectAccountSecret, calendar: string, args: Record<string, unknown>) =>
-  calDavOnce(account, createRequest(account, calendar, args, `${randomUUID()}@unswitch`));
+export function calDavCreate(account: DirectAccountSecret, calendar: string, event: EventFields) {
+  const { title, start, place, notes, repeat } = event;
+  const request = createRequest(account, calendar, { title, start, end: calendarEnd(event), all_day: isWholeDay(start), location: place, description: notes }, `${randomUUID()}@unswitch`);
+  return calDavOnce(account, repeat && request.body ? { ...request, body: startRepeating(request.body, event, repeat) } : request);
+}

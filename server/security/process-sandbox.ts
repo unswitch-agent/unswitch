@@ -1317,7 +1317,7 @@ export function wrapLocalLlmCommand(
   binary: string,
   cmdArgs: string[],
   env: Record<string, string>,
-  opts: { weightsPath: string; socketDir: string; dataDir?: string },
+  opts: { weightsPath?: string; socketDir: string; dataDir?: string },
 ): WrappedSpawn {
   const allowedEnvKeys = ["CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "VK_ICD_FILENAMES", "GGML_METAL_PATH_RESOURCES", "XDG_CACHE_HOME"];
   const safeEnv: Record<string, string> = { LANG: "C" };
@@ -1325,7 +1325,7 @@ export function wrapLocalLlmCommand(
     if (typeof env[k] === "string" && env[k]) safeEnv[k] = env[k];
   }
   const binReal = fs.realpathSync(binary);
-  const weightsReal = fs.realpathSync(opts.weightsPath);
+  const weightsReal = opts.weightsPath ? fs.realpathSync(opts.weightsPath) : undefined;
   const socketDirReal = fs.realpathSync(opts.socketDir);
   const engine = detectProcessSandboxEngine();
   if (engine === "macos-seatbelt") {
@@ -1346,7 +1346,7 @@ export function wrapLocalLlmCommand(
       '(allow iokit-open (iokit-user-client-class "AGXDeviceUserClient") (iokit-user-client-class "AGXSharedUserClient") (iokit-user-client-class "IOAccelerator") (iokit-registry-entry-class "AGXAccelerator") (iokit-registry-entry-class "IOAcceleratorES"))',
       "(allow iokit-get-properties)",
       `(allow process-exec* file-read-data file-map-executable (literal ${quoteSeatbelt(binReal)}))`,
-      `(allow file-read-data file-map-executable (literal ${quoteSeatbelt(weightsReal)}))`,
+      ...(weightsReal ? [`(allow file-read-data file-map-executable (literal ${quoteSeatbelt(weightsReal)}))`] : []),
       `(allow file-read* file-write* (subpath ${quoteSeatbelt(socketDirReal)}))`,
       // Private Unix domain socket inside socketDir ONLY (zero IP/TCP/UDP network access).
       `(allow network-bind network-inbound network-outbound (local unix-socket (subpath ${quoteSeatbelt(socketDirReal)})))`,
@@ -1365,7 +1365,7 @@ export function wrapLocalLlmCommand(
     }
     args.push(
       "--ro-bind", binReal, "/llama-server",
-      "--ro-bind", weightsReal, weightsReal,
+      ...(weightsReal ? ["--ro-bind", weightsReal, weightsReal] : []),
       "--bind", socketDirReal, socketDirReal,
       "--remount-ro", "/",
       "--", "/llama-server", ...cmdArgs,

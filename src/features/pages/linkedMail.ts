@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { create } from "zustand";
 import type { MailFound } from "@shared/pages";
-import { useApp } from "@/lib/store";
+import { registerLogoutCleanup, sameSession, useApp } from "@/lib/store";
 import type { SetFocus } from "./focus";
 import { pageApi } from "./pageApi";
 import { usePageT } from "./usePageT";
@@ -11,6 +11,7 @@ import { usePageT } from "./usePageT";
 interface Asked { found: MailFound[]; id: string; subject: string }
 /** On its way from one page to the other. The Inbox page may be open beside this one already, so `turn` tells it to look. */
 const useAsked = create<{ turn: number; mail?: Asked }>(() => ({ turn: 0 }));
+registerLogoutCleanup(() => useAsked.setState({ mail: undefined }));
 export const useAskedTurn = () => useAsked(s => s.turn);
 
 export function useOpenMail(onOpen: () => void) {
@@ -18,7 +19,9 @@ export function useOpenMail(onOpen: () => void) {
   const [busy, setBusy] = useState(false);
   const open = async (messageId: string) => {
     setBusy(true);
+    const here = sameSession();
     const { found } = await pageApi.linked(messageId).catch(() => ({ found: [] }));
+    if (!here()) return;
     setBusy(false);
     const [message] = found.flatMap(account => account.messages);
     if (!message) return useApp.getState().toast(t("mail.linkGone"), "bad");

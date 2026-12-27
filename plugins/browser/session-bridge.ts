@@ -28,6 +28,16 @@ class BrowserSessionBridge {
     return first ?? null;
   }
 
+  /** The broker can stop a session while nobody watches it, for example after idle time. Forget it before the next review. */
+  async liveScope(chatId: string): Promise<string> {
+    const known = this.chatScopes.get(chatId)?.scopeId;
+    if (!known) return "new";
+    const live = await getBrokerClient().call<BrowserSessionSnapshot | null>("browser.current", { chatId });
+    if (live?.scopeId === known) return known;
+    this.updateSnapshot(null, known);
+    return "new";
+  }
+
   updateSnapshot(snapshot: BrowserSessionSnapshot | null, clearedScopeId?: string): void {
     if (!snapshot) {
       if (clearedScopeId) {

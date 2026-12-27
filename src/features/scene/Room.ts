@@ -52,7 +52,7 @@ export class Room extends Wall {
   override dispose() {
     super.dispose();
     for (const watch of [this.pages, this.tiles, this.sizes]) watch.disconnect();
-    for (const slab of this.slabs.values()) this.release(slab);
+    for (const [el, slab] of this.slabs) { this.release(slab); Reflect.deleteProperty(el, "animate"); }
     this.slabs.clear();
     this.above.replaceChildren(...[...this.above.children].filter(node => !(node instanceof HTMLElement && node.dataset.copy !== undefined)));
     for (const page of this.box.children) if (page instanceof HTMLElement) page.style.transform = page.style.visibility = "";
@@ -110,7 +110,7 @@ export class Room extends Wall {
     if (start) {
       const found = [...start.held.querySelectorAll<HTMLElement>(".uc-wall > .uc-tile, .start-waiting .uc-tile")];
       // Without what moves them, so this reads where the page itself puts them.
-      for (const el of found) el.style.transform = "none";
+      for (const el of found) { if (!this.slabs.has(el)) this.hush(el); el.style.transform = "none"; }
       const from = start.held.getBoundingClientRect(), wall = start.held.querySelector(".uc-wall")?.getBoundingClientRect();
       const grid = `${this.W} ${wall?.width ?? 0}`, now = turned || grid !== this.grid;
       this.grid = grid;
@@ -127,8 +127,6 @@ export class Room extends Wall {
         if (!slab) {
           slab = new Slab(el, "accent");
           this.slabs.set(el, slab);
-          // The library turns a tile by itself where it can. Here the slab turns, and the library only changes the side.
-          Object.defineProperty(el, "animate", { value: undefined, configurable: true });
         }
         if (isTone(el.dataset.tone)) slab.tone = el.dataset.tone;
         slab.home = home;
@@ -152,12 +150,20 @@ export class Room extends Wall {
     for (const [i, slab] of seen.entries()) { slab.wait = 0.05 + i * 0.042; put(slab.fly, 1); slab.fly.to = 0; }
   }
 
+  /**
+   * The library slides and turns a tile by itself where it can. Here the slab does both, for as long as the tile is on the wall. A tile that also
+   * moved by itself would be measured on its way, and its slab would stay there while its words went on.
+   */
+  private hush(el: HTMLElement) {
+    Object.defineProperty(el, "animate", { value: undefined, configurable: true });
+    for (const moving of el.getAnimations()) moving.cancel();
+  }
+
   private release(slab: Slab) {
     slab.copy?.remove();
     slab.copy = null;
     slab.busy = "";
     if (!slab.el) return;
-    Reflect.deleteProperty(slab.el, "animate");
     for (const name of ["transform", "visibility", "background", "opacity", "z-index", "clip-path"]) slab.el.style.removeProperty(name);
   }
 

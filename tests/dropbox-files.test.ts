@@ -154,7 +154,7 @@ test("Dropbox requests accept a person's path and refuse every unknown or incomp
 });
 
 type Reply = (sent: Sent) => Response | undefined;
-async function connected(t: TestContext) {
+async function connected(t: TestContext, reviewPermission?: Parameters<typeof dropboxChats>[3]) {
   const sent: Sent[] = [];
   let special: Reply = () => undefined;
   const chats = await dropboxChats(t, async (url, init) => {
@@ -166,7 +166,7 @@ async function connected(t: TestContext) {
     if (row.url.endsWith("get_metadata")) return Response.json(file("Invoice.txt", "/Homework", { size: 13 }));
     if (row.url.endsWith("search_v2")) return Response.json({ matches: [match(file("Invoice.txt", "/Homework"))], has_more: false });
     return Response.json({ entries: [folder("math"), file("Invoice.txt", "/Homework")], cursor, has_more: !row.url.endsWith("/continue") });
-  });
+  }, {}, reviewPermission);
   return { ...chats, sent, reply: (next: Reply) => { special = next; } };
 }
 
@@ -217,6 +217,38 @@ test("a batch explains each Dropbox file it could not read and still returns the
   for (const paths of [[], ["/a.txt", "/A.txt"], Array.from({ length: 11 }, (_, n) => `/${n}.txt`), [""], "/a.txt"]) {
     assert.equal((await call("dropbox_read", { paths })).isError, true);
   }
+});
+
+test("reading several files stops at the first one that is not allowed anymore", async t => {
+  const asked: string[] = [];
+  let answer: "always" | "deny" = "always";
+  const { broker, conn, sent, open, reply } = await connected(t, async permission => { asked.push(permission.category); return answer; });
+  conn.readPolicy = "allow";
+  const { call } = open();
+  // The access is taken back while the first file is on its way.
+  reply(({ url }) => {
+    if (url !== download || answer === "deny") return;
+    answer = "deny";
+    broker["transactions"].grants.revoke();
+  });
+  const paths = ["/a.txt", "/b.txt", "/c.txt", "/d.txt"];
+  const result = await call("dropbox_read", { paths });
+  assert.equal(result.isError, true, result.text);
+  assert.match(result.text, /declined/);
+  assert.equal(sent.filter(row => row.url === download).length, 1);
+  assert.equal(asked.length, 2, "nobody is asked again for the other files: " + asked.join(", "));
+});
+
+test("Dropbox counts as used only once a file was read", async t => {
+  const { conn, open, reply } = await connected(t);
+  const { call } = open();
+  delete conn.lastUsedAt;
+  reply(() => failure(409, "path/not_found"));
+  assert.equal((await call("dropbox_read", { paths: ["/gone.txt"] })).isError, true);
+  assert.equal(conn.lastUsedAt, undefined);
+  reply(() => undefined);
+  assert.equal((await call("dropbox_read", { paths: ["/Homework/Invoice.txt"] })).isError, false);
+  assert.ok(conn.lastUsedAt);
 });
 
 test("a changed team folder is saved and tried once more, never in a loop", async t => {

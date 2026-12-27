@@ -1,4 +1,6 @@
 import { isRecord } from "../../../shared/record.ts";
+import { readRepeat } from "../../../shared/repeat.ts";
+import type { Person } from "../../../shared/pages.ts";
 import type { DirectAccountSecret } from "./store.ts";
 
 export interface MacEvent {
@@ -35,6 +37,15 @@ function validFields(input: Record<string, unknown>) {
       (date.test(start) !== date.test(end) || Date.parse(start) >= Date.parse(end))) throw invalid();
 }
 
+/** Another rule, or null for none. Only a whole series says where the new one begins, and only that can stop repeating. */
+function validRepeat(value: unknown, series: boolean) {
+  const repeat = value === null || value === undefined ? value : readRepeat(value);
+  if (repeat === null ? !series : value !== undefined && (!repeat || !!repeat.first !== series)) throw invalid();
+}
+
+/** What the vault lets through for the Calendar page and nothing else: the rest of an event, and how one repeats. */
+export const isForPage = ({ op, repeat, changes }: Record<string, unknown>) => op === "details" || repeat !== undefined || isRecord(changes) && changes.repeat !== undefined;
+
 /** Reject unknown operations and extra fields before dispatch. The native calendar identifier
  * is always supplied by the broker from its enrollment, never by the tool. */
 export function macCalendarEffect(params: Record<string, unknown>): "read" | "write" | "invite" | "delete" {
@@ -52,13 +63,19 @@ export function macCalendarEffect(params: Record<string, unknown>): "read" | "wr
     return "read";
   }
   if (mac.op === "create") {
-    only(...fields);
+    only(...fields, "repeat");
     validFields(mac);
+    if (mac.repeat === null) throw invalid();
+    validRepeat(mac.repeat, false);
     if (!mac.title || !mac.start || !mac.end) throw invalid();
     return "write";
   }
   if (typeof mac.key !== "string" || !digest.test(mac.key) || typeof mac.version !== "string" ||
       !digest.test(mac.version) || !validDate(mac.originalStart)) throw invalid();
+  if (mac.op === "details") {
+    only("key", "version", "originalStart");
+    return "read";
+  }
   const { span, guests } = mac;
   if (span !== undefined && span !== "one" && span !== "all" || guests !== undefined && !isCount(guests)) throw invalid();
   if (mac.op === "delete") {
@@ -67,8 +84,9 @@ export function macCalendarEffect(params: Record<string, unknown>): "read" | "wr
   }
   if (mac.op !== "edit") throw invalid();
   only("key", "version", "originalStart", "changes", "span", "guests");
-  if (!isRecord(mac.changes) || !Object.keys(mac.changes).length || Object.keys(mac.changes).some(k => !fields.includes(k))) throw invalid();
+  if (!isRecord(mac.changes) || !Object.keys(mac.changes).length || Object.keys(mac.changes).some(k => k !== "repeat" && !fields.includes(k)) || span === "one" && mac.changes.repeat !== undefined) throw invalid();
   validFields(mac.changes);
+  validRepeat(mac.changes.repeat, span === "all");
   return guests === undefined ? "write" : "invite";
 }
 
@@ -127,4 +145,23 @@ export function macEvents(raw: unknown): MacEvent[] {
     return { ...(watchID ? { watchID } : {}), key, version, summary, start, end, ...(location ? { location } : {}), editable,
       ...(change === undefined ? {} : { change }), ...(repeats && series ? { repeats, series } : {}), ...(guests ? { guests } : {}) };
   });
+}
+
+const ANSWERS = ["yes", "no", "maybe", "none"] as const;
+/** The rest of one event as the Mac tells it. `since`: when its series began, and `zone` whose clock that follows. */
+export interface MacDetails { notes?: string; cut?: true; url?: string; people?: Person[]; organizer?: Person; others?: number; rules?: string[]; since?: string; zone?: string }
+export function macDetails(raw: unknown): MacDetails {
+  if (!isRecord(raw)) throw invalid();
+  const { notes, cut, url, people = [], organizer, others, rules, since, zone } = raw;
+  const text = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
+  const person = (value: unknown): Person => {
+    if (!isRecord(value)) throw invalid();
+    const { name, address, you } = value, answer = ANSWERS.find(item => item === value.answer);
+    if (name !== undefined && !text(name, 1_000) || address !== undefined && !text(address, 1_000) || value.answer !== undefined && !answer) throw invalid();
+    return { ...(name ? { name } : {}), ...(address ? { address } : {}), ...(answer ? { answer } : {}), ...(you === true ? { you } : {}) };
+  };
+  if (notes !== undefined && !text(notes, 40_000) || url !== undefined && !text(url, 4_000) || !Array.isArray(people) || people.length > 100 || others !== undefined && !isCount(others) ||
+      rules !== undefined && (!Array.isArray(rules) || rules.length > 10 || !rules.every(rule => text(rule, 1_000))) || since !== undefined && !validDate(since) || zone !== undefined && !text(zone, 100)) throw invalid();
+  return { ...(notes ? { notes } : {}), ...(cut === true ? { cut } : {}), ...(url ? { url } : {}), ...(people.length ? { people: people.map(person) } : {}), ...(organizer === undefined ? {} : { organizer: person(organizer) }),
+    ...(others ? { others } : {}), ...(rules ? { rules } : {}), ...(since ? { since } : {}), ...(zone ? { zone } : {}) };
 }
