@@ -18,7 +18,7 @@ Unswitch opens on **Start**. What needs your decision comes first, followed by t
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="packaging/readme/phone-start-dark.webp">
   <source media="(max-width: 600px)" srcset="packaging/readme/phone-start-light.webp">
   <source media="(prefers-color-scheme: dark)" srcset="packaging/readme/start-dark.webp">
-  <img src="packaging/readme/start-light.webp" alt="The Start page shows two things waiting for a decision, a morning brief, the next meeting, two unread emails, ticket sales and concert tasks as tiles.">
+  <img src="packaging/readme/start-light.webp" alt="The Start page shows two things waiting for a decision, then eight tiles: a morning brief, the next meeting beside a line of the day, two emails to answer, chats, tasks by day, files, a note and a scheduled task.">
 </picture>
 
 Ask a question in chat. If the answer is worth watching, choose **Keep on Start** to turn it into a tile.

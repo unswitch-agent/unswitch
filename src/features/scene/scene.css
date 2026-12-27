@@ -25,8 +25,8 @@
 [data-lit] :is(.start-tile, .start-waiting .uc-tile)::after { content: none; }
 [data-lit] .start-tile:has(.start-edit) { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--uc-on) 35%, transparent); }
 /* Small raised parts stand off their tile a little. */
-[data-lit] .start-tile :is(.uc-wave i, .uc-lanes-mini li, .uc-avatar, .uc-bar span, .uc-dayline i, .uc-week i) { box-shadow: calc(var(--fall-x) * 3px) calc(var(--fall-y) * 3px) 3px rgb(0 0 0 / var(--fall-shade)); }
-[data-lit] .start-tile .uc-lanes-mini [data-status="done"] li { box-shadow: none; }
+[data-lit] .start-tile :is(.uc-wave i, .uc-board li, .uc-boxes li, .uc-avatar, .uc-bar span, .uc-dayline i, .uc-week i) { box-shadow: calc(var(--fall-x) * 3px) calc(var(--fall-y) * 3px) 3px rgb(0 0 0 / var(--fall-shade)); }
+[data-lit] .start-tile .uc-board [data-status="done"] li { box-shadow: none; }
 
 /* What is above the tabs: a tile in the hand, and a page that a tile opened. */
 .scene-above { position: absolute; z-index: 5; inset: 0; overflow: hidden; pointer-events: none; }

@@ -42,7 +42,7 @@ tile_calendar
 ```
 
 ```wall
-brief | large
+brief | wide
 tile_calendar | wide
 files | small
 ```
@@ -50,28 +50,33 @@ files | small
 
 A plain word is a page or tile the app fills. A name starting with `tile_` is a saved tile.
 
+Until someone changes it, Start has eight tiles: the brief, Calendar, Inbox, chats, Tasks, files, notes and scheduled tasks. They fill whole rows on a phone and on a wide window. Places that are already in the menu, such as Settings, are left out, and anyone can add them.
+
 ## 2. Tiles
 
 A tile has a type, a size and a tone. The [package](https://github.com/unswitch-agent/unswitch-cards) owns the schema, the preview at each size, the full view and the Markdown and spoken versions.
 
 | Type | Small | Medium | Wide | Large | On its back | Full page |
 | --- | --- | --- | --- | --- | --- | --- |
-| **List** | An icon and how many rows there are | The first two or three rows, and how many there are | Three rows with their details and values | Six rows with their details and values | The next rows, or their names on a small one | Every row, with ticks when the rows can be ticked |
-| **Tasks** | An icon and how many are open | The next two or three, by day | A small board: to do, doing and done | The next five with their days, and how much is done | What is due by today, and the week with its tasks | A list, a board, or days to drag tasks to |
-| **Inbox** | An icon and how many are unread | How many need you, and who wrote | The three newest: who, what and when | The one that matters most, and the five others that are newest | The messages that need a reply, one at a time, or those not read yet | The whole list with filters, beside the message that is open |
-| **Calendar** | The date, and how many events are left today | What is next, when and where | What is next, beside a line of the day | What is next, the rest of the day, and a line of the day | The week with its events, and what comes after the next one | A week, a month or one day |
-| **Today** | An icon and how many tasks are open | The headline | The headline and the first lines | The headline, the text, what is next and what is due | The day's events and tasks | Everything, with the day's events and tasks side by side |
+| **List** | An icon and how many rows are left to tick | The first two or three rows, and how many there are | Three rows with their details and values | Six rows with their details and values | The next rows, or the first one on a small tile | Every row, with ticks when the rows can be ticked |
+| **Tasks** | An icon and how many are due by today | The same number, and the first of them | The same number, beside the week as columns with a box for each task | The same number, above a board: to do, doing and done | The week with its tasks, or the tasks by name on a wide one. When no task has a day, every size counts the open ones instead | A list, a board, or days to drag tasks to |
+| **Inbox** | An icon and how many need you | The same number, and who wrote | The same number, beside the first three: who and what | The same number, above the first messages with what and when | The first message that needs you, open to read | The whole list with filters, beside the message that is open |
+| **Calendar** | The date | What is next, when and where | What is next, beside a line of the day | What is next, the rest of the day, and a line of the day | The week with its events, or what comes after the next one on a medium one | A week, a month or one day |
+| **Today** | An icon | The headline | The headline and two lines of the text | The headline, two lines of the text and a line of the day | The whole text when it is longer, or else the day's events and tasks | Everything, with the day's events and tasks side by side |
 | **Note** | An icon | The title and the first lines | The title beside more of the text | The title and the passage | The rest of the text | All of it |
 | **File** | An icon for the kind of file | A sketch of the file and its name | A sketch beside the name and one line about it | A large sketch, the name and one line about it | The line about it | The file itself, drawn by the app that keeps it |
 | **Audio** | A play button | A play button and how long it is | A play button, the sound as a wave, and how long it is | The same, with the first words spoken | Nothing: it stays still, so its button never moves | The same, with the whole transcript |
 | **Chart** | The line on its own | The latest value and the line | The latest value beside the line and its ends, or up to four named bars | The latest value above the line, with as many names as fit | The highest, the lowest and the average, or the numbers themselves on a large one | The chart with a readout for each point, and a table |
 | **Number** | The value | The value, what it is, and how it changed | The same, beside its trend | The same, above its trend | Its trend, or the highest, the lowest and the average | The value, its change and its trend |
-| **Stats** | The first value | The first value, then the next two in short | Up to six values with their names | Up to six values, with how each changed and its trend | One measure at a time, with how it went | Every value with its details, change and trend |
-| **Progress** | An icon and the average, as a percentage | Two bars with their names | Two bars with their names and details | Five bars with their names and details | One of them at a time, as a large percentage | Every bar |
+| **Stats** | The first value | The first value and how it changed | Three values side by side, with their trends | Up to six values, with how each changed and its trend | The next values, or what the first one is on a small tile | Every value with its details, change and trend |
+| **Progress** | An icon, and how far it is when there is only one | Two bars with their names | Two bars with their names and details | Five bars with their names and details | The same ones in figures | Every bar |
 
+- **One answer on each front.** A tile says one thing first, in the same corner on every tile. A large number is always something that needs the person, and it is the same number at every size. How much there is of something is in small type beside the name.
+- **More room is for a picture, not more words.** A wide or large tile adds a week, a board, a line of the day, boxes or a chart to the same answer.
+- **It always says what it is.** The icon and the name stay at the foot of both sides, with the same icon as in the menu.
 - **Calendar, Tasks and Inbox always exist**, each with its own page. The app fills them from the person's [own accounts and to-do note](#4-your-calendar-tasks-and-mail), and nothing is saved on them. The assistant can place them and give them a tab. What it collects goes on a tile of its own.
 - **The app fills 14 tiles of its own** from what it already has: the brief, Today, goals, jobs, scheduled tasks, chats, projects, files, notes, memory, canvas, connections, skills and settings. Each has something to say at every size, and something helpful while there is nothing yet. A row opens what it names, and the rest of the tile opens its page.
-- **Tiles are live.** Now and then one turns over, shows more on its back and turns to its front again. A tile only has a back when there is more to show. Never two at once, never the one someone points at or has reached with the keyboard, never while tiles are being arranged, and not in a hidden window or with reduced motion. **Settings → Appearance → Live tiles** keeps them all still. What needs a decision or repair is always on the front, because a back is only there for a moment. Screen readers get the front.
+- **Tiles are live.** Now and then one turns over, shows its back for a moment and turns to its front again. A tile has one back at most, with more about the same thing, and only when there is more to show. Never two at once, never the one someone points at or has reached with the keyboard, never while tiles are being arranged, and not in a hidden window or with reduced motion. **Settings → Appearance → Live tiles** keeps them all still. What needs a decision or repair is always on the front, because a back is only there for a moment. Screen readers get the front.
 - **A type also says how often it can be brought up to date**, and what suits it. A note stays as it is unless the person says otherwise, a chart is updated each morning, and a day's summary can't be hourly.
 - **Nothing is cut or covered.** The package draws every type at every size and on every page layout in a real browser, with content that is hard to fit: long names, long figures, many rows, big text. `npm run check:faces` there fails when a word is cut off, runs into another or leaves its tile. A tile that is short of room leaves out a whole part.
 - **What would read badly is sent back.** A sentence where one figure belongs, or bars in different units, is refused with a hint before it is saved, so the assistant picks a better type.
@@ -244,7 +249,7 @@ A line is a task when it starts with `- [ ]`, `- [/]` or `- [x]`. `📅 2026-12-
 
 ## 5. Unswitch Cards
 
-Version 0.2.0 adds tiles under `@unswitch/cards/tiles`, and version 0.3.0 gives them two sides, days for tasks, and parts for tiles that the app draws itself. The nine chat cards don't change.
+Version 0.2.0 adds tiles under `@unswitch/cards/tiles`, and version 0.3.0 gives them two sides, days for tasks, and parts for tiles that the app draws itself. Version 0.4.0 gives each tile one answer and one back. The nine chat cards don't change.
 
 | In the package | In Unswitch |
 | --- | --- |

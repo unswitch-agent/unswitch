@@ -5,7 +5,7 @@ import { act } from "react";
 import { readStart, START_TILES, STARTER_LAYOUT, writeStart } from "../shared/start-layout.ts";
 import { $, api, app, applyServerEvent, chat, db, main, named, now, open, openStart, press, until, view, waitingChats, window } from "./helpers/app-ui.mjs";
 
-const withJobs = { startLayout: writeStart({ ...STARTER_LAYOUT, tiles: [...STARTER_LAYOUT.tiles, { name: "jobs", size: "wide" }] }) };
+const withJobs = { startLayout: writeStart({ ...STARTER_LAYOUT, tiles: [...STARTER_LAYOUT.tiles, { name: "goals", size: "medium" }, { name: "jobs", size: "wide" }] }) };
 const tileText = name => $(`[data-tile="${name}"]`).textContent;
 const starter = STARTER_LAYOUT.tiles.map(({ name, size }) => `${name} ${size}`);
 const savedTiles = () => readStart(db.user().settings.startLayout ?? "")?.tiles.map(({ name, size }) => `${name} ${size}`);
@@ -148,7 +148,7 @@ describe("Start", () => {
     });
     await t.test("failed, then retried", async t => {
       let fail = true;
-      await openStart(t, { today: async () => { if (fail) throw new Error("offline"); return view; } });
+      await openStart(t, { settings: withJobs, today: async () => { if (fail) throw new Error("offline"); return view; } });
       await until(() => $('[data-tile="goals"]').textContent.includes("Couldn’t load"), "the tile says so");
       fail = false;
       await press("Try again");
@@ -173,16 +173,29 @@ describe("the app's own tiles", () => {
   for (const size of ["medium", "wide", "large"]) it(`say something real at ${size}`, async t => {
     await openStart(t, { settings: { ...wall(all, size), memoryEnabled: true }, ...filled });
     await until(() => front("brief").includes("Two venues replied"), "Today is here");
-    const said = { brief: /Two venues replied/, today: /Pick a venue/, goals: /Compare venues/, jobs: /Weekly update/, schedules: /Week in review/, chat: /New chat.*Send the invoice|New chat.*Garden ideas/, projects: /Garden/, files: /Guest list/, memory: /1 ?thing remembered|Maya can't eat nuts/, connections: /Slack.*Sign in again/, skills: /1 ?skill ready|Weather/ };
+    const said = { brief: /Two venues replied/, today: /Pick a venue/, goals: /Compare venues/, jobs: /Weekly update/, schedules: /Week in review/, chat: /New chat.*Send the invoice|New chat.*Garden ideas/, projects: /Garden/, files: /Guest list/, memory: /Maya can't eat nuts/, connections: size === "medium" ? /^1to fixSlack/ : /^1to fix.*Slack.*Sign in again/, skills: /Will it rain on Friday\?You can ask|Weather/ };
     for (const [name, words] of Object.entries(said)) assert.match(front(name), words, name);
+    for (const tile of document.querySelectorAll(".start-tile")) {
+      const faces = [...tile.querySelectorAll(".uc-face")];
+      assert.ok(faces.length > 0 && faces.length <= 2, `${tile.dataset.tile} has one back at most`);
+      for (const face of faces) assert.ok(face.querySelector(".uc-called > i svg") && face.querySelector(".uc-called > span").textContent, `${tile.dataset.tile} shows what it is on each side`);
+    }
   });
 
-  it("say what there is on a small tile, and mark what needs repair", async t => {
+  it("count only what needs the person, and the same at every size", async t => {
     await openStart(t, { settings: { ...wall(all, "small"), memoryEnabled: true }, ...filled });
-    const count = name => $(`[data-tile="${name}"] .uc-count`)?.textContent;
-    await until(() => count("goals"), "Today is here");
-    assert.deepEqual(["files", "projects", "schedules", "memory", "skills", "connections"].map(count), ["2", "1", "1", "1", "1", "1"]);
+    const count = name => $(`[data-tile="${name}"] .uc-face:not([data-back]) :is(.uc-count, .uc-big)`)?.textContent;
+    await until(() => count("today"), "Today is here");
+    assert.deepEqual(["files", "projects", "schedules", "memory", "skills", "chat", "notes", "today", "connections"].map(count), [undefined, undefined, undefined, undefined, undefined, undefined, undefined, "1", "1"]);
     assert.ok(named("Open Connections, 1 connection to fix", $(".start")) ?? [...document.querySelectorAll(".start a")].find(node => /Connections.*fix/.test(node.getAttribute("aria-label") ?? "")), "the link says it in words");
+  });
+
+  it("ask to review what may be remembered", async t => {
+    const memorySuggestions = ["Prefers mornings", "Orders clay each month"].map((text, index) => ({ id: `s${index}`, text }));
+    for (const size of ["small", "medium", "wide", "large"]) await t.test(size, async t => {
+      await openStart(t, { settings: { ...wall(["memory"], size), memoryEnabled: true }, ...filled, memorySuggestions });
+      assert.equal($('[data-tile="memory"] .uc-face:not([data-back]) :is(.uc-count, .uc-big)')?.textContent, "2");
+    });
   });
 
   it("say what to do while there is nothing yet", async t => {
@@ -217,31 +230,31 @@ describe("editing tiles", () => {
   it("moves, resizes and removes a tile, saves each change and says what happened", async t => {
     await edit(t);
     assert.deepEqual(tiles(), starter);
-    await options("projects");
+    await options("notes");
     await press("Move earlier");
-    await until(() => savedTiles()?.[7] === "projects medium", "the move is saved");
-    assert.match(document.body.textContent, /Projects is now tile 8 of 15/);
+    await until(() => savedTiles()?.[5] === "notes medium", "the move is saved");
+    assert.match(document.body.textContent, /Notes is now tile 6 of 8/);
     assert.ok($('[role="dialog"]'), "the options stay open for the next step");
     await press("Wide");
-    await until(() => savedTiles()?.[7] === "projects wide", "the size is saved");
+    await until(() => savedTiles()?.[5] === "notes wide", "the size is saved");
     await press("Remove from Start");
-    await until(() => savedTiles()?.length === 14, "the removal is saved");
+    await until(() => savedTiles()?.length === 7, "the removal is saved");
     assert.deepEqual(tiles(), savedTiles());
     await until(() => document.activeElement?.id === "start-tile-files", "focus is on the next tile");
   });
 
   it("offers the same without editing first, from a right click", async t => {
     await openStart(t);
-    const tile = $('.start-tile[data-tile="projects"]');
+    const tile = $('.start-tile[data-tile="notes"]');
     let event;
     await act(async () => { event = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }); tile.querySelector("a").dispatchEvent(event); });
     await until(() => $('[role="dialog"]'), "the options are open");
     assert.ok(event.defaultPrevented, "the browser's own menu stays closed");
     assert.ok(named("Edit tiles"), "nothing else is being edited");
     await press("Wide", $('[role="dialog"]'));
-    await until(() => savedTiles()?.includes("projects wide"), "the size is saved");
+    await until(() => savedTiles()?.includes("notes wide"), "the size is saved");
     await press("Remove from Start", $('[role="dialog"]'));
-    await until(() => savedTiles()?.length === 14, "the removal is saved");
+    await until(() => savedTiles()?.length === 7, "the removal is saved");
     await until(() => !$('[role="dialog"]') && document.activeElement?.closest(".start-tile"), "the keyboard is on another tile");
   });
 
@@ -272,7 +285,7 @@ describe("editing tiles", () => {
     await until(() => savedTiles()?.length === 2, "the tile is saved");
     await press("Tasks", $('[role="dialog"]'));
     await until(() => savedTiles()?.length === 3, "the second tile is saved");
-    assert.deepEqual(savedTiles(), ["chat small", "brief large", "tile_tasks wide"], "each at the size it is made for");
+    assert.deepEqual(savedTiles(), ["chat small", "brief wide", "tile_tasks wide"], "each at the size it is made for");
     await press("Close", $('[role="dialog"]'));
     await until(() => !$('[role="dialog"]'), "the list is closed");
     await press("Reset Start");
@@ -316,7 +329,7 @@ describe("editing tiles", () => {
   it("puts a tile back when saving fails", async t => {
     await edit(t);
     t.mock.method(api, "patchSettings", async () => { throw new Error("offline"); });
-    await options("projects");
+    await options("notes");
     await press("Remove from Start");
     await until(() => app.getState().toasts.length, "the failure is shown");
     assert.deepEqual(tiles(), starter);
