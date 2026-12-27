@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const session = "server/engine/session.ts";
+const spendsCall = "const reviewed = this.callBindings.get(callId);\n    this.callBindings.delete(callId);";
 const accountMatrix = "all registered account connectors use the same signed Settings, card, reuse and revoke contract";
 const pluginMatrix = "every plugin has an explicit permission owner and each saved choice is scoped and revocable";
 const matrices = {
@@ -162,9 +163,9 @@ const mutations = [
     "outgoing !== undefined && outgoing !== this.disclosureProvenance()", "false"],
   ["lifecycle", "expire", session, "Date.now() >= expires ||", ""],
   ["lifecycle", "a mismatched payload spends the call and cannot authorize a later retry", session,
-    "\n    this.callBindings.delete(callId);", ""],
+    spendsCall, spendsCall.split("\n")[0]],
   ["lifecycle", "concurrent consumers cannot both deliver the reviewed action", session,
-    "\n    this.callBindings.delete(callId);", ""],
+    spendsCall, spendsCall.split("\n")[0]],
 ];
 const registry = JSON.parse(readFileSync("formal/invariants.json", "utf8")).models;
 const execute = promisify(execFile);

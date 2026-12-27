@@ -310,7 +310,8 @@ describe("Claude Code processes", () => {
     await Promise.race([once(child.stdout, "data"), closed.then(() => assert.fail("The process stopped by itself: " + output))]);
     child.kill();
     const [, signal] = await closed;
-    assert.equal(signal, "SIGKILL");
+    // On Linux the sandbox around the process does stop when asked, and takes it along.
+    assert.equal(signal, process.platform === "linux" ? "SIGTERM" : "SIGKILL");
   });
 });
 
