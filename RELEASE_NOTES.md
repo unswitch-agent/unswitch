@@ -1,11 +1,14 @@
 # Release Notes
 
+## Unreleased
+
+- **Events show everything, and can repeat.** Open an event on the Calendar page to see its notes, who takes part and what they answered, how it repeats and a button to join the meeting. Under **Repeats**, make a new event or one in Mac Calendar, iCloud or CalDAV come back every day, week, month or year, or by your own rule, and choose when it stops. New Google Calendar events can repeat too.
+
 ## v0.1.23
 
 - **Start is easier to read.** It opens with eight tiles instead of fifteen: Daily brief, Calendar, Inbox, Chats, Tasks, Files, Notes and Scheduled tasks. Every tile shows its icon and name, and a large number counts what needs you. What waits for your decision is one tile with a short list. The other tiles are under **Add a tile**. If you changed your Start, your tiles stay.
 - **Use Unswitch by voice.** Voice Mode opens as a bar, so the page stays in view. Say "go to my inbox", "open the second one", "reply" or the name of a button. Short phrases work without a model in English, Portuguese and Bulgarian. Sending mail and changing an event always ask first. When the assistant presses something that does more than open, close or filter, it waits for your Yes. It can't press approvals or change permissions, passwords or keys.
 - **Talk over the assistant.** Start talking and it falls silent, stops and listens. After a noise or an "okay", it goes on. This needs a browser with echo cancellation and a Kokoro or ElevenLabs voice. For quicker answers, Voice Mode suggests a quick model at low effort: GPT-6.1 Terra if you use GPT, Claude Haiku if you use Claude, otherwise Gemini Helium. It never switches by itself.
-- **Events show everything, and can repeat.** Open an event on the Calendar page to see its notes, who takes part and what they answered, how it repeats and a button to join the meeting. Under **Repeats**, make a new event or one in Mac Calendar, iCloud or CalDAV come back every day, week, month or year, or by your own rule, and choose when it stops. New Google Calendar events can repeat too.
 - **Faster replies, saves and starts.** A long reply takes less work to show, and a save writes only the chats that changed. The server starts in about 1.6 seconds instead of 2.1 on an M-series Mac.
 - **Mistral models.** Connect Mistral with an API key from Mistral Studio in **Settings → Model**. Requests go directly to Mistral, which bills them to your account.
 - **Dropbox (preview).** Choose **Sign in with Dropbox** under **Connections**. There is no app to register. Unswitch can find and read files, also in shared and team folders, and save, move, copy, delete, restore and share them. It asks before each change unless you allow that kind of change, and it can't delete anything permanently. This is new, so try it on files you can spare first.
