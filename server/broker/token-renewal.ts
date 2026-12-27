@@ -11,14 +11,18 @@ const notReached = (service: Service) => `Could not reach ${service}. Check your
 /** The provider ended the saved sign-in, or it was made for another app key or other permissions. */
 export class SignInEnded extends Error {}
 
-/** Every provider names a sign-in that ended the same way (RFC 6749, section 5.2). Nothing else in the reply is kept. */
+/** Every provider names a sign-in that ended the same way (RFC 6749, section 5.2). Microsoft has two more names for one
+ * that only the person can renew, for example with another verification step. */
+const ENDED: readonly unknown[] = ["invalid_grant", "interaction_required", "consent_required"];
+
+/** Nothing else in the reply is kept. */
 export async function endedSignIn(response: Response): Promise<boolean> {
   if (response.status !== 400) {
     await response.body?.cancel();
     return false;
   }
   try {
-    return asRecord(JSON.parse((await boundedBody(response, 64 * 1024)).toString("utf8")))?.error === "invalid_grant";
+    return ENDED.includes(asRecord(JSON.parse((await boundedBody(response, 64 * 1024)).toString("utf8")))?.error);
   } catch {
     // Not a reply from the provider's sign-in, so it says nothing about the saved one.
     return false;

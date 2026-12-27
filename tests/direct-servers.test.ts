@@ -235,8 +235,10 @@ test("only a Microsoft sign-in that ended asks the person to connect again, and 
     answer = failed;
     assert.equal(await renew(), "Could not reach Microsoft mail. Check your internet connection and try again.");
   }
-  answer = () => Response.json({ error: "invalid_grant", error_description: "fixture-private", error_codes: [700082] }, { status: 400 });
-  assert.equal(await renew(), again);
+  for (const error of ["invalid_grant", "interaction_required", "consent_required"]) {
+    answer = () => Response.json({ error, error_description: "fixture-private", error_codes: [700082] }, { status: 400 });
+    assert.equal(await renew(), again);
+  }
   answer = () => Response.json({ scope: "https://outlook.office.com/IMAP.AccessAsUser.All", token_type: "Bearer",
     access_token: "fixture-access", refresh_token: "fixture-refresh", expires_in: 3600 });
   assert.equal(await renew(), again);
