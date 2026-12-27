@@ -1,6 +1,6 @@
 // CalDAV and Composio accounts on the Calendar page, and the note behind Tasks, through the real broker and file helper.
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { getBrokerClient, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
 import { calDavRange } from "../server/connectors/direct/caldav-page.ts";
 import { connectDirectAccount, removeDirectAccountAsync } from "../server/connectors/direct/index.ts";
@@ -10,10 +10,12 @@ import { refreshCalendar } from "../server/pages/calendar.ts";
 import { refreshInbox } from "../server/pages/inbox.ts";
 import { noticeChange } from "../server/pages/noticed-changes.ts";
 import { calendarShelf, inboxShelf, showAccounts, shownPages } from "../server/pages/shown-accounts.ts";
-import { chooseTasksNote, moveTasksToNote, newTask, setTask, tasksPage } from "../server/pages/tasks.ts";
-import { createNoteAsync, readNoteAsync, writeNoteAsync } from "../server/notes/store.ts";
+import { changeTask, chooseTasksNote, deleteTask, moveTasksToNote, newTask, putTaskBack, setTask, tasksPage } from "../server/pages/tasks.ts";
+import { pageRoutes } from "../server/routes/pages.ts";
+import { createNoteAsync, deleteNoteEntryAsync, readNoteAsync, writeNoteAsync } from "../server/notes/store.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { readTile, saveTile } from "../server/tiles/store.ts";
+import type { TasksPage } from "../shared/pages.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
 const task = "page-calendar." + "a".repeat(64);
@@ -155,36 +157,116 @@ it("asks hosted accounts seldom, not at all away from their page and Start, and 
   assert.deepEqual(counts, [0, 1, 1]);
 });
 
-it("keeps tasks in the to-do note", { timeout: 30_000, skip: process.platform === "win32" ? "Requires OS file-worker sandbox (macOS Seatbelt or Linux bwrap)" : false }, async t => {
-  resetUser(LOCAL_USER);
-  const broker = startTestBroker();
-  const sandbox = await import("../server/files/sandbox/index.ts");
-  sandbox._setSandboxStatusForTest({ level: "os", engine: process.platform === "linux" ? "linux-bwrap" : "macos-seatbelt", detail: "active" });
-  t.after(() => { broker.close(); resetUser(LOCAL_USER); });
-  const first = await tasksPage(LOCAL_USER);
-  assert.deepEqual([first.provider, first.note?.path, first.items.length], ["builtin", "To-Do.md", 2]);
-  const added = await newTask(LOCAL_USER, { title: "Water the plants" });
-  assert.equal(added.items[0]?.title, "Water the plants");
-  assert.equal(added.added, added.items[0]?.id);
-  const [task] = added.items;
-  // Someone edits the note between the page being read and the tick.
-  const note = await readNoteAsync(LOCAL_USER, "To-Do.md");
-  await writeNoteAsync(LOCAL_USER, "To-Do.md", note.content.replace("# To-Do", "# To-Do\n\nNotes to self"));
-  const ticked = await setTask(LOCAL_USER, task!.id, "done");
-  assert.equal(ticked.items[0]?.status, "done");
-  const after = await readNoteAsync(LOCAL_USER, "To-Do.md");
-  assert.match(after.content, /Notes to self[\s\S]*- \[x\] Water the plants/);
-  await assert.rejects(setTask(LOCAL_USER, "0".repeat(24), "done"), /no longer in your note/);
-  await createNoteAsync(LOCAL_USER, "Home.md", "- [ ] Fix the door\n");
-  await assert.rejects(createNoteAsync(LOCAL_USER, "Home.md", "Other"), /already exists/);
-  assert.deepEqual((await chooseTasksNote(LOCAL_USER, "Home.md")).items.map(item => item.title), ["Fix the door"]);
-  await assert.rejects(chooseTasksNote(LOCAL_USER, "../outside.md"));
-  // Tasks typed while the note was away move into it, in the same order. One it has already is only taken off the page.
-  saveTile(LOCAL_USER, "tile_tasks", { by: "person", content: { type: "tasks", items: [
-    { id: "1", title: "Call Maya", status: "doing", due: "2026-12-24T09:00:00Z", who: "Alex", group: "Work" }, { id: "2", title: "fix the door", status: "todo" }, { id: "3", title: "Pay rent", status: "done" },
-  ] } });
-  const moved = await moveTasksToNote(LOCAL_USER);
-  assert.deepEqual(moved.items.map(({ title, status, due }) => [title, status, due]), [["Call Maya (Alex, Work)", "doing", "2026-12-24"], ["Pay rent", "done", undefined], ["Fix the door", "todo", undefined]]);
-  assert.deepEqual(readTile(user(LOCAL_USER), "tile_tasks").content, { type: "tasks", items: [] });
-  assert.deepEqual((await moveTasksToNote(LOCAL_USER)).items.length, 3, "pressing twice adds nothing");
+describe("tasks in a note", { timeout: 60_000, skip: process.platform === "win32" ? "Requires OS file-worker sandbox (macOS Seatbelt or Linux bwrap)" : false }, () => {
+  let broker: ReturnType<typeof startTestBroker>;
+  before(async () => {
+    resetUser(LOCAL_USER);
+    broker = startTestBroker();
+    const sandbox = await import("../server/files/sandbox/index.ts");
+    sandbox._setSandboxStatusForTest({ level: "os", engine: process.platform === "linux" ? "linux-bwrap" : "macos-seatbelt", detail: "active" });
+  });
+  after(() => { broker.close(); resetUser(LOCAL_USER); });
+  /** A task as a page shows it, with the note it is in. */
+  const shown = ({ note, items }: TasksPage, title: string, nth = 0) => {
+    const item = items.filter(row => row.title === title)[nth];
+    assert.ok(note && item, title);
+    const { path, folder, version } = note;
+    return { id: item.id, note: { path, folder, version } };
+  };
+  const textOf = async (path: string) => (await readNoteAsync(LOCAL_USER, path)).content;
+
+  it("keeps tasks in the to-do note", async () => {
+    const first = await tasksPage(LOCAL_USER);
+    assert.deepEqual([first.provider, first.note?.path, first.items.length], ["builtin", "To-Do.md", 2]);
+    const added = await newTask(LOCAL_USER, { title: "Water the plants" });
+    assert.equal(added.items[0]?.title, "Water the plants");
+    assert.deepEqual(added.task, shown(added, "Water the plants"));
+    // Someone edits the note between the page being read and the tick.
+    const note = await readNoteAsync(LOCAL_USER, "To-Do.md");
+    await writeNoteAsync(LOCAL_USER, "To-Do.md", note.content.replace("# To-Do", "# To-Do\n\nNotes to self"));
+    const ticked = await setTask(LOCAL_USER, shown(added, "Water the plants"), "done");
+    assert.equal(ticked.items[0]?.status, "done");
+    const after = await readNoteAsync(LOCAL_USER, "To-Do.md");
+    assert.match(after.content, /Notes to self[\s\S]*- \[x\] Water the plants/);
+    await assert.rejects(setTask(LOCAL_USER, { ...shown(added, "Water the plants"), id: "0".repeat(24) }, "done"), /no longer in your note/);
+    await createNoteAsync(LOCAL_USER, "Home.md", "- [ ] Fix the door\n");
+    await assert.rejects(createNoteAsync(LOCAL_USER, "Home.md", "Other"), /already exists/);
+    assert.deepEqual((await chooseTasksNote(LOCAL_USER, "Home.md")).items.map(item => item.title), ["Fix the door"]);
+    await assert.rejects(chooseTasksNote(LOCAL_USER, "../outside.md"));
+    // Tasks typed while the note was away move into it, in the same order. One it has already is only taken off the page.
+    saveTile(LOCAL_USER, "tile_tasks", { by: "person", content: { type: "tasks", items: [
+      { id: "1", title: "Call Maya", status: "doing", due: "2026-12-24T09:00:00Z", who: "Alex", group: "Work" }, { id: "2", title: "fix the door", status: "todo" }, { id: "3", title: "Pay rent", status: "done" },
+    ] } });
+    const moved = await moveTasksToNote(LOCAL_USER);
+    assert.deepEqual(moved.items.map(({ title, status, due }) => [title, status, due]), [["Call Maya (Alex, Work)", "doing", "2026-12-24"], ["Pay rent", "done", undefined], ["Fix the door", "todo", undefined]]);
+    assert.deepEqual(readTile(user(LOCAL_USER), "tile_tasks").content, { type: "tasks", items: [] });
+    assert.deepEqual((await moveTasksToNote(LOCAL_USER)).items.length, 3, "pressing twice adds nothing");
+  });
+
+  it("changes a task, and takes that back, only in the note it came from", async () => {
+    const home = "- [ ] Call Ana\n- [ ] Paint\n", office = "- [ ] Call Ana\n- [ ] Report\n";
+    await createNoteAsync(LOCAL_USER, "House.md", home);
+    await createNoteAsync(LOCAL_USER, "Office.md", office);
+    const page = await chooseTasksNote(LOCAL_USER, "House.md");
+    // Another window chose a different note, with a task of the same words.
+    await chooseTasksNote(LOCAL_USER, "Office.md");
+    const ticked = await setTask(LOCAL_USER, shown(page, "Call Ana"), "done");
+    assert.deepEqual([await textOf("House.md"), await textOf("Office.md")], [home.replace("[ ] Call", "[x] Call"), office]);
+    assert.equal(ticked.note?.path, "Office.md", "the window then shows the note that is chosen");
+    await setTask(LOCAL_USER, ticked.task, "todo");
+    assert.equal(await textOf("House.md"), home);
+    const later = await changeTask(LOCAL_USER, shown(page, "Paint"), { title: "Paint the door", due: "2026-12-31" });
+    assert.equal(await textOf("House.md"), home.replace("Paint", "Paint the door 📅 2026-12-31"));
+    await changeTask(LOCAL_USER, later.task, { title: "Paint", due: null });
+    assert.equal(await textOf("House.md"), home);
+    const { removed } = await deleteTask(LOCAL_USER, shown(page, "Call Ana"));
+    assert.equal(await textOf("House.md"), "- [ ] Paint\n");
+    assert.ok(removed);
+    await putTaskBack(LOCAL_USER, removed.note, removed);
+    const added = await newTask(LOCAL_USER, { title: "Pack" });
+    assert.deepEqual([await textOf("House.md"), await textOf("Office.md")], [home, "- [ ] Pack\n" + office], "a new one goes to the note that is chosen");
+    await chooseTasksNote(LOCAL_USER, "House.md");
+    assert.ok(added.task);
+    await deleteTask(LOCAL_USER, added.task);
+    assert.deepEqual([await textOf("House.md"), await textOf("Office.md")], [home, office]);
+  });
+
+  it("refuses a change when the note can't tell which task is meant any more", async () => {
+    const week = "## Monday\n- [ ] Run\n## Tuesday\n- [ ] Run\n## Friday\n- [ ] Run\n- [ ] Swim\n";
+    await createNoteAsync(LOCAL_USER, "Week.md", week);
+    const page = await chooseTasksNote(LOCAL_USER, "Week.md");
+    const [monday, tuesday, friday] = [0, 1, 2].map(nth => shown(page, "Run", nth)), swim = shown(page, "Swim");
+    // Words around them and other ticks leave the list as it was.
+    await setTask(LOCAL_USER, monday!, "done");
+    await writeNoteAsync(LOCAL_USER, "Week.md", "Plan\n\n" + await textOf("Week.md"));
+    await setTask(LOCAL_USER, tuesday!, "done");
+    assert.equal(await textOf("Week.md"), "Plan\n\n" + week.replaceAll(/(Monday|Tuesday)\n- \[ \]/g, "$1\n- [x]"));
+    const { removed } = await deleteTask(LOCAL_USER, friday!);
+    // Someone takes out Monday. What was the second is the first now.
+    const left = "## Tuesday\n- [x] Run\n## Saturday\n- [ ] Run\n- [ ] Swim\n";
+    await writeNoteAsync(LOCAL_USER, "Week.md", left);
+    for (const work of [() => setTask(LOCAL_USER, tuesday!, "todo"), () => changeTask(LOCAL_USER, monday!, { due: "2026-12-31" }), () => deleteTask(LOCAL_USER, tuesday!)]) await assert.rejects(work, /no longer in your note/);
+    assert.equal(await textOf("Week.md"), left);
+    await setTask(LOCAL_USER, swim, "done");
+    assert.ok(removed);
+    await putTaskBack(LOCAL_USER, removed.note, removed);
+    assert.equal(await textOf("Week.md"), left.replace("- [ ] Swim", "- [ ] Run\n- [x] Swim"), "its place is found by the one that is clear");
+  });
+
+  it("never changes a note of the same name in another folder, or one that is gone", async () => {
+    await createNoteAsync(LOCAL_USER, "Garden.md", "- [ ] Call Ana\n");
+    const page = await chooseTasksNote(LOCAL_USER, "Garden.md"), ana = shown(page, "Call Ana");
+    const { removed } = await deleteTask(LOCAL_USER, ana);
+    assert.ok(removed);
+    const elsewhere = { ...removed.note, folder: "0".repeat(24) };
+    await assert.rejects(putTaskBack(LOCAL_USER, elsewhere, removed), /no longer in your note/);
+    assert.equal(await textOf("Garden.md"), "");
+    await deleteNoteEntryAsync(LOCAL_USER, "Garden.md");
+    await assert.rejects(putTaskBack(LOCAL_USER, removed.note, removed), /no longer in your note/);
+    await assert.rejects(textOf("Garden.md"), "it doesn't come back");
+    // A change that doesn't say which note it is for does nothing.
+    const ask = (path: string, method: string, body: object) => pageRoutes.request("/pages/tasks" + path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    for (const [path, method, body] of [[`/${ana.id}`, "PATCH", { status: "done" }], [`/${ana.id}`, "PATCH", { due: null, note: { path: "Garden.md" } }], [`/${ana.id}`, "DELETE", {}], ["/restore", "POST", { line: "- [ ] Call Ana", below: 0 }]] as const)
+      assert.equal((await ask(path, method, body)).status, 400, `${method} ${path}`);
+  });
 });

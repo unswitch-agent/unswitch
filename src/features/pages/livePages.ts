@@ -1,9 +1,9 @@
 // What Calendar, Inbox and Tasks show: the person's own accounts and to-do note, as the app reads them. Nothing else is put
 // beside them, so every row can be opened, changed and deleted. Tasks typed while the note was away show until they are moved.
-import type { TaskItem } from "@unswitch/cards/tiles";
+import type { TaskItem, TaskStatus } from "@unswitch/cards/tiles";
 import { useEffect, useEffectEvent } from "react";
 import { create } from "zustand";
-import { pageEvents, pageMessages, samePageAccount, type TasksPage } from "@shared/pages";
+import { pageEvents, pageMessages, type PageTask, samePageAccount, type TaskChanged, type TaskPlace, type TasksPage } from "@shared/pages";
 import type { SavedTile } from "@shared/tiles";
 import { api } from "@/lib/api";
 import { attempt, useApp } from "@/lib/store";
@@ -76,32 +76,29 @@ export function useTasksCurrent(enabled: boolean) {
   }, [enabled, version]);
 }
 
-/** Saves one change to the note. The answer is the note as it is now, so it replaces whatever was on its way. */
-export async function changeTasks<T extends TasksPage>(work: () => Promise<T>): Promise<T | undefined> {
+/** Saves one change to the note. The answer is the note as it is now, so it replaces whatever was on its way. After a refusal the note is read again. */
+export async function changeTasks<T extends TasksPage>(work: () => Promise<T>, before?: TasksPage | null): Promise<T | undefined> {
   const turn = ++asked;
   const page = await attempt(work);
   if (page && turn === asked) useApp.setState({ tasksPage: page });
+  if (!page) void readTasks().catch(() => { if (before) useApp.setState({ tasksPage: before }); });
   return page;
 }
 
-/** Ticks a task in the note at once, and takes it back if the note could not be changed. Nothing when it isn't one of the note's. */
-export function tickInNote(id: string, status: "todo" | "doing" | "done"): Promise<boolean> | undefined {
-  const before = useApp.getState().tasksPage;
-  if (!before?.items.some(item => item.id === id)) return;
-  useApp.setState({ tasksPage: { ...before, items: before.items.map(item => item.id === id ? { ...item, status } : item) } });
-  return changeTasks(() => api.setPageTask(id, status)).then(done => {
-    if (!done) void readTasks().catch(() => useApp.setState({ tasksPage: before }));
-    return !!done;
-  });
+/** The note a task on the page is in, as it was read. Nothing when it isn't one of the note's. */
+export function placeOf(id: string): TaskPlace | undefined {
+  const { note, items } = useApp.getState().tasksPage ?? {};
+  return note && items?.some(item => item.id === id) ? { id, note: { path: note.path, folder: note.folder, version: note.version } } : undefined;
 }
 
-/** Gives a task another day at once, or none. The answer is the ID it has now, and nothing when it isn't one of the note's. */
-export function dayInNote(id: string, due: string | null): Promise<string | undefined> | undefined {
+/** Shows a change at once, and takes it back if the note could not be changed. The answer is where the task is now. */
+async function changeInNote({ id, note }: TaskPlace, show: (item: PageTask) => PageTask, work: () => Promise<TaskChanged>): Promise<TaskPlace | undefined> {
   const before = useApp.getState().tasksPage;
-  if (!before?.items.some(item => item.id === id)) return;
-  useApp.setState({ tasksPage: { ...before, items: before.items.map(({ due: was, ...item }) => item.id === id ? { ...item, ...(due ? { due } : {}) } : { ...item, ...(was ? { due: was } : {}) }) } });
-  return changeTasks(() => pageApi.editTask(id, { due })).then(done => {
-    if (!done) void readTasks().catch(() => useApp.setState({ tasksPage: before }));
-    return done?.changed;
-  });
+  // The person may have chosen another note since, and a task there can have the same words.
+  const here = before?.note && before.note.path === note.path && before.note.folder === note.folder;
+  if (here) useApp.setState({ tasksPage: { ...before, items: before.items.map(item => item.id === id ? show(item) : item) } });
+  return (await changeTasks(work, before))?.task;
 }
+export const tickInNote = (task: TaskPlace, status: TaskStatus) => changeInNote(task, item => ({ ...item, status }), () => api.setPageTask(task, status));
+/** Gives a task another day, or none. */
+export const dayInNote = (task: TaskPlace, due: string | null) => changeInNote(task, ({ due: _was, ...item }) => ({ ...item, ...(due ? { due } : {}) }), () => pageApi.editTask(task, { due }));

@@ -884,7 +884,8 @@ describe("the Inbox page", () => {
     t.mock.method(pageApi, "openMessage", async () => ({ text: "Shall we?", messageId: mail, links: [], files: [] }));
     const task = { id: "t", title: "Dinner on Friday", status: "todo", mail };
     const page = items => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do" }, items, notes: ["To-Do.md"] });
-    const add = t.mock.method(pageApi, "addTask", async () => ({ ...page([task]), added: "t" }));
+    const place = { id: "t", note: { path: "To-Do.md", folder: "f", version: "1" } };
+    const add = t.mock.method(pageApi, "addTask", async () => ({ ...page([task]), task: place }));
     const drop = t.mock.method(pageApi, "deleteTask", async () => page([]));
     await mailbox(t, [at("task-1", "Ana", "RE: Fwd: Dinner on Friday")]);
     await until(() => main().includes("Dinner"), "the list is shown");
@@ -899,7 +900,7 @@ describe("the Inbox page", () => {
     await until(() => !dialog(), "it is saved");
     assert.deepEqual(plain(add.mock.calls[0].arguments), [{ title: "Dinner on Friday", due: "2026-12-29", mail }]);
     await press("Undo");
-    assert.deepEqual(plain(drop.mock.calls[0].arguments), ["t"]);
+    assert.deepEqual(plain(drop.mock.calls[0].arguments), [place]);
   });
 
   const inboxOf = messages => mail(box("imap-mail", messages));
@@ -978,7 +979,9 @@ describe("the Inbox page", () => {
 
 describe("the Tasks page", () => {
   const row = (id, title, status = "todo") => ({ id, title, status });
-  const note = (items, more = {}) => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do" }, items, notes: ["To-Do.md", "Work/Plan.md"], ...more });
+  /** Where a task is, as the server says it. `version` changes with the list. */
+  const place = (id, version = "1", path = "To-Do.md") => ({ id, note: { path, folder: "f", version } });
+  const note = (items, more = {}) => ({ provider: "folder", note: { path: "To-Do.md", name: "To-Do", folder: "f", version: "1" }, items, notes: ["To-Do.md", "Work/Plan.md"], ...more });
   const box = title => all("#main button, #main input").find(node => (node.getAttribute("aria-label") ?? "").includes(title));
   const day = add => { const on = new Date(); on.setDate(on.getDate() + add); return [on.getFullYear(), on.getMonth() + 1, on.getDate()].map(part => String(part).padStart(2, "0")).join("-"); };
   const tasks = async (t, page, state) => {
@@ -1020,7 +1023,7 @@ describe("the Tasks page", () => {
     await act(async () => box("Call Maya").click());
     const status = () => app.getState().tasksPage.items[0].status;
     assert.notEqual(status(), "todo");
-    assert.deepEqual(set.mock.calls[0].arguments, ["a", status()]);
+    assert.deepEqual(set.mock.calls[0].arguments, [place("a"), status()]);
     await act(async () => fail(new Error("offline")));
     await until(() => status() === "todo", "the tick is taken back");
     assert.equal(update.mock.callCount(), 0);
@@ -1056,7 +1059,7 @@ describe("the Tasks page", () => {
   it("moves a task to another day, and takes that back", async t => {
     window.localStorage.clear();
     const items = [{ ...row("a", "Call Maya"), due: day(0) }, row("b", "Pay rent")];
-    const edit = t.mock.method(pageApi, "editTask", async (id, { due }) => ({ ...note(app.getState().tasksPage.items.map(({ due: was, ...item }) => ({ ...item, ...(item.id === id ? due ? { due } : {} : was ? { due: was } : {}) }))), changed: id }));
+    const edit = t.mock.method(pageApi, "editTask", async ({ id }, { due }) => ({ ...note(app.getState().tasksPage.items.map(({ due: was, ...item }) => ({ ...item, ...(item.id === id ? due ? { due } : {} : was ? { due: was } : {}) }))), task: place(id, "2") }));
     await tasks(t, note(items));
     await until(() => named("Days"), "the tasks are shown");
     await press("Days");
@@ -1066,11 +1069,11 @@ describe("the Tasks page", () => {
     await act(async () => all(".uc-usual").find(node => node.textContent.startsWith("Tomorrow")).click());
     assert.equal(lane("Pay rent"), day(1), "it is there at once");
     await until(() => app.getState().toasts.length, "it says what happened");
-    assert.deepEqual(edit.mock.calls[0].arguments, ["b", { due: day(1) }]);
+    assert.deepEqual(edit.mock.calls[0].arguments, [place("b"), { due: day(1) }]);
     assert.match(document.body.textContent, /Due tomorrow: Pay rent/);
     await press("Undo");
     await until(() => lane("Pay rent") === "none", "it is back");
-    assert.deepEqual(edit.mock.calls[1].arguments, ["b", { due: null }]);
+    assert.deepEqual(edit.mock.calls[1].arguments, [place("b", "2"), { due: null }]);
   });
 
   it("leaves a task where it was when its day can't be saved", async t => {
@@ -1085,8 +1088,9 @@ describe("the Tasks page", () => {
   });
 
   it("opens a task to change it, and puts a deleted one back", async t => {
-    const edit = t.mock.method(pageApi, "editTask", async () => ({ ...note([row("b", "Call Maya back")]), changed: "b" }));
-    const removed = { line: "- [ ] Call Maya back", below: 2 };
+    const edit = t.mock.method(pageApi, "editTask", async () => ({ ...note([row("b", "Call Maya back")]), task: place("b", "2") }));
+    const tick = t.mock.method(api, "setPageTask", async ({ id }, status) => ({ ...note([row(id, "Call Maya back", status)]), task: place(id, "3") }));
+    const removed = { line: "- [ ] Call Maya back", below: 2, note: place("b", "3").note };
     const drop = t.mock.method(pageApi, "deleteTask", async () => ({ ...note([]), removed }));
     const back = t.mock.method(pageApi, "putTaskBack", async () => note([row("b", "Call Maya back")]));
     await tasks(t, note([row("a", "Call Maya")]));
@@ -1094,22 +1098,24 @@ describe("the Tasks page", () => {
     await press("Details of Call Maya");
     await until(dialog, "its details are open");
     await type(labelled("Task", dialog()), "Call Maya back");
+    await act(async () => all("[role=radio]", dialog()).find(node => node.textContent === "Doing").click());
     await press("Save", dialog());
     await until(() => !dialog() && main().includes("Call Maya back"), "the list follows");
-    assert.deepEqual(plain(edit.mock.calls[0].arguments), ["a", { title: "Call Maya back" }]);
+    assert.deepEqual(plain(edit.mock.calls[0].arguments), [place("a"), { title: "Call Maya back" }]);
+    assert.deepEqual(tick.mock.calls[0].arguments, [place("b", "2"), "doing"], "the second change is to the note as the first one left it");
     assert.equal($(".composer-about").textContent, "“Call Maya back”", "it is still the one the message is about");
     await press("Details of Call Maya back");
     await until(dialog, "its details are open");
     await press("Delete", dialog());
     await until(() => !main().includes("Call Maya back"), "it is gone");
-    assert.deepEqual(drop.mock.calls[0].arguments, ["b"]);
+    assert.deepEqual(drop.mock.calls[0].arguments, [place("b")]);
     await press("Undo");
     await until(() => main().includes("Call Maya back"), "it is back");
     assert.deepEqual(back.mock.calls[0].arguments, [removed]);
   });
 
   it("offers to untick a task, also where finished tasks leave the view", async t => {
-    const set = t.mock.method(api, "setPageTask", async (id, status) => note([row(id, "Call Maya", status)]));
+    const set = t.mock.method(api, "setPageTask", async ({ id }, status) => ({ ...note([row(id, "Call Maya", status)]), task: place(id, "2") }));
     await tasks(t, note([row("a", "Call Maya", "doing")]));
     await until(() => box("Call Maya"), "the task is shown");
     await press("Days");
@@ -1118,8 +1124,48 @@ describe("the Tasks page", () => {
     assert.ok(main().includes("Call Maya"), "a finished task stays where it can be unticked");
     await press("Undo");
     await until(() => app.getState().tasksPage.items[0].status === "doing", "it is as far as it was");
-    assert.deepEqual(set.mock.calls.map(call => call.arguments), [["a", "done"], ["a", "doing"]]);
+    assert.deepEqual(set.mock.calls.map(call => call.arguments), [[place("a"), "done"], [place("a", "2"), "doing"]]);
     await press("Board");
+  });
+
+  it("takes a change back in the note it was made in, after another one was chosen", async t => {
+    // The other note has a task with the same words, which gives it the same ID.
+    const home = place("a", "2", "Home.md"), office = note([row("a", "Call Maya")], { note: { path: "Office.md", name: "Office", folder: "f", version: "9" } });
+    const first = note([row("a", "Call Maya", "doing"), row("b", "Pay rent")], { note: { path: "Home.md", name: "Home", folder: "f", version: "1" } });
+    const removed = { line: "- [ ] Call Maya", below: 0, note: home.note }, after = { ...first, task: home };
+    const calls = [], asked = name => async (...sent) => { calls.push([name, ...sent]); return { ...(calls.length % 2 ? after : office), task: home, removed }; };
+    t.mock.method(api, "setPageTask", asked("set"));
+    for (const name of ["editTask", "deleteTask", "putTaskBack"]) t.mock.method(pageApi, name, asked(name));
+    window.localStorage.clear();
+    for (const [name, make, expected] of [
+      ["a tick", () => act(async () => box("Call Maya").click()), [["set", place("a", "1", "Home.md"), "done"], ["set", home, "doing"]]],
+      ["a day", async () => { await press("Day for Call Maya: No day"); await act(async () => all(".uc-usual").find(node => node.textContent.startsWith("Tomorrow")).click()); }, [["editTask", place("a", "1", "Home.md"), { due: day(1) }], ["editTask", home, { due: null }]]],
+      ["a deletion", async () => { await press("Details of Call Maya"); await until(dialog, "its details are open"); await press("Delete", dialog()); }, [["deleteTask", place("a", "1", "Home.md")], ["putTaskBack", removed]]],
+    ]) await t.test(name, async t => {
+      calls.length = 0;
+      await tasks(t, first);
+      await until(() => box("Call Maya"), "the task is shown");
+      await make();
+      await until(() => app.getState().toasts.some(toast => toast.undo), "it can be taken back");
+      await act(async () => app.setState({ tasksPage: office }));
+      await until(() => main().includes("Kept in Office"), "another note is chosen");
+      await press("Undo");
+      await until(() => calls.length === 2, "it is taken back");
+      assert.deepEqual(plain(calls), plain(expected));
+      assert.deepEqual(app.getState().tasksPage.items, office.items, "the other note's task stays as it was");
+    });
+  });
+
+  it("reads the note again when it no longer has the task as it was", async t => {
+    let list = note([row("a", "Call Maya"), row("b", "Pay rent")]);
+    t.mock.method(pageApi, "deleteTask", async () => { list = note([row("b", "Pay rent"), row("c", "Water the plants")]); throw new ApiError("That task is no longer in your note.", 404); });
+    await tasks(t, async () => list);
+    await until(() => named("Details of Call Maya"), "the task is shown");
+    await press("Details of Call Maya");
+    await until(dialog, "its details are open");
+    await press("Delete", dialog());
+    await until(() => main().includes("Water the plants") && !main().includes("Call Maya"), "the list is as the note is");
+    assert.match(app.getState().toasts.at(-1).text, /no longer in your note/);
   });
 
   it("puts a task that waits on the page back as it is by then", async t => {
@@ -1148,7 +1194,7 @@ describe("the Tasks page", () => {
     let late;
     let look = 0;
     await tasks(t, () => look++ ? new Promise(resolve => { late = resolve; }) : Promise.resolve(note([row("a", "Call Maya")])));
-    t.mock.method(api, "setPageTask", async (id, status) => note([row(id, "Call Maya", status)]));
+    t.mock.method(api, "setPageTask", async ({ id }, status) => ({ ...note([row(id, "Call Maya", status)]), task: place(id) }));
     await until(() => box("Call Maya"), "the task is shown");
     await act(async () => document.dispatchEvent(new window.Event("visibilitychange")));
     assert.ok(late, "coming back looks again");

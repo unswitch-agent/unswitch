@@ -115,10 +115,16 @@ export interface OpenMessage {
 
 /** `mail`: the ID of the email it was made from. */
 export interface PageTask extends TaskItem { mail?: string }
+/**
+ * The note a task is in. `folder` tells notes folders apart, and `version` changes with the words or the order of the tasks in the
+ * note. A change names all of it, so it can't reach a task of another note, or another task of this one.
+ */
+export interface TaskNote { path: string; folder: string; version: string }
+export interface TaskPlace { id: string; note: TaskNote }
 export interface TasksPage {
   provider: NotesProvider;
   /** The note the tasks are kept in, or null while there is none. */
-  note: { path: string; name: string } | null;
+  note: TaskNote & { name: string } | null;
   items: PageTask[];
   /** Notes to choose from. */
   notes: string[];
@@ -126,6 +132,8 @@ export interface TasksPage {
   loose?: number;
   unavailable?: true;
 }
+/** `task`: where the task that was changed or added is now. */
+export interface TaskChanged extends TasksPage { task: TaskPlace }
 export interface Pages { calendar: CalendarPage; inbox: InboxPage }
 
 /** What a window shows once an answer is there. One that isn't newer than what it has changes nothing, so nothing is drawn again. */

@@ -14,11 +14,13 @@ const MAIL = /\s*\[[^\]]*\]\(message:[^)\s]*\)/i;
 const MARKS = { todo: " ", doing: "/", done: "x" } as const satisfies Record<TaskStatus, string>;
 const MAX_TASKS = 300;
 
-type Row = { line: number; id: string; mark: string; text: string; group?: string };
+/** `shared`: another task has the same words. */
+type Row = { line: number; id: string; shared: boolean; mark: string; text: string; group?: string };
+type Found = Omit<Row, "id" | "shared">;
 
 function rows(lines: readonly string[]): Row[] { return read(lines).found; }
 function read(lines: readonly string[]): { found: Row[]; loose: number } {
-  const found: Omit<Row, "id">[] = [];
+  const found: Found[] = [];
   let loose = 0;
   let fence: string | undefined, group: string | undefined;
   for (const [line, raw] of lines.entries()) {
@@ -42,21 +44,30 @@ function read(lines: readonly string[]): { found: Row[]; loose: number } {
   return { found: withIds(found), loose };
 }
 
+const digest = (words: string) => createHash("sha256").update(words).digest("hex").slice(0, 24);
 const plain = (text: string) => text.replace(DUE, "").replace(FINISHED, "").trim();
 /**
  * An ID comes from the words, so a task keeps it when lines move above it and when it gets another day. Tasks with the same
  * words are told apart by their day and order, so a page that is a moment old can never change the wrong one.
  */
-function withIds(found: readonly Omit<Row, "id">[]): Row[] {
+function withIds(found: readonly Found[]): Row[] {
   const same = new Map<string, number>(), seen = new Map<string, number>();
   for (const { text } of found) same.set(plain(text), (same.get(plain(text)) ?? 0) + 1);
   return found.map(row => {
     const nth = (seen.get(row.text) ?? 0) + 1;
     seen.set(row.text, nth);
-    const words = (same.get(plain(row.text)) ?? 0) > 1 ? `${nth}\n${row.text}` : plain(row.text);
-    return { ...row, id: createHash("sha256").update(words).digest("hex").slice(0, 24) };
+    const shared = (same.get(plain(row.text)) ?? 0) > 1;
+    return { ...row, shared, id: digest(shared ? `${nth}\n${row.text}` : plain(row.text)) };
   });
 }
+
+/** The words and the order of the tasks in a note. What is around them, and how far each one is, doesn't count. */
+export const tasksVersion = (content: string): string => digest(JSON.stringify(rows(content.split("\n")).map(({ text }) => text)));
+/** A task by the ID it had in this version. The order says which of two with the same words is meant, but only as long as nothing in it changed. */
+const rowIn = (found: readonly Row[], id: string | undefined, same: boolean) => found.find(row => row.id === id && (same || !row.shared));
+/** Whether an ID from an earlier version of the note still means that task. */
+export const isStillThere = (content: string, id: string, version: string): boolean => !!rowIn(rows(content.split("\n")), id, tasksVersion(content) === version);
+
 /** Lines of a list that have no checkbox, so they are no tasks. What is indented belongs to the line above it. */
 export const looseLines = (content: string): number => read(content.split("\n")).loose;
 
@@ -137,11 +148,11 @@ export function readRemovedTask(value: unknown): RemovedTask | undefined {
     ? { line, below: Number(below), ...(last ? { last } : {}), ...(next ? { next } : {}) } : undefined;
 }
 
-/** Puts a deleted task back where it was. What was written in between stays, so the place is found by the tasks around it. */
-export function restoreTask(content: string, { line, below, last, next }: RemovedTask): string {
-  const lines = content.split("\n"), known = rows(lines);
-  const above = last === undefined ? { line: 0 } : known.find(item => item.id === last);
-  const under = known.find(item => above ? item.line > above.line || last === undefined : item.id === next);
+/** Puts a deleted task back where it was. What was written since `version` stays, so the place is found by the tasks around it. */
+export function restoreTask(content: string, { line, below, last, next }: RemovedTask, version: string): string {
+  const lines = content.split("\n"), known = rows(lines), same = tasksVersion(content) === version;
+  const above = last === undefined ? { line: 0 } : rowIn(known, last, same);
+  const under = above ? known.find(item => item.line > above.line || last === undefined) : rowIn(known, next, same);
   const end = lines.at(-1) ? lines.length : lines.length - 1;
   const at = above ? Math.min(above.line + below, under?.line ?? end) : under?.line;
   if (at === undefined) return (content.trim() ? content.replace(/\s*$/, "\n") : "") + line + "\n";

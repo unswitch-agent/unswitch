@@ -13,7 +13,7 @@ import { changeMail, mailPictures, sendMail } from "../pages/mail-changes.ts";
 import { keepOutgoing } from "../pages/outgoing-files.ts";
 import { calendarShelf, inboxShelf, namedAccounts, type Shelf, showAccounts } from "../pages/shown-accounts.ts";
 import { PageError } from "../pages/page-error.ts";
-import { changeTask, chooseTasksNote, deleteTask, moveTasksToNote, newTask, putTaskBack, readNewTask, readTaskEdit, setTask, tasksPage } from "../pages/tasks.ts";
+import { changeTask, chooseTasksNote, deleteTask, moveTasksToNote, newTask, putTaskBack, readNewTask, readTaskEdit, readTaskNote, setTask, tasksPage } from "../pages/tasks.ts";
 import { readRemovedTask } from "../pages/todo-note.ts";
 import { commitSignedBrokerAction } from "../security/gate.ts";
 import { LOCAL_USER, user } from "../store/db.ts";
@@ -133,16 +133,20 @@ pageRoutes.post("/pages/tasks", async c => {
 });
 pageRoutes.post("/pages/tasks/move", c => reply(c, () => moveTasksToNote(uid)));
 pageRoutes.post("/pages/tasks/restore", async c => {
-  const task = readRemovedTask(await parseJsonObject(c));
-  return reply(c, () => task ? putTaskBack(uid, task) : Promise.reject(new PageError(400, "Say which task.")));
+  const body = await parseJsonObject(c), task = readRemovedTask(body), note = readTaskNote(body?.note);
+  return reply(c, () => task && note ? putTaskBack(uid, note, task) : Promise.reject(new PageError(400, "Say which task.")));
 });
 pageRoutes.put("/pages/tasks/note", async c => {
   const body = await parseJsonObject(c);
   return reply(c, () => chooseTasksNote(uid, typeof body?.path === "string" ? body.path : ""));
 });
 pageRoutes.patch("/pages/tasks/:id", async c => {
-  const body = await parseJsonObject(c);
+  const body = await parseJsonObject(c), id = c.req.param("id"), note = readTaskNote(body?.note);
   const status = oneOf(body?.status, TASK_STATUSES), change = readTaskEdit(body);
-  return reply(c, () => status ? setTask(uid, c.req.param("id"), status) : change ? changeTask(uid, c.req.param("id"), change) : Promise.reject(new PageError(400, "Say what changed.")));
+  if (!note) return c.json({ error: "Say which note it is in." }, 400);
+  return reply(c, () => status ? setTask(uid, { id, note }, status) : change ? changeTask(uid, { id, note }, change) : Promise.reject(new PageError(400, "Say what changed.")));
 });
-pageRoutes.delete("/pages/tasks/:id", c => reply(c, () => deleteTask(uid, c.req.param("id"))));
+pageRoutes.delete("/pages/tasks/:id", async c => {
+  const note = readTaskNote((await parseJsonObject(c))?.note);
+  return reply(c, () => note ? deleteTask(uid, { id: c.req.param("id"), note }) : Promise.reject(new PageError(400, "Say which note it is in.")));
+});

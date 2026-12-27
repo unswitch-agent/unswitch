@@ -5,7 +5,7 @@ import { it } from "node:test";
 import { occurrences } from "../server/connectors/direct/calendar-occurrences.ts";
 import { zonedInstant } from "../server/connectors/direct/zoned-time.ts";
 import { lookEvery, Pace } from "../server/pages/pace.ts";
-import { addTask, editTask, looseLines, markTask, noteTasks, readAsTasks, readRemovedTask, removeTask, restoreTask } from "../server/pages/todo-note.ts";
+import { addTask, editTask, looseLines, markTask, noteTasks, readAsTasks, readRemovedTask, removeTask, restoreTask, tasksVersion } from "../server/pages/todo-note.ts";
 import { linkedMail, mailLink } from "../shared/mail-link.ts";
 import { isFreeToRead, SEEN_ON } from "../shared/pages.ts";
 
@@ -67,13 +67,13 @@ it("puts a deleted task back exactly where it was, and nearby when the note chan
   for (const { id, title } of noteTasks(note)) {
     const gone = removeTask(note, id)!;
     assert.ok(!noteTasks(gone.content).some(item => item.id === id));
-    assert.equal(restoreTask(gone.content, readRemovedTask(structuredClone(gone.removed))!), note, title);
+    assert.equal(restoreTask(gone.content, readRemovedTask(structuredClone(gone.removed))!, tasksVersion(gone.content)), note, title);
   }
   const paint = noteTasks(note)[1]!;
-  const { content, removed } = removeTask(note, paint.id)!;
-  assert.match(restoreTask(content.replace("  her new number\r\n", ""), removed), /## Home\r\n\r\n- \[x\] Paint\r\n- \[ \] Lamp/, "it never passes the task that was under it");
-  assert.equal(restoreTask("Something else\n", removed), "Something else\n- [x] Paint\r\n", "nothing around it is left");
-  assert.equal(restoreTask("", { line: "- [ ] Only", below: 4 }), "- [ ] Only\n");
+  const { content, removed } = removeTask(note, paint.id)!, version = tasksVersion(content);
+  assert.match(restoreTask(content.replace("  her new number\r\n", ""), removed, version), /## Home\r\n\r\n- \[x\] Paint\r\n- \[ \] Lamp/, "it never passes the task that was under it");
+  assert.equal(restoreTask("Something else\n", removed, version), "Something else\n- [x] Paint\r\n", "nothing around it is left");
+  assert.equal(restoreTask("", { line: "- [ ] Only", below: 4 }, version), "- [ ] Only\n");
   for (const bad of [{ line: "rm -rf", below: 1 }, { line: "- [ ] a\n- [ ] b", below: 1 }, { line: "- [ ] a", below: -1 }, { line: "- [ ] a", below: 1, last: "../x" }, null]) assert.equal(readRemovedTask(bad), undefined);
 });
 
