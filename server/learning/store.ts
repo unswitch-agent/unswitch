@@ -53,10 +53,14 @@ function ensureLearning(state: UserState): LearningState {
   return state.learning;
 }
 
+/**
+ * Saves one change to the workflows. `mutate` gets copies, which replace the records only once they are on disk.
+ * A record found before the change still belongs to the saved state: look it up again in `learning` before editing it.
+ */
 function commitLearning(state: UserState, mutate: (learning: LearningState) => void, invalidate = false): void {
   const prev = ensureLearning(state);
   const next: LearningState = {
-    procedures: [...prev.procedures],
+    procedures: structuredClone(prev.procedures),
     candidates: [...prev.candidates],
     dismissals: [...prev.dismissals],
     observations: [...prev.observations],
@@ -129,6 +133,9 @@ export function weeklyOutcome(message: ChatMessage): { verified: boolean; reason
   const text = weeklyUpdate(message);
   return text && validateDraftSections(text, weeklySections).ok ? { verified: true } : { verified: false, reasonCode: "missing-section" };
 }
+
+/** Where a workflow applies, as its search index names it. */
+const scopeOf = (proc: LearnedProcedureVersion) => (proc.scope === "personal" ? "personal" : proc.projectId ?? "personal");
 
 /** Whether a saved workflow already does this job here. One that is turned off counts, because it can be turned back on. */
 function doesJob(proc: LearnedProcedureVersion, intentKey: string, projectId: string | null): boolean {
@@ -353,6 +360,7 @@ export function activateProcedure(userId: string, input: ActivateProcedureInput)
   let parentVersion: number | undefined;
   let candidateIdx = -1;
   let currentRevision = 0;
+  let replaced: LearnedProcedureVersion | undefined;
   let intentKey: string | undefined;
 
   if (input.candidateId) {
@@ -399,6 +407,7 @@ export function activateProcedure(userId: string, input: ActivateProcedureInput)
       return {ok:false,status:409,error:"The original checked draft is unavailable or changed."};
     }
     base = sourceVersion;
+    replaced = latest;
     existingId = latest.id;
     intentKey = latest.intentKey ?? normalizeIntentKey(latest.title);
     nextVersion = latest.version + 1;
@@ -476,7 +485,8 @@ export function activateProcedure(userId: string, input: ActivateProcedureInput)
     if (candidateIdx >= 0) learning.candidates.splice(candidateIdx, 1);
   }, true);
 
-  syncLearnedNamespace(userId, activated.scope === "personal" ? "personal" : activated.projectId ?? "personal");
+  // The version it replaces may have been kept for a project.
+  for (const scope of new Set([activated, replaced ?? activated].map(scopeOf))) syncLearnedNamespace(userId, scope);
   publishLearning(userId);
   return { ok: true, procedure: activated };
 }
@@ -497,8 +507,8 @@ export function updateProcedureLifecycle(
     return { ok: false, status: 409, error: "Unlock this workflow before disabling, archiving, or deleting it." };
   }
 
-  const affectedScope = latest.scope === "personal" ? "personal" : latest.projectId ?? "personal";
   commitLearning(state, (learning) => {
+    const saved = learning.procedures.filter((p) => p.id === procedureId);
     if (action === "delete") {
       learning.procedures = learning.procedures.filter((p) => p.id !== procedureId);
       learning.candidates = learning.candidates.filter((c) => c.draft.id !== procedureId);
@@ -506,26 +516,26 @@ export function updateProcedureLifecycle(
       const intentKey = latest.intentKey ?? normalizeIntentKey(latest.title);
       learning.observations = learning.observations.filter((o) => o.intentKey !== intentKey ||
         (latest.scope === "project" && o.scopeKey !== learningScopeKey("project", latest.projectId)));
-    } else if (action === "lock") {
-      latest.locked = true;
-      latest.revision++;
-    } else if (action === "unlock") {
-      latest.locked = false;
-      latest.revision++;
+    } else if (action === "lock" || action === "unlock") {
+      for (const v of saved) {
+        if (v.version !== latest.version) continue;
+        v.locked = action === "lock";
+        v.revision++;
+      }
     } else if (action === "disable") {
-      for (const v of versions) {
+      for (const v of saved) {
         if (v.status === "active") v.status = "disabled";
         v.revision++;
       }
     } else if (action === "archive") {
-      for (const v of versions) {
+      for (const v of saved) {
         v.status = "archived";
         v.revision++;
       }
     }
   }, action === "delete" || action === "disable" || action === "archive");
 
-  syncLearnedNamespace(userId, affectedScope);
+  syncLearnedNamespace(userId, scopeOf(latest));
   publishLearning(userId);
   return { ok: true };
 }
@@ -538,9 +548,10 @@ export function recordProcedureOutcome(
   outcome: { verified: boolean; corrected?: boolean; reasonCode?: string; now?: number },
 ): void {
   const state = user(userId);
-  const proc = state.learning?.procedures.find((p) => p.id === procedureId && p.version === version);
-  if (!proc) return;
-  commitLearning(state, () => {
+  const isProc = (p: LearnedProcedureVersion) => p.id === procedureId && p.version === version;
+  if (!state.learning?.procedures.some(isProc)) return;
+  commitLearning(state, (learning) => {
+    const proc = learning.procedures.find(isProc)!;
     proc.lastUsedAt = outcome.now ?? Date.now();
     if (outcome.verified) {
       proc.successCount++;
@@ -642,7 +653,7 @@ export function scrubLearningForDeletedSource(
         p.status = "disabled";
         p.needsReview = true;
         p.revision++;
-        affectedScopes.add(p.scope === "personal" ? "personal" : p.projectId ?? "personal");
+        affectedScopes.add(scopeOf(p));
       }
     }
     const prevCandCount = learning.candidates.length;

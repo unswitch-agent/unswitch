@@ -115,6 +115,10 @@ export function syncLearnedNamespace(userId: string, scope: "personal" | string)
     scope === "personal" ? p.scope === "personal" : p.scope === "project" && p.projectId === scope,
   );
   const ns = learnedNamespace(userId, scope, locale);
+  // An index made in another language is never searched or updated again, so nothing of it may stay.
+  for (const { code } of SUPPORTED_LOCALES) {
+    if (code !== locale) clearCatalogNamespace(learnedNamespace(userId, scope, code));
+  }
   if (!procs.length) {
     clearCatalogNamespace(ns);
     return;
