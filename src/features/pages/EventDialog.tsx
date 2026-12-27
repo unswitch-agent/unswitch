@@ -1,11 +1,13 @@
 // The details of one event, or a new one. What can be changed is a form, and anything else says why it can't be.
 import { at, endOf } from "@unswitch/cards/tiles";
 import type { NewTime } from "@unswitch/cards/tiles/react";
-import { CalendarDays, ExternalLink, MapPin, Trash2 } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { CalendarDays, ExternalLink, MapPin, Repeat as Repeats, Trash2 } from "lucide-react";
+import { type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { linkedMail } from "@shared/mail-link";
-import { EVENT_FIELDS, type EventChange, type EventField, type EventFields, isWholeDay, MAX_NOTES, type Reach } from "@shared/page-changes";
+import { EVENT_FIELDS, type EventChange, type EventField, type EventFields, isWholeDay, MAX_NOTES, MAX_OPEN_NOTES, type Reach } from "@shared/page-changes";
 import { type CalendarSource, type EventRef, type Guests, type PageAccount, type PageEvent, samePageAccount, type Which } from "@shared/pages";
+import { type Repeat, sameRepeat, settable } from "@shared/repeat";
+import type { ScreenRepeat } from "@shared/screen";
 import { Button, buttonClass, Checkbox, Field, Modal, Notice, Segmented, Select, TextArea, TextInput } from "@/design/ui";
 import { useLocale, useT } from "@/lib/i18n";
 import { safeExternalUrl } from "@/lib/safeUrl";
@@ -15,36 +17,49 @@ import { sameSession, useApp } from "@/lib/store";
 import { setPage, type ShownAccount } from "./pageAccounts";
 import { changeProblem, pageApi } from "./pageApi";
 import { newTimeOf } from "./calendarVoice";
+import { EventRest, useEventRest } from "./EventRest";
 import { deleteEvents } from "./heldEvents";
 import { latestRef } from "./moveEvent";
 import { OpenMail } from "./OpenMail";
+import { beginning, dayFor, RepeatField, ruleOn, simpleRule, wrongIn } from "./RepeatField";
+import { useRepeatWords } from "./repeatWords";
 import { usePageT } from "./usePageT";
 
-export interface Place { account: PageAccount; name: string; calendar?: string }
+/** `repeats`: a new event there can repeat. */
+export interface Place { account: PageAccount; name: string; calendar?: string; repeats?: boolean }
 const LAST_PLACE = "unswitch-new-event-in";
 const two = (value: number) => String(value).padStart(2, "0");
 const dayOf = (date: Date) => `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 /** What a date field shows: the day, or the day and time where the person is. */
 const local = (value: string, whole: boolean) => { const date = at(value); return whole ? dayOf(date) : `${dayOf(date)}T${two(date.getHours())}:${two(date.getMinutes())}`; };
 
-interface Form { title: string; whole: boolean; start: string; end: string; place: string; notes: string }
+/** `repeat`: null for never. Nothing while it isn't known, or when the page can't set a rule like it. */
+interface Form { title: string; whole: boolean; start: string; end: string; place: string; notes: string; repeat?: Repeat | null }
 const formOf = (event: PageEvent): Form => {
   const whole = isWholeDay(event.start);
-  return { title: event.untitled ? "" : event.title, whole, start: local(event.start, whole), end: event.end ? local(event.end, whole) : whole ? event.start : "", place: event.place ?? "", notes: event.notes ?? "" };
+  return { title: event.untitled ? "" : event.title, whole, start: local(event.start, whole), end: event.end ? local(event.end, whole) : whole ? event.start : "", place: event.place ?? "", notes: event.notes ?? "", ...(event.repeats ? {} : { repeat: null }) };
 };
 /** What a new event starts with. `found`: the words in an email that its time comes from. */
-export interface FirstEvent { start: Date; end?: Date; whole?: boolean; title?: string; place?: string; notes?: string; found?: string }
-const newForm = ({ start, whole = false, end = whole ? start : new Date(start.getTime() + 3_600_000), title = "", place = "", notes = "" }: FirstEvent): Form =>
-  ({ title, whole, start: local(start.toISOString(), whole), end: local(end.toISOString(), whole), place, notes });
+export interface FirstEvent { start: Date; end?: Date; whole?: boolean; title?: string; place?: string; notes?: string; found?: string; repeat?: ScreenRepeat }
+const newForm = ({ start, whole = false, end = whole ? start : new Date(start.getTime() + 3_600_000), title = "", place = "", notes = "", repeat = "never" }: FirstEvent): Form => {
+  const form = { title, whole, start: local(start.toISOString(), whole), end: local(end.toISOString(), whole), place, notes };
+  return { ...form, ...repeating(form, simpleRule(repeat, form.start.slice(0, 10))) };
+};
 const moment = (value: string, whole: boolean) => whole ? value.slice(0, 10) : new Date(value).toISOString();
 const ends = ({ start, end, whole }: Form) => !end || (whole ? end.slice(0, 10) >= start.slice(0, 10) : end > start);
 
 /** Moving the start takes the end along, so an event keeps its length. */
-function moved(form: Form, start: string): Form {
+function moved(form: Form, start: string): Pick<Form, "start"> & Partial<Form> {
   const was = new Date(form.start).getTime(), now = new Date(start).getTime(), end = new Date(form.end).getTime();
-  if (![was, now, end].every(Number.isFinite)) return { ...form, start };
-  return { ...form, start, end: local(new Date(form.whole ? at(form.end).getTime() + at(start).getTime() - at(form.start).getTime() : end + now - was).toISOString(), form.whole) };
+  if (![was, now, end].every(Number.isFinite)) return { start };
+  return { start, end: local(new Date(form.whole ? at(form.end).getTime() + at(start).getTime() - at(form.start).getTime() : end + now - was).toISOString(), form.whole) };
 }
+
+/** The event starts on a day that its rule has. */
+const repeating = (form: Form, repeat: Repeat | null) => {
+  const was = form.start.slice(0, 10), day = dayFor(repeat, was);
+  return { ...(day === was ? {} : moved(form, day + form.start.slice(10))), repeat };
+};
 
 /** When it is, in words. */
 export function useWhen() {
@@ -56,9 +71,10 @@ export function useWhen() {
   };
 }
 
-function Details({ event, why, onClose }: { event: PageEvent; why: string; onClose: () => void }) {
-  const app = useT(), t = usePageT(), when = useWhen();
-  const link = safeExternalUrl(event.link), mail = linkedMail(event.notes);
+function Details({ event, account, why, onClose }: { event: PageEvent; account?: PageAccount; why: string; onClose: () => void }) {
+  const app = useT(), t = usePageT(), when = useWhen(), rule = useRepeatWords(), rest = useEventRest(event, account), { details } = rest;
+  const notes = details?.notes ?? event.notes;
+  const link = safeExternalUrl(event.link), mail = linkedMail(notes);
   const line = (icon: ReactNode, words: string) => <p className="flex items-start gap-3 text-ink-2 [overflow-wrap:anywhere]"><span className="mt-1 shrink-0 text-ink-3" aria-hidden>{icon}</span><bdi>{words}</bdi></p>;
   return (
     <Modal open onOpenChange={open => { if (!open) onClose(); }} title={event.title} footer={<>
@@ -67,8 +83,11 @@ function Details({ event, why, onClose }: { event: PageEvent; why: string; onClo
     </>}>
       <div className="grid gap-3">
         {line(<CalendarDays className="size-4" />, [when(event), event.tag].filter(Boolean).join(" · "))}
+        {details?.repeat && line(<Repeats className="size-4" />, rule(details.repeat, details.repeat.day))}
         {event.place && line(<MapPin className="size-4" />, event.place)}
-        {event.notes && <p className="whitespace-pre-line text-ink [overflow-wrap:anywhere]">{event.notes}</p>}
+        {notes && <p className="whitespace-pre-line text-ink [overflow-wrap:anywhere]">{notes}</p>}
+        {details?.cut && <p className="ui-hint text-ink-3">{t("event.notes.cut")}</p>}
+        <EventRest rest={rest} />
         {mail && <OpenMail messageId={mail} onOpen={onClose} />}
         <Notice className="mt-2">{why}</Notice>
       </div>
@@ -90,22 +109,37 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
   // The choice stays as it was, so an account that comes or goes meanwhile never moves the event to another one.
   const [places] = useState(offered);
   // As it was when it was opened, so that only what the person changed is sent.
-  const [before] = useState(() => event ? formOf(event) : newForm(first ?? { start: new Date() }));
-  const [form, setForm] = useState(() => event && to ? { ...before, start: local(to.start, before.whole), end: to.end ? local(to.end, before.whole) : before.end } : before);
+  const [opened] = useState(() => event ? formOf(event) : newForm(first ?? { start: new Date() }));
+  const [edits, setEdits] = useState<Partial<Form>>(() => event && to ? { start: local(to.start, opened.whole), ...(to.end ? { end: local(to.end, opened.whole) } : {}) } : {});
   const [chosen, setChosen] = useState<Which>("one");
   const [where, setWhere] = useState(() => { const last = localStorage.getItem(LAST_PLACE); return Math.max(0, places.findIndex(place => (place.calendar ?? place.account.accountId) === last)); });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const place = places[where];
-  // The Mac's calendar never tells this app about notes, so it can't show the ones an event already has.
-  const notes = !event || place?.account.app !== "mac-calendar";
+  const place = places[where], mac = place?.account.app === "mac-calendar";
+  const rest = useEventRest(event, place?.account), { details } = rest;
+  const canRepeat = event ? can.includes("repeat") : place?.repeats;
+  const before = useMemo((): Form => {
+    const wasDay = opened.start.slice(0, 10), rule = event?.repeats === "series" && canRepeat && details?.repeat?.day === wasDay ? settable(details.repeat) : undefined;
+    // The Mac's calendar only tells the notes of an event that is open.
+    return { ...opened, ...(event && mac && details?.notes ? { notes: details.notes } : {}), ...(rule ? { repeat: rule } : {}) };
+  }, [opened, event, mac, canRepeat, details]);
+  const form = useMemo((): Form => ({ ...before, ...edits }), [before, edits]);
+  const notes = !event || !mac || !!details && !details.outdated, fullNotes = !details?.cut;
+  const isOther = (now: Form) => now.start.slice(0, 10) !== before.start.slice(0, 10) || now.whole && now.end !== before.end;
+  // The rule of a series says which days it is on, so without it another day can only be for one of them.
+  const otherDay = isOther(form), which = !event?.repeats ? undefined : event.repeats === "alone" || otherDay && !before.repeat ? "one" : chosen;
   // A question that is open was about what the form said before.
-  const newest = useRef(form);
-  const change = (part: Partial<Form>) => { newest.current = { ...newest.current, ...part }; setForm(newest.current); setProblem(undefined); dropQuestion(); };
-  const only = EVENT_FIELDS.filter((name: EventField) => name !== "repeat" && form[name] !== before[name]);
-  // The rule of a series says which days it is on, so another day can only be for one of them.
-  const otherDay = form.whole ? only.includes("start") || only.includes("end") : form.start.slice(0, 10) !== before.start.slice(0, 10);
-  const which = !event?.repeats ? undefined : event.repeats === "alone" || otherDay ? "one" : chosen;
+  const newest = useRef(edits);
+  const change = (part: Partial<Form>) => {
+    newest.current = { ...newest.current, ...part };
+    // The rule can still arrive. Until then it was only this one that moved, and it stays that way.
+    if (!before.repeat && isOther({ ...before, ...newest.current })) setChosen("one");
+    setEdits(newest.current); setProblem(undefined); dropQuestion();
+  };
+  const day = form.start.slice(0, 10), rule = canRepeat && which !== "one" ? ruleOn(form.repeat, day) : undefined;
+  const begins = rule && which === "all" ? beginning(rule, day, before.start.slice(0, 10), details?.repeat?.since) : day;
+  const newRule = rule !== undefined && (!sameRepeat(rule, before.repeat) || which === "all" && otherDay), wrongRule = !!rule && (newRule || !event) && !!wrongIn(rule, day, begins);
+  const only = EVENT_FIELDS.filter((name: EventField) => name === "repeat" ? newRule : name === "notes" ? notes && fullNotes && form.notes !== before.notes : form[name] !== before[name]);
   const reach: Reach = { ...(which ? { which } : {}), ...(event?.guests ? { guests: event.guests } : {}) };
   const canDelete = can.includes("delete") || which === "one" && can.includes("edit");
 
@@ -135,7 +169,8 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
     const end = value("end");
     const fields: EventFields = {
       title: event && !only.includes("title") ? (event.untitled ? "" : event.title) : title.trim(), start: value("start") ?? "", ...(end ? { end } : {}),
-      ...(form.place || only.includes("place") ? { place: form.place.trim() } : {}), ...(form.notes || only.includes("notes") ? { notes: form.notes } : {}),
+      ...(form.place || only.includes("place") ? { place: form.place.trim() } : {}), ...(form.notes && fullNotes || only.includes("notes") ? { notes: form.notes } : {}),
+      ...(event ? newRule : rule) ? { repeat: rule && { ...rule, ...(whole ? {} : { zone: Intl.DateTimeFormat().resolvedOptions().timeZone }), ...(which === "all" ? { first: begins } : {}) } } : {},
     };
     if (event?.ref) return carryOut({ account: place.account, do: "edit", ref: latestRef(event.ref, event, place.account), event: fields, only, ...reach }, t(which === "all" ? "event.savedAll" : "event.saved"));
     localStorage.setItem(LAST_PLACE, place.calendar ?? place.account.accountId);
@@ -148,17 +183,17 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
     deleteEvents(series?.map(({ id }) => id) ?? [event.id], { account: place.account, do: "delete", ref, ...reach }, t);
     onClose();
   };
-  const mail = event && linkedMail(event.notes);
-  const complete = !!form.start && (event ? only.length > 0 && !(only.includes("title") && !form.title.trim()) : !!form.title.trim() && !!form.end);
-  const type = form.whole ? "date" : "datetime-local";
+  const mail = event && linkedMail(before.notes);
+  const complete = !!form.start && !wrongRule && (event ? only.length > 0 && !(only.includes("title") && !form.title.trim()) : !!form.title.trim() && !!form.end);
+  const type = form.whole ? "date" : "datetime-local", maxNotes = event && mac ? MAX_OPEN_NOTES : MAX_NOTES;
 
-  const when = useWhen(), box = useRef<HTMLFormElement>(null);
+  const when = useWhen(), repeatWords = useRepeatWords(), box = useRef<HTMLFormElement>(null);
   const time = ({ start, end, whole }: Form) => when({ id: "", title: "", start: moment(start, whole), ...(end ? { end: moment(end, whole) } : {}) });
   /** Asks for a spoken Yes, and shows all of it. */
   const ask = (kind: "write" | "delete"): Outcome => {
     if (busy || !place) return "failed";
     // What was just changed has to be on screen before anyone says Yes to it.
-    if (newest.current !== form) return "not_here";
+    if (newest.current !== edits) return "not_here";
     if (kind === "write" && !complete) return "missing";
     if (kind === "write" && !ends(form)) { setProblem(t("event.endFirst")); return "missing"; }
     const { guests } = event ?? {}, reaches = which === "all" ? "event.which.all" : "event.which.one";
@@ -166,11 +201,12 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
       kind, app: place.account.app, account: place.name, title: form.title.trim() || t("event.untitled"),
       fields: [
         ...(event && kind === "write" && only.some(name => name === "start" || name === "end") ? [{ label: t("event.now"), value: time(before) }, { label: t("event.newTime"), value: time(form) }] : [{ label: t("event.when"), value: time(form) }]),
+        ...((event ? newRule : rule) && kind === "write" ? [{ label: t("event.repeat"), value: rule ? repeatWords(rule, day) : t("event.repeat.never") }] : []),
         { label: t("event.place"), value: form.place.trim() },
         ...(which ? [{ label: t("event.which"), value: t(reaches) }] : []),
         ...(guests ? [{ label: t("event.guests"), value: guests.who ? guests.who.join(", ") : String(guests.count) }] : []),
       ],
-      ...(form.notes && kind === "write" ? { body: form.notes } : {}),
+      ...(form.notes && kind === "write" && (!event || !mac || only.includes("notes")) ? { body: form.notes } : {}),
       run: () => { if (kind === "write") return save(); remove(); return Promise.resolve(t(which === "all" ? "event.deletedAll" : "event.deleted")); },
     });
   };
@@ -178,12 +214,14 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
   useScreenPart({
     root: () => box.current,
     acts: { save: () => ask("write"), ...(canDelete ? { delete: () => ask("delete"), trash: () => ask("delete") } : {}) },
-    write: (draft, { title, start, end, place: where, text }) => {
+    write: (draft, { title, start, end, place: where, text, repeat }) => {
       if (draft !== "event") return "not_here";
+      if (repeat && rule === undefined) return "not_allowed";
       // An event that is there keeps its kind: a day can't lose its hours by a slip.
       if (event && start && isWholeDay(start) !== form.whole) return "not_allowed";
-      const whole = start ? isWholeDay(start) : form.whole, next = !start ? form : whole === form.whole ? moved(form, start.slice(0, 16)) : { ...form, ...newForm({ start: at(start), whole }), title: form.title, place: form.place, notes: form.notes };
-      change({ ...next, ...(title ? { title } : {}), ...(where ? { place: where } : {}), ...(text && notes ? { notes: text.slice(0, MAX_NOTES) } : {}), ...(end && isWholeDay(end) === whole ? { end: end.slice(0, whole ? 10 : 16) } : {}) });
+      const whole = start ? isWholeDay(start) : form.whole, fresh = start && whole !== form.whole ? newForm({ start: at(start), whole }) : undefined;
+      const time = !start ? {} : fresh ? { whole, start: fresh.start, end: fresh.end } : moved(form, start.slice(0, 16)), next = { ...form, ...time, ...(end && isWholeDay(end) === whole ? { end: end.slice(0, whole ? 10 : 16) } : {}) };
+      change({ ...(start ? { whole, start: next.start } : {}), ...(start || end ? { end: next.end } : {}), ...(repeat ? repeating(next, simpleRule(repeat, next.start.slice(0, 10))) : {}), ...(title ? { title } : {}), ...(where ? { place: where } : {}), ...(text && notes && fullNotes ? { notes: text.slice(0, maxNotes) } : {}) });
       return "done";
     },
     move: (what, start, end) => {
@@ -205,8 +243,8 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
         {problem && <Notice tone="warn"><span role="alert">{problem}</span></Notice>}
         {event?.repeats === "alone" && <Notice>{t("event.alone")}</Notice>}
         {event?.repeats === "series" && <div className="grid gap-2">
-          <Segmented label={t("event.which")} value={which ?? "one"} onChange={value => { setChosen(value); setProblem(undefined); }} disabled={busy || otherDay} options={[{ value: "one", label: t("event.which.one") }, { value: "all", label: t("event.which.all") }]} />
-          <p className="ui-hint text-ink-3">{t(otherDay ? "event.which.day" : "event.which.hint")}</p>
+          <Segmented label={t("event.which")} value={which ?? "one"} onChange={value => { setChosen(value); setProblem(undefined); }} disabled={busy || otherDay && !before.repeat} options={[{ value: "one", label: t("event.which.one") }, { value: "all", label: t("event.which.all") }]} />
+          <p className="ui-hint text-ink-3">{t(otherDay && !before.repeat ? "event.which.day" : "event.which.hint")}</p>
         </div>}
         {event?.guests && <Told guests={event.guests} />}
         {first?.found && <Notice>{t("event.found", { words: first.found })}</Notice>}
@@ -217,9 +255,14 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
           <Field label={t("event.start")} htmlFor={`${field}-start`}><TextInput key={type} id={`${field}-start`} type={type} required value={form.start} onChange={input => { if (input.target.value) change(moved(form, input.target.value)); }} /></Field>
           <Field label={t("event.end")} htmlFor={`${field}-end`}><TextInput key={type} id={`${field}-end`} type={type} min={form.start} value={form.end} onChange={input => change({ end: input.target.value })} /></Field>
         </div>
+        {rule !== undefined ? <RepeatField id={`${field}-repeat`} value={rule} day={day} first={begins} disabled={busy} onChange={next => change(repeating(form, next))} />
+          : details?.repeat && <div><p className="text-sm font-medium text-ink">{t("event.repeat")}</p><p className="mt-1 text-ink-2">{repeatWords(details.repeat, details.repeat.day)}</p>
+            {event?.repeats === "series" && canRepeat && <p className="mt-1 ui-hint text-ink-3">{t(before.repeat ? "event.repeat.all" : "event.repeat.elsewhere")}</p>}</div>}
+        {which === "all" && newRule && <Notice tone={rule ? "neutral" : "warn"}>{t(rule ? "event.repeat.changed" : "event.repeat.stop")}</Notice>}
         <Field label={t("event.place")} htmlFor={`${field}-place`}><TextInput id={`${field}-place`} value={form.place} maxLength={500} onChange={input => change({ place: input.target.value })} /></Field>
-        {notes && <Field label={t("event.notes")} htmlFor={`${field}-notes`}><TextArea id={`${field}-notes`} value={form.notes} maxLength={MAX_NOTES} onChange={input => change({ notes: input.target.value })} /></Field>}
+        {notes && <Field label={t("event.notes")} hint={!fullNotes && t("event.notes.cut")} htmlFor={`${field}-notes`}><TextArea id={`${field}-notes`} value={form.notes} maxLength={maxNotes} readOnly={!fullNotes} onChange={input => change({ notes: input.target.value })} /></Field>}
         {!event && places.length > 1 && <Field label={t("event.calendar")} htmlFor={`${field}-where`}><Select id={`${field}-where`} value={String(where)} onChange={value => setWhere(Number(value))}>{places.map((item, index) => <option key={index} value={index}>{item.name}</option>)}</Select></Field>}
+        <EventRest rest={rest} />
         {mail && <OpenMail messageId={mail} disabled={busy || only.length > 0} onOpen={onClose} />}
         <button type="submit" hidden />
       </form>
@@ -233,7 +276,8 @@ export function placesIn(accounts: readonly ShownAccount[], sources: readonly Ca
   return accounts.filter(writable).flatMap((item): Place[] => {
     const source = sources.find(one => one.accountId === item.known.accountId && one.app === item.known.app);
     if (!source?.can?.includes("create")) return [];
-    return source.calendars?.length ? source.calendars.map(({ url, name }) => ({ account: item.known, name: name === item.name ? name : `${name} (${item.name})`, calendar: url })) : [{ account: item.known, name: item.name }];
+    const repeats = source.can.includes("repeat");
+    return source.calendars?.length ? source.calendars.map(({ url, name }) => ({ account: item.known, name: name === item.name ? name : `${name} (${item.name})`, calendar: url, repeats })) : [{ account: item.known, name: item.name, repeats }];
   });
 }
 
@@ -245,5 +289,5 @@ export function EventDialog({ event, to, ask, item, can = [], onClose }: { event
   const t = usePageT();
   if (item && event.ref && writable(item) && can.includes("edit")) return <EventForm event={event} to={to} ask={ask} places={[{ account: item.known, name: item.name }]} can={can} onClose={onClose} />;
   const why = !item ? t("event.filled") : item.conn.access === "read" ? t("change.readOnly", { app: item.conn.name }) : t(`event.fixed.${event.fixed ?? "calendar"}`);
-  return <Details event={event} why={why} onClose={onClose} />;
+  return <Details event={event} account={item?.known} why={why} onClose={onClose} />;
 }

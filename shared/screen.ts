@@ -19,10 +19,13 @@ export const SCREEN_VIEWS = ["day", "week", "month"] as const;
 export type ScreenView = (typeof SCREEN_VIEWS)[number];
 export const SCREEN_PLACES = ["first", "last", "earlier", "later", "before", "after", "off"] as const;
 export type ScreenPlace = (typeof SCREEN_PLACES)[number];
+/** How often a new event repeats, for the rules that need no more than a word. */
+export const SCREEN_REPEATS = ["never", "day", "weekday", "week", "month", "year"] as const;
+export type ScreenRepeat = (typeof SCREEN_REPEATS)[number];
 export const SCREEN_SCROLLS = ["up", "down", "top", "bottom"] as const;
 const MODES = ["light", "dark", "system"] as const;
 
-export interface DraftWords { to?: string; subject?: string; text?: string; title?: string; start?: string; end?: string; place?: string }
+export interface DraftWords { to?: string; subject?: string; text?: string; title?: string; start?: string; end?: string; place?: string; repeat?: ScreenRepeat }
 
 export type ScreenStep =
   | { do: "go"; page: ScreenPage }
@@ -115,7 +118,8 @@ export function readScreenStep(value: unknown): ScreenStep | string {
       if (!among(SCREEN_DRAFTS, value.draft)) return `“write” needs a draft: ${SCREEN_DRAFTS.join(", ")}.`;
       const to = words("to", 2_000), subject = words("subject", 900), text = words("text", MAX_TEXT), title = words("title", 500), place = words("place", 500), start = moment("start"), end = moment("end");
       if (value.start !== undefined && !start || value.end !== undefined && !end) return "Write times as 2026-12-31T15:00, where the person is.";
-      return { do: "write", draft: value.draft, ...(to ? { to } : {}), ...(subject ? { subject } : {}), ...(text ? { text } : {}), ...(title ? { title } : {}), ...(place ? { place } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}) };
+      if (value.repeat !== undefined && !among(SCREEN_REPEATS, value.repeat)) return `“repeat” is one of ${SCREEN_REPEATS.join(", ")}.`;
+      return { do: "write", draft: value.draft, ...(to ? { to } : {}), ...(subject ? { subject } : {}), ...(text ? { text } : {}), ...(title ? { title } : {}), ...(place ? { place } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}), ...(among(SCREEN_REPEATS, value.repeat) ? { repeat: value.repeat } : {}) };
     }
     case "move": {
       const what = words("what"), start = moment("start"), end = moment("end");

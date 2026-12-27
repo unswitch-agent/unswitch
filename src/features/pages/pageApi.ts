@@ -1,7 +1,7 @@
 // What the Calendar, Inbox and Tasks pages ask the app for beyond looking. Each change is signed on its own, and the vault
 // lets exactly that one through.
 import type { EventChange, MailChange, OutgoingMail } from "@shared/page-changes";
-import type { CalendarPage, FolderPage, MailFolder, MailFound, OpenMessage, PageAccount, TaskChanged, TaskPlace, TasksPage } from "@shared/pages";
+import type { CalendarPage, EventDetails, FolderPage, MailFolder, MailFound, OpenMessage, PageAccount, TaskChanged, TaskPlace, TasksPage } from "@shared/pages";
 import { ApiError, apiFetch, apiRequest } from "@/lib/api";
 import type { PageT } from "./usePageT";
 
@@ -30,6 +30,8 @@ export const pageApi = {
   },
   sendMail: (mail: OutgoingMail) => apiRequest<{ ok: true; missed?: string[]; missedBlind?: number }>("POST", "/pages/inbox/send", mail),
   pictures: (urls: string[]) => apiRequest<{ pictures: Record<string, string> }>("POST", "/pages/inbox/pictures", { urls }),
+  /** The rest of an event, read from its account now. */
+  eventDetails: (account: PageAccount, id: string) => apiRequest<EventDetails>("POST", "/pages/calendar/details", { account, id }),
   changeEvent: (change: EventChange) => apiRequest<CalendarPage>("POST", "/pages/calendar/changes", change),
   addTask: (task: { title: string; due?: string; mail?: string }) => apiRequest<TasksPage & Partial<TaskChanged>>("POST", "/pages/tasks", task),
   editTask: ({ id, note }: TaskPlace, change: { title?: string; due?: string | null }) => apiRequest<TaskChanged>("PATCH", `/pages/tasks/${encodeURIComponent(id)}`, { note, ...change }),

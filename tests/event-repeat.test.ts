@@ -219,6 +219,12 @@ describe("a series", () => {
     assert.match(edit({ title: "Plan" }, ["title"], weekly.replace("BYDAY=TU;COUNT=6", "BYDAY=1TU,3TU;WKST=SU;COUNT=6").replace("WEEKLY", "MONTHLY")), /RRULE:FREQ=MONTHLY;(?:COUNT=6;)?BYDAY=1TU,3TU/);
   });
 
+  it("stays as it is when it is another day on its own clock", () => {
+    assert.throws(() => edit({ repeat: rule({ on: ["MO"], zone: "Pacific/Honolulu", first: "2026-10-05" }) }, ["repeat"]), /in its own calendar/);
+    assert.throws(() => edit({ start: "2026-10-20T21:30:00.000Z", end: "2026-10-20T22:30:00.000Z", repeat: rule({ zone: "America/New_York" }) }, ["start", "end", "repeat"]), /in its own calendar/);
+    assert.equal(starts(edit({ repeat: rule({ zone: "America/New_York", times: 3 }) }, ["repeat"])).length, 2, "the same day in both is clear");
+  });
+
   it("goes out only with the clicked rule", () => {
     const change: Edit = { account, do: "edit", ref: { url, version: `"1"`, occurrence: "2026-10-20T07:00:00.000Z" }, event: { ...shown, repeat: rule({ by: 2, times: 4 }) }, only: ["repeat"], which: "all" };
     const get = { ...account, url, method: "GET", headers: { "If-Match": `"1"` } }, after = changedCalendar(weekly, change, owner)!;

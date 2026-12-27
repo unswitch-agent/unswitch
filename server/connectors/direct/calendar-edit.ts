@@ -1,5 +1,5 @@
 import ICAL from "ical.js";
-import type { EventRepeat } from "../../../shared/repeat.ts";
+import { dayIn, type EventRepeat } from "../../../shared/repeat.ts";
 import { endOfRule, ruleText } from "./calendar-repeat.ts";
 import { zonedInstant } from "./zoned-time.ts";
 
@@ -219,6 +219,8 @@ export function editCalendarSeries(ics: string, uid: string, occurrence: string,
   }
   if (repeat !== undefined) {
     if (chosen.item.component !== component) throw new Error("This event changed. Look at it again.");
+    // The days in the click are the person's own. The series can be on another clock, where it is a day earlier or later.
+    if (repeat?.zone && dayIn(repeat.zone, changes.start ?? new Date(chosen.startDate.toUnixTime() * 1000).toISOString()) !== day) throw new Error("Change how this event repeats in its own calendar.");
     changeRule(found, repeat, repeat ? repeat.first ?? day : day);
   }
   [component, ...exceptions].forEach(revised);

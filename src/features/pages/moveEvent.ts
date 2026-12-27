@@ -24,7 +24,7 @@ const versionOf = (ref: EventRef) => JSON.stringify(ref);
 const sameTime = (a?: string, b?: string) => a === b || !!a && !!b && a.length > 10 && b.length > 10 && Date.parse(a) === Date.parse(b);
 const timeOf = ({ start, end }: NewTime): NewTime => ({ start, ...(end ? { end } : {}) });
 /** The event as its account has it now. Nothing when it is gone, or when two of them could be meant. */
-function inCalendar(event: PageEvent, account: PageAccount): PageEvent | undefined {
+export function inCalendar(event: PageEvent, account: PageAccount): PageEvent | undefined {
   const source = useApp.getState().pages.calendar.sources.find(item => samePageAccount(item, account));
   const found = source?.events.filter(item => nameOf(item) === nameOf(event)) ?? [];
   return found.length === 1 ? found[0] : undefined;

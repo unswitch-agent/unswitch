@@ -3,7 +3,7 @@
 // the controls on the page, so nothing that anyone wrote is read here. The tools for mail, calendars and notes do that, with their own permission.
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { TILE_SIZES } from "@unswitch/cards/tiles";
-import { MAX_STEPS, readScreenStep, SCREEN_ACTS, SCREEN_DOS, SCREEN_DRAFTS, SCREEN_PAGES, SCREEN_PLACES, SCREEN_SCROLLS, SCREEN_VIEWS, type ScreenAnswer, type ScreenStep } from "../../shared/screen.ts";
+import { MAX_STEPS, readScreenStep, SCREEN_ACTS, SCREEN_DOS, SCREEN_DRAFTS, SCREEN_PAGES, SCREEN_PLACES, SCREEN_REPEATS, SCREEN_SCROLLS, SCREEN_VIEWS, type ScreenAnswer, type ScreenStep } from "../../shared/screen.ts";
 import { START_THEMES, THEME_COLORS } from "../../shared/types/settings.ts";
 import type { ToolOutcome, ToolSpec } from "../core/tools.ts";
 import { user } from "../store/db.ts";
@@ -39,7 +39,7 @@ export function buildScreenTools(): ToolSpec[] {
       "When a control on the page does what was asked, press it. Don't search for its name, and don't open another page or the chat instead. After not_found, try the control that fits from the list, not the chat. " +
       "go: open a page. chat only when they ask to see the conversation. open: a message, event, task, tile, tab, note, project or chat on the page, by name (what) or place (at: 1 is the first or newest, -1 the last). step: the next (1) or previous (-1) message, or days. tab: the next or previous tab. scroll. search: look for mail with certain words in it, before you open one of the results. Never for a filter such as unread. " +
       "look: theme, light or dark mode, accent color. tile: give a tile on Start a size or a place (off takes it off Start). To arrange all of Start, use tile_arrange. calendar: a view, or the day to show. " +
-      "write: open a reply, a new mail or a new event with what you were given. Leave text out when the person wants to dictate it themselves: what they say next is then written down. reply and forward are for the open message. For to, a name is enough. " +
+      "write: open a reply, a new mail or a new event with what you were given. Leave text out when the person wants to dictate it themselves: what they say next is then written down. reply and forward are for the open message. For to, a name is enough. repeat: how often an event repeats. " +
       "move: give an event another start. It keeps its length unless you give an end. act: archive, trash, read or unread for the open message; send, save or discard for what is being written; delete for the open event; undo, close, back. " +
       "Whatever changes an account waits for the person's own Yes, which the app asks for.",
     parameters: obj({
@@ -51,7 +51,7 @@ export function buildScreenTools(): ToolSpec[] {
         view: opt(oneOf(SCREEN_VIEWS)), day: opt(str({ description: "Such as 2026-12-31." })),
         act: opt(oneOf(SCREEN_ACTS)),
         draft: opt(oneOf(SCREEN_DRAFTS)), subject: opt(str()), text: opt(str()), title: opt(str()),
-        start: opt(str({ description: "Such as 2026-12-31T15:00, where the person is, or only the day for a whole day." })), end: opt(str()),
+        repeat: opt(oneOf(SCREEN_REPEATS)), start: opt(str({ description: "Such as 2026-12-31T15:00, where the person is, or only the day for a whole day." })), end: opt(str()),
       })),
     }),
     running: () => "Using the screen",

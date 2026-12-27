@@ -39,6 +39,7 @@ precondition(try! times(["repeat": NSNull()]) == ["2026-10-27T08:00:00Z", "2026-
 precondition(refused { try times(["start": "2026-10-28T09:00:00Z", "end": "2026-10-28T10:00:00Z"]) }, "another day needs a rule for it")
 precondition(refused { try times(["repeat": ["every": "day", "by": 1, "zone": "Europe/Sofia"]]) }, "it has to say where it begins")
 precondition(refused { try times(["repeat": ["every": "day", "by": 1, "first": "2026-10-07"]]) }, "a time needs a zone")
+precondition(refused { try times(["repeat": ["every": "day", "by": 1, "zone": "Asia/Tokyo", "first": "2026-10-07"], "start": "2026-10-27T18:00:00Z", "end": "2026-10-27T19:00:00Z"]) }, "it is another day there")
 let days = try! Changes(["repeat": ["every": "day", "by": 1, "first": "2026-10-20"]], creating: false)
     .times(for: DateInterval(start: at("2026-10-24"), end: at("2026-10-26")), first: at("2026-10-01"), allDay: true, in: .current)
 precondition([days.start, days.end].map { Stamp.string($0, allDay: true) } == ["2026-10-20", "2026-10-22"])

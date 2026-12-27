@@ -231,7 +231,9 @@ struct Changes {
               stops || repeating != nil || !allDay && calendar.isDate(from, inSameDayAs: chosen.start) else { throw Failure.invalid }
         var day = stops ? from : begins
         if let repeating {
-            guard let first = repeating.first, allDay == (repeating.zone == nil),
+            // The days are the person's own, and the series can be on another clock.
+            func shown(_ zone: TimeZone) -> String { Stamp.formatter("yyyy-MM-dd", zone: zone).string(from: from) }
+            guard let first = repeating.first, allDay == (repeating.zone == nil), shown(repeating.zone ?? zone) == shown(zone),
                   let date = Stamp.formatter("yyyy-MM-dd'T'HH:mm:ss", zone: zone).date(from: first + "T12:00:00") else { throw Failure.invalid }
             day = date
         }

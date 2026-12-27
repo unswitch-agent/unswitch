@@ -66,7 +66,8 @@ describe("finding things by what they are called", () => {
 describe("steps and answers", () => {
   it("takes only what is on the list", () => {
     assert.deepEqual(readScreenStep({ do: "go", page: "inbox" }), { do: "go", page: "inbox" });
-    for (const wrong of [{ do: "click", what: "Allow" }, { do: "act", act: "approve" }, { do: "go", page: "/api/settings" }, { do: "open" }, { do: "move", what: "Lunch", start: "soon" }, { do: "look", theme: "glass" }, null])
+    assert.deepEqual(readScreenStep({ do: "write", draft: "event", repeat: "weekday" }), { do: "write", draft: "event", repeat: "weekday" });
+    for (const wrong of [{ do: "write", draft: "event", repeat: "FREQ=DAILY" }, { do: "click", what: "Allow" }, { do: "act", act: "approve" }, { do: "go", page: "/api/settings" }, { do: "open" }, { do: "move", what: "Lunch", start: "soon" }, { do: "look", theme: "glass" }, null])
       assert.equal(typeof readScreenStep(wrong), "string", JSON.stringify(wrong));
   });
   it("takes nothing but fixed words from the window", () => {
