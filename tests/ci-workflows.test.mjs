@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { PassThrough } from "node:stream";
@@ -10,7 +12,9 @@ import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
 import { changedFiles, selectLanguages } from "../scripts/ci-codeql.mjs";
 import { fileFilterSetup, importRuntime, runBounded } from "../scripts/ci-wsl.mjs";
+import { passingRun } from "../scripts/ci-tested-tree.mjs";
 import { LONG_POLICY_CHECKS, POLICY_PROOF_INPUTS, policyProofKey } from "../scripts/policy-proof-key.mjs";
+import { shardFiles } from "../scripts/run-tests.mjs";
 import { checkPiTurn } from "../scripts/smoke-wsl-worker.mjs";
 
 const workflow = name => parse(readFileSync(".github/workflows/" + name + ".yml", "utf8"));
@@ -42,6 +46,163 @@ test("PR and release verdict rejects each missing, skipped, failed or cancelled 
     delete incomplete[key];
     assert.equal(run(incomplete), 1, key);
   }
+});
+
+test("tests may be skipped only when a pull request run passed on the same files", () => {
+  const testJobs = ["test-linux", "test-windows", "test-macos"];
+  const evaluate = (condition, context) => runInNewContext(condition, context);
+  for (const name of testJobs) {
+    const runs = (event_name, passed) => evaluate(jobs[name].if, { github: { event_name }, needs: { earlier: { outputs: { passed } } } });
+    assert.ok(jobs[name].needs.includes("earlier"));
+    assert.equal(runs("push", "true"), false);
+    for (const passed of [undefined, "", "false"]) assert.equal(runs("pull_request", passed), true);
+  }
+  // Every other job always runs. Those also fill the caches that pull requests read from main.
+  for (const [name, job] of Object.entries(jobs)) {
+    if (!testJobs.includes(name)) assert.ok(!JSON.stringify(job.if ?? "").includes("passed"), name);
+  }
+
+  const step = id => jobs.earlier.steps.find(item => item.id === id);
+  const looks = (event_name, ref, release) => evaluate(step("lookup").if, { github: { event_name, ref }, inputs: { release } });
+  assert.equal(looks("push", "refs/heads/main"), true);
+  assert.equal(looks("push", "refs/heads/main", true), false);
+  assert.equal(looks("push", "refs/tags/v1.0.0", true), false);
+  for (const event of ["pull_request", "workflow_dispatch"]) assert.equal(looks(event, "refs/heads/main"), false, event);
+  assert.equal(step("lookup")["continue-on-error"], true);
+  assert.match(step("files").run, /git rev-parse 'HEAD\^\{tree\}'/);
+
+  const [check, write, save] = jobs.verdict.steps;
+  for (const item of [write, save]) assert.equal(item.if, "github.event_name == 'pull_request'");
+  assert.equal(save.with.name, "ci-passed-tree-${{ needs.earlier.outputs.tree }}");
+  const verdict = (passed, result, skipped = testJobs) => spawnSync(process.execPath, ["-e", check.run], { env: { ...process.env,
+    RESULTS: JSON.stringify(Object.fromEntries(jobs.verdict.needs.map(name =>
+      [name, { result: skipped.includes(name) ? result : "success", outputs: name === "earlier" ? { passed } : {} }]))) } }).status;
+  assert.equal(verdict("true", "skipped"), 0);
+  assert.equal(verdict("true", "failure"), 1);
+  assert.equal(verdict("true", "skipped", ["wsl"]), 1);
+  for (const passed of [undefined, "", "false"]) assert.equal(verdict(passed, "skipped"), 1);
+});
+
+test("the protected platform checks fail unless their tests passed now or before", { skip: process.platform === "win32" }, () => {
+  for (const [name, others] of [["linux", ["BUILD"]], ["windows", ["BUILD", "RUNTIME"]], ["macos", ["BUILD", "PACKAGE"]]]) {
+    const [step] = jobs[name].steps;
+    assert.deepEqual(Object.keys(step.env).sort(), [...others, "PASSED", "TESTS"].sort());
+    const green = Object.fromEntries(others.map(key => [key, "success"]));
+    const run = env => spawnSync("bash", ["-e", "-c", step.run], { env: { PATH: "/usr/bin:/bin", PASSED: "", ...green, ...env } }).status;
+    assert.equal(run({ TESTS: "success" }), 0);
+    assert.equal(run({ TESTS: "skipped", PASSED: "true" }), 0);
+    for (const TESTS of ["skipped", "failure", "cancelled"]) assert.equal(run({ TESTS }), 1, name + " " + TESTS);
+    for (const TESTS of ["failure", "cancelled"]) assert.equal(run({ TESTS, PASSED: "true" }), 1, name + " " + TESTS);
+    for (const key of others) assert.equal(run({ TESTS: "success", [key]: "failure" }), 1, name + " " + key);
+  }
+});
+
+test("only a successful pull request run of this repository counts as an earlier pass", async () => {
+  const good = { path: ".github/workflows/ci.yml", event: "pull_request", conclusion: "success", html_url: "https://example.test/run" };
+  const find = (run, artifact) => passingRun({ tree: "abc", repositoryId: 7, api: async path => {
+    if (path === "actions/runs/5") return { ...good, ...run };
+    assert.equal(path, "actions/artifacts?per_page=100&name=ci-passed-tree-abc");
+    return { artifacts: artifact === null ? [] : [{ expired: false, workflow_run: { id: 5, head_repository_id: 7 }, ...artifact }] };
+  } });
+  assert.equal((await find()).html_url, good.html_url);
+  for (const run of [{ conclusion: "failure" }, { conclusion: null }, { event: "push" }, { path: ".github/workflows/other.yml" }]) {
+    assert.equal(await find(run), undefined, JSON.stringify(run));
+  }
+  for (const artifact of [null, { expired: true }, { workflow_run: { id: 5, head_repository_id: 8 } }, { workflow_run: null }]) {
+    assert.equal(await find({}, artifact), undefined, JSON.stringify(artifact));
+  }
+});
+
+test("main looks up its own files, and runs every test after a lockfile change or an API error", { skip: process.platform === "win32" }, async t => {
+  const root = fixture(t);
+  const git = (...args) => {
+    const result = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const commit = (file, text) => {
+    writeFileSync(join(root, file), text);
+    git("add", "-A");
+    git("commit", "-q", "-m", "fixture");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q");
+  git("remote", "add", "origin", root);
+  const first = commit("package-lock.json", "{}");
+  const second = commit("app.txt", "new code");
+  const tree = git("rev-parse", "HEAD^{tree}");
+  let status = 200;
+  const server = createServer((req, res) => {
+    assert.equal(req.headers.authorization, "Bearer fixture-token");
+    res.writeHead(status, { "content-type": "application/json" });
+    const known = req.url === "/repos/example/repo/actions/artifacts?per_page=100&name=ci-passed-tree-" + tree;
+    res.end(JSON.stringify(req.url.endsWith("/actions/runs/5")
+      ? { path: ".github/workflows/ci.yml", event: "pull_request", conclusion: "success", html_url: "https://example.test/run" }
+      : { artifacts: known ? [{ expired: false, workflow_run: { id: 5, head_repository_id: 7 } }] : [] }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const lookup = async (BEFORE, TREE) => {
+    writeFileSync(join(root, "output"), "");
+    const child = spawn(process.execPath, [join(process.cwd(), "scripts/ci-tested-tree.mjs")], { cwd: root, stdio: "ignore", env: {
+      ...process.env, BEFORE, TREE, GITHUB_API_URL: "http://127.0.0.1:" + server.address().port, GITHUB_REPOSITORY: "example/repo",
+      GITHUB_REPOSITORY_ID: "7", GITHUB_TOKEN: "fixture-token", GITHUB_OUTPUT: join(root, "output"), GITHUB_STEP_SUMMARY: join(root, "summary"),
+    } });
+    const [code] = await once(child, "exit");
+    return [code, readFileSync(join(root, "output"), "utf8")];
+  };
+  assert.deepEqual(await lookup(first, tree), [0, "passed=true\n"]);
+  assert.deepEqual(await lookup(first, "f".repeat(40)), [0, ""]);
+  status = 403;
+  assert.deepEqual(await lookup(first, tree), [1, ""]);
+  status = 200;
+  assert.deepEqual(await lookup("0".repeat(40), tree), [1, ""]);
+  rmSync(join(root, "output"));
+  rmSync(join(root, "summary"));
+  commit("package-lock.json", '{"changed":true}');
+  assert.deepEqual(await lookup(second, tree), [0, ""]);
+});
+
+test("a release grants CI every permission its jobs ask for", () => {
+  // GitHub refuses to start the release workflow otherwise, and only a real tag would show it.
+  const { jobs: { qualify } } = workflow("release");
+  for (const [name, job] of Object.entries(jobs)) {
+    for (const [scope, level] of Object.entries(job.permissions ?? {})) {
+      assert.equal(level, "read", name);
+      assert.equal(qualify.permissions[scope], "read", name + " needs " + scope);
+    }
+  }
+});
+
+test("the shards of each platform run every test file exactly once", () => {
+  const all = readdirSync("tests").filter(name => /\.test\.(?:ts|mjs)$/.test(name)).sort();
+  assert.ok(all.length > 300);
+  assert.deepEqual(shardFiles(readdirSync("tests")), all);
+  for (const name of ["test-linux", "test-macos", "test-windows"]) {
+    const { shard } = jobs[name].strategy.matrix;
+    assert.deepEqual(shard, shard.map((_, at) => at + 1));
+    assert.deepEqual(Object.keys(jobs[name].strategy.matrix), ["shard"]);
+    assert.equal(jobs[name].strategy["fail-fast"], false);
+    const step = jobs[name].steps.find(item => item.run === "npm test");
+    assert.equal(step.env.TEST_SHARD, "${{ matrix.shard }}/${{ strategy.job-total }}");
+    assert.equal(step.if, undefined);
+    const dealt = shard.map(index => shardFiles(all, index + "/" + shard.length));
+    assert.deepEqual(dealt.flat().sort(), all);
+    // Steps that need to run only once must name a shard that exists.
+    for (const { if: condition } of jobs[name].steps) {
+      if (condition) assert.ok(shard.some(index => condition === "matrix.shard == " + index), condition);
+    }
+  }
+  for (const invalid of ["", "0/3", "4/3", "1", "1/0", "a/b", "1/3 "]) assert.throws(() => shardFiles(all, invalid), /TEST_SHARD/, invalid);
+});
+
+test("test files keep the transform cache and the processes they start do not", () => {
+  // tsx reads the setting once, when it loads. setup-env.mjs runs after that.
+  assert.equal(process.env.TSX_DISABLE_CACHE, "1");
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  assert.equal(scripts.test, "node scripts/run-tests.mjs");
+  assert.doesNotMatch(readFileSync("scripts/run-tests.mjs", "utf8"), /no-cache|TSX_DISABLE_CACHE/);
 });
 
 test("a PR cannot point the README at an unpublished release, and publication does not wait for that check", () => {
@@ -213,13 +374,15 @@ test("the policy input hash changes with each input and is refused when it could
 test("protected checks retain full platform coverage and independent retry boundaries", () => {
   assert.equal(jobs.windows.name, "windows-latest");
   assert.equal(jobs.macos.name, "macos-latest");
-  assert.equal(jobs["test-linux"].name, "ubuntu-24.04");
-  assert.deepEqual(jobs.windows.needs, ["guest-linux", "test-windows", "wsl"]);
-  assert.deepEqual(jobs.macos.needs, ["guest-macos", "test-macos", "package-macos"]);
-  assert.equal(jobs["test-windows"].needs, undefined);
+  assert.equal(jobs.linux.name, "ubuntu-24.04");
+  assert.deepEqual(jobs.linux.needs, ["earlier", "guest-linux", "test-linux"]);
+  assert.deepEqual(jobs.windows.needs, ["earlier", "guest-linux", "test-windows", "wsl"]);
+  assert.deepEqual(jobs.macos.needs, ["earlier", "guest-macos", "test-macos", "package-macos"]);
+  assert.equal(jobs["test-windows"].needs, "earlier");
+  assert.deepEqual(jobs["test-linux"].needs, ["earlier", "guest-linux"]);
   assert.equal(jobs.wsl.needs, "guest-linux");
   for (const name of ["test-macos", "package-macos"]) {
-    assert.equal(jobs[name].needs, "guest-macos");
+    assert.ok([jobs[name].needs].flat().includes("guest-macos"));
     assert.ok(jobs[name].steps.some(step => step.uses === "./.github/actions/restore-macos"));
     assert.ok(
       jobs[name].steps.some(step =>
