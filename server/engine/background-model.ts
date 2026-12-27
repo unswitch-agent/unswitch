@@ -11,7 +11,7 @@ import type { UserState } from "../store/db.ts";
  * quietly moving to a different model would ask for permission again for something nobody chose. */
 const RECOMMENDED: Readonly<Record<string, string>> = {
   anthropic: "claude-haiku-5-5",
-  openai: "gpt-6-astra",
+  openai: "gpt-6-luna",
   google: GOOGLE_HELIUM_ID,
   mistral: "mistral-small-latest",
   openrouter: OPENROUTER_HELIUM_ID,

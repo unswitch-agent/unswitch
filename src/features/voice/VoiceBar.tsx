@@ -27,12 +27,14 @@ export function VoiceAsk({ title, children }: { title: string; children: ReactNo
   </Dialog.Root>;
 }
 
-export function VoiceBar({ phase, level, onOrb, orbLabel, label, line, muted, canMute, onMute, onStop, onVisual, reply, onFull, onEnd, panel }: {
+export function VoiceBar({ phase, level, onOrb, orbLabel, label, model, line, muted, canMute, onMute, onStop, onVisual, reply, onFull, onEnd, panel }: {
   phase: Phase;
   level: number;
   onOrb?: () => void;
   orbLabel: string;
   label: string;
+  /** The model that answers. A phone has no room for it here; the full view shows it. */
+  model?: string;
   line: string;
   muted: boolean;
   canMute: boolean;
@@ -54,7 +56,10 @@ export function VoiceBar({ phase, level, onOrb, orbLabel, label, line, muted, ca
       <div className="voice-bar-row">
         <VoiceOrb phase={phase} level={level} onPress={onOrb} pressLabel={orbLabel} compact />
         <div className="min-w-0 flex-1">
-          <p role="status" className="truncate text-sm font-semibold text-ink">{label}</p>
+          <div className="flex items-baseline gap-2">
+            <p role="status" className="min-w-0 truncate text-sm font-semibold text-ink">{label}</p>
+            {model && <p className="hidden min-w-0 shrink-[4] truncate text-xs text-ink-3 sm:block">{model}</p>}
+          </div>
           {line && <p className="voice-bar-line text-ink-2">{line}</p>}
         </div>
         {onVisual && <IconButton label={t("voice.visual.show")} onClick={onVisual}><BarChart3 className="size-4.5" /></IconButton>}

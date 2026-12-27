@@ -32,7 +32,7 @@ import {
   listArchivedEntries,
   searchArchivedOutputs,
 } from "../server/engine/context-archive.ts";
-import { piCompleteOptions, registerPiProviders } from "../server/engine/models.ts";
+import { models, piCompleteOptions, registerPiProviders } from "../server/engine/models.ts";
 import { runPiTurn, type PiRunnerDeps } from "../server/engine/pi-runner.ts";
 import { buildSystemPrompt, buildTurnContext, turnPrompt } from "../server/engine/prompt.ts";
 import { ToolCatalog } from "../server/engine/tool-catalog.ts";
@@ -618,7 +618,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     confirmOpenRouterHelium(["google/gemini-helium"]);
     for (const [provider, id, expectedId] of [
       ["anthropic", "claude-opus-5-5", "claude-haiku-5-5"],
-      ["openai", "gpt-6.1-sol", "gpt-6-astra"],
+      ["openai", "gpt-6.1-sol", "gpt-6-luna"],
       ["google", "gemini-4-neon", "gemini-helium"],
       ["mistral", "mistral-large-latest", "mistral-small-latest"],
       ["openrouter", "~anthropic/claude-sonnet-latest", "google/gemini-helium"],
@@ -627,6 +627,8 @@ describe("Context compaction, prompt caching, and tool archival", () => {
       const resolved = resolveBackgroundModel(state, { provider, id });
       assert.equal(resolved.provider, provider, `background model must never leave ${provider}`);
       assert.equal(resolved.id, expectedId);
+      const [own, faster] = [id, expectedId].map(model => models.getModel(provider, model)?.cost);
+      if (own && faster) assert.ok(faster.input <= own.input && faster.output <= own.output, `${expectedId} costs no more than ${id}`);
     }
   });
 

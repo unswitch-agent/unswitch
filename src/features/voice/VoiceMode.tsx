@@ -74,7 +74,7 @@ function VoiceSession({ voiceFor, onClose }: { voiceFor: string; onClose: () => 
     // A question nobody can answer by voice any more goes away with it.
     return () => { dropQuestion(); useApp.getState().set({ voiceBar: undefined }); };
   }, []);
-  const modelTip = useVoiceModel(voiceFor);
+  const { tip: modelTip, using: model } = useVoiceModel(voiceFor);
   const plugins = useApp(state => state.plugins);
   const picker = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -142,8 +142,8 @@ function VoiceSession({ voiceFor, onClose }: { voiceFor: string; onClose: () => 
 
   const liveSpeaking = live.speaking && !s.speaking;
   const livePaused = live.active && (live.session.phase === "paused" || live.session.paused || live.session.approvalPaused);
-  const orbPhase = livePaused ? "muted" : liveSpeaking ? "speaking" : s.phase;
-  const label = livePaused ? t("voice.liveDesktop.pausedBadge") : liveSpeaking ? t("voice.phase.speaking")
+  const orbPhase = livePaused ? "muted" : liveSpeaking ? "speaking" : s.permission ? "waiting" : s.phase;
+  const label = livePaused ? t("voice.liveDesktop.pausedBadge") : liveSpeaking ? t("voice.phase.speaking") : s.permission ? t("voice.phase.waiting")
     : s.suspended && s.mic === "on" ? t("voice.tapToStart") : s.phase === "ready" && s.hasSpoken ? t("voice.yourTurn") : t(PHASE_KEY[s.phase]);
   const line = !live.active && (s.phase === "speaking" || s.phase === "ready" || s.phase === "muted" || (s.engine?.provider === "none" && !s.transcribing))
     ? s.caption : "";
@@ -164,8 +164,7 @@ function VoiceSession({ voiceFor, onClose }: { voiceFor: string; onClose: () => 
   const micProblem = !live.active && s.mic !== "on" && s.mic !== "starting" ? MIC_HELP_KEYS[s.mic] : null;
 
   // Pending approvals, connect prompts, and sign-in links always take priority over visuals and artifact overlays.
-  const dispatch = useApp(state => state.pendingPermission && (!state.pendingPermission.chatId || state.pendingPermission.chatId === s.chatId)
-    ? state.pendingPermission : null);
+  const dispatch = s.permission;
   const hasPriorityCard = Boolean(dispatch || asking || s.connect || s.link);
   const showComposerActions = !live.active && s.ready && !hasPriorityCard;
   const fallbackReason = live.active ? null : s.localFallbackReason ?? s.engine?.fallbackReason ?? null;
@@ -259,19 +258,24 @@ function VoiceSession({ voiceFor, onClose }: { voiceFor: string; onClose: () => 
     const canStop = s.ready && s.mic === "on" && (s.phase === "thinking" || s.phase === "speaking") && !s.transcribing;
     // A question comes before the message it is about, so nothing is written down meanwhile.
     const writing = s.dictating && !approvalCard;
+    // On other pages only the bar can show what the vault asks for this chat, and what is being said or sent waits for it.
+    const permission = dispatch?.chatId && !inView && <VoiceAsk key={dispatch.id} title={t("dispatch.ask")}>
+      <div className="min-h-0 overflow-y-auto overscroll-contain px-4"><PendingPermission chatId={dispatch.chatId} /></div>
+    </VoiceAsk>;
     const tip = writing ? t("voice.dictating.hint") : s.hasSpoken || s.phase !== "ready" ? "" : t(TRY[pageAt(pathname) ?? ""] ?? "voice.try.other");
     return <>
       <VoiceBar
         phase={orbPhase} level={s.level} onOrb={orbPress} orbLabel={orbPressLabel}
         label={starting && !micProblem ? t("voice.waitingMic") : writing && !["waiting", "speaking", "muted"].includes(s.phase) ? t("voice.dictating") : label}
-        line={starting ? "" : hint || (writing ? tip : line || tip)}
+        model={model}
+        line={starting || dispatch ? "" : hint || (writing ? tip : line || tip)}
         muted={s.muted} canMute={audioAvailable} onMute={() => s.setMuted(muted => !muted)}
         onStop={writing && !canStop ? s.stopDictating : canStop ? s.interrupt : undefined}
         onVisual={s.activeVisual && !hasPriorityCard && !inView ? () => { s.showVisual(); useApp.getState().set({ voiceBar: false }); } : undefined}
         reply={reply && !s.activeVisual ? { open: detailsOpen, onToggle: () => setDetailsOpen(open => !open) } : undefined}
         onFull={() => useApp.getState().set({ voiceBar: false })} onEnd={onClose} panel={panel || undefined}
       />
-      {approvalCard && <VoiceAsk key={(s.approval ?? s.question)?.id} title={(s.approval ?? s.question)?.title ?? ""}>{approvalCard}</VoiceAsk>}
+      {permission || approvalCard && <VoiceAsk key={(s.approval ?? s.question)?.id} title={(s.approval ?? s.question)?.title ?? ""}>{approvalCard}</VoiceAsk>}
     </>;
   }
 
@@ -615,6 +619,7 @@ function VoiceSession({ voiceFor, onClose }: { voiceFor: string; onClose: () => 
           {sendAgain}
           {fileList}
           {quicker && <div className="mx-auto mb-4 max-w-md">{quicker}</div>}
+          {model && !live.active && s.ready && !asking && <p className={cn("mb-3 truncate text-center text-xs text-ink-3", quicker && "max-sm:hidden")}>{model}</p>}
           <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
             <div className={showComposerActions ? "contents" : "hidden"} inert={!showComposerActions}>
               <PluginComposerActions draftKey={voiceFor} enabledPluginIds={new Set(plugins.filter(p => p.state === "ready").map(p => p.id))} />
