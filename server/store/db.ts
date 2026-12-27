@@ -28,7 +28,7 @@ import type {
   Settings,
   SetupState,
 } from "../../shared/types.ts";
-import { isStateBackup, privateDir, recoverPermissionFile, scrubLogMessage, stagePermissionFile, writePrivate } from "./private.ts";
+import { isSealedStateCopy, isStateBackup, privateDir, recoverPermissionFile, scrubLogMessage, stagePermissionFile, writePrivate } from "./private.ts";
 import { defaultPersonality, defaultSettings, defaultSetup, seedConnections } from "./seed.ts";
 import { RETIRED_PLUGIN_IDS } from "./retired-plugins.ts";
 
@@ -617,7 +617,7 @@ export function resetUser(userId: string): UserState {
 export function removeStateBackups(): void {
   if (!existsSync(DATA_DIR)) return;
   for (const name of readdirSync(DATA_DIR)) {
-    if (isStateBackup(name)) {
+    if (isStateBackup(name) || isSealedStateCopy(name)) {
       rmSync(join(DATA_DIR, name), { force: true });
     }
   }

@@ -22,7 +22,7 @@ import {
 } from "./store/profile-files.ts";
 import { restoreSnapshot, verifySnapshot } from "./store/profile-restore.ts";
 import { assertDetached, askRecovery, loadHeader, lockProfile, unlockProfile } from "./store/profile.ts";
-import { syncPrivateDirectory } from "./store/private.ts";
+import { isSealedStateCopy, syncPrivateDirectory } from "./store/private.ts";
 
 async function purge(dir: string) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Interactive confirmation required.");
@@ -64,7 +64,9 @@ async function purge(dir: string) {
     }
     // Only paths reserved by the encrypted format. Never recurse over the
     // installation, the data root, external grants or the owner's skills.
-    const files = inventory(dir, [...ACTIVE, "state.json", CHATS_FORMAT, PROFILE, BINDING]);
+    const files = inventory(dir, [...new Set([
+      ...ACTIVE, ...readdirSync(dir).filter(isSealedStateCopy), "state.json", CHATS_FORMAT, PROFILE, BINDING,
+    ])]);
     if (inspect() !== id) throw new Error("Profile changed during confirmation.");
     for (const [name, expected] of Object.entries(files)) {
       const path = join(dir, name);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { linkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
@@ -12,7 +12,7 @@ import { chatRoutes } from "../server/routes/chats.ts";
 import { computeNextRun, normalizeScheduleSpec } from "../server/schedules/cron.ts";
 import { MAX_CONCURRENT_SCHEDULED_RUNS } from "../server/schedules/runner.ts";
 import { createSchedule } from "../server/schedules/store.ts";
-import { DATA_DIR, LOCAL_USER, _reloadFromDiskForTest, flush, resetUser, subscribe, user } from "../server/store/db.ts";
+import { DATA_DIR, LOCAL_USER, _reloadFromDiskForTest, flush, removeStateBackups, resetUser, subscribe, user } from "../server/store/db.ts";
 import { rejectReplacement } from "./helpers/storage-failure.ts";
 
 test("consent route test checks revocation against the composed production router including plugins", () => {
@@ -154,6 +154,16 @@ test("scheduled retries reserve all slots before history changes and release the
     for (const id of ids) stopRun(id);
   }
   await Promise.all(done);
+});
+
+test("starting over removes every unfinished and earlier copy of the state", () => {
+  const copies = [".tmp-4321-0123456789ab", ".rollback.tmp-4321-0123456789ab", ".rollback", ".rollback.retired"].map(end => join(DATA_DIR, "state.enc" + end));
+  const others = ["state.enc", "state.enc.tmp-notes", "my-state.enc.rollback"].map(name => join(DATA_DIR, name));
+  for (const file of [...copies, ...others]) writeFileSync(file, "sealed");
+  removeStateBackups();
+  assert.deepEqual(copies.filter(file => existsSync(file)), []);
+  assert.deepEqual(others.filter(file => existsSync(file)), others);
+  for (const file of others) rmSync(file);
 });
 
 test("log cleanup reports unsafe links and continues cleaning independent rotations", () => {

@@ -154,8 +154,11 @@ sys.exit(os.waitpid(pid, 0)[1] >> 8)
     assert.equal(purge(), 78);
     assert.ok(existsSync(join(dir, STATE)));
     rmSync(join(base, ".obsidian"), { recursive: true });
+    // What a stop while the state was being saved leaves.
+    const unfinished = STATE + ".tmp-4321-0123456789ab";
+    writeFileSync(join(dir, unfinished), "sealed");
     assert.equal(purge(), 0);
-    for (const name of [PROFILE, STATE, BINDING, CHATS_FORMAT]) assert.ok(!existsSync(join(dir, name)));
+    for (const name of [PROFILE, STATE, unfinished, BINDING, CHATS_FORMAT]) assert.ok(!existsSync(join(dir, name)), name);
     assert.equal(readFileSync(unrelated, "utf8"), "unchanged");
     // The caches of the purged profile stay behind, and they must not stand in the way of a new one.
     mkdirSync(join(dir, "memory-index"));

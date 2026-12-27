@@ -102,6 +102,11 @@ export function isStateBackup(name: string): boolean {
     name === "state.before-examples-removed.json";
 }
 
+/** An unfinished or earlier copy of the encrypted state. It belongs to a current profile, unlike a state backup. */
+export function isSealedStateCopy(name: string): boolean {
+  return /^state\.enc\.(?:(?:rollback\.)?tmp-\d+-[0-9a-f]{12}|rollback(?:\.retired)?)$/.test(name);
+}
+
 /** Recover the restrictive policy before reading or publishing another snapshot. */
 export function recoverPermissionFile(file: string): void {
   // A process can stop while flushing the retirement rename. Both names still hold the restriction.
