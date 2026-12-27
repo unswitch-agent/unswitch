@@ -79,3 +79,14 @@ test("the broker launches only the sealed calendar helper without touching a cal
   assert.equal(macCalendarAvailable(), false);
   assert.deepEqual(await runMacCalendar({ op: "invalid" }), { error: "failed" });
 });
+
+test("the calendar helper reads and writes how an event repeats", { skip: unsupported, timeout: 120_000 }, t => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-calendar-rules-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const helper = fs.readFileSync("packaging/mac/Calendar.swift", "utf8"), request = helper.lastIndexOf("\ndo {\n");
+  assert.ok(request > 0, "the part that takes a request is left out, so no calendar is opened");
+  const source = path.join(dir, "checks.swift"), binary = path.join(dir, "checks");
+  fs.writeFileSync(source, helper.slice(0, request) + "\n" + fs.readFileSync("tests/CalendarRuleChecks.swift", "utf8"));
+  execFileSync("/usr/bin/swiftc", ["-target", `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos14.0`, source, "-framework", "EventKit", "-framework", "AppKit", "-framework", "CryptoKit", "-o", binary]);
+  assert.equal(execFileSync(binary, { encoding: "utf8" }).trim(), "ok");
+});

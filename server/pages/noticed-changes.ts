@@ -55,7 +55,7 @@ export function noticeChange(method: string, request: Record<string, unknown>, r
   if (method === "direct.mailOp") {
     if (mailEffect(request.op) !== "read") lookAgain("inbox", app, accountId);
   } else if (method === "direct.macCalendarOp") {
-    if (isRecord(request.mac) && request.mac.op !== "list") lookAgain("calendar", app, accountId);
+    if (isRecord(request.mac) && request.mac.op !== "list" && request.mac.op !== "details") lookAgain("calendar", app, accountId);
   } else if (method === "direct.caldavOp") {
     if (!isCalendarReadMethod(String(request.method)) && isRecord(result) && result.ok === true) lookAgain("calendar", app, accountId);
   } else if (method === "composio.callTool") {

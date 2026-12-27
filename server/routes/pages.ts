@@ -4,10 +4,11 @@ import { TASK_STATUSES } from "@unswitch/cards/tiles";
 import { downloadName, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { isMessageId } from "../../shared/mail-link.ts";
 import { readEventChange, readMailChange, readOutgoingMail, readPictures } from "../../shared/page-changes.ts";
-import { accountOnly, type NothingNew, type PageAccount, type PageSource, SEEN_ON, type SeenOn } from "../../shared/pages.ts";
+import { accountOnly, type AccountPage, type NothingNew, type PageAccount, type PageSource, SEEN_ON, type SeenOn } from "../../shared/pages.ts";
 import { pictureKind } from "../files/picture-kind.ts";
 import { refreshCalendar } from "../pages/calendar.ts";
 import { changeEvent } from "../pages/event-changes.ts";
+import { eventDetails } from "../pages/event-details.ts";
 import { folderMessages, inboxFolders, linkedMessage, messageFile, openMessage, readAhead, refreshInbox, searchMail } from "../pages/inbox.ts";
 import { changeMail, mailPictures, sendMail } from "../pages/mail-changes.ts";
 import { keepOutgoing } from "../pages/outgoing-files.ts";
@@ -82,9 +83,9 @@ pageRoutes.get("/pages/inbox/messages/:id/files/:part", async c => {
 });
 
 /** One account that this page shows, or nothing. */
-async function askedAccount(c: Context) {
+async function askedAccount(c: Context, page: AccountPage = "inbox") {
   const body = await parseJsonObject(c);
-  return { body, account: namedAccounts("inbox", user(uid), [body?.account])[0] };
+  return { body, account: namedAccounts(page, user(uid), [body?.account])[0] };
 }
 const isFolder = (value: unknown): value is string => typeof value === "string" && !!value && value.length <= 1_000 && !/\p{Cc}/u.test(value);
 const noAccount = () => Promise.reject(new PageError(404, "That account is no longer connected."));
@@ -106,6 +107,12 @@ pageRoutes.post("/pages/inbox/search", async c => {
 pageRoutes.post("/pages/inbox/linked", async c => {
   const body = await parseJsonObject(c), messageId = body?.messageId;
   return reply(c, () => isMessageId(messageId) ? linkedMessage(uid, messageId) : Promise.reject(new PageError(400, "Say which message.")));
+});
+
+/** The rest of the event the person opened. */
+pageRoutes.post("/pages/calendar/details", async c => {
+  const { body, account } = await askedAccount(c, "calendar"), id = body?.id;
+  return reply(c, () => account && typeof id === "string" ? eventDetails(uid, account, id) : noAccount());
 });
 
 /** Something the person clicked. The vault read the same signed words, and lets out what they say and nothing else. */

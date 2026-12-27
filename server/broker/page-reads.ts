@@ -22,8 +22,8 @@ const RULES = {
     category: PAGE_CATEGORY.calendar,
     apps: {
       "mac-calendar": true, "icloud-calendar": true, "caldav-calendar": true,
-      "google-calendar": ["GOOGLECALENDAR_LIST_CALENDARS", "GOOGLECALENDAR_EVENTS_LIST"],
-      outlook: ["OUTLOOK_LIST_EVENTS"],
+      "google-calendar": ["GOOGLECALENDAR_LIST_CALENDARS", "GOOGLECALENDAR_EVENTS_LIST", "GOOGLECALENDAR_EVENTS_GET"],
+      outlook: ["OUTLOOK_LIST_EVENTS", "OUTLOOK_GET_USER_CALENDAR_EVENT"],
     },
   },
   inbox: {

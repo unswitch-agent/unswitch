@@ -18,7 +18,7 @@ const DAY = 86_400_000, BACK = 31, AHEAD = 92;
 const previousDay = (day: string) => new Date(Date.parse(day + "T00:00:00Z") - DAY).toISOString().slice(0, 10);
 
 /** One event as an account gave it, with what a change to it would need. */
-type Row = Omit<Occurrence, "occurrence"> & Pick<PageEvent, "ref" | "fixed" | "link" | "guests"> & { watchID?: string };
+type Row = Omit<Occurrence, "occurrence"> & Pick<PageEvent, "ref" | "kept" | "fixed" | "link" | "guests"> & { watchID?: string };
 type Found = { rows: Row[]; partial?: boolean } & Pick<CalendarSource, "can" | "calendars">;
 
 const MAX_LINE = 500;
@@ -27,7 +27,7 @@ const line = (value: string) => value.replace(/\s+/g, " ").trim();
 
 function shown(rows: readonly Row[], account: PageAccount, untitled: string, now: number): { events: PageEvent[]; partial: boolean } {
   const when = (value: string) => new Date(value).getTime();
-  const events = rows.map(({ uid, title, start, end, place = "", notes = "", ref, watchID, fixed, link, repeats, alone, guests }): PageEvent => {
+  const events = rows.map(({ uid, title, start, end, place = "", notes = "", ref, kept = ref, watchID, fixed, link, repeats, alone, guests }): PageEvent => {
     // Calendars end a whole-day event on the morning after it. The page wants its last day.
     const last = end && start.length === 10 && end.length === 10 ? previousDay(end) : end;
     const name = line(title), where = line(place), words = notes.replace(/\r\n?/g, "\n").trim();
@@ -39,7 +39,7 @@ function shown(rows: readonly Row[], account: PageAccount, untitled: string, now
       title: name.slice(0, MAX_LINE) || untitled, ...(name ? {} : { untitled: true }), start,
       ...(last && last > start ? { end: last } : {}), ...(where ? { place: where.slice(0, MAX_LINE) } : {}), ...(words ? { notes: words.slice(0, MAX_NOTES) } : {}),
       ...(link ? { link } : {}), ...(repeats ? { repeats: alone ? "alone" : "series" } : {}), ...(guests ? { guests } : {}),
-      ...(ref && whole ? { ref, ...(itself ? { identity: digest([account, itself]) } : {}) } : { fixed: fixed ?? "calendar" }),
+      ...(ref && whole ? { ref, ...(itself ? { identity: digest([account, itself]) } : {}) } : { fixed: fixed ?? "calendar", ...(kept ? { kept } : {}) }),
     };
   }).sort((a, b) => when(a.start) - when(b.start));
   if (events.length <= MAX_PAGE_EVENTS) return { events, partial: false };
@@ -62,16 +62,17 @@ async function found(userId: string, { account, signal, run }: Look, now: number
   if (account.app === "google-calendar" || account.app === "outlook") {
     const { app } = account;
     const { rows, partial } = await run(() => hostedCalendar(app, hostedReader(userId, account.accountId, signal), from, to));
-    return { rows, partial, can: app === "google-calendar" ? ["create"] : [] };
+    return { rows, partial, can: app === "google-calendar" ? ["create", "repeat"] : [] };
   }
   const { app, secret } = calendarSecret(account);
   if (app === "mac-calendar") {
     const { authorize, read } = macCalendarRange(secret, from, to);
-    return { can: ["create", "edit", "delete"], rows: (await run(read, authorize)).map(({ key, version, summary, start, end, location, editable, watchID, change = editable, repeats, series, guests }) => ({
+    const { events, repeats: canRepeat } = await run(read, authorize);
+    return { can: ["create", "edit", "delete", ...(canRepeat ? ["repeat" as const] : [])], rows: events.map(({ key, version, summary, start, end, location, editable, watchID, change = editable, repeats, series, guests }) => ({
       uid: key, ...(watchID ? { watchID } : {}), title: summary === "(untitled event)" ? "" : summary, start, end, place: location,
       ...(repeats ? { repeats: true as const, ...(repeats === "alone" ? { alone: true as const } : {}) } : {}), ...(guests ? { guests: { count: guests } } : {}),
       // An older helper says nothing about repeats and guests. Then only an event without either can be changed.
-      ...(change ? { ref: { key, version, start, ...(series ? { series } : {}) } } : { fixed: guests ? "invited" as const : repeats || watchID ? "calendar" as const : "repeats" as const }),
+      ...(change ? { ref: { key, version, start, ...(series ? { series } : {}) } } : { kept: { key, version, start }, fixed: guests ? "invited" as const : repeats || watchID ? "calendar" as const : "repeats" as const }),
     })) };
   }
   const { authorize, read } = calDavRange(app, secret, from, to);

@@ -4,6 +4,7 @@ import ICAL from "ical.js";
 import { calendarEnd, type EventFields, isWholeDay } from "../../../shared/page-changes.ts";
 import { type EventRepeat, type RepeatEvery, type SeenRepeat, type Weekday, WEEKDAYS, weekdayOf } from "../../../shared/repeat.ts";
 import { zoneDefinition } from "./calendar-zone.ts";
+import { zonedClock } from "./zoned-time.ts";
 
 const EVERY: Partial<Record<string, RepeatEvery>> = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" };
 const FREQ = { day: "DAILY", week: "WEEKLY", month: "MONTHLY", year: "YEARLY" } as const;
@@ -52,6 +53,15 @@ export function seenRepeat([rule, ...others]: readonly ICAL.Recur[], start: stri
     seen.until = last.length > 10 && start.length > 10 && last.slice(11) < start.slice(11) ? previousDay(day) : day;
   }
   return { ...seen, since, ...(more ? { more: true } : {}) };
+}
+
+/** The same for a calendar that gives its rules as text. `since` and `shown`: when the series began, and the event that is open. */
+export function ruleDetails(lines: readonly string[], since: string | undefined, zone: string | undefined, shown: string): SeenRepeat {
+  const clock = (value: string) => value.endsWith("Z") ? zonedClock(value, zone ?? "UTC") : value, start = since && clock(since), day = clock(shown)?.slice(0, 10);
+  try {
+    const rules = lines.filter(line => !/^(?:EXDATE|RDATE|EXRULE)/i.test(line)).map(line => ICAL.Recur.fromString(line.replace(/^RRULE:/i, "")));
+    return start ? { ...seenRepeat(rules, start, time => clock(time.toString()) ?? "", lines.some(line => /^(?:RDATE|EXRULE)/i.test(line))), ...(day ? { day } : {}) } : { more: true };
+  } catch { return { more: true }; }
 }
 
 const moment = (value: string) => ICAL.Time.fromString(isWholeDay(value) ? value : new Date(value).toISOString().slice(0, 19) + "Z", undefined);

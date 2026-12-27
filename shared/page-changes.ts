@@ -54,6 +54,8 @@ export const MAX_MAIL_FILES = 10;
 /** How much one message can carry. Outlook through Composio takes files in one request, which Microsoft keeps to 3 MB. */
 export const mailFileLimit = (app: string) => app === "outlook" ? 3_000_000 : MAX_EMAIL_ATTACHMENT_BYTES;
 export const MAX_NOTES = 2_000;
+/** How much of the notes of an open event is shown, and can be changed. The Mac takes 32 KB, and a character can need three bytes. */
+export const MAX_OPEN_NOTES = 10_000;
 export const MAX_PICTURES = 60;
 
 const words = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max && !value.includes("\0");

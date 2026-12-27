@@ -15,7 +15,7 @@ export interface EventRepeat extends Repeat { zone?: string; first?: string }
  * A rule as a calendar has it. `nth`: which one of its weekday in the month, or -1 for the last. `more`: there is something
  * in it that this doesn't say, or nothing that this can say at all when `every` is missing.
  */
-export interface SeenRepeat extends Partial<Repeat> { nth?: number; more?: true; /** The day the series began. */ since?: string }
+export interface SeenRepeat extends Partial<Repeat> { nth?: number; more?: true; /** The day the series began, and the day of the event that was opened, both on the clock of the series. */ since?: string; day?: string }
 
 export const MAX_BY = 99, MAX_TIMES = 999;
 const DAY = 86_400_000, DATE = /^\d{4}-\d\d-\d\d$/;
@@ -74,7 +74,7 @@ export const runsThrough = (repeat: Repeat, day: string, first = day) => first <
   (repeat.until === undefined || repeat.until >= day) && (repeat.times === undefined || repeat.times >= placeIn(repeat, day, first));
 
 /** The rule, if the page can set one like it. Anything else stays the way it is. */
-export function settable({ nth, more, since: _since, ...rule }: SeenRepeat): Repeat | undefined {
+export function settable({ nth, more, since: _since, day: _day, ...rule }: SeenRepeat): Repeat | undefined {
   return nth || more ? undefined : readRepeat(rule);
 }
 export const sameRepeat = (a?: Repeat | null, b?: Repeat | null) => a === b || !!a && !!b && a.every === b.every && a.by === b.by && a.until === b.until && a.times === b.times && String(a.on) === String(b.on);

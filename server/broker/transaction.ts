@@ -3,6 +3,7 @@ import { isRecord } from "../../shared/record.ts";
 import { browserAddress } from "../../shared/browser-navigation.ts";
 import { browserUse, type BrowserElementRef } from "../security/browser-use.ts";
 import { showInvisible } from "../connectors/review-card.ts";
+import { isForPage } from "../connectors/direct/mac-calendar-protocol.ts";
 import { SHOP_READ_OPERATIONS, validateShopRequest } from "../connectors/shop-operations.ts";
 import { telebeeActionLabel, isTelebeeReadOperation, validateTelebeeRequest } from "../connectors/telebee-operations.ts";
 import { PageChanges } from "./page-changes.ts";
@@ -439,8 +440,10 @@ export class TransactionReview {
 
   async direct(effect: string, params: Record<string, unknown>, owner: string | undefined, signal: AbortSignal,
     unattended: boolean, expires: number) {
-    const data = { account: owner, request: withoutFiles(params, this.vault) };
+    const data = { account: owner, request: withoutFiles(params, this.vault) }, forPage = isRecord(params.mac) && isForPage(params.mac);
     if (effect === "read") {
+      // Notes and guests of the Mac's calendar are for the person who opened the event, never for a chat or a task.
+      if (forPage && this.grants.page !== "calendar") throw new Error("Only the Calendar page can show this.");
       this.inspect(data);
       const read = this.grants.reads.direct(String(params.app), digest(params.accountId), params.connectedAt);
       if (!read) throw new Error("The account changed. Review the request again.");
@@ -450,6 +453,7 @@ export class TransactionReview {
     }
     this.inspect(data);
     if (await this.clicked(() => this.pages.direct(effect, data.request, owner))) return;
+    if (forPage) throw new Error("Only a click on the Calendar page can change this.");
     const change = directChange(effect, params);
     await this.review("Account operation · " + effect, data, signal, unattended, expires, change && [change]);
   }

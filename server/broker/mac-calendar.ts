@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isRecord } from "../../shared/record.ts";
 import type { MacCalendarChoice } from "../../shared/types/connections.ts";
-import { macCalendarEffect, macEvents } from "../connectors/direct/mac-calendar-protocol.ts";
+import { macCalendarEffect, macDetails, macEvents } from "../connectors/direct/mac-calendar-protocol.ts";
 import { macCalendarAvailable, runMacCalendar } from "./mac-calendar-helper.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
 
@@ -93,7 +93,9 @@ export class MacCalendar {
     if (effect === "read") {
       await authorizeProviderSend();
       signal?.throwIfAborted();
-      return { ok: true, body: JSON.stringify(macEvents(result.events)) };
+      if (params.mac.op === "details") return { ok: true, body: JSON.stringify(macDetails(result.details)) };
+      // A helper from before the page could show and set how events repeat says nothing about it.
+      return { ok: true, body: JSON.stringify(macEvents(result.events)), ...(result.repeats === true ? { repeats: true } : {}) };
     }
     if (result.ok !== true) throw failed();
     return { ok: true, body: "" };
