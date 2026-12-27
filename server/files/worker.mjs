@@ -188,7 +188,14 @@ function moveFile(src, dst, identity) {
   } : undefined, !!vault && noteRootFor(src) === vault);
 }
 
-function moveEmptyDirectory(src, dst, mode) {
+function moveEmptyDirectory(src, dst, mode, sameEntry = false) {
+  if (sameEntry) {
+    // Both names are the same folder here, so the old one makes room first.
+    fs.rmdirSync(src);
+    try { fs.mkdirSync(dst, { mode: mode & 0o777 }); }
+    catch (err) { fs.mkdirSync(src, { mode: mode & 0o777 }); throw err; }
+    return;
+  }
   fs.mkdirSync(dst, { mode: mode & 0o777 });
   try { fs.rmdirSync(src); }
   catch (err) { fs.rmdirSync(dst); throw err; }
@@ -582,10 +589,11 @@ const ops = {
 
   search({ root, query, maxResults = 40 }) {
     const roots = root ? [check(root, "read")] : grants.map((g) => g.path).filter((p) => !isDenied(p));
-    const words = String(query ?? "")
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((w) => w.length > 1);
+    const given = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (!given.length) return { hits: [], complete: true };
+    // A single character counts only when there is no longer word.
+    const longer = given.filter((w) => w.length > 1);
+    const words = longer.length ? longer : given;
     const hits = [];
     let visited = 0;
     const walk = (dir, depth) => {
@@ -610,7 +618,7 @@ const ops = {
         if (!e.isFile()) continue;
         const name = e.name.toLowerCase();
         let match = words.every((w) => name.includes(w)) ? "name" : null;
-        if (!match && words.length && TEXT_EXT.test(e.name)) {
+        if (!match && TEXT_EXT.test(e.name)) {
           let fd;
           try {
             fd = openReadNoFollow(full);
@@ -719,7 +727,10 @@ const ops = {
 
   rename({ from, to, expected, requireMarkdown = false }) {
     const src = check(from, "write");
-    const dst = check(to, "write");
+    let dst = check(to, "write");
+    // A disk that ignores letter case answers with the name that is there. Only the last name can change this way.
+    const sameEntry = dst === src;
+    if (sameEntry) dst = path.join(path.dirname(src), path.basename(path.resolve(to)));
     let srcStat;
     try {
       srcStat = fs.lstatSync(src);
@@ -738,16 +749,16 @@ const ops = {
     }
     requireMove(src, dst, srcStat.isDirectory(), srcStat.mode);
     if (src === dst) return { path: dst };
-    if (srcStat.isDirectory() && inside(src, dst)) throw new Error("Cannot move a folder inside itself.");
+    if (!sameEntry && srcStat.isDirectory() && inside(src, dst)) throw new Error("Cannot move a folder inside itself.");
     // lstatSync catches dangling symlinks at the destination as well as regular entries.
-    if (pathExistsOrDanglingLink(dst)) throw new Error("A file or folder already exists at the destination.");
+    if (!sameEntry && pathExistsOrDanglingLink(dst)) throw new Error("A file or folder already exists at the destination.");
     if (srcStat.isDirectory()) {
       const reason = folderRefusal(src) ?? folderDestinationRefusal(dst);
       if (reason) throw new Error(`That folder cannot be moved: ${reason}.`);
     }
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     check(dst, "write");
-    if (srcStat.isDirectory()) moveEmptyDirectory(src, dst, srcStat.mode);
+    if (srcStat.isDirectory()) moveEmptyDirectory(src, dst, srcStat.mode, sameEntry);
     else moveFile(src, dst, identity);
     return { path: dst };
   },
