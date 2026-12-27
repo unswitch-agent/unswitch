@@ -301,6 +301,8 @@ sessionRoutes.get("/events", (c) => {
       queue.length = 0;
       unsubscribe();
       wake?.();
+      // Ends a write that waits for a tab that no longer reads, so its place is free at once.
+      stream.abort();
     };
     const unregister = registerStream(c, close);
     stream.onAbort(close);

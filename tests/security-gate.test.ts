@@ -555,6 +555,26 @@ describe("runtime security gate", () => {
     assert.equal((await post("/api/events/ticket", first)).status, 200);
   });
 
+  it("frees the place of a stream whose tab stopped reading", async () => {
+    const { emit, LOCAL_USER } = await import("../server/store/db.ts");
+    const cookie = await pairBrowser();
+    const post = (path: string) => signedRequest(cookie, path, {
+      method: "POST", headers: { origin: originHeader, "content-type": "application/json" }, body: "{}" });
+    const { ticket } = (await (await post("/api/events/ticket")).json()) as { ticket: string };
+    const before = gate.activeStreamCount().total;
+    const response = await app.request(`${originHeader}/api/events?ticket=${ticket}`, { headers: { host: hostHeader, cookie } });
+    assert.equal(response.status, 200);
+    assert.equal(gate.activeStreamCount().total, before + 1);
+    // Nothing reads the response, so the stream is stuck on one of the first events while the others arrive.
+    for (const count of [5, 510]) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      for (let n = 0; n < count; n++) emit(LOCAL_USER, { type: "notes.changed", path: `Note ${n}.md` });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(gate.activeStreamCount().total, before);
+    assert.ok(response.body, "the tab still holds its connection");
+  });
+
   it("opens the event stream only with a one-time ticket, and lets generated audio through on its ticket", async () => {
     const cookie = await pairBrowser();
     // The same gate in front of plain stand-in routes, so no real event stream is left open by the test.
