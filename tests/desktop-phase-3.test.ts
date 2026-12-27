@@ -25,7 +25,7 @@ import { LIVE_TARGET_NOTICES } from "../server/desktop/window-title.ts";
 import { captureRedactedWindow } from "../plugins/fastforward/desktop-review.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
 import { sanitizeSpawnProfile, SpawnRefusedError } from "../server/broker/spawn-policy.ts";
-import { inputHelperBinary } from "../server/desktop/mac-helper-binary.ts";
+import { inputHelperBinary, observerBinary } from "../server/desktop/mac-helper-binary.ts";
 import { verifyDigestFile } from "../server/security/sealed-binary.ts";
 import {
   ALL_MAC_PROFILES,
@@ -1225,12 +1225,17 @@ test("Phase 3: desktop_act_batch counts every sub-action against turn step budge
   }
 });
 
-/** A small program in place of the Swift helper. It gives each request the same answer and never touches the desktop. */
-function buildStandInHelper(dir: string, answer: Record<string, unknown>): string {
+/** Compiles a small program that takes the place of a Swift helper and never touches the desktop. */
+function buildStandIn(dir: string, source: string): string {
   const binary = path.join(dir, "stand-in-helper");
+  execFileSync("/usr/bin/cc", ["-x", "c", "-", "-o", binary], { input: source });
+  return binary;
+}
+
+/** Gives each request of the broker the same answer. */
+function buildAnsweringHelper(dir: string, answer: Record<string, unknown>): string {
   const literal = JSON.stringify(JSON.stringify(answer).slice(1));
-  execFileSync("/usr/bin/cc", ["-x", "c", "-", "-o", binary], {
-    input: `#include <stdio.h>
+  return buildStandIn(dir, `#include <stdio.h>
       int main(void) {
         char line[4096], id[64];
         puts("{\\"event\\":\\"ready\\"}");
@@ -1241,10 +1246,38 @@ function buildStandInHelper(dir: string, answer: Record<string, unknown>): strin
           fflush(stdout);
         }
         return 0;
-      }`,
-  });
-  return binary;
+      }`);
 }
+
+test("a stop ends the inspection of a click target at once", { skip: process.platform !== "darwin", timeout: 15_000 }, async (t) => {
+  const env = await setupAuthority({
+    readInventory: async (verb) => verb === "list-apps"
+      ? { apps: [{ pid: 5510, name: "Reader", bundle_id: "test.reader", policy: 0 }] }
+      : { windows: [{
+          id: "4201", pid: 5510, app: "Reader", bundle_id: "test.reader", title: "Notes", focused: true, is_focused: true,
+          bounds: { x: 100, y: 100, width: 1000, height: 700 },
+        }] },
+    runFallbackCli: async () => assert.fail("No click may be sent"),
+  });
+  t.after(env.cleanup);
+  const binary = buildStandIn(env.dir, "#include <unistd.h>\nint main(void) { return (int)sleep(60); }");
+  t.mock.method(observerBinary, "resolve", async () => ({ path: binary }));
+  // The first command of a conversation makes this folder.
+  fs.mkdirSync(path.join(env.dir, "child-work", "ad-" + env.scope), { recursive: true, mode: 0o700 });
+  const stop = new AbortController();
+  let done = false;
+  const batch = env.authority.runBatch(
+    { scope: env.scope, windowId: "4201", app: "Reader", actions: [{ action: "click", x: 0.1, y: 0.1 }] },
+    stop.signal,
+  ).finally(() => { done = true; });
+  while (!done && !env.authority.preparationChildren().length) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(done, false, "a stop of the desktop can find the inspection while it runs");
+  const stopped = performance.now();
+  stop.abort();
+  assert.equal((await batch).ok, false);
+  assert.ok(performance.now() - stopped < 1_000, "the batch does not wait for the inspection's own time limit");
+  assert.equal(env.authority.preparationChildren().length, 0);
+});
 
 test("an input helper that is stopped while it is being checked never starts", { skip: process.platform !== "darwin" }, async (t) => {
   const dir = makeTempDir("unswitch-p3-stop-");
@@ -1256,7 +1289,7 @@ test("an input helper that is stopped while it is being checked never starts", {
   });
   const listed = helper.listApps();
   await helper.stop();
-  found({ path: buildStandInHelper(dir, { ok: true, data: { apps: [] } }) });
+  found({ path: buildAnsweringHelper(dir, { ok: true, data: { apps: [] } }) });
   assert.equal(await listed, null);
   assert.equal(helper["child"], null);
   const next = helper.listApps();
@@ -1266,7 +1299,7 @@ test("an input helper that is stopped while it is being checked never starts", {
 
 test("a refused tab switch says why, while other refused requests fall back", { skip: process.platform !== "darwin" }, async (t) => {
   const dir = makeTempDir("unswitch-p3-tab-");
-  const binary = buildStandInHelper(dir, { ok: false, data: { ok: false, selected: false, errorCode: "PHYSICAL_INPUT_REQUIRED" } });
+  const binary = buildAnsweringHelper(dir, { ok: false, data: { ok: false, selected: false, errorCode: "PHYSICAL_INPUT_REQUIRED" } });
   const helper = new BrokerDesktopInputHelper(dir, async () => ({ path: binary }));
   t.after(async () => {
     await helper.stop();

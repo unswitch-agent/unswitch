@@ -163,6 +163,7 @@ async function inspectTargetMac(
   if (!binary) {
     return { ok: false, errorCode: "OBSERVER_UNAVAILABLE" };
   }
+  if (opts.signal.aborted) return { ok: false, errorCode: "ABORTED" };
   const policyJson = JSON.stringify({
     blocked: opts.blocked,
     ownPorts: ownPorts(),
@@ -194,20 +195,19 @@ async function inspectTargetMac(
   );
   const rawChild = spawnWrapped(wrapped, { cwd: opts.tmpDir, stdio: ["pipe", "pipe", "ignore"] });
   const child = opts.track ? opts.track(rawChild) : rawChild;
+  const stop = () => { try { child.kill("SIGKILL"); } catch { /* Already exited. */ } };
+  opts.signal.addEventListener("abort", stop, { once: true });
   const chunks: Buffer[] = [];
   let bytes = 0;
   let timedOut = false;
   child.stdout?.on("data", (chunk: Buffer) => {
     bytes += chunk.length;
-    if (bytes > INSPECT_MAX_BYTES) {
-      try { child.kill("SIGKILL"); } catch { /* Already exited. */ }
-    } else {
-      chunks.push(chunk);
-    }
+    if (bytes > INSPECT_MAX_BYTES) stop();
+    else chunks.push(chunk);
   });
   const timer = setTimeout(() => {
     timedOut = true;
-    try { child.kill("SIGKILL"); } catch { /* Already exited. */ }
+    stop();
   }, INSPECT_TIMEOUT_MS);
   timer.unref?.();
   try {
@@ -217,6 +217,7 @@ async function inspectTargetMac(
       child.once("error", reject);
       child.once("close", resolve);
     });
+    if (opts.signal.aborted) return { ok: false, errorCode: "ABORTED" };
     if (timedOut) return { ok: false, errorCode: "INSPECT_TIMEOUT" };
     if (code !== 0) return { ok: false, errorCode: "INSPECT_EXIT_NONZERO" };
     const line = Buffer.concat(chunks).toString("utf8").trim().split(/\r?\n/)[0] ?? "";
@@ -228,6 +229,7 @@ async function inspectTargetMac(
     return { ok: false, errorCode: opts.signal.aborted ? "ABORTED" : "INSPECT_ERROR" };
   } finally {
     clearTimeout(timer);
+    opts.signal.removeEventListener("abort", stop);
   }
 }
 const key = desktopTargetKey;
@@ -2695,6 +2697,11 @@ export class DesktopAuthority {
             tmpDir: brokerDirectory(tmpDir),
             blocked: settings.blocked,
             signal: inspectSignal,
+            track: (child) => {
+              this.preparations.set(child, "ad-" + id);
+              child.once("close", () => { this.preparations.delete(child); });
+              return child;
+            },
           });
         },
         runFallbackCli: runCliFallback,
