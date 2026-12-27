@@ -37,6 +37,20 @@ it("uses the zone a file defines, across the clock change", () => {
   assert.equal(zonedInstant("2026-12-06T12:00:00", "FLE Standard Time"), undefined);
 });
 
+it("prepares each time zone once, however many times it is asked about", t => {
+  const { DateTimeFormat } = Intl;
+  const made = t.mock.method(Intl, "DateTimeFormat", function (...options: ConstructorParameters<typeof DateTimeFormat>) { return new DateTimeFormat(...options); });
+  for (let day = 1; day <= 28; day++) {
+    const date = `2026-02-${String(day).padStart(2, "0")}T12:00:00`;
+    assert.equal(zonedInstant(date, "Asia/Kathmandu"), date.replace("12:00", "06:15") + ".000Z");
+    assert.equal(zonedInstant(date, "Nepal Standard Time"), undefined);
+  }
+  assert.equal(made.mock.callCount(), 2, "one for each name, known or not");
+  // A file can name any number of zones, so only so many are kept.
+  for (let index = 0; index < 300; index++) assert.equal(zonedInstant("2026-02-01T12:00:00", `Fixture/Zone${index}`), undefined);
+  assert.equal(zonedInstant("2026-02-01T12:00:00", "Asia/Kathmandu"), "2026-02-01T06:15:00.000Z");
+});
+
 it("stops on a rule that never ends", () => {
   const started = Date.now();
   assert.deepEqual(times(file(...event("SUMMARY:Tick", "DTSTART:20200101T000000Z", "RRULE:FREQ=SECONDLY"))), []);
