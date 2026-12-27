@@ -6,6 +6,7 @@ import { calendarEnd, isWholeDay } from "../../../shared/page-changes.ts";
 import { type CalendarEdit, dropOccurrence, editCalendarResource, editCalendarSeries } from "./calendar-edit.ts";
 import { schedulingAudience } from "./calendar-effect.ts";
 import { type Occurrence, occurrences } from "./calendar-occurrences.ts";
+import { startRepeating } from "./calendar-repeat.ts";
 
 const moment = (value: string) => isWholeDay(value) ? value : new Date(value).toISOString().slice(0, 19) + "Z";
 const DAY = 86_400_000;
@@ -43,8 +44,9 @@ export function changedCalendar(before: string, change: Exclude<EventChange, { d
   const repeats = components.length > 1 || components.some(item => ["rrule", "rdate", "recurrence-id"].some(name => item.hasProperty(name)));
   if (repeats !== !!ref.occurrence || repeats !== !!which) throw changed();
   if (change.do === "delete") return which === "one" && ref.occurrence ? dropOccurrence(before, uid, moment(ref.occurrence)) : undefined;
-  const wanted = edits(change), after = which === "all" && ref.occurrence
-    ? editCalendarSeries(before, uid, moment(ref.occurrence), wanted) : editCalendarResource(before, uid, ref.occurrence && moment(ref.occurrence), wanted);
+  const wanted = edits(change), repeat = change.only.includes("repeat") ? change.event.repeat : undefined;
+  const edited = () => editCalendarResource(before, uid, ref.occurrence && moment(ref.occurrence), wanted);
+  const after = which === "all" && ref.occurrence ? editCalendarSeries(before, uid, moment(ref.occurrence), wanted, repeat) : repeat ? startRepeating(edited(), change.event, repeat) : edited();
   const start = Date.parse(change.event.start);
   if (!occurrences(after, new Date(start - DAY), new Date(start + DAY)).some(found => sameEvent(found, change.event))) throw changed();
   return after;

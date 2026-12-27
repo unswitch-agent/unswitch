@@ -2,6 +2,7 @@
 // a chat can't change an event it never listed itself. The person's own changes are allowed by server/broker/page-changes.ts.
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { calendarEnd, type EventFields, isWholeDay } from "../../../shared/page-changes.ts";
 import type { PageEvent } from "../../../shared/pages.ts";
 import type { DirectAuthorization } from "../../broker/direct-effect.ts";
 import { calendarMismatch } from "./calendar-authorization.ts";
@@ -10,6 +11,7 @@ import { isStrongEventTag } from "./caldav-url.ts";
 import { calendarAuthorization, type CalendarApp, createRequest, eventQuery, eventUrlFor, pickCalendar, veventComponents } from "./caldav.ts";
 import { calendarEffect, schedulingAudience } from "./calendar-effect.ts";
 import { type Occurrence, occurrences } from "./calendar-occurrences.ts";
+import { startRepeating } from "./calendar-repeat.ts";
 import type { DirectAccountSecret } from "./store.ts";
 
 /** One account for the Calendar page. Repeats are worked out here, because not every server can. */
@@ -82,5 +84,8 @@ export const calDavEvent = (account: DirectAccountSecret, url: string, version: 
   write: (body: string) => calDavOnce(account, calendarRequest(account, url, { method: "PUT", etag: version, body, contentType: "text/calendar; charset=utf-8" })),
   remove: () => calDavOnce(account, calendarRequest(account, url, { method: "DELETE", etag: version })),
 });
-export const calDavCreate = (account: DirectAccountSecret, calendar: string, args: Record<string, unknown>) =>
-  calDavOnce(account, createRequest(account, calendar, args, `${randomUUID()}@unswitch`));
+export function calDavCreate(account: DirectAccountSecret, calendar: string, event: EventFields) {
+  const { title, start, place, notes, repeat } = event;
+  const request = createRequest(account, calendar, { title, start, end: calendarEnd(event), all_day: isWholeDay(start), location: place, description: notes }, `${randomUUID()}@unswitch`);
+  return calDavOnce(account, repeat && request.body ? { ...request, body: startRepeating(request.body, event, repeat) } : request);
+}

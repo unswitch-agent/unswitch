@@ -16,18 +16,25 @@ function formatFor(zone: string): Intl.DateTimeFormat | undefined {
   return format;
 }
 
+/** How far the clock of a named zone is ahead of UTC at a moment, in milliseconds. Nothing when this computer doesn't know the name. */
+export function zoneOffset(at: number, zone: string): number | undefined {
+  const format = formatFor(zone);
+  if (!format) return;
+  const part = Object.fromEntries(format.formatToParts(at).map(({ type, value }) => [type, value]));
+  return Date.parse(`${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}:${part.second}Z`) - at;
+}
+
 /** The instant of a clock time in a named zone, or nothing when the name is not one this computer knows. */
 export function zonedInstant(local: string, zone: string): string | undefined {
   const guess = Date.parse(local + "Z");
   if (!Number.isFinite(guess)) return;
-  const format = formatFor(zone);
-  if (!format) return;
-  const shown = (at: number) => {
-    const part = Object.fromEntries(format.formatToParts(at).map(({ type, value }) => [type, value]));
-    return Date.parse(`${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}:${part.second}Z`);
-  };
   // The offset is looked up again at the corrected time, for a time close to a clock change.
-  let at = guess - (shown(guess) - guess);
-  at = guess - (shown(at) - at);
-  return new Date(at).toISOString();
+  const first = zoneOffset(guess, zone), offset = first === undefined ? undefined : zoneOffset(guess - first, zone);
+  return offset === undefined ? undefined : new Date(guess - offset).toISOString();
+}
+
+/** The clock time of a moment in a named zone, such as 2026-12-24T18:00:00. */
+export function zonedClock(moment: string, zone: string): string | undefined {
+  const at = Date.parse(moment), offset = Number.isFinite(at) ? zoneOffset(at, zone) : undefined;
+  return offset === undefined ? undefined : new Date(at + offset).toISOString().slice(0, 19);
 }

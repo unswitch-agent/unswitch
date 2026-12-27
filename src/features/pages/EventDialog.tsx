@@ -102,7 +102,7 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
   // A question that is open was about what the form said before.
   const newest = useRef(form);
   const change = (part: Partial<Form>) => { newest.current = { ...newest.current, ...part }; setForm(newest.current); setProblem(undefined); dropQuestion(); };
-  const only = EVENT_FIELDS.filter((name: EventField) => form[name] !== before[name]);
+  const only = EVENT_FIELDS.filter((name: EventField) => name !== "repeat" && form[name] !== before[name]);
   // The rule of a series says which days it is on, so another day can only be for one of them.
   const otherDay = form.whole ? only.includes("start") || only.includes("end") : form.start.slice(0, 10) !== before.start.slice(0, 10);
   const which = !event?.repeats ? undefined : event.repeats === "alone" || otherDay ? "one" : chosen;

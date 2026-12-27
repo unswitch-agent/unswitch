@@ -1,4 +1,6 @@
 import ICAL from "ical.js";
+import type { EventRepeat } from "../../../shared/repeat.ts";
+import { endOfRule, ruleText } from "./calendar-repeat.ts";
 import { zonedInstant } from "./zoned-time.ts";
 
 export interface CalendarEdit {
@@ -123,24 +125,63 @@ function seriesOf(ics: string, uid: string, occurrence: string) {
   return { calendar, component, exceptions, series, original: ICAL.Time.fromString(occurrence, undefined).convertToZone(series.startDate.zone) };
 }
 
+/** How many events of a rule are gone through to find out whether some are still in it. */
+const MAX_STEPS = 20_000;
+
+/**
+ * Gives a series another rule, or leaves only the event on `day`. What was deleted or changed by itself stays that way if
+ * the new rule has an event at that time, and is forgotten otherwise.
+ */
+function changeRule({ calendar, component, exceptions, series }: ReturnType<typeof seriesOf>, repeat: EventRepeat | null, day: string) {
+  if (component.getAllProperties("rrule").length !== 1 || component.hasProperty("rdate") || component.hasProperty("exrule") || exceptions.some(one => new ICAL.Event(one).modifiesFuture())) {
+    throw new Error("Change how this event repeats in its own calendar.");
+  }
+  const { duration, startDate } = series, start = ICAL.Time.fromString(day + (startDate.isDate ? "" : startDate.toString().slice(10, 19)), undefined);
+  if (!startDate.isDate) start.zone = startDate.zone;
+  const end = start.clone();
+  end.addDuration(duration);
+  series.startDate = start;
+  series.endDate = end;
+  component.removeAllProperties("rrule");
+  const due = new Set<number>();
+  if (repeat) {
+    const rule = ICAL.Recur.fromString(ruleText(repeat, day, endOfRule(repeat, start.isDate ? undefined : start.zone)));
+    component.addPropertyWithValue("rrule", rule);
+    const named = [...exceptions.map(one => new ICAL.Event(one).recurrenceId), ...component.getAllProperties("exdate").flatMap(property => property.getValues() as ICAL.Time[])];
+    const last = Math.max(0, ...named.map(time => time.toUnixTime())), times = rule.iterator(start);
+    for (let step = 0, time = times.next(); time && time.toUnixTime() <= last; step++, time = times.next()) {
+      if (step > MAX_STEPS) throw new Error("Change how this event repeats in its own calendar.");
+      due.add(time.toUnixTime());
+    }
+  }
+  for (const one of exceptions) if (!due.has(new ICAL.Event(one).recurrenceId.toUnixTime())) calendar.removeSubcomponent(one);
+  for (const property of component.getAllProperties("exdate")) {
+    const kept = (property.getValues() as ICAL.Time[]).filter(time => due.has(time.toUnixTime()));
+    if (kept.length) property.setValues(kept); else component.removeProperty(property);
+  }
+}
+
 /**
  * Changes every event of a series. `occurrence` is the one the new times are for, and the others move by as much. The day
- * stays, because the rule names it. What was changed by itself keeps what it was given then.
+ * stays, because the rule names it, unless `repeat` is a new rule. What was changed by itself keeps what it was given then.
  */
-export function editCalendarSeries(ics: string, uid: string, occurrence: string, changes: CalendarEdit): string {
-  const { calendar, component, exceptions, series, original } = seriesOf(ics, uid, occurrence);
+export function editCalendarSeries(ics: string, uid: string, occurrence: string, changes: CalendarEdit, repeat?: EventRepeat | null): string {
+  const found = seriesOf(ics, uid, occurrence), { calendar, component, exceptions, series, original } = found;
+  const chosen = series.getOccurrenceDetails(original);
+  let day = chosen.startDate.toString().slice(0, 10);
   for (const [name, value] of [["summary", changes.title], ["location", changes.location], ["description", changes.description]] as const) {
     if (value === undefined) continue;
     const was = component.getFirstPropertyValue(name) ?? "", now = value.replace(/\r\n|\r/g, "\n");
     for (const item of [component, ...exceptions]) if ((item.getFirstPropertyValue(name) ?? "") === was) item.updatePropertyWithValue(name, now);
   }
   if (changes.start) {
-    const { zone } = series.startDate, { startDate: from, item } = series.getOccurrenceDetails(original);
+    const { zone } = series.startDate, { startDate: from, item } = chosen;
     if (zoneless(from) || item.component !== component || exceptions.some(one => new ICAL.Event(one).modifiesFuture())) throw new Error("Change the time of this series in its own calendar.");
     const rules = component.getAllProperties("rrule");
     const moment = (text: string) => ICAL.Time.fromString(text, undefined).convertToZone(zone);
-    const to = moment(changes.start);
-    if (from.isDate || to.isDate || to.year !== from.year || to.month !== from.month || to.day !== from.day) throw new Error("Only one event of a series can move to another day.");
+    const to = moment(changes.start), sameDay = to.toString().slice(0, 10) === day;
+    if (from.isDate !== to.isDate || repeat === undefined && (from.isDate || !sameDay)) throw new Error("Only one event of a series can move to another day.");
+    day = to.toString().slice(0, 10);
     const seconds = (to.hour - from.hour) * 3600 + (to.minute - from.minute) * 60 + to.second - from.second;
     const moved = (time: ICAL.Time) => {
       const { zone: own } = time, there = time.convertToZone(zone);
@@ -175,6 +216,10 @@ export function editCalendarSeries(ics: string, uid: string, occurrence: string,
     end.addDuration(length);
     series.startDate = start;
     series.endDate = end;
+  }
+  if (repeat !== undefined) {
+    if (chosen.item.component !== component) throw new Error("This event changed. Look at it again.");
+    changeRule(found, repeat, repeat ? repeat.first ?? day : day);
   }
   [component, ...exceptions].forEach(revised);
   return calendar.toString() + "\r\n";

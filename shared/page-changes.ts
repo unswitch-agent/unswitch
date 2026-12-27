@@ -2,6 +2,7 @@
 // vault lets through exactly that change. See server/broker/page-changes.ts.
 import { downloadName, MAX_EMAIL_ATTACHMENT_BYTES } from "./connector-files.ts";
 import { isRecord } from "./record.ts";
+import { dayIn, type EventRepeat, readRepeat, runsThrough } from "./repeat.ts";
 import { type EventRef, type Guests, isCalendarApp, isMailApp, MAIL_ACTIONS, type MailAction, type PageAccount, type PageMessage, type Which } from "./pages.ts";
 
 /** Where one message is: folder, number and generation of a mailbox, or the ID a hosted account gave it. */
@@ -34,10 +35,10 @@ export interface OutgoingMail {
   forwards?: string;
 }
 
-export const EVENT_FIELDS = ["title", "start", "end", "place", "notes"] as const;
+export const EVENT_FIELDS = ["title", "start", "end", "place", "notes", "repeat"] as const;
 export type EventField = (typeof EVENT_FIELDS)[number];
-/** An event as the person sees it. A whole day has its last day as `end`. */
-export interface EventFields { title: string; start: string; end?: string; place?: string; notes?: string }
+/** An event as the person sees it. A whole day has its last day as `end`. `repeat` is only there when it changes, and null when the event no longer repeats. */
+export interface EventFields { title: string; start: string; end?: string; place?: string; notes?: string; repeat?: EventRepeat | null }
 export type EventChange =
   | { account: PageAccount; do: "create"; calendar?: string; event: EventFields }
   | { account: PageAccount; do: "edit"; ref: EventRef; event: EventFields; only: EventField[] } & Reach
@@ -127,7 +128,16 @@ function readEvent(value: unknown): EventFields | undefined {
   const { title, start, end, place, notes } = value;
   if (!line(title, 1_000) || !time(start) || end !== undefined && (!time(end) || isWholeDay(end) !== isWholeDay(start) || Date.parse(end) < Date.parse(start))) return;
   if (place !== undefined && !line(place, 1_000) || notes !== undefined && !words(notes, 20_000)) return;
-  return { title, start, ...(end === undefined ? {} : { end }), ...(place === undefined ? {} : { place }), ...(notes === undefined ? {} : { notes }) };
+  const repeat = value.repeat === undefined || value.repeat === null ? value.repeat : readRepeat(value.repeat);
+  if (value.repeat && !repeat) return;
+  return { title, start, ...(end === undefined ? {} : { end }), ...(place === undefined ? {} : { place }), ...(notes === undefined ? {} : { notes }), ...(repeat === undefined ? {} : { repeat }) };
+}
+
+/** Whether an event is on a day that its new rule has, on the clock the rule follows. `series`: it had a rule before, so the click says where the new one begins. */
+function repeats({ start, repeat }: EventFields, series: boolean): boolean {
+  if (!repeat) return repeat === undefined || series;
+  const { zone, first } = repeat, day = isWholeDay(start) ? start : zone && start.endsWith("Z") ? dayIn(zone, start) : undefined;
+  return !!day && isWholeDay(start) === !zone && series === !!first && runsThrough(repeat, day, first);
 }
 
 function readEventRef(app: string, value: unknown): EventRef | undefined {
@@ -159,7 +169,7 @@ export function readEventChange(value: unknown): EventChange | undefined {
   if (!account || !isCalendarApp(account.app)) return;
   if (value.do === "create") {
     const event = readEvent(value.event), { calendar } = value;
-    if (!event?.title.trim() || !event.end || !only(value, "account", "do", "calendar", "event") || calendar !== undefined && !line(calendar, 4_000)) return;
+    if (!event?.title.trim() || !event.end || !repeats(event, false) || !only(value, "account", "do", "calendar", "event") || calendar !== undefined && !line(calendar, 4_000)) return;
     return { account, do: "create", event, ...(calendar ? { calendar: String(calendar) } : {}) };
   }
   const ref = readEventRef(account.app, value.ref);
@@ -169,6 +179,8 @@ export function readEventChange(value: unknown): EventChange | undefined {
   const event = readEvent(value.event);
   if (value.do !== "edit" || !event || !only(value, "account", "do", "ref", "event", "only", "which", "guests") || !Array.isArray(value.only)) return;
   const changed = EVENT_FIELDS.filter(name => (value.only as unknown[]).includes(name));
+  // How often it repeats is about all of a series, and one of them has no rule of its own.
+  if (changed.includes("repeat") !== (event.repeat !== undefined) || reach.which === "one" && event.repeat !== undefined || !repeats(event, reach.which === "all")) return;
   // An event without a title keeps being one, unless the person writes a title.
   if (!event.title.trim() && changed.includes("title")) return;
   return changed.length && changed.length === value.only.length ? { account, do: "edit", ref, event, only: changed, ...reach } : undefined;
