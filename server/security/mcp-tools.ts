@@ -5,12 +5,22 @@ import type { McpClient, Tool } from "@earendil-works/pi-mcp";
 import { isRecord } from "../../shared/record.ts";
 
 const FORBIDDEN_SCHEMA_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const STRIPPED_REGEX_KEYWORDS = new Set(["pattern", "patternProperties", "format"]);
-const SCHEMA_MAP_KEYWORDS = new Set(["properties", "$defs", "definitions", "dependentSchemas"]);
+/** Keywords that hold data: words for the model, or a limit that is compared without running anything. */
+const DATA_KEYWORDS = new Set([
+  "$schema", "$comment", "title", "description", "default", "examples", "deprecated", "readOnly", "writeOnly",
+  "type", "nullable", "enum", "const", "contentEncoding", "contentMediaType",
+  "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength",
+  "minItems", "maxItems", "uniqueItems", "minContains", "maxContains",
+  "required", "minProperties", "maxProperties", "dependentRequired",
+]);
+/** Keywords that hold a schema under each name. */
+const SCHEMA_MAP_KEYWORDS = new Set(["properties", "$defs", "definitions", "dependentSchemas", "dependencies"]);
 const SCHEMA_SUBNODE_KEYWORDS = new Set([
   "items",
   "additionalItems",
+  "unevaluatedItems",
   "additionalProperties",
+  "unevaluatedProperties",
   "contains",
   "not",
   "if",
@@ -18,42 +28,71 @@ const SCHEMA_SUBNODE_KEYWORDS = new Set([
   "else",
   "propertyNames",
 ]);
-const SCHEMA_ARRAY_KEYWORDS = new Set(["allOf", "anyOf", "oneOf", "prefixItems"]);
+/** Keywords that hold a list of schemas. Older schemas also write `items` as a list. */
+const SCHEMA_ARRAY_KEYWORDS = new Set(["allOf", "anyOf", "oneOf", "prefixItems", "items"]);
 
-function sanitizeSchemaValue(value: unknown, depth: number, asSchemaNode: boolean): unknown {
-  if (depth > 12 || value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeSchemaValue(item, depth + 1, asSchemaNode));
+/**
+ * Whether a reference names a place that is kept here as a schema. Any other place, such as an example, is data that
+ * was not cleaned as a schema.
+ */
+function pointsAtSchema(ref: unknown): ref is string {
+  if (typeof ref !== "string" || !ref.startsWith("#")) return false;
+  let pointer: string;
+  try { pointer = decodeURIComponent(ref.slice(1)); } catch { return false; }
+  if (!pointer) return true;
+  const [first, ...steps] = pointer.split("/");
+  if (first !== "") return false;
+  while (steps.length) {
+    const keyword = steps.shift()!;
+    if (SCHEMA_MAP_KEYWORDS.has(keyword)) {
+      if (steps.shift() === undefined) return false;
+    } else if (SCHEMA_ARRAY_KEYWORDS.has(keyword) && /^\d+$/.test(steps[0] ?? "")) steps.shift();
+    else if (!SCHEMA_SUBNODE_KEYWORDS.has(keyword)) return false;
   }
+  return true;
+}
+
+const cleanData = (value: unknown): unknown =>
+  JSON.parse(JSON.stringify(value), (key, child: unknown) => FORBIDDEN_SCHEMA_KEYS.has(key) ? undefined : child);
+
+/** The schema with known keywords only. Undefined for anything that is not a schema. */
+function sanitizeSchemaNode(schema: unknown, depth: number): Record<string, unknown> | boolean | undefined {
+  if (typeof schema === "boolean") return schema;
+  if (depth > 12 || !isRecord(schema)) return undefined;
   const out: Record<string, unknown> = {};
-  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (FORBIDDEN_SCHEMA_KEYS.has(key)) continue;
-    if (asSchemaNode && STRIPPED_REGEX_KEYWORDS.has(key)) continue;
-    if (asSchemaNode && SCHEMA_MAP_KEYWORDS.has(key) && child && typeof child === "object" && !Array.isArray(child)) {
+  for (const [key, child] of Object.entries(schema)) {
+    if (child === undefined) continue;
+    if (DATA_KEYWORDS.has(key)) out[key] = cleanData(child);
+    else if (key === "$ref") {
+      if (pointsAtSchema(child)) out[key] = child;
+    } else if (SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(child)) {
+      out[key] = child.map(item => sanitizeSchemaNode(item, depth + 1) ?? {});
+    } else if (SCHEMA_SUBNODE_KEYWORDS.has(key)) {
+      const node = sanitizeSchemaNode(child, depth + 1);
+      if (node !== undefined) out[key] = node;
+    } else if (SCHEMA_MAP_KEYWORDS.has(key) && isRecord(child)) {
       const mapped: Record<string, unknown> = {};
-      for (const [propName, propSchema] of Object.entries(child as Record<string, unknown>)) {
-        if (FORBIDDEN_SCHEMA_KEYS.has(propName)) continue;
-        mapped[propName] = sanitizeSchemaValue(propSchema, depth + 1, true);
+      for (const [name, value] of Object.entries(child)) {
+        if (FORBIDDEN_SCHEMA_KEYS.has(name)) continue;
+        // Older schemas list the other properties a property needs.
+        mapped[name] = key === "dependencies" && Array.isArray(value)
+          ? value.filter(item => typeof item === "string")
+          : sanitizeSchemaNode(value, depth + 1) ?? {};
       }
       out[key] = mapped;
-    } else if (asSchemaNode && SCHEMA_SUBNODE_KEYWORDS.has(key)) {
-      out[key] = sanitizeSchemaValue(child, depth + 1, true);
-    } else if (asSchemaNode && SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(child)) {
-      out[key] = child.map((item) => sanitizeSchemaValue(item, depth + 1, true));
-    } else {
-      out[key] = sanitizeSchemaValue(child, depth + 1, false);
     }
   }
   return out;
 }
 
 /**
- * Strips regex-compiling JSON Schema keywords (`pattern`, `patternProperties`, `format`) from an
- * untrusted MCP tool's `inputSchema` before it reaches AJV/TypeBox validators on the runtime event loop.
+ * Keeps the JSON Schema keywords we know in an untrusted MCP tool's `inputSchema` and drops the rest, before it reaches
+ * the validators on the runtime event loop. Keywords that compile a regular expression (`pattern`, `patternProperties`,
+ * `format`) are left out on purpose. The server still checks what it receives.
  */
 export function sanitizeToolSchema(schema: unknown): Record<string, unknown> {
-  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return {};
-  return sanitizeSchemaValue(schema, 0, true) as Record<string, unknown>;
+  const clean = sanitizeSchemaNode(schema, 0);
+  return isRecord(clean) ? clean : {};
 }
 
 function isValidTool(value: unknown): value is Tool {

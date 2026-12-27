@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { validateToolArguments } from "@earendil-works/pi-ai";
+import { normalizeMcpInputSchema } from "@earendil-works/pi-mcp";
+import { sanitizeToolSchema } from "../server/security/mcp-tools.ts";
 import { classifyMcpToolAction, reviewMcpCall, validateMcpInput } from "../server/connectors/mcp.ts";
 import { deferred } from "./helpers/deferred.ts";
 import type { CustomMcpServer } from "../shared/types.ts";
@@ -71,6 +74,79 @@ describe("custom MCP connector validation and gating", () => {
     assert.equal(reviewMcpCall(legacyWrite, { name: "update_page" }, { id: 1 }).outcome, "ask");
     // Lasting rules still require approval even under legacy write access.
     assert.equal(reviewMcpCall(legacyWrite, { name: "create_webhook" }, { url: "https://x.test" }).outcome, "ask");
+  });
+});
+
+describe("a custom MCP tool's input schema", () => {
+  const accepts = (schema: Record<string, unknown>, args: Record<string, unknown>) => {
+    try {
+      validateToolArguments({ name: "tool", description: "", parameters: normalizeMcpInputSchema(schema) },
+        { type: "toolCall", id: "call", name: "tool", arguments: args });
+      return true;
+    } catch { return false; }
+  };
+
+  it("runs no pattern the server wrote, wherever it is written", () => {
+    const rule = { pattern: "^never$" };
+    const refTo = ($ref: string, rest: Record<string, unknown>) => ({ type: "object", ...rest, properties: { q: { $ref }, ...(rest.properties ?? {}) } });
+    const cases: Record<string, Record<string, unknown>> = {
+      pattern: { properties: { q: rule } },
+      patternProperties: { patternProperties: { q: rule } },
+      dependencies: { dependencies: { q: { properties: { q: rule } } } },
+      dependentSchemas: { dependentSchemas: { q: { properties: { q: rule } } } },
+      unevaluatedProperties: { allOf: [{ unevaluatedProperties: rule }] },
+      unevaluatedItems: { properties: { list: { unevaluatedItems: rule } } },
+      default: refTo("#/default/x", { default: { x: rule } }),
+      examples: refTo("#/examples/0", { examples: [rule] }),
+      "nested default": refTo("#/properties/r/default", { properties: { r: { default: rule } } }),
+      "vendor keyword": refTo("#/x-any", { "x-any": rule }),
+      contentSchema: refTo("#/contentSchema", { contentSchema: rule }),
+      "property names": refTo("#/properties", { properties: rule }),
+      "definition names": refTo("#/$defs", { $defs: rule }),
+      "encoded slash": refTo("#/default%2Fx", { default: { x: rule } }),
+      "encoded letter": refTo("#/%64efault/x", { default: { x: rule } }),
+      anchor: refTo("#named", { contentSchema: { $anchor: "named", ...rule } }),
+      "own address": refTo("https://schema.example.test/a#/default/x", { $id: "https://schema.example.test/a", default: { x: rule } }),
+      "dynamic reference": { contentSchema: { $dynamicAnchor: "named", ...rule }, properties: { q: { $dynamicRef: "#named" } } },
+    };
+    for (const [name, schema] of Object.entries(cases)) {
+      const args = { q: "other", list: ["other"] };
+      assert.equal(accepts(schema, args), false, `${name}: the fixture must reach the pattern`);
+      assert.equal(accepts(sanitizeToolSchema(schema), args), true, name);
+    }
+  });
+
+  it("keeps the meaning of ordinary schemas", () => {
+    const schema = {
+      $schema: "http://json-schema.org/draft-07/schema#", type: "object", title: "Create a page", additionalProperties: false,
+      required: ["pattern", "parent"], minProperties: 1, dependentRequired: { cursor: ["limit"] }, dependencies: { limit: ["parent"] },
+      properties: {
+        // Names that are also keywords.
+        pattern: { type: "string", description: "Text to look for", minLength: 1, maxLength: 200 },
+        format: { type: "string", enum: ["markdown", "html"], default: "markdown" },
+        parent: { anyOf: [{ $ref: "#/$defs/Page" }, { type: "null" }], default: null },
+        limit: { type: "integer", minimum: 1, maximum: 100, examples: [10] },
+        cursor: { type: ["string", "null"], deprecated: true },
+        tags: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string" } },
+        moreTags: { type: "array", items: { $ref: "#/properties/tags/items" } },
+        range: { type: "array", prefixItems: [{ type: "number" }, { type: "number" }], items: false },
+        labels: { type: "object", additionalProperties: { type: "string" }, propertyNames: { maxLength: 20 } },
+        block: { oneOf: [{ type: "object", required: ["kind"], properties: { kind: { const: "text" }, children: { type: "array", items: { $ref: "#/definitions/Block" } } } }] },
+      },
+      $defs: { Page: { type: "object", required: ["id"], properties: { id: { type: "string" } } } },
+      definitions: { Block: { $ref: "#/properties/block/oneOf/0" } },
+    };
+    assert.deepEqual(sanitizeToolSchema(schema), schema);
+    const good = { pattern: "notes", parent: { id: "page" }, limit: 10, moreTags: ["a"], range: [1, 2], block: { kind: "text", children: [{ kind: "text" }] } };
+    assert.equal(accepts(sanitizeToolSchema(schema), good), true);
+    for (const wrong of [
+      { pattern: undefined }, { parent: {} }, { limit: 101 }, { format: "pdf" }, { cursor: "next", limit: undefined }, { range: [1, 2, 3] },
+      { moreTags: [{}] }, { labels: { ["x".repeat(21)]: "a" } }, { block: { kind: "text", children: [{ kind: "image" }] } }, { extra: 1 },
+    ]) {
+      const args = Object.fromEntries(Object.entries({ ...good, ...wrong }).filter(([, value]) => value !== undefined));
+      assert.equal(accepts(schema, args), false, `fixture ${JSON.stringify(wrong)}`);
+      assert.equal(accepts(sanitizeToolSchema(schema), args), false, JSON.stringify(wrong));
+    }
   });
 });
 
