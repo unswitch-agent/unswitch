@@ -1342,6 +1342,45 @@ describe("Phase 6: Runtime LiveDesktopController — redaction gate, local-only 
     assert.doesNotMatch(JSON.stringify(messages), /Private fixture|odd numbers|C3|w-101/);
   });
 
+  it("says that a task already running when automation pauses may have done part of its work", async () => {
+    const mock = makeMockBridge();
+    const chat = addTestChat();
+    let finishTask!: () => void;
+    const done = new Promise<void>((resolve) => { finishTask = resolve; });
+    let delegated = 0;
+    const controller = new LiveDesktopController({
+      broker: mock.bridge, emitEvent: () => undefined,
+      hooks: {
+        ...unavailableHooks, isEnabled: () => true,
+        reviewAndExecuteTool: async () => ({ ok: false, summary: "Fixture result", output: "Fixture result" }),
+      },
+      agentBridge: {
+        describeCapabilities: async () => "Test",
+        runTask: async () => {
+          delegated++;
+          await done;
+          return { ok: true, summary: "Test", output: "Test" };
+        },
+      },
+    });
+    try {
+      const { sessionId } = await controller.start(chat.id, { consentConfirmed: true, selectedApps: ["Notes"], allowDelegation: true });
+      assert.ok(sessionId);
+      mock.emitFromBroker({ kind: "toolCall", sessionId, functionCalls: [{ id: "task", name: "run_agent_task", args: { task: "Test" } }] });
+      await waitFor(() => delegated === 1);
+      mock.emitFromBroker({ kind: "toolCall", sessionId, functionCalls: ["click1", "click2", "click3", "queued"].map(id => ({
+        id, name: "desktop_click", args: { ref: `@s1:${id}` },
+      })) });
+      await waitFor(() => controller.snapshot(chat.id).paused);
+      const error = (id: string) => mock.sentToolResponses.find(r => r.id === id)?.response.error;
+      assert.equal(error("task"), "Stopped while running. Part of it may have completed; check before repeating.");
+      assert.equal(error("queued"), "Not run. Automation paused.");
+    } finally {
+      finishTask();
+      await controller.stop(chat.id);
+    }
+  });
+
   it("bounds activity, rejects imported free text and cannot retry a prior chat request", () => {
     const chat = addTestChat();
     const state = user(LOCAL_USER);
