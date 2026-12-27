@@ -1,16 +1,17 @@
 // What the app's own tiles show, on the front and on the back, at every size. Each one answers from what the app already has.
 // A large number is always something that needs the person. How much there is of something is in small type beside the name.
 import type { CalendarEvent, TileContent, TileSize } from "@unswitch/cards/tiles";
-import { SmallBack, SmallFront, TileBoxes, TileCounted, TileCovers, type TileFaces, TileFigure, TileIcons, TileQuiet, TileRows, type TileRow, type TileSide, TileSpot } from "@unswitch/cards/tiles/react";
+import { SmallBack, SmallFront, TileBoxes, TileCounted, type TileFaces, TileFigure, TileIcons, TileQuiet, TileRows, type TileRow, type TileSide, TileSpot } from "@unswitch/cards/tiles/react";
 import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { fileKind, readableMarkdown } from "@shared/cards";
+import { readableMarkdown } from "@shared/cards";
 import type { AppTileName, StartTile } from "@shared/start-layout";
 import { classifyTodayInbox, todayItemState } from "@shared/today-inbox";
 import { startThemeOf, themeChoiceFor, themeColorOf, type TodayView } from "@shared/types";
 import { PLACES } from "@/app/places";
 import { AppIcon } from "@/design/icons";
+import { FileCovers } from "@/features/files/FileCover";
 import { useLiveTile } from "@/features/pages/livePages";
 import { ProjectMark } from "@/features/projects/shared";
 import { jobState, jobTitle } from "@/features/today/jobText";
@@ -216,8 +217,8 @@ export function useOwnTiles(tiles: readonly StartTile[], view: TodayView | undef
       if (size === "small") return small("files", { back: all[0]?.title });
       if (!all.length) return quiet("files", size, t("files.empty"), t("files.emptyHint"));
       const shown = size === "medium" ? 1 : size === "wide" ? 3 : 4;
-      const covers = all.slice(0, shown * 2).map(file => ({ id: file.id, kind: fileKind(file), title: file.title, line: relativeTime(file.createdAt, locale) }));
-      const page = (index: number): TileSide => ({ id: `page-${index}`, body: <TileCovers covers={covers.slice(index * shown, (index + 1) * shown)} columns={size === "large" ? 2 : shown} /> });
+      const covers = all.slice(0, shown * 2);
+      const page = (index: number): TileSide => ({ id: `page-${index}`, body: <FileCovers files={covers.slice(index * shown, (index + 1) * shown)} columns={size === "large" ? 2 : shown} /> });
       return { ...(all.length > shown ? { count: String(all.length) } : {}), sides: [page(0), covers.length > shown ? page(1) : undefined] };
     },
 
