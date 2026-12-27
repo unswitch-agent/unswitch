@@ -1,18 +1,21 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { archiveToolOutput, clearContextArchive, deleteArchivedChat, listArchivedEntries, searchArchivedOutputs } from "../server/engine/context-archive.ts";
 import { artifactRoutes } from "../server/routes/artifacts.ts";
+import { projectRoutes } from "../server/routes/projects.ts";
 import { openAudioFile, writeAudioFile } from "../server/store/audio.ts";
 import { chatFilePath, readChatFile, resolveEmailAttachments, storeChatFile } from "../server/store/chat-files.ts";
-import { DATA_DIR, LOCAL_USER, user } from "../server/store/db.ts";
+import { _reloadFromDiskForTest, DATA_DIR, flush, LOCAL_USER, user } from "../server/store/db.ts";
 import { exportUserDataZip } from "../server/store/data-transfer.ts";
+import { _setWritePrivateHooksForTest } from "../server/store/private.ts";
 import { seal, setSealingKey, SEAL_OVERHEAD } from "../server/store/sealed.ts";
 import { verifyArchive } from "../server/store/sealed-archive.ts";
 import { readBlob, writeBlob } from "../server/store/sealed-blobs.ts";
 import { readZipArchive } from "../server/store/zip-archive.ts";
+import { rejectReplacement } from "./helpers/storage-failure.ts";
 
 const marker = "SYNTHETIC-CONTENT-91674";
 const chunk = 256 * 1024;
@@ -72,6 +75,67 @@ test("encrypted blobs preserve connector bytes, downloads, export, and cross-chu
   writeFileSync(file, old.subarray(0, -1));
   assert.throws(() => openAudioFile(id, "mp3"));
   writeFileSync(file, old);
+});
+
+test("a file keeps its bytes until its deletion is saved", async t => {
+  t.after(() => _setWritePrivateHooksForTest(null));
+  const chatId = "deletions", projectId = "prj_deletions";
+  const setup = user(LOCAL_USER);
+  setup.settings.notes = { provider: "obsidian" };
+  setup.projects.push({ id: projectId, name: "Fixture", description: "", instructions: "", personality: null, tint: "sage", createdAt: 1, updatedAt: 1 });
+  setup.chats.push({ id: chatId, title: "Fixture", projectId, createdAt: 1, updatedAt: 1, model: null,
+    pinned: false, memoryPaused: false, running: false, waiting: null, preview: "" });
+  const payload = Buffer.from(marker);
+  const add = () => {
+    const state = user(LOCAL_USER);
+    const file = storeChatFile(state, chatId, "fixture.txt", "text/plain", payload, "upload");
+    const id = "art_" + randomBytes(8).toString("hex");
+    const audio = writeAudioFile(id, "mp3", payload);
+    state.artifacts.push({ id, chatId, projectId, kind: "audio", title: "Fixture", createdAt: 1,
+      audio: { seconds: 1, bytes: payload.length, format: "mp3", transcript: [] } });
+    flush();
+    return { ids: [file.id, id], paths: [chatFilePath(file.id), audio] };
+  };
+  const post = (ids: string[]) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
+  const ways: ((ids: string[]) => Promise<number[]>)[] = [
+    ids => Promise.all(ids.map(async id => (await artifactRoutes.request("/artifacts/" + id, { method: "DELETE" })).status)),
+    async ids => [(await artifactRoutes.request("/artifacts/batch-delete", post(ids))).status],
+    async () => [(await projectRoutes.request("/projects/" + projectId, { method: "DELETE" })).status],
+  ];
+  const failSaves = () => _setWritePrivateHooksForTest({ onFileFsync: path => {
+    if (path === join(DATA_DIR, "state.enc")) throw new Error("Disk full");
+  } });
+
+  const stuck = add();
+  const restore = rejectReplacement(stuck.paths[0]!);
+  const batch = async () => (await artifactRoutes.request("/artifacts/batch-delete", post(stuck.ids))).json();
+  assert.deepEqual(await batch(), { ok: false, deletedIds: [stuck.ids[1]], failedIds: [stuck.ids[0]] });
+  restore();
+  assert.deepEqual(await batch(), { ok: true, deletedIds: stuck.ids, failedIds: [] });
+  assert.deepEqual(stuck.paths.map(path => existsSync(path)), [false, false]);
+
+  for (const remove of ways) {
+    const { ids, paths } = add();
+    failSaves();
+    assert.ok((await remove(ids)).every(status => status === 500));
+    assert.deepEqual(paths.map(path => existsSync(path)), [true, true]);
+
+    // After a restart the saved profile still names both, and both are there.
+    _setWritePrivateHooksForTest(null);
+    _reloadFromDiskForTest();
+    assert.ok(ids.every(id => user(LOCAL_USER).artifacts.some(artifact => artifact.id === id)));
+    const { zip } = await exportUserDataZip(LOCAL_USER);
+    const entries = readZipArchive(zip, { maxEntries: 100, maxEntryBytes: 2 ** 22, maxZipBytes: 2 ** 23, maxTotalUncompressedBytes: 2 ** 23 });
+    assert.deepEqual(entries.find(e => e.path === "files/" + ids[0])?.data, payload);
+    assert.deepEqual(entries.find(e => e.path === `audio/${ids[1]}.mp3`)?.data, payload);
+
+    // Without a restart, trying again finishes the removal.
+    failSaves();
+    await remove(ids);
+    _setWritePrivateHooksForTest(null);
+    assert.ok((await remove(ids)).every(status => status === 200));
+    assert.deepEqual(paths.map(path => existsSync(path)), [false, false]);
+  }
 });
 
 test("blob creation cannot replace another file, swap identities, or accept an unsealed payload", () => {

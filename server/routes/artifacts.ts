@@ -5,13 +5,13 @@ import { existsSync } from "node:fs";
 import { Hono } from "hono";
 import { OFFICE_MIME, officeFormat, officeName } from "../../shared/office.ts";
 import { audioFile, openAudioFile } from "../store/audio.ts";
-import { removeArtifact } from "../store/artifacts.ts";
+import { finishRemoval, removeArtifact } from "../store/artifacts.ts";
 import { MAX_CONNECTOR_FILE_BYTES } from "../../shared/connector-files.ts";
 import { hasPdfMagic, isPdfAttachment, MAX_PDF_EXTRACT_BYTES, renderPdfPreview } from "../documents/pdf.ts";
 import { evictArtifactSearchText, searchArtifacts } from "../files/artifact-search.ts";
 import { scrubLearningForDeletedSource } from "../learning/store.ts";
 import { availableFileBytes, chatFilePath, FileQuotaError, openChatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
-import { emit, flush, flushIfDirty, LOCAL_USER, save, user } from "../store/db.ts";
+import { emit, LOCAL_USER, save, user } from "../store/db.ts";
 import { readUpload } from "./uploads.ts";
 import { parseJsonObject } from "./validation.ts";
 
@@ -58,9 +58,8 @@ artifactRoutes.post("/artifacts/batch-delete", async (c) => {
   if (!ids) return c.json({ error: "Select between 1 and 500 files to delete." }, 400);
 
   const state = user(uid);
-  const deletedIds: string[] = [];
+  let deletedIds: string[] = [];
   const failedIds: string[] = [];
-  let removedAny = false;
 
   for (const id of ids) {
     const artifact = state.artifacts.find((a) => a.id === id);
@@ -70,21 +69,20 @@ artifactRoutes.post("/artifacts/batch-delete", async (c) => {
       continue;
     }
     try {
-      removeArtifact(uid, artifact, { deferSave: true });
+      removeArtifact(uid, artifact);
       evictArtifactSearchText(id);
       deletedIds.push(id);
-      removedAny = true;
     } catch {
       failedIds.push(id);
     }
   }
 
-  if (removedAny) {
-    try {
-      flush();
-    } catch {
-      return c.json({ error: "Could not finish removing the saved files. Try again." }, 500);
-    }
+  try {
+    const left = new Set(finishRemoval());
+    failedIds.push(...deletedIds.filter(id => left.has(id)));
+    deletedIds = deletedIds.filter(id => !left.has(id));
+  } catch {
+    return c.json({ error: "Could not finish removing the saved files. Try again." }, 500);
   }
 
   if (failedIds.length > 0 && deletedIds.length === 0) {
@@ -101,7 +99,7 @@ artifactRoutes.delete("/artifacts/:id", c => {
     if (artifact) removeArtifact(uid, artifact);
     scrubLearningForDeletedSource(uid, { artifactId: id });
     evictArtifactSearchText(id);
-    flushIfDirty();
+    if (finishRemoval().includes(id)) throw new Error("The file is still there.");
   } catch {
     return c.json({ error: "Could not remove the saved file. Try again." }, 500);
   }

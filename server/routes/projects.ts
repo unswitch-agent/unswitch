@@ -2,7 +2,7 @@
 
 import { Hono } from "hono";
 import type { Project } from "../../shared/types.ts";
-import { removeArtifact } from "../store/artifacts.ts";
+import { finishRemoval, removeArtifact } from "../store/artifacts.ts";
 import { purgeProjectLearning } from "../learning/store.ts";
 import { forgetTodayProject } from "../today/store.ts";
 import { deleteProjectDocks } from "../docks/store.ts";
@@ -66,6 +66,7 @@ projectRoutes.delete("/projects/:id", (c) => {
   for (const chat of chats) stopRun(chat.id);
   try {
     for (const artifact of state.artifacts.filter(a => a.projectId === id)) removeArtifact(uid, artifact);
+    if (finishRemoval().length) throw new Error("A file is still there.");
   } catch {
     return c.json({ error: "Could not remove all project files. Try again." }, 500);
   }

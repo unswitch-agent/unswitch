@@ -1,16 +1,21 @@
 import type { Artifact } from "../../shared/types.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
-import { removeAudio } from "./audio.ts";
-import { notifyArtifactMutated, removeChatFile } from "./chat-files.ts";
-import { emit, save, user } from "./db.ts";
+import { audioFile, removeAudio } from "./audio.ts";
+import { chatFilePath, notifyArtifactMutated, removeChatFile } from "./chat-files.ts";
+import { emit, flush, user } from "./db.ts";
 import { retainedTranscript } from "./transcript-privacy.ts";
 
-/** Remove the app-owned copy and its links. A chat can already have been deleted. */
-export function removeArtifact(userId: string, artifact: Artifact, opts?: { deferSave?: boolean }): void {
+/** Removed artifacts whose files are still there, with the user they belonged to. */
+const unfinished = new Map<Artifact, string>();
+
+/** Remove the entry and its links. Call finishRemoval afterwards. A chat can already have been deleted. */
+export function removeArtifact(userId: string, artifact: Artifact): void {
   const state = user(userId);
   const { id, chatId } = artifact;
-  if (artifact.file) removeChatFile(id);
-  if (artifact.kind === "audio") removeAudio(id);
+  // An unknown ID or an unsafe folder must fail before anything changes.
+  if (artifact.file) chatFilePath(id);
+  if (artifact.kind === "audio") audioFile(id);
+  unfinished.set(artifact, userId);
   state.artifacts = state.artifacts.filter(a => a.id !== id);
   const messages = state.messages[chatId] ?? [];
   for (const message of messages) {
@@ -28,5 +33,25 @@ export function removeArtifact(userId: string, artifact: Artifact, opts?: { defe
   }
   emit(userId, { type: "artifact.removed", id });
   notifyArtifactMutated(id);
-  if (!opts?.deferSave) save();
+}
+
+/**
+ * Saves the removals, then deletes the files. A failed save throws and keeps them, because the saved profile still
+ * names them. Returns the IDs whose files could not be deleted. The next call tries again.
+ */
+export function finishRemoval(): string[] {
+  flush();
+  for (const [artifact, userId] of unfinished) {
+    try {
+      // An import can have brought it back.
+      if (!user(userId).artifacts.some(a => a.id === artifact.id)) {
+        if (artifact.file) removeChatFile(artifact.id);
+        if (artifact.kind === "audio") removeAudio(artifact.id);
+      }
+      unfinished.delete(artifact);
+    } catch {
+      // Stays in the list, which the caller reports.
+    }
+  }
+  return [...unfinished.keys()].map(artifact => artifact.id);
 }
