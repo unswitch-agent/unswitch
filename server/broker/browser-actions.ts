@@ -388,7 +388,7 @@ export type BrowserAgentAction =
   | BrowserPointerAction
   | ({ op: "upload" } & BrowserUpload)
   | { op: "type"; ref: string; text: string; clear?: boolean; pressEnter?: boolean; origin?: string; docEpoch?: number }
-  | { op: "select"; ref: string; values: string[] }
+  | { op: "select"; ref: string; values: string[]; origin?: string; docEpoch?: number }
   | { op: "press"; key: string; origin?: string; docEpoch?: number }
   | BrowserScrollAction;
 

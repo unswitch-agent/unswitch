@@ -534,6 +534,9 @@ export function browserTools(): ToolSpec[] {
       live: true,
       readsPrivateData: false,
       readsUntrustedExternal: true,
+      recheckBeforeRun: true,
+      dispatchPolicyKey: permissionKey,
+      targetIdentity: pageTarget,
       description: "Choose option(s) on a native <select> @eN ref (accepts value, label, or 12h/24h time text). For custom dropdowns, use browser_click + browser_snapshot.",
       parameters: obj({
         ref: str({ description: "Exact @eN <select> reference from browser_snapshot." }),
@@ -557,14 +560,7 @@ export function browserTools(): ToolSpec[] {
         const snap = activeScopeOrThrow(ctx);
         const ref = String(args.ref ?? "").trim();
         const values = Array.isArray(args.values) ? args.values.map(String) : [];
-        const result = await getBrokerClient().call<Record<string, unknown>>(
-          "browser.action",
-          { scopeId: snap.scopeId, action: { op: "select", ref, values } },
-          { signal },
-        );
-        if (snap.mode !== "agent" || result.docEpoch !== snap.docEpoch || result.url !== snap.currentUrl) {
-          await syncSnapshot(ctx, snap.scopeId, signal);
-        }
+        const result = await pageAction(ctx, snap, { op: "select", ref, values }, signal);
         const labels = Array.isArray(result.selectedLabels) && result.selectedLabels.length
           ? result.selectedLabels.map(String).join(", ")
           : Array.isArray(result.selected) && result.selected.length
