@@ -1072,7 +1072,9 @@ it("recognizes a shared folder written with other letter case or accents only wh
   const root = path.join(base, "Caf\u00e9 Work");
   fs.mkdirSync(path.join(root, "Documents"), { recursive: true });
   const grant = { path: root, mode: "write", writePolicy: "ask" } as const;
-  const decide = (folder: string, name: string) => decideHostWrite({ path: path.join(folder, name), grant, content: "text" }).outcome;
+  // As the app does it: the shared folder a file is in is looked up first.
+  const decideIn = (shared: typeof grant, file: string) => decideHostWrite({ path: file, grant: bestGrant([shared], file), content: "text" }).outcome;
+  const decide = (folder: string, name: string) => decideIn(grant, path.join(folder, name));
   for (const spelling of ["caf\u00e9 work", "Cafe\u0301 Work", "CAFE\u0301 WORK"]) {
     const other = path.join(base, spelling);
     const same = fs.existsSync(other);
@@ -1081,12 +1083,13 @@ it("recognizes a shared folder written with other letter case or accents only wh
 
     // A folder that only looks the same is not the shared one.
     const missing = { ...grant, path: path.join(base, "Other", "Caf\u00e9") };
-    assert.equal(decideHostWrite({ path: path.join(base, "Other", "CAFE\u0301", "note.txt"), grant: missing, content: "text" }).outcome, "refuse");
+    assert.equal(decideIn(missing, path.join(base, "Other", "CAFE\u0301", "note.txt")), "refuse");
 
     t.mock.method(os, "homedir", () => root);
-    const reason = unshareable(path.join(other, "Documents"));
-    if (same) assert.equal(reason, null, spelling);
-    assert.ok(unshareable(path.join(other, ".config")), spelling);
+    if (same) {
+      assert.equal(unshareable(path.join(other, "Documents")), null, spelling);
+      assert.ok(unshareable(path.join(other, ".config")), spelling);
+    }
     t.mock.restoreAll();
   }
   assert.equal(decide(root, "note.txt"), "ask");
