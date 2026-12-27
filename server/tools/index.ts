@@ -38,8 +38,8 @@ import {
   validateMemoryMapPatch,
 } from "../memory/store.ts";
 import { pdfFormTools } from "./pdf-forms.ts";
-import { attachmentFormat, attachmentText, ocrFallback, onlineOcrParameter, readPdfDocument, startAtParameter } from "../documents/attachment.ts";
-import { hasPdfMagic, isPdfAttachment, pdfPaginationHint, textContinuationHint } from "../documents/pdf.ts";
+import { attachmentFormat, attachmentText, isPdfFile, ocrFallback, onlineOcrParameter, readPdfDocument, startAtParameter } from "../documents/attachment.ts";
+import { pdfPaginationHint, textContinuationHint } from "../documents/pdf.ts";
 import { textWindow } from "../documents/text-window.mjs";
 import { OFFICE_MIME, officeName, SPREADSHEET_FORMATS, type OfficeFormat, type OfficeSource } from "../../shared/office.ts";
 import { spreadsheetPreview } from "../documents/spreadsheet.mjs";
@@ -349,7 +349,7 @@ export const TOOLS: ToolSpec[] = [
       const fallback = ocrFallback(ctx, a.online_ocr, () => chatFile(ctx.userId, ctx.chatId, file.id) === file);
       const startAt = startPosition(a.start_at);
       const maxChars = readRoom(ctx);
-      if (isPdfAttachment(file.title, file.file?.mime) || hasPdfMagic(bytes)) {
+      if (isPdfFile({ name: file.title, mime: file.file?.mime }, bytes)) {
         const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
         const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
         const res = await readPdfDocument(file.title, bytes, { startPage, endPage, startAt, maxChars }, signal, fallback);
@@ -1222,7 +1222,7 @@ export const TOOLS: ToolSpec[] = [
         }
         const bytes = readChatFile(artifact.id);
         try {
-          if (isPdfAttachment(artifact.title, artifact.file.mime) || hasPdfMagic(bytes)) {
+          if (isPdfFile({ name: artifact.title, mime: artifact.file.mime }, bytes)) {
             const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
             const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
             const res = await readPdfDocument(artifact.title, bytes, { startPage, endPage, startAt, maxChars }, signal);

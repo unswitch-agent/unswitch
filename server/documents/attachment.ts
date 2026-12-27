@@ -115,6 +115,12 @@ export function attachmentFormat({ name, mime }: FileInfo) {
   return /\.(docx|xlsx|pptx)$/i.exec(name)?.[1]?.toLowerCase() ?? officeTypes.get(type);
 }
 
+/** A PDF by its name, type or contents. A text file may mention the marker, so its contents don't count. */
+export function isPdfFile(info: FileInfo, bytes: Buffer): boolean {
+  const format = attachmentFormat(info);
+  return format === "pdf" || (format !== "text" && hasPdfMagic(bytes));
+}
+
 /** A text file arrives inline up to a limit. The copy stored in the chat holds the rest. */
 export function inlineTextHint(file: { id: string; text?: string; pagesLabel?: string }, limit: number): string {
   return !file.pagesLabel && file.text?.length === limit && /^art_[a-f0-9]{16}$/.test(file.id)
@@ -128,7 +134,7 @@ export async function attachmentText(info: FileInfo, bytes: Buffer, range: PageR
   const { startAt = 0, maxChars = DEFAULT_READ_CHARS } = range;
   const format = attachmentFormat(info);
   if (!bytes.length || bytes.length > MAX_EMAIL_ATTACHMENT_BYTES) throw new Error("Empty or oversized file.");
-  if (format === "pdf" || hasPdfMagic(bytes)) {
+  if (isPdfFile(info, bytes)) {
     const res = await readPdfDocument(info.name, bytes, { ...range, maxChars }, signal, fallback);
     if (res.ocrNotice) throw new ReadFailure(res.ocrNotice);
     if (!res.ok || res.noText || res.startPage > res.pageCount) throw new Error("No readable PDF text.");

@@ -6,9 +6,9 @@ import { existsSync } from "node:fs";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { foldSearchText } from "../../shared/skill-categories.ts";
 import type { Artifact, ArtifactSearchResponse } from "../../shared/types.ts";
-import { attachmentFormat } from "../documents/attachment.ts";
+import { attachmentFormat, isPdfFile } from "../documents/attachment.ts";
 import { runDocumentWorker } from "../documents/client.ts";
-import { extractPdfText, hasPdfMagic, MAX_PDF_EXTRACT_BYTES } from "../documents/pdf.ts";
+import { extractPdfText, MAX_PDF_EXTRACT_BYTES } from "../documents/pdf.ts";
 import {
   catalogOf,
   chunkText,
@@ -245,7 +245,8 @@ async function extractArtifactBodyText(
     if (Date.now() - budget.startedAt >= EXTRACTION_BUDGET_MS) return "";
   }
 
-  const format = attachmentFormat({ name: artifact.title, mime: file.mime });
+  const info = { name: artifact.title, mime: file.mime };
+  const format = attachmentFormat(info);
   const isPdf = format === "pdf";
   const isOffice = format === "docx" || format === "xlsx" || format === "pptx";
 
@@ -269,7 +270,7 @@ async function extractArtifactBodyText(
   let bytes: Buffer | undefined;
   try {
     bytes = readChatFile(artifact.id);
-    if (plainText && !hasPdfMagic(bytes)) {
+    if (plainText && !isPdfFile(info, bytes)) {
       if (bytes.length > MAX_PLAIN_TEXT_BYTES) {
         setCachedText(artifact.id, fingerprint, "");
         return "";
@@ -284,7 +285,7 @@ async function extractArtifactBodyText(
       return clean;
     }
 
-    if (isPdf || hasPdfMagic(bytes)) {
+    if (isPdfFile(info, bytes)) {
       if (budget.binaryCount >= MAX_BINARY_EXTRACTIONS_PER_REQUEST || Date.now() - budget.startedAt >= EXTRACTION_BUDGET_MS) {
         return "";
       }
