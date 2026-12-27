@@ -96,6 +96,13 @@ export class BrokerGrants {
       [row.permission.provider, row.permission.category, row.permission.purpose].every(v => typeof v === "string"));
   }
 
+  /** Whether this is saved for chats with the credential that is stored now. It never asks. */
+  saved(scope: Scope, enrollment: unknown): boolean {
+    if (this.vault.locked || !enrollment) return false;
+    const ids = [null, EVERYWHERE].map(reach => digest([scope, reach, enrollment]));
+    return this.entries().some(row => ids.includes(row.digest));
+  }
+
   snapshot(): DispatchPermissions {
     if (this.vault.locked) throw new Error("Unlock the vault to see saved permissions.");
     return { pending: this.review?.permission ?? null, saved: [

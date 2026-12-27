@@ -162,24 +162,43 @@ export class SpeechPlayer {
     this.closed = true;
   }
 
+  /** Says it on this computer. Someone who chose ElevenLabs hears the natural voice first, and the computer's own only where that one can't speak. */
   private async localPlayback(text: string, locale: string, signal: AbortSignal): Promise<PreparedAudio> {
+    const natural = this.provider === "elevenlabs" ? kokoroDefaults.get(locale) : undefined;
     const voice = localDeviceVoice(locale);
-    if (voice) return { kind: "device", voice };
-    const localVoice = kokoroDefaults.get(locale);
-    if (this.provider !== "elevenlabs" || !localVoice) return null;
-    const audio = await speak(text, localVoice, signal, "kokoro", undefined, true);
-    return audio?.kind === "buffer" ? { kind: "buffer", buffer: await this.ctx.decodeAudioData(audio.data) } : null;
+    if (natural) {
+      try {
+        const audio = await speak(text, natural, signal, "kokoro", undefined, true);
+        if (audio?.kind === "buffer") return { kind: "buffer", buffer: await this.ctx.decodeAudioData(audio.data) };
+      } catch (err) {
+        if (signal.aborted || !voice) throw err;
+      }
+    }
+    return voice ? { kind: "device", voice } : null;
+  }
+
+  /** A line without a source is one of the app's own, such as a question. ElevenLabs says it when the server knows the phrase. */
+  private async ownPhrase(text: string, promptLocale: string | undefined, locale: string, signal: AbortSignal): Promise<PreparedAudio> {
+    try {
+      const said = await speak(text, this.voice(promptLocale), signal, "elevenlabs", { ownPhrase: true });
+      if (said?.kind === "pcm-stream") return said;
+      if (said?.kind === "buffer") return { kind: "buffer", buffer: await this.ctx.decodeAudioData(said.data) };
+    } catch (err) {
+      // A question has to be heard, also without a connection.
+      if (signal.aborted) throw err;
+    }
+    return this.localPlayback(text, locale, signal);
   }
 
   private async prepare(text: string, promptLocale: string | undefined, signal: AbortSignal, source?: VoicePlaybackSource): Promise<PreparedEntry> {
     const locale = promptLocale ?? this.locale();
     if (
       (promptLocale && this.provider === "none") ||
-      (this.provider === "elevenlabs" && !source) ||
       (this.provider === "kokoro" && !kokoroDefaults.has(locale))
     ) {
       return { audio: await this.localPlayback(text, locale, signal) };
     }
+    if (this.provider === "elevenlabs" && !source) return { audio: await this.ownPhrase(text, promptLocale, locale, signal) };
     const msgId = sourceMessageId(source);
     if (this.provider === "elevenlabs" && msgId && this.privateMessageId === msgId) {
       return { audio: await this.localPlayback(text, locale, signal), localFallback: "privacy" };

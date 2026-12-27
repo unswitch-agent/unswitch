@@ -1,5 +1,5 @@
-// The person's own Yes for what voice changes in an account. Voice mode shows exactly what is about to happen, a voice on this
-// computer asks about it, and one word or a button answers. The assistant never sees the question and can't answer it.
+// The person's own Yes for what voice changes in an account. Voice mode shows exactly what is about to happen and asks
+// about it, and one word or a button answers. The assistant never sees the question and can't answer it.
 import { useEffect, useRef, useState } from "react";
 import type { Outcome, ScreenQuestion } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";

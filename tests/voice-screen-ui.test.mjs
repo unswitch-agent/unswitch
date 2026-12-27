@@ -35,7 +35,7 @@ const pages = { inbox: { sources: [{ ...known("imap-mail"), checkedAt: now, mess
 const bar = () => $("[data-voice-bar]"), question = () => $(".voice-ask"), editor = () => $(".mail-write .tiptap");
 
 /** The app with voice mode open. `say` is what the microphone hears next. */
-async function talk(t, { path = "/inbox", voiceFor = "c1", speech = "kokoro", beforeSpeech = async () => {}, ...state } = {}) {
+async function talk(t, { path = "/inbox", voiceFor = "c1", speech = "kokoro", beforeSpeech = async () => {}, stays, ...state } = {}) {
   let capture;
   const heard = [];
   let seen;
@@ -44,7 +44,13 @@ async function talk(t, { path = "/inbox", voiceFor = "c1", speech = "kokoro", be
   t.mock.method(globalThis, "fetch", async (url, init) => {
     const { pathname } = new URL(url, "http://localhost");
     if (pathname === "/api/voice/status") return Response.json({ ready: true, stage: "ready", provider: speech, voice: "af_heart", voices: [{ id: "af_heart", name: "Heart", locale: "en" }] });
-    if (pathname === "/api/voice/speak") { await beforeSpeech(); spoken.push(JSON.parse(init.body).text); return new Response(new Uint8Array(4)); }
+    if (pathname === "/api/voice/speak") {
+      await beforeSpeech();
+      const { text, provider } = JSON.parse(init.body);
+      if (text === stays && provider === "elevenlabs") return new Response(null, { status: 204, headers: { "X-Voice-Provider": "device", "X-Voice-Fallback-Reason": "privacy" } });
+      spoken.push(text);
+      return new Response(new Uint8Array(4));
+    }
     if (pathname === "/api/voice/transcribe") return Response.json({ text: heard.shift() ?? "" });
     return normal(url, init);
   });
@@ -548,6 +554,26 @@ describe("a permission that is asked for while voice is a bar", () => {
     await until(asks, "the question is on screen");
     assert.equal(all('[data-pending-review="p1"]').length, 1);
     assert.equal(question(), null);
+  });
+});
+
+describe("another voice than the one that was chosen", () => {
+  it("has its reason in the bar, with the way to change it", async t => {
+    const normal = globalThis.fetch;
+    let trusted;
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (new URL(url, "http://localhost").pathname !== "/api/voice/settings") return normal(url, init);
+      trusted = JSON.parse(init.body);
+      return Response.json({ ok: true, status: {} });
+    });
+    const talked = await talk(t, { speech: "elevenlabs", stays: "Ana wrote about the garden room." });
+    const answer = (id, text) => act(async () => { app.setState({ messages: { c1: [{ id, chatId: "c1", role: "assistant", createdAt: now, status: "done", parts: [{ type: "text", text }] }] } }); });
+    await talked.say("what is new");
+    await answer("a1", "Ana wrote about the garden room.");
+    await until(() => /Spoken locally for privacy/.test(bar().textContent), "the bar says why");
+    await press("Always trust ElevenLabs", bar());
+    assert.equal(trusted.disclosurePolicy, "trust");
+    await until(() => !/Spoken locally/.test(bar().textContent), "the reason is gone");
   });
 });
 

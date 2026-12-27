@@ -21,7 +21,8 @@ export const KOKORO_DEFAULT_VOICES = {
   "pt-BR": "pf_dora",
 } as const satisfies Partial<Record<Locale, string>>;
 
-export type VoicePlaybackSource = { chatId: string; messageId: string } | { preview: true };
+/** Where a sentence comes from. The server checks it before ElevenLabs gets it: a reply, the sample in Settings, or a phrase of the app itself. */
+export type VoicePlaybackSource = { chatId: string; messageId: string } | { preview: true } | { ownPhrase: true };
 
 export type VoiceStage =
   /** The models are not on this computer yet. Nothing is downloaded until the person agrees. */

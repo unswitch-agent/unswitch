@@ -1,6 +1,8 @@
 import type { PageWords } from "./en.ts";
+import { pageVoice } from "../../../shared/locales/voice/bg.ts";
 
 export const pagesBg = {
+  ...pageVoice,
   "change.notAllowed": "Този акаунт не позволява това оттук.",
   "change.gone": "Междувременно е променено или преместено. Обновете страницата и опитайте пак.",
   "change.unsure": "Акаунтът не потвърди промяната. Проверете там, преди да опитате пак.",
@@ -137,11 +139,6 @@ export const pagesBg = {
   "event.calendar": "Календар",
   "event.endFirst": "Краят е преди началото.",
   "event.add": "Добавяне на събитие",
-  "event.added": "Събитието е добавено",
-  "event.saved": "Събитието е променено",
-  "event.savedAll": "Всички са променени",
-  "event.deleted": "Събитието е изтрито",
-  "event.deletedAll": "Всички са изтрити",
   "event.deleteOne": "Изтриване само на това",
   "event.deleteAll": "Изтриване на всички",
   "event.which": "Това събитие се повтаря",

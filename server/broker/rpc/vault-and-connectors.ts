@@ -101,6 +101,8 @@ export async function dispatchVaultAndConnectorsRpc(
     }
     case "voice.credentialIdentity":
       return { handled: true, result: deps.vault.credentialIdentity("elevenlabs") };
+    case "voice.speechAllowed":
+      return { handled: true, result: deps.transactions.speechAllowed() };
     case "mcp.credentialIdentity":
       return { handled: true, result: deps.vault.credentialIdentity(`mcp:${mcpServerId(params.serverId)}`) };
     case "voice.beginKeySetup":

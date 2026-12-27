@@ -494,7 +494,8 @@ test("SpeechPlayer uses only matching offline voices or captions for languages o
   await play("kokoro", "bg", ["Да?", "bg"]);
   await play("elevenlabs", "en", ["Не?", "bg"]);
   assert.deepEqual(captions.slice(-2), ["Да?", "Не?"]);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests.at(-1), { text: "Не?", voice: "af_heart", ownPhrase: true, provider: "elevenlabs" });
   assert.equal(spoken.length, 4);
 
   await play("elevenlabs", "pt-BR", ["Olá.", undefined, source]);

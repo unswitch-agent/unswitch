@@ -1,6 +1,8 @@
 import type { PageWords } from "./en.ts";
+import { pageVoice } from "../../../shared/locales/voice/pt-BR.ts";
 
 export const pagesPtBR = {
+  ...pageVoice,
   "change.notAllowed": "Esta conta não permite isso por aqui.",
   "change.gone": "Isto mudou ou saiu do lugar nesse meio-tempo. Atualize a página e tente de novo.",
   "change.unsure": "A conta não confirmou. Verifique nela antes de tentar de novo.",
@@ -137,11 +139,6 @@ export const pagesPtBR = {
   "event.calendar": "Agenda",
   "event.endFirst": "O fim está antes do começo.",
   "event.add": "Adicionar evento",
-  "event.added": "Evento adicionado",
-  "event.saved": "Evento alterado",
-  "event.savedAll": "Todos foram alterados",
-  "event.deleted": "Evento excluído",
-  "event.deletedAll": "Todos foram excluídos",
   "event.deleteOne": "Excluir só este",
   "event.deleteAll": "Excluir todos",
   "event.which": "Este evento se repete",

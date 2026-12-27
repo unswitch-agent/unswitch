@@ -42,7 +42,7 @@ To fork and rebrand the harness:
 
 ## 2. Adding a New Language (Locale)
 
-Use the English files as the key lists and the corresponding `pt-BR.ts` files as complete translation examples. The interface keys are in `src/locales/en/startup.ts`, `src/locales/en/later.ts` and `src/locales/pages/en.ts`. Bulgarian (`bg`) also shows Cyrillic copy and local voice fallback. The steps below use French (`fr`) as an example. Run these commands from the repository root after installing dependencies with `npm ci`.
+Use the English files as the key lists and the corresponding `pt-BR.ts` files as complete translation examples. The interface keys are in `src/locales/en/startup.ts`, `src/locales/en/later.ts` and `src/locales/pages/en.ts`. What Voice Mode says by itself is in `shared/locales/voice/en.ts`, because the server recognizes those phrases. Bulgarian (`bg`) also shows Cyrillic copy and local voice fallback. The steps below use French (`fr`) as an example. Run these commands from the repository root after installing dependencies with `npm ci`.
 
 | Command | What it checks |
 | --- | --- |

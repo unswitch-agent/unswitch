@@ -1,8 +1,10 @@
 // Words that only the Calendar, Inbox and Tasks pages need. They are apart from the main catalog so the app doesn't load
 // them at startup. Every other language has the same keys.
 import type { Message, PluralMessage } from "../../../shared/i18n.ts";
+import { pageVoice } from "../../../shared/locales/voice/en.ts";
 
 export const pagesEn = {
+  ...pageVoice,
   // Changes in general
   "change.notAllowed": "This account can’t do that from here.",
   "change.gone": "It changed or moved in the meantime. Update the page and try again.",
@@ -143,11 +145,6 @@ export const pagesEn = {
   "event.calendar": "Calendar",
   "event.endFirst": "The end is before the start.",
   "event.add": "Add event",
-  "event.added": "Event added",
-  "event.saved": "Event changed",
-  "event.savedAll": "All of them changed",
-  "event.deleted": "Event deleted",
-  "event.deletedAll": "All of them deleted",
   "event.deleteOne": "Delete this one",
   "event.deleteAll": "Delete all of them",
   "event.which": "This event repeats",

@@ -253,7 +253,10 @@ function VoiceSession({ voiceFor, onClose }: { voiceFor: string; onClose: () => 
       <Button onClick={s.retryMic}>{t("common.tryAgain")}</Button>
     </div>;
     const note = s.note && !asking && <p className="flex items-start gap-2 text-sm text-ink-2" role="alert"><CircleAlert className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />{s.note}</p>;
-    const panel = !asking && (!inView && connectCard || problem || sendAgain || note || fileList || reply && detailsOpen && <AssistantMessage message={reply} inVoice /> || quicker);
+    const replyPanel = reply && detailsOpen && <AssistantMessage message={reply} inVoice />;
+    // Another voice than the one that was chosen needs its reason here too.
+    const otherVoice = fallbackReason && <VoiceFallbackNotice reason={fallbackReason} trusting={s.trustingElevenLabs} onTrust={() => void s.trustElevenLabs()} compact />;
+    const panel = !asking && (!inView && connectCard || problem || sendAgain || note || fileList || (replyPanel || otherVoice) && <>{replyPanel}{otherVoice}</> || quicker);
     const starting = !s.ready || s.mic === "starting";
     const canStop = s.ready && s.mic === "on" && (s.phase === "thinking" || s.phase === "speaking") && !s.transcribing;
     // A question comes before the message it is about, so nothing is written down meanwhile.

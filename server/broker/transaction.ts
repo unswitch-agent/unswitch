@@ -33,6 +33,7 @@ export function checkApplicationData(value: unknown, vault?: EncryptedVaultStore
 
 // The standard JPEG compression tables (ITU T.81, tables K.5 and K.6) contain these bytes in
 // order. As text they read as a bot token, so a scan refused nearly every photo.
+const SPEECH = { provider: "ElevenLabs", purpose: "Speech synthesis", category: "Text" };
 const JPEG_TABLE_TEXT = Buffer.from("56789:CDEFGHIJSTUVWXYZcdefghijstuvwxyz", "latin1");
 
 function withoutJpegTables(bytes: Buffer) {
@@ -129,6 +130,11 @@ export class TransactionReview {
     this.inspect(operation);
     if (origin && use && await this.grants.site(origin, use, page, () => transactionPreview("Browser interaction", { url, operation }), signal)) return;
     await this.confirm("Browser interaction", { url, operation }, signal, this.grants.unattended);
+  }
+
+  /** Whether ElevenLabs gets text without a question to the person first. */
+  speechAllowed(): boolean {
+    return this.grants.saved(SPEECH, this.vault.credentialIdentity("elevenlabs"));
   }
 
   private permit(scope: Parameters<BrokerGrants["require"]>[0], enrollment: () => unknown, signal: AbortSignal) {
@@ -381,7 +387,7 @@ export class TransactionReview {
         return; // The adapter resolves the enrolled recipient and actual translated notice first.
       case "http.elevenlabs":
         this.inspect({ path: params.path, body: params.body });
-        if (params.body && !params.apiKeyOverride) return this.permit({ provider: "ElevenLabs", purpose: "Speech synthesis", category: "Text" },
+        if (params.body && !params.apiKeyOverride) return this.permit(SPEECH,
           () => this.vault.credentialIdentity("elevenlabs"), signal);
         return;
       case "http.garmin":

@@ -99,7 +99,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   const { api } = await import("../src/lib/api.ts");
 
   let capture, transcript;
-  const transcriptions = [], deviceSpoken = [], played = [];
+  const transcriptions = [], deviceSpoken = [], kokoroSpoken = [], played = [];
   window.speechSynthesis = Object.assign(new EventTarget(), {
     getVoices: () => ["en-US", "pt-BR", "bg-BG"].map(lang => ({ lang, localService: true })),
     speak(utterance) { deviceSpoken.push([utterance.lang, utterance.text]); setTimeout(() => utterance.onend?.(), 20); },
@@ -156,6 +156,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     if (url === "/api/voice/speak") {
       const body = JSON.parse(options.body);
       if (body.provider === "elevenlabs") cloudReplies.push(body);
+      if (body.localFallback) kokoroSpoken.push(body.text);
       spoken.push(body.text);
       spokenVoices.push(body.voice);
       if (audioGate) await audioGate;
@@ -710,12 +711,15 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     const prior = cloudReplies.length, local = deviceSpoken.length;
     await say(question, 700);
     await waitFor(listening);
-    assert.equal(deviceSpoken.length, local + 1);
-    assert.equal(cloudReplies.length, prior);
+    // The question is the app's own phrase, so it needs no chat and has the same voice as the reply.
+    assert.equal(cloudReplies.length, prior + 1);
+    assert.equal(cloudReplies.at(-1).ownPhrase, true);
+    assert.equal(cloudReplies.at(-1).chatId, undefined);
+    assert.equal(deviceSpoken.length, local);
     assert.equal(dialog().textContent.includes(locale === "en" ? "Spoken locally for privacy." : "Lido localmente por privacidade."), false);
     await say(answer, 300);
     await waitFor(() => decisions.at(-1)?.partId === part.id);
-    assert.equal(cloudReplies.length, prior);
+    assert.equal(cloudReplies.length, prior + 1);
     await act(async () => display(part, final));
     await waitFor(() => cloudReplies.at(-1)?.text === final);
     assert.equal(cloudReplies.at(-1).chatId, chatId);
@@ -808,7 +812,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     await waitFor(() => dialog()?.textContent.includes("Ready when you are"));
     await act(async () => delay(430));
     const cloudBefore = cloudReplies.length;
-    const localBefore = deviceSpoken.length;
+    const localBefore = kokoroSpoken.length, deviceBefore = deviceSpoken.length;
     await say("Read mixed reply", 700);
     await waitFor(() => useApp.getState().chats[0]?.running === true);
     await act(async () => {
@@ -823,13 +827,13 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
         },
       });
     });
-    await waitFor(() => deviceSpoken.some(([, txt]) => txt === s3));
+    await waitFor(() => kokoroSpoken.includes(s3));
     assert.ok(dialog().textContent.includes("Local voice · Privacy"), "header pill reflects active privacy fallback");
     assert.ok(dialog().textContent.includes("Spoken locally for privacy."));
     assert.ok(button("Always trust ElevenLabs"), "Voice Mode renders click-only Always trust ElevenLabs button");
     assert.equal(cloudReplies.slice(cloudBefore).some((c) => c.text === s3), false, "same reply must not ping-pong back to ElevenLabs after privacy fallback");
-    assert.ok(deviceSpoken.slice(localBefore).some(([, txt]) => txt === s2));
-    assert.ok(deviceSpoken.slice(localBefore).some(([, txt]) => txt === s3));
+    assert.deepEqual(kokoroSpoken.slice(localBefore), [s2, s3]);
+    assert.equal(deviceSpoken.length, deviceBefore, "the computer's own voice isn't needed while Kokoro can speak");
 
     // Clicking "Always trust ElevenLabs" persists trust via PUT /api/voice/settings and clears the privacy banner.
     const putsBefore = voiceSettingsPuts.length;

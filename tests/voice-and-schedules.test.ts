@@ -560,7 +560,7 @@ describe("Voice TTS provider settings (Kokoro default + ElevenLabs streaming)", 
       } finally { release(); frameHook.mock.restore(); rejectPcm = false; }
     }
     // The broker already accepted these requests. Hold its credential lookup before the provider receives any text.
-    for (const change of ["provider", "evidence", "assistantMessages", "newToken", "none"]) {
+    for (const change of ["provider", "evidence", "assistantMessages", "newToken", "newTokenInSentence", "none"]) {
       assert.equal((await reqJson("PUT", "/api/voice/settings", { provider: "elevenlabs" })).status, 200);
       let reached!: () => void, resume!: () => void;
       const waiting = new Promise<void>(resolve => { reached = resolve; });
@@ -585,10 +585,14 @@ describe("Voice TTS provider settings (Kokoro default + ElevenLabs streaming)", 
         if (change === "newToken") {
           evidence[chat.id] = { ...prevEvidence, tokens: [...prevEvidence.tokens, ["SECRET99", "mail"]] };
         }
+        if (change === "newTokenInSentence") {
+          evidence[chat.id] = { ...prevEvidence, tokens: [...prevEvidence.tokens, ["after dispatch", "mail"]] };
+        }
         resume();
         const res = await pending;
-        const expectedStatus = change === "provider" ? 502 : (change === "evidence" || change === "newToken") ? 204 : 200;
-        const expectedSent = change === "none" || change === "assistantMessages";
+        // What the turn read meanwhile is compared with the sentence too, and only a match keeps it on this computer.
+        const expectedStatus = change === "provider" ? 502 : (change === "evidence" || change === "newTokenInSentence") ? 204 : 200;
+        const expectedSent = expectedStatus === 200;
         assert.equal(res.status, expectedStatus);
         assert.equal(seenTtsModelIds.length - count, Number(expectedSent));
       } finally {
@@ -608,7 +612,7 @@ describe("Voice TTS provider settings (Kokoro default + ElevenLabs streaming)", 
 
     assert.deepEqual(seenTtsText.slice(firstSentence), [
       VOICE_PREVIEW_TEXT.en, VOICE_PREVIEW_TEXT["pt-BR"], "Hello streaming world!",
-      "Fallback MP3 test.", "Fallback MP3 test.", "Queued sentence.", "Queued sentence.", "Queued after dispatch.", "Queued after dispatch.",
+      "Fallback MP3 test.", "Fallback MP3 test.", "Queued sentence.", "Queued sentence.", "Queued after dispatch.", "Queued after dispatch.", "Queued after dispatch.",
     ]);
 
     // After a consent prompt plays locally, streaming sentences (headings, colons+newlines, URLs) + mid-turn

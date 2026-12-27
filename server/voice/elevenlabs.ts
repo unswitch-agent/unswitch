@@ -335,6 +335,8 @@ export function explainElevenLabsError(
 const recordingEnrollment = new AsyncLocalStorage<string>();
 
 export const elevenLabsEnrollment = () => getBrokerClient().call<string | null>("voice.credentialIdentity");
+/** False also when the vault can't say. The text is then spoken on this computer. */
+export const elevenLabsSpeechAllowed = () => getBrokerClient().call<boolean>("voice.speechAllowed").catch(() => false);
 
 /** One shared credential, with a separate disclosure decision for each audio plugin. */
 export function elevenLabsPluginDisclosure(pluginId: (typeof ELEVENLABS_DISCLOSURE_PLUGINS)[number]) {

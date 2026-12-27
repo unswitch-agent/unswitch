@@ -33,6 +33,7 @@ import {
   ELEVENLABS_VOICES,
   elevenLabsEnrollment,
   elevenLabsKeyHint,
+  elevenLabsSpeechAllowed,
   getAvailableElevenLabsVoices,
   hasElevenLabsKey,
   isElevenLabsDisclosureTrusted,
@@ -44,9 +45,12 @@ import {
 } from "./elevenlabs.ts";
 import { LOCAL_SYNTHESIS } from "./config.mjs";
 import { hasSynthesisReady, hasWhisperOnDisk, prepareVoice, speak, transcribe, voiceStatus } from "./engine.ts";
+import { isOwnPhrase } from "./own-phrases.ts";
 import { decodePcm16, decodeWav, encodeWav, resample } from "./wav.ts";
 
 const uid = LOCAL_USER;
+/** How often one sentence is checked while the chat keeps reading new things. */
+const MAX_CHECKS = 3;
 const localProvider: VoiceTtsProvider = LOCAL_SYNTHESIS ? "kokoro" : "none";
 const activeLocale = () => user(uid).settings.locale;
 
@@ -329,8 +333,10 @@ voiceRoutes.post("/speak", async (c) => {
     }
     const trustedPlayback = isElevenLabsDisclosureTrusted(playbackChoice, enrollment);
     const chat = typeof body.chatId === "string" ? findChat(state, body.chatId) : undefined;
-    const evidence = chatDisclosureEvidence(state, chat, true);
-    const preview = body.preview === true && body.chatId === undefined && body.messageId === undefined;
+    let evidence = chatDisclosureEvidence(state, chat, true);
+    const fixed = body.chatId === undefined && body.messageId === undefined;
+    const preview = body.preview === true && fixed;
+    const ownPhrase = body.ownPhrase === true && fixed && !preview;
     const hasMessageTarget = typeof body.chatId === "string" && body.chatId.length > 0;
     const localPlayback = (reason?: VoiceLocalFallbackReason, detail?: string) => {
       if (!preview && hasMessageTarget) {
@@ -345,11 +351,13 @@ voiceRoutes.post("/speak", async (c) => {
         },
       });
     };
-    type RejectReason = "preview" | "waiting" | "evidence" | "sentence-mismatch";
+    type RejectReason = "preview" | "own-phrase" | "waiting" | "evidence" | "sentence-mismatch";
     const replyRejectionReason = (): RejectReason | null => {
       if (preview) return text === VOICE_PREVIEW_TEXT[activeLocale()] ? null : "preview";
+      if (ownPhrase) return isOwnPhrase(text, activeLocale()) ? null : "own-phrase";
       if (!chat || chat.waiting) return "waiting";
-      if (!evidence.allowed()) return "evidence";
+      // Always trust leaves out every comparison with what the chat has read, so it doesn't matter here whether all of that is known.
+      if (!trustedPlayback && !evidence.allowed()) return "evidence";
       const message = state.messages[chat.id]?.find(m => m.id === body.messageId && m.role === "assistant");
       // Delegated replies can only be relayed through Live's per-session answer grant.
       if (message?.liveDelegation) return "evidence";
@@ -366,40 +374,49 @@ voiceRoutes.post("/speak", async (c) => {
       if (reject === "evidence") return "privacy";
       return preview || hasMessageTarget ? "unverified-reply" : undefined;
     };
-    const initialReject = replyRejectionReason();
-    if (initialReject) return localPlayback(fallbackReasonForReject(initialReject), initialReject);
-    const risk = preview
-      ? "low"
-      : await assessDisclosure(
-          { operation: "speech-playback", outgoing: text, intent: "", destination: "ElevenLabs", sources: evidence.sources },
-          false,
-          c.req.raw.signal,
-          evidence.privateTokens, false, true, trustedPlayback,
-        );
-    if (risk !== "low") return localPlayback("privacy", `privacy-risk:${risk}`);
-    const postRiskReject = replyRejectionReason();
-    if (postRiskReject) return localPlayback(fallbackReasonForReject(postRiskReject), postRiskReject);
     const voiceId = resolveElevenLabsVoiceId(typeof body.voice === "string" ? body.voice : active.voiceId, active.voices);
-    try {
-      const speak = () => withElevenLabsEnrollment(enrollment, () =>
-        streamElevenLabsSpeech(text, voiceId, undefined, c.req.raw.signal, () => {
-          if (!cloudPlaybackCurrent()) throw new Error("The speech provider changed.");
-          if (replyRejectionReason() !== null) throw new Error("This reply now needs local playback.");
-        }),
-      );
-      const result = await (chat ? withChatDispatch(chat.id, speak) : speak());
-      const headers: Record<string, string> = {
-        "Content-Type": result.contentType,
-        "Cache-Control": "no-store",
-        "X-Voice-Provider": "elevenlabs",
-      };
-      if (result.sampleRate) headers["X-Sample-Rate"] = String(result.sampleRate);
-      return new Response(result.stream, { status: 200, headers });
-    } catch (err) {
-      const postErrorReject = replyRejectionReason();
-      if (postErrorReject) return localPlayback(fallbackReasonForReject(postErrorReject), postErrorReject);
-      console.warn("[voice] elevenlabs speak failed:", scrubLogMessage(err));
-      return c.json({ error: plainError(err, "ElevenLabs could not read that aloud.") }, 502);
+    // The app's own phrase never makes the vault ask. It can be a question itself, and would have to wait behind the other one.
+    if (ownPhrase && (replyRejectionReason() || !(await elevenLabsSpeechAllowed()))) return localPlayback();
+    for (let checks = 1; ; checks++) {
+      evidence = chatDisclosureEvidence(state, chat, true);
+      // While a reply is spoken, its turn goes on reading. The sentence is then checked again with that included, and isn't sent before.
+      const readMeanwhile = (reject: RejectReason | null) => reject === "evidence" && checks < MAX_CHECKS && chatDisclosureEvidence(state, chat, true).allowed();
+      const initialReject = replyRejectionReason();
+      if (initialReject) return localPlayback(fallbackReasonForReject(initialReject), initialReject);
+      const risk = preview || ownPhrase
+        ? "low"
+        : await assessDisclosure(
+            { operation: "speech-playback", outgoing: text, intent: "", destination: "ElevenLabs", sources: evidence.sources },
+            false,
+            c.req.raw.signal,
+            evidence.privateTokens, false, true, trustedPlayback,
+          );
+      if (risk !== "low") return localPlayback("privacy", `privacy-risk:${risk}`);
+      const postRiskReject = replyRejectionReason();
+      if (readMeanwhile(postRiskReject)) continue;
+      if (postRiskReject) return localPlayback(fallbackReasonForReject(postRiskReject), postRiskReject);
+      try {
+        const speak = () => withElevenLabsEnrollment(enrollment, () =>
+          streamElevenLabsSpeech(text, voiceId, undefined, c.req.raw.signal, () => {
+            if (!cloudPlaybackCurrent()) throw new Error("The speech provider changed.");
+            if (replyRejectionReason() !== null) throw new Error("This reply now needs local playback.");
+          }),
+        );
+        const result = await (chat ? withChatDispatch(chat.id, speak) : speak());
+        const headers: Record<string, string> = {
+          "Content-Type": result.contentType,
+          "Cache-Control": "no-store",
+          "X-Voice-Provider": "elevenlabs",
+        };
+        if (result.sampleRate) headers["X-Sample-Rate"] = String(result.sampleRate);
+        return new Response(result.stream, { status: 200, headers });
+      } catch (err) {
+        const postErrorReject = replyRejectionReason();
+        if (readMeanwhile(postErrorReject)) continue;
+        if (postErrorReject) return localPlayback(fallbackReasonForReject(postErrorReject), postErrorReject);
+        console.warn("[voice] elevenlabs speak failed:", scrubLogMessage(err));
+        return c.json({ error: plainError(err, "ElevenLabs could not read that aloud.") }, 502);
+      }
     }
   }
 
