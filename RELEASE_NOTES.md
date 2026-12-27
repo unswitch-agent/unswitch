@@ -1,9 +1,10 @@
 # Release Notes
 
-## Unreleased
+## v0.1.25
 
 - **Pin a page as its own app.** Calendar, Inbox, Tasks, Notes or any other page can have its own icon in the Dock, taskbar or Home Screen. Press the pin beside the tabs, or on the page's row in the menu, and follow the steps for your browser. The new window always opens on that page. All of Unswitch works in it, with a way back at the top. A new app on an iPhone can now sign in with a pasted link.
 - **Clearer on a paired phone.** Oura, OpenBudget and Telebee now say that you sign in on the computer running Unswitch, instead of opening a page that could not finish. After that they work on the phone too. While you control the Hosted Browser, move a finger to scroll, tap to click, or hold and move to drag. When the computer needs your confirmation, the phone says so. The list of paired browsers shows iPhone, iPad and Android by name.
+- **Voice does more with what is on the page.** Tick emails in the inbox and say "add them as tasks", as you could already type. Naming a message by its sender now finds it too.
 
 ## v0.1.24
 
