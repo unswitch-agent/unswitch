@@ -57,7 +57,7 @@
     "check:formal": "node scripts/check-formal.mjs",
     "prepare": "node scripts/install-git-hooks.mjs && node scripts/build-file-filter.mjs",
     "build:file-filter": "node scripts/build-file-filter.mjs --force",
-    "test": "tsx --no-cache --import ./tests/setup-env.mjs --test --test-concurrency=3 tests/*.test.ts tests/*.test.mjs",
+    "test": "node scripts/run-tests.mjs",
     "reset-data": "tsx --no-cache scripts/reset-data.ts",
     "bench:tokens": "node --import tsx scripts/benchmark-tokens.ts",
     "bench:desktop": "tsx --no-cache scripts/benchmark-desktop.ts",

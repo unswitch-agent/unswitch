@@ -298,6 +298,10 @@ jobs:
   # Its policy-verification job checks the kernel, mutants and proofs, and publish waits for all of it.
   qualify:
     needs: [build-app, build-platform]
+    # GitHub refuses to start a called workflow whose jobs ask for more than this.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
     with:
       release: ${{ startsWith(github.ref, 'refs/tags/v') }}

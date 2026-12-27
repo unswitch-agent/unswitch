@@ -25,6 +25,10 @@ process.env.UNSWITCH_DATA_DIR = dir;
 process.env.UNSWITCH_LOG_DIR = join(dir, "logs");
 process.env.NODE_ENV ||= "test";
 delete process.env.UNSWITCH_MASTER_KEY;
+// tsx is already loaded here, so this test process keeps its transform cache, which starts files much faster.
+// The app always runs without that cache, and so does every process a test starts. The process that only
+// starts the test files has no NODE_TEST_CONTEXT and must not pass this on to them.
+if (process.env.NODE_TEST_CONTEXT) process.env.TSX_DISABLE_CACHE = "1";
 await import("./disposable-keyring.mjs");
 
 process.on("exit", () => {

@@ -11,6 +11,8 @@ export interface OuraStatus {
   tokenHint?: string;
   expiresAt?: number;
   hasRefreshToken: boolean;
+  /** The sign-in started last. An older connection keeps working until it is done. */
+  signIn: "idle" | "waiting" | "failed";
   redirectUri: string;
   developerPortalUrl: string;
   lastCheckedAt?: number;
