@@ -387,7 +387,8 @@ describe("browser-proxy-worker X.509 CA & strict HTTP/TLS parsing", () => {
     assert.equal(stopped, 1);
   });
 
-  it("delivers a large reply as a standalone worker", async t => {
+  // Hosted Browser runs inside WSL2 on Windows, where this worker is a Linux process.
+  it("delivers a large reply as a standalone worker", { skip: process.platform === "win32", timeout: 60_000 }, async t => {
     const script = fileURLToPath(new URL("../server/egress/browser-proxy-worker.mjs", import.meta.url));
     const child = spawn(process.execPath, [script], { stdio: ["pipe", "pipe", "inherit", "pipe"] });
     t.after(() => child.kill("SIGKILL"));
