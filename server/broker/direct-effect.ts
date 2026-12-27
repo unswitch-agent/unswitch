@@ -35,7 +35,7 @@ export function mailEffect(op: unknown, args?: unknown): Exclude<DirectEffect, "
 export function requiresDirectAuthorization(method: string, params: Record<string, unknown>) {
   // Credential verification cannot use a stored account. The broker separately
   // requires explicit credentials and restricts this branch to discovery.
-  return method === "direct.macCalendarOp" || method === "direct.mailOp" || (method === "direct.caldavOp" && params.verifyCredentials === undefined);
+  return method === "direct.macCalendarOp" || method === "direct.dropboxOp" || method === "direct.mailOp" || (method === "direct.caldavOp" && params.verifyCredentials === undefined);
 }
 
 /** The controller commits to the reviewed effect and the exact JSON on the

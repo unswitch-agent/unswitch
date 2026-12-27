@@ -18,6 +18,7 @@ import { callComposioTool } from "../server/connectors/composio/client.ts";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
 import { commitConnectionPolicy } from "../server/connectors/connection-permissions.ts";
 import { buildCalDavCalendarTools, buildICloudCalendarTools, buildVEventIcs, clearCalDavCaches } from "../server/connectors/direct/caldav.ts";
+import { buildDropboxTools } from "../server/connectors/direct/dropbox.ts";
 import { buildICloudDriveTools } from "../server/connectors/direct/icloud-drive.ts";
 import { buildMacCalendarTools, clearMacCalendarCaches } from "../server/connectors/direct/mac-calendar.ts";
 import { syncDirectAccountsFromBroker, syncDirectConnections, upsertDirectSecretAsync } from "../server/connectors/direct/store.ts";
@@ -34,6 +35,7 @@ import { stopEvidence } from "../shared/schedule-stop.ts";
 import type { AppId, ApprovalPart, Chat, ScheduleApproval, ScheduledTask } from "../shared/types.ts";
 import { confirmedBatch } from "./helpers/batch-receipt.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { enrollDropbox, fakeDropbox } from "./helpers/dropbox.ts";
 import { waitsForApproval } from "./helpers/wait-for-approval.ts";
 
 const when = { start: "2026-12-14T09:00:00Z", end: "2026-12-14T10:00:00Z" };
@@ -284,6 +286,56 @@ for (const [app, prefix, build] of [
     await calendarLaws(f, app, prefix, build);
   });
 }
+
+it("Dropbox reads settle after one choice, in chats and in scheduled tasks", { timeout: 30000 }, async t => {
+  const f = setup(t);
+  const paths = ["/Notes.txt"];
+  f.broker.setProviderFetch(async url => {
+    f.sent.push(String(url));
+    const file = { ".tag": "file", name: "Notes.txt", path_display: paths[0], size: 8, rev: "a1c10ce0dd78", is_downloadable: true };
+    if (String(url).endsWith("/files/download")) return new Response("Planning");
+    if (String(url).endsWith("/files/get_metadata")) return Response.json(file);
+    return Response.json({ entries: [file], cursor: "fixture", has_more: false });
+  });
+  await enrollDropbox(t, f.broker.client);
+  Object.assign(connection("dropbox"), { readPolicy: "allow" });
+  assert.match(await readLaw(f, buildDropboxTools, "dropbox_list", {}), /Notes\.txt/);
+  assert.match(await readLaw(f, buildDropboxTools, "dropbox_read", { paths }), /Planning/);
+  const scheduled = () => f.call(buildDropboxTools(), "dropbox_read", { paths }, "once", "automatic");
+  const on = await scheduled();
+  assert.deepEqual([on.error, on.cards.length, on.prompts.length], [undefined, 0, 0], on.text);
+  assert.match(on.text, /Planning/);
+  setScheduledAccess(user(LOCAL_USER), "dropbox", false);
+  const count = f.sent.length;
+  assert.ok((await scheduled()).error, "a schedule stops when its Dropbox access is off");
+  assert.equal(f.sent.length, count);
+});
+
+it("Dropbox changes follow the common rule, alone and in shared folders", { timeout: 60000 }, async t => {
+  const f = setup(t), dropbox = fakeDropbox();
+  f.broker.setProviderFetch(async (url, init) => {
+    const before = dropbox.changes().length, reply = await dropbox.answer(url, init);
+    f.sent.push(...dropbox.changes().slice(before).map(row => row.route));
+    return reply;
+  });
+  await enrollDropbox(t, f.broker.client);
+  const conn = () => ready("dropbox");
+  conn();
+  dropbox.add("/Team", "folder", "", { sharedId: "84528192421" });
+  dropbox.add("/Plan.pdf", "file", "plan");
+  let serial = 0;
+  const next = (path: string) => () => ({ path: path + ++serial + ".md" });
+  const file = () => { const { path } = next("/Old")(); dropbox.add(path, "file", "old"); return { path }; };
+  const edit = () => ({ ...next("/Notes")(), text: "Planning" });
+  await changeLaw(f, "dropbox", buildDropboxTools, "dropbox_save_file", edit);
+  for (const [tool, args] of [
+    ["dropbox_save_file", () => ({ ...next("/Team/Notes")(), text: "Planning" })], ["dropbox_delete", file],
+    ["dropbox_share", () => ({ path: "/Plan.pdf", people: [`friend${++serial}@example.test`] })],
+    ["dropbox_share", () => { dropbox.links.clear(); return { path: "/Plan.pdf", link: "anyone" }; }],
+    ["dropbox_stop_sharing", () => { dropbox.members.set(dropbox.get("/Plan.pdf")!.id, [{ email: "friend@example.test", access: "viewer" }]); return { path: "/Plan.pdf", who: "friend@example.test" }; }],
+  ] as const) await changeLaw(f, "dropbox", buildDropboxTools, tool, args);
+  await scheduledLaw(f, "dropbox", buildDropboxTools, "dropbox_delete", file);
+});
 
 it("iCloud Drive saves follow the common rule without a second broker review", { timeout: 60000, skip: process.platform === "win32" }, async t => {
   const f = setup(t);

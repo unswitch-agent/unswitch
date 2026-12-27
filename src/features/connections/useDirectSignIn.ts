@@ -8,12 +8,16 @@ import { useOAuthPolling } from "./useOAuthPolling";
 
 type Attempt = { id?: string; polling?: boolean };
 type Provider<Input> = {
-  app: "imap-mail" | "caldav-calendar";
+  app: "imap-mail" | "caldav-calendar" | "dropbox";
   failure: MessageKey;
+  /** What the person can fix, by the reason code the runtime sends when sign-in cannot start. */
+  startFailures?: Record<string, MessageKey>;
   status: () => Promise<{ available: boolean }>;
   begin: (input: Input) => Promise<{ id: string; url: string }>;
   poll: (id: string) => Promise<{ status: "waiting" | "error" | "done"; connection?: Connection }>;
   cancel: (id: string) => Promise<unknown>;
+  /** Lets a paired phone or computer finish by pasting the code the provider shows. */
+  enterCode?: (id: string, code: string) => Promise<{ accepted: boolean }>;
   validUrl: (url: URL, input: Input) => boolean;
 };
 
@@ -24,9 +28,11 @@ function cancel(request: Provider<unknown>["cancel"], attempt: Attempt | null) {
   });
 }
 
+export const isOnHost = () => typeof window !== "undefined" && isLoopbackHost(window.location.hostname);
+
 /** Availability checks must not prompt for permission, enumerate accounts or start sign-in. */
-export function useDirectAvailability(selected: boolean, status: Provider<unknown>["status"], timeoutMs?: number) {
-  const onHost = typeof window !== "undefined" && isLoopbackHost(window.location.hostname);
+export function useDirectAvailability(selected: boolean, status: Provider<unknown>["status"], timeoutMs?: number, elsewhere = false) {
+  const onHost = elsewhere || isOnHost();
   const [availability, setAvailability] = useState<boolean | "failed">();
   const [statusRequest, setStatusRequest] = useState(0);
   const available = onHost && availability !== "failed" ? availability : false;
@@ -59,11 +65,12 @@ export function useDirectSignIn<Input>(
   provider: Provider<Input>,
 ) {
   const { status, cancel: cancelRequest } = provider;
-  const availability = useDirectAvailability(selected, status, provider.app === "caldav-calendar" ? 10_000 : undefined);
+  const availability = useDirectAvailability(selected, status, provider.app === "imap-mail" ? undefined : 10_000, Boolean(provider.enterCode));
   const { available, onHost } = availability;
   const [opening, setOpening] = useState(false);
   const [url, setUrl] = useState<string>();
   const [checkFailed, setCheckFailed] = useState(false);
+  const [code, setCode] = useState<"checking" | "refused" | "unsent" | "accepted">();
   const attempt = useRef<Attempt | null>(null);
   useEffect(() => {
     setOpening(false);
@@ -89,6 +96,7 @@ export function useDirectSignIn<Input>(
     attempt.current = current;
     setOpening(true);
     setCheckFailed(false);
+    setCode(undefined);
     try {
       const result = await provider.begin(input);
       if (typeof result.id === "string" && /^[\w-]{1,128}$/.test(result.id)) current.id = result.id;
@@ -98,8 +106,9 @@ export function useDirectSignIn<Input>(
       setOpening(false);
       setUrl(target);
       openSignInTab(target);
-    } catch {
-      if (current === attempt.current) fail(provider.failure);
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : undefined;
+      if (current === attempt.current) fail((code && provider.startFailures?.[code]) || provider.failure);
     }
   };
 
@@ -129,6 +138,24 @@ export function useDirectSignIn<Input>(
       current.polling = false;
     }
   };
-  useOAuthPolling({ active: selected && Boolean(url), pollOnFocus: true, onPoll: poll, onTimeout: () => fail("connectDialog.timeout") });
-  return { ...availability, opening, url, checkFailed, start, poll };
+  const enterCode = async (text: string) => {
+    const current = attempt.current;
+    if (!current?.id || !provider.enterCode || code === "checking") return;
+    setCode("checking");
+    try {
+      const { accepted } = await provider.enterCode(current.id, text);
+      if (current !== attempt.current) return;
+      setCode(accepted ? "accepted" : "refused");
+      if (accepted) await poll();
+    } catch (err) {
+      if (current !== attempt.current) return;
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) return fail(provider.failure);
+      setCode("unsent");
+    }
+  };
+  // Signing in on a phone and copying the code back takes longer.
+  const needsCode = Boolean(provider.enterCode) && !isOnHost();
+  useOAuthPolling({ active: selected && Boolean(url), pollOnFocus: true, onPoll: poll, onTimeout: () => fail("connectDialog.timeout"),
+    ...(needsCode ? { timeoutMs: 11 * 60_000 } : {}) });
+  return { ...availability, opening, url, checkFailed, start, poll, needsCode, code, enterCode };
 }

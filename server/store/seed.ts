@@ -69,6 +69,14 @@ const APP_SEEDS: Record<AppId, Omit<AppTemplate, "app">> = {
     reviewActions: ["delete", "write"],
     readPolicy: "chat",
   },
+  dropbox: {
+    name: "Dropbox",
+    vendor: "Dropbox",
+    connector: "direct",
+    description: "Find, read, save, organize and share files in Dropbox, including shared and team folders.",
+    reviewActions: ["share", "delete", "write"],
+    readPolicy: "chat",
+  },
   "caldav-calendar": {
     name: "CalDAV",
     vendor: "Calendar server",

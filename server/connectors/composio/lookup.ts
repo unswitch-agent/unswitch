@@ -32,6 +32,7 @@ const BUILT_IN_EXACT_ALIASES: Partial<Record<AppId, string[]>> = {
   "icloud-drive": ["icloud-drive", "icloud drive"],
   "proton-mail": ["proton-mail", "proton mail", "protonmail", "proton"],
   "imap-mail": ["imap-mail", "imap", "smtp", "imap smtp", "imap/smtp", "imap mail", "mail server"],
+  dropbox: ["dropbox", "drop box"],
   "mac-calendar": ["mac-calendar", "mac calendar", "apple calendar", "calendar on my mac", "macos calendar", "eventkit"],
   "caldav-calendar": ["caldav-calendar", "caldav", "caldav calendar", "webdav", "webdav calendar", "calendar server", "fastmail calendar", "yahoo calendar", "nextcloud calendar"],
   "yahoo-mail": ["yahoo-mail", "yahoo mail", "yahoo"],

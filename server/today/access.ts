@@ -55,6 +55,7 @@ const metadata = new Set(["connector_catalog", "COMPOSIO_GET_TOOL_SCHEMAS"]);
 const batch = "COMPOSIO_MULTI_EXECUTE_TOOL";
 const accountReads: Partial<Record<AppId, readonly string[]>> = {
   "icloud-drive": ["icloud_drive_list", "icloud_drive_search", "icloud_drive_read"],
+  dropbox: ["dropbox_list", "dropbox_search", "dropbox_read", "dropbox_versions", "dropbox_sharing"],
   "mac-calendar": ["mac_calendar_list_calendars", "mac_calendar_list_events"],
   "caldav-calendar": ["caldav_calendar_list_calendars", "caldav_calendar_list_events"],
   "icloud-calendar": ["icloud_calendar_list_calendars", "icloud_calendar_list_events"],

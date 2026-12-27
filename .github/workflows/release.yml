@@ -57,6 +57,7 @@ jobs:
           RELEASE_TAG: ${{ steps.ver.outputs.tag }}
           UNSWITCH_MICROSOFT_MAIL_CLIENT_ID: ${{ vars.UNSWITCH_MICROSOFT_MAIL_CLIENT_ID }}
           UNSWITCH_GOOGLE_CALENDAR_DESKTOP: ${{ vars.UNSWITCH_GOOGLE_CALENDAR_DESKTOP }}
+          UNSWITCH_DROPBOX_CLIENT_ID: ${{ vars.UNSWITCH_DROPBOX_CLIENT_ID }}
         run: |
           stage="$RUNNER_TEMP/unswitch-app"
           out_tar="$RUNNER_TEMP/unswitch-app-${RELEASE_TAG}.tar.gz"

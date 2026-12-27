@@ -25,6 +25,7 @@ import { isMailProvider } from "../../shared/direct-servers.ts";
 import { isCalendarProvider } from "../../shared/calendar-providers.ts";
 import { withConnectionLock } from "./direct-sign-in.ts";
 import { macCalendarRoutes } from "./mac-calendar.ts";
+import { dropbox } from "./dropbox.ts";
 import { googleCalendar } from "./google-calendar.ts";
 import { microsoftMail } from "./microsoft-mail.ts";
 import {
@@ -296,7 +297,7 @@ connectionRoutes.use("/connections/:app/*", async (c, next) => {
   return withConnectionLock(c.req.param("app"), () => next());
 });
 connectionRoutes.route("/", macCalendarRoutes);
-const signIns = [microsoftMail, googleCalendar];
+const signIns = [microsoftMail, googleCalendar, dropbox];
 for (const flow of signIns) connectionRoutes.route("/", flow.routes);
 const cancelSignIn = (app: AppId) => signIns.find(flow => flow.app === app)?.cancel();
 

@@ -64,6 +64,7 @@ examples:
   - How do I add multiple Gmail, Outlook, IMAP or CalDAV accounts?
   - How do I connect Google and Outlook calendars through Mac Calendar and edit my events?
   - How do I set up Google Calendar, Outlook, iCloud, Fastmail, Yahoo or Nextcloud in CalDAV?
+  - How do I connect Dropbox, and what can Unswitch do with my files there?
   - Why is my Calendar page or Inbox empty, and how do I show an account I already connected?
   - How do I reply, delete several messages, open another mail folder or change an event on its page?
   - How do I search my mail, attach files or format a message?
@@ -236,6 +237,14 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Scheduled task is paused and asks to choose a project:**
   - *Why:* The project originally assigned to that task was deleted, so Unswitch pauses the schedule until a destination is chosen.
   - *How to fix:* Edit the task under **Scheduled tasks**, choose a **Project** (or **None (main chat list)**), save, and re-enable the task.
+- **Connecting Dropbox, or a Dropbox file that won't open**
+  - Open **Connections → Dropbox** and choose **Sign in with Dropbox** (*Entrar com o Dropbox*). On a paired phone or another computer, Dropbox shows a code: copy it, return to Unswitch and paste it within 10 minutes. *"That code didn't work":* copy the whole code again. Allow everything Dropbox lists, or the connection fails. Never ask for a Dropbox password or tell users to register an app.
+  - Unswitch browses, searches, reads, saves, replaces, moves, renames, copies, deletes, restores and shares there, including in shared and team folders. Every change asks first unless the user allowed it under **Connections → Dropbox → Changes**.
+  - It saves text or a chat file up to 20 MiB. It does not save scripts or app settings files. It cannot delete permanently or restore a whole folder: both are done on Dropbox's website.
+  - *"Changed after it was reviewed":* someone edited or moved the item meanwhile. Ask again to see the current one. *"Did not confirm this change":* check the item in Dropbox before trying again, because it may have worked.
+  - It reads PDF, Word, Excel, PowerPoint, text, JPEG and PNG files up to 20 MiB, ten at a time, without keeping a copy. Paper and Google files open only in Dropbox. Suggest exporting them to PDF or Word there first.
+  - A file changed moments ago may be missing from a search. Browse its folder instead.
+  - *Ports 28787–28789 are in use:* close the other app and try again. *Sign-in is unavailable:* this build has no Dropbox app key, so only the app's publisher can enable it.
 - **Adding more than one mailbox or calendar**
   - Open **Connections → IMAP / SMTP** for email. Gmail uses a Google app password on eligible accounts. Outlook uses Microsoft sign-in on supported installations.
   - On a supported Mac, **Connections → Mac Calendar** uses accounts in Apple Calendar. Add missing accounts under **Calendar → Add Account**. Select **Choose Mac calendar**, allow full calendar access, select a writable calendar and choose **Connect**. Confirm the calendar and account on the Mac. Choose **Add another calendar** to connect more. macOS manages sign-in.
