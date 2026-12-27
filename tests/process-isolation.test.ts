@@ -213,8 +213,8 @@ test("runtime macOS & Linux profiles deny all vault private files, Keychain, hos
 test("the Linux runtime keeps its data folder when a broker folder or one of its own folders holds very many files", (t) => {
   const dataDir = realTarget(makeTempDir("many"));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
-  const work = path.join("broker-private", "child-volumes", "work");
-  for (const dir of ["chats", "notes", "audio/.ssh", "context-archive", work]) fs.mkdirSync(path.join(dataDir, dir), { recursive: true });
+  const work = path.join("broker-private", "child-volumes", "work"), keys = path.join("audio", ".ssh");
+  for (const dir of ["chats", "notes", keys, "context-archive", work]) fs.mkdirSync(path.join(dataDir, dir), { recursive: true });
   for (const dir of [work, "context-archive"]) fs.writeFileSync(path.join(dataDir, dir, "file"), "");
   const crowded = new Set<string>();
   const read = fs.readdirSync;
@@ -226,11 +226,11 @@ test("the Linux runtime keeps its data folder when a broker folder or one of its
     const args = buildRuntimeBwrapArgs("/usr/bin/node", [], { PATH: "/usr/bin:/bin" }, { dataDir, appRoot: "/tmp/unswitch-app" });
     return args.filter((arg, i) => args[i - 1] === "--tmpfs" && arg.startsWith(dataDir)).map((dir) => path.relative(dataDir, dir)).sort();
   };
-  assert.deepEqual(hidden(), ["audio/.ssh", "broker-private"]);
+  assert.deepEqual(hidden(), [keys, "broker-private"]);
   crowded.add(work);
-  assert.deepEqual(hidden(), ["audio/.ssh", "broker-private"]);
+  assert.deepEqual(hidden(), [keys, "broker-private"]);
   crowded.add("context-archive");
-  assert.deepEqual(hidden(), ["audio/.ssh", "broker-private", "context-archive"]);
+  assert.deepEqual(hidden(), [keys, "broker-private", "context-archive"]);
 });
 
 test("runtime macOS profile inside an installed app bundle can read its own code but never write the bundle", (t) => {
