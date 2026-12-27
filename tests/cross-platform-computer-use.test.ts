@@ -6,7 +6,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import test from "node:test";
 import { checkWinBridgeContract, readWindowsLauncherSources } from "../scripts/win-bridge-contract-check.ts";
 import { compileBridgeHarness, windowsCompiler } from "./helpers/windows-launcher.ts";
@@ -243,6 +243,49 @@ test("Windows storage RPCs require authenticated, well-formed device keys and fu
   response = { key: key.slice(1), code: key };
   await assert.rejects(bridge.storageSlot(slot, true), /Invalid/);
   await assert.rejects(bridge.storageRecovery(code), /confirmation failed/);
+});
+
+test("a large reply from the Windows launcher is copied once, and a line over the limit costs only itself", async (t) => {
+  const secret = "ab".repeat(32);
+  const input = new PassThrough({ highWaterMark: 64 * 1024 * 1024 });
+  const output = new PassThrough();
+  const bridge = new WinHostBridge({ secret, input, output });
+  t.after(() => bridge.close());
+  const ids: string[] = [];
+  output.on("data", (data: Buffer) => ids.push((JSON.parse(data.toString().slice(WIN_HOST_PREFIX.length)) as WinHostRequestFrame).id));
+  const lookup = bridge.lookupApp("Large");
+  const next = bridge.lookupApp("Next");
+  const reply = (id: string, app: string) => {
+    const body = JSON.stringify({ app, bundleId: "fixture.exe" });
+    return Buffer.from(JSON.stringify({ type: "reply", id, ok: true, body, mac: signWinHostReply(secret, id, true, body) }) + "\n");
+  };
+  const large = reply(ids[0]!, "é".repeat(8 * 1024 * 1024));
+
+  let copied = 0;
+  const concat = Buffer.concat;
+  t.mock.method(Buffer, "concat", (...args: Parameters<typeof Buffer.concat>) => {
+    const joined = concat(...args);
+    copied += joined.length;
+    return joined;
+  });
+  for (let at = 0; at < large.length; at += 16 * 1024 - 1) input.write(large.subarray(at, at + 16 * 1024 - 1));
+  assert.equal((await lookup)?.app.length, 8 * 1024 * 1024);
+  assert.ok(copied < large.length * 3, `${copied} bytes copied for ${large.length}`);
+
+  const over = Buffer.alloc(1024 * 1024, "x");
+  for (let n = 0; n < 33; n++) input.write(over);
+  // The end of the line that was skipped and the next reply arrive together.
+  input.write(Buffer.concat([Buffer.from("x\n"), reply(ids[1]!, "Next")]));
+  assert.equal((await next)?.app, "Next");
+});
+
+test("a Windows launcher that is gone ends the calls that wait for it, not the broker", async () => {
+  const output = new Writable({ write(_chunk, _encoding, done) { setImmediate(() => done(new Error("write EPIPE"))); } });
+  const bridge = new WinHostBridge({ secret: "ab".repeat(32), input: new PassThrough(), output });
+  await assert.rejects(bridge.ping(), /pipe error/);
+  assert.equal(bridge.connected, false);
+  // Log lines go to the same pipe afterwards.
+  output.emit("error", new Error("write EPIPE"));
 });
 
 test("Windows launcher and installers preserve device keys and the legacy key", () => {
