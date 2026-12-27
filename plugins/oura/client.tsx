@@ -4,7 +4,7 @@ import { HealthPermissionsControl } from "@/features/connections/HealthPermissio
 // Registers into the plugin UI slot rendered inside SkillDetails.
 
 import { Check, ChevronRight, CircleAlert, CircleCheck, Copy, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button, cn, SecretInput, Spinner, TextInput } from "@/design/ui";
 import { useOAuthPolling } from "@/features/connections/useOAuthPolling";
 import { apiRequest } from "@/lib/api";
@@ -44,12 +44,23 @@ function OuraSettingsPanel() {
   const clientSecretInputId = useId();
   const manualTokenInputId = useId();
 
+  // An older connection stays connected during a new sign-in, so only the sign-in itself says when it is over.
+  const signingIn = useRef(false);
+  const settle = (s: OuraStatus) => {
+    if (!signingIn.current || s.signIn === "waiting") return;
+    signingIn.current = false;
+    setPendingAuthUrl(null);
+    if (s.signIn === "failed") setProblem(t("connections.signInIncomplete"));
+    else if (s.connected) {
+      setReconfiguring(false);
+      setClientSecret("");
+      useApp.getState().toast(t("oura.toastConnected"), "ok");
+    }
+  };
+
   const { status, setStatus, fallback } = usePluginStatus(ouraApi.status, [pluginRecord, settings], s => {
     if (s.clientId) setClientId((prev) => prev || s.clientId || "");
-    if (s.connected) {
-      setPendingAuthUrl(null);
-      setReconfiguring(false);
-    }
+    settle(s);
   });
 
   // Reuse bounded OAuth polling (with 6-min timeout) while waiting for Oura consent in the browser tab.
@@ -61,12 +72,7 @@ function OuraSettingsPanel() {
       const s = await ouraApi.status().catch(() => null);
       if (!s) return;
       setStatus(s);
-      if (s.connected) {
-        setPendingAuthUrl(null);
-        setReconfiguring(false);
-        setClientSecret("");
-        useApp.getState().toast(t("oura.toastConnected"), "ok");
-      }
+      settle(s);
     },
     onTimeout: () => {
       setPendingAuthUrl(null);
@@ -95,6 +101,7 @@ function OuraSettingsPanel() {
       setStatus(res.status);
       const safeAuthUrl = safeExternalUrl(res.authorizeUrl);
       if (!safeAuthUrl) throw new Error(t("oura.errorFallback"));
+      signingIn.current = true;
       setPendingAuthUrl(safeAuthUrl);
       window.open(safeAuthUrl, "_blank", "noopener,noreferrer");
     } catch (err) {
@@ -110,6 +117,7 @@ function OuraSettingsPanel() {
     setProblem(null);
     try {
       const updated = await ouraApi.saveManualToken(manualToken.trim());
+      signingIn.current = false;
       setStatus(updated);
       setManualToken("");
       setPendingAuthUrl(null);
@@ -142,6 +150,7 @@ function OuraSettingsPanel() {
     const updated = await attempt(() => ouraApi.disconnect(clearClient));
     setBusy(null);
     if (!updated) return;
+    signingIn.current = false;
     setStatus(updated);
     if (clearClient) {
       setClientId("");

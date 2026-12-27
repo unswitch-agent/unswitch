@@ -1,6 +1,7 @@
 // Broker-only launcher and hardware-acceleration verifier for disposable Browser Gondolin VMs.
 // Never falls back to software emulation (TCG): requires HVF on Apple Silicon macOS or accessible /dev/kvm on Linux/WSL 2.
 import { execFileSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Duplex } from "node:stream";
@@ -126,12 +127,17 @@ function parseChromiumMajor(versionText: unknown): number {
   return m ? Number(m[1]) : 0;
 }
 
-/** Verifies browser guest image integrity, minimum image version, minimum safe Chromium version, and emergency disable switch. */
-export function verifyBrowserImageBundle(imageDir: string): {
+interface BrowserImageVersion {
   version: number;
   chromiumVersion: string;
   chromiumMajor: number;
-} {
+}
+
+/**
+ * Verifies browser guest image integrity, minimum image version, minimum safe Chromium version, and emergency disable switch.
+ * Yields each file to hash and takes its SHA-256 back, so one set of checks serves both ways of reading.
+ */
+function* imageChecks(imageDir: string): Generator<string, BrowserImageVersion, string> {
   if (browserGuestPins.disabled) {
     throw new Error(browserGuestPins.disabledReason || "Hosted Browser image is disabled by security policy.");
   }
@@ -167,7 +173,7 @@ export function verifyBrowserImageBundle(imageDir: string): {
   if (!expectedManifestHash || !SHA256_HEX.test(expectedManifestHash)) {
     throw new Error("Browser guest release manifest hash is missing.");
   }
-  if (sha256File(manifestPath) !== expectedManifestHash) {
+  if ((yield manifestPath) !== expectedManifestHash) {
     throw new Error("Browser guest image manifest checksum mismatch.");
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as {
@@ -189,12 +195,56 @@ export function verifyBrowserImageBundle(imageDir: string): {
     }
     const assetPath = path.join(realDir, "image", filename);
     if (!fs.lstatSync(assetPath).isFile()) throw new Error(`Missing browser guest asset ${filename}.`);
-    const actual = sha256File(assetPath);
+    const actual = yield assetPath;
     if (checksums[key] !== actual || sums[`image/${filename}`] !== actual) {
       throw new Error(`Browser guest checksum mismatch for ${filename}.`);
     }
   }
   return { version, chromiumVersion, chromiumMajor };
+}
+
+export function verifyBrowserImageBundle(imageDir: string): BrowserImageVersion {
+  const checks = imageChecks(imageDir);
+  let step = checks.next();
+  while (!step.done) step = checks.next(sha256File(step.value));
+  return step.value;
+}
+
+/** The last image that passed, so showing its status does not read more than 1 GB again. Failures are never kept. */
+let lastVerified: { identity: string; image: BrowserImageVersion } | undefined;
+
+/** Changes when any image file is added, removed, replaced or written. */
+function imageIdentity(imageDir: string): string {
+  const dir = fs.realpathSync(imageDir);
+  const files = ["release.json", ...fs.readdirSync(path.join(dir, "image")).sort().map(name => path.join("image", name))];
+  return JSON.stringify([dir, ...files.map(file => {
+    const { dev, ino, size, mtimeNs, ctimeNs } = fs.lstatSync(path.join(dir, file), { bigint: true });
+    return [file, ...[dev, ino, size, mtimeNs, ctimeNs].map(String)];
+  })]);
+}
+
+function verifiedImageVersion(imageDir: string): BrowserImageVersion {
+  const identity = imageIdentity(imageDir);
+  if (lastVerified?.identity === identity) return lastVerified.image;
+  lastVerified = undefined;
+  const image = verifyBrowserImageBundle(imageDir);
+  if (imageIdentity(imageDir) === identity) lastVerified = { identity, image };
+  return image;
+}
+
+/** Reads and checks the whole image for one launch, in small steps so the broker keeps answering. @internal */
+export async function verifyImageForLaunch(imageDir: string): Promise<void> {
+  lastVerified = undefined;
+  const identity = imageIdentity(imageDir);
+  const checks = imageChecks(imageDir);
+  let step = checks.next();
+  while (!step.done) {
+    const hash = createHash("sha256");
+    for await (const chunk of fs.createReadStream(step.value, { highWaterMark: 1024 * 1024 })) hash.update(chunk as Buffer);
+    step = checks.next(hash.digest("hex"));
+  }
+  if (imageIdentity(imageDir) !== identity) throw new Error("The Hosted Browser image changed while it was being checked. Try again.");
+  lastVerified = { identity, image: step.value };
 }
 
 export function getBrowserImageStatus(dataDir: string): BrowserImageStatus {
@@ -224,7 +274,7 @@ export function getBrowserImageStatus(dataDir: string): BrowserImageStatus {
     };
   }
   try {
-    const verified = verifyBrowserImageBundle(imageDir);
+    const verified = verifiedImageVersion(imageDir);
     const qemu = resolveQemuBinary();
     const ready = hardwareAccel.available && Boolean(qemu);
     return {
@@ -254,7 +304,7 @@ export function getBrowserImageStatus(dataDir: string): BrowserImageStatus {
  * Spawns one disposable, OS-confined Browser Gondolin VM (monitor + browser-controller).
  * Returns the controller child handle and its dedicated `fd 4` duplex proxy tunnel.
  */
-export function launchBrowserGuest(dataDir: string): BrowserGuestHandle {
+export async function launchBrowserGuest(dataDir: string): Promise<BrowserGuestHandle> {
   let work: string | undefined;
   let monitor: ChildProcessWithoutNullStreams | undefined;
   const cleanup = () => {
@@ -266,6 +316,12 @@ export function launchBrowserGuest(dataDir: string): BrowserGuestHandle {
     if (!accel.available) {
       throw new Error(accel.reason || "Hardware virtualization is required for the Hosted Browser VM.");
     }
+    const imageDir = resolveBrowserImageDir(dataDir);
+    if (!imageDir) {
+      throw new Error("Hosted Browser VM image is not installed yet.");
+    }
+    // Everything after this wait runs in one go, so the checked files are the ones that start.
+    await verifyImageForLaunch(imageDir);
     const baseBundle = guestBundlePath();
     verifyGuestBundle(baseBundle, {
       verifyMacApp: (appReal: string) => {
@@ -274,11 +330,6 @@ export function launchBrowserGuest(dataDir: string): BrowserGuestHandle {
         }
       },
     });
-    const imageDir = resolveBrowserImageDir(dataDir);
-    if (!imageDir) {
-      throw new Error("Hosted Browser VM image is not installed yet.");
-    }
-    verifyBrowserImageBundle(imageDir);
     const qemu = resolveQemuBinary();
     if (!qemu) throw new Error("The trusted QEMU binary is unavailable.");
 

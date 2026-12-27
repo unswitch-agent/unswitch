@@ -1,4 +1,5 @@
 import ICAL from "ical.js";
+import { zonedInstant } from "./zoned-time.ts";
 
 export interface CalendarEdit {
   title?: string;
@@ -7,6 +8,10 @@ export interface CalendarEdit {
   start?: string;
   end?: string;
 }
+
+/** A clock time without a zone, or with one that the file names but doesn't define. Only its digits are known here. */
+const zoneless = (time: ICAL.Time) => !time.isDate && time.zone === ICAL.Timezone.localTimezone;
+const zoneName = (component: ICAL.Component) => component.getFirstProperty("dtstart")?.getParameter("tzid");
 
 /** Update only the reviewed VEVENT. Preserve timezone definitions, alarms and unrelated overrides. */
 export function editCalendarResource(ics: string, uid: string, occurrence: string | undefined, changes: CalendarEdit,
@@ -21,7 +26,9 @@ export function editCalendarResource(ics: string, uid: string, occurrence: strin
   if (instance) {
     const [stamp, timezone] = instance.split(" (");
     if (!stamp) throw new Error("The selected occurrence has no start time.");
-    if (timezone && timezone !== series.startDate.zone.tzid + ")") throw new Error("The occurrence timezone changed. List the event again.");
+    if (timezone && timezone !== zoneName(component) + ")") throw new Error("The occurrence timezone changed. List the event again.");
+    // Which of its clock times this moment is can't be told.
+    if (stamp.endsWith("Z") && zoneless(series.startDate)) throw new Error("Change this event in its own calendar.");
     const original = ICAL.Time.fromString(stamp, timezone ? component.getFirstProperty("dtstart") : undefined).convertToZone(series.startDate.zone);
     const existing = items.find(c => c.hasProperty("recurrence-id") && new ICAL.Event(c).recurrenceId.compare(original) === 0);
     // Make an exception from the effective event at this time. An occurrence can
@@ -35,6 +42,11 @@ export function editCalendarResource(ics: string, uid: string, occurrence: strin
       occurrence.recurrenceId = at;
       occurrence.startDate = detail.startDate;
       occurrence.endDate = detail.endDate;
+      // Setting a time drops the name of a zone that the file doesn't define.
+      for (const [name, zone] of [["recurrence-id", zoneName(component!)], ["dtstart", zoneName(detail.item.component)], ["dtend", zoneName(detail.item.component)]] as const) {
+        const property = copy.getFirstProperty(name), value = property?.getFirstValue();
+        if (typeof zone === "string" && value instanceof ICAL.Time && zoneless(value)) property!.setParameter("tzid", zone);
+      }
       return occurrence;
     }
     if (existing) {
@@ -62,10 +74,21 @@ export function editCalendarResource(ics: string, uid: string, occurrence: strin
     }
   }
   const duration = event.duration;
+  let zone = event.startDate.zone;
+  if ((changes.start || changes.end) && zoneless(event.startDate)) {
+    // Every other one would have to move with the clock of a zone that isn't there.
+    if (series.isRecurring()) throw new Error("Change the time of this event in its own calendar.");
+    zone = ICAL.Timezone.utcTimezone;
+    if (!changes.start) {
+      const name = zoneName(event.component), start = typeof name === "string" && zonedInstant(event.startDate.toString(), name);
+      if (!start) throw new Error("This event has no known time zone. Give both the start and the end.");
+      event.startDate = ICAL.Time.fromString(start.slice(0, 19) + "Z", undefined);
+    }
+  }
   function time(text: string) {
     const valid = event.startDate.isDate ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
     if (!valid.test(text) || Number.isNaN(Date.parse(text))) throw new Error("Use YYYY-MM-DD for an all-day date or UTC YYYY-MM-DDTHH:mm:ssZ for a time.");
-    return ICAL.Time.fromString(text, undefined).convertToZone(event.startDate.zone);
+    return ICAL.Time.fromString(text, undefined).convertToZone(zone);
   }
   if (changes.start) {
     event.startDate = time(changes.start);
@@ -113,7 +136,7 @@ export function editCalendarSeries(ics: string, uid: string, occurrence: string,
   }
   if (changes.start) {
     const { zone } = series.startDate, { startDate: from, item } = series.getOccurrenceDetails(original);
-    if (item.component !== component || exceptions.some(one => new ICAL.Event(one).modifiesFuture())) throw new Error("Change the time of this series in its own calendar.");
+    if (zoneless(from) || item.component !== component || exceptions.some(one => new ICAL.Event(one).modifiesFuture())) throw new Error("Change the time of this series in its own calendar.");
     const rules = component.getAllProperties("rrule");
     const moment = (text: string) => ICAL.Time.fromString(text, undefined).convertToZone(zone);
     const to = moment(changes.start);

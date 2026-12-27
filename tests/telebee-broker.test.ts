@@ -191,6 +191,11 @@ describe("BrokerTelebee & TransactionReview integration", () => {
       );
       assert.equal(event.event, "request");
       assert.ok(event.ticket);
+      // Telebee hands out a question again until it is answered. The answer under way must keep its ticket.
+      for (let i = 0; i < 70; i++) {
+        const again = await withProviderAuthority(async () => undefined, () => broker.trackInbound(status.enrollment, "call_live_01", AbortSignal.timeout(5000)));
+        assert.equal(again.ticket, event.ticket);
+      }
 
       let reviewCalled = false;
       await withProviderAuthority(async () => undefined, () =>

@@ -508,15 +508,8 @@ export class BrowserGuestInstaller {
         finishedAt: Date.now(),
       });
     } catch (err) {
-      if (signal.aborted) {
-        return this.setProgress({
-          state: "idle",
-          percent: 0,
-          detail: "Setup cancelled.",
-          error: undefined,
-          finishedAt: Date.now(),
-        });
-      }
+      // cancel() already set the status, and another setup may have started since.
+      if (signal.aborted) return { ...this.statusState };
       const msg = err instanceof Error ? err.message : "Browser VM setup failed.";
       return this.setProgress({
         state: "error",

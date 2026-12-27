@@ -199,6 +199,8 @@ export const ptBR = /* @__PURE__ */ Object.assign({ ...labels, ...today }, conne
   "schedule.onceAt": "Uma vez em {date}",
   "schedule.once": "Uma vez",
   "schedule.cron": "Cron: {expression}",
+  "schedule.cronForm": "Os campos cron aceitam apenas números inteiros, *, vírgulas, - e /. Exemplo: */15 8-18 * * 1-5.",
+  "schedule.impossibleDate": "Essa data nunca chega. Escolha um dia que exista no mês escolhido.",
   "schedule.stopped": "A tarefa parou porque “{title}” precisa da sua aprovação.",
   "schedule.currentRun": "Execução atual",
   "schedule.finish": "A execução em andamento será concluída.",

@@ -23,6 +23,7 @@ const MAX_MUX_FRAME_BYTES = 64 * 1024;
 const MAX_CONCURRENT_STREAMS = 64;
 const STREAM_WINDOW_BYTES = 256 * 1024;
 const MAX_REQUEST_BODY_BYTES = 13 * 1024 * 1024;
+const MAX_HELD_BODY_BYTES = 48 * 1024 * 1024;
 const MAX_RESPONSE_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_CERT_CACHE = 128;
 const MAX_CONTROL_LINE_BYTES = 24 * 1024 * 1024;
@@ -429,6 +430,28 @@ function endServerRes(res, status, message) {
   res.end(body);
 }
 
+/** Calls onLine for each control line. A reply can be megabytes long, so its parts are joined only once. */
+export function readControlLines(stream, onLine, onOverflow) {
+  let parts = [];
+  let bytes = 0;
+  stream.on("data", (chunk) => {
+    let rest = chunk;
+    for (;;) {
+      const end = rest.indexOf(0x0a);
+      const part = end === -1 ? rest : rest.subarray(0, end);
+      bytes += part.length;
+      if (bytes > MAX_CONTROL_LINE_BYTES) return onOverflow();
+      parts.push(part);
+      if (end === -1) return;
+      const line = Buffer.concat(parts, bytes).toString("utf8");
+      parts = [];
+      bytes = 0;
+      rest = rest.subarray(end + 1);
+      if (line) onLine(line);
+    }
+  });
+}
+
 // ============================================================================
 // Main proxy engine (testable in-process and runnable as standalone worker)
 // ============================================================================
@@ -439,6 +462,7 @@ export function createBrowserProxyWorker({ tunnel, sendBrokerMessage, onFatal })
   const streams = new Map();
   const pendingBroker = new Map();
   let nextReqId = 1;
+  let heldBodyBytes = 0;
   let closed = false;
 
   function getLeafContext(hostname) {
@@ -478,6 +502,16 @@ export function createBrowserProxyWorker({ tunnel, sendBrokerMessage, onFatal })
   }
 
   async function handleParsedHttpRequest(req, res, meta) {
+    const held = { bytes: 0 };
+    try {
+      await forwardHttpRequest(req, res, meta, held);
+    } finally {
+      heldBodyBytes -= held.bytes;
+      req.resume(); // The browser reads a refusal only after it has sent everything.
+    }
+  }
+
+  async function forwardHttpRequest(req, res, meta, held) {
     if (req.headers.upgrade) {
       return endServerRes(res, 403, "WebSockets are not enabled in this browser.");
     }
@@ -512,13 +546,14 @@ export function createBrowserProxyWorker({ tunnel, sendBrokerMessage, onFatal })
       return endServerRes(res, 413, "Request body too large.");
     }
     const chunks = [];
-    let bodyBytes = 0;
     try {
-      for await (const chunk of req) {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        bodyBytes += buf.length;
-        if (bodyBytes > MAX_REQUEST_BODY_BYTES) return endServerRes(res, 413, "Request body too large.");
-        chunks.push(buf);
+      // Keep the connection open when leaving early, so the answer still arrives.
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        held.bytes += chunk.length;
+        heldBodyBytes += chunk.length;
+        if (held.bytes > MAX_REQUEST_BODY_BYTES) return endServerRes(res, 413, "Request body too large.");
+        if (heldBodyBytes > MAX_HELD_BODY_BYTES) return endServerRes(res, 503, "Too many uploads at once. Try again in a moment.");
+        chunks.push(chunk);
       }
     } catch {
       return res.destroy();
@@ -751,27 +786,13 @@ if (isDirectEntry) {
     },
   });
 
-  let lineBuf = "";
-  process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk) => {
-    lineBuf += chunk;
-    if (Buffer.byteLength(lineBuf) > MAX_CONTROL_LINE_BYTES) {
+  readControlLines(process.stdin, (line) => {
+    try {
+      worker.handleBrokerMessage(JSON.parse(line));
+    } catch {
       worker.shutdown();
-      return;
     }
-    let nl;
-    while ((nl = lineBuf.indexOf("\n")) !== -1) {
-      const line = lineBuf.slice(0, nl);
-      lineBuf = lineBuf.slice(nl + 1);
-      if (!line) continue;
-      try {
-        worker.handleBrokerMessage(JSON.parse(line));
-      } catch {
-        worker.shutdown();
-        return;
-      }
-    }
-  });
+  }, () => worker.shutdown());
   process.stdin.on("end", () => worker.shutdown());
   process.stdin.on("error", () => worker.shutdown());
   process.on("SIGTERM", () => worker.shutdown());

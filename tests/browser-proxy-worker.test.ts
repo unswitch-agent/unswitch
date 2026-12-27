@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { Duplex } from "node:stream";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { Duplex, PassThrough } from "node:stream";
 import { describe, it } from "node:test";
 import tls from "node:tls";
+import { fileURLToPath } from "node:url";
 import {
   createBrowserProxyWorker,
   createEphemeralCa,
@@ -9,6 +13,7 @@ import {
   issueLeafCertificate,
   normalizeDnsHostname,
   parseHostHeader,
+  readControlLines,
 } from "../server/egress/browser-proxy-worker.mjs";
 
 const MUX_OPEN = 1;
@@ -314,5 +319,88 @@ describe("browser-proxy-worker X.509 CA & strict HTTP/TLS parsing", () => {
     assert.equal(received.length, 1);
 
     worker.shutdown();
+  });
+
+  it("answers 503 when uploads in progress are too large together, then recovers", async () => {
+    const [clientPeer, workerPeer] = makeStreamPair();
+    const waiting: number[] = [];
+    const worker = createBrowserProxyWorker({
+      tunnel: workerPeer,
+      sendBrokerMessage: (msg: Record<string, unknown>) => {
+        if (msg.op === "http_request") waiting.push(Number(msg.id));
+      },
+    });
+    const mux = createMuxClient(clientPeer);
+    const chunk = Buffer.alloc(64 * 1024, 7);
+    const upload = (bytes: number) => {
+      const stream = mux.openStream();
+      const reply = readRawResponse(stream);
+      stream.write(`POST http://portal.example.test/files HTTP/1.1\r\nHost: portal.example.test\r\nContent-Length: ${bytes}\r\n\r\n`);
+      for (let sent = 0; sent < bytes; sent += chunk.length) stream.write(chunk);
+      return reply;
+    };
+    const uploads = Array.from({ length: 6 }, () => upload(12 * 1024 * 1024));
+    const refused = await Promise.race(uploads);
+    assert.match(refused, /^HTTP\/1\.1 503 /);
+
+    const answer = () => {
+      for (const id of waiting.splice(0)) worker.handleBrokerMessage({ op: "http_response", id, status: 200, headers: [] });
+    };
+    const timer = setInterval(answer, 5);
+    try {
+      const statuses = (await Promise.all(uploads)).map(r => r.slice(9, 12));
+      assert.ok(statuses.includes("200"), "uploads within the limit still finish: " + statuses.join());
+      assert.ok(statuses.every(status => status === "200" || status === "503"), statuses.join());
+      assert.match(await upload(12 * 1024 * 1024), /^HTTP\/1\.1 200 /, "finished uploads free their share");
+    } finally {
+      clearInterval(timer);
+      worker.shutdown();
+    }
+  });
+
+  it("reads a large control line in time that grows with its size, not with its square", async () => {
+    const stream = new PassThrough();
+    const lines: string[] = [];
+    readControlLines(stream, line => lines.push(line), () => assert.fail("the line fits"));
+    const large = Buffer.alloc(16 * 1024 * 1024, "a");
+    const started = performance.now();
+    stream.write("{}\n\nsm");
+    for (let at = 0; at < large.length; at += 4096) stream.write(large.subarray(at, at + 4096));
+    // One character split over two chunks.
+    const last = Buffer.from("é\nnext\n");
+    stream.write(last.subarray(0, 1));
+    stream.end(last.subarray(1));
+    await once(stream, "end");
+    assert.deepEqual(lines.map(line => line.length), [2, large.length + 3, 4]);
+    assert.ok(lines[1]!.startsWith("sma") && lines[1]!.endsWith("aé"));
+    assert.ok(performance.now() - started < 3_000, "took " + Math.round(performance.now() - started) + " ms");
+  });
+
+  it("stops at a control line over the limit", async () => {
+    const stream = new PassThrough();
+    let stopped = 0;
+    readControlLines(stream, () => assert.fail("no line ends"), () => { stopped++; });
+    const chunk = Buffer.alloc(1024 * 1024, "a");
+    for (let i = 0; i < 24; i++) stream.write(chunk);
+    stream.end("a");
+    await once(stream, "end");
+    assert.equal(stopped, 1);
+  });
+
+  // Hosted Browser runs inside WSL2 on Windows, where this worker is a Linux process.
+  it("delivers a large reply as a standalone worker", { skip: process.platform === "win32", timeout: 60_000 }, async t => {
+    const script = fileURLToPath(new URL("../server/egress/browser-proxy-worker.mjs", import.meta.url));
+    const child = spawn(process.execPath, [script], { stdio: ["pipe", "pipe", "inherit", "pipe"] });
+    t.after(() => child.kill("SIGKILL"));
+    createInterface({ input: child.stdout! }).on("line", line => {
+      const msg = JSON.parse(line) as { op: string; id: number };
+      if (msg.op !== "http_request") return;
+      const bodyBase64 = Buffer.alloc(16 * 1024 * 1024, 7).toString("base64");
+      child.stdin!.write(JSON.stringify({ op: "http_response", id: msg.id, status: 200, headers: [], bodyBase64 }) + "\n");
+    });
+    const stream = createMuxClient(child.stdio[3] as Duplex).openStream();
+    stream.write("GET http://portal.example.test/ HTTP/1.1\r\nHost: portal.example.test\r\n\r\n");
+    const [head] = await once(stream, "data") as [Buffer];
+    assert.match(head.toString("latin1"), /^HTTP\/1\.1 200 [\s\S]*content-length: 16777216\r\n/);
   });
 });

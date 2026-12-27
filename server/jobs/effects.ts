@@ -9,7 +9,7 @@ import type {
   OperationClass,
 } from "../../shared/types/jobs.ts";
 import { newId, user } from "../store/db.ts";
-import { appendJobEvent, commitJobs, ensureJobsState, publishJobs } from "./store.ts";
+import { appendJobEvent, commitJobs, ensureJobsState, occurrenceIn, publishJobs } from "./store.ts";
 import { applyJobTransition } from "./state-machine.ts";
 
 export function fingerprintEffectPayload(targetRef: string, accountId: string | undefined, payload: unknown): string {
@@ -131,6 +131,7 @@ export function prepareAndPersistEffect(userId: string, input: PrepareEffectInpu
 
   try {
     commitJobs(userId, (nextJobs) => {
+      const occ = occurrenceIn(nextJobs, input.runId);
       nextJobs.effects.push(effect);
       occ.budgetUsed.effects++;
       occ.revision++;
@@ -159,13 +160,13 @@ export function settleEffectOutcome(
   },
 ): JobEffect | null {
   const state = user(userId);
-  const jobs = ensureJobsState(state);
-  const effect = jobs.effects.find((e) => e.effectId === effectId);
-  if (!effect) return null;
-  const occ = jobs.occurrences.find((o) => o.runId === effect.runId);
+  if (!ensureJobsState(state).effects.some((e) => e.effectId === effectId)) return null;
   const now = outcome.now ?? Date.now();
 
-  commitJobs(userId, (nextJobs) => {
+  const effect = commitJobs(userId, (nextJobs) => {
+    const effect = nextJobs.effects.find((e) => e.effectId === effectId);
+    if (!effect) return null;
+    const occ = nextJobs.occurrences.find((o) => o.runId === effect.runId);
     effect.state = outcome.state;
     effect.updatedAt = now;
     effect.settledAt = now;
@@ -194,6 +195,7 @@ export function settleEffectOutcome(
         now,
       );
     }
+    return effect;
   });
 
   publishJobs(userId);

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, describe, it, type TestContext } from "node:test";
 import { dispatchBrowserRpc } from "../server/broker/rpc/browser.ts";
 import { BrowserAuthority } from "../server/broker/browser-authority.ts";
 import { BrowserPermissions } from "../server/broker/browser-permissions.ts";
@@ -15,9 +17,10 @@ import { BrokerWebPolicyOwner } from "../server/broker/web-policy-owner.ts";
 import { DisclosureReviewer } from "../server/disclosure/service.ts";
 import type { BrowserReply } from "../server/egress/dispatch.ts";
 import type { CheckedWebRequest } from "../server/egress/request.ts";
-import type { BrowserGuestHandle } from "../server/guest/browser-launch.ts";
+import { verifyImageForLaunch, type BrowserGuestHandle } from "../server/guest/browser-launch.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../server/workers/framing.mjs";
+import { deferred } from "./helpers/deferred.ts";
 
 const cleanups: Array<() => Promise<void> | void> = [];
 
@@ -233,6 +236,34 @@ function makeAuthority(opts: {
   return { authority, rig: fake.rig, dispatched, webPolicy, vault, tmpDir };
 }
 
+/** An installed image with small files, a count of how often its largest file is read, and a real authority over it. */
+function installedImage(t: TestContext) {
+  const { webPolicy, vault, tmpDir } = makeAuthority();
+  const dir = path.join(tmpDir, "browser-guest", process.platform + "-" + process.arch);
+  const file = (name: string) => path.join(dir, name);
+  const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+  const rootfs = Buffer.alloc(3 * 1024 * 1024, "r");
+  const assets: Record<string, Buffer> = { "vmlinuz-virt": Buffer.from("fixture kernel"), "rootfs.ext4": rootfs };
+  const manifest = JSON.stringify({ assets: { kernel: "vmlinuz-virt", rootfs: "rootfs.ext4" },
+    checksums: { kernel: sha256(assets["vmlinuz-virt"]!), rootfs: sha256(rootfs) } });
+  fs.mkdirSync(file("image"), { recursive: true });
+  for (const [name, data] of Object.entries(assets)) fs.writeFileSync(file("image/" + name), data);
+  fs.writeFileSync(file("image/manifest.json"), manifest);
+  fs.writeFileSync(file("release.json"), JSON.stringify({ version: 11, platform: process.platform, arch: process.arch,
+    chromiumVersion: "145.0.0.0", sums: { "image/manifest.json": sha256(manifest),
+      ...Object.fromEntries(Object.entries(assets).map(([name, data]) => ["image/" + name, sha256(data)])) } }));
+  const reads = { count: 0 };
+  const counted = <T extends (...args: never[]) => unknown>(open: T) => (...args: Parameters<T>) => {
+    if (String(args[0]).endsWith("rootfs.ext4") && args[1] !== "w") reads.count++;
+    return open(...args) as ReturnType<T>;
+  };
+  t.mock.method(fs, "openSync", counted(fs.openSync));
+  t.mock.method(fs, "createReadStream", counted(fs.createReadStream));
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  return { authority: new BrowserAuthority(tmpDir, webPolicy, vault), dir, file, rootfs, reads };
+}
+
 const cookieKey = "hosted-browser:cookies:v1";
 const storageKey = "hosted-browser:storage:v1";
 const sessionCookie = {
@@ -257,6 +288,73 @@ describe("Hosted Browser vault", () => {
     assert.equal(checks, 2, "one fresh check for the idle status and installer display together");
     await authority.begin(begin);
     assert.equal(checks, 3, "a new launch always rechecks its image");
+  });
+
+  it("reads an installed image again only when one of its files changed, and never trusts a failed check", t => {
+    const { authority, file, rootfs, reads } = installedImage(t);
+    for (let i = 0; i < 3; i++) assert.equal(authority.status().image.version, 11);
+    assert.equal(reads.count, 1);
+    for (const [i, name] of ["release.json", "image/manifest.json", "image/vmlinuz-virt", "image/rootfs.ext4"].entries()) {
+      const copy = file(name) + ".copy";
+      fs.copyFileSync(file(name), copy);
+      fs.renameSync(copy, file(name));
+      for (let n = 0; n < 2; n++) assert.equal(authority.status().image.version, 11);
+      assert.equal(reads.count, i + 2, name + " was replaced with the same content");
+    }
+    // Same size and same modification time.
+    const { atime, mtime } = fs.statSync(file("image/rootfs.ext4"));
+    fs.writeFileSync(file("image/rootfs.ext4"), Buffer.alloc(rootfs.length, "x"));
+    fs.utimesSync(file("image/rootfs.ext4"), atime, mtime);
+    for (let n = 1; n <= 2; n++) {
+      const { image, install } = authority.status();
+      assert.equal(image.ready, false);
+      assert.match(image.reason ?? "", /checksum mismatch for rootfs\.ext4/);
+      assert.notEqual(install.state, "ready");
+      assert.equal(reads.count, 5 + n, "a failed check is repeated");
+    }
+    fs.writeFileSync(file("image/rootfs.ext4"), rootfs);
+    assert.equal(authority.status().image.version, 11);
+  });
+
+  it("checks the whole image once more for a launch while the broker keeps running", async t => {
+    const { authority, dir, file, rootfs, reads } = installedImage(t);
+    assert.equal(authority.status().image.version, 11);
+    let turns = 0;
+    const timer = setInterval(() => { turns++; }, 0);
+    await verifyImageForLaunch(dir);
+    clearInterval(timer);
+    assert.ok(turns > 0, "other work ran during the check");
+    assert.equal(reads.count, 2, "a launch does not rely on the earlier result");
+    assert.equal(authority.status().image.version, 11);
+    assert.equal(reads.count, 2, "the status reuses the launch check");
+
+    const changing = verifyImageForLaunch(dir);
+    fs.appendFileSync(file("image/vmlinuz-virt"), "");
+    fs.utimesSync(file("image/vmlinuz-virt"), 1, 1);
+    await assert.rejects(changing, /changed while it was being checked/);
+    fs.writeFileSync(file("image/rootfs.ext4"), Buffer.alloc(rootfs.length, "x"));
+    await assert.rejects(verifyImageForLaunch(dir), /checksum mismatch/);
+    assert.equal(authority.status().image.ready, false);
+  });
+
+  it("stops a browser that was cancelled while its image was being checked", async () => {
+    const fake = createFakeRig();
+    const { webPolicy, vault, tmpDir } = makeAuthority();
+    const checked = deferred<void>();
+    const checking = deferred<void>();
+    const authority = new BrowserAuthority(tmpDir, webPolicy, vault, {
+      spawnProxyWorker: fake.spawnProxyWorker,
+      launchGuest: async () => { checking.resolve(); await checked.promise; return fake.launchGuest(); },
+      getImageStatus: () => ({ installed: true, ready: true, disabled: false, imageDir: null, hardwareAccel: { available: true, engine: "hvf" } }),
+    });
+    const abort = new AbortController();
+    const started = authority.begin({ ...begin, signal: abort.signal });
+    await checking.promise;
+    abort.abort();
+    checked.resolve();
+    await assert.rejects(started, /cancelled/);
+    assert.equal(fake.rig.killed, true);
+    assert.equal(authority.status().active, null);
   });
 
   it("saves first-party Web Storage encrypted and lists and clears sites even without cookies", async () => {

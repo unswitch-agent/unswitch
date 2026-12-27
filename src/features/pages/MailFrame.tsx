@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import type { OpenMessage } from "@shared/pages";
 import { Button, Notice } from "@/design/ui";
 import { pageApi } from "./pageApi";
-import { picturesOf } from "./openMessages";
+import { loadPictures, picturesOf } from "./openMessages";
 import { usePageT } from "./usePageT";
 
 const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
@@ -38,7 +38,8 @@ export function MailFrame({ id, subject, message, html }: { id: string; subject:
   const t = usePageT();
   const frame = useRef<HTMLIFrameElement>(null);
   const watcher = useRef<ResizeObserver>(undefined);
-  const [state, setState] = useState<"off" | "loading" | "some" | "on">(() => Object.keys(picturesOf(id)).length ? "on" : "off");
+  const [known] = useState(() => picturesOf(id));
+  const [state, setState] = useState<"off" | "loading" | "some" | "on">(() => Object.keys(known).length ? "on" : "off");
   const { pictures = [], inside = [] } = message;
 
   const put = (mark: "picture" | "inside", index: number, src: string) => {
@@ -47,10 +48,7 @@ export function MailFrame({ id, subject, message, html }: { id: string; subject:
       image.toggleAttribute("data-blank", src === BLANK);
     }
   };
-  const putAll = () => {
-    const known = picturesOf(id);
-    pictures.forEach((url, index) => put("picture", index, known[url] ?? BLANK));
-  };
+  const putAll = () => pictures.forEach((url, index) => put("picture", index, known[url] ?? BLANK));
   const loaded = () => {
     const now = frame.current, body = now?.contentDocument?.body;
     if (!now || !body) return;
@@ -66,10 +64,8 @@ export function MailFrame({ id, subject, message, html }: { id: string; subject:
   };
   const show = async () => {
     setState("loading");
-    const found = await pageApi.pictures(pictures).then(answer => answer.pictures, () => ({}));
-    Object.assign(picturesOf(id), found);
+    const count = await loadPictures(id, pictures);
     putAll();
-    const count = Object.keys(found).length;
     setState(!count ? "some" : count < pictures.length ? "some" : "on");
   };
 

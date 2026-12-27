@@ -142,6 +142,30 @@ it("sensitive controls, other sites and forged choices are never covered", { tim
   assert.deepEqual(await saved(f), [origin + " actions"]);
 });
 
+it("choosing an option follows the same page and site checks as a click", { timeout: 20000 }, async t => {
+  const f = await browserRunFixture(t, { paired: true });
+  await f.perform(pointer, always);
+  for (const action of [plainClick, select]) {
+    await f.perform(action);
+    const step = await f.review(action);
+    await f.open(origin + "/next");
+    const count = f.commands.length;
+    const result = await step.execute();
+    assert.ok(result.isError, action[0] + " was reviewed on another page");
+    assert.match(result.text, /changed\. Review/);
+    assert.equal(f.commands.length, count);
+  }
+  await f.broker.client.call("browser.revokeOrigin", { origin });
+  for (const action of [plainClick, select]) {
+    const count = f.commands.length;
+    const result = await (await f.review(action)).execute();
+    assert.ok(result.isError);
+    assert.match(result.text, /requires explicit approval/);
+    assert.equal(f.commands.length, count, "the site is no longer allowed");
+  }
+  assert.deepEqual(f.prompts, []);
+});
+
 it("images can always be uploaded to a site, while documents, other forms and credentials are still checked", { timeout: 20000 }, async t => {
   const f = await browserRunFixture(t, { paired: true });
   const photo = file(f, "photo.jpg", "image/jpeg", jpeg), second = file(f, "second.jpg", "image/jpeg", Buffer.concat([jpeg, Buffer.from("two")]));

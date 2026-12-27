@@ -13,7 +13,7 @@ import { NewChatComposer } from "@/features/chat/NewChatComposer";
 import { CalendarTile } from "@/features/pages/CalendarTile";
 import { aboutPage, NOTHING, type PageFocus, type SetFocus } from "@/features/pages/focus";
 import { InboxTile } from "@/features/pages/InboxTile";
-import { tickInNote, useLiveTile, useTasksCurrent } from "@/features/pages/livePages";
+import { placeOf, tickInNote, useLiveTile, useTasksCurrent } from "@/features/pages/livePages";
 import { AddAccountButton, PageAccounts, PageStart, PageTop } from "@/features/pages/PageSources";
 import { TaskDialog } from "@/features/pages/TaskDialog";
 import { useTaskDays } from "@/features/pages/taskDays";
@@ -89,10 +89,12 @@ function QuickAdd({ tile }: { tile: SavedTile & { content: Extract<TileContent, 
 /** Ticks a task, and offers to take that back: a finished task may leave the view it was ticked in. */
 function useTick(tile: SavedTile, content: TileContent) {
   const t = usePageT();
-  const mark = (id: string, status: TaskStatus) => (tile.id === "tile_tasks" ? tickInNote(id, status) : undefined) ?? setStatus(useApp.getState().tiles.find(item => item.id === tile.id) ?? tile, id, status);
+  const onTile = (id: string, status: TaskStatus) => setStatus(useApp.getState().tiles.find(item => item.id === tile.id) ?? tile, id, status);
   return async (id: string, status: TaskStatus) => {
     const task = content.type === "tasks" ? content.items.find(item => item.id === id) : undefined;
-    if (await mark(id, status) && task && status === "done") useApp.getState().toast(t("task.ticked", { title: task.title }), "ok", { run: () => void mark(id, task.status) });
+    const place = tile.id === "tile_tasks" ? placeOf(id) : undefined, now = place && await tickInNote(place, status);
+    if (!(place ? now : await onTile(id, status)) || !task || status !== "done") return;
+    useApp.getState().toast(t("task.ticked", { title: task.title }), "ok", { run: () => void (now ? tickInNote(now, task.status) : onTile(id, task.status)) });
   };
 }
 

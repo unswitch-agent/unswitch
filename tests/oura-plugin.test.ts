@@ -14,6 +14,9 @@ process.env.NODE_ENV = "test";
 
 const CLIENT_ID = "oura_client_id_123456";
 const CLIENT_SECRET = "oura_client_secret_abcdef123456";
+/** Another app the person registered at Oura, to sign in again with. */
+const NEXT_CLIENT_ID = "oura_client_id_next_123";
+const NEXT_CLIENT_SECRET = "oura_client_secret_next_abcdef";
 const MANUAL_TOKEN = "oura_manual_oauth_bearer_token_999999";
 
 let activeAccessToken = "oura_access_v1_aaa";
@@ -102,7 +105,9 @@ describe("Oura Ring Cloud API v2 OAuth plugin", () => {
       if (url.href === "https://api.ouraring.com/oauth/token" && init?.method === "POST") {
         const form = new URLSearchParams(String(init.body ?? ""));
         const grant = form.get("grant_type");
-        if (form.get("client_id") !== CLIENT_ID || form.get("client_secret") !== CLIENT_SECRET) {
+        const next = form.get("client_id") === NEXT_CLIENT_ID && form.get("client_secret") === NEXT_CLIENT_SECRET;
+        // A refresh token only works with the credentials it was given to.
+        if (!(next && grant !== "refresh_token") && (form.get("client_id") !== CLIENT_ID || form.get("client_secret") !== CLIENT_SECRET)) {
           return Response.json({ error: "invalid_client", error_description: "Bad client credentials" }, { status: 401 });
         }
         if (grant === "authorization_code" && form.get("code") === "oversize_code") {
@@ -896,6 +901,64 @@ describe("Oura Ring Cloud API v2 OAuth plugin", () => {
     assert.equal(after.connected, false);
     assert.equal(after.hasClientCredentials, false);
     await assert.rejects(async () => sleep.run({ date: "2026-11-24" }, raceCtx), /not connected yet/);
+  });
+
+  it("keeps the saved connection whole until a new sign-in is done", async () => {
+    await connectViaOAuth();
+    const status = async () => (await (await app.request("/api/plugins/oura/status")).json()) as { connected: boolean; clientId?: string; signIn: string };
+    const start = async () => {
+      const response = await app.request("/api/plugins/oura/oauth/start", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ clientId: NEXT_CLIENT_ID, clientSecret: NEXT_CLIENT_SECRET }),
+      });
+      assert.equal(response.status, 200);
+      return encodeURIComponent(new URL(((await response.json()) as { authorizeUrl: string }).authorizeUrl).searchParams.get("state")!);
+    };
+    const saved = () => [storedAuth()?.clientId, storedAuth()?.clientSecret];
+    assert.equal((await status()).signIn, "idle");
+
+    // Started and never finished: the account is still connected, but this sign-in is not done.
+    await start();
+    assert.deepEqual(saved(), [CLIENT_ID, CLIENT_SECRET]);
+    assert.deepEqual([(await status()).connected, (await status()).signIn], [true, "waiting"]);
+    const ctx = pluginsCore.pluginContextFor(dbMod.LOCAL_USER, "oura");
+    const sleep = serverMod.ouraPlugin.tools!(ctx).find((t) => t.name === "oura_get_sleep_periods")!;
+    const toolCtx = { userId: dbMod.LOCAL_USER, chatId: "chat_again", chatTitle: "Oura", projectId: null, memoryAllowed: false };
+    expireNextV1Call = true;
+    await sleep.run({ date: "2026-11-24" }, toolCtx);
+    assert.match(String(storedAuth()?.refreshToken), /_rot$/, "the saved sign-in still renews itself");
+
+    // Declined at Oura.
+    await app.request(`/oauth/oura/callback?error=access_denied&state=${await start()}`);
+    assert.deepEqual([(await status()).connected, (await status()).signIn], [true, "failed"]);
+    assert.deepEqual(saved(), [CLIENT_ID, CLIENT_SECRET]);
+
+    // Done.
+    assert.equal((await app.request(`/oauth/oura/callback?code=valid_auth_code_123&state=${await start()}`)).status, 200);
+    assert.deepEqual(saved(), [NEXT_CLIENT_ID, NEXT_CLIENT_SECRET]);
+    assert.deepEqual([(await status()).connected, (await status()).signIn], [true, "idle"]);
+  });
+
+  it("lets a refresh that is under way finish before a new sign-in starts", { timeout: 15_000 }, async (testCtx) => {
+    await connectViaOAuth();
+    const ctx = pluginsCore.pluginContextFor(dbMod.LOCAL_USER, "oura");
+    const sleep = serverMod.ouraPlugin.tools!(ctx).find((t) => t.name === "oura_get_sleep_periods")!;
+    const toolCtx = { userId: dbMod.LOCAL_USER, chatId: "chat_again", chatTitle: "Oura", projectId: null, memoryAllowed: false };
+    const started = deferred(), release = deferred();
+    refreshGate = { started: started.resolve, release: release.promise };
+    expireNextV1Call = true;
+    testCtx.after(() => { release.resolve(); refreshGate = null; expireNextV1Call = false; });
+    const read = Promise.resolve(sleep.run({ date: "2026-11-24" }, toolCtx)).catch(() => undefined);
+    await started.promise;
+    const starting = Promise.resolve(app.request("/api/plugins/oura/oauth/start", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}),
+    }));
+    await new Promise((resolve) => setImmediate(resolve));
+    release.resolve();
+    await read;
+    assert.equal((await starting).status, 200);
+    assert.equal(storedAuth()?.refreshToken, activeRefreshToken, "Oura has already replaced the older one");
   });
 
   it("does not write tokens back when the vault is cleared during an in-flight token refresh", { timeout: 15_000 }, async (testCtx) => {

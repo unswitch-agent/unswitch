@@ -1,23 +1,24 @@
 // Strictly read-only, data-minimizing narrowing tools for Telebee inbound live lookups.
 // Zero bypasses:
-// - Calendar availability invokes existing direct/Composio calendar read tools so ReadScopes,
-//   Connections revocations, and TransactionReview apply verbatim, then strips 100% of titles,
-//   descriptions, locations, links, and attendees to return ONLY merged busy intervals.
+// - Calendar availability uses the Calendar page's own reads, so ReadScopes, Connections
+//   revocations, and TransactionReview apply verbatim, and returns ONLY merged busy intervals.
 // - Note lookup reads ONLY exact allowlisted relative .md paths inside <DATA_DIR>/notes via
 //   existing OS-sandboxed notesFileRequest (never Obsidian vaults or shared host folders).
 
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import type { TelebeeInboundCalendarAccount, TelebeeInboundSettings } from "../../shared/telebee.ts";
-import { asRecord } from "../../shared/record.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
-import { getBrokerClient, withProviderDispatch } from "../../server/broker/client.ts";
+import { withProviderDispatch } from "../../server/broker/client.ts";
 import { sourceForAccount } from "../../server/connectors/access.ts";
-import { directAuthorization } from "../../server/connectors/direct/authorization.ts";
-import { buildCalDavCalendarTools, buildICloudCalendarTools } from "../../server/connectors/direct/caldav.ts";
-import { buildMacCalendarTools } from "../../server/connectors/direct/mac-calendar.ts";
+import { calDavRange } from "../../server/connectors/direct/caldav-page.ts";
+import type { Occurrence } from "../../server/connectors/direct/calendar-occurrences.ts";
+import { macCalendarRange } from "../../server/connectors/direct/mac-calendar.ts";
+import { listDirectSecrets } from "../../server/connectors/direct/store.ts";
 import { reviewPluginRead } from "../../server/connectors/plugin-consent.ts";
 import { defaultNotesRoot, normalizeRelativePath, resolveLexicalNotePath } from "../../server/notes/store.ts";
 import { notesFileRequest, sandboxAllowsFiles } from "../../server/files/sandbox/index.ts";
+import { hostedReader } from "../../server/pages/hosted.ts";
+import { hostedBusy } from "../../server/pages/hosted-calendar.ts";
 import { wrapUntrusted } from "../../server/security/untrusted-text.ts";
 import type { ToolSpec } from "../../server/core/tools.ts";
 import { user } from "../../server/store/db.ts";
@@ -28,17 +29,17 @@ interface BusyInterval {
   endMs: number;
 }
 
-const TIME_RANGE_LINE_RE = /(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?)\s*(?:→|->|–)\s*(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?)/g;
+/** A day starts at midnight here. A time without a zone is a time here too. */
+const instant = (value: string) => Date.parse(value.length === 10 ? value + "T00:00:00" : value);
 
-function parseIsoOrDate(raw: string, isEnd = false): number | null {
-  const clean = raw.trim().replace(" ", "T");
-  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-    const ms = Date.parse(clean + "T00:00:00Z");
-    if (!Number.isFinite(ms)) return null;
-    return isEnd ? ms + 86_400_000 : ms;
-  }
-  const ms = Date.parse(clean);
-  return Number.isFinite(ms) ? ms : null;
+function busyInterval({ start, end }: Pick<Occurrence, "start" | "end">): BusyInterval {
+  const startMs = instant(start);
+  const nextDay = new Date(startMs);
+  nextDay.setDate(nextDay.getDate() + 1);
+  const endMs = end ? instant(end) : start.length === 10 ? nextDay.getTime() : startMs;
+  // Leaving it out would make the time look free.
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) throw new Error("The calendar gave a time that could not be read.");
+  return { startMs, endMs };
 }
 
 function mergeBusyIntervals(intervals: BusyInterval[], clampStart: number, clampEnd: number): { start: string; end: string }[] {
@@ -64,51 +65,6 @@ function mergeBusyIntervals(intervals: BusyInterval[], clampStart: number, clamp
   }));
 }
 
-function extractBusyFromText(text: string): BusyInterval[] {
-  const out: BusyInterval[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    if (/\bfree\b|\btransparent\b/i.test(line)) continue;
-    TIME_RANGE_LINE_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = TIME_RANGE_LINE_RE.exec(line)) !== null) {
-      const s = parseIsoOrDate(m[1]!, false);
-      const e = parseIsoOrDate(m[2]!, true);
-      if (s !== null && e !== null && e > s) out.push({ startMs: s, endMs: e });
-    }
-  }
-  return out;
-}
-
-function extractBusyFromComposioEvents(raw: unknown): BusyInterval[] {
-  const root = asRecord(raw);
-  const results = Array.isArray(root?.results) ? root.results : Array.isArray(asRecord(root?.data)?.results) ? (asRecord(root?.data)!.results as unknown[]) : [];
-  const out: BusyInterval[] = [];
-  for (const entry of results) {
-    const resp = asRecord(asRecord(entry)?.response);
-    const data = asRecord(resp?.data);
-    const items = Array.isArray(data?.items)
-      ? data.items
-      : Array.isArray(data?.value)
-        ? data.value
-        : Array.isArray(data?.events)
-          ? data.events
-          : [];
-    for (const evRaw of items) {
-      const ev = asRecord(evRaw);
-      if (!ev) continue;
-      if (ev.transparency === "transparent" || ev.showAs === "free" || ev.status === "cancelled" || ev.isCancelled === true) continue;
-      const startObj = asRecord(ev.start);
-      const endObj = asRecord(ev.end);
-      const startRaw = typeof startObj?.dateTime === "string" ? startObj.dateTime : typeof startObj?.date === "string" ? startObj.date : "";
-      const endRaw = typeof endObj?.dateTime === "string" ? endObj.dateTime : typeof endObj?.date === "string" ? endObj.date : "";
-      const s = startRaw ? parseIsoOrDate(startRaw, false) : null;
-      const e = endRaw ? parseIsoOrDate(endRaw, true) : null;
-      if (s !== null && e !== null && e > s) out.push({ startMs: s, endMs: e });
-    }
-  }
-  return out;
-}
-
 function isCalendarAccountLive(userId: string, acct: TelebeeInboundCalendarAccount): boolean {
   const conn = user(userId).connections.find((c) => c.app === acct.app && c.state === "ready");
   if (!conn) return false;
@@ -122,11 +78,22 @@ function isCalendarAccountLive(userId: string, acct: TelebeeInboundCalendarAccou
   );
 }
 
-function buildDirectListTool(app: TelebeeInboundCalendarAccount["app"]): ToolSpec | undefined {
-  if (app === "mac-calendar") return buildMacCalendarTools().find((t) => t.name === "mac_calendar_list_events");
-  if (app === "icloud-calendar") return buildICloudCalendarTools().find((t) => t.name === "icloud_calendar_list_events");
-  if (app === "caldav-calendar") return buildCalDavCalendarTools().find((t) => t.name === "caldav_calendar_list_events");
-  return undefined;
+/** When one approved calendar is busy. It fails when it cannot be read completely, so a caller is never told that a busy time is free. */
+async function busyTimes(userId: string, acct: TelebeeInboundCalendarAccount, from: Date, to: Date, signal?: AbortSignal): Promise<BusyInterval[]> {
+  const check = () => { if (!isCalendarAccountLive(userId, acct)) throw new Error("Calendar disconnected."); };
+  check();
+  const { app, accountId } = acct;
+  if (app === "google-calendar" || app === "outlook") {
+    return (await withProviderDispatch(check, signal, () => hostedBusy(app, hostedReader(userId, accountId, signal), from, to))).map(busyInterval);
+  }
+  const secret = listDirectSecrets(app).find((item) => item.id === accountId && (acct.connectedAt === undefined || item.connectedAt === acct.connectedAt));
+  if (!secret) throw new Error("Calendar disconnected.");
+  if (app === "mac-calendar") {
+    const { authorize, read } = macCalendarRange(secret, from, to);
+    return (await withProviderDispatch(check, signal, read, authorize)).map(busyInterval);
+  }
+  const { authorize, read } = calDavRange(app, secret, from, to);
+  return (await withProviderDispatch(check, signal, read, authorize)).rows.map(busyInterval);
 }
 
 function buildCalendarAvailabilityTool(
@@ -180,7 +147,7 @@ function buildCalendarAvailabilityTool(
         ...jsonDetails({ accounts: live.map((a) => a.app), horizonDays }),
       });
     },
-    run: async (raw, ctx, signal) => {
+    run: async (raw, _ctx, signal) => {
       const args = raw as { start: string; end: string };
       const now = Date.now();
       const minStart = now - 86_400_000;
@@ -203,35 +170,10 @@ function buildCalendarAvailabilityTool(
       const intervals: BusyInterval[] = [];
 
       for (const acct of accounts) {
-        if (!isCalendarAccountLive(userId, acct)) continue;
-        if (acct.app === "google-calendar" || acct.app === "outlook") {
-          const toolSlug = acct.app === "google-calendar" ? "GOOGLECALENDAR_EVENTS_LIST" : "OUTLOOK_LIST_EVENTS";
-          const callArgs = acct.app === "google-calendar"
-            ? { timeMin: startIso, timeMax: endIso, singleEvents: true, maxResults: 100 }
-            : { filter: `start/dateTime lt '${endIso}' and end/dateTime gt '${startIso}'`, select: ["start", "end", "showAs", "isCancelled"], top: 100 };
-          const res = await getBrokerClient().call<unknown>(
-            "composio.callTool",
-            {
-              name: "COMPOSIO_MULTI_EXECUTE_TOOL",
-              args: {
-                tools: [{ tool_slug: toolSlug, connected_account_id: acct.accountId, arguments: callArgs }],
-              },
-            },
-            { signal },
-          );
-          intervals.push(...extractBusyFromComposioEvents(res));
-        } else {
-          const listTool = buildDirectListTool(acct.app);
-          if (!listTool) continue;
-          const listArgs = { account: acct.accountId, start: startIso, end: endIso };
-          const auth = directAuthorization(listTool, listArgs, ctx, false, "read");
-          const result = await withProviderDispatch(
-            () => { if (!isCalendarAccountLive(userId, acct)) throw new Error("Calendar disconnected."); },
-            signal,
-            () => listTool.run(listArgs, ctx, signal),
-            auth,
-          );
-          intervals.push(...extractBusyFromText(result.text));
+        try {
+          intervals.push(...await busyTimes(userId, acct, new Date(startMs), new Date(endMs), signal));
+        } catch (cause) {
+          throw new Error("An approved calendar could not be checked. Say that availability cannot be confirmed right now.", { cause });
         }
       }
 
@@ -302,10 +244,9 @@ function buildReadNoteTool(settings: TelebeeInboundSettings): ToolSpec {
       if (!allowed.has(rel)) {
         throw new Error("That note is not shared for inbound call lookups.");
       }
-      const res = await notesFileRequest<{ content: string }>(root, "read", { path: full, maxBytes });
-      const content = typeof res?.content === "string" ? res.content.slice(0, maxBytes) : "";
+      const { text } = await notesFileRequest<{ text: string }>(root, "read", { path: full, maxBytes });
       return {
-        text: wrapUntrusted("notes", content, `Built-in Note: ${rel}`),
+        text: wrapUntrusted("notes", text, `Built-in Note: ${rel}`),
         summary: `Read approved note ${rel}`,
       };
     },

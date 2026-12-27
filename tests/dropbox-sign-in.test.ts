@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { request, type IncomingMessage } from "node:http";
-import { createServer } from "node:net";
+import { createServer, Server } from "node:net";
 import { text } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
@@ -18,6 +18,7 @@ import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { asRecord } from "../shared/record.ts";
 import type { Connection } from "../shared/types.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { failedRenewals } from "./helpers/failed-renewals.ts";
 import { pairTestBrowser, type PairedTestBrowser } from "./helpers/signed-request.ts";
 
 // Dropbox accepts only the redirect addresses registered for the app. Keep every test that listens in this file:
@@ -25,6 +26,8 @@ import { pairTestBrowser, type PairedTestBrowser } from "./helpers/signed-reques
 const ports = [28787, 28788, 28789];
 const clientId = "fixturedropbox1";
 const accountId = "dbid:fixture-account_1";
+const signInAgain = { message: "Could not renew Dropbox access. Reconnect the account in Connections." };
+const notReached = { message: "Could not reach Dropbox. Check your internet connection and try again." };
 const tokenUrl = "https://api.dropboxapi.com/oauth2/token";
 const identityUrl = "https://api.dropboxapi.com/2/users/get_current_account";
 const scope = "account_info.read files.metadata.read files.content.read files.content.write sharing.read sharing.write";
@@ -202,6 +205,20 @@ test("moves to the next registered port when one is taken and explains when none
     { message: "Dropbox sign-in needs port 28787, 28788 or 28789 on this computer. Close an app using one of them and try again." });
 });
 
+test("moves on from a port that Windows keeps for itself", async t => {
+  const dropbox = setup(t, async () => assert.fail("unexpected network request"));
+  const { listen } = Server.prototype;
+  t.mock.method(Server.prototype, "listen", function (this: Server, port: number, ...rest: unknown[]) {
+    if (port !== ports[0]) return Reflect.apply(listen, this, [port, ...rest]);
+    process.nextTick(() => this.emit("error", Object.assign(new Error("listen EACCES"), { code: "EACCES" })));
+    return this;
+  });
+  const { callback, attempt } = await begin(dropbox);
+  assert.equal(callback.port, "28788");
+  dropbox.cancel();
+  await assert.rejects(attempt);
+});
+
 test("Dropbox renewal keeps the refresh token, rejects changed access and never follows redirects", async t => {
   // A documented renewal reply has no refresh token or account ID, and names scopes only when asked.
   const renewal = { access_token: "sl.u.fixture-renewed", token_type: "bearer", expires_in: 14400 };
@@ -226,18 +243,33 @@ test("Dropbox renewal keeps the refresh token, rejects changed access and never 
   });
   reply = tokens;
   assert.equal((await dropbox.refresh(renewed)).refreshToken, tokens.refresh_token);
+  for (const changed of [{ scope: "account_info.read" }, { scope: scope + " team_data.member" }]) {
+    reply = { ...renewal, ...changed };
+    await assert.rejects(dropbox.refresh(previous), signInAgain);
+  }
   for (const fields of [
-    { scope: "account_info.read" }, { scope: scope + " team_data.member" }, { account_id: "dbid:fixture-other" },
-    { token_type: "other" }, { expires_in: 0 }, { access_token: "old-refresh" }, { access_token: undefined },
+    { account_id: "dbid:fixture-other" }, { token_type: "other" }, { expires_in: 0 }, { access_token: "old-refresh" }, { access_token: undefined },
   ]) {
     reply = { ...renewal, ...fields };
-    await assert.rejects(dropbox.refresh(previous), /Could not renew Dropbox access/);
+    await assert.rejects(dropbox.refresh(previous), notReached);
   }
   redirect = true;
-  await assert.rejects(dropbox.refresh(previous), /Could not renew Dropbox access/);
+  await assert.rejects(dropbox.refresh(previous), notReached);
   const count = forms.length;
-  await assert.rejects(dropbox.refresh({ ...previous, clientId: "fixturedropbox2" }), /Could not renew Dropbox access/);
+  await assert.rejects(dropbox.refresh({ ...previous, clientId: "fixturedropbox2" }), signInAgain);
   assert.equal(forms.length, count, "a token issued to another app is never sent");
+});
+
+test("only a Dropbox sign-in that ended asks the person to connect again", async t => {
+  let answer: () => Response | Promise<Response>;
+  const dropbox = setup(t, async () => answer());
+  const previous = { clientId, accountId, expiresAt: Date.now(), accessToken: "old-access", refreshToken: "old-refresh", root: "3235641", home: "3235642" };
+  for (const failed of failedRenewals) {
+    answer = failed;
+    await assert.rejects(dropbox.refresh(previous), notReached);
+  }
+  answer = () => Response.json({ error: "invalid_grant", error_description: "fixture-private" }, { status: 400 });
+  await assert.rejects(dropbox.refresh(previous), signInAgain);
 });
 
 test("a phone finishes by pasting the code, and only a code Dropbox accepts ends the wait", async t => {

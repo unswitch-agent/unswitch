@@ -1,5 +1,6 @@
 import { pickContrastText } from "./themes.mjs";
 import { adaptiveBulletSize, addCalloutCard, bulletRuns, cleanBulletText, computeSignedAxis, formatNumber } from "./helpers.mjs";
+import { compileContentSlide } from "./slides-content.mjs";
 
 export function compileChartSlide(elements, { slide, theme, pal, area }) {
   const ch = slide.chart;

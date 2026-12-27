@@ -53,7 +53,9 @@ export async function recoverDelivery(userId: string, runId: string,
   const effect = state.jobs?.effects.find(e => e.runId === runId && e.stepId === "today-send");
   if (!effect?.accountId || run?.quarantined || run?.state !== "uncertain") return;
   const accepted = effect.state === "verified" || await probe(effect.accountId, effect.effectId);
-  if (accepted === true && state === user(userId) && run.state === "uncertain" && state.jobs?.effects.includes(effect)) {
+  // Any job change replaces the records, so look at them again after the wait.
+  if (accepted === true && state === user(userId) && state.jobs?.occurrences.some(o => o.runId === runId && o.state === "uncertain") &&
+      state.jobs.effects.some(e => e.effectId === effect.effectId)) {
     finishDelivery(userId, effect.effectId, true);
   }
 }

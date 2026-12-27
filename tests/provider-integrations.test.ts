@@ -6,6 +6,7 @@ import { createTrigger } from "../server/triggers/store.ts";
 import { observeProviderChanges, pollTriggers } from "../server/triggers/evaluator.ts";
 import { prepareAndPersistEffect } from "../server/jobs/effects.ts";
 import { recoverDelivery } from "../server/jobs/delivery.ts";
+import { controlJobOccurrence } from "../server/jobs/reviews.ts";
 import { createJobDefinition, createJobOccurrence, getJobDetail } from "../server/jobs/store.ts";
 import { recoverJobsOnStartup } from "../server/jobs/runner.ts";
 
@@ -49,11 +50,28 @@ test("interrupted submission only resolves from a positive broker acknowledgemen
   recoverJobsOnStartup(uid);
   await recoverDelivery(uid,run.runId,async () => false);
   assert.equal(getJobDetail(uid,run.runId)?.occurrence.state,"uncertain");
-  await recoverDelivery(uid,run.runId,async (id,key) => id === "fixture" && key === result.effect.effectId);
+  // Other jobs change while the broker answers. The answer still counts.
+  const unrelated = () => createJobDefinition(uid,{origin:"manual",projectId:null,title:"Other",goal:"Notes",trigger:{kind:"manual"}});
+  await recoverDelivery(uid,run.runId,async (id,key) => { unrelated(); return id === "fixture" && key === result.effect.effectId; });
   const detail = getJobDetail(uid,run.runId)!;
   assert.equal(detail.occurrence.state,"completed");
   assert.equal(detail.effects[0]?.verificationClaim,"submitted-not-delivery");
   assert.equal(createJobOccurrence(uid,job.jobId,"delivery")?.created,false);
+});
+
+test("an acknowledgement that arrives after the job was cancelled changes nothing", async () => {
+  const job = createJobDefinition(uid,{origin:"manual",projectId:null,title:"Test",goal:"Mail",trigger:{kind:"manual"}});
+  const {runId} = createJobOccurrence(uid,job.jobId,"delivery",{initialState:"running"})!.occurrence;
+  assert.ok(prepareAndPersistEffect(uid,{runId,stepId:"today-send",operationClass:"non-repeatable",
+    accountId:"fixture",targetRef:"team@example.test",payload:"fixture"}).ok);
+  recoverJobsOnStartup(uid);
+  await recoverDelivery(uid,runId,async () => {
+    const {revision:expectedRevision} = getJobDetail(uid,runId)!.occurrence;
+    assert.equal(controlJobOccurrence(uid,runId,{action:"cancel",expectedRevision,requestId:"request_cancel"}).status,200);
+    return true;
+  });
+  const {occurrence,effects} = getJobDetail(uid,runId)!;
+  assert.deepEqual([occurrence.state,effects[0]?.state],["cancelled","pending"]);
 });
 
 test("paired local evaluation uses only synthetic prompts and routes drafts by checked results", async () => {
@@ -106,13 +124,13 @@ test("local reviewers receive only the pending draft and discard results after a
     verify:async()=>({ok:true}),removeKey:async()=>{},runTurn:async()=>({failure:null}),
     completeOnce:async(_id,_system,prompt)=>{
       assert.deepEqual(JSON.parse(prompt),{draft:text});
-      if (++count === 3) occ.revision++;
+      if (++count === 3) state.jobs!.occurrences.find(o => o.runId === occ.runId)!.revision++;
       return "Clarify the next step.";
     },
   });
   const check = () => reviewLocally(uid,occ.runId,review.reviewId,new AbortController().signal);
   assert.equal((await check())?.observations.length,2);
   assert.equal(await check(),undefined);
-  assert.equal(review.state,"pending");
+  assert.equal(getJobDetail(uid,occ.runId)?.reviews[0]?.state,"pending");
   assert.equal(getJobDetail(uid,occ.runId)?.effects.length,0);
 });

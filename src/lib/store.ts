@@ -235,6 +235,11 @@ export function showChat(chatId: string): () => void {
 }
 
 let sessionEpoch = 0;
+/** Tells an answer whether this is still the session it was asked for in. After a lock it may not bring anything back. */
+export function sameSession(): () => boolean {
+  const epoch = sessionEpoch;
+  return () => epoch === sessionEpoch;
+}
 
 export const useApp = create<State>((set, get) => {
   const cache = new ConversationCache();

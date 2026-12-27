@@ -42,6 +42,25 @@ describe("an event that repeats", () => {
     assert.equal(after.match(/TRIGGER:-PT10M/g)?.length, 2, "the reminder comes along");
   });
 
+  it("moves one to an earlier day, also by several days", () => {
+    const after = made(edit({ start: "2026-10-23T09:00:00.000Z", end: "2026-10-23T09:30:00.000Z" }, ["start", "end"]));
+    const early = ["Standup", "10-23T09:00", "09:30", "Room 1"];
+    assert.deepEqual(seen(after), [before[0], early, before[2], before[3]]);
+    // These days end before the one it was due on.
+    assert.deepEqual(occurrences(after, new Date("2026-10-21T00:00:00Z"), new Date("2026-10-24T00:00:00Z")).map(({ start, occurrence, alone, repeats }) => ({ start, occurrence, alone, repeats })),
+      [{ start: "2026-10-23T09:00:00.000Z", occurrence: ref.occurrence, alone: true, repeats: true }]);
+  });
+
+  it("brings nothing forward that the series no longer has", () => {
+    const window = (ics: string) => occurrences(ics, new Date("2026-10-14T06:00:00Z"), new Date("2026-10-14T20:00:00Z")).map(({ start }) => start);
+    const early = (id: string) => vevent("SUMMARY:Early", `RECURRENCE-ID${id}:20261102T100000`, "DTSTART;TZID=Europe/Lisbon:20261014T100000", "DTEND;TZID=Europe/Lisbon:20261014T103000");
+    const lisbon = ";TZID=Europe/Lisbon";
+    assert.deepEqual(window(file(master, early(lisbon))), ["2026-10-14T09:00:00.000Z"]);
+    assert.deepEqual(window(file(master.map(line => line.replace("20261019T100000", "20261102T100000")), early(lisbon))), [], "it was deleted");
+    assert.deepEqual(window(file(master.map(line => line.replace("UNTIL=20261109", "UNTIL=20261026")), early(lisbon))), [], "the series ends before it");
+    assert.deepEqual(seen(file(master, early(";RANGE=THISANDFUTURE" + lisbon))).map(([, start]) => start), ["10-12T09:00", "10-26T10:00", "10-14T09:00", "10-21T09:00"], "each one is there once");
+  });
+
   it("moves a whole series by the clock, on both sides of a clock change", () => {
     const after = made(edit({ start: "2026-10-26T11:30:00.000Z", end: "2026-10-26T12:15:00.000Z" }, ["start", "end"], { which: "all" }));
     assert.deepEqual(seen(after), [["Standup", "10-12T10:30", "11:15", "Room 1"], ["Standup", "10-26T11:30", "12:15", "Room 1"], before[2], ["Standup", "11-09T11:30", "12:15", "Room 1"]],

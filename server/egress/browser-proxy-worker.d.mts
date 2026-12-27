@@ -1,4 +1,4 @@
-import type { Duplex } from "node:stream";
+import type { Duplex, Readable } from "node:stream";
 
 export interface EphemeralCa {
   certPem: string;
@@ -16,6 +16,7 @@ export function normalizeDnsHostname(raw: unknown): string | null;
 export function parseHostHeader(raw: unknown, expectedPort: number): { host: string; port: number } | null;
 export function sanitizeGuestHeaders(rawHeaders: Record<string, string | string[] | undefined>): Record<string, string>;
 export function encodeMuxFrame(type: number, streamId: number, payload?: Buffer): Buffer;
+export function readControlLines(stream: Readable, onLine: (line: string) => void, onOverflow: () => void): void;
 export function createBrowserProxyWorker(opts: {
   tunnel: Duplex;
   sendBrokerMessage: (msg: Record<string, unknown>) => void;

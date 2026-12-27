@@ -746,6 +746,15 @@ it("validates all preset themes, custom themes, structural caps, and legacy bull
   assert.notEqual(coverTitleEl.color.toUpperCase(), "F8FAFC", "light cover title must use dark text, not darkText");
 });
 
+it("turns a chart or timeline slide without its data into a content slide", () => {
+  const { slides } = compilePresentation({
+    title: "Plan",
+    slides: [{ title: "Cover" }, { layout: "chart", title: "Sales", bullets: ["Up a little"] }, { layout: "timeline", title: "Steps", bullets: ["Start in May"] }],
+  });
+  assert.match(JSON.stringify(slides[1]?.elements), /Up a little/);
+  assert.match(JSON.stringify(slides[2]?.elements), /Start in May/);
+});
+
 it("renders signed chart values cleanly across bar/horizontal-bar/line, rejects negative stacked-bar, and preserves 8+ closing items", async () => {
   const { renderOffice } = await import("../server/documents/renderer.mjs");
 
