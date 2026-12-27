@@ -240,7 +240,7 @@ export function applyBwrapShadows(
     sentinel: string;
     exists: (p: string) => boolean;
     isDir: (p: string) => boolean;
-    /** Subtrees inside `scanRoots` that the caller replaces separately (e.g. `broker-private` tmpfs) and must not be scanned/shadowed twice. */
+    /** Subtrees inside `scanRoots` that the caller replaces separately (e.g. `broker-private` tmpfs) and must not be scanned/shadowed twice. Their entries do not count toward the scan limit. */
     skipRoots?: readonly string[];
   },
 ): void {
@@ -265,7 +265,7 @@ export function applyBwrapShadows(
     args.push("--ro-bind", opts.sentinel, target);
   };
 
-  const scans = opts.scanRoots.filter((r) => opts.exists(r) && opts.isDir(r)).map((r) => findSandboxShadows(r));
+  const scans = opts.scanRoots.filter((r) => opts.exists(r) && opts.isDir(r)).map((r) => findSandboxShadows(r, { skipRoots }));
   // Hide `.git` and bare-Git directories completely (read + write) on both RO and RW mounts so
   // deleted credentials in `.git/objects`, `.git/logs/HEAD`, or `.git/modules/*/config` stay inaccessible.
   for (const dir of [...new Set(scans.flatMap((scan) => scan.gitDirs))].sort((a, b) => a.length - b.length)) {

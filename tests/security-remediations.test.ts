@@ -544,6 +544,19 @@ it("marks uninspected Linux folder subtrees for masking", () => {
     const shadows = findSandboxShadows(dir, { maxDepth: 0, maxEntries: 100 });
     assert.deepEqual(new Set(shadows.unscannedDirs), new Set([join(dir, "nested"), join(dir, "node_modules")]));
     assert.ok(findSandboxShadows(dir, { maxEntries: 0 }).unscannedDirs.includes(dir));
+
+    // A folder with too many entries is masked alone. What is next to it is still inspected.
+    for (const name of ["a", "b", "c", "d"]) writeFileSync(join(dir, "nested", name), "");
+    mkdirSync(join(dir, "zone", ".ssh"), { recursive: true });
+    writeFileSync(join(dir, "zone", ".env"), "");
+    const limited = findSandboxShadows(dir, { maxEntries: 3 });
+    assert.deepEqual(new Set(limited.unscannedDirs), new Set([join(dir, "nested"), join(dir, "node_modules")]));
+    assert.deepEqual(limited.secretDirs, [join(dir, "zone", ".ssh")]);
+    assert.deepEqual(limited.secretFiles, [join(dir, "zone", ".env")]);
+    // The whole scan has a limit too. Folders after it are masked without a look inside.
+    for (let i = 0; i < 40; i++) mkdirSync(join(dir, "many-" + i, "inner"), { recursive: true });
+    const capped = findSandboxShadows(dir, { maxEntries: 3 }).unscannedDirs;
+    assert.ok(capped.some(name => name.includes("many-")) && !capped.includes(dir));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

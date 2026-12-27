@@ -21,12 +21,15 @@ export interface SandboxShadows {
 
 export const DEFAULT_SHADOW_MAX_DEPTH = 10;
 export const DEFAULT_SHADOW_MAX_ENTRIES = 16000;
+/** The entry limit applies to each folder at the top of a scan. All of them together may use it this many times. */
+const MAX_FULL_FOLDERS = 8;
 const MAX_LINKED_WORKTREES = 256;
 
 /**
  * Bounded scan of `root` for `.git` / bare Git repositories, credential directories, and secret
  * files. Never follows symlinks and caps both depth and visited entries so huge repositories
- * cannot stall startup.
+ * cannot stall startup. A folder over a limit goes to `unscannedDirs`, but never `root` for having
+ * many entries: hiding it would hide everything the sandbox was given.
  *
  * When `bareGitOnly` is true (macOS Seatbelt, where regex rules already block `.git`, `*.git`,
  * `SECRET_DIRS`, and `isSecretFile` at any depth), ordinary deep subtrees and `node_modules` are
@@ -34,7 +37,7 @@ const MAX_LINKED_WORKTREES = 256;
  */
 export function findSandboxShadows(
   root: string,
-  opts: { maxDepth?: number; maxEntries?: number; bareGitOnly?: boolean } = {},
+  opts: { maxDepth?: number; maxEntries?: number; bareGitOnly?: boolean; skipRoots?: readonly string[] } = {},
 ): SandboxShadows {
   const maxDepth = opts.maxDepth ?? DEFAULT_SHADOW_MAX_DEPTH;
   const maxEntries = opts.maxEntries ?? DEFAULT_SHADOW_MAX_ENTRIES;
@@ -44,7 +47,12 @@ export function findSandboxShadows(
   const secretDirs: string[] = [];
   const secretFiles: string[] = [];
   const unscannedDirs = new Set<string>();
+  const skipped = new Set(opts.skipRoots);
+  const maxTotal = bareGitOnly ? maxEntries : maxEntries * MAX_FULL_FOLDERS;
   let seen = 0;
+  /** What was seen before the current folder at the top. */
+  let before = 0;
+  const overLimit = () => seen - before >= maxEntries || seen >= maxTotal;
 
   // The walk below stops at Git storage, so the secret files inside it are recorded here by name.
   const recordGitSecrets = (gitRoot: string) => {
@@ -74,7 +82,7 @@ export function findSandboxShadows(
   }
 
   const walk = (dir: string, depth: number) => {
-    if (seen >= maxEntries) { if (!bareGitOnly) unscannedDirs.add(dir); return; }
+    if (overLimit()) { if (!bareGitOnly) unscannedDirs.add(dir); return; }
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -83,9 +91,12 @@ export function findSandboxShadows(
       return;
     }
     for (const e of entries) {
-      if (++seen > maxEntries) { if (!bareGitOnly) unscannedDirs.add(dir); return; }
-      if (e.isSymbolicLink()) continue;
       const full = path.join(dir, e.name);
+      if (skipped.has(full)) continue;
+      if (depth === 0 && !bareGitOnly) before = seen;
+      else if (overLimit()) { if (!bareGitOnly) unscannedDirs.add(dir); return; }
+      seen++;
+      if (e.isSymbolicLink()) continue;
       const folded = foldName(e.name);
       if (e.isDirectory()) {
         if (SECRET_DIRS.has(folded)) {
