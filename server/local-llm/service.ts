@@ -376,6 +376,7 @@ export class LocalLlmService {
   async unload(): Promise<void> {
     this.warmupController?.abort();
     if (!this.runningWarmup) await this.warmupTask?.catch(() => undefined);
+    await this.startPromise?.catch(() => undefined);
     await this.stopActiveServer();
   }
 
@@ -437,7 +438,10 @@ export class LocalLlmService {
   private touchIdle(server: ActiveServer): void {
     clearTimeout(server.idleTimer);
     server.idleTimer = setTimeout(() => {
-      if (this.active === server) void this.unload();
+      if (this.active !== server) return;
+      // A long reply is not idle time.
+      if (this.queueRunning) this.touchIdle(server);
+      else void this.unload();
     }, server.idleUnloadMs);
     server.idleTimer.unref();
   }
@@ -649,6 +653,7 @@ export class LocalLlmService {
 
       try {
         await this.waitHealthy(server, signal);
+        signal.throwIfAborted();
         this.active = server;
         this.touchIdle(server);
         return server;

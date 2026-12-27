@@ -1633,6 +1633,59 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     }
   });
 
+  it("keeps the model loaded until a long reply ends, then unloads it when idle", { timeout: 20_000 }, async (t) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-idle-")));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const chunk = (delta: object, finish_reason: string | null = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    const mock = await startUnixMockLlmServer(t, async (_body, _req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(chunk({ content: "slow " }));
+      await new Promise((r) => setTimeout(r, 200));
+      res.write(chunk({ content: "reply" }, "stop"));
+      res.end("data: [DONE]\n\n");
+    });
+    let unloaded = 0;
+    const service = new LocalLlmService(dir, () => assert.fail("unexpected download"), undefined, {
+      testServer: async () => ({ ...mock.handle, close: () => { unloaded++; return mock.handle.close(); } }),
+    });
+    t.after(() => service.shutdown());
+    const { id } = LOCAL_LLM_CATALOG[0]!;
+    assert.equal((await service.warmupModel(id)).started, true);
+    while (!service["active"]) await new Promise((r) => setTimeout(r, 5));
+    service["active"].idleUnloadMs = 40;
+
+    const reply = await service.streamSimple(id, { messages: [{ role: "user", content: "Hello", timestamp: 1 }] }, {}, () => undefined, new AbortController().signal);
+    assert.equal(reply.errorMessage, undefined);
+    assert.deepEqual(reply.content, [{ type: "text", text: "slow reply" }]);
+    assert.equal(unloaded, 0);
+    while (service["active"]) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(unloaded, 1);
+  });
+
+  it("leaves no model loaded when it is unloaded while it starts", { timeout: 20_000 }, async (t) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-unload-")));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const mock = await startUnixMockLlmServer(t, () => assert.fail("unexpected request"));
+    let ready!: () => void;
+    const starting = new Promise<void>((resolve) => { ready = resolve; });
+    let asked = false;
+    const service = new LocalLlmService(dir, () => assert.fail("unexpected download"), undefined, {
+      testServer: async () => {
+        asked = true;
+        await starting;
+        return mock.handle;
+      },
+    });
+    t.after(() => service.shutdown());
+    await service.warmupModel(LOCAL_LLM_CATALOG[0]!.id);
+    while (!asked) await new Promise((r) => setTimeout(r, 5));
+    const unloading = service.unload();
+    setTimeout(ready, 20);
+    await unloading;
+    await service["startPromise"];
+    assert.equal(service["active"], null);
+  });
+
   it("pads reasoning budget message, preserves visible headroom, keeps intra-turn thinking, supports continue_final_message, parses cached_tokens, enforces stall timeout, and preempts low-priority calls", async (t) => {
     const qwen30b = findLocalLlmSpec("qwen3-30b-a3b")!;
     const baseUser: Message = { role: "user", content: "Summarize my emails", timestamp: 1 };
