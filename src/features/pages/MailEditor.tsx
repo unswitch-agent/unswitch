@@ -10,7 +10,7 @@ import { askPerson, dropQuestion, useFormQuestion } from "@/features/screen/conf
 import { ApiError } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { type Outcome, useScreenPart } from "@/lib/screenParts";
-import { useApp } from "@/lib/store";
+import { registerLogoutCleanup, sameSession, useApp } from "@/lib/store";
 import { addressesIn, badAddress, type MailDraft, type MailFields } from "./mailDraft";
 import { filesProblem, handOver, MailFiles, withFiles } from "./MailFiles";
 import { type Words, written } from "./mailWords";
@@ -24,8 +24,9 @@ const MailWriter = lazyImport(() => import("./MailWriter"), m => m.MailWriter);
 
 /** `from`: the account a new message is written from. `original`: whether the files of a forwarded message go along. */
 interface Fields extends MailFields { words?: Words; files: readonly File[]; from?: PageAccount; original: boolean }
-/** Text left behind, until it is sent, discarded or the window closes. */
+/** Text left behind, until it is sent, discarded, or the window closes or locks. */
 const unsent = new Map<string, Fields>();
+registerLogoutCleanup(() => unsent.clear());
 
 /** What kind of message a draft is, by its key. See mailDraft.ts. */
 const KINDS = { new: "mail", one: "reply", all: "reply_all", forward: "forward" } as const;
@@ -91,6 +92,7 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
     if (why) { setProblem(why); return why; }
     lock(true);
     setProblem(undefined);
+    const here = sameSession();
     let sending: OutgoingFile[];
     try { sending = await handOver(files); }
     catch (err) {
@@ -100,9 +102,11 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
       lock(false);
       return gone;
     }
+    if (!here()) return;
     try {
       const { missed, missedBlind } = await pageApi.sendMail({ account, to: to.trim(), cc: cc.trim(), bcc: bcc.trim(), subject: subject.trim(), text, ...(html ? { html } : {}), ...(sending.length ? { files: sending } : {}),
         ...(draft.answers ? { answers: draft.answers } : {}), ...(draft.original && original ? { forwards: draft.original.ref } : {}) });
+      if (!here()) return;
       unsent.delete(draft.key);
       const addresses = missed?.join(", ") ?? "", short = !!missed || !!missedBlind;
       const done = missedBlind ? t(missed ? "write.missedBoth" : "write.missedBlind", { addresses, count: missedBlind }) : missed ? t("write.missed", { addresses }) : t("write.sent");

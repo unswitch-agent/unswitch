@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { pageEvents, pageMessages, type PageTask, samePageAccount, type TaskChanged, type TaskPlace, type TasksPage } from "@shared/pages";
 import type { SavedTile } from "@shared/tiles";
 import { api } from "@/lib/api";
-import { attempt, useApp } from "@/lib/store";
+import { attempt, sameSession, useApp } from "@/lib/store";
 import { useNotesLive } from "@/features/notes/notesLive";
 import { useHeldEvents } from "./heldEvents";
 import { useMovedEvents } from "./moveEvent";
@@ -61,9 +61,9 @@ export function useEachLook(run: () => void) {
 
 let asked = 0;
 async function readTasks() {
-  const turn = ++asked;
+  const turn = ++asked, here = sameSession();
   const page = await api.tasksPage();
-  if (turn === asked) useApp.setState({ tasksPage: page });
+  if (turn === asked && here()) useApp.setState({ tasksPage: page });
 }
 
 export function useTasksCurrent(enabled: boolean) {
@@ -78,10 +78,10 @@ export function useTasksCurrent(enabled: boolean) {
 
 /** Saves one change to the note. The answer is the note as it is now, so it replaces whatever was on its way. After a refusal the note is read again. */
 export async function changeTasks<T extends TasksPage>(work: () => Promise<T>, before?: TasksPage | null): Promise<T | undefined> {
-  const turn = ++asked;
+  const turn = ++asked, here = sameSession();
   const page = await attempt(work);
   if (page && turn === asked) useApp.setState({ tasksPage: page });
-  if (!page) void readTasks().catch(() => { if (before) useApp.setState({ tasksPage: before }); });
+  if (!page && here()) void readTasks().catch(() => { if (before && here()) useApp.setState({ tasksPage: before }); });
   return page;
 }
 

@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { type AccountPage, accountOnly, type LastLook, PAGE_APPS, pageAccount, type PageAccount, type Pages, type PageSource, samePageAccount, type SeenOn, withNewer } from "@shared/pages";
 import type { ConnectedAccount, Connection } from "@shared/types";
 import { api } from "@/lib/api";
-import { attempt, useApp } from "@/lib/store";
+import { attempt, sameSession, useApp } from "@/lib/store";
 
 export interface ShownAccount { conn: Connection; account: ConnectedAccount; known: PageAccount; name: string; source?: PageSource }
 
@@ -23,7 +23,9 @@ export function setPage<P extends AccountPage>(page: P, value: Pages[P]) {
 
 /** Has the app read the accounts on this page again, all of them with `force` or else those that are due. */
 export async function lookAtPage(page: AccountPage, options: { force?: true; seen?: SeenOn }) {
+  const here = sameSession();
   const answer = await api.refreshPage(page, { ...options, have: useApp.getState().pages[page].revision });
+  if (!here()) return;
   if ("sources" in answer) setPage(page, answer);
   else noteLooks(answer.looked);
 }

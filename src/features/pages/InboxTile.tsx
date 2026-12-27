@@ -12,7 +12,7 @@ import { Button, IconButton, Notice, Spinner } from "@/design/ui";
 import { askPerson } from "@/features/screen/confirm";
 import { useLocale, useT } from "@/lib/i18n";
 import { type Asker, type Outcome, useScreenPart } from "@/lib/screenParts";
-import { useApp } from "@/lib/store";
+import { sameSession, useApp } from "@/lib/store";
 import type { PageFocus, SetFocus } from "./focus";
 import { MakeFrom } from "./FromMail";
 import { useAskedMail, useAskedTurn } from "./linkedMail";
@@ -239,8 +239,12 @@ function Mailboxes({ content, focus, onFocus }: InboxProps) {
     if (place) void read(place);
     void lookAtPage("inbox", { force: true }).catch(() => undefined);
   };
-  const takeBack = (changes: readonly MailChange[]) => void Promise.all(changes.map(changeMail))
-    .then(() => useApp.getState().toast(t("mail.undone", { count: changes.flatMap(item => item.refs).length }), "ok"), (err: unknown) => useApp.getState().toast(changeProblem(err, t), "bad")).finally(again);
+  const takeBack = async (changes: readonly MailChange[]) => {
+    const here = sameSession(), problem = await Promise.all(changes.map(changeMail)).then(() => undefined, (err: unknown) => changeProblem(err, t));
+    if (!here()) return;
+    useApp.getState().toast(problem ?? t("mail.undone", { count: changes.flatMap(item => item.refs).length }), problem ? "bad" : "ok");
+    again();
+  };
   const change: Change = (action, list, to) => {
     const { toast } = useApp.getState();
     const gone = action !== "read" && action !== "unread";
@@ -251,12 +255,15 @@ function Mailboxes({ content, focus, onFocus }: InboxProps) {
     follow(changes);
     onFocus({ chosen: [], ...(gone && list.some(row => row.message.id === focus.picked) ? { picked: undefined } : {}) });
     if (next) requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-message="${CSS.escape(next.id)}"]`)?.focus({ preventScroll: true }));
+    const here = sameSession();
     void Promise.all(changes.map(changeMail)).then(done => {
+      if (!here()) return;
       // Only when all of it can come back. Some servers don't say where a message went.
       const back = done.every(answer => answer.undo) ? done.flatMap(answer => answer.undo ?? []) : [];
-      if (gone) toast(t(`mail.done.${action}`, { count: list.length, ...(to ? { folder: folderName(to, t) } : {}) }), "ok", back.length ? { run: () => takeBack(back) } : undefined);
+      if (gone) toast(t(`mail.done.${action}`, { count: list.length, ...(to ? { folder: folderName(to, t) } : {}) }), "ok", back.length ? { run: () => void takeBack(back) } : undefined);
       if (to?.role === "inbox") void lookAtPage("inbox", { force: true }).catch(() => undefined);
     }, (err: unknown) => {
+      if (!here()) return;
       toast(changeProblem(err, t), "bad");
       again();
     });

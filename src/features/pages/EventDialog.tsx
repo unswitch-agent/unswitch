@@ -11,7 +11,7 @@ import { useLocale, useT } from "@/lib/i18n";
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { askPerson, dropQuestion, useFormQuestion } from "@/features/screen/confirm";
 import { type Outcome, useScreenPart } from "@/lib/screenParts";
-import { useApp } from "@/lib/store";
+import { sameSession, useApp } from "@/lib/store";
 import { setPage, type ShownAccount } from "./pageAccounts";
 import { changeProblem, pageApi } from "./pageApi";
 import { newTimeOf } from "./calendarVoice";
@@ -111,8 +111,11 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
 
   const carryOut = async (work: EventChange, done: string) => {
     setBusy(true);
+    const here = sameSession();
     try {
-      setPage("calendar", await pageApi.changeEvent(work));
+      const page = await pageApi.changeEvent(work);
+      if (!here()) return;
+      setPage("calendar", page);
       useApp.getState().toast(done, "ok");
       onClose();
       return done;

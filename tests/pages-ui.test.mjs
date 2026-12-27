@@ -1204,6 +1204,181 @@ describe("the Tasks page", () => {
   });
 });
 
+describe("after a lock", () => {
+  const can = ["create", "edit", "delete"], noon = new Date(now);
+  noon.setHours(12, 0, 0, 0);
+  const at = (hours, version = "1") => ({ id: `d${hours}`, identity: "d", title: "Dentist", start: new Date(+noon + hours * hour).toISOString(), end: new Date(+noon + (hours + 1) * hour).toISOString(), ref: { key: "d", version, start: "x" } });
+  const events = (...list) => pages(source("mac-calendar", list, { can }));
+  const letter = { id: "lock-1", from: "Ana", address: "ana@example.test", subject: "Dinner", at: new Date(now).toISOString(), ref: JSON.stringify(["INBOX", "lock-1", "7"]) };
+  const letters = (...list) => mail(source("imap-mail", undefined, { messages: list }));
+  const row = title => all("#main .uc-event, #main button").find(node => node.textContent.includes(title));
+  const toasts = () => app.getState().toasts;
+  /** Locks the window, or signs out. The answer is how the person comes back, to the same accounts. */
+  const lock = async how => {
+    const before = app.getState();
+    await act(async () => before.clearSensitiveState(how));
+    assert.equal($("#main"), null, "the pages are gone");
+    return more => act(async () => app.setState({ ...before, toasts: [], ...more }, true));
+  };
+  const ways = [["locked", { keepPairingError: true }], ["signed out", undefined]];
+
+  it("keeps no opened mail and no text that was left behind", async t => {
+    for (const [name, how] of ways) await t.test(name, async t => {
+      const read = t.mock.method(pageApi, "openMessage", async () => ({ text: "Eight?", own: "alex@example.test", links: [], files: [] }));
+      await inboxOf(t, letters(letter));
+      const reply = async () => {
+        if (!named("Reply")) await act(async () => row("Dinner").click());
+        await until(() => named("Reply") && !named("Reply").disabled, "the message is open");
+        await press("Reply");
+        await until(() => editor(), "the answer is open");
+      };
+      await reply();
+      await act(async () => { editor().editor.commands.insertContentAt(1, "Between us."); });
+      await type(labelled("Subject", dialog()), "A secret");
+      await press("Close", dialog());
+      await until(() => !dialog(), "it is put away");
+      await reply();
+      assert.match(editor().textContent, /Between us\./, "it is kept while the person is signed in");
+      const asked = read.mock.callCount(), back = await lock(how);
+      assert.equal(read.mock.callCount(), asked, "nothing is asked for while it is locked");
+      await back();
+      await reply();
+      assert.doesNotMatch(editor().textContent, /Between us/);
+      assert.equal(labelled("Subject", dialog()).value, "Re: Dinner");
+      assert.equal(read.mock.callCount(), asked + 1, "the message is read from its account again");
+      await press("Discard", dialog());
+    });
+  });
+  const inboxOf = async (t, pages) => {
+    t.mock.method(api, "refreshPage", async page => app.getState().pages[page]);
+    await open(t, { path: "/inbox", connections: connections({ "imap-mail": "ready" }), pages });
+    await until(() => main().includes("Dinner"), "the list is shown");
+  };
+
+  it("forgets what was on its way, and shows the calendar as it is", async t => {
+    const change = t.mock.method(pageApi, "changeEvent", () => new Promise(() => {}));
+    await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: events(at(0)) });
+    await until(() => row("Dentist"), "it is shown");
+    const begins = () => row("Dentist").getAttribute("aria-label");
+    const first = begins(), key = (name, more) => act(async () => { row("Dentist").dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...more })); });
+    const move = async () => { await key("ArrowDown", { altKey: true }); await key("Enter"); };
+    await move();
+    await move();
+    assert.notEqual(begins(), first);
+    assert.equal(change.mock.callCount(), 1);
+    await (await lock())();
+    await until(() => row("Dentist"), "it is shown");
+    assert.equal(begins(), first, "it is where the calendar has it");
+    await move();
+    assert.equal(change.mock.callCount(), 2, "a new move doesn't wait for an old answer");
+    await (await lock())();
+    await until(() => row("Dentist"), "it is shown");
+    await twice(row("Dentist"));
+    await until(dialog, "its details are open");
+    await press("Delete", dialog());
+    await until(() => !row("Dentist"), "it is on its way out");
+    await (await lock())();
+    await until(() => row("Dentist"), "it stays, because nothing was deleted yet");
+    assert.equal(change.mock.callCount(), 2);
+  });
+
+  it("takes nothing from an answer that comes later", async t => {
+    const task = { id: "a", title: "Call Maya", status: "todo" }, note = { path: "To-Do.md", name: "To-Do", folder: "f", version: "1" };
+    const list = { provider: "folder", note, items: [task], notes: ["To-Do.md"] };
+    const onCalendar = { path: "/calendar", connections: connections({ "mac-calendar": "ready" }), pages: events(at(0)) };
+    const inInbox = { path: "/inbox", connections: connections({ "imap-mail": "ready" }), pages: letters(letter) };
+    const onTasks = { path: "/tasks", tasksPage: null };
+    const details = async () => { await until(() => row("Dentist"), "it is shown"); await twice(row("Dentist")); await until(dialog, "its details are open"); };
+    const reading = async t => { t.mock.method(pageApi, "openMessage", async () => ({ text: "Hello", html: '<img data-picture="0">', pictures: ["https://news.example.com/a.png"], links: [], files: [] })); await until(() => row("Dinner"), "it is shown"); await act(async () => row("Dinner").click()); await until(() => named("Reply") && !named("Reply").disabled, "the message is open"); };
+    for (const [name, page, owner, method, answer, begin] of [
+      ["a look at an account", onCalendar, () => api, "refreshPage", events(at(3)).calendar, async () => undefined],
+      ["a moved event", onCalendar, () => pageApi, "changeEvent", events(at(0.25, "2")).calendar, async () => { await until(() => row("Dentist"), "it is shown"); for (const [key, altKey] of [["ArrowDown", true], ["Enter", false]]) await act(async () => { row("Dentist").dispatchEvent(new window.KeyboardEvent("keydown", { key, altKey, bubbles: true, cancelable: true })); }); }],
+      ["a changed event", onCalendar, () => pageApi, "changeEvent", events(at(0, "2")).calendar, async () => { await details(); await type(labelled("Title", dialog()), "Dentist at last"); await press("Save", dialog()); }],
+      ["a deleted event", onCalendar, () => pageApi, "changeEvent", events(at(4)).calendar, async () => { await details(); await press("Delete", dialog()); await act(async () => app.getState().dismissToast(toasts().at(-1).id)); }],
+      ["the tasks", onTasks, () => api, "tasksPage", list, async () => undefined],
+      ["a ticked task", { ...onTasks, tasksPage: list }, () => api, "setPageTask", { ...list, task: { id: "a", note } }, async () => { await until(() => named("Details of Call Maya"), "it is shown"); await act(async () => all("#main button, #main input").find(node => (node.getAttribute("aria-label") ?? "").includes("Call Maya") && !node.getAttribute("aria-label").startsWith("Details") && !node.getAttribute("aria-label").startsWith("Day")).click()); }],
+      ["a sent message", inInbox, () => pageApi, "sendMail", { ok: true, missed: ["bo@example.test"] }, async t => { await reading(t); await press("Reply"); await until(() => editor() && !named("Send", dialog()).disabled, "the answer is open"); await press("Send", dialog()); }],
+      ["mail that was put away", inInbox, () => pageApi, "changeMail", { ok: true, revision: 9, undo: [] }, async t => { await reading(t); await press("Archive"); }],
+      ["pictures", inInbox, () => pageApi, "pictures", { pictures: { "https://news.example.com/a.png": "data:image/png;base64,AAAA" } }, async t => { await reading(t); await press("Show pictures"); }],
+      ["the email behind a task", { ...onTasks, connections: inInbox.connections, pages: inInbox.pages, tasksPage: { ...list, items: [{ ...task, mail: "<msg_fixture_0001@example.test>" }] } }, () => pageApi, "linked", { found: [{ ...known("imap-mail"), messages: [letter] }] }, async () => {
+        await until(() => named("Details of Call Maya"), "it is shown"); await press("Details of Call Maya"); await until(dialog, "its details are open"); await press("Open the email", dialog()); }],
+    ]) for (const [outcome, settle] of [["an answer", one => one.resolve(answer)], ["a refusal", one => one.reject(new ApiError("Not now", 503))]]) await t.test(`${name}: ${outcome}`, async t => {
+      const waiting = Promise.withResolvers();
+      waiting.promise.catch(() => {});
+      for (const name of ["refreshPage", "tasksPage"]) if (method !== name) t.mock.method(api, name, () => new Promise(() => {}));
+      const ask = t.mock.method(owner(), method, () => waiting.promise);
+      await open(t, page);
+      await begin(t);
+      await until(() => ask.mock.callCount(), "it is on its way");
+      await lock();
+      const { pages: before, tasksPage } = app.getState(), requests = ["refreshPage", "tasksPage"].map(name => api[name].mock.callCount());
+      assert.deepEqual([before.calendar.sources, before.inbox.sources, tasksPage, toasts()], [[], [], null, []]);
+      await act(async () => { settle(waiting); await wait(5); });
+      const after = app.getState();
+      assert.deepEqual([after.pages.calendar.sources, after.pages.inbox.sources, after.tasksPage, toasts().map(({ text }) => text)], [[], [], null, []]);
+      assert.deepEqual(["refreshPage", "tasksPage"].map(name => api[name].mock.callCount()), requests, "and nothing is asked for again");
+    });
+  });
+
+  it("doesn't put the tasks back when reading them again fails", async t => {
+    const waiting = Promise.withResolvers(), note = { path: "To-Do.md", name: "To-Do", folder: "f", version: "1" };
+    await open(t, { path: "/tasks", tasksPage: { provider: "folder", note, items: [{ id: "a", title: "Call Maya", status: "todo" }], notes: ["To-Do.md"] } });
+    t.mock.method(api, "setPageTask", async () => { throw new Error("offline"); });
+    const read = t.mock.method(api, "tasksPage", () => waiting.promise);
+    const tick = () => all("#main button, #main input").find(node => /Call Maya/.test(node.getAttribute("aria-label")) && !/^(?:Details|Day)/.test(node.getAttribute("aria-label")));
+    await until(tick, "the task is shown");
+    await act(async () => tick().click());
+    await until(() => read.mock.callCount(), "the note is read again");
+    await lock();
+    await act(async () => { waiting.reject(new Error("offline")); await wait(5); });
+    assert.equal(app.getState().tasksPage, null);
+  });
+
+  it("doesn't send a message whose files were still on their way", async t => {
+    const waiting = Promise.withResolvers(), handed = t.mock.method(pageApi, "sendFile", () => waiting.promise), sent = t.mock.method(pageApi, "sendMail", async () => ({ ok: true }));
+    await inboxOf(t, letters(letter));
+    await press("New message");
+    await until(() => editor(), "the window is open");
+    await type(labelled("To", dialog()), "cy@example.test");
+    await type(labelled("Subject", dialog()), "The plan");
+    const picker = $('[role="dialog"] input[type="file"]');
+    Object.defineProperty(picker, "files", { configurable: true, value: [new File(["Meet at eight."], "plan.txt", { type: "text/plain" })] });
+    await act(async () => picker.dispatchEvent(new window.Event("change", { bubbles: true })));
+    await until(() => !named("Send", dialog()).disabled, "it can go");
+    await press("Send", dialog());
+    await until(() => handed.mock.callCount(), "the file is on its way");
+    await lock();
+    await act(async () => { waiting.resolve(); await wait(20); });
+    assert.equal(sent.mock.callCount(), 0);
+  });
+});
+
+describe("opened messages", () => {
+  const id = (name, index) => `kept-${name}-${index}`;
+  it("keeps the ones read last, up to one size for all their words and pictures", async t => {
+    const { loadPictures, picturesOf, readMessage } = await import("../src/features/pages/openMessages.ts");
+    const big = "a".repeat(5_000_000), picture = "data:image/png;base64," + "A".repeat(20_000_000);
+    const asked = [];
+    t.mock.method(pageApi, "openMessage", async id => { asked.push(id); return { text: "", html: id.includes("words") ? big : "", links: [], files: [] }; });
+    t.mock.method(pageApi, "pictures", async ([url]) => ({ pictures: { [url]: picture } }));
+    const again = async id => { const before = asked.length; await readMessage(id); return asked.length > before; };
+    for (let index = 0; index < 60; index++) await readMessage(id("short", index));
+    assert.equal(await again(id("short", 0)), false, "short ones take next to nothing");
+    for (let index = 0; index < 5; index++) await readMessage(id("words", index));
+    await readMessage(id("words", 0));
+    await readMessage(id("words", 5));
+    assert.deepEqual([await again(id("words", 0)), await again(id("words", 5))], [false, false], "reading one again keeps it");
+    assert.equal(await again(id("words", 1)), true, "the one that wasn't read for longest makes room");
+    for (const index of [0, 1, 2]) { await readMessage(id("news", index)); await loadPictures(id("news", index), [`https://news.example.com/${index}.png`]); }
+    assert.equal(await again(id("news", 0)), true);
+    assert.deepEqual(Object.keys(picturesOf(id("news", 0))), [], "pictures count, and leave with their message");
+    assert.deepEqual(Object.keys(picturesOf(id("news", 2))), ["https://news.example.com/2.png"]);
+    await loadPictures(id("news", 2), ["https://news.example.com/3.png"]);
+    await loadPictures(id("news", 2), ["https://news.example.com/4.png"]);
+    assert.equal(await again(id("news", 2)), false, "the one that is open stays, whatever its size");
+  });
+});
+
 it("finds the day and time an email names, and nothing where it is not certain", async () => {
   const { timeInMail } = await import("../src/features/pages/timeInMail.ts");
   // Wednesday 16 December 2026, at noon.

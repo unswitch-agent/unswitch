@@ -5,7 +5,7 @@ import { create } from "zustand";
 import type { EventField } from "@shared/page-changes";
 import { type CalendarSource, type EventRef, type PageAccount, type PageEvent, samePageAccount } from "@shared/pages";
 import { ApiError } from "@/lib/api";
-import { useApp } from "@/lib/store";
+import { registerLogoutCleanup, sameSession, useApp } from "@/lib/store";
 import { lookAtPage, setPage } from "./pageAccounts";
 import { changeProblem, pageApi } from "./pageApi";
 import type { PageT } from "./usePageT";
@@ -18,6 +18,7 @@ interface Moved { was: ReadonlySet<string>; ref: EventRef; at: NewTime }
 const ownMoves = new Map<string, Moved>();
 const useMoves = create<{ waiting: readonly Move[] }>(() => ({ waiting: [] }));
 let turn: Promise<unknown> = Promise.resolve();
+registerLogoutCleanup(() => { ownMoves.clear(); useMoves.setState({ waiting: [] }); turn = Promise.resolve(); });
 
 const versionOf = (ref: EventRef) => JSON.stringify(ref);
 const sameTime = (a?: string, b?: string) => a === b || !!a && !!b && a.length > 10 && b.length > 10 && Date.parse(a) === Date.parse(b);
@@ -48,14 +49,17 @@ export function useMovedEvents(): readonly CalendarSource[] {
   });
 }
 
-/** Where the event was, and whether it is certain that it can go back there. */
-async function save({ event, account, to }: Move): Promise<{ before: NewTime; certain: boolean }> {
+/** Where the event was, and whether it is certain that it can go back there. Nothing once the window was locked. */
+async function save({ event, account, to }: Move, here: () => boolean): Promise<{ before: NewTime; certain: boolean } | undefined> {
+  if (!here()) return;
   const there = inCalendar(event, account), ref = event.ref && latestRef(event.ref, event, account);
   // What someone else changed meanwhile is for the person to see first.
   if (!there?.ref || !ref || versionOf(there.ref) !== versionOf(ref)) throw new ApiError("This event changed or moved.", 404);
   const only: EventField[] = [...(sameTime(there.start, to.start) ? [] : ["start" as const]), ...(sameTime(there.end, to.end) ? [] : ["end" as const])];
   const { untitled, title, place: where, notes } = there, name = nameOf(there);
-  setPage("calendar", await pageApi.changeEvent({ account, do: "edit", ref, only, event: { title: untitled ? "" : title, ...to, ...(where ? { place: where } : {}), ...(notes ? { notes } : {}) } }));
+  const page = await pageApi.changeEvent({ account, do: "edit", ref, only, event: { title: untitled ? "" : title, ...to, ...(where ? { place: where } : {}), ...(notes ? { notes } : {}) } });
+  if (!here()) return;
+  setPage("calendar", page);
   const after = inCalendar(event, account), next = after && sameTime(after.start, to.start) && (!to.end || sameTime(after.end, to.end)) ? after.ref : undefined;
   const own = ownMoves.get(name), was = own && versionOf(own.ref) === versionOf(ref) ? own.was : [];
   if (after && next) ownMoves.set(name, { was: new Set([...was, versionOf(ref)]), ref: next, at: timeOf(after) });
@@ -65,9 +69,11 @@ async function save({ event, account, to }: Move): Promise<{ before: NewTime; ce
 
 /** `say`: how the new time reads. Taking it back is a move like any other. It says when the calendar has it, and nothing if that failed. */
 export function moveEvent(event: PageEvent, account: PageAccount, to: NewTime, t: PageT, say: (event: PageEvent) => string): Promise<string | undefined> {
-  const move: Move = { event, account, to };
+  const move: Move = { event, account, to }, here = sameSession();
   useMoves.setState(({ waiting }) => ({ waiting: [...waiting, move] }));
-  const saved = turn.then(() => save(move)).then(({ before, certain }) => {
+  const saved = turn.then(() => save(move, here)).then(done => {
+    if (!done) return;
+    const { before, certain } = done;
     const { end: _end, ...rest } = event, words = t("event.moved", { when: say({ ...rest, ...to }) });
     useApp.getState().toast(words, "ok", certain ? { run: () => {
       const there = inCalendar(event, account), own = ownMoves.get(nameOf(event));
@@ -77,6 +83,7 @@ export function moveEvent(event: PageEvent, account: PageAccount, to: NewTime, t
     } } : undefined);
     return words;
   }, (err: unknown) => {
+    if (!here()) return;
     useApp.getState().toast(changeProblem(err, t), "bad");
     void lookAtPage("calendar", { force: true }).catch(() => undefined);
     return undefined;

@@ -9,6 +9,7 @@ import { MacCalendar } from "../server/broker/mac-calendar.ts";
 import { hostedMailCalls, PageChanges } from "../server/broker/page-changes.ts";
 import { connectDirectAccount, removeDirectAccountAsync } from "../server/connectors/direct/index.ts";
 import { listDirectSecrets, syncDirectAccountsFromBroker, syncDirectConnections } from "../server/connectors/direct/store.ts";
+import { mailPictures } from "../server/pages/mail-changes.ts";
 import { pageRoutes } from "../server/routes/pages.ts";
 import { sessionRoutes } from "../server/routes/session.ts";
 import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
@@ -345,4 +346,13 @@ it("asks Composio for exactly the operation the click names", { timeout: 20_000 
   click("inbox/send", { to: "Ana <ana@example.test>", cc: "", bcc: "", subject: "Hi", text: "Hello" });
   await ask("GMAIL_SEND_EMAIL", { user_id: "me", recipient_email: "ana@example.test", subject: "Hi", body: "Hello", is_html: false });
   assert.deepEqual(sent.map(item => item.tool_slug), ["GMAIL_BATCH_MODIFY_MESSAGES", "GMAIL_SEND_EMAIL"]);
+});
+
+it("asks for no more pictures of a message once they are too large together", { timeout: 20_000 }, async t => {
+  await window(t);
+  const asked: string[] = [], data = "A".repeat(9_000_000);
+  t.mock.method(getBrokerClient(), "call", async (_op: string, { url }: { url: string }) => { asked.push(url); return { type: "image/png", data }; });
+  const { pictures } = await mailPictures(Array.from({ length: 40 }, (_, index) => `https://news.example.com/${index}.png`));
+  assert.equal(Object.keys(pictures).length, 4);
+  assert.ok(asked.length <= 4 + 6, `only those that were on their way already: ${asked.length}`);
 });
