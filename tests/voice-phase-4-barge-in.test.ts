@@ -347,9 +347,10 @@ test("Phase 4: redirectRun steers standard chats with completed steps and stops+
         status: "done",
         summary: "Clicked @s8f3k2p9:e5",
       });
-      ctx.setSteer((content) => {
+      ctx.setSteer(async (content) => {
         steeredPayloads.push(content);
         releaseSteerable();
+        return true;
       });
       await new Promise<void>((resolve) => {
         releaseSteerable = resolve;

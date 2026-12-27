@@ -1,5 +1,6 @@
 import "./setup-env.mjs";
 import assert from "node:assert/strict";
+import { duplexPair } from "node:stream";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { LOCAL_USER as uid, user } from "../server/store/db.ts";
@@ -11,9 +12,11 @@ import { prepareAndPersistEffect } from "../server/jobs/effects.ts";
 import { activateProcedure, proposeManualProcedure } from "../server/learning/store.ts";
 import { admitAutomation } from "../server/engine/budget.ts";
 import { effectiveChatModel } from "../server/disclosure/model-transfer.ts";
+import { BrokerClient, _setBrokerClientForTest } from "../server/broker/client.ts";
 import { modelInfoFor, registerModelProvider, type ModelProviderAdapter } from "../server/core/providers.ts";
-import { onRunCompleted, type RunCompletedInfo, sendMessage } from "../server/engine/run.ts";
+import { onRunCompleted, redirectRun, type RunCompletedInfo, sendMessage, stopRun } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
+import { storeChatFile } from "../server/store/chat-files.ts";
 import type { Chat, ChatMessage, ModelInfo, ModelRef } from "../shared/types.ts";
 
 const state = user(uid);
@@ -178,4 +181,83 @@ test("the first message of a new chat is answered by the private model that rout
   assert.deepEqual(infos,[{...local,name:"local model"}]);
   assert.deepEqual(state.messages[fresh.id]!.at(-1)?.model,infos[0]);
   assert.equal(modelInfoFor(state.settings.defaultModel).name,"fixture-cloud model");
+});
+
+test("a message the running answer did not read gets an answer of its own", async () => {
+  const asked: string[] = [];
+  let end = () => {};
+  const model = fixtureProvider("fixture-steer",async({session,setSteer},mode) => {
+    assert.ok(session instanceof RunSession);
+    asked.push(mode.content);
+    if (asked.length === 1) {
+      setSteer(async() => false);
+      await new Promise<void>(resolve => { end = resolve; session.onStop(resolve); });
+    }
+    return {failure:null};
+  });
+  const start = async (id: string) => {
+    asked.length = 0;
+    const fresh = fixtureChat(id,model);
+    assert.ok(sendMessage(uid,fresh.id,{text:"First"}).ok);
+    for (let i = 0; i < 100 && !asked.length; i++) await delay(10);
+    await delay(10);
+    return fresh.id;
+  };
+
+  const queued = await start("late_message_fixture");
+  let done = results(queued,3);
+  assert.ok(sendMessage(uid,queued,{text:"Second"}).ok);
+  assert.ok(sendMessage(uid,queued,{text:"Third"}).ok);
+  end();
+  assert.deepEqual((await done).map(r => r.status),["done","done","done"]);
+  assert.deepEqual(asked,["First","Second","Third"]);
+  assert.deepEqual(state.messages[queued]!.filter(m => m.role === "user").map(m => m.text),["First","Second","Third"]);
+
+  const redirected = await start("late_redirect_fixture");
+  done = results(redirected,2);
+  assert.ok((await redirectRun(uid,redirected,"Use the other column")).ok);
+  end();
+  await done;
+  assert.equal(asked.length,2);
+  assert.match(asked[1]!,/Use the other column/);
+
+  const stopped = await start("stopped_message_fixture");
+  done = results(stopped,1);
+  assert.ok(sendMessage(uid,stopped,{text:"Second"}).ok);
+  stopRun(stopped);
+  assert.deepEqual((await done).map(r => r.status),["stopped"]);
+  assert.deepEqual(asked,["First"]);
+});
+
+test("a PDF that is still being read when the answer ends starts the next answer", async t => {
+  const asked: string[] = [];
+  let end = () => {};
+  const model = fixtureProvider("fixture-pdf",async({session,setSteer},mode) => {
+    assert.ok(session instanceof RunSession);
+    asked.push(mode.content);
+    if (asked.length === 1) {
+      setSteer(async content => { asked.push("steered " + content); return true; });
+      await new Promise<void>(resolve => { end = resolve; session.onStop(resolve); });
+    }
+    return {failure:null};
+  });
+  const fresh = fixtureChat("late_pdf_fixture",model);
+  assert.ok(sendMessage(uid,fresh.id,{text:"First"}).ok);
+  for (let i = 0; i < 100 && !asked.length; i++) await delay(10);
+  await delay(10);
+  const done = results(fresh.id,2);
+  // The first reader never hears back from the vault, until its connection closes after the answer.
+  const [vault,connection] = duplexPair();
+  _setBrokerClientForTest(new BrokerClient(connection));
+  t.after(() => { _setBrokerClientForTest(null); vault.destroy(); });
+  const {id} = storeChatFile(state,fresh.id,"report.pdf","application/pdf",Buffer.from("%PDF-1.4\n%%EOF"),"upload");
+  const pdf = {id,name:"report.pdf",size:14,mime:"application/pdf"};
+  assert.ok(sendMessage(uid,fresh.id,{text:"Read this",attachments:[pdf]}).ok);
+  _setBrokerClientForTest(null);
+  end();
+  await delay(50);
+  vault.destroy();
+  assert.deepEqual((await done).map(r => r.status),["done","done"]);
+  assert.equal(asked.length,2);
+  assert.match(asked[1]!,/^Read this[^]*report\.pdf/);
 });

@@ -104,7 +104,7 @@ test("Telegram owner texts start separate memory-paused chats, with a fixed repl
     runTurn: async ({ session, setSteer }, request) => {
       const run = session as RunSession;
       chats.push(run.chatId);
-      setSteer(() => { errors.push("steered"); });
+      setSteer(async () => { errors.push("steered"); return true; });
       assert.equal(sendMessage(uid, run.chatId, { text: "local prompt" }).ok, false);
       assert.equal(run.specs.has("telegram_owner_reply"), false);
       assert.equal([...run.specs.values()].some(s => s.app === "desktop"), false);

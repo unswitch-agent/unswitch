@@ -45,8 +45,8 @@ export interface TurnRequest {
 export interface TurnRunnerContext {
   /** Active RunSession instance (opaque here to avoid core -> engine cycles). */
   session: unknown;
-  /** Optional hook allowing the runner to expose a mid-run steering function. */
-  setSteer: (fn: (content: string) => void) => void;
+  /** Optional hook allowing the runner to expose a mid-run steering function. It resolves to false if the run ended without reading the message. */
+  setSteer: (fn: (content: string) => Promise<boolean>) => void;
   /** Refresh tools mid-run if a new connection became ready. */
   refreshTools: () => Promise<void>;
 }

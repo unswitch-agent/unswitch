@@ -45,7 +45,8 @@ import type { SafeStreamDiagnostics } from "../models/stream-errors.ts";
 interface ActiveRun {
   userId: string;
   session: RunSession;
-  steer?: (content: string) => void;
+  /** Resolves to false if the answer ended without reading the message. */
+  steer?: (content: string) => Promise<boolean>;
   done: Promise<void>;
   resolveDone: () => void;
 }
@@ -135,14 +136,15 @@ function needsPdfExtraction(attachments: readonly Attachment[]): boolean {
 async function prepareAttachmentsForTurn(
   session: RunSession,
   attachments: readonly Attachment[],
+  signal: AbortSignal = session.stopSignal,
 ): Promise<PreparedAttachment[]> {
-  const { userId, chatId, stopSignal: signal } = session;
+  const { userId, chatId } = session;
   const pdfCount = attachments.filter((a) => a.text === undefined && /^art_[a-f0-9]{16}$/.test(a.id) && isPdfAttachment(a.name, a.mime)).length;
   const perPdfChars = pdfCount > 0 ? Math.min(MAX_ATTACHMENT_CHARS, Math.max(10_000, Math.floor(MAX_TOTAL_PDF_INLINE_CHARS / pdfCount))) : MAX_ATTACHMENT_CHARS;
   const prepared: PreparedAttachment[] = [];
 
   for (const a of attachments) {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     if (a.text !== undefined) {
       prepared.push({ ...a, opaque: false });
       continue;
@@ -345,7 +347,9 @@ export async function redirectRun(
     emit(userId, { type: "message.upsert", chatId, message: userMessage });
     active.session.recordUserRequest(text);
     active.session.queuedSteers++;
-    active.steer(buildVoiceRedirectPrompt(text, completedSteps, { stripRefs: false }));
+    void answerUnread(active, chat, active.steer(buildVoiceRedirectPrompt(text, completedSteps, { stripRefs: false })), () => execute(userId, chat, {
+      type: "prompt", content: buildVoiceRedirectPrompt(text, completedSteps, { stripRefs: true }), request: text, voice: opts.viaVoice === true,
+    }));
     save();
     return { ok: true, mode: "steered", completedSteps };
   }
@@ -370,6 +374,16 @@ export async function redirectRun(
   const started = sendMessage(userId, chatId, { text, viaVoice: opts.viaVoice });
   if (!started.ok) return started;
   return { ok: true, mode: "sent", completedSteps };
+}
+
+/** A message added to an answer that ended without reading it gets an answer of its own, unless the person stopped that answer. */
+async function answerUnread(ended: ActiveRun, chat: Chat, read: Promise<boolean>, start: () => Promise<ChatMessage>): Promise<void> {
+  if (await read.catch(() => false)) return;
+  for (let run: ActiveRun | undefined = ended; run; run = runs.get(chat.id)) {
+    await run.done;
+    if (run.session.stopped) return;
+  }
+  if (!isResetting() && !liveChatReserved(chat.id) && findChat(user(ended.userId), chat.id) === chat) await start();
 }
 
 export function sendMessage(
@@ -415,37 +429,7 @@ export function sendMessage(
   const deferPdf = needsPdfExtraction(attachments);
   const attEvidence = attachments.length ? attachmentEvidence(attachments) : undefined;
   const cardEvidence = body.card === undefined ? undefined : cardExcerpt(state, chatId, body.card, text);
-  if (active?.steer) {
-    if (cardEvidence) active.session.recordPromptSource(SAVED_FILES, true, cardEvidence.text, cardEvidence.opaque);
-    if (opts.page) active.session.recordPage(opts.page);
-    if (deferPdf) {
-      active.session.recordUserRequest(text);
-      active.session.queuedSteers++;
-      void prepareAttachmentsForTurn(active.session, attachments)
-        .then((prepared) => {
-          if (active.session.stopped) return;
-          const ev = attachmentEvidence(prepared);
-          active.session.recordPromptSource("attachment", true, ev.text, ev.opaque);
-          active.steer?.(contentFor(text, prepared, opts.page));
-        })
-        .catch(() => {
-          if (active.session.stopped) return;
-          active.session.recordPromptSource("attachment", true, attEvidence?.text, true);
-          active.steer?.(content);
-        });
-      save();
-      return { ok: true };
-    }
-    if (attEvidence) active.session.recordPromptSource("attachment", true, attEvidence.text, attEvidence.opaque);
-    active.session.recordUserRequest(text);
-    active.session.queuedSteers++;
-    active.steer(content);
-    save();
-    return { ok: true };
-  }
-
-  if (chat.title === "New chat") chat.title = titleFrom(text || attachments[0]?.name || "");
-  void execute(
+  const start = () => execute(
     userId,
     chat,
     { type: "prompt", content, request: text, voice: body.viaVoice === true, ...(body.dock ? { dock: body.dock } : {}), ...(body.screen ? { screen: body.screen } : {}) },
@@ -456,6 +440,42 @@ export function sendMessage(
     },
     deferPdf ? attachments : undefined,
   );
+  if (active?.steer) {
+    const { steer } = active;
+    if (cardEvidence) active.session.recordPromptSource(SAVED_FILES, true, cardEvidence.text, cardEvidence.opaque);
+    if (opts.page) active.session.recordPage(opts.page);
+    if (deferPdf) {
+      active.session.recordUserRequest(text);
+      active.session.queuedSteers++;
+      // An answer that ends first leaves the file to the next one, which reads it from the start.
+      const ended = new AbortController();
+      void active.done.then(() => ended.abort());
+      const read = prepareAttachmentsForTurn(active.session, attachments, AbortSignal.any([active.session.stopSignal, ended.signal]))
+        .then((prepared) => {
+          if (active.session.stopped || ended.signal.aborted) return false;
+          const ev = attachmentEvidence(prepared);
+          active.session.recordPromptSource("attachment", true, ev.text, ev.opaque);
+          return steer(contentFor(text, prepared, opts.page));
+        })
+        .catch(() => {
+          if (active.session.stopped || ended.signal.aborted) return false;
+          active.session.recordPromptSource("attachment", true, attEvidence?.text, true);
+          return steer(content);
+        });
+      void answerUnread(active, chat, read, start);
+      save();
+      return { ok: true };
+    }
+    if (attEvidence) active.session.recordPromptSource("attachment", true, attEvidence.text, attEvidence.opaque);
+    active.session.recordUserRequest(text);
+    active.session.queuedSteers++;
+    void answerUnread(active, chat, steer(content), start);
+    save();
+    return { ok: true };
+  }
+
+  if (chat.title === "New chat") chat.title = titleFrom(text || attachments[0]?.name || "");
+  void start();
   return { ok: true };
 }
 
