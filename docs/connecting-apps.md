@@ -104,13 +104,17 @@ What you have open goes along when you write in the message box: one message, ev
 
 **Calendar.** Unswitch keeps the last month and the next three months of events in your encrypted profile and deletes them when you turn the calendar off here or disconnect it. Double-click an event to change or delete it, or a free time to add one. On a touch screen one tap opens an event. Drag an event to move it, or its lower edge to change its length. Moving and deleting can be undone for a few seconds.
 
-When an event repeats, choose **Only this one** or **All of them**. A change for all of them keeps the days and leaves alone what you changed for a single one. When an event has guests, the window names who may be told before you save, or how many there are in Mac Calendar. An event that someone else set up stays as it is.
+An open event shows its notes, who takes part and what each person answered, how it repeats and a link to join an online meeting. Unswitch asks the account for these when you open the event. It doesn't keep who takes part, or the notes of a Mac Calendar event. If an event asks you to update Unswitch on the Mac, that brings them there too. Adding or removing people is done in your calendar.
+
+**Repeats** sets how an event comes back: every day, weekday, week, month or year, or your own rule under **Custom**, such as every second week on Monday and Friday. **Stops repeating** ends it on a day or after so many times. If your calendar has a rule that can't be set here, it is shown in words and stays as it is, and only a single one can move to another day.
+
+When an event repeats, choose **Only this one** or **All of them**. Choose all of them to change the rule or move them to another day. Any you changed or deleted separately may then become like the others again. Choosing **Never** keeps the open event and removes all the others. Any other change for all of them leaves alone what you changed for a single one. When an event has guests, the window names who may be told before you save, or how many there are in Mac Calendar. An event that someone else set up stays as it is.
 
 | Account | What you can do with events that are already there |
 | --- | --- |
-| Mac Calendar, iCloud, CalDAV (including Google and Fastmail) | Change and delete, also when they repeat or have guests |
+| Mac Calendar, iCloud, CalDAV (including Google and Fastmail) | Change and delete, also when they repeat or have guests, and set how they repeat |
 | Outlook through CalDAV | The same, except deleting a whole event or series |
-| Google Calendar through Composio | Only look at them. New events can be added |
+| Google Calendar through Composio | Only look at them. New events can be added, also ones that repeat |
 | Outlook through Composio | Only look at them |
 
 Composio can't tell Unswitch whether a Google event changed since you saw it, so those open in Google Calendar instead.
@@ -128,7 +132,7 @@ Composio can't tell Unswitch whether a Google event changed since you saw it, so
 | Account | Mail on the page | Events on the page |
 | --- | --- | --- |
 | IMAP / SMTP | Everything | |
-| Mac Calendar | | Add, change and delete. Notes aren't shown. |
+| Mac Calendar | | Add, change and delete |
 | CalDAV | | Add, change and delete. Google accounts can't add, and Outlook through DavMail can't delete. |
 | Gmail through Composio | Everything, but forwarding leaves files behind and received files can't be saved here | |
 | Outlook through Composio | Write, reply, forward without files, and mark as read or unread. Received files can't be saved here | Look only |
