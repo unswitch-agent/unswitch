@@ -35,6 +35,31 @@ it("rolls back failed iCloud vault saves without prompting or restoring broader 
   assert.equal(prompts, 4);
 });
 
+it("keeps a nested iCloud folder closed and read-only when turning it off or on cannot be saved", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-drive-fence-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = join(root, "broker-private"), share = join(root, "Share"), drive = join(share, "Drive");
+  mkdirSync(store);
+  mkdirSync(drive, { recursive: true });
+  let locked = false;
+  const host = new HostPermissions(store, () => {}, async () => {}, async () => {}, data => locked ? null : testSignMac(data));
+  const closed = () => {
+    assert.deepEqual([...new Set(host.inactiveDrivePaths())], [drive]);
+    assert.deepEqual(host.readOnlyDrivePaths(), [drive]);
+    assert.deepEqual(host.checkFolders([{ path: share, mode: "write" }]), [{ path: share, mode: "write" }, { path: drive, mode: "read" }]);
+  };
+  await host.setFolder(share, "write");
+  await host.enrollDrive(drive, "read", () => undefined);
+  locked = true;
+  await assert.rejects(host.driveAccess(null));
+  closed();
+  locked = false;
+  await host.driveAccess(null);
+  assert.deepEqual(host.readOnlyDrivePaths(), []);
+  await assert.rejects(host.enrollDrive(drive, "read", () => { throw new Error("Could not save the vault"); }), /save the vault/);
+  closed();
+});
+
 it("requires fresh host approval, preserves narrower modes and invalidates replaced or revoked folders", async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-permissions-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));

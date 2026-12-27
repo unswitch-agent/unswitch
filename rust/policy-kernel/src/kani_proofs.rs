@@ -179,7 +179,7 @@ fn proof_web_policy_read_write_isolated() {
 fn proof_web_policy_path_encoding_fail_closed() {
     let mut buf: [u8; 8] = kani::any();
     let kind: u8 = kani::any();
-    kani::assume(kind < 11);
+    kani::assume(kind < 17);
     let idx: usize = kani::any();
     match kind {
         0 => {
@@ -203,7 +203,22 @@ fn proof_web_policy_path_encoding_fail_closed() {
                 7 => (b'3', b'f'),
                 8 => (b'3', b'F'),
                 9 => (b'5', b'c'),
-                _ => (b'5', b'C'),
+                10 => (b'5', b'C'),
+                11 => (b'3', b'b'),
+                12 => (b'3', b'B'),
+                13 => (b'7', b'f'),
+                14 => (b'7', b'F'),
+                15 => {
+                    let first: bool = kani::any();
+                    (if first { b'0' } else { b'1' }, kani::any())
+                }
+                _ => {
+                    // A space at either end of a name.
+                    let before = idx == 0 || buf[idx - 1] == b'/';
+                    let after = idx + 3 == 8 || buf[idx + 3] == b'/';
+                    kani::assume(before || after);
+                    (b'2', b'0')
+                }
             };
             buf[idx + 1] = h1;
             buf[idx + 2] = h2;

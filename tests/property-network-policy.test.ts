@@ -242,7 +242,7 @@ describe("property-based network policy invariants", () => {
         fc.property(
           labelArb,
           httpMethodArb,
-          fc.constantFrom("%25", "%2e", "%2f", "%3f", "%5c", ";", "//"),
+          fc.constantFrom("%25", "%2e", "%2f", "%3f", "%5c", "%3b", "%3B", "%00", "%09", "%20", "%7f", ";", "//"),
           fc.boolean(),
           (sub, method, trickyToken, removeService) => {
             const access: WebRule["access"] = method === "GET" || method === "HEAD" ? "read" : "write";
@@ -277,6 +277,12 @@ describe("property-based network policy invariants", () => {
         ),
         { numRuns: NUM_RUNS },
       );
+
+      // A space or separator after the name is still that name. One inside another name is an ordinary address.
+      for (const path of ["document%20/d/1", "document%09/d/1", "document%3bv=1/d/1", "document%00/d/1"]) {
+        assert.equal(evaluateWebRules("https://docs.example.test/" + path, "GET", [], connectorServices, []).decision, "deny", path);
+      }
+      assert.equal(evaluateWebRules("https://docs.example.test/maps/New%20York%20City/2", "GET", [], connectorServices, []).decision, "review");
     });
   });
 });

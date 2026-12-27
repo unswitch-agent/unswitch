@@ -208,6 +208,8 @@ pub fn intersect_host_permissions(input: &HostPermissionsIntersectInput) -> Host
     }
 
     // Preserve nested read-only fences from either side whenever an active writable ancestor survives.
+    // A folder that one side turned off keeps its inactive entry beside the fence. The inactive entry closes
+    // the folder to file tools and the fence stops changes through the ancestor, so neither may replace the other.
     for candidate in prev.folders.iter().chain(next.folders.iter()) {
         if candidate.inactive.unwrap_or(false) || candidate.mode != FolderGrantMode::Read {
             continue;

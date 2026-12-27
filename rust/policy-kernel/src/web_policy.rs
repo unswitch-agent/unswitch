@@ -130,7 +130,17 @@ pub fn has_tricky_path_encoding_bytes(bytes: &[u8]) -> bool {
         if b == b'%' && i + 2 < bytes.len() {
             let h1 = bytes[i + 1].to_ascii_lowercase();
             let h2 = bytes[i + 2].to_ascii_lowercase();
-            if matches!((h1, h2), (b'2', b'5' | b'e' | b'f') | (b'3', b'f') | (b'5', b'c')) {
+            // An encoded separator or control character can end a name early on some servers.
+            if matches!(
+                (h1, h2),
+                (b'0' | b'1', _) | (b'2', b'5' | b'e' | b'f') | (b'3', b'b' | b'f') | (b'5', b'c') | (b'7', b'f')
+            ) {
+                return true;
+            }
+            // So can a space at either end of a name. One in the middle is an ordinary address.
+            if (h1, h2) == (b'2', b'0')
+                && (matches!(bytes[..i].last(), None | Some(b'/')) || matches!(bytes.get(i + 3), None | Some(b'/')))
+            {
                 return true;
             }
         }
@@ -362,11 +372,21 @@ mod tests {
             "/%2f",
             "/%3f",
             "/%5c",
+            "/%3b",
+            "/%3B",
+            "/a%00b",
+            "/a%09b",
+            "/a%1fb",
+            "/a%7Fb",
             "//",
+            "%20a",
+            "/%20a",
+            "/a%20",
+            "/a%20/b",
         ] {
             assert!(has_tricky_path_encoding_bytes(tricky.as_bytes()), "{tricky}");
         }
-        for clean in ["/", "/a/b/", "/%20", "/%2", "/%2g", "/%3e", "/%5d", ""] {
+        for clean in ["/", "/a/b/", "/a%20b", "/a%20b/c", "/%2", "/%2g", "/%3e", "/%5d", "/%7e", ""] {
             assert!(!has_tricky_path_encoding_bytes(clean.as_bytes()), "{clean}");
         }
     }
