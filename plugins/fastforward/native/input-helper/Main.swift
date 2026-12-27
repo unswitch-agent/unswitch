@@ -91,6 +91,11 @@ final class WorkspaceCache: NSObject {
 
 @main
 struct InputHelperMain {
+    /// Requests that click, type, scroll or move the focus.
+    private static let inputOps: Set<String> = [
+        "mouse_click", "hover", "drag", "mouse_wheel", "press", "focus_window", "select_browser_tab",
+    ]
+
     static func main() {
         signal(SIGPIPE, SIG_IGN)
         let args = CommandLine.arguments
@@ -155,8 +160,13 @@ struct InputHelperMain {
                     exit(0)
                 }
 
+                let stops = dispatcher.stops
                 workQueue.async {
-                    dispatcher.clearCancel()
+                    // A stop also ends input that still waits behind a slower request. Reading a window goes on.
+                    guard dispatcher.begin(readAt: stops) || !inputOps.contains(op) else {
+                        emitJSON(["reply": id, "ok": false, "error": "CANCELLED"])
+                        return
+                    }
                     handleRequest(id: id, op: op, msg: msg, dispatcher: dispatcher, cache: cache)
                 }
             }

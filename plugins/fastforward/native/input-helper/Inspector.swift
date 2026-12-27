@@ -1099,6 +1099,7 @@ enum Inspector {
             )
         }
 
+        guard !dispatcher.isCancelled() else { return fail("CANCELLED") }
         // Step 1: instant semantic AXPress (usually ~15 ms on macOS Chrome without moving the pointer).
         _ = AXUIElementPerformAction(matched.element, kAXPressAction as CFString)
         for _ in 0..<6 {

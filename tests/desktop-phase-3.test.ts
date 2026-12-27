@@ -3,13 +3,13 @@
 // physical vs synthetic input separation, step-budget accounting, mid-drag release, and cross-platform fallback.
 
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { DesktopAuthority } from "../server/broker/desktop-authority.ts";
 import type { CommitElementInspection } from "../server/broker/desktop-commit-gate.ts";
 import {
@@ -32,6 +32,7 @@ import {
   buildDesktopInputMacProfile,
   wrapDesktopInputCommand,
 } from "../server/security/process-sandbox.ts";
+import { attachJsonLineReader } from "../server/workers/framing.mjs";
 import { DesktopSessionManager } from "../plugins/fastforward/core/agent-desktop.ts";
 import { desktopTools } from "../plugins/fastforward/desktop-tools.ts";
 import { DEFAULT_FASTFORWARD_SETTINGS, setHostCapabilities } from "../plugins/fastforward/settings.ts";
@@ -1225,6 +1226,12 @@ test("Phase 3: desktop_act_batch counts every sub-action against turn step budge
   }
 });
 
+const realHelperDir = makeTempDir("unswitch-p3-bin-");
+after(() => fs.rmSync(realHelperDir, { recursive: true, force: true }));
+let realHelper: ReturnType<typeof inputHelperBinary.resolve> | undefined;
+/** Compiling the Swift helper takes many seconds, so the tests that run it share one. */
+const buildRealHelper = () => realHelper ??= inputHelperBinary.resolve(realHelperDir);
+
 /** Compiles a small program that takes the place of a Swift helper and never touches the desktop. */
 function buildStandIn(dir: string, source: string): string {
   const binary = path.join(dir, "stand-in-helper");
@@ -1315,13 +1322,13 @@ test("a refused tab switch says why, while other refused requests fall back", { 
 
 if (process.platform === "darwin") {
   test("Phase 3 (macOS): unswitch-input compiles, enforces sealed digest & packaged-app fail-closed check, and runs confined under Seatbelt", async () => {
-    const dir = makeTempDir("unswitch-p3-bin-");
+    const dir = makeTempDir("unswitch-p3-run-");
     const appPathVar = envName("APP_PATH");
     const prevAppPath = process.env[appPathVar];
     try {
-      const built = await inputHelperBinary.resolve(dir);
+      const built = await buildRealHelper();
       assert.ok(built.path, built.error ?? "unswitch-input must compile cleanly");
-      const binHashFile = path.join(dir, "unswitch-input.bin.sha256");
+      const binHashFile = `${built.path}.bin.sha256`;
       assert.equal(verifyDigestFile(built.path, binHashFile), true);
 
       // Tampering the sealed digest must fail verification immediately.
@@ -1401,6 +1408,43 @@ if (process.platform === "darwin") {
     }
   });
 }
+
+test("a stop also ends input that still waits behind a slower request", { skip: process.platform !== "darwin", timeout: 180_000 }, async (t) => {
+  const dir = makeTempDir("unswitch-p3-queue-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const built = await buildRealHelper();
+  assert.ok(built.path, built.error);
+  const wrapped = wrapDesktopInputCommand(built.path, [], { PATH: "/usr/bin:/bin", LANG: "C" }, { dataDir: dir });
+  const child = spawn(wrapped.command, wrapped.args, { env: wrapped.env, stdio: ["pipe", "pipe", "ignore"] });
+  t.after(() => child.kill("SIGKILL"));
+  // None of these requests names a real key, point, window or tab, so nothing reaches the desktop even if one runs.
+  const input = [
+    { op: "press", key: "no-such-key" }, { op: "mouse_click" }, { op: "hover" }, { op: "drag" }, { op: "mouse_wheel" },
+    { op: "focus_window", pid: 0 }, { op: "select_browser_tab", pid: 0 },
+  ];
+  const requests = [
+    ...Array.from({ length: 20 }, (_, i) => ({ id: `slow${i}`, op: "list_apps" })),
+    ...input.map((request) => ({ id: request.op, ...request })),
+    { id: "release", op: "release_inputs", forceAll: false },
+    { id: "stop", op: "cancel" },
+    { id: "later", op: "press", key: "no-such-key" },
+  ];
+  const replies = new Map<unknown, Record<string, unknown>>();
+  await new Promise<void>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", () => reject(new Error("The helper ended early.")));
+    attachJsonLineReader(child.stdout, (line) => {
+      const message = JSON.parse(line) as Record<string, unknown>;
+      if (message.event === "ready") child.stdin.write(requests.map((request) => JSON.stringify(request) + "\n").join(""));
+      else replies.set(message.reply, message);
+      if (replies.size === requests.length) resolve();
+    });
+  });
+  assert.deepEqual(input.map(({ op }) => replies.get(op)?.error), input.map(() => "CANCELLED"));
+  assert.equal(replies.get("slow19")?.ok, true, "reading goes on");
+  assert.deepEqual(replies.get("release")?.data, { released: true }, "held buttons are always let go");
+  assert.deepEqual(replies.get("later")?.data, { dispatched: false }, "input requested after the stop is looked at again");
+});
 
 test("Phase 3: windowId matching normalizes optional w- prefix and reports same-app window mismatch clearly", async () => {
   assert.equal(verifySnapshotIdentity({ app: "Microsoft Excel", window: { id: "w-4201" } }, "4201", "Microsoft Excel"), true);

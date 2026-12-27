@@ -64,5 +64,14 @@ import CoreGraphics
         precondition(focusIsSecure(["AXSecureTextField", "", "AXStandardWindow"]))
         precondition(focusIsSecure(["", "", "AXSecureTextField", ""]))
         precondition(!focusIsSecure(["AXSearchField", "", "AXStandardWindow"]))
+
+        // A stop ends the running request and every request read before it. One read later runs.
+        let dispatcher = InputDispatcher()
+        let read = dispatcher.stops
+        precondition(dispatcher.begin(readAt: read) && !dispatcher.isCancelled())
+        dispatcher.requestCancel()
+        precondition(dispatcher.isCancelled())
+        precondition(!dispatcher.begin(readAt: read) && dispatcher.isCancelled())
+        precondition(dispatcher.begin(readAt: dispatcher.stops) && !dispatcher.isCancelled())
     }
 }
