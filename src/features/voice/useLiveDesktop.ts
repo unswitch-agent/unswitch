@@ -7,6 +7,7 @@ import { t } from "@/lib/i18n";
 import { currentLiveOwner, onLiveOwnerLost } from "@/lib/live-owner";
 import { isRetiredLiveSession, retireLiveSession } from "@/lib/live-reviews";
 import { useLiveTranscript } from "@/lib/live-transcripts";
+import { isOnHost } from "@/lib/onHost";
 import { decodePcm16ToFloat32 } from "@shared/pcm16";
 import type { LiveDesktopStateSnapshot, LiveDesktopStreamEvent } from "@shared/types";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -197,7 +198,9 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
   );
 
   // Query Live Desktop availability immediately (including on brand-new chats before first turn).
+  // Live Desktop runs only on the computer itself, which refuses this request from a phone.
   useEffect(() => {
+    if (!isOnHost()) return;
     const abort = new AbortController();
     void getLiveDesktopStatus(chatId, abort.signal)
       .then((res) => {

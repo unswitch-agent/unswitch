@@ -6,7 +6,7 @@ Cross-platform maintenance, testing, and contributor helper scripts (run via `ts
 
 | Command | Script | What it does |
 |---|---|---|
-| `npm run reset-data` | [`reset-data.ts`](reset-data.ts) | Wipes all local user data (chats, memory, projects, settings, encrypted vault, OS keyring entry, Claude Code chat history, and custom user skills) back to **state zero** for clean first-run testing. Prompts for confirmation before deleting. |
+| `npm run reset-data` | [`reset-data.ts`](reset-data.ts) | Wipes all local user data (chats, memory, projects, settings, encrypted vault, OS keyring entry, Claude Code chat history, and custom user skills) back to **state zero** for clean first-run testing. Prompts for confirmation before deleting. Refuses a folder with an encrypted profile, which Unswitch creates at its first start. |
 | `npm run doctor` | [`doctor.ts`](doctor.ts) | Checks Node.js version, live OS file sandbox confinement (macOS Seatbelt / Linux Bubblewrap), OS keyring backend, data directory permissions, Claude Code CLI, and discovered skills/plugins. |
 | `npm test` | [`run-tests.mjs`](run-tests.mjs) | Runs every file in `tests/`. `TEST_SHARD=2/3 npm test` runs one of three shares, and `TEST_ONLY="notes.test.ts" npm test` only the named files, as CI does. |
 | `npm run check-locales` | [`check-locales.ts`](check-locales.ts) | Audits brand copy, UI and runtime catalogs, plural forms, placeholders, copy lengths and skill and plugin translations. |
@@ -21,6 +21,8 @@ Cross-platform maintenance, testing, and contributor helper scripts (run via `ts
 
 ## Resetting User Data for Testing
 
+This script only works on a folder without an encrypted profile, and Unswitch creates an encrypted profile at its first start. To reset one, use **Start over** in Settings, or stop Unswitch and run `unswitch storage purge`.
+
 Preview what would be removed without deleting anything:
 
 ```bash
@@ -34,7 +36,7 @@ npm run reset-data
 ```
 
 Useful flags:
-- `--keep-keys` — Wipe chats, setup, memory, projects, settings, connector sign-ins (Composio, direct mail/calendar), custom MCP tokens, browser sessions, Claude link state, and broker policies while keeping your saved model API keys, model sign-ins, Claude CLI sign-in, and plugin keys (ElevenLabs, Oura, Garmin).
+- `--keep-keys` — Wipe chats, setup, memory, projects, settings, connector sign-ins (Composio, direct mail/calendar, Telegram, Slack DM, OpenBudget, Telebee), custom MCP tokens, browser sessions, Claude link state, and broker policies while keeping your saved model API keys, model sign-ins, Claude CLI sign-in, and plugin keys (ElevenLabs, Oura, Garmin).
 - `--include-models` — Also delete downloaded local chat, voice, search, and disclosure models (`models/`, `broker-private/local-models/`, and `broker-private/reviewer-models/`).
 - `--mac-app` — Reset the installed macOS app's data folder (`~/Library/Application Support/Unswitch`).
 - `--data-dir <path>` — Target a custom data folder.

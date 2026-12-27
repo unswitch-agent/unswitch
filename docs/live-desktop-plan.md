@@ -1,6 +1,6 @@
 # Fast, interruptible Computer Use
 
-This document records the performance work for ordinary Computer Use and the separate [experimental Live Desktop feature](memory-and-voice.md#live-desktop). The [Live Desktop security model](../SECURITY.md#experimental-live-desktop) describes the current consent and sharing boundaries.
+This document records the performance work for ordinary Computer Use and the separate [experimental Live Desktop feature](memory-and-voice.md#live-desktop). The [Live Desktop security model](../SECURITY.md#experimental-live-desktop) describes the current consent and sharing boundaries. Limits and voice behavior here are from the plan. `SECURITY.md` has the current ones.
 
 **The approach in one paragraph.** Remove local overhead first, because it costs seconds and helps every model. Put a pause in front of sending, deleting, paying and publishing before making actions faster. Then add a fast executor that only the broker can drive, short batches and interruptible local voice. Treat live video streaming to a cloud model as a separate experiment that must earn its place.
 
@@ -67,7 +67,7 @@ Other limits in the code:
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| D1 | Should Full Control pause before sending, deleting, paying or publishing? | Yes in ordinary Computer Use, for detected actions, with a host-confirmed opt-out. Live blocks detected consequential actions unless explicitly enabled for that session. |
+| D1 | Should Full Control pause before sending, deleting, paying or publishing? | Yes in ordinary Computer Use, for detected actions. The check can't be turned off. In Live the person completes detected sensitive actions. |
 | D2 | Should the microphone stay open while actions run? | Yes, in Voice Mode with Full Control. Suspend voice streaming during playback. Ordinary Voice Mode turns off the microphone. Live can run local interruption detection on supported browsers. |
 | D3 | Which platform comes first? | macOS. Windows and Linux keep the current path and get the pause and voice changes. |
 | D4 | Should Unswitch stream live audio and video to a cloud model? | Only during an explicitly started Live Desktop session on the host computer. |
@@ -232,7 +232,7 @@ Before expanding the experiment, check these conditions.
 - Scan for password fields before and after each capture. Drop the frame if the window, title, secure fields or secure-input state changed. Do not reuse the observer's buffered frames.
 - Capture the selected window directly. Drop blocked, terminal, Unswitch and unverified targets, including when the active tab changes.
 - Bind each start to selected apps or individual windows and the current Google credential. End Live when the credential changes. Stop renewing the tab lease until a control request is acknowledged.
-- Block detected sends, deletions, payments and posts unless the user separately authorizes them for this session. Keep unidentified controls manual even with that permission.
+- Block detected sends, deletions, payments and posts, and unidentified controls. The person completes them.
 - Pause audio and video for delegated reviews. Send the full request only to the initiating tab and keep just its status and ID in shared chat state.
 - Treat on-screen text as untrusted. It cannot authorize anything.
 

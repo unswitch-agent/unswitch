@@ -15,6 +15,16 @@ import type { ComputerUseAccess, FastForwardHotkey, FastForwardStatus } from "..
 import { ComputerUseTimings } from "./ComputerUseTimings";
 import type { FastForwardReadyModel, SaveFastForwardPatch } from "./types";
 
+function ConfirmingOnHost({ platform }: { platform: FastForwardStatus["platform"] }) {
+  const t = useT();
+  return (
+    <p role="status" aria-live="polite" className="mt-3 flex items-center gap-2 rounded-lg bg-accent-soft px-3 py-2 text-xs font-medium text-accent">
+      <Spinner className="size-3.5 shrink-0 text-accent" />
+      <span>{t(platform === "win32" ? "fastforward.confirmingHostWin" : "fastforward.confirmingHost")}</span>
+    </p>
+  );
+}
+
 export function ComputerUseCard({
   status,
   readyModels,
@@ -78,16 +88,7 @@ export function ComputerUseCard({
         />
       </div>
 
-      {confirmingHost && (
-        <p
-          role="status"
-          aria-live="polite"
-          className="mt-3 flex items-center gap-2 rounded-lg bg-accent-soft px-3 py-2 text-xs font-medium text-accent"
-        >
-          <Spinner className="size-3.5 shrink-0 text-accent" />
-          <span>{status.platform === "win32" ? t("fastforward.confirmingHostWin") : t("fastforward.confirmingHost")}</span>
-        </p>
-      )}
+      {confirmingHost && <ConfirmingOnHost platform={status.platform} />}
 
       {s.desktopNeedsReauthorization && !s.computerUseEnabled && (
         <p role="status" className="mt-3 text-sm text-ink-2">{t("fastforward.cuReauthorize")}</p>
@@ -318,16 +319,7 @@ export function PromptPrepCard({
         />
       </div>
 
-      {confirmingHost && (
-        <p
-          role="status"
-          aria-live="polite"
-          className="mt-3 flex items-center gap-2 rounded-lg bg-accent-soft px-3 py-2 text-xs font-medium text-accent"
-        >
-          <Spinner className="size-3.5 shrink-0 text-accent" />
-          <span>{status.platform === "win32" ? t("fastforward.confirmingHostWin") : t("fastforward.confirmingHost")}</span>
-        </p>
-      )}
+      {confirmingHost && <ConfirmingOnHost platform={status.platform} />}
 
       {/* Explicit RAM-only Privacy Notice (always visible so users know before toggling on) */}
       <Notice
@@ -482,6 +474,7 @@ export function GhostWriterCard({
   localUrl,
   localModel,
   busy,
+  confirmingHost,
   onChangeLocalUrl,
   onChangeLocalModel,
   onSavePatch,
@@ -490,6 +483,7 @@ export function GhostWriterCard({
   localUrl: string;
   localModel: string;
   busy: boolean;
+  confirmingHost: boolean;
   onChangeLocalUrl: (value: string) => void;
   onChangeLocalModel: (value: string) => void;
   onSavePatch: SaveFastForwardPatch;
@@ -517,6 +511,8 @@ export function GhostWriterCard({
           disabled={busy || !isMac}
         />
       </div>
+
+      {confirmingHost && <ConfirmingOnHost platform={status.platform} />}
 
       <Notice
         tone="ok"

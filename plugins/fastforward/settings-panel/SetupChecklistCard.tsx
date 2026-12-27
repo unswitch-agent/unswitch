@@ -2,6 +2,7 @@ import { brandCopy } from "@shared/brand";
 import { defaultAgentDesktopInstallCommand } from "@shared/host-platform";
 import { Button, Card, Spinner, StatusPill, Switch } from "@/design/ui";
 import { useT } from "@/lib/i18n";
+import { isOnHost } from "@/lib/onHost";
 import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, FolderOpen, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import type { MacPrivacyPermissionKind } from "../core/mac-permissions";
@@ -58,6 +59,8 @@ export function SetupChecklistCard({
 }: SetupChecklistCardProps) {
   const t = useT();
   const [copiedCmd, setCopiedCmd] = useState(false);
+  // Each step’s button opens a window or waits for a key on the computer itself.
+  const onHost = isOnHost();
 
   const s = status.settings;
   const isMac = status.platform === "darwin";
@@ -463,6 +466,10 @@ export function SetupChecklistCard({
         <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-xs text-ink">{t("fastforward.setupPausedNote")}</p>
       )}
 
+      {!onHost && hasDesktopFeature && !setupComplete && !s.paused && (
+        <p className="mt-2 rounded-lg bg-sunken px-3 py-2 text-xs text-ink">{t("fastforward.finishOnComputer")}</p>
+      )}
+
       {setupComplete && !showChecklistSteps ? (
         <div className="mt-2.5 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-ok-soft/60 px-3 py-2 text-xs text-ink">
@@ -473,7 +480,7 @@ export function SetupChecklistCard({
                   ? t("fastforward.setupCompleteSummaryWin")
                   : t("fastforward.setupCompleteSummaryLinux")}
             </span>
-            {isMac && !s.paused && (
+            {isMac && !s.paused && onHost && (
               <HotkeyTestActionButton
                 hotkey={s.hotkey}
                 testingHotkey={testingHotkey}
@@ -521,7 +528,7 @@ export function SetupChecklistCard({
                       <StatusPill tone={step.pill.tone}>{step.pill.label}</StatusPill>
                     </div>
                     {step.body && <div className="mt-1">{step.body}</div>}
-                    {step.action && <div className="mt-2 flex flex-wrap gap-2">{step.action}</div>}
+                    {step.action && onHost && <div className="mt-2 flex flex-wrap gap-2">{step.action}</div>}
                   </div>
                 </div>
               </li>

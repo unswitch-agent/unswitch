@@ -5,11 +5,13 @@ import { Button, Notice, Spinner } from "@/design/ui";
 import { disclosureTrustControlId } from "@/features/connections/consentControls";
 import { DisclosurePolicyControl } from "@/features/connections/DisclosurePolicyControl";
 import { PluginReadPermissionsControl } from "@/features/connections/PluginReadPermissionsControl";
+import { SignInOnComputer } from "@/features/connections/SignInOnComputer";
 import { useOAuthPolling } from "@/features/connections/useOAuthPolling";
 import { usePluginSignIn } from "@/features/skills/usePluginSignIn";
 import { revealPluginStatus, usePluginStatus } from "@/features/skills/usePluginStatus";
 import { apiRequest } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { isOnHost } from "@/lib/onHost";
 import { registerPluginSettings } from "@/lib/pluginUi";
 import { useApp } from "@/lib/store";
 import type { OpenBudgetStatus } from "./types";
@@ -114,9 +116,9 @@ function OpenBudgetSettings() {
           </h3>
           {connected && (
             <div className="flex flex-wrap gap-1">
-              <Button size="sm" disabled={!!busy || !enabled || waiting} loading={busy === "start"} onClick={() => void start()}>
+              {isOnHost() && <Button size="sm" disabled={!!busy || !enabled || waiting} loading={busy === "start"} onClick={() => void start()}>
                 {t("models.signInAgain")}
-              </Button>
+              </Button>}
               <Button size="sm" variant="ghost" disabled={!!busy} loading={busy === "disconnect"} onClick={() => void update("disconnect")}>
                 {t("connections.disconnect")}
               </Button>
@@ -127,7 +129,7 @@ function OpenBudgetSettings() {
           <p>{t(connected ? "openbudget.manageHint" : "openbudget.setup")}</p>
           <p>{t("openbudget.limits")}</p>
           <p>{t("openbudget.investor")}</p>
-          {connected && <p>{t("openbudget.againHint")}</p>}
+          {connected && <p>{t(isOnHost() ? "openbudget.againHint" : "openbudget.againOnComputer")}</p>}
           <p>{t(connected ? "openbudget.disconnectHint" : "openbudget.trial")}</p>
           <div className="flex flex-wrap gap-x-4">
             <a className={external} href="https://www.openbudget.sh/accounts" target="_blank" rel="noopener noreferrer">
@@ -157,14 +159,11 @@ function OpenBudgetSettings() {
                   </Button>
                 </div>
               </>
-            ) : (
-              <>
-                <p className="text-[0.875rem] text-ink-2">{t("openbudget.local")}</p>
-                <Button variant="primary" disabled={!!busy} loading={busy === "start"} onClick={() => void start()}>
-                  {t("openbudget.signIn")}
-                </Button>
-              </>
-            )}
+            ) : isOnHost() ? (
+              <Button variant="primary" disabled={!!busy} loading={busy === "start"} onClick={() => void start()}>
+                {t("openbudget.signIn")}
+              </Button>
+            ) : <SignInOnComputer name="OpenBudget" />}
           </div>
         )}
       </section>

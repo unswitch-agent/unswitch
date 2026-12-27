@@ -4,7 +4,7 @@ import type { WebPolicyState } from "./security/web-policy-ops.ts";
 import { applyWebCommit } from "./store/web-permissions.ts";
 import { clearRunFiles } from "./engine/claude-code/cli.ts";
 // Local HTTP runtime entrypoint: wires providers, connectors, built-in plugins, security
-// middleware, API routes, startup checks, and static asset serving in production.
+// middleware, API routes and startup checks. In production the broker serves the built UI.
 
 import "./env.ts";
 import { createAdaptorServer } from "@hono/node-server";

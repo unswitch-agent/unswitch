@@ -6,6 +6,7 @@ import { Button, Field, Modal, Notice, SecretInput, Spinner, TextInput } from "@
 import { type MessageKey, useT } from "@/lib/i18n";
 import { api } from "@/lib/api";
 import { useApp } from "@/lib/store";
+import { ConfirmOnComputer } from "@/features/folders/ConfirmOnComputer";
 import { ShowOnPage } from "@/features/pages/ShowOnPage";
 import { activeAccountsOf, ConnectedAccountsSummary } from "./shared";
 import { AppPasswordLink } from "./AccountSetupLinks";
@@ -254,6 +255,7 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
                   spellCheck={false}
                 />
               </Field>
+              <ConfirmOnComputer waiting={busy} />
             </>
           ) : (
             <>

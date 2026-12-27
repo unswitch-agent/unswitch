@@ -12,7 +12,7 @@ const disclosureOwner = DISCLOSURE_TRUST_OWNERS.plugin.settingsUiControlId;
 const disclosureControls = () => document.querySelectorAll(`[data-consent-control="${disclosureOwner}"]`);
 
 async function setupUI(t) {
-  const { window } = new JSDOM('<div id="root"></div>', { url: "https://fixture.example.test/skills", pretendToBeVisual: true });
+  const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/skills", pretendToBeVisual: true });
   for (const key of [
     "window", "document", "EventTarget", "Element", "DocumentFragment", "HTMLElement", "HTMLInputElement", "HTMLFormElement",
     "Node", "NodeFilter", "MutationObserver", "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame",

@@ -660,7 +660,7 @@ test("SkillsPage + SkillDetails auto-enables Computer Use & Fast-Forward once pe
   assert.equal(settingsPatches.length, 1);
   assert.deepEqual(settingsPatches[0], { computerUseEnabled: true, promptPrepEnabled: true });
   assert.match(dialog().textContent ?? "", /Confirming…/);
-  assert.match(dialog().textContent ?? "", /Enabling Computer Use and Fast-Forward\. Confirm on this computer to continue\./);
+  assert.match(dialog().textContent ?? "", /Enabling Computer Use and Fast-Forward\. Confirm on the computer running Unswitch to continue\./);
   const cuStep1Switch = dialog().querySelector('button[role="switch"][aria-label="Computer Use (Choose what to turn on)"]');
   const ffStep1Switch = dialog().querySelector('button[role="switch"][aria-label="Fast-Forward Prompt Preparation (Choose what to turn on)"]');
   assert.equal(cuStep1Switch?.disabled, true);
@@ -780,7 +780,7 @@ test("FastForwardSettingsPanel shows pt-BR confirming state on 360px mobile, res
   assert.equal(settingsPatches.length, 1);
   assert.deepEqual(settingsPatches[0], { computerUseEnabled: true, promptPrepEnabled: true });
   assert.match(container.textContent ?? "", /Confirmando…/);
-  assert.match(container.textContent ?? "", /Ativando Uso do Computador e Fast-Forward\. Confirme neste computador para continuar\./);
+  assert.match(container.textContent ?? "", /Ativando Uso do Computador e Fast-Forward\. Confirme no computador em que o Unswitch está rodando para continuar\./);
 
   await act(async () => {
     releaseDecline?.();
@@ -993,7 +993,7 @@ test("FastForwardSettingsPanel shows Windows confirmation banner while pending a
 
   // While the host dialog is open, the switch is temporarily disabled with a clear Windows confirmation banner.
   assert.equal(cuSwitch.disabled, true);
-  assert.match(container.textContent ?? "", /Confirm the Windows permission dialog to continue/);
+  assert.match(container.textContent ?? "", /Confirm the Windows permission dialog on the computer running Unswitch/);
 
   await act(async () => {
     releaseSettings?.();

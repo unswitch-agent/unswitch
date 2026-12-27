@@ -9,7 +9,7 @@ import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
 import { reviewPluginRead } from "../../server/connectors/plugin-consent.ts";
 import type { Review, ToolContext, ToolSpec } from "../../server/core/tools.ts";
 import { optionalJsonObject } from "../../server/routes/validation.ts";
-import { commitSignedBrokerAction } from "../../server/security/gate.ts";
+import { commitSignedBrokerAction, signInOnHostOnly } from "../../server/security/gate.ts";
 import { wrapUntrusted } from "../../server/security/untrusted-text.ts";
 import { OPENBUDGET_MANIFEST } from "./manifest.ts";
 import {
@@ -105,7 +105,7 @@ export const openBudgetPlugin: BuiltInHarnessPlugin = {
     "Resolve account names using the account list. Ask if ambiguous. Use only returned account IDs and paging tokens. Keep all requested filters on every page. Never broaden a rejected query.",
     "Check all pages, dates and sync status for each requested account. Distinguish pending transactions, transfers, refunds and currencies when calculating totals. Report which accounts or periods were unavailable separately from empty results.",
     "If investment tools are missing, suggest checking Investor access and account sync in OpenBudget. Never assume a Plaid failure. If no accounts are linked, direct the user to link accounts in OpenBudget. This plugin is read-only. Never ask for credentials or tokens.",
-  ].join("\n") : "To read bank or investment data, ask the user to open Skills & Plugins → OpenBudget, link accounts in OpenBudget and sign in. Never request credentials in chat.",
+  ].join("\n") : "To read bank or investment data, ask the user to open Skills & Plugins → OpenBudget, link accounts in OpenBudget and sign in on the computer running this app, not on a paired phone. Never request credentials in chat.",
   tools: ctx => OPENBUDGET_READS.map(name => readTool(name, ctx.locale)),
   onBrokerReady: restoreConnection,
   onToggle: async (_ctx, enabled) => { if (!enabled) await disconnect(); },
@@ -116,7 +116,7 @@ export const openBudgetPlugin: BuiltInHarnessPlugin = {
       await verifyConnection();
       return c.json(status());
     });
-    router.post("/oauth/start", async c => {
+    router.post("/oauth/start", signInOnHostOnly("OpenBudget"), async c => {
       try {
         const authorizeUrl = await startSignIn((await optionalJsonObject(c))?.again === true);
         c.header("Cache-Control", "no-store");

@@ -40,7 +40,7 @@ export function telebeeInstructions(
   outbound?: TelebeeOutboundSettings,
 ): string {
   if (!connected) {
-    return "To place or manage phone calls via Telebee, direct the user to Skills & Plugins → Telebee to sign in with OAuth (recommended for live delegation) or add an API key. Never request API keys in chat.";
+    return "To place or manage phone calls via Telebee, direct the user to Skills & Plugins → Telebee to sign in with OAuth on the computer running this app (recommended for live delegation) or add an API key, which also works from a paired phone. Never request API keys in chat.";
   }
   const defaultsLine = outbound
     ? `Saved outbound defaults: assistant_name=${outbound.assistantName ?? "(not set; Telebee defaults to Alex)"}, on_behalf_of=${outbound.onBehalfOf ? "(saved)" : "(required per call)"}, language=${outbound.language}, handoff=${outbound.handoffEnabled}, delegation=${outbound.delegationEnabled}, voicemail=${outbound.voicemailMode}. Explicit call arguments override defaults.`

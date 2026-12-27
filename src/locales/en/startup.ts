@@ -108,6 +108,8 @@ export const startup = {
   "splash.lockedMacText": "click the {brand} icon in the menu bar and choose Pair Browser…",
   "splash.lockedCliLabel": "Started from a terminal:",
   "splash.lockedCliText": "use the link it printed when it started. It ends in a long code.",
+  "splash.pairTitle": "Pair this device with {brand}",
+  "splash.pairBody": "On the computer running {brand}, open Settings → Privacy and security → Generate one-time link. Open it or scan its code here.",
   "splash.pairThisBrowser": "Pair this browser",
   "splash.pairingWaiting": "Waiting for confirmation…",
   "splash.pairConfirmHint": "Confirm code {code} in the system dialog on this computer to sign in.",

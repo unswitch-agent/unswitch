@@ -1,6 +1,8 @@
 // The installed VM accepts at most 64 events per command and 256 UTF-16 units per
 // insertText. Keep each paste together, including an optional, explicit Enter.
 export const MAX_INSERT_LENGTH = 4096;
+// It cuts off a single scroll beyond this many pixels.
+const MAX_WHEEL = 1200;
 export type InputEventItem =
   | { kind: "mouse"; action: "down" | "up" | "move"; nx: number; ny: number; button: "left" | "middle" | "right"; buttons?: number; clickCount: number; modifiers: number }
   | { kind: "wheel"; nx: number; ny: number; dx: number; dy: number }
@@ -112,6 +114,12 @@ export function createInputQueue(
       if (last?.kind === "mouse" && last.action === "move" && first.kind === "mouse" && first.action === "move" &&
           last.buttons === first.buttons) {
         pending.pop();
+      }
+      // Scrolling comes faster than the site takes it, so add up what still waits.
+      if (last?.kind === "wheel" && first.kind === "wheel" && items.length === 1 && last.nx === first.nx && last.ny === first.ny &&
+          Math.abs(last.dx + first.dx) <= MAX_WHEEL && Math.abs(last.dy + first.dy) <= MAX_WHEEL) {
+        pending.pop();
+        items = [{ ...first, dx: last.dx + first.dx, dy: last.dy + first.dy }];
       }
       pending.push(items);
       if (sending) return;

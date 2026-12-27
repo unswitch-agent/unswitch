@@ -296,14 +296,18 @@ test("Google retries a failed status check before offering a connection", async 
 });
 
 test("Remote clients never probe or request Mac calendar access or start local Google sign-in", async t => {
-  const { api, text } = await calendarSetup(t, "pt-BR", false, true);
-  await chooseCalendar("google");
+  const { api, text, click, useApp } = await calendarSetup(t, "pt-BR", false, true);
+  await change("calendarProvider", "google");
   assert.equal(api.googleCalendarStatus.mock.callCount(), 0);
   assert.equal(api.macCalendarStatus.mock.callCount(), 0);
-  assert.ok(dialog().textContent.includes(text("serverAccount.googleOnHost")));
-  assert.equal(dialog().querySelector("a").href, "https://calendar.google.com/");
+  // Google can't return to a phone, so this points to the connection that works there.
+  assert.ok(dialog().textContent.includes(text("serverAccount.googleHosted")));
+  assert.ok(!dialog().querySelector('a[href="https://calendar.google.com/"]'));
   await chooseCalendar("outlook");
   assert.ok(field("url") && !field("method"));
+  await change("calendarProvider", "google");
+  await click("serverAccount.hosted", "Google Calendar");
+  assert.equal(useApp.getState().connectApp, "google-calendar");
 });
 
 const localCalendars = [

@@ -2,7 +2,8 @@ import { DROPBOX_SCOPE } from "@shared/dropbox";
 import type { Connection } from "@shared/types";
 import { api } from "@/lib/api";
 import type { MessageKey } from "@/lib/i18n";
-import { isOnHost, useDirectSignIn } from "./useDirectSignIn";
+import { isOnHost } from "@/lib/onHost";
+import { useDirectSignIn } from "./useDirectSignIn";
 
 const authFields = new Set([
   "client_id", "response_type", "redirect_uri", "token_access_type", "force_reapprove", "state", "scope", "code_challenge", "code_challenge_method",

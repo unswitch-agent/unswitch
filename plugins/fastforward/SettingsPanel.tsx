@@ -1,6 +1,7 @@
 import { brandCopy } from "@shared/brand";
 import { Button, Spinner } from "@/design/ui";
 import { useT } from "@/lib/i18n";
+import { isOnHost } from "@/lib/onHost";
 import { attempt, useApp } from "@/lib/store";
 import { CircleAlert, Pause, Play } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -33,7 +34,9 @@ function patchNeedsHostConfirmation(prev: FastForwardSettings | undefined, patch
     return true;
   }
   if (patch.shareTypedContext === true && !prev.shareTypedContext) return true;
+  if (patch.liveStreamingEnabled === true && !prev.liveStreamingEnabled) return true;
   if (patch.localLLMEnabled === true && !prev.localLLMEnabled) return true;
+  if (patch.localLLMURL !== undefined && patch.localLLMURL !== prev.localLLMURL && (patch.localLLMEnabled ?? prev.localLLMEnabled)) return true;
   if (patch.paused === false && prev.paused) return true;
   if (
     patch.computerUseAccess !== undefined &&
@@ -257,7 +260,8 @@ export function FastForwardSettingsPanel() {
         }
         if (toastKey) useApp.getState().toast(t(toastKey), "ok");
         const missingPerms = missingMacPermissionsForEnable(prevSettings, patch, next);
-        if (missingPerms.length > 0) {
+        // From a phone, never open System Settings on a Mac that nobody may be sitting at.
+        if (missingPerms.length > 0 && isOnHost()) {
           void requestMacPermissionsBatch(missingPerms, next.native.responsibleAppName);
         }
       } catch (err) {
@@ -436,6 +440,7 @@ export function FastForwardSettingsPanel() {
         localUrl={localUrl}
         localModel={localModel}
         busy={busy}
+        confirmingHost={confirmingHost}
         onChangeLocalUrl={(v) => {
           localUrlDirtyRef.current = true;
           setLocalUrl(v);

@@ -1,13 +1,13 @@
 # Local Runtime (`server/`)
 
-The Unswitch backend serves HTTP and SSE on loopback (`127.0.0.1` and `::1`, on listeners bound by the broker) using Hono. The sandboxed runtime owns chat state, model orchestration and tool approvals. The Vault Broker holds credentials, starts sandboxed workers and makes authenticated provider requests.
+The Unswitch backend serves HTTP and SSE using Hono. In production the broker listens on loopback (`127.0.0.1` and `::1`), serves the built UI and forwards API requests to the runtime over a private socket. In development the runtime inherits the loopback listeners. The sandboxed runtime owns chat state, model orchestration and tool approvals. The Vault Broker holds credentials, starts sandboxed workers and makes authenticated provider requests.
 
 ## Layered Module Architecture
 
 Both model runners use the same tool and permission layers.
 
 ```text
-server/index.ts        Bootstrap, static serving, graceful shutdown
+server/index.ts        Bootstrap, API listener, graceful shutdown
 server/app.ts          Security middleware and route mounting
        │
 server/routes/         Thin HTTP route handlers grouped by domain (chats, settings, mcp, skills, ...)
@@ -42,7 +42,7 @@ shared/                Shared brand config, i18n, WAV encoder, and TypeScript ty
 
 | Folder | Responsibility |
 |---|---|
-| `broker/` | Private IPC and request dispatch (`protocol.ts`, `service.ts`, `http-mcp.ts`, `spawner.ts`), desktop inventory (`desktop-authority.ts`, `desktop-inventory.ts`), host permission confirmation (`host-permissions.ts`), direct accounts, page reads, page changes and pictures in mail (`page-reads.ts`, `page-changes.ts`, `mail-pictures.ts`), Composio, browser sessions and provider proxies |
+| `broker/` | Private IPC and request dispatch (`protocol.ts`, `service.ts`, `http-mcp.ts`, `spawner.ts`), desktop inventory (`desktop-authority.ts`, `desktop-inventory.ts`), host permission confirmation (`host-permissions.ts`), direct accounts, page reads, page changes and pictures in mail (`page-reads.ts`, `page-changes.ts`, `mail-pictures.ts`), sign-in renewal (`token-renewal.ts`), Composio, browser sessions and provider proxies |
 | `store/` | Encrypted state (`db.ts`, `sealed.ts`), one file for each chat (`chat-logs.ts`), profile setup, checks and key recovery (`profile.ts`, `profile-setup.ts`, `profile-verify.ts`), encrypted credential vault and keyring (`credentials.ts`, `keyring/`), audio and chat-file storage (`audio.ts`, `chat-files.ts`), encrypted caches (`sealed-vector-cache.ts`, `sealed-mail-cache.ts`), and runtime copy of broker-committed web policy and saved-grant labels (`web-permissions.ts`) |
 | `core/` | Declarative `SKILL.md` parser & discovery (`frontmatter.ts`, `skills.ts`), `HarnessPlugin` registry (`plugins.ts`), model provider metadata (`providers.ts`), tool response helpers (`tools.ts`), async serialization (`async-lock.ts`) |
 | `security/` | Browser session and origin checks (`gate.ts`), process isolation (`process-sandbox.ts`, `sandbox-platform.ts`, `isolation.ts`), shared secret patterns (`secret-patterns.ts`), Web Policies (`web-policy.ts`, `web-policy-ops.ts`), SSRF and HTTP gateways (`ssrf.ts`, `http-gateway.ts`, `mcp-http.ts`) |
@@ -51,10 +51,11 @@ shared/                Shared brand config, i18n, WAV encoder, and TypeScript ty
 | `egress/` | Broker-owned signed web approvals (`approval.ts`, `request.ts`), address-pinned socket dispatch (`dispatch.ts`, `http-worker.mjs`), isolated mail relay (`mail.ts`, `mail-relay.mjs`), and local Ghost Text completion bridge (`local-completion.ts`) |
 | `engine/` | Active chat run session & approval gate (`session.ts`), system prompt builder (`prompt.ts`), Pi runner (`pi-runner.ts`), Claude Code subprocess runner (`claude-code/`), OAuth sign-in & token renewal (`signin.ts`, `renewal.ts`, `models.ts`, `errors.ts`) |
 | `guest/` | Gondolin Linux VM bundle verification (`verify-bundle.mjs`), monitor/controller launch (`launch.ts`, `controller.mjs`), and guest runtime client |
-| `connectors/` | Composio client and provider-issued read references (`composio/`, `composio/tool-response.ts`, `composio/other-apps-status.ts`), custom MCP (`mcp.ts`), action and account-read policies (`access.ts`, `read-policy.ts`, `review-card.ts`), direct IMAP, CalDAV, Mac Calendar and Drive operations (`direct/`) |
+| `connectors/` | Composio client and provider-issued read references (`composio/`, `composio/tool-response.ts`, `composio/other-apps-status.ts`), custom MCP (`mcp.ts`), action and account-read policies (`access.ts`, `read-policy.ts`, `review-card.ts`), direct IMAP, CalDAV, Mac Calendar, Drive and Dropbox operations (`direct/`) |
 | `files/` | Folder picker and enrollment checks (`picker.ts`), path and shared host-write rules (`paths.ts`, `rules.mjs`), platform sandbox drivers (`sandbox/`), isolated file operations (`worker.mjs`, `target.mjs`) |
 | `notes/` | Built-in and Obsidian vault note workspace store, search, and approval-gated note tools (`store.ts`, `tools.ts`) |
-| `pages/` | Calendar, Inbox and Tasks without a model: reading the shown accounts (`refresh.ts`, `calendar.ts`, `inbox.ts`), the to-do note (`tasks.ts`, `todo-note.ts`), mail HTML (`mail-html.ts`), changes (`mail-changes.ts`, `event-changes.ts`) and what goes along with a chat message (`context.ts`) |
+| `pages/` | Calendar, Inbox and Tasks without a model: reading the shown accounts (`refresh.ts`, `calendar.ts`, `inbox.ts`), one opened event (`event-details.ts`), the to-do note (`tasks.ts`, `todo-note.ts`), mail HTML (`mail-html.ts`), changes (`mail-changes.ts`, `event-changes.ts`) and what goes along with a chat message (`context.ts`) |
+| `screen/` | The assistant's tool for Unswitch's own pages while the person talks (`tools.ts`), asking the open window (`window.ts`), and the control names it is told (`sight.ts`) |
 | `tiles/` | Saved tiles and the Start layout (`store.ts`), the assistant's tile tools (`tools.ts`), filling and schedules (`update.ts`, `schedule.ts`) and older tiles at startup (`settle.ts`) |
 | `docks/` | Canvas docks and their tools |
 | `today/`, `jobs/`, `triggers/` | Daily brief and goals, background work with its reviews, and watching for changes |
@@ -67,5 +68,5 @@ shared/                Shared brand config, i18n, WAV encoder, and TypeScript ty
 | `voice/` | Local Whisper + Kokoro-82M worker manager (`engine.ts`, `worker.mjs`, `kokoro.mjs`), GPL-free English CMUdict & Brazilian Portuguese TugaPhone G2P (`en-g2p.mjs`, `pt-br.mjs`, `pt-br-g2p.mjs`), ElevenLabs client (`elevenlabs.ts`), and PCM/WAV/MP3 utilities (`wav.ts`, `mp3.ts`) |
 | `workers/` | Shared sandboxed child-process host (`host.ts`, `runtime.mjs`, `worker-frame.mjs`, `framing.mjs`) used by voice and memory search |
 | `models/` | Checksum-pinned ML model manifest (`pinned.mjs`), shared provider/ZDR/Pi model registries & stream diagnostics (`pi-models.ts`, `google-models.ts`, `openrouter-models.ts`, `stream-errors.ts`, `failure-classification.ts`), download lock helpers (`weights-lock.ts`), and broker-proxied verified download client (`download-adapter.ts`, `download-client.ts`) |
-| `routes/` | Domain route modules (`session`, `settings`, `providers`, `chats`, `connections`, `mcp`, `folders`, `notes`, `schedules`, `skills`, `memory`, `projects`, `artifacts`, `pages`, `tiles`, `docks`, `today`, `jobs`, `triggers`, `learning`, `live-desktop`, `system`) + shared validation helpers |
+| `routes/` | Domain route modules (`session`, `settings`, `providers`, `chats`, `connections`, `mcp`, `folders`, `notes`, `schedules`, `skills`, `memory`, `projects`, `artifacts`, `pages`, `tiles`, `docks`, `today`, `jobs`, `triggers`, `learning`, `live-desktop`, `screen`, `uploads`, `system` and others) + shared validation helpers |
 | `system/` | macOS start-at-login status helper (`autostart.ts`) |

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Events show everything, and can repeat.** Open an event on the Calendar page to see its notes, who takes part and what they answered, how it repeats and a button to join the meeting. Under **Repeats**, make a new event or one in Mac Calendar, iCloud or CalDAV come back every day, week, month or year, or by your own rule, and choose when it stops. New Google Calendar events can repeat too.
+- **Clearer on a paired phone.** Oura, OpenBudget and Telebee now say that you sign in on the computer running Unswitch, instead of opening a page that could not finish. After that they work on the phone too. While you control the Hosted Browser, move a finger to scroll, tap to click, or hold and move to drag. When the computer needs your confirmation, the phone says so. The list of paired browsers shows iPhone, iPad and Android by name.
 
 ## v0.1.23
 

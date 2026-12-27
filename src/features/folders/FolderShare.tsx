@@ -6,6 +6,7 @@ import { scheduledConnectorEnabled } from "@shared/scheduled-connectors";
 import type { FolderGrant, FolderListing } from "@shared/types";
 import { ChevronRight, CornerLeftUp, FolderClosed, FolderPlus, RefreshCw, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ConfirmOnComputer } from "./ConfirmOnComputer";
 
 export type FolderPermissionMode = "read" | "ask" | "never";
 
@@ -173,6 +174,8 @@ export function FolderPicker({ open, onClose, onSelectPath, initialPath, title, 
         )}
       </div>
 
+      <ConfirmOnComputer waiting={open && (loading || saving)} className="mt-3" />
+
       <div className="mt-4 rounded-2xl bg-sunken p-3.5">
         <p className="text-[0.875rem] font-semibold text-ink">{onSelectPath ? t("notes.selectedFolder") : t("folders.folderToShare")}</p>
         {listing && <PathText path={listing.path} className="mt-0.5 text-ink-2" />}
@@ -206,6 +209,7 @@ export function FolderShare({ compact }: { compact?: boolean }) {
   const runtime = useApp((s) => s.runtime);
   const [picking, setPicking] = useState(false);
   const [checking, setChecking] = useState<string | null>(null);
+  const [changing, setChanging] = useState<string | null>(null);
 
   const checkAccess = async (id: string) => {
     setChecking(id);
@@ -217,7 +221,9 @@ export function FolderShare({ compact }: { compact?: boolean }) {
     }
   };
   const patch = async (id: string, change: Partial<Pick<FolderGrant, "mode" | "writePolicy">>) => {
+    setChanging(id);
     const next = await attempt(() => api.patchFolder(id, change));
+    setChanging(null);
     if (next) useApp.getState().set({ folders: next });
   };
   const remove = async (id: string) => {
@@ -266,10 +272,11 @@ export function FolderShare({ compact }: { compact?: boolean }) {
                     <Trash2 className="size-4.5" />
                   </IconButton>
                 </div>
-                <fieldset disabled={checking !== null} className="mt-3 min-w-0 sm:pl-13">
+                <fieldset disabled={checking !== null || changing !== null} className="mt-3 min-w-0 sm:pl-13">
                   {f.requiresReauthorization ? <p className="text-sm text-ink-2">{t("folders.reauthorize")}</p> : (
                     <>
                       <FolderPermission label={t("folders.accessAria", { name: f.name })} value={f.mode === "read" ? "read" : f.writePolicy} onChange={v => void patch(f.id, folderPermissionPatch(v))} />
+                      <ConfirmOnComputer waiting={changing === f.id} className="mt-1" />
                       <p className="mt-1 text-[0.875rem] text-ink-3">
                         {scheduled ? t("folders.scheduleSummary", { policy: t(`schedules.folder.policy.${f.scheduledPolicy ?? "inherit"}`) }) : t("schedules.folder.inactive")}
                       </p>

@@ -4,6 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import { act, createElement as el } from "react";
 import { createInputQueue, textInputEvents, MAX_INSERT_LENGTH } from "../plugins/browser/takeover-input.ts";
+import { createTouchInput } from "../plugins/browser/takeover-touch.ts";
 
 it("keeps pointer, paste and key ordering during a slow input request and discards unsent text on disposal", async () => {
   const sent = [];
@@ -33,6 +34,76 @@ it("keeps pointer, paste and key ordering during a slow input request and discar
   queue.enqueue(textInputEvents("late"), true);
   assert.equal(sent.length, 2);
   assert.ok(sent[1].signal.aborted);
+});
+
+it("adds up scrolling that waits, but never past what one step may scroll", async () => {
+  const sent = [];
+  const first = Promise.withResolvers();
+  const queue = createInputQueue(async events => {
+    sent.push(events);
+    if (sent.length === 1) await first.promise;
+    return { accepted: true };
+  }, () => assert.fail("unexpected failure"));
+  const wheel = (dy, nx = 0.5, dx = 0) => ({ kind: "wheel", nx, ny: 0.5, dx, dy });
+  const key = { kind: "key", action: "press", key: "Tab" };
+  queue.enqueue([wheel(10)], true);
+  for (const item of [wheel(700), wheel(-100, 0.5, 5), wheel(600), wheel(1), wheel(40, 0.9), key, wheel(40, 0.9)]) queue.enqueue([item], false);
+  first.resolve();
+  await setImmediate();
+  assert.deepEqual(sent, [[wheel(10)], [wheel(1200, 0.5, 5), wheel(1), wheel(40, 0.9), key, wheel(40, 0.9)]]);
+  queue.dispose();
+});
+
+it("turns a finger into a click, a scroll or a drag", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let sent = [];
+  const touch = createTouchInput((item, immediate) => sent.push([item, immediate]));
+  // The site is shown at half its size on this page.
+  const at = (x, y, id = 1) => ({ id, x, y, nx: x / 200, ny: y / 400, scale: 2 });
+  const mouse = (action, x, y) => [{ kind: "mouse", action, nx: x / 200, ny: y / 400, button: "left", ...(action === "move" ? { buttons: 1 } : {}), clickCount: 1, modifiers: 0 }, action !== "move"];
+  const wheel = (x, y, dx, dy) => [{ kind: "wheel", nx: x / 200, ny: y / 400, dx, dy }, false];
+  const expect = (what, ...events) => { assert.deepEqual(sent, events, what); sent = []; };
+
+  touch.down(at(50, 50));
+  touch.move(at(54, 53));
+  expect("nothing is pressed before the finger lifts");
+  touch.up(at(54, 53));
+  expect("a tap clicks where it began", mouse("down", 50, 50), mouse("up", 50, 50));
+
+  touch.down(at(50, 300));
+  touch.move(at(50, 280));
+  touch.move(at(48, 250));
+  touch.move(at(48, 250));
+  touch.up(at(48, 250));
+  t.mock.timers.tick(1000);
+  expect("the page follows the finger, and nothing is clicked", wheel(50, 300, 0, 40), wheel(50, 300, 4, 60));
+
+  touch.down(at(20, 20));
+  t.mock.timers.tick(450);
+  touch.move(at(90, 20));
+  touch.up(at(100, 22));
+  expect("a finger held still drags", mouse("down", 20, 20), mouse("move", 90, 20), mouse("up", 100, 22));
+
+  touch.down(at(20, 20));
+  touch.down(at(80, 80, 2));
+  touch.move(at(80, 120, 2));
+  touch.up(at(80, 120, 2));
+  expect("a second finger is ignored");
+  touch.cancel(1);
+  t.mock.timers.tick(1000);
+  expect("a zoom presses nothing");
+
+  touch.down(at(20, 20));
+  t.mock.timers.tick(450);
+  touch.move(at(60, 20));
+  touch.cancel(1);
+  expect("a drag that is taken over lets go where it was", mouse("down", 20, 20), mouse("move", 60, 20), mouse("up", 60, 20));
+
+  touch.down(at(20, 20));
+  touch.dispose();
+  t.mock.timers.tick(1000);
+  touch.up(at(20, 20));
+  expect("a changed page gets nothing from an older finger");
 });
 
 it("backs off failed hovers without losing a queued click or retrying unconfirmed input", async t => {

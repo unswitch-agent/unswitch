@@ -6,9 +6,11 @@ import { HealthPermissionsControl } from "@/features/connections/HealthPermissio
 import { Check, ChevronRight, CircleAlert, CircleCheck, Copy, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { Button, cn, SecretInput, Spinner, TextInput } from "@/design/ui";
+import { SignInOnComputer } from "@/features/connections/SignInOnComputer";
 import { useOAuthPolling } from "@/features/connections/useOAuthPolling";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { isOnHost } from "@/lib/onHost";
 import { registerPluginSettings } from "@/lib/pluginUi";
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
@@ -207,132 +209,136 @@ function OuraSettingsPanel() {
 
       {showSetup && (
         <div className="space-y-4 rounded-2xl bg-surface p-4">
-          <div className="rounded-xl bg-sunken/70 p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                <KeyRound className="size-3.5 text-accent" aria-hidden />
-                {t("oura.guideTitle")}
-              </p>
-              {safeExternalUrl(status.developerPortalUrl) && (
-                <a
-                  href={safeExternalUrl(status.developerPortalUrl)!}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white shadow-xs transition-opacity hover:opacity-90"
-                >
-                  {t("oura.openPortal")}
-                  <ExternalLink className="size-3.5" aria-hidden />
-                </a>
-              )}
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-ink-3">{t("oura.patRetiredNote")}</p>
-            <ol className="mt-2.5 space-y-1.5 text-[0.875rem] leading-relaxed text-ink-2">
-              {steps.map((step, i) => (
-                <li key={step} className="flex items-start gap-2">
-                  <span className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full bg-surface text-[0.75rem] font-semibold text-ink-2 ring-1 ring-line">
-                    {i + 1}
-                  </span>
-                  <span>{step}</span>
-                </li>
-              ))}
-            </ol>
+          {isOnHost() ? (
+            <>
+              <div className="rounded-xl bg-sunken/70 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <KeyRound className="size-3.5 text-accent" aria-hidden />
+                    {t("oura.guideTitle")}
+                  </p>
+                  {safeExternalUrl(status.developerPortalUrl) && (
+                    <a
+                      href={safeExternalUrl(status.developerPortalUrl)!}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white shadow-xs transition-opacity hover:opacity-90"
+                    >
+                      {t("oura.openPortal")}
+                      <ExternalLink className="size-3.5" aria-hidden />
+                    </a>
+                  )}
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-ink-3">{t("oura.patRetiredNote")}</p>
+                <ol className="mt-2.5 space-y-1.5 text-[0.875rem] leading-relaxed text-ink-2">
+                  {steps.map((step, i) => (
+                    <li key={step} className="flex items-start gap-2">
+                      <span className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full bg-surface text-[0.75rem] font-semibold text-ink-2 ring-1 ring-line">
+                        {i + 1}
+                      </span>
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ol>
 
-            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-2">
-              <span className="text-[0.75rem] font-medium text-ink-3">{t("oura.redirectUriLabel")}</span>
-              <code className="min-w-0 flex-1 truncate font-mono text-xs text-ink">{status.redirectUri}</code>
-              <button
-                type="button"
-                onClick={() => void copyRedirectUri()}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent transition-colors hover:bg-hover"
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-2">
+                  <span className="text-[0.75rem] font-medium text-ink-3">{t("oura.redirectUriLabel")}</span>
+                  <code className="min-w-0 flex-1 truncate font-mono text-xs text-ink">{status.redirectUri}</code>
+                  <button
+                    type="button"
+                    onClick={() => void copyRedirectUri()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent transition-colors hover:bg-hover"
+                  >
+                    {copiedUri ? <Check className="size-3.5 text-ok" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+                    {copiedUri ? t("common.copied") : t("common.copy")}
+                  </button>
+                </div>
+              </div>
+
+              <form
+                className="space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void startOAuth();
+                }}
               >
-                {copiedUri ? <Check className="size-3.5 text-ok" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-                {copiedUri ? t("common.copied") : t("common.copy")}
-              </button>
-            </div>
-          </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor={clientIdInputId} className="mb-1.5 block text-xs font-medium text-ink-2">
+                      {t("oura.clientIdLabel")}
+                    </label>
+                    <TextInput
+                      id={clientIdInputId}
+                      value={clientId}
+                      onChange={(e) => {
+                        setClientId(e.target.value);
+                        setProblem(null);
+                      }}
+                      placeholder={t("oura.clientIdPlaceholder")}
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={clientSecretInputId} className="mb-1.5 block text-xs font-medium text-ink-2">
+                      {t("oura.clientSecretLabel")}
+                    </label>
+                    <SecretInput
+                      id={clientSecretInputId}
+                      value={clientSecret}
+                      onChange={(e) => {
+                        setClientSecret(e.target.value);
+                        setProblem(null);
+                      }}
+                      placeholder={status.hasClientCredentials ? t("oura.clientSecretSavedPlaceholder") : t("oura.clientSecretPlaceholder")}
+                    />
+                  </div>
+                </div>
 
-          <form
-            className="space-y-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void startOAuth();
-            }}
-          >
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor={clientIdInputId} className="mb-1.5 block text-xs font-medium text-ink-2">
-                  {t("oura.clientIdLabel")}
-                </label>
-                <TextInput
-                  id={clientIdInputId}
-                  value={clientId}
-                  onChange={(e) => {
-                    setClientId(e.target.value);
-                    setProblem(null);
-                  }}
-                  placeholder={t("oura.clientIdPlaceholder")}
-                  autoComplete="off"
-                />
-              </div>
-              <div>
-                <label htmlFor={clientSecretInputId} className="mb-1.5 block text-xs font-medium text-ink-2">
-                  {t("oura.clientSecretLabel")}
-                </label>
-                <SecretInput
-                  id={clientSecretInputId}
-                  value={clientSecret}
-                  onChange={(e) => {
-                    setClientSecret(e.target.value);
-                    setProblem(null);
-                  }}
-                  placeholder={status.hasClientCredentials ? t("oura.clientSecretSavedPlaceholder") : t("oura.clientSecretPlaceholder")}
-                />
-              </div>
-            </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="submit" variant="primary" disabled={busy !== null || !canSubmitOAuth}>
+                    {busy === "oauth" ? (
+                      <>
+                        <Spinner className="text-white" />
+                        {t("oura.startingSignIn")}
+                      </>
+                    ) : canStartWithSaved ? (
+                      t("oura.signInWithSaved")
+                    ) : (
+                      t("oura.saveAndSignIn")
+                    )}
+                  </Button>
+                  {status.hasClientCredentials && (
+                    <Button type="button" variant="ghost" size="sm" onClick={() => void disconnect(true)} disabled={busy !== null}>
+                      {t("oura.clearCredentials")}
+                    </Button>
+                  )}
+                </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="submit" variant="primary" disabled={busy !== null || !canSubmitOAuth}>
-                {busy === "oauth" ? (
-                  <>
-                    <Spinner className="text-white" />
-                    {t("oura.startingSignIn")}
-                  </>
-                ) : canStartWithSaved ? (
-                  t("oura.signInWithSaved")
-                ) : (
-                  t("oura.saveAndSignIn")
+                {pendingAuthUrl && safeExternalUrl(pendingAuthUrl) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent-soft/40 px-3.5 py-2.5 text-xs text-ink">
+                    <span className="inline-flex items-center gap-2">
+                      <Spinner />
+                      <span>{t("oura.waitingForBrowser")}</span>
+                    </span>
+                    <a
+                      href={safeExternalUrl(pendingAuthUrl)!}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+                    >
+                      {t("oura.reopenConsent")}
+                      <ExternalLink className="size-3" aria-hidden />
+                    </a>
+                  </div>
                 )}
-              </Button>
-              {status.hasClientCredentials && (
-                <Button type="button" variant="ghost" size="sm" onClick={() => void disconnect(true)} disabled={busy !== null}>
-                  {t("oura.clearCredentials")}
-                </Button>
-              )}
-            </div>
 
-            {pendingAuthUrl && safeExternalUrl(pendingAuthUrl) && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent-soft/40 px-3.5 py-2.5 text-xs text-ink">
-                <span className="inline-flex items-center gap-2">
-                  <Spinner />
-                  <span>{t("oura.waitingForBrowser")}</span>
-                </span>
-                <a
-                  href={safeExternalUrl(pendingAuthUrl)!}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
-                >
-                  {t("oura.reopenConsent")}
-                  <ExternalLink className="size-3" aria-hidden />
-                </a>
-              </div>
-            )}
-
-            <p className="flex items-start gap-1.5 text-xs leading-relaxed text-ink-3">
-              <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-ok" aria-hidden />
-              <span>{t("oura.securityNote")}</span>
-            </p>
-          </form>
+                <p className="flex items-start gap-1.5 text-xs leading-relaxed text-ink-3">
+                  <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-ok" aria-hidden />
+                  <span>{t("oura.securityNote")}</span>
+                </p>
+              </form>
+            </>
+          ) : <SignInOnComputer name="Oura" />}
 
           <details className="group border-t border-line pt-3">
             <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-ink-3 transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">

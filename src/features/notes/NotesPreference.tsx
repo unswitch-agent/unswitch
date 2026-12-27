@@ -1,4 +1,5 @@
 import { Button, cn, Notice, Spinner, StatusPill } from "@/design/ui";
+import { ConfirmOnComputer } from "@/features/folders/ConfirmOnComputer";
 import { FolderPermission, FolderPicker, folderPermissionPatch, type FolderPermissionMode } from "@/features/folders/FolderShare";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -79,6 +80,7 @@ export function NotesPreference() {
   const [saving, setSaving] = useState<NotesProvider | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pickingVault, setPickingVault] = useState(false);
+  const [changingAccess, setChangingAccess] = useState(false);
 
   useEffect(() => {
     if (saved?.provider) setSelected(saved.provider);
@@ -156,7 +158,9 @@ export function NotesPreference() {
     : null);
   const updateVaultPermission = async (mode: FolderPermissionMode) => {
     if (!obsidianGrant) return;
+    setChangingAccess(true);
     const next = await attempt(() => api.patchFolder(obsidianGrant.id, folderPermissionPatch(mode)));
+    setChangingAccess(false);
     if (next) useApp.getState().set({ folders: next });
   };
 
@@ -241,6 +245,7 @@ export function NotesPreference() {
               </Button>
             </div>
           )}
+          <ConfirmOnComputer waiting={(saving === "obsidian" && !pickingVault) || changingAccess} />
           {!saving && vaultError && (
             <Notice tone="bad" icon={<TriangleAlert className="size-4" />} className="[overflow-wrap:anywhere]">
               {vaultError}

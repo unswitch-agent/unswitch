@@ -3,7 +3,7 @@ import { getBrokerClient, withProviderDispatch } from "../../server/broker/clien
 import { validateTelebeeRequest } from "../../server/connectors/telebee-operations.ts";
 import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
 import { optionalJsonObject, parseJsonObject } from "../../server/routes/validation.ts";
-import { commitSignedBrokerAction, discardSignedBrokerAction } from "../../server/security/gate.ts";
+import { commitSignedBrokerAction, discardSignedBrokerAction, signInOnHostOnly } from "../../server/security/gate.ts";
 import { LOCAL_USER as uid } from "../../server/store/db.ts";
 import { TelebeeInboundMonitor } from "./inbound-chat.ts";
 import { TELEBEE_MANIFEST, telebeeInstructions } from "./manifest.ts";
@@ -83,7 +83,7 @@ export const telebeeServerPlugin: BuiltInHarnessPlugin = {
       return c.json(await status(true));
     });
 
-    router.post("/oauth/start", async (c) => {
+    router.post("/oauth/start", signInOnHostOnly("Telebee"), async (c) => {
       try {
         const authorizeUrl = await startSignIn((await optionalJsonObject(c))?.again === true);
         c.header("Cache-Control", "no-store");

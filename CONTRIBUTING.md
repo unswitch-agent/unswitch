@@ -19,7 +19,7 @@ export UNSWITCH_DATA_DIR="$PWD/.data-dev"
 npm run dev
 ```
 
-See [Building and testing the agent guest](#building-and-testing-the-agent-guest) below for the guest build prerequisites (`npm run build:guest` is required before agent turns or tests can launch the Gondolin VM). Open the `http://127.0.0.1:5173/#k=…` link printed in the terminal. This shell now uses the ignored `.data-dev/` folder. On PowerShell, set `$env:UNSWITCH_DATA_DIR = "$PWD/.data-dev"` before starting. Set the override in every development shell. Without it, development opens the installed application profile in macOS Application Support, Windows LocalAppData or the Linux XDG data directory. **Start over** resets the active profile, including chats and connections. To check the development reset target first, run `npm run reset-data -- --data-dir "$PWD/.data-dev" --dry-run`.
+See [Building and testing the agent guest](#building-and-testing-the-agent-guest) below for the guest build prerequisites (`npm run build:guest` is required before agent turns or tests can launch the Gondolin VM). Open the `http://127.0.0.1:5173/#k=…` link printed in the terminal. This shell now uses the ignored `.data-dev/` folder. On PowerShell, set `$env:UNSWITCH_DATA_DIR = "$PWD/.data-dev"` before starting. Set the override in every development shell. Without it, development opens the installed application profile in macOS Application Support, Windows LocalAppData or the Linux XDG data directory. **Start over** resets the active profile, including chats and connections.
 
 ## Checks Before Opening a Pull Request
 
