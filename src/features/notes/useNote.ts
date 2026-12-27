@@ -37,11 +37,12 @@ registerLogoutCleanup(() => unsaved.clear());
 
 /** What waits for a note, or for the notes in a folder, follows a rename. When the note is deleted (`to` is null) it goes too. */
 export function moveUnsaved(from: string, to: string | null) {
-  for (const [path, note] of [...unsaved]) {
-    if (path !== from && !path.startsWith(`${from}/`)) continue;
-    unsaved.delete(path);
+  // Picked out first, because the new path may lie inside the old one.
+  const moving = [...unsaved.values()].filter(({ path }) => path === from || path.startsWith(`${from}/`));
+  for (const note of moving) {
+    unsaved.delete(note.path);
     if (to === null) continue;
-    note.path = to + path.slice(from.length);
+    note.path = to + note.path.slice(from.length);
     unsaved.set(note.path, note);
   }
 }
