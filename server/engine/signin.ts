@@ -9,7 +9,8 @@ import { emit, generation, isResetting, LOCAL_USER } from "../store/db.ts";
 import { signInSettled } from "./renewal.ts";
 
 export interface SignInFlowHandler {
-  start: (update: (patch: Partial<SignInState>) => void, signal: AbortSignal, askPrompt: SignInPrompter) => Promise<void>;
+  /** `remote` when a paired device started it, whose browser cannot open an address on this computer. */
+  start: (update: (patch: Partial<SignInState>) => void, signal: AbortSignal, askPrompt: SignInPrompter, remote: boolean) => Promise<void>;
 }
 
 interface Flow {
@@ -58,7 +59,7 @@ function resolveHandler(providerId: string): { handler?: SignInFlowHandler; isMo
 }
 
 /** Starts a browser sign-in flow for a model provider or registered connector. */
-export function startSignIn(providerId: string): SignInState {
+export function startSignIn(providerId: string, remote = false): SignInState {
   flows.get(providerId)?.abort.abort();
   const startGen = generation(LOCAL_USER);
   const flow: Flow = { state: { providerId, status: "starting" }, abort: new AbortController() };
@@ -117,7 +118,7 @@ export function startSignIn(providerId: string): SignInState {
     update(flow, { status: "error", error: plain(err), prompt: undefined, url: undefined, instructions: undefined });
   };
 
-  handler.start((patch) => !stale() && update(flow, patch), flow.abort.signal, askPrompt).then(finish, fail);
+  handler.start((patch) => !stale() && update(flow, patch), flow.abort.signal, askPrompt, remote).then(finish, fail);
   return flow.state;
 }
 

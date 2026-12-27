@@ -21,6 +21,7 @@ import { browserLoginList } from "./browser-logins.ts";
 import { BrowserSessions } from "./browser-sessions.ts";
 import { CLAUDE_SESSION_UUID_RE } from "./claude-invocation.ts";
 import { BrokerComposio } from "./composio.ts";
+import { askPerson, type PendingAnswers } from "./pending-answers.ts";
 import { BrokerTelegram } from "./telegram.ts";
 import { BrokerOpenBudget } from "./openbudget.ts";
 import { BrokerShop } from "./shop.ts";
@@ -143,7 +144,7 @@ export class BrokerServer {
   private channels = new Set<Duplex>();
   private activeProviderRequests = 0;
   private inFlightAborts = new Map<number, AbortController>();
-  private pendingAnswers = new Map<number, (answer: string) => void>();
+  private pendingAnswers: PendingAnswers = new Map();
   private readonly updateFetch?: typeof fetch;
 
   desktopEscapeReady(): boolean {
@@ -341,7 +342,7 @@ export class BrokerServer {
       fixtureFetch ?? isolatedFetch(this.dataDir, { caldav: true, authorize: (url) => { assertSafeICloudUrl(url.href); } }),
       fixtureFetch,
     );
-    this.composio = new BrokerComposio(this.vault, this.dataDir, process.env.NODE_ENV === "test" ? wrapFetch(opts.attachmentFetch) : undefined);
+    this.composio = new BrokerComposio(this.vault, this.dataDir, process.env.NODE_ENV === "test" ? wrapFetch(opts.attachmentFetch) : undefined, this.tailscale);
     this.telegram = new BrokerTelegram(this.vault, this.dataDir, fixtureFetch);
     this.openBudget = new BrokerOpenBudget(this.vault, this.dataDir);
     this.shop = new BrokerShop(this.dataDir, fixtureFetch);
@@ -647,7 +648,8 @@ export class BrokerServer {
     const liveHandled = await dispatchGeminiLiveRpc(this.geminiLive, this.signedActions.liveOwners, ctx.channel, method, params, ctx.emitEvent, ctx.abort.signal);
     if (liveHandled.handled) return liveHandled.result;
 
-    const vcHandled = await dispatchVaultAndConnectorsRpc(method, params, ctx, {
+    const ask = (prompt: unknown, signal: AbortSignal) => askPerson(this.pendingAnswers, reqId, ctx.emitEvent, prompt, signal);
+    const vcHandled = await dispatchVaultAndConnectorsRpc(method, params, { ...ctx, ask }, {
       dataDir: this.dataDir,
       vault: this.vault,
       httpMcp: this.httpMcp,

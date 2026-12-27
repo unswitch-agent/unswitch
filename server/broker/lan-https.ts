@@ -9,6 +9,8 @@ import {
   isTailscaleIpv6,
   isValidTailscaleHostname,
 } from "../security/lan-address.ts";
+import { buildSecurityHeadersRecord } from "../../shared/security-headers.ts";
+import type { SignInReturn } from "./sign-in-return.ts";
 
 export interface LanHttpsProxy {
   port: number;
@@ -32,8 +34,18 @@ export interface StartLanHttpsProxyOptions {
   certPem: string;
   keyPem: string;
   bindAddresses: string[];
+  /** Answers the one callback address of a sign-in started on a paired device. */
+  signInReturn?: SignInReturn;
   allowLoopbackForTest?: boolean;
 }
+
+const signInPageHeaders = {
+  ...buildSecurityHeadersRecord(),
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
+  "Content-Type": "text/html; charset=utf-8",
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+};
 
 const STRIPPED_HEADERS = new Set([
   "connection",
@@ -108,11 +120,18 @@ export async function startLanHttpsProxy(opts: StartLanHttpsProxyOptions): Promi
     if (!rawUrl.startsWith("/") || rawUrl.startsWith("//") || !isCanonicalApiPath(rawUrl)) {
       return rejectJson(res, 400, "Invalid request path.");
     }
-    let pathname: string;
+    let url: URL;
     try {
-      pathname = new URL(rawUrl, "http://localhost").pathname;
+      url = new URL(rawUrl, buildTailscaleOrigin(currentHostname, boundPort));
     } catch {
       return rejectJson(res, 400, "Invalid request path.");
+    }
+    const { pathname } = url;
+    const returned = opts.signInReturn?.answer(req.method, url);
+    if (returned) {
+      res.writeHead(returned.status, signInPageHeaders);
+      res.end(returned.page);
+      return;
     }
     const lowerPath = pathname.toLowerCase();
     if (

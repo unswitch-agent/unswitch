@@ -1,4 +1,4 @@
-import { commitSignedBrokerAction } from "../security/gate.ts";
+import { commitSignedBrokerAction, resolveRequestOrigin } from "../security/gate.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { clearModelDisclosureRules } from "../store/model-context.ts";
 // Model provider listing, verification, key removal, and browser sign-in routes.
@@ -168,7 +168,7 @@ providerRoutes.get("/providers/:id/signin", (c) => c.json(signInState(c.req.para
 providerRoutes.post("/providers/:id/signin", (c) => {
   const id = c.req.param("id");
   clearModelDisclosureRules(uid, id);
-  return c.json(startSignIn(id));
+  return c.json(startSignIn(id, resolveRequestOrigin(c).isHttps));
 });
 providerRoutes.post("/providers/:id/signin/answer", async (c) => {
   const raw = await parseJsonObject(c);
