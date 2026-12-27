@@ -63,6 +63,8 @@ const signIns = new Map<string, SignIn>();
 const attention = new Map<string, string>();
 const listeners: ((id: string) => void)[] = [];
 const inFlight = new Map<string, Promise<void>>();
+/** Counts how often each sign-in was replaced, so a renewal of an earlier one cannot speak for it. */
+const replaced = new Map<string, number>();
 
 /** How long to wait before the one retry of a renewal, or of a request that never got through. */
 export const RETRY_AFTER_MS = 2_000;
@@ -92,6 +94,8 @@ export function signInAttention(id: string): string | undefined {
 
 /** The person signed in again, or signed out: whatever was wrong no longer applies. */
 export function signInSettled(id: string): void {
+  replaced.set(id, (replaced.get(id) ?? 0) + 1);
+  inFlight.delete(id);
   setAttention(id, undefined);
 }
 
@@ -105,11 +109,12 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 // ---------- Before use ----------
 
 async function renewWithRetry(signIn: SignIn): Promise<void> {
+  const before = replaced.get(signIn.id);
   if ((await signIn.expiresAt()) === undefined) return;
   for (let attempt = 1; ; attempt++) {
     try {
       await signIn.renew();
-      setAttention(signIn.id, undefined);
+      if (replaced.get(signIn.id) === before) setAttention(signIn.id, undefined);
       return;
     } catch (err) {
       const raw = words(err);
@@ -120,7 +125,10 @@ async function renewWithRetry(signIn: SignIn): Promise<void> {
       }
       console.warn(`[sign-in] ${signIn.name} could not be renewed:`, scrubLogMessage(raw));
       if (kind === "unreachable") throw new SignInError(signIn.id, signIn.name, "unreachable", raw);
-      if (kind === "refused") throw signInRefused(signIn.id, raw) ?? err;
+      if (kind === "refused") {
+        if (replaced.get(signIn.id) !== before) throw new SignInError(signIn.id, signIn.name, "expired", raw);
+        throw signInRefused(signIn.id, raw) ?? err;
+      }
       throw err;
     }
   }
@@ -135,7 +143,10 @@ export function ensureSignedIn(id: string): Promise<void> {
   if (!signIn) return Promise.resolve();
   let work = inFlight.get(id);
   if (!work) {
-    work = renewWithRetry(signIn).finally(() => inFlight.delete(id));
+    const renewal = renewWithRetry(signIn).finally(() => {
+      if (inFlight.get(id) === renewal) inFlight.delete(id);
+    });
+    work = renewal;
     inFlight.set(id, work);
   }
   return work;

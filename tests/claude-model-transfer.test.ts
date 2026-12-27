@@ -13,7 +13,7 @@ import { registerBuiltInPlugins } from "../plugins/index.ts";
 import { _setBrokerClientForTest, type BrokerClient } from "../server/broker/client.ts";
 import type { ClaudeInvocation } from "../server/broker/claude-invocation.ts";
 import { getModelProvider } from "../server/core/providers.ts";
-import { setClaudeCodeLinked } from "../server/engine/claude-code/auth.ts";
+import { claudeCodeStatus, setClaudeCodeLinked } from "../server/engine/claude-code/auth.ts";
 import { MCP_SERVER, TOOL_PREFIX } from "../server/engine/claude-code/cli.ts";
 import { claudeCodeMcp, registerActiveRun, unregisterActiveRun } from "../server/engine/claude-code/mcp-server.ts";
 import { runClaudeCode, runClaudeCodeTurn } from "../server/engine/claude-code/runner.ts";
@@ -308,6 +308,50 @@ test("a dropped Claude Code connection is tried once more and then explained as 
   assert.ok(failure);
   assert.doesNotMatch(failure, /person@example\.test/);
   assert.equal(friendlyRunError("Claude Code", failure, diagnostics).title, "Connection to Claude Code failed");
+});
+
+test("a slow older Claude Code status check does not replace a newer answer", { timeout: 5_000 }, async t => {
+  const checks: ((loggedIn: boolean) => void)[] = [];
+  const previous = _setBrokerClientForTest({
+    call: async () => true,
+    spawnSandboxed: async ({ invocation }: { invocation: ClaudeInvocation }) => {
+      const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill() {} });
+      child.stdin.resume();
+      const answer = (text: string) => { child.stdout.write(text); child.emit("close", 0); };
+      child.stdin.once("end", () => {
+        if (invocation.action === "status") checks.push(loggedIn => answer(JSON.stringify({ loggedIn })));
+        else answer("1.0.0");
+      });
+      return child;
+    },
+  } as unknown as BrokerClient);
+  t.after(async () => {
+    await setClaudeCodeLinked(false);
+    _setBrokerClientForTest(previous);
+  });
+  const waiting = async (count: number) => { while (checks.length < count) await delay(5); };
+  await setClaudeCodeLinked(false);
+
+  const older = claudeCodeStatus();
+  await waiting(1);
+  const newer = claudeCodeStatus(true);
+  await waiting(2);
+  checks[1]!(true);
+  assert.equal((await newer).signedIn, true);
+  checks[0]!(false);
+  await older;
+  assert.equal((await claudeCodeStatus()).signedIn, true);
+
+  await setClaudeCodeLinked(true);
+  const beforeSignOut = claudeCodeStatus();
+  await waiting(3);
+  await setClaudeCodeLinked(false);
+  checks[2]!(true);
+  await beforeSignOut;
+  const fresh = claudeCodeStatus();
+  await waiting(4);
+  checks[3]!(false);
+  assert.equal((await fresh).signedIn, false);
 });
 
 test("fresh-turn requests parse and removed resume field is rejected", async () => {
