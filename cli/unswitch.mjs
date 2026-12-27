@@ -171,6 +171,15 @@ export function isSafeRemovalPath(targetPath, opts = {}) {
   return !protectedSet.has(candidate);
 }
 
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code !== "ESRCH";
+  }
+}
+
 async function startDetachedSupervisor({ background, browserMode, dataRoot, logPath, sockPath, appRoot, nodeBin }) {
   const args = ["--disable-sigusr1", __filename, "_supervise", "--foreground", ...(background ? ["--background"] : []), ...(browserMode ? [`--browser=${browserMode}`] : [])];
   const child = spawn(nodeBin, args, {
@@ -424,6 +433,13 @@ export async function runCli(argv = process.argv.slice(2)) {
       const existing = await sendControlCommand(sockPath, { cmd: "status" }, 800).catch(() => null);
       if (existing?.ok) {
         await sendControlCommand(sockPath, { cmd: "stop" }, 10_000);
+        // The answer comes before the shutdown is done. What follows, such as a start, must not meet the old runtime.
+        const { pid } = existing;
+        const deadline = Date.now() + 15_000;
+        while (pid && (pidAlive(pid) || runtimeRecord(dataRoot)?.pid === pid)) {
+          if (Date.now() >= deadline) throw new Error("Unswitch is still stopping. Try again in a moment.");
+          await new Promise((r) => setTimeout(r, 100));
+        }
         console.log("Unswitch stopped.");
         return 0;
       }
@@ -441,14 +457,6 @@ export async function runCli(argv = process.argv.slice(2)) {
               process.kill(ownership.isGroupLeader && process.platform !== "win32" ? -pid : pid, "SIGTERM");
             }
             const stopDeadline = Date.now() + (macLauncherPid ? 15_000 : 5_000);
-            const pidAlive = (targetPid) => {
-              try {
-                process.kill(targetPid, 0);
-                return true;
-              } catch (err) {
-                return err?.code !== "ESRCH";
-              }
-            };
             while (Date.now() < stopDeadline && (verifyRuntimePidOwner(pid).owned || (macLauncherPid && pidAlive(macLauncherPid)))) {
               await new Promise((r) => setTimeout(r, 150));
             }

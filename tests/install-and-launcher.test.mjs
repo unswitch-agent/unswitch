@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { signedCheckout, signManifest } from "./helpers/release-signing.mjs";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import {
   buildBrowserLaunchSpec,
   openBrowserWindow,
@@ -66,7 +67,7 @@ exec ${node} "$@"
 }
 
 // Minimal server with the same authenticated readiness handshake as the installed broker.
-function writeFixtureRuntime(file, { version = "0.3.0", filesReady = true, reportReady = true } = {}) {
+function writeFixtureRuntime(file, { version = "0.3.0", filesReady = true, reportReady = true, exitMs = 0 } = {}) {
   fs.writeFileSync(file, `import { createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -99,7 +100,7 @@ const srv = http.createServer((req, res) => {
   });
 });
 srv.listen(port, "127.0.0.1");
-process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+process.on("SIGTERM", () => srv.close(() => setTimeout(() => process.exit(0), ${exitMs})));
 `);
 }
 
@@ -297,6 +298,61 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.equal(stopRes.ok, true);
     await sup.waitForExit();
     assert.equal(fs.existsSync(sup.socketPath), false);
+  });
+
+  /** A supervisor for a fixture runtime in a folder of its own. `children` are the processes it started. */
+  function fixtureSupervisor(t, source) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-sup-"));
+    const children = [];
+    t.after(async () => {
+      for (const child of children) if (alive(child.pid)) child.kill("SIGKILL");
+      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    });
+    const bootScript = path.join(dir, "fixture-boot.mjs");
+    source(bootScript);
+    const dataRoot = path.join(dir, "data");
+    const start = (opts = {}) => runSupervisor({
+      dataDir: dataRoot, logFile: path.join(dir, "runtime.log"), appRoot: dir, bootScript, nodePath: process.execPath,
+      port: 19400 + (process.pid % 500), installSignalHandlers: false, background: true,
+      spawnRuntime: (...args) => { const child = spawn(...args); children.push(child); return child; },
+      ...opts,
+    });
+    return { dir, dataRoot, children, start };
+  }
+  function alive(pid) {
+    try { process.kill(pid, 0); return true; }
+    catch { return false; }
+  }
+
+  it("stop returns only once the runtime is gone, and a stopping runtime leaves the record of a new one", { skip: process.platform === "win32" }, async (t) => {
+    const { dir, dataRoot, start } = fixtureSupervisor(t, file => writeFixtureRuntime(file, { exitMs: 700 }));
+    const first = await start();
+    t.after(() => first.stop());
+    const out = await promisify(execFile)(process.execPath, [path.join(REPO_ROOT, "cli/unswitch.mjs"), "stop"], {
+      env: { PATH: process.env.PATH, HOME: dir, UNSWITCH_HOME: dir, UNSWITCH_DATA_DIR: dataRoot },
+    });
+    assert.match(out.stdout, /Unswitch stopped/);
+    assert.equal(alive(first.pid), false);
+    assert.equal(fs.existsSync(portFilePath(dataRoot)), false);
+
+    const second = await start();
+    t.after(() => second.stop());
+    fs.writeFileSync(portFilePath(dataRoot), "19999 4242\n");
+    await second.stop();
+    assert.equal(fs.readFileSync(portFilePath(dataRoot), "utf8"), "19999 4242\n");
+  });
+
+  it("a start that fails says so and leaves no runtime behind", { skip: process.platform === "win32" }, async (t) => {
+    const { dir, dataRoot, children, start } = fixtureSupervisor(t, file => writeFixtureRuntime(file));
+    await assert.rejects(start({ socketPath: path.join(dir, "s".repeat(120)) }));
+    assert.equal(children.length, 1);
+    assert.equal(alive(children[0].pid), false);
+    assert.equal(fs.existsSync(portFilePath(dataRoot)), false);
+
+    for (const [code, message] of [[78, /Storage locked/], [1, /stopped while it was starting/]]) {
+      const failing = fixtureSupervisor(t, file => fs.writeFileSync(file, `process.exit(${code});`));
+      await assert.rejects(failing.start(), message);
+    }
   });
 
   it("verifies release checksums, blocks tar traversal, and atomically swaps `current` during update", async (t) => {

@@ -379,6 +379,7 @@ export async function runSupervisor(opts = {}) {
   let state = "starting";
   let child = null;
   let stopping = false;
+  let startProblem = "";
   let controlServer = null;
   let resolveDone;
   const donePromise = new Promise((resolve) => {
@@ -423,8 +424,6 @@ export async function runSupervisor(opts = {}) {
   child.stdin?.write?.(`${secret}\n${stdinMasterKeyHex ? `${stdinMasterKeyHex}\n` : ""}`);
   child.stdin?.end?.();
 
-  writePrivateFile(pFile, `${port} ${child.pid}\n`);
-
   const shutdown = async (reason = "shutdown") => {
     if (stopping) return donePromise;
     stopping = true;
@@ -460,7 +459,8 @@ export async function runSupervisor(opts = {}) {
       // Best-effort cleanup of pairing handoff HTML files on shutdown.
     }
     try {
-      fs.rmSync(pFile, { force: true });
+      // A runtime that was started meanwhile keeps its own record.
+      if (fs.readFileSync(pFile, "utf8").trim() === `${port} ${child.pid}`) fs.rmSync(pFile, { force: true });
     } catch {
       // Best-effort cleanup of runtime-port record on shutdown.
     }
@@ -471,9 +471,11 @@ export async function runSupervisor(opts = {}) {
   child.once("exit", (code, sig) => {
     if (!stopping) {
       if (state === "starting" && code === 78) {
-        logger.note("Storage locked. Unlock the key store or use unswitch storage recover.");
+        startProblem = "Storage locked. Unlock the key store or use unswitch storage recover.";
+        logger.note(startProblem);
       } else if (state === "starting" && code === 79) {
-        logger.note("This profile is from Unswitch 0.1.3 or earlier. Open it once with Unswitch 0.1.22, then update again.");
+        startProblem = "This profile is from Unswitch 0.1.3 or earlier. Open it once with Unswitch 0.1.22, then update again.";
+        logger.note(startProblem);
       } else {
         logger.note(`runtime exited unexpectedly (${sig || `code ${code}`})`);
       }
@@ -560,17 +562,24 @@ export async function runSupervisor(opts = {}) {
     });
   });
 
-  await new Promise((resolve, reject) => {
-    controlServer.once("error", reject);
-    controlServer.listen(sockFile, () => {
-      try {
-        if (process.platform !== "win32") fs.chmodSync(sockFile, 0o600);
-      } catch {
-        // Socket permissions already inherit 0700 parent directory on platforms where fchmod fails.
-      }
-      resolve();
+  try {
+    writePrivateFile(pFile, `${port} ${child.pid}\n`);
+    await new Promise((resolve, reject) => {
+      controlServer.once("error", reject);
+      controlServer.listen(sockFile, () => {
+        try {
+          if (process.platform !== "win32") fs.chmodSync(sockFile, 0o600);
+        } catch {
+          // Socket permissions already inherit 0700 parent directory on platforms where fchmod fails.
+        }
+        resolve();
+      });
     });
-  });
+  } catch (err) {
+    // Nothing could stop the runtime later without these, so it must not stay behind.
+    await shutdown("control-listen-failed");
+    throw err;
+  }
 
   // Poll `/internal/launcher-pair` (`mint: false`) with HMAC challenge until verified ready.
   sweepPairingHandoffFiles(pairDir, 0);
@@ -592,6 +601,9 @@ export async function runSupervisor(opts = {}) {
     logger.note(`runtime did not respond within ${Math.round(readinessTimeoutMs / 1000)}s`);
     await shutdown("startup-timeout");
     throw new Error("Unswitch did not become ready in time. Check the runtime log for details.");
+  }
+  if (!verifiedReady && (await donePromise).reason === "runtime-exit") {
+    throw new Error(startProblem || "Unswitch stopped while it was starting. Check the runtime log for details.");
   }
 
   if (verifiedReady && !stopping) {
