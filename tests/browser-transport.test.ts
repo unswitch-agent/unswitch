@@ -166,7 +166,7 @@ test("an answer sent before the whole upload was read is delivered", isolated, a
     socket.once("data", () => {
       socket.pause();
       socket.write(`HTTP/1.1 413 Content Too Large\r\nContent-Length: ${refusal.length}\r\nConnection: close\r\n\r\n${refusal}`,
-        () => setTimeout(() => socket.destroy(), 5));
+        () => setTimeout(() => socket.destroy(), 250));
     });
   });
   server.listen(0, "127.0.0.1");
@@ -174,9 +174,17 @@ test("an answer sent before the whole upload was read is delivered", isolated, a
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const run = tlsWorker(t, host, address.port, ca);
+  // A slow computer, on which sending all of it takes far longer than this side waits before it closes.
+  const run = tlsWorker(t, host, address.port, ca, `
+    import { TLSSocket } from "node:tls";
+    const { write } = TLSSocket.prototype;
+    TLSSocket.prototype.write = function (chunk, ...rest) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, chunk.length / 32_768);
+      return write.call(this, chunk, ...rest);
+    };
+  `);
   const bodyBase64 = Buffer.alloc(24 * 1024 * 1024, "u").toString("base64");
-  for (let upload = 1; upload <= 8; upload++) {
+  for (let upload = 1; upload <= 3; upload++) {
     const result = await run("/upload", { method: "POST", bodyBase64 });
     assert.deepEqual([result.code, result.status, result.body], [0, 413, refusal], `Upload ${upload}: ${result.errors}`);
   }
