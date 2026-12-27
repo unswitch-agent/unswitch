@@ -1497,9 +1497,12 @@ test("a confirmation card for a desktop action closes when the action can no lon
   const chat = makeTestChat("chat_late_commit", "Late confirmation");
   const session = new RunSession(LOCAL_USER, chat, { provider: "openai", id: "gpt-4o", name: "GPT-4o" }, [tool]);
   t.after(() => session.stop());
-  const limit = AbortSignal.timeout(3_000);
-  await session.callTool("late", "desktop_fixture", {}, limit);
-  assert.equal(limit.aborted, false, "the card must close by itself");
+  // Neither the card's own timer nor AbortSignal.timeout keeps Node running until the card closes. This one does.
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), 3_000);
+  t.after(() => clearTimeout(timer));
+  await session.callTool("late", "desktop_fixture", {}, limit.signal);
+  assert.equal(limit.signal.aborted, false, "the card must close by itself");
   assert.deepEqual(answer, { approved: false, reason: translator("en")("approval.expired") });
   const card = session.current.parts?.find(part => part.type === "approval");
   assert.ok(card?.type === "approval");
