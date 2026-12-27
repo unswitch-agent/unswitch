@@ -45,6 +45,7 @@ import { OFFICE_MIME, officeName, SPREADSHEET_FORMATS, type OfficeFormat, type O
 import { spreadsheetPreview } from "../documents/spreadsheet.mjs";
 import type { EntityType, PresentationMeta, PresentationThemeOverride, Slide } from "../../shared/types.ts";
 import { artifactStructuredText, chatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
+import { onlyReadsChats } from "../store/chat-logs.ts";
 import { extractVisualText, searchArtifacts } from "../files/artifact-search.ts";
 import { savedExcerpt, savedFileInScope } from "../files/saved-scope.ts";
 import { emit, save, user } from "../store/db.ts";
@@ -1084,7 +1085,7 @@ export const TOOLS: ToolSpec[] = [
       chat_id: opt(str({ description: "Read this chat instead of searching. Use an id from a search result." })),
     }),
     running: (a) => (a.chat_id ? "Reading an earlier chat" : `Looking through earlier chats for ${quote(a.query)}`),
-    run: (a, ctx) => {
+    run: (a, ctx) => onlyReadsChats(() => {
       if (!ctx.memoryAllowed) return { text: "Memory is off or paused for this conversation, so earlier chats are not searched.", summary: "Not searched: memory is paused" };
       const state = user(ctx.userId);
       const currentProject = ctx.projectId ?? null;
@@ -1154,7 +1155,7 @@ export const TOOLS: ToolSpec[] = [
         text: wrapUntrusted("chat-history", excerpts.map(e => e.text).join("\n\n"), "earlier chats"),
         summary: `Found ${plural(found.length, "earlier chat")}`,
       };
-    },
+    }),
   },
   {
     name: "search_saved_files", scheduledConnector: "memory",

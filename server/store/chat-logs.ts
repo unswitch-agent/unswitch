@@ -12,8 +12,10 @@ import { CHATS, digest } from "./profile-files.ts";
 import { checkBlobDirectory, readBlob, writeBlob } from "./sealed-blobs.ts";
 
 const NAME = /^log_[0-9a-f]{16}$/;
-/** How long a chat that was opened is compared at every save, before only a new use brings it back. */
+/** How often a save compares every chat. */
 const FULL_CHECK_MS = 10 * 60_000;
+/** How long after its last use a chat is still compared at every save. */
+const USED_MS = 10 * 60_000;
 
 /** The files of a user's chats by chat ID, as saved in state.enc. */
 export type ChatFiles = Record<string, string>;
@@ -44,15 +46,28 @@ export function readChatFile(dir: string, chatId: string, name: string): { bytes
 
 // ---------- Which chats could have changed ----------
 
-/** Chats are changed all over the app, so reading one counts as a possible change. A save compares it with its file. */
-interface Opened { every: boolean; ids: Set<string>; checkedAt: number }
+/**
+ * Chats are changed all over the app, so using one counts as a possible change, and a save compares it with its file.
+ * That goes on for a while, because the code that changes a chat may keep hold of a message. `busy` are the chats that
+ * had a turn in progress at the last save.
+ */
+interface Opened { every: boolean; used: Map<string, number>; busy: ReadonlySet<string>; checkedAt: number }
 const opened = new WeakMap<object, Opened>();
+let onlyReading = false;
+
+/** For code that shows or searches chats and never changes what it gets. Saves then don't compare those chats. Not for async code. */
+export function onlyReadsChats<T>(read: () => T extends Promise<unknown> ? never : T): T {
+  const before = onlyReading;
+  onlyReading = true;
+  try { return read(); }
+  finally { onlyReading = before; }
+}
 
 function watch(seen: Opened, chats: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-  const note = (key: string | symbol) => { if (typeof key === "string") seen.ids.add(key); };
+  const note = (key: string | symbol) => { if (typeof key === "string" && !onlyReading) seen.used.set(key, Date.now()); };
   return chats && new Proxy(chats, {
     get(target, key, receiver): unknown { note(key); return Reflect.get(target, key, receiver); },
-    set(target, key, value, receiver) { note(key); return Reflect.set(target, key, value, receiver); },
+    set(target, key, value, receiver) { if (typeof key === "string") seen.used.set(key, Date.now()); return Reflect.set(target, key, value, receiver); },
   });
 }
 
@@ -60,7 +75,7 @@ function watch(seen: Opened, chats: Record<string, unknown> | undefined): Record
 export function watchChats(state: ChatState): Opened {
   const known = opened.get(state);
   if (known && PARTS.every(part => Object.getOwnPropertyDescriptor(state, part)?.get)) return known;
-  const seen: Opened = { every: true, ids: new Set(), checkedAt: 0 };
+  const seen: Opened = { every: true, used: new Map(), busy: new Set(), checkedAt: 0 };
   for (const part of PARTS) {
     let chats = watch(seen, state[part]);
     Object.defineProperty(state, part, {
@@ -83,7 +98,8 @@ const replaced = new Set<string>();
 /** Writes the chats that changed. The caller saves the returned names in state.enc and then calls removeReplacedChats. */
 export function saveChats(userId: string, state: ChatState, contents: (chatId: string) => Partial<Record<Part, unknown>>, everyChat = false): ChatFiles {
   const seen = watchChats(state);
-  const every = everyChat || seen.every || Date.now() - seen.checkedAt > FULL_CHECK_MS;
+  const now = Date.now();
+  const every = everyChat || seen.every || now - seen.checkedAt > FULL_CHECK_MS;
   const files = current.get(userId) ?? new Map<string, { name: string; hash: string }>();
   current.set(userId, files);
 
@@ -99,13 +115,16 @@ export function saveChats(userId: string, state: ChatState, contents: (chatId: s
     replaced.add(file.name);
   }
 
-  // A turn in progress keeps its message at hand and adds to it without looking it up again.
+  // A turn in progress keeps its message at hand and adds to it without looking it up again. When it ends, the
+  // chat no longer counts as running, but its last words are not saved yet.
   const busy = new Set(state.chats.filter(chat => chat.running || chat.waiting).map(chat => chat.id));
+  for (const id of [...busy, ...seen.busy]) seen.used.set(id, now);
+  for (const [id, at] of seen.used) if (now - at > USED_MS) seen.used.delete(id);
   let written = false;
   for (const id of ids) {
     const file = files.get(id);
-    if (file && !every && !seen.ids.has(id) && !busy.has(id)) continue;
-    const data = Buffer.from(JSON.stringify({ chatId: id, ...contents(id) }));
+    if (file && !every && !seen.used.has(id)) continue;
+    const data = Buffer.from(JSON.stringify({ chatId: id, ...onlyReadsChats(() => contents(id)) }));
     const hash = digest(data);
     if (file?.hash === hash) continue;
     const name = `log_${randomBytes(8).toString("hex")}`;
@@ -116,7 +135,7 @@ export function saveChats(userId: string, state: ChatState, contents: (chatId: s
     files.set(id, { name, hash });
   }
   if (written) syncPrivateDirectory(folder());
-  if (every) Object.assign(seen, { every: false, checkedAt: Date.now(), ids: new Set() });
+  Object.assign(seen, { busy, ...(every && { every: false, checkedAt: now }) });
   return Object.fromEntries([...files].map(([id, file]) => [id, file.name]));
 }
 

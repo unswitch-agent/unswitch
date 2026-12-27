@@ -20,6 +20,7 @@ import { scrubLearningForDeletedSource } from "../learning/store.ts";
 import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts";
 import { resolveRequestOrigin, verifiedSessionId, commitSignedBrokerAction, discardSignedBrokerAction, SignedActionExpired } from "../security/gate.ts";
 import { emit, findChat, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
+import { onlyReadsChats } from "../store/chat-logs.ts";
 import { readChatAbout } from "../../shared/chat-about.ts";
 import { readScreenSight } from "../../shared/screen.ts";
 import { pageContext } from "../pages/context.ts";
@@ -202,7 +203,7 @@ chatRoutes.get("/chats/:id", (c) => {
   const state = user(uid);
   const chat = findChat(state, c.req.param("id"));
   if (!chat) return c.json({ error: "That chat no longer exists." }, 404);
-  return c.json({ chat, messages: state.messages[chat.id] ?? [] });
+  return c.json({ chat, messages: onlyReadsChats(() => state.messages[chat.id]) ?? [] });
 });
 
 chatRoutes.patch("/chats/:id", async (c) => {
