@@ -14,7 +14,8 @@ import {
 import { knownModel } from "../core/providers.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { DataTransferError } from "../store/data-transfer-limits.ts";
-import { emit, newId, save, user, type UserState } from "../store/db.ts";
+import { emit, newId, save, saveSoon, user, type UserState } from "../store/db.ts";
+import { scrubLogMessage } from "../store/private.ts";
 import { computeNextRun, normalizeScheduleSpec, restoreScheduleSpec } from "./cron.ts";
 
 export const MAX_TASKS = 100;
@@ -23,6 +24,17 @@ export function publishSchedules(userId: string): ScheduledTask[] {
   const list = user(userId).schedules;
   save();
   return notifySchedules(userId, list);
+}
+
+/** Publishes how a run starts and ends. A disk that refuses it now gets it again soon, and never leaves a task "running". */
+export function publishRun(userId: string): void {
+  try {
+    save();
+  } catch (err) {
+    console.error("[schedules] A run could not be saved:", scrubLogMessage(err));
+    saveSoon();
+  }
+  notifySchedules(userId);
 }
 
 function notifySchedules(userId: string, list = user(userId).schedules) {

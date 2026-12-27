@@ -18,7 +18,7 @@ import { emit, isResetting, newId, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { discardSchedulePermission, refreshScheduleDisclosureOffers } from "./consent.ts";
 import { computeNextRun } from "./cron.ts";
-import { scheduleProvenance, publishSchedules } from "./store.ts";
+import { scheduleProvenance, publishRun } from "./store.ts";
 
 function sanitizeScheduleError(raw: unknown): string {
   const text = raw instanceof Error ? raw.message : String(raw ?? "");
@@ -229,7 +229,7 @@ export function runScheduledTaskNow(
   state.messages[chat.id] = [];
   emit(userId, { type: "chat.upsert", chat: { ...chat } });
 
-  publishSchedules(userId);
+  publishRun(userId);
 
   try {
     const started = withScheduledDispatch(permissionTask(task), !opts.manual, () => sendMessage(userId, chat.id, { text: task.prompt }, {
@@ -240,7 +240,7 @@ export function runScheduledTaskNow(
     clearRunTimer(chat.id);
     task.lastRunStatus = "error";
     task.lastError = sanitizeScheduleError(error);
-    publishSchedules(userId);
+    publishRun(userId);
   }
 
   return { task, chat };
@@ -288,7 +288,7 @@ export function tickSchedules(userId: string, now = Date.now()): number {
     }
   }
 
-  if (changed && fired === 0) publishSchedules(userId);
+  if (changed && fired === 0) publishRun(userId);
   return fired;
 }
 
@@ -309,7 +309,7 @@ onRunCompleted(({ userId, chatId, status, error, stoppedFor }) => {
           ? "Stopped before finishing (timed out or cancelled)."
           : "Run failed.";
   task.updatedAt = Date.now();
-  publishSchedules(userId);
+  publishRun(userId);
 });
 
 onChatRetry(({ userId, chatId }) => {
@@ -331,7 +331,7 @@ onChatRetry(({ userId, chatId }) => {
   task.lastError = undefined;
   task.lastRunStatus = "running";
   task.updatedAt = Date.now();
-  publishSchedules(userId);
+  publishRun(userId);
   return asTask;
 });
 
@@ -351,7 +351,7 @@ export function startScheduler(userId: string): void {
       if (planNextRun(task, now)) normalized = true;
     }
   }
-  if (normalized) publishSchedules(userId);
+  if (normalized) publishRun(userId);
 
   timer = setInterval(() => {
     tickSchedules(userId);
