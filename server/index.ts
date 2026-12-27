@@ -10,6 +10,7 @@ import "./env.ts";
 import { createAdaptorServer } from "@hono/node-server";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
 import { brandCopy, envName } from "../shared/brand.ts";
+import { MAX_UPLOAD_MS } from "../shared/connector-files.ts";
 import type { ProcessIsolation } from "../shared/types.ts";
 import { createRuntimeApp } from "./app.ts";
 import { getBrokerClient, initBrokerClient } from "./broker/client.ts";
@@ -193,8 +194,9 @@ onSignedIn((providerId) => {
 // Production inherits only the private API listener. Development receives loopback sockets
 // even in a private Linux network namespace. Missing descriptors stop startup.
 const ipv6 = process.env[envName("IPV6_LISTENER")] === "1";
-if (ipv6) createAdaptorServer({ fetch: app.fetch }).listen({ fd: 5 });
-createAdaptorServer({ fetch: app.fetch }).listen({ fd: 4 }, () => {
+const createApiServer = () => createAdaptorServer({ fetch: app.fetch, serverOptions: { requestTimeout: MAX_UPLOAD_MS } });
+if (ipv6) createApiServer().listen({ fd: 5 });
+createApiServer().listen({ fd: 4 }, () => {
   console.log(`${appName} runtime listening on http://${HOST}:${PORT}${ipv6 ? ` and http://[::1]:${PORT}` : ""}`);
 
 });

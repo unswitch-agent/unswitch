@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, X509Certificate } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type tls from "node:tls";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, type TestContext } from "node:test";
 import { createAdaptorServer } from "@hono/node-server";
 import { browserRequestText, listenerProofText, REQUEST_KEY_HEADER } from "../shared/brand.ts";
 import {
@@ -530,6 +532,109 @@ describe("TailscaleHttpsManager setup automation, cert verification, and caching
         rmSync(appDir, { recursive: true, force: true });
       }
     }
+  });
+});
+
+describe("the HTTPS listener for phones", () => {
+  const ca = createTestTlsCa();
+  const hostname = "listener-mac.tail1234.ts.net";
+  const leaf = issueTestDnsCert(ca, [hostname], { notAfterMs: Date.now() + 60 * 86_400_000 });
+  const listen = (server: net.Server, port = 0) => new Promise<number>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => resolve((server.address() as AddressInfo).port));
+  });
+
+  async function proxyTo(t: TestContext, answer: http.RequestListener, options: Partial<Parameters<typeof startLanHttpsProxy>[0]> = {}) {
+    const upstream = http.createServer(answer);
+    const runtimePort = await listen(upstream);
+    const proxy = await startLanHttpsProxy({
+      runtimePort, httpsPort: 0, proxySecret: "fixture", hostname, certPem: leaf.chainPem, keyPem: leaf.keyPem,
+      bindAddresses: ["127.0.0.1"], allowLoopbackForTest: true, ...options,
+    });
+    t.after(async () => { await proxy.close(); upstream.closeAllConnections(); upstream.close(); });
+    return (path: string, init: https.RequestOptions = {}) => https.request({
+      host: "127.0.0.1", port: proxy.port, path, ca: ca.caCertPem, servername: hostname, agent: false, ...init,
+      headers: { host: `${hostname}:${proxy.port}`, ...init.headers },
+    });
+  }
+
+  it("ends a response for the phone when the local one is cut off", { timeout: 10_000 }, async t => {
+    const request = await proxyTo(t, (_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write("data: one\n\n", () => res.socket!.end());
+    });
+    await new Promise<void>((resolve, reject) => {
+      request("/api/events").on("error", reject).on("response", res => { res.on("error", () => undefined); res.on("close", resolve); res.resume(); }).end();
+    });
+  });
+
+  it("lets a slow upload take its time, and ends one that stands still", { timeout: 10_000 }, async t => {
+    const created: http.Server[] = [];
+    const createServer = https.createServer.bind(https) as (...args: unknown[]) => https.Server;
+    t.mock.method(https, "createServer", (...args: unknown[]) => { const server = createServer(...args); created.push(server); return server; });
+    const request = await proxyTo(t, (req, res) => {
+      let bytes = 0;
+      req.on("data", (chunk: Buffer) => { bytes += chunk.length; });
+      req.on("end", () => setTimeout(() => res.end(String(bytes)), 450)); // Thinking about the answer is no pause of the phone.
+    }, { uploadIdleMs: 300 });
+    assert.equal(created[0]!.requestTimeout, 30 * 60_000);
+
+    const answer = new Promise<string>((resolve, reject) => {
+      const req = request("/api/chats/chat_1/files", { method: "POST" }).on("error", reject)
+        .on("response", res => { let text = ""; res.on("data", part => { text += String(part); }); res.on("end", () => resolve(text)); });
+      let sent = 0;
+      const more = () => { if (sent++ < 8) { req.write("12345"); setTimeout(more, 100); } else req.end(); };
+      more();
+    });
+    assert.equal(await answer, "40");
+
+    const stalled = request("/api/chats/chat_1/files", { method: "POST" });
+    await new Promise<void>(resolve => { stalled.on("error", () => resolve()); stalled.write("12345"); });
+  });
+
+  it("starts one listener on the saved port, also when two starts meet, and closes one that is still starting", { timeout: 20_000 }, async t => {
+    const dataDir = mkdtempSync(join(tmpdir(), "unswitch-ts-once-"));
+    t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+    const created: https.Server[] = [];
+    const createServer = https.createServer.bind(https) as (...args: unknown[]) => https.Server;
+    t.mock.method(https, "createServer", (...args: unknown[]) => { const server = createServer(...args); created.push(server); return server; });
+    t.after(() => { for (const server of created) server.close(); });
+    const listening = () => created.filter(server => server.listening).length;
+    const runtimePort = await reserveEphemeralPort();
+    const manager = () => new TailscaleHttpsManager({
+      dataDir, runtimePort, proxySecret: "fixture", allowLoopbackForTest: true, retryPreferredPortMs: 4_000,
+      findBinary: () => "/usr/bin/tailscale",
+      runCli: async (_bin, args) => ({ code: 0, stderr: "", stdout: args[0] === "cert" ? `${leaf.chainPem}\n${leaf.keyPem}` : JSON.stringify({
+        BackendState: "Running", Self: { DNSName: `${hostname}.`, TailscaleIPs: ["100.70.2.1"] }, CertDomains: [hostname] }) }),
+    });
+    const first = manager();
+    const before = await first.prepare();
+    assert.ok(before.ready);
+    await first.close();
+
+    const holder = net.createServer();
+    t.after(() => holder.close());
+    await listen(holder, before.httpsPort);
+    const second = manager();
+    t.after(() => second.close());
+    const starts = Promise.all([second.tryStartOnBoot(), second.prepare()]);
+    setTimeout(() => holder.close(), 300);
+    const [, after] = await starts;
+    assert.ok(after.ready);
+    assert.equal(after.httpsPort, before.httpsPort, "paired phones find it where it was");
+    assert.equal(listening(), 1);
+    await second.close();
+    assert.equal(listening(), 0);
+
+    await listen(holder, before.httpsPort);
+    const third = manager();
+    const starting = third.prepare();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    setTimeout(() => holder.close(), 200);
+    await third.close();
+    assert.equal((await starting).ready, false);
+    assert.equal(listening(), 0);
+    assert.equal(third.activeOrigin(), null);
   });
 });
 

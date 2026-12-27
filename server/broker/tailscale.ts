@@ -162,6 +162,8 @@ export class TailscaleHttpsManager {
   private inFlightBoot: Promise<void> | null = null;
   private inFlightPrepare: Promise<TailscalePrepareResult> | null = null;
   private closing = false;
+  /** Starting, renewing and closing the listener wait for each other, so there is never a second one. */
+  private proxyWork: Promise<unknown> = Promise.resolve();
 
   constructor(opts: TailscaleHttpsManagerOptions) {
     this.dataDir = opts.dataDir;
@@ -361,7 +363,18 @@ export class TailscaleHttpsManager {
     };
   }
 
-  private async ensureProxyStarted(hostname: string, bundle: TailscaleCertBundle, tailscaleIps: string[]): Promise<void> {
+  private inTurn(work: () => Promise<void>): Promise<void> {
+    const done = this.proxyWork.then(work);
+    this.proxyWork = done.catch(() => undefined);
+    return done;
+  }
+
+  private ensureProxyStarted(hostname: string, bundle: TailscaleCertBundle, tailscaleIps: string[]): Promise<void> {
+    return this.inTurn(() => this.startProxy(hostname, bundle, tailscaleIps));
+  }
+
+  private async startProxy(hostname: string, bundle: TailscaleCertBundle, tailscaleIps: string[]): Promise<void> {
+    if (this.closing) return;
     const bindAddresses = this.allowLoopbackForTest ? ["127.0.0.1"] : tailscaleIps;
     if (!bindAddresses.length) {
       throw new Error("No active Tailscale IP address found on this machine.");
@@ -381,7 +394,7 @@ export class TailscaleHttpsManager {
     }
     const explicitPort = prevPort ?? this.httpsPort;
     const preferredPort = explicitPort === undefined ? this.persistedHttpsPort() : undefined;
-    this.proxy = await startLanHttpsProxy({
+    const proxy = await startLanHttpsProxy({
       runtimePort: this.runtimePort,
       webPort: this.webPort,
       ...(explicitPort !== undefined ? { httpsPort: explicitPort } : {}),
@@ -395,10 +408,12 @@ export class TailscaleHttpsManager {
       signInReturn: this.signInReturn,
       ...(this.allowLoopbackForTest ? { allowLoopbackForTest: true } : {}),
     });
-    this.persistActiveHttpsPort(hostname, bundle, this.proxy.port);
+    if (this.closing) return proxy.close();
+    this.proxy = proxy;
+    this.persistActiveHttpsPort(hostname, bundle, proxy.port);
     this.clearBootRetry();
     this.notifyConfigChange();
-    if (!this.renewTimer && !this.closing) {
+    if (!this.renewTimer) {
       this.renewTimer = setInterval(() => {
         void this.refreshIfNeeded().catch(() => undefined);
       }, RENEW_INTERVAL_MS);
@@ -711,5 +726,7 @@ export class TailscaleHttpsManager {
       this.notifyConfigChange();
       await target.close().catch(() => undefined);
     }
+    // One that is still starting closes itself.
+    await this.proxyWork;
   }
 }
