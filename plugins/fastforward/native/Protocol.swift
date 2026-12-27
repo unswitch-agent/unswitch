@@ -1595,6 +1595,22 @@ enum AXHelper {
         "AXSpreadsheet", "AXTable", "AXOutline", "AXList", "AXGrid", "AXWindow", "AXSplitGroup", "AXImage",
     ]
 
+    /// Focus can rest on a part inside a password field, so its parents count too.
+    static func inSecureField<Node>(_ node: Node, subrole: (Node) -> String?, parent: (Node) -> Node?) -> Bool {
+        var current: Node? = node
+        for _ in 0...6 {
+            guard let element = current else { return false }
+            if subrole(element) == "AXSecureTextField" { return true }
+            current = parent(element)
+        }
+        return false
+    }
+
+    private static func parentElement(_ element: AXUIElement) -> AXUIElement? {
+        guard let parent = copyAttr(element, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+        return (parent as! AXUIElement)
+    }
+
     private static func readableElementLabel(_ el: AXUIElement) -> String {
         let subrole = stringAttr(el, kAXSubroleAttribute) ?? ""
         if subrole == "AXSecureTextField" { return "Password" }
@@ -1679,11 +1695,16 @@ enum AXHelper {
 
         var focusedRole = ""
         var focusedLabel = ""
+        var focusedIsSecure = false
         if let focObj = copyAttr(appEl, kAXFocusedUIElementAttribute),
            CFGetTypeID(focObj) == AXUIElementGetTypeID() {
             let focEl = focObj as! AXUIElement
             focusedRole = stringAttr(focEl, kAXRoleAttribute) ?? ""
             focusedLabel = readableElementLabel(focEl)
+            // Only a key press goes to the focused element. A click asks about its own point below.
+            if point == nil {
+                focusedIsSecure = inSecureField(focEl, subrole: { stringAttr($0, kAXSubroleAttribute) }, parent: parentElement)
+            }
             if focusedLabel.isEmpty && presentationChildRoles.contains(focusedRole) {
                 var parentCur: AXUIElement? = focEl
                 for _ in 0..<4 {
@@ -1705,7 +1726,7 @@ enum AXHelper {
         guard let pt = point else {
             return CommitElementInspection(
                 ok: true, found: false, role: "", subrole: "", label: "",
-                isButtonLike: false, isCanvasLike: false, isSecure: false,
+                isButtonLike: false, isCanvasLike: false, isSecure: focusedIsSecure,
                 focusedRole: focusedRole, focusedLabel: focusedLabel,
                 defaultButtonLabel: defaultButtonLabel, windowTitle: liveTitle, errorCode: nil
             )

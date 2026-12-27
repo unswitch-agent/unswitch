@@ -56,5 +56,13 @@ import CoreGraphics
         let destructive = hit("AXUnknown", label: "Delete")
         precondition(recover([destructive, parent])?.label == "Delete")
         precondition(recover([destructive, hit("AXCell", label: "B7", bounds: cell)]) == nil)
+
+        // The focused element of a password field can be the field itself or a part inside it.
+        func focusIsSecure(_ subroles: [String]) -> Bool {
+            Inspector.inSecureField(0, subrole: { subroles[$0] }, parent: { $0 + 1 < subroles.count ? $0 + 1 : nil })
+        }
+        precondition(focusIsSecure(["AXSecureTextField", "", "AXStandardWindow"]))
+        precondition(focusIsSecure(["", "", "AXSecureTextField", ""]))
+        precondition(!focusIsSecure(["AXSearchField", "", "AXStandardWindow"]))
     }
 }
