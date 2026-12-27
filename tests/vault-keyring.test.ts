@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
 import { decryptVault, encryptVault, type KeyringDriver, resolveMasterKey } from "../server/store/keyring/index.ts";
+import { linuxKeyringDriver } from "../server/store/keyring/linux.ts";
 
 describe("encrypted secret vault and cross-platform keyring", () => {
   it("encrypts and decrypts with AES-256-GCM and rejects tampered ciphertext or tags", () => {
@@ -79,6 +80,14 @@ describe("encrypted secret vault and cross-platform keyring", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("says when it could not remove the old key from the Linux keyring", t => {
+    // Without a session bus nothing can reach the keyring of the computer that runs this test.
+    const bus = process.env.DBUS_SESSION_BUS_ADDRESS;
+    delete process.env.DBUS_SESSION_BUS_ADDRESS;
+    t.after(() => { if (bus !== undefined) process.env.DBUS_SESSION_BUS_ADDRESS = bus; });
+    assert.throws(() => linuxKeyringDriver.deleteKey("example.test.vault", "fixture", ""), /Could not remove the old key/);
   });
 
   it("fails closed when UNSWITCH_REQUIRE_OS_KEYRING=1 and no OS keyring is available", () => {

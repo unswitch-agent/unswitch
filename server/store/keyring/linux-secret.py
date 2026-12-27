@@ -1,7 +1,7 @@
 """One operation per isolated process, using the same libsecret as secret-tool.
 
 Only non-secret coordinates are arguments. Read/write key bytes exclusively
-through inherited pipes. A successful lookup with no matches exits 3.
+through inherited pipes. A successful lookup or removal with no matches exits 3.
 """
 import ctypes as c
 import re
@@ -26,6 +26,7 @@ nth = bind(glib, "g_list_nth_data", P, P, c.c_uint)
 get_service = bind(libsecret, "secret_service_get_sync", P, I, P, P)
 search = bind(libsecret, "secret_service_search_sync", P, P, P, P, I, P, P)
 get_collection = bind(libsecret, "secret_collection_for_alias_sync", P, P, S, I, P, P)
+clear = bind(libsecret, "secret_service_clear_sync", I, P, P, P, P, P)
 create_item = bind(libsecret, "secret_item_create_sync", P, P, P, P, S, P, I, P, P)
 new_value = bind(libsecret, "secret_value_new", P, S, c.c_ssize_t, S)
 item_secret = bind(libsecret, "secret_item_get_secret", P, P)
@@ -53,11 +54,16 @@ def main():
     insert(attrs, b"account", account)
     # Include matches in locked collections. Ambiguity and service errors
     # must never be treated as permission to create another key.
-    flags = ALL if action == "create" else ALL | UNLOCK | LOAD_SECRETS
-    error = P()
-    items = search(api, None, attrs, flags, None, c.byref(error))
-    if error:
-        sys.exit(1)
+    flags = {"create": ALL, "delete": ALL | UNLOCK, "read": ALL | UNLOCK | LOAD_SECRETS}[action]
+
+    def find():
+        error = P()
+        found = search(api, None, attrs, flags, None, c.byref(error))
+        if error:
+            sys.exit(1)
+        return found
+
+    items = find()
     if action == "create":
         if items:
             sys.exit(1)
@@ -70,10 +76,12 @@ def main():
                              SECRET_ITEM_CREATE_NONE, None, None))
         # The caller checks uniqueness and key equality in a fresh process.
         return
-    if action != "read":
-        sys.exit(1)
     if not items:
         sys.exit(3)
+    if action == "delete":
+        # This removes unlocked items only, so what counts is that none is left.
+        clear(api, None, attrs, None, None)
+        sys.exit(1 if find() else 0)
     if length(items) != 1:
         sys.exit(1)
     secret = required(item_secret(required(nth(items, 0))))

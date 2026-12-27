@@ -49,10 +49,12 @@ glib.g_hash_table_new.return_value = 2
 glib.g_list_length.return_value = 2 if case == "duplicate" else 1
 
 def search(api, schema, attrs, flags, cancellable, error):
-    assert flags == (2 if action == "create" else 14)
+    assert flags == {"create": 2, "read": 14, "delete": 6}[action]
     if case == "error":
         c.cast(error, c.POINTER(c.c_void_p))[0] = 1
-    return 0 if case in ["empty", "error"] else 1
+    # A locked item is still there after the service was asked to remove it.
+    removed = secret.secret_service_clear_sync.called and case != "locked"
+    return 0 if removed or case in ["empty", "error"] else 1
 
 def create(collection, schema, attrs, label, value, flags, cancellable, error):
     assert flags == 0
@@ -71,9 +73,11 @@ sys.argv = [helper, action, "example.test", "fixture", "Fixture"]
 runpy.run_path(helper, run_name="__main__")
 if action == "create":
     secret.secret_item_create_sync.assert_called_once()
+if action == "delete":
+    secret.secret_service_clear_sync.assert_called_once_with(1, None, 2, None, None)
 `;
 
-test("Linux Secret Service creation never replaces and only a unique unlocked item is usable", (t) => {
+test("Linux Secret Service creation never replaces, only a unique unlocked item is usable and removal is checked", (t) => {
   if (!existsSync("/usr/bin/python3")) return t.skip("No desktop Python 3");
   const run = (action: string, fixture: string) => {
     const result = spawnSync("/usr/bin/python3", ["-IS", "-c", mockLibsecret,
@@ -85,6 +89,11 @@ test("Linux Secret Service creation never replaces and only a unique unlocked it
   assert.equal(run("read", "empty").status, 3);
   assert.equal(run("create", "occupied").status, 1);
   assert.equal(run("read", "occupied").stdout, key);
+  for (const [fixture, status] of [["occupied", 0], ["duplicate", 0], ["empty", 3], ["locked", 1], ["error", 1]] as const) {
+    const res = run("delete", fixture);
+    assert.equal(res.status, status, fixture);
+    assert.equal(res.stdout, "");
+  }
   for (const mode of ["read", "create"]) {
     for (const failure of ["duplicate", "locked", "error"]) {
       const res = run(mode, failure);
