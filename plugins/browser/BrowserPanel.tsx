@@ -22,6 +22,7 @@ import { useNavigate } from "react-router";
 import { BrowserFiles, BrowserLogin } from "./BrowserPrivateInput";
 import { BrowserStrip, useAtChat } from "./BrowserStrip";
 import { BrowserToolbar } from "./BrowserToolbar";
+import { keyInput } from "./takeover-input";
 import { useBrowserPanel, type BrowserBlockedOriginView } from "./useBrowserSession";
 
 function resourcePriority(item: BrowserBlockedOriginView) {
@@ -133,19 +134,10 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
 
   const onKeyDown = (e: KeyboardEvent<HTMLCanvasElement>) => {
     if (!isTakeover || b.reloading) return;
-    // Let the host dispatch a user-initiated paste. Sending "v" to the guest
-    // would type a literal character and its own clipboard is empty.
-    if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) return;
-    if (((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === "v" || e.code === "KeyV")) ||
-        (e.shiftKey && e.key === "Insert")) return;
+    const input = keyInput(e.nativeEvent);
+    if (input === "host") return;
     e.preventDefault();
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
-      b.queueInput({ kind: "key", action: "press", key: "Control+a" }, true);
-    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      b.queueInput({ kind: "text", text: e.key }, true);
-    } else {
-      b.queueInput({ kind: "key", action: "press", key: e.key }, true);
-    }
+    if (input) b.queueInput(input, true);
   };
 
   const onPaste = (e: ClipboardEvent<HTMLCanvasElement>) => {

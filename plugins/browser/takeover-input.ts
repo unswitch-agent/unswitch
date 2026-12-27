@@ -23,6 +23,38 @@ export function textInputEvents(value: string, pressEnter = false): InputEventIt
   return events;
 }
 
+const NOT_SENT = ["Meta", "Control", "Alt", "Shift", "AltGraph", "Dead", "Process", "Unidentified"];
+
+/** The parts of a keydown event used here. The server build has no DOM types. */
+interface KeyPress {
+  key: string; code: string; isComposing: boolean;
+  ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean;
+  getModifierState(key: string): boolean;
+}
+
+/** What one key press sends to the site: "host" leaves it to this page, null drops it. */
+export function keyInput(e: KeyPress): InputEventItem | "host" | null {
+  if (NOT_SENT.includes(e.key) || e.isComposing) return "host";
+  // Windows reports AltGr as Ctrl+Alt, but it types a character.
+  const altGr = e.getModifierState("AltGraph");
+  const shortcut = (e.ctrlKey || e.metaKey) && !altGr;
+  let key = e.key;
+  if (key.length === 1) {
+    if (!shortcut) return { kind: "text", text: key };
+    // The site's browser knows a US keyboard. In other alphabets, go by the position of the key.
+    const char = /[ -~]/.test(key) ? key : /^(?:Key|Digit)(.)$/.exec(e.code)?.[1];
+    if (!char) return null;
+    key = e.shiftKey ? char.toUpperCase() : char.toLowerCase();
+  }
+  const edit = shortcut && key.toLowerCase();
+  // This page has the clipboard, so it handles the paste. The site's own clipboard is empty.
+  if (edit === "v" || (e.shiftKey && key === "Insert")) return "host";
+  // A copy would not reach this clipboard, and a cut would lose the text.
+  if (edit === "c" || edit === "x" || (e.shiftKey && key === "Delete")) return null;
+  return { kind: "key", action: "press",
+    key: (shortcut ? "Control+" : "") + (e.altKey && !altGr ? "Alt+" : "") + (e.shiftKey ? "Shift+" : "") + key };
+}
+
 const isHover = (item: InputEventItem) => item.kind === "mouse" && item.action === "move" && !item.buttons;
 
 // One queue per takeover and document. Only a not-yet-started flush can be

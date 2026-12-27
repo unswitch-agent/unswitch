@@ -363,6 +363,45 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
   assert.equal(await paste(value), true);
   assert.deepEqual(inputs(), [{ scopeId: "demo", modeEpoch: 2, docEpoch: 4, seq: 1, events: [{ kind: "text", text: value }] }]);
   assert.ok(!document.body.innerHTML.includes("synthetic"));
+  const altGr = { ctrlKey: true, altKey: true, modifierAltGraph: true };
+  const beforeKeys = requests.length;
+  // The key, then the text or combination the site gets. Null means nothing, and the host page does not act on it either.
+  for (const [init, expected] of [
+    [{ key: "C", shiftKey: true }, { text: "C" }],
+    [{ key: "é" }, { text: "é" }],
+    [{ key: "å", altKey: true }, { text: "å" }],
+    [{ key: "€", code: "KeyE", ...altGr }, { text: "€" }],
+    [{ key: "@", code: "KeyV", ...altGr }, { text: "@" }],
+    [{ key: "Tab" }, "Tab"],
+    [{ key: "Tab", shiftKey: true }, "Shift+Tab"],
+    [{ key: "Enter", shiftKey: true }, "Shift+Enter"],
+    [{ key: "ArrowLeft", ctrlKey: true, shiftKey: true }, "Control+Shift+ArrowLeft"],
+    [{ key: "ArrowDown", altKey: true }, "Alt+ArrowDown"],
+    [{ key: "Backspace", metaKey: true }, "Control+Backspace"],
+    [{ key: "a", metaKey: true }, "Control+a"],
+    [{ key: "A", ctrlKey: true }, "Control+a"],
+    [{ key: "z", metaKey: true, shiftKey: true }, "Control+Shift+Z"],
+    [{ key: "я", code: "KeyZ", ctrlKey: true }, "Control+z"],
+    [{ key: "+", ctrlKey: true }, "Control++"],
+    [{ key: "c", metaKey: true }, null],
+    [{ key: "с", code: "KeyC", ctrlKey: true }, null],
+    [{ key: "x", ctrlKey: true }, null],
+    [{ key: "Delete", shiftKey: true }, null],
+    [{ key: "Dead", code: "BracketLeft" }, undefined],
+    [{ key: "Process" }, undefined],
+    [{ key: "e", isComposing: true }, undefined],
+    [{ key: "AltGraph", ...altGr }, undefined],
+  ]) {
+    const name = JSON.stringify(init);
+    const count = inputs().length;
+    const key = new window.KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true });
+    await act(async () => { canvas.dispatchEvent(key); });
+    const sent = inputs().slice(count).flatMap(input => input.events);
+    assert.equal(key.defaultPrevented, expected !== undefined, name);
+    assert.deepEqual(sent, !expected ? [] : typeof expected === "string"
+      ? [{ kind: "key", action: "press", key: expected }] : [{ kind: "text", ...expected }], name);
+  }
+  requests.length = beforeKeys;
   const field = document.querySelector("input[type=password]");
   assert.equal(field.type, "password");
   assert.equal(field.autocomplete, "off");
