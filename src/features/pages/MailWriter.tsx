@@ -2,7 +2,7 @@
 import StarterKit from "@tiptap/starter-kit";
 import { type Content, EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import { Bold, Italic, Link2, List, ListOrdered, Quote, Redo2, Underline, Undo2 } from "lucide-react";
-import { type RefObject, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { IconButton } from "@/design/ui";
 import { LinkForm } from "@/features/notes/LinkForm";
 import { useT } from "@/lib/i18n";
@@ -22,6 +22,8 @@ export interface MailWriterProps {
   /** HTML of a new draft, or the document left behind. */
   start: Content;
   autoFocus: boolean;
+  /** While the message is on its way, nothing in it changes. */
+  locked: boolean;
   /** `opening`: what the window started with, before anything was typed. */
   onChange: (words: Words, opening?: true) => void;
   onFiles: (files: FileList) => void;
@@ -31,7 +33,7 @@ export interface MailWriterProps {
   say?: string;
 }
 
-export function MailWriter({ id, label, start, autoFocus, onChange, onFiles, onSend, penRef, say }: MailWriterProps) {
+export function MailWriter({ id, label, start, autoFocus, locked, onChange, onFiles, onSend, penRef, say }: MailWriterProps) {
   const t = useT(), page = usePageT();
   const latest = useRef({ onChange, onFiles, onSend });
   latest.current = { onChange, onFiles, onSend };
@@ -57,6 +59,7 @@ export function MailWriter({ id, label, start, autoFocus, onChange, onFiles, onS
     onUpdate: ({ editor: now }) => latest.current.onChange(now.getJSON()),
   });
   usePen(editor, penRef, say);
+  useEffect(() => { editor?.setEditable(!locked, false); }, [editor, locked]);
   const on = useEditorState({ editor, selector: ({ editor: now }) => ({
     bold: !!now?.isActive("bold"), italic: !!now?.isActive("italic"), underline: !!now?.isActive("underline"), link: !!now?.isActive("link"),
     list: !!now?.isActive("bulletList"), numbers: !!now?.isActive("orderedList"), quote: !!now?.isActive("blockquote"), undo: !!now?.can().undo(), redo: !!now?.can().redo(),

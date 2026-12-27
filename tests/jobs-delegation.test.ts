@@ -1,6 +1,6 @@
 import "./setup-env.mjs";
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import {
   prepareAndPersistEffect,
   settleEffectOutcome,
@@ -11,16 +11,19 @@ import {
   decideJobReview,
   markJobReviewDisplayed,
 } from "../server/jobs/reviews.ts";
-import { recoverJobsOnStartup, registerJobExecutor } from "../server/jobs/runner.ts";
+import { recoverJobsOnStartup, registerJobExecutor, tickJobs } from "../server/jobs/runner.ts";
 import {
   createJobDefinition,
   createJobOccurrence,
   getJobDetail,
   saveJobCheckpoint,
+  stopOccurrencesForDefinition,
   updateJobOccurrence,
 } from "../server/jobs/store.ts";
 import { canTransitionJobState } from "../server/jobs/state-machine.ts";
-import { LOCAL_USER, user } from "../server/store/db.ts";
+import { _reloadFromDiskForTest, LOCAL_USER, resetUser, subscribe, user } from "../server/store/db.ts";
+import { PermissionSaveError } from "../server/store/permission-commit.ts";
+import { _setWritePrivateHooksForTest } from "../server/store/private.ts";
 
 describe("Phase 2 durable delegation (D1-D5)", () => {
   it("D1/D2: deduplicates occurrenceKey, blocks overlap on unsettled effects, and validates transitions", () => {
@@ -264,5 +267,148 @@ describe("Phase 2 durable delegation (D1-D5)", () => {
     }));
     assert.equal(staleWrite.ok, false);
     if (!staleWrite.ok) assert.equal(staleWrite.status, 409);
+  });
+});
+
+describe("a job change that could not be saved", () => {
+  const jobs = () => user(LOCAL_USER).jobs!;
+  const now = Date.now();
+  let count = 0;
+  let published = 0;
+  let stop = () => {};
+  before(() => {
+    resetUser(LOCAL_USER);
+    stop = subscribe(LOCAL_USER, (event) => { if (event.type === "jobs") published++; });
+  });
+  after(() => stop());
+
+  function withoutDisk<T>(work: () => T): T {
+    _setWritePrivateHooksForTest({ onFileFsync() { throw new Error("disk full"); } });
+    try { return work(); }
+    finally { _setWritePrivateHooksForTest(null); }
+  }
+
+  /** Tries the change while nothing reaches the disk, and checks that nothing of it stays. */
+  function refused(change: () => unknown) {
+    const saved = structuredClone(jobs());
+    published = 0;
+    withoutDisk(() => assert.throws(change, PermissionSaveError));
+    assert.deepEqual(jobs(), saved);
+    assert.equal(published, 0, "nothing is announced");
+  }
+
+  /** The state after the change is also what a restart reads. */
+  function savedAsShown() {
+    const shown = JSON.stringify(jobs());
+    _reloadFromDiskForTest();
+    assert.equal(JSON.stringify(jobs()), shown);
+  }
+
+  function newRun(opts: Parameters<typeof createJobOccurrence>[3] = {}) {
+    const def = createJobDefinition(LOCAL_USER, { origin: "manual", projectId: null, title: "Weekly update", goal: "Draft it", trigger: { kind: "manual" } });
+    return createJobOccurrence(LOCAL_USER, def.jobId, `slot_${++count}`, opts)!.occurrence;
+  }
+  const live = (runId: string) => getJobDetail(LOCAL_USER, runId)!;
+  const reviewInput = (runId: string) => ({ runId, stepId: "send", kind: "send" as const, title: "Send update", summary: "Ready",
+    operationClass: "non-repeatable" as const, destination: "lead@example.test", payloadPreview: "Hello" });
+
+  for (const [action, state] of [["pause", "paused"], ["cancel", "cancelled"]] as const) {
+    it(`${action} leaves the job as it was, and the same request then works once`, () => {
+      const { runId } = newRun();
+      createJobReview(LOCAL_USER, reviewInput(runId));
+      const was = live(runId).occurrence;
+      const request = { expectedRevision: was.revision, action, requestId: `request_${action}` };
+      refused(() => controlJobOccurrence(LOCAL_USER, runId, request));
+
+      const done = controlJobOccurrence(LOCAL_USER, runId, request);
+      assert.equal(done.status, 200);
+      const after = live(runId);
+      assert.deepEqual([after.occurrence.state, after.occurrence.revision], [state, was.revision + 1]);
+      assert.equal(after.events.filter((e) => e.transition === `control:${action}`).length, 1);
+      assert.equal(after.reviews[0]!.state, action === "cancel" ? "cancelled" : "pending");
+      assert.deepEqual(controlJobOccurrence(LOCAL_USER, runId, request), done, "a repeat gets the same answer");
+      assert.equal(live(runId).occurrence.revision, was.revision + 1);
+      savedAsShown();
+    });
+  }
+
+  for (const [choice, state, reviews] of [
+    ["approve", "queued", ["approved"]],
+    ["edit", "waiting-approval", ["superseded", "pending"]],
+    ["decline", "paused", ["declined"]],
+    ["cancel-job", "cancelled", ["cancelled"]],
+  ] as const) {
+    it(`a review decision (${choice}) leaves the review open, and the same request then works once`, () => {
+      const { runId } = newRun();
+      const { reviewId } = createJobReview(LOCAL_USER, reviewInput(runId))!;
+      const was = live(runId).occurrence;
+      const request = { expectedRevision: was.revision, reviewId, choice, via: "click" as const, requestId: `request_${choice}`, editedContent: "Hello Alice" };
+      refused(() => decideJobReview(LOCAL_USER, runId, request));
+
+      const done = decideJobReview(LOCAL_USER, runId, request);
+      assert.equal(done.status, 200);
+      const after = live(runId);
+      assert.deepEqual([after.occurrence.state, after.occurrence.revision], [state, was.revision + 1]);
+      assert.deepEqual(after.reviews.map((r) => r.state), reviews);
+      assert.deepEqual(decideJobReview(LOCAL_USER, runId, request), done, "a repeat gets the same answer");
+      assert.equal(live(runId).reviews.length, reviews.length);
+      savedAsShown();
+    });
+  }
+
+  it("a review that is asked for, shown or expires changes nothing until it is saved", () => {
+    const { runId } = newRun();
+    refused(() => createJobReview(LOCAL_USER, reviewInput(runId)));
+    const { reviewId } = createJobReview(LOCAL_USER, { ...reviewInput(runId), expiresAt: now + 60_000 })!;
+    refused(() => markJobReviewDisplayed(LOCAL_USER, runId, reviewId, now));
+    assert.equal(markJobReviewDisplayed(LOCAL_USER, runId, reviewId, now), true);
+    assert.equal(live(runId).reviews[0]!.displayedAt, now);
+
+    const late = { expectedRevision: live(runId).occurrence.revision, reviewId, choice: "approve" as const, via: "click" as const,
+      requestId: "request_late", now: now + 120_000 };
+    refused(() => decideJobReview(LOCAL_USER, runId, late));
+    assert.equal(decideJobReview(LOCAL_USER, runId, late).status, 410);
+    assert.deepEqual([live(runId).occurrence.state, live(runId).reviews[0]!.state], ["expired", "expired"]);
+    savedAsShown();
+  });
+
+  it("an action is recorded before it is sent, and its result only once saved", () => {
+    const { runId } = newRun();
+    const saved = structuredClone(jobs());
+    const input = { runId, stepId: "send", operationClass: "non-repeatable" as const, targetRef: "lead@example.test", payload: "Hello" };
+    const stopped = withoutDisk(() => prepareAndPersistEffect(LOCAL_USER, input));
+    assert.ok(!stopped.ok && stopped.code === "persist-failed");
+    assert.deepEqual(jobs(), saved);
+
+    const sent = prepareAndPersistEffect(LOCAL_USER, input);
+    assert.ok(sent.ok);
+    const { effectId } = sent.effect;
+    assert.equal(live(runId).occurrence.budgetUsed.effects, 1);
+    refused(() => settleEffectOutcome(LOCAL_USER, effectId, { state: "uncertain" }));
+    assert.equal(settleEffectOutcome(LOCAL_USER, effectId, { state: "uncertain" })?.state, "uncertain");
+    assert.deepEqual([live(runId).occurrence.state, live(runId).effects[0]!.state], ["uncertain", "uncertain"]);
+    savedAsShown();
+  });
+
+  it("background changes and a deleted definition also keep to what is saved", async () => {
+    const { runId } = newRun({ now, deadlineAt: now + 60_000 });
+    createJobReview(LOCAL_USER, { ...reviewInput(runId), now });
+    refused(() => recoverJobsOnStartup(LOCAL_USER, { now }));
+    const saved = structuredClone(jobs());
+    await assert.rejects(withoutDisk(() => tickJobs(LOCAL_USER, now + 120_000)), PermissionSaveError);
+    assert.deepEqual(jobs(), saved);
+    assert.equal((await tickJobs(LOCAL_USER, now + 120_000)).expired, 1);
+    assert.equal(live(runId).occurrence.state, "expired");
+
+    const running = newRun();
+    const start = () => updateJobOccurrence(LOCAL_USER, running.runId, { revision: 1 }, (occ) => {
+      occ.summary = "Started";
+      return { nextState: "running", actorClass: "worker", reasonCode: "started" };
+    });
+    refused(start);
+    assert.equal(start().ok, true);
+    refused(() => stopOccurrencesForDefinition(LOCAL_USER, running.jobId));
+    assert.equal(stopOccurrencesForDefinition(LOCAL_USER, running.jobId), 1);
+    savedAsShown();
   });
 });

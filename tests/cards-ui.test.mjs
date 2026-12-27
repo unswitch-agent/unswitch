@@ -57,3 +57,13 @@ test("another draft in the same place shows its own words, and one that is being
     assert.deepEqual(shown(), ["ben@example.test", "Hello ben", "Dear ben"], View.name);
   }
 });
+
+test("saves charts that open as image files", async () => {
+  const { buildVisualExportBundle } = await import("../plugins/visuals/exportBundle.ts");
+  const { validateVisualSpec } = await import("../plugins/visuals/validate.ts");
+  const { svgs } = await buildVisualExportBundle(validateVisualSpec({ title: "Sales", ui: { type: "LineChart", props: { title: "Trend", labels: ["Jan", "Feb"], series: [{ name: "Price", hue: "blue", values: [100, 112] }] } } }));
+  assert.equal(svgs.length, 1);
+  // A viewer reads the file as XML, which is stricter than a web page.
+  const { DOMParser } = new JSDOM("").window;
+  assert.equal(new DOMParser().parseFromString(svgs[0].svg, "image/svg+xml").querySelector("parsererror")?.textContent, undefined);
+});

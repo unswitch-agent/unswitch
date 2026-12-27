@@ -1,5 +1,6 @@
 import { deferred } from "./helpers/deferred.ts";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { ApprovalPart, Chat } from "../shared/types.ts";
@@ -11,9 +12,12 @@ import { decide, isRunning, onRunCompleted, sendMessage, stopRun } from "../serv
 import { RunSession } from "../server/engine/session.ts";
 import { settingsRoutes } from "../server/routes/settings.ts";
 import { canScheduleTool } from "../server/schedules/connectors.ts";
-import { runScheduledTaskNow } from "../server/schedules/runner.ts";
+import { activeRunCount, runScheduledTaskNow } from "../server/schedules/runner.ts";
+import { createSchedule } from "../server/schedules/store.ts";
 import { buildScheduleTools } from "../server/schedules/tools.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { _setWritePrivateHooksForTest } from "../server/store/private.ts";
+import { setSealingKey } from "../server/store/sealed.ts";
 import { toolsFor } from "../server/tools/resolve.ts";
 import { WEB_REQUEST } from "../server/tools/web.ts";
 
@@ -102,6 +106,30 @@ test("R4 stops the whole automatic run on the first ask, preserves approved addr
   assert.equal(task.lastRunStatus, "ok");
   assert.equal(task.stoppedFor, undefined);
   assert.deepEqual(state.messages[manual.chat.id][0].scheduleApprovedUrls, addresses);
+});
+
+test("a disk that refuses the start of a run does not leave the task running", { timeout: 5000 }, async t => {
+  const state = user(LOCAL_USER);
+  state.settings.defaultModel = model;
+  fakeModel(async () => ({ failure: null }));
+  const task = createSchedule(LOCAL_USER, { name: "Water", prompt: "Water the plants", schedule: { kind: "daily", time: "09:00" } });
+  // With a key each change is saved at once, as in the app.
+  setSealingKey(randomBytes(32));
+  t.after(() => {
+    _setWritePrivateHooksForTest(null);
+    setSealingKey(null);
+  });
+  t.mock.method(console, "error", () => undefined);
+  for (const manual of [true, false]) {
+    let refused = 0;
+    _setWritePrivateHooksForTest({ onFileFsync() { if (!refused++) throw new Error("disk full"); } });
+    const finished = completion();
+    runScheduledTaskNow(LOCAL_USER, task.id, { manual });
+    await finished;
+    assert.ok(refused > 1, "the change was refused, and saved later");
+    assert.equal(task.lastRunStatus, "ok");
+    assert.equal(activeRunCount(LOCAL_USER), 0);
+  }
 });
 
 test("R5 gates scheduled tools at discovery and dispatch, including every account in a mixed batch", async () => {

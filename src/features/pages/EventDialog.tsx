@@ -11,7 +11,7 @@ import { useLocale, useT } from "@/lib/i18n";
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { askPerson, dropQuestion, useFormQuestion } from "@/features/screen/confirm";
 import { type Outcome, useScreenPart } from "@/lib/screenParts";
-import { useApp } from "@/lib/store";
+import { sameSession, useApp } from "@/lib/store";
 import { setPage, type ShownAccount } from "./pageAccounts";
 import { changeProblem, pageApi } from "./pageApi";
 import { newTimeOf } from "./calendarVoice";
@@ -111,8 +111,11 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
 
   const carryOut = async (work: EventChange, done: string) => {
     setBusy(true);
+    const here = sameSession();
     try {
-      setPage("calendar", await pageApi.changeEvent(work));
+      const page = await pageApi.changeEvent(work);
+      if (!here()) return;
+      setPage("calendar", page);
       useApp.getState().toast(done, "ok");
       onClose();
       return done;
@@ -134,13 +137,13 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
       title: event && !only.includes("title") ? (event.untitled ? "" : event.title) : title.trim(), start: value("start") ?? "", ...(end ? { end } : {}),
       ...(form.place || only.includes("place") ? { place: form.place.trim() } : {}), ...(form.notes || only.includes("notes") ? { notes: form.notes } : {}),
     };
-    if (event?.ref) return carryOut({ account: place.account, do: "edit", ref: latestRef(event.ref), event: fields, only, ...reach }, t(which === "all" ? "event.savedAll" : "event.saved"));
+    if (event?.ref) return carryOut({ account: place.account, do: "edit", ref: latestRef(event.ref, event, place.account), event: fields, only, ...reach }, t(which === "all" ? "event.savedAll" : "event.saved"));
     localStorage.setItem(LAST_PLACE, place.calendar ?? place.account.accountId);
     return carryOut({ account: place.account, do: "create", ...(place.calendar ? { calendar: place.calendar } : {}), event: fields }, t("event.added"));
   };
   const remove = () => {
     if (!event?.ref || !place) return;
-    const ref = latestRef(event.ref);
+    const ref = latestRef(event.ref, event, place.account);
     const series = which === "all" ? useApp.getState().pages.calendar.sources.find(source => samePageAccount(source, place.account))?.events.filter(other => other.ref && together(ref, other.ref)) : undefined;
     deleteEvents(series?.map(({ id }) => id) ?? [event.id], { account: place.account, do: "delete", ref, ...reach }, t);
     onClose();

@@ -69,6 +69,19 @@ async function fixture(t: TestContext) {
   return { broker, cards, reads, written, create, work: known(work.id), personal: known(personal.id), conn, send, show, saved, answers: (next: typeof answer) => { answer = next; } };
 }
 
+it("knows a Mac event again after it was moved, and tells two that look the same apart", { timeout: 20_000 }, async t => {
+  const f = await fixture(t), same = { summary: "Focus", start: soon(1), end: soon(1, "10:00:00.000"), change: true };
+  f.answers(() => [row(1, { ...same, watchID: "a".repeat(64) }), row(2, { ...same, watchID: "b".repeat(64) }), row(3, { change: true, repeats: "series", series: "d".repeat(64) }), row(4)]);
+  const [one, two, series, older] = (await f.show([f.work])).page.sources[0]?.events ?? [];
+  assert.ok(one?.identity && two?.identity && one.identity !== two.identity);
+  assert.deepEqual([series?.identity, older?.identity], [undefined, undefined], "one of a series, or what an older helper lists, has a name for its time alone");
+  // Moving an event gives it another key, and so another ID.
+  f.answers(() => [row(5, { ...same, start: soon(1, "09:30:00.000"), watchID: "a".repeat(64) })]);
+  const [moved] = (await refreshCalendar(LOCAL_USER, { force: true })).sources[0]?.events ?? [];
+  assert.equal(moved?.identity, one.identity);
+  assert.notEqual(moved?.id, one.id);
+});
+
 it("shows an account after one signed click, and only on that page", { timeout: 20_000 }, async t => {
   const f = await fixture(t);
   const { status, page } = await f.show([f.work]);

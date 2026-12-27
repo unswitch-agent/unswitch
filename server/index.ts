@@ -180,7 +180,7 @@ for (const run of user(uid).jobs?.occurrences ?? []) {
 }
 onSchedulerTick((userId) => {
   void checkNotesChangesAndReindex(userId, { minIntervalMs: 60_000 });
-  void pollTriggers(userId).catch(() => console.warn("[triggers] Poll failed"));
+  void pollTriggers(userId);
   void tickJobs(userId).catch(() => console.warn("[jobs] Admission failed"));
 });
 startScheduler(uid);

@@ -26,12 +26,14 @@ interface BrokerOuraStatus {
   tokenHint?: string;
   expiresAt?: number;
   hasRefreshToken: boolean;
+  signIn: OuraStatus["signIn"];
 }
 
 const EMPTY_STATUS: BrokerOuraStatus = {
   connected: false,
   hasClientCredentials: false,
   hasRefreshToken: false,
+  signIn: "idle",
 };
 
 let brokerOuraCache: BrokerOuraStatus = { ...EMPTY_STATUS };
@@ -84,6 +86,7 @@ export function ouraStatus(ctx: PluginContext): OuraStatus {
     tokenHint: brokerOuraCache.tokenHint,
     expiresAt: brokerOuraCache.expiresAt,
     hasRefreshToken: brokerOuraCache.hasRefreshToken,
+    signIn: brokerOuraCache.signIn,
     redirectUri: ouraRedirectUri(),
     developerPortalUrl: OURA_DEVELOPER_PORTAL_URL,
     lastCheckedAt: ctx.getSetting<number>("lastCheckedAt"),

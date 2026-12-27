@@ -1,8 +1,10 @@
 // The Tasks page keeps the person's own tasks in one of their notes, so Notes, Obsidian and the assistant see the same list.
+import { createHash } from "node:crypto";
 import type { TaskItem, TaskStatus } from "@unswitch/cards/tiles";
 import { isMessageId } from "../../shared/mail-link.ts";
-import type { TasksPage } from "../../shared/pages.ts";
-import type { NoteTreeNode } from "../../shared/types/notes.ts";
+import type { TaskChanged, TaskNote, TaskPlace, TasksPage } from "../../shared/pages.ts";
+import { isRecord } from "../../shared/record.ts";
+import type { NotesWorkspace, NoteTreeNode } from "../../shared/types/notes.ts";
 import { sandboxAllowsFiles } from "../files/sandbox/index.ts";
 import { scheduleNotesIndexSync } from "../notes/search.ts";
 import { createNoteAsync, getNotesWorkspaceAsync, NoteChangedError, readNoteAsync, saveNoteAsync } from "../notes/store.ts";
@@ -11,19 +13,23 @@ import { readTile, saveTile } from "../tiles/store.ts";
 import { pollTriggers } from "../triggers/evaluator.ts";
 import { PageError } from "./page-error.ts";
 import { tasksNoteNames, todoFile } from "./tasks-note.ts";
-import { addTask, editTask, looseLines, markTask, type NewTask, noteTasks, type RemovedTask, removeTask, restoreTask } from "./todo-note.ts";
+import { addTask, editTask, isStillThere, looseLines, markTask, type NewTask, noteTasks, type RemovedTask, removeTask, restoreTask, tasksVersion } from "./todo-note.ts";
 
 const paths = (nodes: readonly NoteTreeNode[]): string[] => nodes.flatMap(node => node.kind === "folder" ? paths(node.children ?? []) : node.path);
 
+/** Another folder can have a note of the same name. Its place on this computer stays here. */
+const folderOf = ({ provider, rootPath }: NotesWorkspace) => createHash("sha256").update(JSON.stringify([provider, rootPath])).digest("hex").slice(0, 24);
+const unreadable = ({ vaultIssue }: NotesWorkspace) => !!vaultIssue || !sandboxAllowsFiles();
+
 export async function tasksPage(userId: string): Promise<TasksPage> {
-  const { provider, tree, vaultIssue } = await getNotesWorkspaceAsync(userId);
-  if (vaultIssue || !sandboxAllowsFiles()) return { provider, note: null, items: [], notes: [], unavailable: true };
+  const workspace = await getNotesWorkspaceAsync(userId), { provider, tree } = workspace;
+  if (unreadable(workspace)) return { provider, note: null, items: [], notes: [], unavailable: true };
   const notes = paths(tree);
   const path = tasksNoteNames(user(userId)).find(name => notes.includes(name));
   if (!path) return { provider, note: null, items: [], notes };
   const { name, content } = await readNoteAsync(userId, path);
   const items = noteTasks(content), loose = items.length ? 0 : looseLines(content);
-  return { provider, note: { path, name }, items, notes, ...(loose ? { loose } : {}) };
+  return { provider, note: { path, name, folder: folderOf(workspace), version: tasksVersion(content) }, items, notes, ...(loose ? { loose } : {}) };
 }
 
 function changed(userId: string, path: string) {
@@ -32,50 +38,64 @@ function changed(userId: string, path: string) {
   void pollTriggers(userId);
 }
 
-/** Edits the note as it is now. Someone else's change in between is read again and kept. */
-async function edit(userId: string, path: string, change: (content: string) => string) {
+/** Edits the note as it is now, and answers with the version it has then. Someone else's change in between is read again and kept. */
+async function edit(userId: string, path: string, change: (content: string) => string): Promise<string> {
   for (let attempt = 0; ; attempt++) {
-    const note = await readNoteAsync(userId, path);
+    const note = await readNoteAsync(userId, path), next = change(note.content);
     try {
-      await saveNoteAsync(userId, path, change(note.content), note.version);
-      return changed(userId, path);
+      await saveNoteAsync(userId, path, next, note.version);
+      changed(userId, path);
+      return tasksVersion(next);
     } catch (err) {
       if (!(err instanceof NoteChangedError) || attempt >= 2) throw err;
     }
   }
 }
 
-async function noteFor(userId: string) {
-  const page = await tasksPage(userId);
-  if (page.unavailable) throw new PageError(409, "Your notes can't be changed here right now.");
-  return page.note?.path;
-}
+const closed = () => new PageError(409, "Your notes can't be changed here right now.");
+const gone = () => new PageError(404, "That task is no longer in your note.");
 
-async function editRow(userId: string, change: (content: string) => string | undefined): Promise<TasksPage> {
-  const gone = () => new PageError(404, "That task is no longer in your note.");
-  const path = await noteFor(userId);
-  if (!path) throw gone();
-  await edit(userId, path, content => {
+/** Edits the note a page showed, also when the person chose another one since. */
+async function editIn(userId: string, { path, folder }: TaskNote, change: (content: string) => string | undefined): Promise<TaskNote> {
+  const workspace = await getNotesWorkspaceAsync(userId);
+  if (unreadable(workspace)) throw closed();
+  if (folderOf(workspace) !== folder || !paths(workspace.tree).includes(path)) throw gone();
+  const version = await edit(userId, path, content => {
     const next = change(content);
     if (next === undefined) throw gone();
     return next;
   });
-  return tasksPage(userId);
+  return { path, folder, version };
+}
+/** Edits one task a page showed. Nothing happens once it is gone, or when another task could be meant by now. */
+const editRow = (userId: string, { id, note }: TaskPlace, change: (content: string) => string | undefined) =>
+  editIn(userId, note, content => isStillThere(content, id, note.version) ? change(content) : undefined);
+
+export async function setTask(userId: string, task: TaskPlace, status: TaskStatus): Promise<TaskChanged> {
+  const note = await editRow(userId, task, content => markTask(content, task.id, status));
+  return { ...await tasksPage(userId), task: { id: task.id, note } };
 }
 
-export const setTask = (userId: string, id: string, status: TaskStatus) => editRow(userId, content => markTask(content, id, status));
-
 /** The page, and what puts the task back. */
-export async function deleteTask(userId: string, id: string): Promise<TasksPage & { removed?: RemovedTask }> {
+export async function deleteTask(userId: string, task: TaskPlace): Promise<TasksPage & { removed?: RemovedTask & { note: TaskNote } }> {
   let removed: RemovedTask | undefined;
-  const page = await editRow(userId, content => {
-    const next = removeTask(content, id);
+  const note = await editRow(userId, task, content => {
+    const next = removeTask(content, task.id);
     removed = next?.removed;
     return next?.content;
   });
-  return { ...page, ...(removed ? { removed } : {}) };
+  return { ...await tasksPage(userId), ...(removed ? { removed: { ...removed, note } } : {}) };
 }
-export const putTaskBack = (userId: string, task: RemovedTask) => editRow(userId, content => restoreTask(content, task));
+export async function putTaskBack(userId: string, note: TaskNote, task: RemovedTask): Promise<TasksPage> {
+  await editIn(userId, note, content => restoreTask(content, task, note.version));
+  return tasksPage(userId);
+}
+
+export function readTaskNote(value: unknown): TaskNote | undefined {
+  if (!isRecord(value)) return;
+  const { path, folder, version } = value, isDigest = (item: unknown): item is string => typeof item === "string" && /^[0-9a-f]{24}$/.test(item);
+  return typeof path === "string" && path && isDigest(folder) && isDigest(version) ? { path, folder, version } : undefined;
+}
 
 const isTitle = (value: unknown): value is string => typeof value === "string" && !!value.trim() && value.length <= 300;
 const isDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d\d-\d\d$/.test(value) && !Number.isNaN(Date.parse(value));
@@ -92,36 +112,38 @@ export function readTaskEdit(value: Record<string, unknown> | null): TaskEdit | 
   return title === undefined && due === undefined ? undefined : { ...(title === undefined ? {} : { title }), ...(due === undefined ? {} : { due }) };
 }
 
-/** The page, and the ID the task has now that its words changed. */
-export async function changeTask(userId: string, id: string, change: TaskEdit): Promise<TasksPage & { changed: string }> {
-  let changed = id;
-  const page = await editRow(userId, content => {
-    const next = editTask(content, id, change);
-    changed = next?.id ?? id;
+/** A task gets another ID when its words change. */
+export async function changeTask(userId: string, task: TaskPlace, change: TaskEdit): Promise<TaskChanged> {
+  let { id } = task;
+  const note = await editRow(userId, task, content => {
+    const next = editTask(content, task.id, change);
+    id = next?.id ?? id;
     return next?.content;
   });
-  return { ...page, changed };
+  return { ...await tasksPage(userId), task: { id, note } };
 }
 
-/** Adds to the note, and starts one when there is none. */
-async function addToNote(userId: string, add: (content: string) => string) {
-  const path = await noteFor(userId);
-  if (path) return edit(userId, path, add);
-  const file = todoFile(user(userId).settings.locale);
-  await createNoteAsync(userId, file, add(`# ${file.replace(/\.md$/, "")}\n`));
-  changed(userId, file);
+/** Adds to the note the person chose, and starts one when there is none. */
+async function addToNote(userId: string, add: (content: string) => string): Promise<Pick<TaskNote, "path" | "version">> {
+  const { note, unavailable } = await tasksPage(userId);
+  if (unavailable) throw closed();
+  if (note) return { path: note.path, version: await edit(userId, note.path, add) };
+  const path = todoFile(user(userId).settings.locale), content = add(`# ${path.replace(/\.md$/, "")}\n`);
+  await createNoteAsync(userId, path, content);
+  changed(userId, path);
+  return { path, version: tasksVersion(content) };
 }
 
-/** The page, and the ID of the new task. */
-export async function newTask(userId: string, task: NewTask): Promise<TasksPage & { added?: string }> {
-  let added: string | undefined;
-  await addToNote(userId, content => {
+export async function newTask(userId: string, task: NewTask): Promise<TasksPage & Partial<TaskChanged>> {
+  let id: string | undefined;
+  const { path, version } = await addToNote(userId, content => {
     const next = addTask(content, task);
     // A new one goes above the others.
-    added = noteTasks(next)[0]?.id;
+    id = noteTasks(next)[0]?.id;
     return next;
   });
-  return { ...await tasksPage(userId), ...(added ? { added } : {}) };
+  const page = await tasksPage(userId);
+  return { ...page, ...(id && page.note?.path === path ? { task: { id, note: { path, folder: page.note.folder, version } } } : {}) };
 }
 
 const words = (title: string) => title.trim().toLowerCase();

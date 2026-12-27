@@ -22,18 +22,20 @@ function quoteAt({ state: { doc } }: Editor): number {
 }
 
 function penOf(editor: Editor): Pen {
+  /** Someone who dictates can still hold the pen while the message is on its way. */
+  const free = <T extends unknown[]>(act: (...words: T) => void) => (...words: T) => { if (editor.isEditable) act(...words); };
   /** The editor takes back quick changes together. Someone who dictates takes back one sentence at a time. */
   const apart = () => editor.view.dispatch(closeHistory(editor.state.tr));
   return {
-    add: words => {
+    add: free((words: string) => {
       apart();
       const { $from, from } = editor.state.selection, before = $from.parent.textBetween(0, $from.parentOffset, undefined, " ");
       const text = `${before && !/\s$/.test(before) && !/^[,.;:!?…)]/.test(words) ? " " : ""}${words}`;
       editor.chain().insertContentAt(from, { type: "text", text }).scrollIntoView().run();
-    },
-    skip: whole => { apart(); const chain = editor.chain().splitBlock(); (whole ? chain.splitBlock() : chain).scrollIntoView().run(); },
-    takeBack: () => { editor.commands.undo(); },
-    write: words => { apart(); editor.chain().insertContentAt({ from: 0, to: quoteAt(editor) }, [...paragraphs(words), { type: "paragraph" }]).run(); },
+    }),
+    skip: free((whole?: true) => { apart(); const chain = editor.chain().splitBlock(); (whole ? chain.splitBlock() : chain).scrollIntoView().run(); }),
+    takeBack: free(() => { editor.commands.undo(); }),
+    write: free((words: string) => { apart(); editor.chain().insertContentAt({ from: 0, to: quoteAt(editor) }, [...paragraphs(words), { type: "paragraph" }]).run(); }),
   };
 }
 

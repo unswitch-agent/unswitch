@@ -1,5 +1,6 @@
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from "./themes.mjs";
 import { adaptiveTitleSize, addCalloutCard, cleanBulletText, parseRichRuns } from "./helpers.mjs";
+import { compileContentSlide } from "./slides-content.mjs";
 
 export function compileTimelineSlide(elements, { slide, theme, pal, area }) {
   const steps = slide.steps ?? [];

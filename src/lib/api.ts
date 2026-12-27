@@ -75,7 +75,7 @@ import type {
   SignInState,
   VerifyResult,
 } from "../../shared/types.ts";
-import type { AccountPage, NothingNew, PageAccount, Pages, SeenOn, TasksPage } from "../../shared/pages.ts";
+import type { AccountPage, NothingNew, PageAccount, Pages, SeenOn, TaskChanged, TaskPlace, TasksPage } from "../../shared/pages.ts";
 import type { NewTileInput, SavedTile, TilePatch } from "../../shared/tiles.ts";
 import { currentLiveOwner } from "./live-owner.ts";
 import { downloadBlob } from "./download.ts";
@@ -723,7 +723,7 @@ export const api = {
   /** `have`: the revision the window has, so an answer without news is short. */
   refreshPage: <P extends AccountPage>(page: P, options: { force?: true; seen?: SeenOn; have?: number }) => apiRequest<Pages[P] | NothingNew>("POST", `/pages/${page}/refresh`, options),
   tasksPage: () => apiRequest<TasksPage>("GET", "/pages/tasks"),
-  setPageTask: (id: string, status: "todo" | "doing" | "done") => apiRequest<TasksPage>("PATCH", `/pages/tasks/${encodeURIComponent(id)}`, { status }),
+  setPageTask: ({ id, note }: TaskPlace, status: "todo" | "doing" | "done") => apiRequest<TaskChanged>("PATCH", `/pages/tasks/${encodeURIComponent(id)}`, { note, status }),
   chooseTasksNote: (path: string) => apiRequest<TasksPage>("PUT", "/pages/tasks/note", { path }),
   createTile: (body: NewTileInput) => apiRequest<SavedTile>("POST", "/tiles", body),
   updateTile: (id: string, body: TilePatch) => apiRequest<SavedTile>("PATCH", `/tiles/${encodeURIComponent(id)}`, body),

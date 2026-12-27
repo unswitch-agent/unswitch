@@ -89,6 +89,8 @@ export const pagesEn = {
 
   // Writing
   "write.from": "From",
+  "write.chooseFrom": "Choose an account",
+  "write.fromGone": "The account this was written from can’t send any more. Choose another one.",
   "write.to": "To",
   "write.cc": "Cc",
   "write.bcc": "Bcc",
@@ -101,7 +103,9 @@ export const pagesEn = {
   "write.discard": "Discard",
   "write.sent": "Message sent",
   "write.missed": "Sent, but not delivered to {addresses}.",
-  "write.badAddress": "Check this address: {address}",
+  "write.missedBlind": { one: "Sent, but not delivered to {count} Bcc address.", other: "Sent, but not delivered to {count} Bcc addresses." },
+  "write.missedBoth": { one: "Sent, but not delivered to {addresses} and {count} Bcc address.", other: "Sent, but not delivered to {addresses} and {count} Bcc addresses." },
+  "write.badAddress": "Check this address in {field}: {address}",
   "write.unsure": "It may have been sent. Look in Sent before you try again.",
   "write.refused": "The mail server didn’t take this. Check the addresses and try again.",
   "write.underline": "Underline",
