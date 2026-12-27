@@ -3,7 +3,7 @@
 // physical vs synthetic input separation, step-budget accounting, mid-drag release, and cross-platform fallback.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -1223,6 +1223,61 @@ test("Phase 3: desktop_act_batch counts every sub-action against turn step budge
   } finally {
     setHostCapabilities();
   }
+});
+
+/** A small program in place of the Swift helper. It gives each request the same answer and never touches the desktop. */
+function buildStandInHelper(dir: string, answer: Record<string, unknown>): string {
+  const binary = path.join(dir, "stand-in-helper");
+  const literal = JSON.stringify(JSON.stringify(answer).slice(1));
+  execFileSync("/usr/bin/cc", ["-x", "c", "-", "-o", binary], {
+    input: `#include <stdio.h>
+      int main(void) {
+        char line[4096], id[64];
+        puts("{\\"event\\":\\"ready\\"}");
+        fflush(stdout);
+        while (fgets(line, sizeof line, stdin)) {
+          if (sscanf(line, "{\\"id\\":\\"%63[^\\"]", id) != 1) continue;
+          printf("{\\"reply\\":\\"%s\\",%s\\n", id, ${literal});
+          fflush(stdout);
+        }
+        return 0;
+      }`,
+  });
+  return binary;
+}
+
+test("an input helper that is stopped while it is being checked never starts", { skip: process.platform !== "darwin" }, async (t) => {
+  const dir = makeTempDir("unswitch-p3-stop-");
+  let found!: (result: { path: string }) => void;
+  const helper = new BrokerDesktopInputHelper(dir, () => new Promise((resolve) => { found = resolve; }));
+  t.after(async () => {
+    await helper.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const listed = helper.listApps();
+  await helper.stop();
+  found({ path: buildStandInHelper(dir, { ok: true, data: { apps: [] } }) });
+  assert.equal(await listed, null);
+  assert.equal(helper["child"], null);
+  const next = helper.listApps();
+  found({ path: path.join(dir, "stand-in-helper") });
+  assert.deepEqual(await next, { apps: [] }, "the next request starts it");
+});
+
+test("a refused tab switch says why, while other refused requests fall back", { skip: process.platform !== "darwin" }, async (t) => {
+  const dir = makeTempDir("unswitch-p3-tab-");
+  const binary = buildStandInHelper(dir, { ok: false, data: { ok: false, selected: false, errorCode: "PHYSICAL_INPUT_REQUIRED" } });
+  const helper = new BrokerDesktopInputHelper(dir, async () => ({ path: binary }));
+  t.after(async () => {
+    await helper.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  assert.deepEqual(
+    await helper.selectBrowserTab({ pid: 5510, windowId: "w-4201", title: "Quarterly Notes", allowPhysical: false }),
+    { ok: false, selected: false, errorCode: "PHYSICAL_INPUT_REQUIRED" },
+  );
+  assert.equal(await helper.verifyWindow("w-4201"), null);
+  assert.equal(await helper.inspectTarget({ pid: 5510, windowId: "w-4201" }), null);
 });
 
 if (process.platform === "darwin") {
