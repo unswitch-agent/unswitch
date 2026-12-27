@@ -131,6 +131,7 @@ it("finds every kind of saved credential in outgoing content", async t => {
   await vault.writeSecret("mcp_env:one", JSON.stringify({ v: 2, command: "node", args: ["server.js"], env: { SERVICE_LOGIN: saved.env, MODE: "test" } }));
   await vault.writeSecret("mcp_endpoint:one", privateEndpoint.encoded);
   await vault.writeSecret("mcp_endpoint:two", publicEndpoint.encoded);
+  await vault.writeSecret("mcp_endpoint:three", encodeStoredEndpoint("https://docs.example.test/v1/docs-server/mcp/").encoded);
   vault.writeBlob("telebee:auth", { mode: "api-key", enrollment: "fixture-enrollment", apiKey: saved.telebeeKey, accessToken: saved.telebeeAccess, refreshToken: saved.telebeeRefresh });
   for (const [name, value] of Object.entries({ ...saved, endpoint: privateUrl })) {
     for (const text of [`Notes: ${value}.`, encodeURIComponent(value)]) {
@@ -140,7 +141,7 @@ it("finds every kind of saved credential in outgoing content", async t => {
   }
   // Addresses, commands and handles are not secrets. Requests to the server itself carry some of them.
   checkApplicationData({ url: "https://mcp.example.test/mcp", endpointKey: privateEndpoint.endpointKey, serverId: "one",
-    text: "node server.js in test mode, fixture-enrollment, https://mcp.example.test/" }, vault);
+    text: "node server.js in test mode, fixture-enrollment, https://mcp.example.test/ and https://docs.example.test/v1/docs-server/mcp/" }, vault);
 });
 
 it("cart changes require inline review and cannot execute unattended", async t => {

@@ -75,10 +75,15 @@ function parseStoredEndpoint(raw: string): { key: string; url: string; privateEn
   return null;
 }
 
-/** The saved address when it can hold a secret. Undefined for the public addresses that Settings shows in full. */
-export function privateEndpointUrl(raw: string): string | undefined {
+/** Plain words and versions, as in `/v1/docs-server/mcp/`. Such a path names a service and holds no secret. */
+const ORDINARY_PATH_RE = /^(?:\/(?:v\d{1,3}|[a-z]{1,16}(?:[-_.][a-z]{1,16}){0,3})?)+$/;
+
+/** The saved address when it can hold a secret, in its query or in its path. */
+export function secretEndpointUrl(raw: string): string | undefined {
   const record = parseStoredEndpoint(raw);
-  return record?.privateEndpoint ? record.url : undefined;
+  if (!record?.privateEndpoint) return undefined;
+  const { search, pathname } = new URL(record.url);
+  return !search && ORDINARY_PATH_RE.test(pathname) ? undefined : record.url;
 }
 
 export async function resolveStoredEndpointDetail(

@@ -10,7 +10,7 @@ import { decryptVault, encryptVault, type KeyringStatus, resolveMasterKey } from
 import { maskSecretTail } from "../security/secret-patterns.ts";
 import { privateDir, recoverPermissionFile, scrubLogMessage, stagePermissionFile, writePrivate } from "./private.ts";
 import { decodeHttpSecret, decodeStdioSecret } from "../connectors/mcp-secrets.ts";
-import { privateEndpointUrl } from "../connectors/mcp-endpoint.ts";
+import { secretEndpointUrl } from "../connectors/mcp-endpoint.ts";
 import { KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES, KEEP_KEYS_RESET_BLOBS, TELEBEE_VAULT_KEY, vaultDir, vaultFile } from "./vault-paths.ts";
 import { RETIRED_PLUGIN_BLOBS } from "./retired-plugins.ts";
 
@@ -533,7 +533,7 @@ export class EncryptedVaultStore implements CredentialStore {
       if (saved.type !== "api_key" || !saved.key) continue;
       if (id.startsWith("mcp:")) refuse(decodeHttpSecret(saved.key)?.token);
       else if (id.startsWith("mcp_env:")) Object.values(decodeStdioSecret(saved.key)?.env ?? {}).forEach(refuse);
-      else if (id.startsWith("mcp_endpoint:")) refuse(privateEndpointUrl(saved.key));
+      else if (id.startsWith("mcp_endpoint:")) refuse(secretEndpointUrl(saved.key));
     }
     for (const [name, blob] of Object.entries(this.payload.blobs)) {
       if (name.endsWith(":oauth") || name.endsWith(":bot") || name === "garmin:auth" || name === TELEBEE_VAULT_KEY || name === DIRECT_VAULT_KEY || name === "hosted-browser:logins:v1") inspect(blob);
