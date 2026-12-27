@@ -182,10 +182,10 @@ export function publishJobs(userId: string, notificationId?: string): JobInboxSu
 }
 
 export function trimJobsHistory(jobs: JobsState): void {
-  const activeRunIds = new Set<string>();
   const unresolvedRuns = new Set(
     jobs.effects.filter((e) => e.state === "pending" || e.state === "uncertain").map((e) => e.runId),
   );
+  const activeRunIds = new Set(unresolvedRuns);
   const completed: JobOccurrence[] = [];
   for (const occ of jobs.occurrences) {
     if (!isTerminalJobState(occ.state) || unresolvedRuns.has(occ.runId)) {
@@ -199,6 +199,11 @@ export function trimJobsHistory(jobs: JobsState): void {
     const keepCompleted = completed.slice(0, MAX_COMPLETED_OCCURRENCES);
     const keepIds = new Set([...activeRunIds, ...keepCompleted.map((o) => o.runId)]);
     jobs.occurrences = jobs.occurrences.filter((o) => keepIds.has(o.runId));
+    jobs.reviews = jobs.reviews.filter((r) => keepIds.has(r.runId));
+    jobs.effects = jobs.effects.filter((e) => keepIds.has(e.runId));
+    // A private draft has a definition of its own. Those of goals and watches go in withoutOrphans.
+    const usedJobs = new Set(jobs.occurrences.map((o) => o.jobId));
+    jobs.definitions = jobs.definitions.filter((d) => d.origin !== "chat" || usedJobs.has(d.jobId));
     for (const runId of Object.keys(jobs.steps)) {
       if (!keepIds.has(runId)) delete jobs.steps[runId];
     }
