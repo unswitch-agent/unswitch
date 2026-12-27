@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import fs, { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { archiveToolOutput, clearContextArchive, deleteArchivedChat, listArchivedEntries, searchArchivedOutputs } from "../server/engine/context-archive.ts";
@@ -13,6 +14,7 @@ import { seal, setSealingKey, SEAL_OVERHEAD } from "../server/store/sealed.ts";
 import { verifyArchive } from "../server/store/sealed-archive.ts";
 import { readBlob, writeBlob } from "../server/store/sealed-blobs.ts";
 import { readZipArchive } from "../server/store/zip-archive.ts";
+import { TOOLS } from "../server/tools/index.ts";
 
 const marker = "SYNTHETIC-CONTENT-91674";
 const chunk = 256 * 1024;
@@ -110,4 +112,45 @@ test("the tool archive keeps the order of its parts, separates chats and is encr
   deleteArchivedChat("chat");
   assert.equal(listArchivedEntries("chat").length, 0);
   assert.deepEqual(readdirSync(encrypted), []);
+});
+
+test("reading one saved output opens only that output, and naming its source opens none", t => {
+  t.after(clearContextArchive);
+  const ctx = (chatId: string) => ({ userId: LOCAL_USER, chatId, chatTitle: "Test", projectId: null, memoryAllowed: false });
+  const tool = TOOLS.find(spec => spec.name === "search_tool_output")!;
+  const save = (chatId: string, source: string, word: string) =>
+    archiveToolOutput({ chatId, toolName: "fixture", source, text: `${word} start\n` + "x ".repeat(5000) + `\n${word} end` }).id;
+  const mail = save("mixed", "gmail", "orchard");
+  save("mixed", "calendar", "lantern");
+  save("mixed", "attachment", "harbor");
+  save("plain", "notes", "orchard");
+  save("plain", "notes", "lantern");
+
+  const open = fs.openSync;
+  let opened = 0;
+  const mock = t.mock.method(fs, "openSync", (...args: Parameters<typeof open>) => {
+    if (/-[0-9a-f]{64}\.enc$/.test(String(args[0]))) opened++;
+    return open(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const count = <T>(work: () => T) => { opened = 0; const result = work(); return { result, opened }; };
+
+  const page = count(() => searchArchivedOutputs({ chatId: "mixed", id: mail }));
+  assert.match(page.result.matches[0]!.text, /^orchard start/);
+  assert.equal(page.result.totalEntries, 3);
+  assert.equal(page.opened, 1);
+  const last = page.result.matches[0]!.chunkCount - 1;
+  assert.match(searchArchivedOutputs({ chatId: "mixed", id: mail, offset: last }).matches[0]!.text, /orchard end$/);
+  assert.deepEqual(searchArchivedOutputs({ chatId: "plain", id: mail }), { matches: [], totalEntries: 2 });
+
+  const labels = (chatId: string, args: object) => count(() => tool.sources!(args, ctx(chatId)));
+  assert.deepEqual(labels("mixed", { id: mail, offset: 2 }), { result: ["gmail"], opened: 0 });
+  assert.deepEqual(labels("plain", { query: "lantern" }), { result: ["notes"], opened: 0 });
+  assert.deepEqual(labels("plain", { id: mail }), { result: ["search_tool_output"], opened: 0 });
+  // Only a search can say which of several sources matched. The same call asks again and does not repeat it.
+  assert.deepEqual(labels("mixed", { query: "harbor" }), { result: ["attachment"], opened: 3 });
+  assert.deepEqual(labels("mixed", { query: "harbor" }), { result: ["attachment"], opened: 0 });
+  save("mixed", "notes", "harbor");
+  assert.deepEqual(new Set(labels("mixed", { query: "harbor" }).result), new Set(["attachment", "notes"]), "a newer output is included");
 });

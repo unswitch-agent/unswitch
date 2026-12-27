@@ -13,7 +13,7 @@ import { SKILL_CATEGORY_IDS } from "../../shared/skill-categories.ts";
 import { readLearnedProcedure } from "../learning/retrieve.ts";
 import { readReadyExtension, searchReadyExtensionsAsync } from "../core/plugins.ts";
 import { modelCategoriesForSource } from "../store/model-context.ts";
-import { searchArchivedOutputs } from "../engine/context-archive.ts";
+import { archivedSources, searchArchivedOutputs } from "../engine/context-archive.ts";
 import { readRoom, startPosition } from "../core/read-budget.ts";
 import { registerToolProvider, type ToolContext, type ToolSpec } from "../core/tools.ts";
 import { type Checked, checkNote, isGroundedGraphLabel, NoteRefused } from "../memory/guard.ts";
@@ -444,16 +444,13 @@ export const TOOLS: ToolSpec[] = [
     readsUntrustedExternal: true,
     sources: (a, ctx) => {
       const args = a && typeof a === "object" ? (a as Record<string, unknown>) : {};
-      const res = searchArchivedOutputs({
-        chatId: ctx.chatId,
-        query: typeof args.query === "string" ? args.query : undefined,
-        id: typeof args.id === "string" ? args.id : undefined,
-        offset: typeof args.offset === "number" ? args.offset : undefined,
-      });
       const sources = [
         ...new Set(
-          res.matches
-            .map((m) => m.source)
+          archivedSources({
+            chatId: ctx.chatId,
+            query: typeof args.query === "string" ? args.query : undefined,
+            id: typeof args.id === "string" ? args.id : undefined,
+          })
             .filter(Boolean)
             .map((source) => (modelCategoriesForSource(source) ? source : "search_tool_output")),
         ),

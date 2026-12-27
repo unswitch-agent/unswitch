@@ -62,6 +62,8 @@ interface MemoryEntry {
 
 const loadModule: (id: string) => unknown = createRequire(import.meta.url);
 const memoryFallback = new Map<string, MemoryEntry[]>();
+/** One tool call asks for its sources several times. Keeps the answer to the last search, never the text it found. */
+let lastSources: { search: string; sources: string[] } | undefined;
 
 let dbHandle: SqliteDatabase | null = null;
 let dbHandlePath: string | null = null;
@@ -342,7 +344,8 @@ export function searchArchivedOutputs(opts: {
   const query = typeof opts.query === "string" ? opts.query.trim() : "";
   const id = typeof opts.id === "string" && opts.id.trim() ? opts.id.trim() : undefined;
 
-  const db = ensureArchiveDb(opts.chatId);
+  // The index of an encrypted archive is built from every output. Reading one in order needs only that one.
+  const db = isSealed() && !query && id ? null : ensureArchiveDb(opts.chatId);
   if (db) {
     try {
       const countRow = db.prepare("SELECT COUNT(*) AS count FROM entries WHERE chat_id = ?").get(opts.chatId);
@@ -434,9 +437,9 @@ export function searchArchivedOutputs(opts: {
     }
   }
 
-  const entries = isSealed() ? [...archivedRecords(DATA_DIR, opts.chatId)] : memoryFallback.get(opts.chatId) ?? [];
-  const totalEntries = entries.length;
-  const scoped = id ? entries.filter((e) => e.meta.id === id) : entries;
+  const saved = memoryFallback.get(opts.chatId) ?? [];
+  const totalEntries = isSealed() ? archiveCatalog(DATA_DIR, opts.chatId).length : saved.length;
+  const scoped = isSealed() ? [...archivedRecords(DATA_DIR, opts.chatId, id)] : saved.filter((e) => !id || e.meta.id === id);
   if (!query && id) {
     const entry = scoped[0];
     if (!entry) return { matches: [], totalEntries };
@@ -480,13 +483,31 @@ export function searchArchivedOutputs(opts: {
 }
 
 export function listArchivedEntries(chatId: string): ArchivedEntrySummary[] {
-  if (isSealed()) return archiveCatalog(DATA_DIR, chatId).reverse().slice(0, 50);
+  return archivedEntries(chatId).slice(0, 50);
+}
+
+/** Where the text that a search returns came from. Opens saved outputs only when a query could match several sources. */
+export function archivedSources(opts: { chatId: string; query?: string; id?: string }): string[] {
+  const id = opts.id?.trim();
+  const entries = archivedEntries(opts.chatId).filter((e) => !id || e.id === id);
+  const sources = [...new Set(entries.map((e) => e.source))];
+  if (sources.length < 2) return sources;
+  const search = JSON.stringify([opts.chatId, opts.query, entries.length, entries[0]!.id]);
+  if (lastSources?.search !== search) {
+    lastSources = { search, sources: [...new Set(searchArchivedOutputs(opts).matches.map((m) => m.source))] };
+  }
+  return lastSources.sources;
+}
+
+/** Newest first, without their text. */
+function archivedEntries(chatId: string): ArchivedEntrySummary[] {
+  if (isSealed()) return archiveCatalog(DATA_DIR, chatId).reverse();
   const db = ensureArchiveDb(chatId);
   if (db) {
     try {
       const rows = db
         .prepare(
-          "SELECT id, tool_name AS toolName, source, char_count AS charCount, chunk_count AS chunkCount, created_at AS createdAt FROM entries WHERE chat_id = ? ORDER BY created_at DESC LIMIT 50",
+          "SELECT id, tool_name AS toolName, source, char_count AS charCount, chunk_count AS chunkCount, created_at AS createdAt FROM entries WHERE chat_id = ? ORDER BY created_at DESC",
         )
         .all(chatId);
       return rows.map((r) => ({
@@ -501,10 +522,11 @@ export function listArchivedEntries(chatId: string): ArchivedEntrySummary[] {
       // Fall through to memory fallback entries.
     }
   }
-  return (memoryFallback.get(chatId) ?? []).map((e) => e.meta).reverse().slice(0, 50);
+  return (memoryFallback.get(chatId) ?? []).map((e) => e.meta).reverse();
 }
 
 export function deleteArchivedChat(chatId: string): void {
+  lastSources = undefined;
   if (isSealed()) return removeArchivedChat(DATA_DIR, chatId);
   // Absence is fine. A read error or an existing archive we cannot open is not.
   if (statSync(dbFilePath(), { throwIfNoEntry: false })) {
@@ -519,6 +541,7 @@ export function deleteArchivedChat(chatId: string): void {
 }
 
 export function clearContextArchive(): void {
+  lastSources = undefined;
   memoryFallback.clear();
   if (dbHandle) {
     dbHandle.close();
