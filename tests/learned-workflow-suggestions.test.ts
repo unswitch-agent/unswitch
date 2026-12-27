@@ -1,6 +1,8 @@
 import "./setup-env.mjs";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { beforeEach, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import { registerModelProvider } from "../server/core/providers.ts";
 import { onRunCompleted, retry, sendMessage } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
@@ -13,7 +15,9 @@ import {
 } from "../server/learning/store.ts";
 import { chatRoutes } from "../server/routes/chats.ts";
 import { LOCAL_USER as uid, newId, user } from "../server/store/db.ts";
+import { WEB_TOOLS } from "../server/tools/web.ts";
 import type { Chat } from "../shared/types.ts";
+import { startTestBroker } from "./helpers/broker-harness.ts";
 
 const state = user(uid);
 const ref = { provider: "fixture", id: "model" };
@@ -199,4 +203,29 @@ test("runs from a deleted chat no longer count, one at a time or in bulk", async
   const { id } = activateSuggestion();
   assert.equal((await remove.bulk(source)).status, 200);
   assert.equal(state.learning!.procedures.find((p) => p.id === id)?.status, "disabled");
+});
+
+test("a web request approved after its workflow was turned off is not sent and leaves no permission behind", async t => {
+  const harness = startTestBroker();
+  t.after(harness.close);
+  await harness.client.call("web.initialize", { apps: [] });
+  for (let i = 0; i < 2; i++) await run(newChat());
+  const workflow = activateSuggestion();
+  const id = newChat();
+  const chat = state.chats.find(c => c.id === id)!;
+  const session = new RunSession(uid, chat, model, WEB_TOOLS);
+  t.after(() => session.stop());
+  session.current.learnedProceduresUsed = [{ id: workflow.id, version: workflow.version, revision: workflow.revision, title: workflow.title, why: "" }];
+  const calls = t.mock.method(harness.client, "call");
+  const answer = session.callTool("page", "web_fetch", { url: "https://fixture.invalid/notes" }, AbortSignal.timeout(5_000));
+  const pending = () => session.current.parts?.find(part => part.type === "approval" && part.status === "pending");
+  while (!pending() && !session.stopped) await wait(5);
+  const card = pending();
+  assert.ok(card?.type === "approval" && card.details);
+  assert.ok(updateProcedureLifecycle(uid, workflow.id, "disable").ok);
+  assert.ok(session.decide({ partId: card.id, decision: "approve", displayedHash: createHash("sha256").update(card.details).digest("hex") }));
+  assert.match((await answer).text, /Workflow changed or was disabled/);
+  const sent = calls.mock.calls.map(call => call.arguments);
+  assert.ok(sent.some(([method, params]) => method === "web.discard" && params?.id === card.id));
+  assert.equal(sent.some(([method]) => method === "web.send"), false);
 });

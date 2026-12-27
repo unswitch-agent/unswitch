@@ -2747,6 +2747,13 @@ export class RunSession {
     return this.callDigest(this.userText, [this.exposureRevision, this.externalUntrustedRead, [...this.privateSources].sort()]);
   }
 
+  /** Forgets the approval of a call that will not run after all. */
+  private async dropReview(callId: string): Promise<void> {
+    const permit = this.callBindings.get(callId)?.egressPermit;
+    this.callBindings.delete(callId);
+    if (permit) await getBrokerClient().call("web.discard", { id: permit }).catch(() => {});
+  }
+
   /** Runs the tool itself (after the checks). */
   async execute(callId: string, toolName: string, args: unknown, signal?: AbortSignal): Promise<ToolResultInfo> {
     const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
@@ -3101,8 +3108,11 @@ export class RunSession {
         p.revision === receipt.revision && p.version === receipt.version && p.status === "active" &&
         !p.needsReview && (p.scope === "personal" || p.projectId === this.chat.projectId)));
     const workflowStopped = "Workflow changed or was disabled. Review it before continuing.";
-    const blocked = staleWorkflow() ? workflowStopped :
-      (await this.gate(callId, toolName, args, signal)) ?? (staleWorkflow() ? workflowStopped : null);
+    let blocked = staleWorkflow() ? workflowStopped : await this.gate(callId, toolName, args, signal);
+    if (!blocked && staleWorkflow()) {
+      blocked = workflowStopped;
+      await this.dropReview(callId);
+    }
     const reviewMs = isDesktop ? Math.max(0, performance.now() - reviewStart - (this.userWaitMs - reviewWaitBefore)) : undefined;
     const grant = spec?.app === "desktop" && spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant ? this.desktopGrant() : undefined;
     const execWaitBefore = this.userWaitMs;
