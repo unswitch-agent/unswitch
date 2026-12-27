@@ -5,6 +5,7 @@ name: Install links
 
 on:
   pull_request:
+  merge_group: # Required here too, or the queue would wait for it until it times out.
 
 permissions:
   contents: read
