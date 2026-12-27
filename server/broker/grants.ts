@@ -89,18 +89,11 @@ export class BrokerGrants {
     return this.requests.run(request, () => withProviderAuthority(check, work));
   }
 
-  private entries(): Entry[] {
+  entries(): Entry[] {
     const raw = this.vault.readBlob<Entry[]>(key);
     if (!Array.isArray(raw) || raw.length > 512) return [];
     return raw.filter(row => row && /^[a-f0-9]{64}$/.test(row.digest) && typeof row.permission?.id === "string" &&
       [row.permission.provider, row.permission.category, row.permission.purpose].every(v => typeof v === "string"));
-  }
-
-  /** Whether this is saved for chats with the credential that is stored now. It never asks. */
-  saved(scope: Scope, enrollment: unknown): boolean {
-    if (this.vault.locked || !enrollment) return false;
-    const ids = [null, EVERYWHERE].map(reach => digest([scope, reach, enrollment]));
-    return this.entries().some(row => ids.includes(row.digest));
   }
 
   snapshot(): DispatchPermissions {

@@ -22,6 +22,7 @@ import { directChange } from "./change-grants.ts";
 import { BrokerGrants, type PermissionUI } from "./grants.ts";
 import { PreparedConnectorRequests } from "./connector-requests.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
+import { EVERYWHERE } from "./page-reads.ts";
 import { PERSON_REQUIRED } from "./protocol.ts";
 
 /** Only application content belongs here. Never pass provider authentication fields to a prompt. */
@@ -132,9 +133,12 @@ export class TransactionReview {
     await this.confirm("Browser interaction", { url, operation }, signal, this.grants.unattended);
   }
 
-  /** Whether ElevenLabs gets text without a question to the person first. */
+  /** Whether ElevenLabs gets text in chats without a question to the person first. This never asks. */
   speechAllowed(): boolean {
-    return this.grants.saved(SPEECH, this.vault.credentialIdentity("elevenlabs"));
+    const enrollment = this.vault.credentialIdentity("elevenlabs");
+    if (this.vault.locked || !enrollment) return false;
+    const ids = [null, EVERYWHERE].map(reach => digest([SPEECH, reach, enrollment]));
+    return this.grants.entries().some(row => ids.includes(row.digest));
   }
 
   private permit(scope: Parameters<BrokerGrants["require"]>[0], enrollment: () => unknown, signal: AbortSignal) {
