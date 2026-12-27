@@ -560,7 +560,7 @@ async function executeTurn(
   const state = user(userId);
   const chatId = chat.id;
   let ref: ModelRef | null | undefined = opts.liveDelegation ? LIVE_DELEGATE_MODEL : effectiveChatModel(state, chat);
-  const info = ref ? modelInfoFor(ref) : { provider: "none", id: "none", name: "No model" };
+  let info = ref ? modelInfoFor(ref) : { provider: "none", id: "none", name: "No model" };
   const session = new RunSession(userId, chat, info, [], { ...opts, requestText: mode.request });
   let resolveDone = () => {};
   const done = new Promise<void>((resolve) => {
@@ -609,15 +609,15 @@ async function executeTurn(
         hasAttachments: Boolean(pendingAttachments?.length),
       });
       if (routeDecision.requiresApproval) throw new Error("Select an approved model for this task before continuing.");
-      if (auto && routeDecision.localOnly && (ref.id !== routeDecision.selected.id || ref.provider !== routeDecision.selected.provider)) {
-        touchChat(userId, chat, { pinnedRoute: routeDecision.selected });
-      }
+      const pinned = Boolean(auto && routeDecision.localOnly && (ref.id !== routeDecision.selected.id || ref.provider !== routeDecision.selected.provider));
+      if (pinned) touchChat(userId, chat, { pinnedRoute: routeDecision.selected });
       ref = routeDecision.selected;
       if (state.settings.routing?.localOnlyScope && !isLocalOnlyProvider(ref.provider)) {
         throw new Error("Local-only routing requires a connected local model.");
       }
       session.current.routeDecision = routeDecision;
-      Object.assign(info, modelInfoFor(ref));
+      info = modelInfoFor(ref);
+      session.useRoute(info, pinned);
     }
     if (!session.liveDelegation && mode.images?.length) {
       session.recordPromptSource("desktop", true);

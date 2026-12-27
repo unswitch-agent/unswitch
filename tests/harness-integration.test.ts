@@ -1,6 +1,7 @@
 import "./setup-env.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { LOCAL_USER as uid, user } from "../server/store/db.ts";
 import { registerJobExecutor, recoverJobsOnStartup, tickJobs } from "../server/jobs/runner.ts";
 import { queuePrivateDraft, runPrivateDraft } from "../server/jobs/private-draft.ts";
@@ -10,7 +11,10 @@ import { prepareAndPersistEffect } from "../server/jobs/effects.ts";
 import { activateProcedure, proposeManualProcedure } from "../server/learning/store.ts";
 import { admitAutomation } from "../server/engine/budget.ts";
 import { effectiveChatModel } from "../server/disclosure/model-transfer.ts";
-import type { Chat, ChatMessage } from "../shared/types.ts";
+import { modelInfoFor, registerModelProvider, type ModelProviderAdapter } from "../server/core/providers.ts";
+import { onRunCompleted, type RunCompletedInfo, sendMessage } from "../server/engine/run.ts";
+import { RunSession } from "../server/engine/session.ts";
+import type { Chat, ChatMessage, ModelInfo, ModelRef } from "../shared/types.ts";
 
 const state = user(uid);
 const chat: Chat = {id:"chat_fixture",title:"Weekly update",projectId:null,createdAt:1,updatedAt:1,model:null,
@@ -81,9 +85,6 @@ test("pin wins over default and daily budgets fail closed for unpriced remote ca
 });
 
 test("the saved route matches the adapter that actually ran and two verified drafts yield one suggestion", async () => {
-  const {registerModelProvider} = await import("../server/core/providers.ts");
-  const {sendMessage,onRunCompleted} = await import("../server/engine/run.ts");
-  const {RunSession} = await import("../server/engine/session.ts");
   const {setLearningSettings} = await import("../server/learning/store.ts");
   state.settings.memoryEnabled = true;
   setLearningSettings(uid,{autoSuggestEnabled:true});
@@ -125,4 +126,56 @@ test("the saved route matches the adapter that actually ran and two verified dra
   }
   assert.deepEqual(called,["fixture-b/model-b","fixture-b/model-b"]);
   assert.equal(state.learning?.candidates.filter(c=>c.sourceChatId===fresh.id).length,1);
+});
+
+type RunTurn = ModelProviderAdapter["runTurn"];
+
+function fixtureProvider(id: string, runTurn: RunTurn, extra: Partial<ModelInfo> = {}, localOnly = false): ModelRef {
+  const model = {provider:id,id:"model",name:id+" model",...extra};
+  registerModelProvider({
+    id,displayName:id,localOnly,order:1,allModels:()=>[model],modelInfo:()=>model,
+    listInfo:async()=>({id,name:id,product:"Fixture",tagline:"",routes:[],models:[model],status:"ready",localOnly}),
+    verify:async()=>({ok:true}),removeKey:async()=>{},completeOnce:async()=>"{}",runTurn,
+  });
+  return {provider:id,id:model.id};
+}
+
+function fixtureChat(id: string, model: ModelRef | null): Chat {
+  const added: Chat = {...chat,id,model,memoryPaused:true};
+  state.chats.push(added);
+  state.messages[id] = [];
+  return added;
+}
+
+/** Resolves with every result reported for the chat once it has been quiet for a moment. */
+async function results(chatId: string, count: number) {
+  const seen: RunCompletedInfo[] = [];
+  const off = onRunCompleted(info => { if (info.chatId === chatId) seen.push(info); });
+  for (let i = 0; i < 200 && seen.length < count; i++) await delay(25);
+  await delay(50);
+  off();
+  return seen;
+}
+
+test("the first message of a new chat is answered by the private model that routing chose", async t => {
+  const previous = {...state.settings};
+  t.after(() => { Object.assign(state.settings,{defaultModel:previous.defaultModel,routing:previous.routing}); });
+  const infos: ModelInfo[] = [];
+  const local = fixtureProvider("local",async({session}) => {
+    assert.ok(session instanceof RunSession);
+    infos.push({...session.info});
+    const blocked = await session.reviewModelDisclosure({messages:[{role:"user",content:"hi"}]},session.stopSignal);
+    session.modelDestinationCheck()();
+    if (!blocked) session.textDelta("Answered on this computer");
+    return {failure:blocked};
+  },{},true);
+  state.settings.defaultModel = fixtureProvider("fixture-cloud",async() => ({failure:"The wrong model was used."}),{recommended:true,thinkingLevels:["low"]});
+  state.settings.routing = {autoRoutingEnabled:true,preference:"private"};
+  const fresh = fixtureChat("private_route_fixture",null);
+  const done = results(fresh.id,1);
+  assert.ok(sendMessage(uid,fresh.id,{text:"Summarise this"}).ok);
+  assert.deepEqual((await done).map(({status,error}) => [status,error]),[["done",undefined]]);
+  assert.deepEqual(infos,[{...local,name:"local model"}]);
+  assert.deepEqual(state.messages[fresh.id]!.at(-1)?.model,infos[0]);
+  assert.equal(modelInfoFor(state.settings.defaultModel).name,"fixture-cloud model");
 });

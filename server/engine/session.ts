@@ -524,6 +524,13 @@ export class RunSession {
     if (this.liveDelegation) this.current.liveDelegation = this.liveDelegation;
   }
 
+  /** Settles the model before anything is sent. Only a route this turn pinned itself also becomes the chat's reviewed choice. */
+  useRoute(model: ModelInfo, pinned: boolean): void {
+    this.activeModel = model;
+    this.current.model = model;
+    if (pinned) this.boundModelSelection = modelSelectionKey(model);
+  }
+
   /** True once this chat has read private data: outbound requests are reviewed from then on. */
   get privateDataRead(): boolean {
     return this.privateSources.size > 0;
