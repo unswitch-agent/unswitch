@@ -27,7 +27,7 @@ const hasPolicy = (family: Family): family is PrivateReader => family === "chat-
 const directFactories = {
   "imap-mail": "readyDirectMailAppTools", "caldav-calendar": "readyCalDavCalendarTools", "mac-calendar": "readyMacCalendarTools",
   "icloud-mail": "readyDirectMailAppTools", "yahoo-mail": "readyDirectMailAppTools", "proton-mail": "readyDirectMailAppTools",
-  "icloud-calendar": "readyICloudCalendarTools", "icloud-drive": "readyICloudDriveTools",
+  "icloud-calendar": "readyICloudCalendarTools", "icloud-drive": "readyICloudDriveTools", dropbox: "readyDropboxTools",
 } as const satisfies Record<DirectAppId, string>;
 
 const pluginGate = "server/connectors/plugin-consent.ts";

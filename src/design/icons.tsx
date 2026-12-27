@@ -1,6 +1,6 @@
 import { BRAND, brandCopy, type Locale } from "@shared/brand";
 import type { ArtifactKind, SourceId } from "@shared/types";
-import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, LayoutDashboard, LayoutGrid, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Phone, Plug, Presentation, Send, Server, Shield, ShoppingBag, Sun, Table, UsersRound, Video } from "lucide-react";
+import { Activity, AudioLines, BarChart3, Box, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, LayoutDashboard, LayoutGrid, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Phone, Plug, Presentation, Send, Server, Shield, ShoppingBag, Sun, Table, UsersRound, Video } from "lucide-react";
 import type { CSSProperties } from "react";
 import { type MessageKey, t, useLocale } from "@/lib/i18n";
 import { cn } from "./ui";
@@ -34,6 +34,7 @@ const APP: Record<SourceId, { icon: typeof Mail; hue: string }> = {
   "icloud-mail": { icon: Mail, hue: "#2383d6" },
   "icloud-calendar": { icon: Calendar, hue: "#d1433b" },
   "icloud-drive": { icon: Cloud, hue: "#2383d6" },
+  dropbox: { icon: Box, hue: "#0061fe" },
   "proton-mail": { icon: Shield, hue: "#6d4aff" },
   "yahoo-mail": { icon: Mail, hue: "#6001d2" },
   "imap-mail": { icon: Mail, hue: "#2366b8" },

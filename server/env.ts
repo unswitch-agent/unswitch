@@ -3,14 +3,19 @@ import fs from "node:fs";
 import { parseEnv } from "node:util";
 
 export const ENV_FILE_SETTING_SUFFIXES = ["PORT", "WEB_PORT", "HTTPS_PORT", "DATA_DIR", "PRINT_PAIRING_LINK", "VOICE_LANGUAGE", "VOICE_IDLE_MS",
-  "MEMORY_POOLING", "MEMORY_IDLE_MS", "AGENT_DESKTOP_PATH", "MICROSOFT_MAIL_CLIENT_ID"] as const;
+  "MEMORY_POOLING", "MEMORY_IDLE_MS", "AGENT_DESKTOP_PATH", "MICROSOFT_MAIL_CLIENT_ID", "DROPBOX_CLIENT_ID"] as const;
 if (process.env.UNSWITCH_ROLE !== "runtime") {
   // A packaged publisher registration takes precedence over development settings.
-  try {
-    const id = fs.readFileSync(new URL("../microsoft-mail-client-id", import.meta.url), "utf8");
-    process.env.UNSWITCH_MICROSOFT_MAIL_CLIENT_ID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id) ? id : "";
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  for (const [file, name, format] of [
+    ["../microsoft-mail-client-id", "UNSWITCH_MICROSOFT_MAIL_CLIENT_ID", /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i],
+    ["../dropbox-client-id", "UNSWITCH_DROPBOX_CLIENT_ID", /^[a-z\d]{15}$/],
+  ] as const) {
+    try {
+      const id = fs.readFileSync(new URL(file, import.meta.url), "utf8");
+      process.env[name] = format.test(id) ? id : "";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
 
   try {

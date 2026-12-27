@@ -79,6 +79,7 @@ export async function dispatchVaultAndConnectorsRpc(
     authority?: string;
     preparedId?: string;
     replyReview?: (target: unknown, text: string) => Promise<void>;
+    ask: (prompt: unknown, signal: AbortSignal) => Promise<string>;
   },
   deps: VaultAndConnectorRpcDeps,
 ): Promise<{ handled: true; result: unknown } | { handled: false }> {
@@ -253,7 +254,7 @@ export async function dispatchVaultAndConnectorsRpc(
     case "composio.renew":
       return { handled: true, result: await deps.composio.composioRenew() };
     case "composio.startSignIn":
-      return { handled: true, result: await deps.composio.composioStartSignIn(ctx.emitEvent, ctx.abort.signal) };
+      return { handled: true, result: await deps.composio.composioStartSignIn(ctx.emitEvent, ctx.abort.signal, params.remote === true ? ctx.ask : undefined) };
     case "composio.signOut":
       return { handled: true, result: await deps.composio.composioSignOut() };
 
@@ -428,6 +429,21 @@ export async function dispatchVaultAndConnectorsRpc(
     case "direct.googleCalendarCancel":
       deps.direct.googleCalendar.cancel();
       return { handled: true, result: { ok: true } };
+    case "direct.dropboxAvailable":
+      return { handled: true, result: { available: !deps.vault.locked && deps.direct.dropbox.available() } };
+    case "direct.dropboxBegin":
+      if (deps.vault.locked) throw new Error("The credential vault is locked.");
+      return { handled: true, result: await deps.direct.dropbox.begin(params, ctx.emitEvent, ctx.abort.signal) };
+    case "direct.dropboxCode":
+      return { handled: true, result: { accepted: await deps.direct.dropbox.enterCode(params.code) } };
+    case "direct.dropboxActivate":
+      return { handled: true, result: deps.direct.finishDropbox(params.id, () => deps.webPolicy.protectInstalled(["dropbox"])) };
+    case "direct.dropboxCancel":
+      deps.direct.dropbox.cancel();
+      return { handled: true, result: { ok: true } };
+    case "direct.dropboxOp":
+      return { handled: true, result: await deps.direct.withAccount("dropbox", params, ctx,
+        () => deps.direct.directDropboxOp(params, ctx.abort.signal)) };
     case "direct.microsoftAvailable":
       return { handled: true, result: { available: !deps.vault.locked && deps.direct.microsoft.available() } };
     case "direct.microsoftBegin":

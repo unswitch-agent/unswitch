@@ -61,16 +61,25 @@ export function transactionPreview(operation: string, data: unknown) {
   return operation + "\n\n" + visible;
 }
 
-function mailContent(params: Record<string, unknown>, vault: EncryptedVaultStore) {
+/** Shows a file by its size and fingerprint, once its bytes have been checked. */
+function fileSummary(contentBase64: string, expected: unknown, vault: EncryptedVaultStore) {
+  const bytes = Buffer.from(contentBase64, "base64");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  if (sha256 !== expected) throw new Error("Attachment content changed.");
+  checkAttachment(bytes, vault);
+  return { bytes: bytes.length, sha256 };
+}
+
+function withoutFiles(params: Record<string, unknown>, vault: EncryptedVaultStore) {
+  if (params.app === "dropbox" && typeof params.data === "string") {
+    const { data: _data, ...request } = params;
+    return { ...request, ...fileSummary(params.data, params.sha256, vault) };
+  }
   const args = params.args;
   if (!isRecord(args) || !Array.isArray(args.attachments)) return params;
   const attachments = args.attachments.map(entry => {
     if (!isRecord(entry) || typeof entry.contentBase64 !== "string") throw new Error("Invalid attachment.");
-    const bytes = Buffer.from(entry.contentBase64, "base64");
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
-    if (sha256 !== entry.sha256) throw new Error("Attachment content changed.");
-    checkAttachment(bytes, vault);
-    return { filename: entry.filename, contentType: entry.contentType, bytes: bytes.length, sha256 };
+    return { filename: entry.filename, contentType: entry.contentType, ...fileSummary(entry.contentBase64, entry.sha256, vault) };
   });
   return { ...params, args: { ...args, attachments } };
 }
@@ -297,6 +306,7 @@ export class TransactionReview {
       case "direct.mailOp":
       case "direct.caldavOp":
       case "direct.macCalendarOp":
+      case "direct.dropboxOp":
         // DirectAccounts classifies the operation with the real enrolled owner before confirming.
         return;
       case "composio.callTool": {
@@ -429,7 +439,7 @@ export class TransactionReview {
 
   async direct(effect: string, params: Record<string, unknown>, owner: string | undefined, signal: AbortSignal,
     unattended: boolean, expires: number) {
-    const data = { account: owner, request: mailContent(params, this.vault) };
+    const data = { account: owner, request: withoutFiles(params, this.vault) };
     if (effect === "read") {
       this.inspect(data);
       const read = this.grants.reads.direct(String(params.app), digest(params.accountId), params.connectedAt);

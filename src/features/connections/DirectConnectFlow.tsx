@@ -10,6 +10,7 @@ import { ShowOnPage } from "@/features/pages/ShowOnPage";
 import { activeAccountsOf, ConnectedAccountsSummary } from "./shared";
 import { AppPasswordLink } from "./AccountSetupLinks";
 import { CalendarAccountForm } from "./CalendarAccountForm";
+import { DropboxForm } from "./DropboxForm";
 import { MacCalendarForm } from "./MacCalendarForm";
 import { ServerAccountForm } from "./ServerAccountForm";
 
@@ -151,6 +152,9 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
   if (step === "form" && conn.app === "caldav-calendar") {
     const heading = t(addingAnother || conn.state === "ready" ? "serverAccount.calendarAnother" : "serverAccount.calendarTitle");
     return <CalendarAccountForm conn={conn} title={heading} close={close} onConnected={connected} />;
+  }
+  if (step === "form" && conn.app === "dropbox") {
+    return <DropboxForm conn={conn} title={title} close={close} onConnected={connected} />;
   }
   if (step === "form" && conn.app === "imap-mail") {
     return <ServerAccountForm conn={conn} title={title} close={close} onConnected={connected} />;
@@ -361,7 +365,7 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
           </span>
           <p className="mt-4 font-medium text-ink">{t("connectDialog.connectionWorking")}</p>
           <ConnectedAccountsSummary conn={conn} accounts={activeAccounts} variant="connected" />
-          <p className="mt-2 max-w-sm text-[0.875rem] text-ink-3">{t(isMacCalendar ? "serverAccount.macLimits" : "connectDialog.realAccountReminder")}</p>
+          <p className="mt-2 max-w-sm text-[0.875rem] text-ink-3">{t(isMacCalendar ? "serverAccount.macLimits" : conn.app === "dropbox" ? "dropbox.limits" : "connectDialog.realAccountReminder")}</p>
           <ShowOnPage app={conn.app} onOpen={close} />
         </div>
       )}

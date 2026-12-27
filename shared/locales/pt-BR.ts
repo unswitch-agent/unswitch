@@ -44,7 +44,9 @@ export const labels = {
   "connector.sensitive.calendarPublic": "Publicar detalhes do evento, inclusive para quem normalmente vê apenas a disponibilidade",
   "connector.sensitive.calendarPublish": "Criar eventos visíveis aos leitores da agenda, possivelmente ao público",
   "connector.sensitive.calendarUpdate": "Editar um evento ou série recorrente e notificar os convidados ou o organizador",
+  "connector.sensitive.changeShared": "Adicionar, alterar ou mover itens em uma pasta compartilhada, onde todos com acesso veem a mudança",
   "connector.sensitive.createMeeting": "Criar reuniões online com as proteções padrão",
+  "connector.sensitive.deleteFiles": "Excluir arquivos e pastas, inclusive os compartilhados que outras pessoas usam",
   "connector.sensitive.deleteMail": "Excluir mensagens, rascunhos ou conversas inteiras, inclusive permanentemente",
   "connector.sensitive.draft": "Criar e editar rascunhos, inclusive destinatários e conteúdo",
   "connector.sensitive.folderDraft": "Salvar rascunhos que os leitores da pasta podem ler",
@@ -62,6 +64,7 @@ export const labels = {
   "connector.sensitive.sendMail": "Enviar e-mails e anexos da conversa",
   "connector.sensitive.shareEdit": "Conceder a quaisquer destinatários indicados acesso de edição a um arquivo ou pasta, incluindo o conteúdo",
   "connector.sensitive.shareRead": "Conceder a quaisquer destinatários indicados acesso de leitura a um arquivo ou pasta, incluindo o conteúdo",
+  "connector.sensitive.stopSharing": "Remover os links de um arquivo ou pasta, ou o acesso de pessoas a eles",
   "connector.sensitive.trashMail": "Mover mensagens para a lixeira, onde os leitores da pasta podem vê-las",
 } satisfies Record<keyof typeof englishLabels, string>;
 

@@ -35,6 +35,21 @@ try {
 JS
 fi
 
+dropbox="$1/dropbox-client-id"
+if [[ -e "$dropbox" || -L "$dropbox" ]]; then
+  echo "Expected a fresh stage without a Dropbox app key." >&2
+  exit 1
+fi
+key=${UNSWITCH_DROPBOX_CLIENT_ID:-}
+if [[ -n "$key" ]]; then
+  if [[ ! "$key" =~ ^[a-z0-9]{15}$ ]]; then
+    echo "UNSWITCH_DROPBOX_CLIENT_ID must be a Dropbox app key." >&2
+    exit 1
+  fi
+  (set -o noclobber; printf '%s' "$key" > "$dropbox")
+  chmod 0644 "$dropbox"
+fi
+
 id=${UNSWITCH_MICROSOFT_MAIL_CLIENT_ID:-}
 [[ -n "$id" ]] || exit 0
 if [[ ! "$id" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then

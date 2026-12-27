@@ -20,8 +20,13 @@ import {
   type McpOAuthServerStore,
   type McpOAuthSettings,
   type McpOAuthState,
+  type McpSignInRedirect,
+  type OAuthCallback,
+  responseFromRedirectUrl,
   waitForLoopbackSignIn,
 } from "@earendil-works/pi-mcp/oauth";
+import { COMPOSIO_RETURN_PATH, signInPage } from "./sign-in-return.ts";
+import type { TailscaleHttpsManager } from "./tailscale.ts";
 import { asRecord } from "../../shared/record.ts";
 import { BRAND, brandCopy } from "../../shared/brand.ts";
 import type { SignInState } from "../../shared/types.ts";
@@ -58,12 +63,27 @@ const COMPOSIO_VAULT_KEY = "composio:oauth";
 
 const COMPOSIO_SETTINGS: McpOAuthSettings = { clientRegistration: "dcr" };
 
+type Ask = (prompt: unknown, signal: AbortSignal) => Promise<string>;
+
+/** Asks again after an address from anywhere else, so a slip does not end the sign-in. */
+async function pastedReturn(ask: Ask, authorization: McpSignInRedirect, signal: AbortSignal): Promise<OAuthCallback> {
+  for (let rejected = false; ; rejected = true) {
+    const address = await ask({ rejected }, signal);
+    try {
+      return responseFromRedirectUrl(address, authorization);
+    } catch {
+      // The address is wrong or incomplete. It can hold a code, so it is never logged.
+    }
+  }
+}
+
 export class BrokerComposio {
   private readonly send: typeof fetch;
   private readonly files = new ListedFiles();
   private readonly sendAttachment: typeof fetch;
-  constructor(private readonly vault: EncryptedVaultStore, dataDir?: string, attachmentFetch?: typeof fetch) {
-    this.send = createComposioFetch(dataDir);
+  constructor(private readonly vault: EncryptedVaultStore, dataDir?: string, attachmentFetch?: typeof fetch,
+    private readonly tailscale?: Pick<TailscaleHttpsManager, "activeOrigin" | "signInReturn">, signInFetch?: typeof fetch) {
+    this.send = signInFetch && process.env.NODE_ENV === "test" ? signInFetch : createComposioFetch(dataDir);
     this.sendAttachment = attachmentFetch && process.env.NODE_ENV === "test"
       ? attachmentFetch
       : attachmentTransport(dataDir ?? DATA_DIR);
@@ -289,32 +309,53 @@ export class BrokerComposio {
     return { ok: true };
   }
 
-  async composioStartSignIn(emitEvent: (ev: unknown) => void, signal: AbortSignal) {
+  /** A paired device's browser cannot reach a loopback callback, so it returns over Tailscale. */
+  private async signInCallback(store: McpOAuthServerStore, remote: boolean) {
+    const origin = remote ? this.tailscale?.activeOrigin() : undefined;
+    if (this.tailscale && origin) {
+      const { signInReturn } = this.tailscale;
+      return {
+        redirectUrl: origin + COMPOSIO_RETURN_PATH,
+        wait: (authorization: McpSignInRedirect, signal: AbortSignal) => signInReturn.wait(authorization, signal),
+        close: async () => undefined,
+      };
+    }
+    const { callback, redirectUrl } = await listenForLoopbackSignIn({
+      serverUrl: CONNECT_URL, store, settings: COMPOSIO_SETTINGS, renderPage: page => signInPage(page.ok),
+    });
+    return {
+      redirectUrl,
+      wait: (authorization: McpSignInRedirect, signal: AbortSignal) => waitForLoopbackSignIn({ callback, authorization, signal }),
+      close: () => callback.close().catch(() => undefined),
+    };
+  }
+
+  /** `ask` is present when a paired device started this, so the person can paste the address instead. */
+  async composioStartSignIn(emitEvent: (ev: unknown) => void, signal: AbortSignal, ask?: Ask) {
     // Keep any existing live session intact until the new sign-in completes, while still aborting
     // if an explicit sign-out invalidates the blob enrollment while sign-in is in flight.
     const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
     const store = this.composioStore(true);
-    const name = brandCopy().name;
-    const pageHtml = (ok: boolean, msg: string) =>
-      `<!doctype html><meta charset="utf-8"><title>${name}</title><body style="font-family:sans-serif;display:grid;place-items:center;min-height:100vh"><div><h1>${ok ? "Signed in to Composio" : "Sign-in did not finish"}</h1><p>${msg}</p></div></body>`;
-    const loopback = await listenForLoopbackSignIn({
-      serverUrl: CONNECT_URL,
-      store,
-      settings: COMPOSIO_SETTINGS,
-      renderPage: (p) => pageHtml(p.ok, p.ok ? `You can close this tab and go back to ${name}.` : `Close this tab and try again from ${name}.`),
-    });
+    const callback = await this.signInCallback(store, Boolean(ask));
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)]);
+    const answered = new AbortController();
     try {
-      const options = { serverUrl: CONNECT_URL, store, settings: COMPOSIO_SETTINGS, clientName: name, redirectUrl: loopback.redirectUrl, signal: deadline, fetch: this.enrolledFetch(check) };
+      const options = { serverUrl: CONNECT_URL, store, settings: COMPOSIO_SETTINGS, clientName: brandCopy().name, redirectUrl: callback.redirectUrl, signal: deadline, fetch: this.enrolledFetch(check) };
       const started = await startComposioSignIn(options);
       if (started.kind === "redirect") {
         emitEvent({ status: "waiting", url: started.authorizationUrl } satisfies Partial<SignInState>);
-        const response = await waitForLoopbackSignIn({ callback: loopback.callback, authorization: started, signal: deadline });
+        const waiting = AbortSignal.any([deadline, answered.signal]);
+        const response = await Promise.race([
+          callback.wait(started, waiting),
+          ...(ask ? [pastedReturn(ask, started, waiting)] : []),
+        ]);
+        answered.abort();
         emitEvent({ status: "finishing" } satisfies Partial<SignInState>);
         await finishComposioSignIn({ ...options, authorization: started, response });
       }
     } finally {
-      await loopback.callback.close().catch(() => undefined);
+      answered.abort();
+      await callback.close();
     }
     check();
     this.composioConnecting = null;

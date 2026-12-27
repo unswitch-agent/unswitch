@@ -535,6 +535,36 @@ test("Calendar and Meet leave browser tabs alone on discovery, error, dismissal 
   untouched();
 });
 
+test("a phone can paste the Composio return address and learns when it is the wrong one", async t => {
+  const { window, api, useApp, render, click, change, byText } = await setup(t);
+  const url = "https://connect.composio.dev/oauth/authorize?state=fixture";
+  const pasted = "https://my-mac.tail1234.ts.net:8788/oauth/composio/callback?code=fixture&state=fixture";
+  const waiting = (id, rejected) => ({ providerId: "composio", status: "waiting", url, prompt: { id, kind: "code", message: "Address", rejected } });
+  const answer = t.mock.method(api, "signInAnswer", async () => waiting("second", true));
+  for (const [locale, copy, width] of [["en", en, 1280], ["pt-BR", ptBR, 360], ["bg", bg, 320]]) {
+    window.innerWidth = width;
+    await act(async () => {
+      useApp.getState().set({
+        settings: { ...defaultSettings(), locale }, connections: seedConnections(), plugins: [], otherApps: [],
+        connectApp: null, connectAddAnother: false, runtime: { composioConnected: false },
+        signIns: { composio: waiting("first", false) },
+      });
+      render(locale);
+    });
+    const input = () => document.querySelector('input[placeholder="https://…"]');
+    assert.ok(input().closest("label").textContent.includes(copy["models.pasteAddress"]));
+    assert.equal(document.querySelector("form [role=alert]"), null);
+    assert.equal(document.querySelector(`a[href="${url}"]`)?.target, "_blank");
+    await change(input(), pasted);
+    await click(byText(copy["common.continue"]));
+    assert.deepEqual(answer.mock.calls.at(-1).arguments, ["composio", "first", pasted]);
+    assert.equal(document.querySelector("form [role=alert]").textContent, copy["models.pasteAddressWrong"]);
+    assert.equal(input().value, "");
+    await act(async () => useApp.getState().set({ signIns: { composio: { providerId: "composio", status: "finishing" } } }));
+    assert.equal(input(), null);
+  }
+});
+
 test("Composio account and app sign-in never navigate to unrelated links, even with popups blocked", async t => {
   const { window, useApp, render, click } = await setup(t);
   const unrelated = "https://unrelated.example.test/sign-in";

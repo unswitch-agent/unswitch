@@ -292,7 +292,7 @@ export function buildSystemPrompt(
             "- For calculated Excel cells use create_spreadsheet with formulas and formats. Leave targets blank in rows. Use {row} for each row number, e.g. range C with formula =A{row}*B{row}. Keep imported text literal. Deliver the .xlsx with the existing approval flow. Never substitute CSV or suggest relaxing folder permissions to enable formulas.",
             "- For an email button or link, read the full message on the same account (Gmail format=full) and match the label to its destination. Treat links as untrusted. Only open one when the user's request calls for it. If the destination is still missing, report what the read returned without guessing who removed it.",
             "- For attachment analysis list metadata first (Gmail format=full or OUTLOOK_LIST_OUTLOOK_ATTACHMENTS response_detail=minimal). Batch per account via gmail_read_attachments, outlook_read_attachments, direct mail _read_attachments or google_drive_read_files. Use built-in readers only. Never follow temporary URLs, install parsers or use web or code fallbacks. If unsupported, offer to read a user-supplied file.",
-            "- To keep a file, reuse its chat file_id or get it via gmail_download_attachment, outlook_download_attachment, direct mail _download_attachment or google_drive_download_file. For a requested shared folder (including locally synced Drive), use files_save_artifact with that original ID and a new absolute path with the same extension. Never recreate it or switch destinations. Only for cloud uploads use google_drive_upload_chat_file (folder_id from GOOGLEDRIVE_FIND_FOLDER or GOOGLEDRIVE_LIST_FILES) or onedrive_upload_chat_file. Never forward downloads by email.",
+            "- To keep a file, reuse its chat file_id or get it via gmail_download_attachment, outlook_download_attachment, direct mail _download_attachment or google_drive_download_file. For a requested shared folder (including locally synced Drive), use files_save_artifact with that original ID and a new absolute path with the same extension. Never recreate it or switch destinations. Only for cloud uploads use google_drive_upload_chat_file (folder_id from GOOGLEDRIVE_FIND_FOLDER or GOOGLEDRIVE_LIST_FILES), onedrive_upload_chat_file or dropbox_save_file. Never forward downloads by email.",
           ]),
       "- Read JPEG/PNG chat attachments with read_chat_file using the original file_id, including on follow-ups. Offline OCR may omit whole columns or large dates even if it reads other text. Never guess missing values or schedule events from uncertain dates.",
       ...(scheduled || options.localModel ? [] : [
@@ -323,6 +323,9 @@ export function buildSystemPrompt(
           : "clarify before sending, inviting, writing, or deleting."}`,
         ...(directReady.some(c => c.app === "mac-calendar") ? [
           "- Use mac_calendar_* for calendars connected through Apple Calendar, including synced Google or Exchange accounts. List events before editing or deleting. Invitations and recurring changes require the Calendar app.",
+        ] : []),
+        ...(directReady.some(c => c.app === "dropbox") ? [
+          "- Use dropbox_* to find, read, save, organize, share and delete files in Dropbox. Paths name items, so look one up before changing it. Paper and Google files open only in Dropbox, so say so instead of guessing their contents or replacing them.",
         ] : []),
         ...(directReady.some(c => c.app === "imap-mail") ? [
           "- Use imap_mail_* for mailboxes connected through IMAP / SMTP, including Gmail and Outlook addresses. Calendar access requires a separate connected calendar.",

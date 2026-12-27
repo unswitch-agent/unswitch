@@ -31,7 +31,8 @@ export function ocrFallback(ctx: ToolContext, requested?: unknown, current?: () 
 // A high confidence score covers only detected words. Entire columns or large
 // numbers can be absent even if every word that survived was read correctly.
 const retryHint = "[Offline OCR may omit details. A one-time visual check is available with online_ocr=true.]";
-class NoOcrText extends Error {}
+/** A reason written for the person. Every other error may carry private or transport details, so it stays hidden. */
+export class ReadFailure extends Error {}
 
 export async function readPdfDocument(name: string, bytes: Buffer, opts: PdfExtractOptions, signal?: AbortSignal,
   fallback?: OcrFallback): Promise<PdfExtractionResult & { ocrNotice?: string }> {
@@ -129,7 +130,7 @@ export async function attachmentText(info: FileInfo, bytes: Buffer, range: PageR
   if (!bytes.length || bytes.length > MAX_EMAIL_ATTACHMENT_BYTES) throw new Error("Empty or oversized file.");
   if (format === "pdf" || hasPdfMagic(bytes)) {
     const res = await readPdfDocument(info.name, bytes, { ...range, maxChars }, signal, fallback);
-    if (res.ocrNotice) throw new NoOcrText(res.ocrNotice);
+    if (res.ocrNotice) throw new ReadFailure(res.ocrNotice);
     if (!res.ok || res.noText || res.startPage > res.pageCount) throw new Error("No readable PDF text.");
     const next = pdfNextPosition(res);
     return res.text + (next ? readOn(`Pages ${res.startPage}–${res.endPage} of ${res.pageCount}.`, next) : "");
@@ -155,7 +156,7 @@ export async function attachmentText(info: FileInfo, bytes: Buffer, range: PageR
     if (!result.uncertain && !fallback.requested) return retryHint + "\n" + result.text;
     const online = await fallback.read({ name: info.name, bytes, current: fallback.current }, signal);
     if ("text" in online) return "[Online OCR]\n" + online.text + (result.text ? "\n\n" + result.text : "");
-    if (!result.text) throw new NoOcrText(online.notice);
+    if (!result.text) throw new ReadFailure(online.notice);
     return online.notice + "\n" + result.text;
   }
   if (!result.text) throw new Error(failure);
@@ -163,7 +164,7 @@ export async function attachmentText(info: FileInfo, bytes: Buffer, range: PageR
 }
 
 /** Keep raw attachments out of the Files library. Fetch sequentially so a batch cannot
- * allocate ten workers or ten full attachments at once. Never surface transport errors. */
+ * allocate ten workers or ten full attachments at once. Only a ReadFailure explains itself. */
 export async function readTemporaryFiles<T extends FileInfo>(files: T[], fetchFile: (file: T) => Promise<Buffer>,
   range: PageRange, signal?: AbortSignal, citationKey?: (file: T) => string, fallback?: OcrFallback) {
   const results: string[] = [];
@@ -190,7 +191,7 @@ export async function readTemporaryFiles<T extends FileInfo>(files: T[], fetchFi
       completed++;
     } catch (error) {
       signal?.throwIfAborted();
-      results.push(file.name + (error instanceof NoOcrText ? ": " + error.message
+      results.push(file.name + (error instanceof ReadFailure ? ": " + error.message
         : bytes ? ": Could not extract text offline. Check the file in the original app."
         : ": Download could not be verified. Check the original app."));
     } finally { bytes?.fill(0); }

@@ -3,6 +3,7 @@ import type { Review, ToolContext, ToolSpec } from "../../core/tools.ts";
 import { isRecord } from "../../../shared/record.ts";
 import { macCalendarAuthorization } from "./mac-calendar.ts";
 import { calendarAuthorization } from "./caldav.ts";
+import { dropboxAuthorization } from "./dropbox.ts";
 import { mailAuthorization } from "./mail-authorization.ts";
 import { isDirectMailApp } from "./mail-rules.ts";
 import { checkedDirectConnection } from "./store.ts";
@@ -14,7 +15,7 @@ export function directAuthorization(spec: ToolSpec, args: unknown, context: Tool
   const app = spec.app;
   if (!app || !isRecord(args) || (lookup ? !spec.targetReadsAccount : !effect)) return;
   const calendar = app === "caldav-calendar" || app === "icloud-calendar";
-  if (!calendar && app !== "mac-calendar" && !isDirectMailApp(app)) return;
+  if (!calendar && app !== "mac-calendar" && app !== "dropbox" && !isDirectMailApp(app)) return;
   // A disabled or read-only connection skips the preflight read for a change.
   // Its target resolver must not obtain even a discovery scope in that case.
   if (checkedDirectConnection(context.userId, app, lookup || effect !== "read").outcome === "refuse") return;
@@ -22,6 +23,8 @@ export function directAuthorization(spec: ToolSpec, args: unknown, context: Tool
   const approved = lookup ? "read" : effect === "share" ? "write" : effect;
   const plan = app === "mac-calendar"
     ? macCalendarAuthorization(spec.name, inputs, context)
+    : app === "dropbox"
+    ? dropboxAuthorization(spec.name, inputs, context, lookup)
     : calendar
     ? calendarAuthorization(app, spec.name, inputs, context.reviewedTarget, lookup, context.chatId)
     : mailAuthorization(app, spec.name, inputs, context.reviewedTarget, lookup, context.deliveryEffectId);

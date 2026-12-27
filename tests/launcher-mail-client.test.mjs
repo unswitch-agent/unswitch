@@ -81,3 +81,38 @@ it("stages only a publisher's optional public mail UUID for desktop releases", {
   fs.writeFileSync(file, client + "\nunsupported");
   assert.equal(fromLauncher("broker"), "");
 });
+
+it("packages only a public Dropbox app key, alongside or without the Microsoft one", { skip: process.platform === "win32" }, t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-dropbox-release-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "package.json"), "{}");
+  const file = path.join(dir, "dropbox-client-id");
+  const key = "fixturedropbox1";
+  const stage = env => spawnSync("bash", ["packaging/stage-mail-client.sh", dir], {
+    encoding: "utf8", env: { PATH: process.env.PATH, ...env },
+  });
+  // The last two are the shapes of an app key with its secret, and of an access token.
+  for (const id of ["invalid", key.slice(1), key.toUpperCase(), key + "\n", key + ":" + key, "sl.u." + key]) {
+    const result = stage({ UNSWITCH_DROPBOX_CLIENT_ID: id });
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes("UNSWITCH_DROPBOX_CLIENT_ID"));
+    assert.ok(!result.stderr.includes(id));
+    assert.ok(!fs.existsSync(file));
+  }
+  assert.equal(stage({ UNSWITCH_DROPBOX_CLIENT_ID: key, [option]: client }).status, 0);
+  assert.equal(fs.readFileSync(file, "utf8"), key);
+  assert.equal(fs.readFileSync(path.join(dir, "microsoft-mail-client-id"), "utf8"), client);
+  fs.unlinkSync(path.join(dir, "microsoft-mail-client-id"));
+  assert.equal(stage({}).status, 1, "a stale app key cannot silently enter an unconfigured release");
+
+  const entry = path.join(dir, "server", "env.ts");
+  fs.mkdirSync(path.dirname(entry));
+  fs.copyFileSync("server/env.ts", entry);
+  const loaded = role => execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval",
+    'await import(process.argv[1]); process.stdout.write(process.env.UNSWITCH_DROPBOX_CLIENT_ID || "");', pathToFileURL(entry).href,
+  ], { encoding: "utf8", env: { PATH: process.env.PATH, UNSWITCH_ROLE: role, TSX_DISABLE_CACHE: "1" } });
+  assert.equal(loaded("broker"), key);
+  assert.equal(loaded("runtime"), "");
+  fs.writeFileSync(file, key + "\nunsupported");
+  assert.equal(loaded("broker"), "");
+});

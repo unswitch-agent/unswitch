@@ -22,6 +22,7 @@ export const connectorWebTargets = {
   "imap-mail": ["imap.gmail.com", "smtp.gmail.com", "outlook.office365.com", "smtp-mail.outlook.com", "smtp.office365.com"],
   "caldav-calendar": [],
   "mac-calendar": [],
+  dropbox: ["dropbox.com", "*.dropbox.com", "*.dropboxapi.com", "*.dropboxusercontent.com"],
   "icloud-mail": ["www.icloud.com/mail", "imap.mail.me.com", "smtp.mail.me.com", "*.mail.icloud.com", "p*-mailws.icloud.com"],
   "icloud-calendar": ["www.icloud.com/calendar", "caldav.icloud.com", "*.caldav.icloud.com", "p*-caldav.icloud.com"],
   "icloud-drive": ["www.icloud.com/iclouddrive", "www.icloud.com/drive", "*.icloud-content.com", "p*-content.icloud.com"],

@@ -13,6 +13,7 @@
 #   SIGN_IDENTITY       a "Developer ID Application: ..." identity. Must be paired with INSTALLER_IDENTITY.
 #   INSTALLER_IDENTITY  a "Developer ID Installer: ..." identity. Must be paired with SIGN_IDENTITY.
 #   UNSWITCH_MICROSOFT_MAIL_CLIENT_ID  publisher's public app UUID for direct Outlook sign-in.
+#   UNSWITCH_DROPBOX_CLIENT_ID  publisher's public app key for direct Dropbox sign-in. Never the app secret.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

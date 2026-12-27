@@ -7,7 +7,7 @@ import { APP_IDS, type AppId, type Connection } from "./types/connections.ts";
 export const CONNECTION_GROUPS = {
   email: ["imap-mail", "icloud-mail", "proton-mail", "yahoo-mail", "gmail", "outlook"],
   calendar: ["mac-calendar", "caldav-calendar", "icloud-calendar", "google-calendar", "outlook"],
-  drive: ["google-drive", "onedrive", "icloud-drive"],
+  drive: ["google-drive", "onedrive", "icloud-drive", "dropbox"],
 } as const satisfies Record<string, readonly AppId[]>;
 
 type ConnectionGroup = keyof typeof CONNECTION_GROUPS;

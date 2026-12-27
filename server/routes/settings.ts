@@ -41,7 +41,7 @@ import {
 import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { DataTransferError, exportUserDataZip, importUserDataZip } from "../store/data-transfer.ts";
 import { clearConnections, signOutConnect } from "../connectors/composio/index.ts";
-import { clearAllDirectSecretsAsync, clearCalDavCaches, clearMacCalendarCaches } from "../connectors/direct/index.ts";
+import { clearAllDirectSecretsAsync, clearCalDavCaches, clearDropboxCaches, clearMacCalendarCaches } from "../connectors/direct/index.ts";
 import { disconnectAllMcp } from "../connectors/mcp.ts";
 import { hasActiveExtension, notifyPluginsLocaleChanged, notifyPluginsReset, publishExtensions } from "../core/plugins.ts";
 import { knownModel, providerIds } from "../core/providers.ts";
@@ -423,6 +423,7 @@ settingsRoutes.post("/reset", async (c) => {
     cancelAllSignIns();
     clearCalDavCaches();
     clearMacCalendarCaches();
+    clearDropboxCaches();
     let clearedHostPermissions = false;
     try {
       clearedHostPermissions = true;

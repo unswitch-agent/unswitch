@@ -112,7 +112,7 @@ it("all registered account connectors use the same signed Settings, card, reuse 
     };
     const hosted = !isDirectApp(app);
     const operations = hosted ? CATALOG_READ_TOOLS[app] :
-      app.includes("calendar") ? ["PROPFIND", "REPORT", "GET"] : ["search", "read", "readBatch", "listFolders", "attachment"];
+      app === "dropbox" ? ["list", "search", "read", "inspect", "versions", "sharing"] : app.includes("calendar") ? ["PROPFIND", "REPORT", "GET"] : ["search", "read", "readBatch", "listFolders", "attachment"];
     assert.ok(operations.length, app);
     const dispatch = (op: string, another = false) => tx.grants.run({ type: "req", id: 1, method: "connector.dispatch", chatId: "other" },
       channel, signal, () => hosted ? tx.connector("composio.callTool", {
