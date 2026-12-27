@@ -14,12 +14,14 @@ export const KNOWN_SECRET_LOG_RE =
   /\b(?:bot)?[0-9]{5,16}:[a-zA-Z0-9_-]{8,128}|\b(?:sk-(?:proj-|ant-)?|sk_(?:live|test)_|rk_(?:live|test)_|sk_[0-9a-f]{16,64}|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|xapp-|AIza|(?:AKIA|ASIA)[0-9A-Z]{16})[A-Za-z0-9_-]{0,256}\b/g;
 
 export const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/i;
-const AUTH_CANDIDATE_RE = /\b(Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/=-]{8,512})(?=$|[\s,;'"`<>)\]}\\])/gi;
+// A longer token is judged by its first 512 characters.
+const AUTH_CANDIDATE_RE =
+  /\b(Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/=-]{512}(?=[A-Za-z0-9._~+/=-])|[A-Za-z0-9._~+/=-]{8,512}(?=$|[\s,;'"`<>)\]}\\]))/gi;
 const AUTH_HEADER_PREFIX_RE = /(?:authorization|proxy-authorization)["']?\s*[:=]\s*["']?$/i;
 const PLAIN_ALPHA_WORD_RE = /^(?:[A-Z]?[a-z]+|[A-Z]+)$/;
 const STANDARD_B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
-const PRINTABLE_BASIC_CREDS_RE = /^[\x21-\x7e]{1,128}:[\x20-\x7e]{0,256}$/;
-const UNICODE_BASIC_CREDS_RE = /^[^\p{C}\ufffd]{1,128}:[^\p{C}\ufffd]{0,256}$/u;
+const PRINTABLE_BASIC_CREDS_RE = /^[\x21-\x7e]{1,128}:[\x20-\x7e]{0,384}$/;
+const UNICODE_BASIC_CREDS_RE = /^[^\p{C}\ufffd]{1,128}:[^\p{C}\ufffd]{0,384}$/u;
 
 const PLAIN_WORD_RE = /^(?:[A-Z]?[a-z]{1,24}(?:[A-Z]{1,4}[a-z]{0,24}){0,2}|[A-Z]{1,16}|[A-Za-z][0-9]{1,3}[A-Za-z]?|[0-9]{1,4})$/;
 const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -82,7 +84,6 @@ export function containsAuthHeaderSecret(text: string): boolean {
   }
   return false;
 }
-export const JWT_SECRET_RE = /(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,512}\.eyJ[A-Za-z0-9_-]{10,2048}\.[A-Za-z0-9_-]{10,512}(?=$|[^A-Za-z0-9_-])/i;
 export const SSN_SECRET_RE = /\b\d{3}-\d{2}-\d{4}\b/;
 export const SPACED_SSN_SECRET_RE = /\b\d{3}\s\d{2}\s\d{4}\b/;
 export const CPF_SECRET_RE = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/;
@@ -96,37 +97,25 @@ const isB64UrlChar = (code: number) =>
   code === 45 ||
   code === 95;
 
-/** Linear O(N) JWT detector anchored on `.eyJ` / `.eyj` (never backtracks on adversarial runs). */
+/**
+ * Linear O(N) JWT detector anchored on `.eyJ` / `.eyj` (never backtracks on adversarial runs). Parts can have any
+ * length. Every walk stops at a dot, so a character is read at most once per role: header, payload and signature.
+ */
 export function containsJwtSecret(text: string): boolean {
   const lower = text.toLowerCase();
   let pos = 0;
   while ((pos = lower.indexOf(".eyj", pos)) !== -1) {
     // Walk left for header segment (`eyj...`, >= 13 chars total).
     let start = pos;
-    let steps = 0;
-    while (start > 0 && steps < 520 && isB64UrlChar(lower.charCodeAt(start - 1))) {
-      start--;
-      steps++;
-    }
-    const headerLen = pos - start;
-    if (headerLen >= 13 && lower.startsWith("eyj", start) && (start === 0 || !isB64UrlChar(lower.charCodeAt(start - 1)))) {
+    while (start > 0 && isB64UrlChar(lower.charCodeAt(start - 1))) start--;
+    if (pos - start >= 13 && lower.startsWith("eyj", start)) {
       // Walk right from `.eyj` across payload segment (>= 13 chars), then `.` + signature (>= 10 chars).
       let mid = pos + 1;
-      let pSteps = 0;
-      while (mid < lower.length && pSteps < 2060 && isB64UrlChar(lower.charCodeAt(mid))) {
-        mid++;
-        pSteps++;
-      }
-      if (pSteps >= 13 && mid < lower.length && lower.charCodeAt(mid) === 46) {
-        let sigEnd = mid + 1;
-        let sSteps = 0;
-        while (sigEnd < lower.length && sSteps < 520 && isB64UrlChar(lower.charCodeAt(sigEnd))) {
-          sigEnd++;
-          sSteps++;
-        }
-        if (sSteps >= 10 && (sigEnd === lower.length || !isB64UrlChar(lower.charCodeAt(sigEnd)))) {
-          return true;
-        }
+      while (mid < lower.length && isB64UrlChar(lower.charCodeAt(mid))) mid++;
+      if (mid - pos - 1 >= 13 && lower.charCodeAt(mid) === 46) {
+        let end = mid + 1;
+        while (end < lower.length && end - mid - 1 < 10 && isB64UrlChar(lower.charCodeAt(end))) end++;
+        if (end - mid - 1 === 10) return true;
       }
     }
     pos += 4;

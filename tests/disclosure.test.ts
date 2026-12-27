@@ -1383,6 +1383,28 @@ test("auth-header and password prose prechecks avoid ordinary English false posi
     assert.throws(() => checkNote(credential, { by: "model", ownWords: credential }), NoteRefused, credential);
   }
 
+  // Long tokens, such as ones with many claims or a 4096-bit signature, are still tokens.
+  const random = (length: number) => Buffer.from(Array.from({ length }, (_, i) => (i * 7919 + (i >> 3) * 104729) % 251)).toString("base64url").slice(0, length);
+  const header = "eyJ" + random(40);
+  for (const [name, credential] of Object.entries({
+    "bearer 512": "Bearer " + random(512),
+    "bearer 513": "Bearer " + random(513),
+    "bearer 3000": "Authorization: Bearer " + random(3000),
+    "bearer in JSON": JSON.stringify({ headers: { Authorization: "Bearer " + random(1500) } }),
+    "basic with a long password": "Basic " + Buffer.from("fixture:" + random(2400)).toString("base64"),
+    "signature 683": `${header}.eyJ${random(300)}.${random(683)}`,
+    "payload 4000": `${header}.eyJ${random(4000)}.${random(342)}`,
+    "header 2000": `eyJ${random(2000)}.eyJ${random(300)}.${random(342)}`,
+  })) {
+    assert.equal(matchesSecretPattern(credential), true, name);
+    assert.equal(matchesSecretPattern(`Text before "${credential}" and after`), true, name);
+    assert.equal(deterministicDisclosureCheck({ outgoing: credential, intent: "", sources: [] }), "high", name);
+    assert.throws(() => checkNote(credential, { by: "model", ownWords: credential }), NoteRefused, name);
+  }
+  for (const plain of ["bearer " + "a".repeat(2000), "basic " + "word".repeat(400), "eyJ" + random(3000), `${random(900)}.${random(900)}.${random(900)}`]) {
+    assert.equal(matchesSecretPattern(plain), false, plain.slice(0, 24));
+  }
+
   for (const prose of [
     "Reset your password: click here",
     "Change your password: visit settings",

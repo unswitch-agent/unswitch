@@ -17,8 +17,8 @@ import { BRAND } from "../../shared/brand.ts";
 import {
   CNPJ_SECRET_RE,
   containsAuthHeaderSecret,
+  containsJwtSecret,
   CPF_SECRET_RE,
-  JWT_SECRET_RE,
   KNOWN_SECRET_TOKEN_CI_RE,
   PEM_PRIVATE_KEY_RE,
   SPACED_SSN_SECRET_RE,
@@ -75,7 +75,7 @@ function looksLikeSecret(text: string): boolean {
     SECRET_PHRASES.test(text) ||
     KNOWN_SECRET_TOKEN_CI_RE.test(text) ||
     PEM_PRIVATE_KEY_RE.test(text) ||
-    JWT_SECRET_RE.test(text) ||
+    containsJwtSecret(text) ||
     containsAuthHeaderSecret(text) ||
     SSN_SECRET_RE.test(text) ||
     SPACED_SSN_SECRET_RE.test(text) ||
