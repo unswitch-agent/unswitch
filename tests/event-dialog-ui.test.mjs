@@ -187,7 +187,7 @@ describe("how an event repeats", () => {
     assert.equal(labelled("Repeats").value, "week");
     assert.ok(named("Save", dialog()).disabled, "nothing is different yet");
     await enter(labelled("Repeats"), "weekday");
-    assert.match(words(), /may be like the others again/);
+    assert.match(words(), /may become like the others again/);
     await act(async () => choice("Only this one").click());
     assert.ok(named("Save", dialog()).disabled, "one of them has no rule of its own");
     await act(async () => choice("All of them").click());

@@ -17,7 +17,7 @@ import { sameSession, useApp } from "@/lib/store";
 import { setPage, type ShownAccount } from "./pageAccounts";
 import { changeProblem, pageApi } from "./pageApi";
 import { newTimeOf } from "./calendarVoice";
-import { EventRest, useEventRest } from "./EventRest";
+import { EventLinks, EventRest, useEventRest } from "./EventRest";
 import { deleteEvents } from "./heldEvents";
 import { latestRef } from "./moveEvent";
 import { OpenMail } from "./OpenMail";
@@ -85,6 +85,7 @@ function Details({ event, account, why, onClose }: { event: PageEvent; account?:
         {line(<CalendarDays className="size-4" />, [when(event), event.tag].filter(Boolean).join(" · "))}
         {details?.repeat && line(<Repeats className="size-4" />, rule(details.repeat, details.repeat.day))}
         {event.place && line(<MapPin className="size-4" />, event.place)}
+        <EventLinks rest={rest} />
         {notes && <p className="whitespace-pre-line text-ink [overflow-wrap:anywhere]">{notes}</p>}
         {details?.cut && <p className="ui-hint text-ink-3">{t("event.notes.cut")}</p>}
         <EventRest rest={rest} />
@@ -260,8 +261,9 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
             {event?.repeats === "series" && canRepeat && <p className="mt-1 ui-hint text-ink-3">{t(before.repeat ? "event.repeat.all" : "event.repeat.elsewhere")}</p>}</div>}
         {which === "all" && newRule && <Notice tone={rule ? "neutral" : "warn"}>{t(rule ? "event.repeat.changed" : "event.repeat.stop")}</Notice>}
         <Field label={t("event.place")} htmlFor={`${field}-place`}><TextInput id={`${field}-place`} value={form.place} maxLength={500} onChange={input => change({ place: input.target.value })} /></Field>
-        {notes && <Field label={t("event.notes")} hint={!fullNotes && t("event.notes.cut")} htmlFor={`${field}-notes`}><TextArea id={`${field}-notes`} value={form.notes} maxLength={maxNotes} readOnly={!fullNotes} onChange={input => change({ notes: input.target.value })} /></Field>}
+        {notes && <Field label={t("event.notes")} hint={!fullNotes && t("event.notes.cut")} htmlFor={`${field}-notes`}><TextArea id={`${field}-notes`} value={form.notes} maxLength={maxNotes} readOnly={!fullNotes} className={before.notes.length > 200 ? "min-h-48" : undefined} onChange={input => change({ notes: input.target.value })} /></Field>}
         {!event && places.length > 1 && <Field label={t("event.calendar")} htmlFor={`${field}-where`}><Select id={`${field}-where`} value={String(where)} onChange={value => setWhere(Number(value))}>{places.map((item, index) => <option key={index} value={index}>{item.name}</option>)}</Select></Field>}
+        <EventLinks rest={rest} />
         <EventRest rest={rest} />
         {mail && <OpenMail messageId={mail} disabled={busy || only.length > 0} onOpen={onClose} />}
         <button type="submit" hidden />
