@@ -7,7 +7,7 @@ import { admitAutomation } from "../engine/budget.ts";
 import { newId, user } from "../store/db.ts";
 import { createJobDefinition, createJobOccurrence, saveJobCheckpoint, updateJobOccurrence } from "../jobs/store.ts";
 import { readNoteAsync } from "../notes/store.ts";
-import type { TriggerEvent, TriggerMatch } from "../../shared/types/triggers.ts";
+import type { TriggerCursor, TriggerEvent, TriggerMatch } from "../../shared/types/triggers.ts";
 import { computeLocalNoteDiff, consumeSelfNoteWrite, digestNoteContent } from "./note-diff.ts";
 import {
   commitTriggers,
@@ -21,6 +21,12 @@ import {
 
 const MAX_SEEN_EVENT_IDS = 256;
 const SELF_LOOP_PAUSE_THRESHOLD = 2;
+
+/** Notes that an event was dealt with. Only the latest ones can come again. */
+function rememberEvent(cursor: TriggerCursor, eventId: string): void {
+  if (cursor.seenEventIds.includes(eventId)) return;
+  cursor.seenEventIds = [...cursor.seenEventIds, eventId].slice(-MAX_SEEN_EVENT_IDS);
+}
 
 export type TriggerEvalResult =
   | { status: "matched"; match: TriggerMatch; runId: string; modelCalls: 0 }
@@ -101,11 +107,12 @@ function finalizeMatchedOccurrence(
     now,
   );
 
-  if (occRes.occurrence.state === "queued") {
-    updateJobOccurrence(
+  let run = occRes.occurrence;
+  if (run.state === "queued") {
+    const started = updateJobOccurrence(
       userId,
-      occRes.occurrence.runId,
-      { revision: occRes.occurrence.revision },
+      run.runId,
+      { revision: run.revision },
       () => ({
         nextState: "running",
         transition: "trigger:evaluating",
@@ -114,10 +121,14 @@ function finalizeMatchedOccurrence(
       }),
       { now },
     );
+    if (started.ok) run = started.occurrence;
+  }
+  // Also picks up a run whose earlier attempt could not save its end.
+  if (run.state === "running") {
     updateJobOccurrence(
       userId,
-      occRes.occurrence.runId,
-      { revision: occRes.occurrence.revision },
+      run.runId,
+      { revision: run.revision },
       (occ) => {
         occ.summary = summary;
         return {
@@ -147,12 +158,7 @@ function finalizeMatchedOccurrence(
     const cur = triggers.cursors[triggerId];
     if (def) def.lastFiredAt = now;
     if (cur) {
-      if (!cur.seenEventIds.includes(eventId)) {
-        cur.seenEventIds.push(eventId);
-        if (cur.seenEventIds.length > MAX_SEEN_EVENT_IDS) {
-          cur.seenEventIds.splice(0, cur.seenEventIds.length - MAX_SEEN_EVENT_IDS);
-        }
-      }
+      rememberEvent(cur, eventId);
       cur.cursorToken = `cur_${now}_${eventId.slice(0, 12)}`;
       cur.lastCheckedAt = now;
       cur.consecutiveSelfLoops = 0;
@@ -222,7 +228,7 @@ export function evaluateTriggerEvent(
         c.baselineDigest = noteDigest;
         c.baselineContent = event.payload.afterContent;
       }
-      if (!c.seenEventIds.includes(event.eventId)) c.seenEventIds.push(event.eventId);
+      rememberEvent(c, event.eventId);
       if (c.consecutiveSelfLoops >= SELF_LOOP_PAUSE_THRESHOLD) trippedLoop = true;
     });
     if (trippedLoop) {
@@ -273,7 +279,7 @@ export function evaluateTriggerEvent(
       commitTriggers(userId, (t) => {
         const c = t.cursors[triggerId];
         if (c) {
-          c.seenEventIds.push(event.eventId);
+          rememberEvent(c, event.eventId);
           delete c.pendingDebounce;
           c.baselineContent = after;
           c.baselineDigest = digestNoteContent(after);
@@ -286,7 +292,7 @@ export function evaluateTriggerEvent(
     if (!hay.includes(def.predicate.titleContains.toLowerCase())) {
       commitTriggers(userId, (t) => {
         const c = t.cursors[triggerId];
-        if (c && !c.seenEventIds.includes(event.eventId)) c.seenEventIds.push(event.eventId);
+        if (c) rememberEvent(c, event.eventId);
       });
       return { status: "ignored", reason: "predicate-mismatch", modelCalls: 0 };
     }
@@ -308,6 +314,8 @@ export function evaluateTriggerEvent(
     const existing = cursor.pendingDebounce;
     const eligibleAt = existing ? existing.eligibleAt : now + def.debounceMs;
     if (now < eligibleAt) {
+      // The same text as at the last check. Mail and calendar changes have no digest and are always noted.
+      if (noteDigest !== undefined && existing?.afterDigest === noteDigest) return { status: "debounced", eligibleAt, modelCalls: 0 };
       commitTriggers(userId, (t) => {
         const c = t.cursors[triggerId];
         if (!c) return;
@@ -340,72 +348,79 @@ export function evaluateTriggerEvent(
   );
 }
 
-/** Polls watched built-in notes and flushes matured debounced trigger events. */
-export async function pollTriggers(userId: string, now = Date.now(), readNote = readNoteAsync): Promise<number> {
+/** Checks one watch as it is now. True when it fired. */
+async function pollTrigger(userId: string, triggerId: string, now: number, readNote: typeof readNoteAsync): Promise<boolean> {
   const state = user(userId);
-  const triggers = state.triggers;
-  if (!triggers?.definitions.length) return 0;
+  const def = state.triggers?.definitions.find((d) => d.id === triggerId);
+  const cursor = state.triggers?.cursors[triggerId];
+  if (!def?.enabled || def.paused || !cursor) return false;
 
+  if (!validateTriggerEnrollment(state, def.sourceKind, def.scope).ok) {
+    setTriggerPaused(userId, triggerId, true, "scope-revoked", now);
+    return false;
+  }
+  if (def.sourceKind !== "note-changed") {
+    // Notes are read again before delivery instead, in case an edit was undone.
+    const pending = cursor.pendingDebounce;
+    if (!pending || now < pending.eligibleAt) return false;
+    return finalizeMatchedOccurrence(
+      userId,
+      triggerId,
+      pending.eventId,
+      pending.summary,
+      pending.diffMarkdown ?? pending.summary,
+      pending.notePath ?? def.scope.notePath,
+      pending.afterDigest,
+      pending.afterContent,
+      now,
+    ).status === "matched";
+  }
+  const { notePath } = def.scope;
+  if (!notePath) return false;
+
+  const baseline = cursor.baselineDigest;
+  let doc: Awaited<ReturnType<typeof readNote>>;
+  try {
+    doc = await readNote(userId, notePath);
+  } catch {
+    // Only the note itself can be missing. A failed save below says nothing about it.
+    setTriggerPaused(userId, triggerId, true, "missing-or-moved-note", now);
+    return false;
+  }
+  const live = user(userId).triggers;
+  const active = live?.definitions.find((d) => d.id === triggerId);
+  const current = live?.cursors[triggerId];
+  if (!active?.enabled || active.paused || current?.baselineDigest !== baseline || !validateTriggerEnrollment(state, active.sourceKind, active.scope).ok) return false;
+  const digest = digestNoteContent(doc.content);
+  if (digest === baseline) {
+    if (current?.pendingDebounce) commitTriggers(userId, (t) => { delete t.cursors[triggerId]?.pendingDebounce; });
+    return false;
+  }
+  return evaluateTriggerEvent(userId, triggerId, {
+    eventId: `note:${notePath}:${doc.updatedAt}:${digest}`,
+    triggerId,
+    sourceKind: "note-changed",
+    detectedAt: now,
+    origin: "user",
+    payload: {
+      notePath,
+      beforeDigest: baseline,
+      afterDigest: digest,
+      beforeContent: current?.baselineContent ?? "",
+      afterContent: doc.content,
+    },
+  }, { now }).status === "matched";
+}
+
+/** Polls watched built-in notes and flushes matured debounced trigger events. Never rejects. */
+export async function pollTriggers(userId: string, now = Date.now(), readNote = readNoteAsync): Promise<number> {
   let fired = 0;
-  for (const def of triggers.definitions) {
-    if (!def.enabled || def.paused) continue;
-    const cursor = triggers.cursors[def.id];
-    if (!cursor) continue;
-
-    if (!validateTriggerEnrollment(state,def.sourceKind,def.scope).ok) {
-      setTriggerPaused(userId,def.id,true,"scope-revoked",now);
-      continue;
-    }
-    // Re-read Notes before delivery in case an edit was undone.
-    if (def.sourceKind !== "note-changed" && cursor.pendingDebounce && now >= cursor.pendingDebounce.eligibleAt) {
-      const pending = cursor.pendingDebounce;
-      const res = finalizeMatchedOccurrence(
-        userId,
-        def.id,
-        pending.eventId,
-        pending.summary,
-        pending.diffMarkdown ?? pending.summary,
-        pending.notePath ?? def.scope.notePath,
-        pending.afterDigest,
-        pending.afterContent,
-        now,
-      );
-      if (res.status === "matched") fired++;
-      continue;
-    }
-
-    if (def.sourceKind === "note-changed" && def.scope.notePath) {
-      try {
-        const baseline = cursor.baselineDigest;
-        const doc = await readNote(userId, def.scope.notePath);
-        const live = user(userId).triggers;
-        const active = live?.definitions.find(d => d.id === def.id);
-        if (!active?.enabled || active.paused || live?.cursors[def.id]?.baselineDigest !== baseline || !validateTriggerEnrollment(state,active.sourceKind,active.scope).ok) continue;
-        const digest = digestNoteContent(doc.content);
-        if (digest === baseline && cursor.pendingDebounce) {
-          commitTriggers(userId,t => { delete t.cursors[def.id]!.pendingDebounce; });
-        }
-        if (digest !== baseline) {
-          const ev: TriggerEvent = {
-            eventId: `note:${def.scope.notePath}:${doc.updatedAt}:${digest}`,
-            triggerId: def.id,
-            sourceKind: "note-changed",
-            detectedAt: now,
-            origin: "user",
-            payload: {
-              notePath: def.scope.notePath,
-              beforeDigest: cursor.baselineDigest,
-              afterDigest: digest,
-              beforeContent: cursor.baselineContent ?? "",
-              afterContent: doc.content,
-            },
-          };
-          const res = evaluateTriggerEvent(userId, def.id, ev, { now });
-          if (res.status === "matched") fired++;
-        }
-      } catch {
-        setTriggerPaused(userId, def.id, true, "missing-or-moved-note", now);
-      }
+  for (const { id } of user(userId).triggers?.definitions ?? []) {
+    try {
+      if (await pollTrigger(userId, id, now, readNote)) fired++;
+    } catch {
+      // What it was about to do is not saved, so the next check starts from the same place.
+      console.warn("[triggers] A check could not be saved");
     }
   }
   return fired;
@@ -439,11 +454,8 @@ export function observeProviderChanges(
         const res = evaluateTriggerEvent(userId, def.id, { ...base, sourceKind: row.kind, eventId,
           payload: { messageId: "watched message" } }, { now });
         // The first reply owns the pending summary. Suppress every additional reply in that batch.
-        if (res.status === "debounced" && cursor.pendingDebounce?.eventId !== eventId) {
-          commitTriggers(userId, t => {
-            const current = t.cursors[def.id]!;
-            current.seenEventIds = [...current.seenEventIds, eventId].slice(-MAX_SEEN_EVENT_IDS);
-          });
+        if (res.status === "debounced" && state.triggers?.cursors[def.id]?.pendingDebounce?.eventId !== eventId) {
+          commitTriggers(userId, t => rememberEvent(t.cursors[def.id]!, eventId));
         }
         continue;
       }

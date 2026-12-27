@@ -199,6 +199,8 @@ export const bg = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connect
   "schedule.onceAt": "Еднократно на {date}",
   "schedule.once": "Еднократно",
   "schedule.cron": "График по cron ({expression})",
+  "schedule.cronForm": "Полетата на cron приемат само цели числа, *, запетаи, - и /. Например: */15 8-18 * * 1-5.",
+  "schedule.impossibleDate": "Тази дата никога не настъпва. Изберете ден, който съществува в избрания месец.",
   "schedule.stopped": "Задачата спря, защото „{title}“ изисква вашето одобрение.",
   "schedule.currentRun": "Текущо изпълнение",
   "schedule.finish": "Текущото изпълнение ще завърши.",

@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { notificationKey, shouldSuppressNotification } from "../../shared/notification-dedup.ts";
-import type { JobReview, OperationClass } from "../../shared/types/jobs.ts";
+import type { JobReview, JobsState, OperationClass } from "../../shared/types/jobs.ts";
 import { newId, user } from "../store/db.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import {
@@ -11,6 +11,7 @@ import {
   commitJobs,
   ensureJobsState,
   findHandledRequest,
+  occurrenceIn,
   publishJobs,
   recordHandledRequest,
   requestCacheKey,
@@ -18,6 +19,13 @@ import {
 import { applyJobTransition, isTerminalJobState } from "./state-machine.ts";
 
 const DEFAULT_REVIEW_TTL_MS = 7 * 24 * 60 * 60_000;
+
+/** The review to edit inside a change that has already checked it exists. */
+function reviewIn(jobs: JobsState, reviewId: string): JobReview {
+  const rev = jobs.reviews.find((r) => r.reviewId === reviewId);
+  if (!rev) throw new Error("Review item was not found.");
+  return rev;
+}
 
 export function digestReviewContent(payloadPreview: string, destination: string, accountId?: string): string {
   return createHash("sha256")
@@ -45,8 +53,8 @@ export interface CreateJobReviewInput {
 export function createJobReview(userId: string, input: CreateJobReviewInput): JobReview | null {
   const state = user(userId);
   const jobs = ensureJobsState(state);
-  const occ = jobs.occurrences.find((o) => o.runId === input.runId);
-  if (!occ || isTerminalJobState(occ.state)) return null;
+  const run = jobs.occurrences.find((o) => o.runId === input.runId);
+  if (!run || isTerminalJobState(run.state)) return null;
   const now = input.now ?? Date.now();
   const review: JobReview = {
     reviewId: newId("rev"),
@@ -71,7 +79,8 @@ export function createJobReview(userId: string, input: CreateJobReviewInput): Jo
     ...(input.displayedAt !== undefined ? { displayedAt: input.displayedAt } : {}),
   };
 
-  commitJobs(userId, (nextJobs) => {
+  const occ = commitJobs(userId, (nextJobs) => {
+    const occ = occurrenceIn(nextJobs, input.runId);
     nextJobs.reviews.push(review);
     if (occ.state !== "waiting-approval") {
       applyJobTransition(occ, "waiting-approval", now);
@@ -80,6 +89,7 @@ export function createJobReview(userId: string, input: CreateJobReviewInput): Jo
       occ.updatedAt = now;
     }
     appendJobEvent(nextJobs, occ.runId, occ.revision, "review:created", "worker", input.kind, review.reviewId, now);
+    return occ;
   });
 
   const suppressed = shouldSuppressNotification({
@@ -95,8 +105,8 @@ export function markJobReviewDisplayed(userId: string, runId: string, reviewId: 
   const rev = state.jobs?.reviews.find((r) => r.runId === runId && r.reviewId === reviewId && r.state === "pending");
   if (!rev) return false;
   if (rev.displayedAt === undefined) {
-    commitJobs(userId, () => {
-      rev.displayedAt = now;
+    commitJobs(userId, (jobs) => {
+      reviewIn(jobs, reviewId).displayedAt = now;
     });
   }
   return true;
@@ -132,20 +142,22 @@ export function decideJobReview(userId: string, runId: string, input: JobDecisio
   const replay = findHandledRequest(jobs, cacheKey);
   if (replay) return { status: replay.status, body: replay.body as Record<string, unknown> };
 
-  const occ = jobs.occurrences.find((o) => o.runId === runId);
-  if (!occ) return { status: 404, body: { error: "Job occurrence was not found." } };
-  const rev = jobs.reviews.find((r) => r.reviewId === input.reviewId && r.runId === runId);
-  if (!rev) return { status: 404, body: { error: "Review item was not found." } };
+  const run = jobs.occurrences.find((o) => o.runId === runId);
+  if (!run) return { status: 404, body: { error: "Job occurrence was not found." } };
+  const review = jobs.reviews.find((r) => r.reviewId === input.reviewId && r.runId === runId);
+  if (!review) return { status: 404, body: { error: "Review item was not found." } };
 
   const now = input.now ?? Date.now();
   if (input.authorityValid === false) {
     return { status: 403, body: { error: "Current permissions do not authorize this action." } };
   }
-  if (occ.state !== "waiting-approval" || rev.state !== "pending") {
+  if (run.state !== "waiting-approval" || review.state !== "pending") {
     return { status: 409, body: { error: "Review is no longer active." } };
   }
-  if (rev.expiresAt <= now || (occ.deadlineAt ?? Infinity) <= now) {
+  if (review.expiresAt <= now || (run.deadlineAt ?? Infinity) <= now) {
     commitJobs(userId, (nextJobs) => {
+      const occ = occurrenceIn(nextJobs, runId);
+      const rev = reviewIn(nextJobs, input.reviewId);
       rev.state = "expired";
       if (!isTerminalJobState(occ.state)) {
         applyJobTransition(occ, "expired", now);
@@ -156,12 +168,12 @@ export function decideJobReview(userId: string, runId: string, input: JobDecisio
     publishJobs(userId);
     return { status: 410, body: { error: "This review has expired." } };
   }
-  if (occ.revision !== input.expectedRevision) {
+  if (run.revision !== input.expectedRevision) {
     return { status: 409, body: { error: "This job changed in another view. Refresh and review again." } };
   }
   if (input.via === "voice") {
     // Reject voice confirmations recorded before the review card was displayed!
-    if (rev.displayedAt === undefined || (input.recordedAt !== undefined && input.recordedAt < rev.displayedAt)) {
+    if (review.displayedAt === undefined || (input.recordedAt !== undefined && input.recordedAt < review.displayedAt)) {
       return {
         status: 403,
         body: { error: "Spoken confirmation cannot be accepted before the review card is displayed." },
@@ -175,6 +187,8 @@ export function decideJobReview(userId: string, runId: string, input: JobDecisio
   let responseBody: Record<string, unknown> = {};
   let cancelled = false;
   commitJobs(userId, (nextJobs) => {
+    const occ = occurrenceIn(nextJobs, runId);
+    const rev = reviewIn(nextJobs, input.reviewId);
     if (input.choice === "approve") {
       rev.state = "approved";
       rev.decidedAt = now;
@@ -257,29 +271,30 @@ export function controlJobOccurrence(
   const replay = findHandledRequest(jobs, cacheKey);
   if (replay) return { status: replay.status, body: replay.body as Record<string, unknown> };
 
-  const occ = jobs.occurrences.find((o) => o.runId === runId);
-  if (!occ) return { status: 404, body: { error: "Job occurrence was not found." } };
-  if (occ.revision !== input.expectedRevision) {
+  const run = jobs.occurrences.find((o) => o.runId === runId);
+  if (!run) return { status: 404, body: { error: "Job occurrence was not found." } };
+  if (run.revision !== input.expectedRevision) {
     return { status: 409, body: { error: "Job state changed. Reload and try again." } };
   }
   const now = input.now ?? Date.now();
   const hasUncertain = jobs.effects.some((e) => e.runId === runId && (e.state === "pending" || e.state === "uncertain"));
 
-  if (input.action === "resume" && (occ.quarantined || hasUncertain || occ.state !== "paused" ||
-      jobs.occurrences.some(o => o.jobId === occ.jobId && jobs.effects.some(e => e.runId === o.runId &&
+  if (input.action === "resume" && (run.quarantined || hasUncertain || run.state !== "paused" ||
+      jobs.occurrences.some(o => o.jobId === run.jobId && jobs.effects.some(e => e.runId === o.runId &&
         (e.state === "pending" || e.state === "uncertain"))))) {
     return {
       status: 409,
       body: { error: "Reconcile uncertain or quarantined effects before resuming this job." },
     };
   }
-  if (isTerminalJobState(occ.state) && input.action !== "reconcile") {
-    return { status: 409, body: { error: `Cannot ${input.action} a ${occ.state} job.` } };
+  if (isTerminalJobState(run.state) && input.action !== "reconcile") {
+    return { status: 409, body: { error: `Cannot ${input.action} a ${run.state} job.` } };
   }
 
   let responseBody: Record<string, unknown> = {};
   let invalidated = false;
   commitJobs(userId, (nextJobs) => {
+    const occ = occurrenceIn(nextJobs, runId);
     if (input.action === "pause") {
       if (hasUncertain) {
         applyJobTransition(occ, "uncertain", now);

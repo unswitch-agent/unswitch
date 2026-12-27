@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import type { BackgroundGoal } from "../shared/types.ts";
+import { emptyJobsState, type JobEffectState, type JobOrigin, type JobState } from "../shared/types/jobs.ts";
 import { prepareAndPersistEffect, settleEffectOutcome } from "../server/jobs/effects.ts";
+import { createJobReview } from "../server/jobs/reviews.ts";
 import { recoverJobsOnStartup } from "../server/jobs/runner.ts";
-import { createJobDefinition, createJobOccurrence, goalJobId, syncJobDefinitions, updateJobOccurrence } from "../server/jobs/store.ts";
+import { createJobDefinition, createJobOccurrence, goalJobId, syncJobDefinitions, trimJobsHistory, updateJobOccurrence } from "../server/jobs/store.ts";
 import { LOCAL_USER as uid, resetUser, user } from "../server/store/db.ts";
 import { trimHistory } from "../server/today/feed.ts";
 import { deleteCompletedToday, emptyToday } from "../server/today/store.ts";
@@ -101,4 +103,37 @@ test("a deleted watch keeps its name only while a draft it prepared is there", (
   createJobOccurrence(uid, jobId, "event");
   assert.ok(deleteTrigger(uid, second.id));
   assert.match(stored(), /surprise party/, "the prepared draft is still listed under its title");
+});
+
+test("the history keeps 200 finished runs, and of older ones only what is not settled", () => {
+  const { jobId } = createJobDefinition(uid, { origin: "chat", projectId: null, title: "Weekly project update", goal: "Review a private draft", trigger: { kind: "manual" } });
+  const { runId } = createJobOccurrence(uid, jobId, "draft")!.occurrence;
+  assert.ok(prepareAndPersistEffect(uid, { runId, stepId: "send", operationClass: "non-repeatable", targetRef: "alice@example.test", payload: secret }).ok);
+  createJobReview(uid, { runId, stepId: "review", kind: "approval", title: "Review", summary: "Draft", operationClass: "local-pure",
+    destination: "Private draft in Today", payloadPreview: secret });
+  const { definitions: [definition], occurrences: [run], reviews: [review], effects: [effect] } = structuredClone(user(uid).jobs!);
+
+  const jobs = emptyJobsState();
+  const add = (id: string, at: number, origin: JobOrigin, state: JobState, effectState: JobEffectState) => {
+    jobs.definitions.push({ ...definition!, jobId: "job_" + id, origin });
+    jobs.occurrences.push({ ...run!, runId: id, jobId: "job_" + id, state, completedAt: at });
+    jobs.reviews.push({ ...review!, runId: id, reviewId: "rev_" + id, state: state === "waiting-approval" ? "pending" : "approved" });
+    jobs.effects.push({ ...effect!, runId: id, effectId: "eff_" + id, state: effectState });
+  };
+  add("open", 0, "chat", "waiting-approval", "verified");
+  add("pending", 1, "chat", "cancelled", "pending");
+  add("uncertain", 2, "chat", "cancelled", "uncertain");
+  add("goal", 3, "today-goal", "completed", "verified");
+  add("watch", 4, "trigger", "completed", "verified");
+  for (let n = 0; n < 201; n++) add("done_" + n, 10 + n, "chat", "completed", "verified");
+  // Left behind by an earlier version, which dropped only the run.
+  jobs.effects.push({ ...effect!, runId: "gone", effectId: "eff_gone", state: "uncertain" }, { ...effect!, runId: "gone_too", state: "verified" });
+  trimJobsHistory(jobs);
+
+  const kept = ["open", "pending", "uncertain", ...Array.from({ length: 200 }, (_, n) => "done_" + (n + 1))];
+  assert.deepEqual(jobs.occurrences.map(o => o.runId), kept);
+  assert.deepEqual(jobs.reviews.map(r => r.runId), kept);
+  assert.deepEqual(jobs.effects.map(e => e.runId), [...kept, "gone"]);
+  assert.deepEqual(jobs.definitions.map(d => d.jobId), ["open", "pending", "uncertain", "goal", "watch", ...kept.slice(3)].map(id => "job_" + id),
+    "a goal or a watch keeps its definition until it is deleted");
 });
