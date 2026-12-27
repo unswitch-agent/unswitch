@@ -1,8 +1,10 @@
 import type { TileTone } from "@unswitch/cards/tiles";
 import { Brain, CalendarClock, CalendarDays, Files, FolderClosed, Hammer, Inbox, LayoutGrid, ListChecks, type LucideIcon, NotebookPen, PanelsTopLeft, Plug, Settings, SquarePen, Sun, Sunrise, Target, Wand } from "lucide-react";
-import { type AppTabName, type AppTileName, readStart, STARTER_LAYOUT, type StartLayout, type StartTab, type StartTileName, writeStart } from "@shared/start-layout";
-import { isTileId, type SavedTile, typeOfTile } from "@shared/tiles";
-import { type MessageKey, useT } from "@/lib/i18n";
+import { brandCopy } from "@shared/brand";
+import { PIN_ICONS, type PinIcon } from "@shared/pins";
+import { type AppTabName, type AppTileName, isAppTab, readStart, STARTER_LAYOUT, type StartLayout, type StartTab, type StartTileName, writeStart } from "@shared/start-layout";
+import { BUILT_IN_TILES, isBuiltInTile, isTileId, type SavedTile, typeOfTile } from "@shared/tiles";
+import { type MessageKey, useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { TYPE_ICONS, tilePath, useTileName } from "@/features/tiles/savedTiles";
 
@@ -44,6 +46,29 @@ export function usePlaces(): (name: StartTab | StartTileName) => Found | null {
     if (name === "canvas" && !canvas) return null;
     const { label, icon, to } = PLACES[name];
     return { name: t(label), icon, to };
+  };
+}
+
+/** The page an address is for. */
+export function pageAt(pathname: string): StartTab | undefined {
+  const [first = "", second, ...rest] = pathname.replace(/\/+$/, "").split("/").slice(1);
+  if (first === "tile" && second && !rest.length) return isTileId(second) ? second : undefined;
+  if (second !== undefined) return undefined;
+  if (isAppTab(first)) return first;
+  return Object.keys(BUILT_IN_TILES).filter(isBuiltInTile).find(id => tilePath(id) === `/${first}`);
+}
+
+export interface PinApp { pin: string; name: string; icon: PinIcon }
+
+/** What a view is called and looks like as an app of its own. Start is all of Unswitch, so it has that name. */
+export function usePinApps(): (view: StartTab) => PinApp | null {
+  const placeOf = usePlaces();
+  const locale = useLocale();
+  return view => {
+    const place = placeOf(view);
+    if (!place) return null;
+    const picture = place.saved ? typeOfTile(place.saved) : view;
+    return { pin: isBuiltInTile(view) ? view.slice("tile_".length) : view, name: view === "start" ? brandCopy(locale).name : place.name, icon: PIN_ICONS.find(icon => icon === picture) ?? "list" };
   };
 }
 

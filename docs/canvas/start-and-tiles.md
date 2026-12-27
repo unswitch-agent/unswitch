@@ -50,6 +50,15 @@ A plain word is a page or tile the app fills. A name starting with `tile_` is a 
 
 Until someone changes it, Start has eight tiles: the brief, Calendar, Inbox, chats, Tasks, files, notes and scheduled tasks. They fill whole rows on a phone and on a wide window. Places that are already in the menu, such as Settings, are left out, and anyone can add them.
 
+### A tab as an app of its own
+
+The pin beside the tabs gives the open one an icon and a window in the Dock, taskbar or Home Screen. A page that is not a tab has it on its row in the menu, and the search has it for every page. [The window with the steps](../../src/features/pin/PinDialog.tsx) installs it where the browser can be asked, in Chrome and Edge, and says where to find it in the others.
+
+- **Each pinned view has its own address,** such as `/app/notes/`, and its window runs all of Unswitch below it. Browsers tell apps apart by the part of the address they own. With one part shared by all, Chrome stopped offering a second view after the first was installed.
+- **The address is the only memory.** It says which view the window opens on and what **Back to Notes** leads to. Nothing is saved about pinned views, and removing one is the system's business.
+- **What the browser installs is public.** It reads the [name and picture](../../shared/pins.ts) without a sign-in, so the page puts them in the question. The answer has nothing the question didn't.
+- **Safari keeps each app's sign-in apart.** On the computer itself, the new app uses **Pair this browser**. On an iPhone there is no address bar to open a link in, so the locked screen takes a pasted one. It works once, for a minute, like every other sign-in link.
+
 ## 2. Tiles
 
 A tile has a type, a size and a tone. The [package](https://github.com/unswitch-agent/unswitch-cards) owns the schema, the preview at each size, the full view and the Markdown and spoken versions.
@@ -90,6 +99,7 @@ A tile has a type, a size and a tone. The [package](https://github.com/unswitch-
 | Saving, updating, schedules | [`server/tiles/`](../../server/tiles/store.ts), with the scheduled task in [`schedule.ts`](../../server/tiles/schedule.ts) |
 | Tabs and their motion | [`src/design/Pivot.tsx`](../../src/design/Pivot.tsx), [`src/app/Hub.tsx`](../../src/app/Hub.tsx) |
 | Which pages can be tabs or tiles | [`src/app/places.ts`](../../src/app/places.ts) |
+| Pinned views: addresses, steps, pictures | [`shared/pins.ts`](../../shared/pins.ts), [`src/features/pin/`](../../src/features/pin/PinDialog.tsx), [`scripts/app-icons.ts`](../../scripts/app-icons.ts) |
 | What the app's own tiles say | [`src/features/start/useOwnTiles.tsx`](../../src/features/start/useOwnTiles.tsx) |
 | Start, and tile pages | [`src/features/start/`](../../src/features/start/StartPage.tsx), [`src/features/tiles/`](../../src/features/tiles/TilePage.tsx) |
 
@@ -282,6 +292,7 @@ A chat card can ask for something. A tile only shows, so `DecisionCard`, `DraftC
 | T7 | Swipe between tabs with touch, a mouse, a trackpad and a keyboard, with reduced motion on and off. | The same page opens each time, and Back returns to the one before. |
 | T8 | Show a calendar on the page, then replace the account, sign out, or revoke the choice. | The page stops reading at once, its events are gone, and chat permissions are as they were. |
 | T9 | Turn off the network, or expire one of two accounts. | The other calendar still shows, and the page names the one that failed. |
+| T10 | Pin two tabs in Chrome, Edge, Safari and on an iPhone, open each from its icon, and follow a link to another page. | Each opens on its own page, stays in its own window, and leads back. |
 
 ## Open questions
 

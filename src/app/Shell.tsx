@@ -1,5 +1,5 @@
 import { PendingPermission } from "@/features/chat/DispatchPermissions";
-import { ErrorBoundary, lazyImport } from "@/design/ErrorBoundary";
+import { ErrorBoundary, lazyImport, OverlayErrorBoundary } from "@/design/ErrorBoundary";
 import { Wordmark } from "@/design/icons";
 import { cn, Dot, IconButton, StatusPill, useDialogFocus } from "@/design/ui";
 import { PluginSidePanels } from "@/lib/pluginUi";
@@ -9,6 +9,7 @@ import { useTodayAlerts } from "@/features/today/useTodayAlerts";
 import { modKey } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
+import { usePin } from "@/lib/pinned";
 import { useApp } from "@/lib/store";
 import { useVoiceCovers } from "@/lib/voiceLayout";
 import {
@@ -51,6 +52,9 @@ const ArtifactPanel = lazyImport(() => import("@/features/chat/ArtifactPanel"), 
 const NoteSideDrawer = lazyImport(() => import("@/features/notes/NoteSideDrawer"), m => m.NoteSideDrawer);
 const WallBehind = lazyImport(() => import("@/features/scene/WallBehind"), m => m.WallBehind);
 const PageCount = lazyImport(() => import("@/features/pages/PageCount"), m => m.PageCount);
+const PinDialog = lazyImport(() => import("@/features/pin/PinDialog"), m => m.PinDialog);
+const PinPage = lazyImport(() => import("@/features/pin/PinPage"), m => m.PinPage);
+const PinnedBar = lazyImport(() => import("@/features/pin/PinnedBar"), m => m.PinnedBar);
 const KeepCurrent = lazyImport(() => import("@/features/pages/KeepCurrent"), m => m.KeepCurrent);
 
 const CHAT_DRAG_MIME = "application/x-unswitch-chat";
@@ -97,16 +101,20 @@ function NavItem({
   label: string;
   badge?: React.ReactNode;
 }) {
+  const { pathname } = useLocation();
   return (
-    <NavLink
-      to={to}
-      onClick={closeNav}
-      className="menu-item"
-    >
-      {icon}
-      <span className="flex-1 truncate">{label}</span>
-      {badge}
-    </NavLink>
+    <div className="menu-row">
+      <NavLink
+        to={to}
+        onClick={closeNav}
+        className="menu-item"
+      >
+        {icon}
+        <span className="flex-1 truncate">{label}</span>
+        {badge}
+      </NavLink>
+      {pathname === to && <Suspense fallback={null}><PinPage path={to} /></Suspense>}
+    </div>
   );
 }
 
@@ -624,6 +632,8 @@ export function Shell() {
   const noteDrawerPath = useApp((s) => s.noteDrawerPath);
   const theme = useSceneTheme();
   const page = useRef<HTMLDivElement>(null);
+  const pin = usePin();
+  const pinning = useApp((s) => s.pinning);
   const plugins = useApp((s) => s.plugins);
   const enabledPluginIds = new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id));
   const location = useLocation();
@@ -674,6 +684,7 @@ export function Shell() {
 
       <div className="menu-beside">
         <main id="main" tabIndex={-1} className="safe-t flex min-w-0 flex-1 flex-col outline-none">
+          {pin && <ErrorBoundary compact resetKey={pin}><Suspense fallback={null}><PinnedBar pin={pin} /></Suspense></ErrorBoundary>}
           <div ref={page} className="relative min-h-0 flex-1">
             {!isChat && <div className="page-corner"><NavToggle /></div>}
             <ErrorBoundary variant="view" resetKey={`${location.pathname}${location.search}`}>
@@ -700,6 +711,7 @@ export function Shell() {
           </>
         )}
       </div>
+      {pinning && <OverlayErrorBoundary resetKey={pinning} onError={() => useApp.getState().set({ pinning: null })}><Suspense fallback={null}><PinDialog view={pinning} /></Suspense></OverlayErrorBoundary>}
       {theme && <ErrorBoundary compact resetKey={theme}><Suspense fallback={null}><WallBehind theme={theme} view={page} /></Suspense></ErrorBoundary>}
     </div>
   );

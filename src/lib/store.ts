@@ -40,6 +40,7 @@ import {
 } from "@shared/types";
 import type { DockSummary } from "@shared/docks";
 import { type Pages, type TasksPage, withNewer } from "@shared/pages";
+import type { StartTab } from "@shared/start-layout";
 import type { SavedTile } from "@shared/tiles";
 import { create } from "zustand";
 import { api, ApiError, clearRequestKey, isUnauthorizedError, setOnUnauthorized } from "./api";
@@ -127,6 +128,8 @@ interface State {
   setupOtherApp: { id: string; name?: string; connected?: boolean } | null;
   modelDialog: boolean;
   modelDialogProvider: string | null;
+  /** The view the person is pinning as an app of its own. */
+  pinning: StartTab | null;
   featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
   voiceFor: string | null;
   /** What this window asks the person, only while voice mode is open. See src/features/screen/confirm.ts. */

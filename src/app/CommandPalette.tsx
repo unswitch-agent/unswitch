@@ -1,12 +1,14 @@
 import { cn, useDialogFocus, Kbd } from "@/design/ui";
 import { relativeTime, sortChats } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
+import { usePin } from "@/lib/pinned";
 import { useApp } from "@/lib/store";
 import { isBuiltInTile } from "@shared/tiles";
-import { Brain, CalendarClock, CalendarDays, Files, FolderClosed, Inbox, LayoutGrid, ListChecks, MessageSquare, Moon, NotebookPen, PanelsTopLeft, Plug, Search, Settings, Sparkles, SquarePen, Sun, Wand } from "lucide-react";
+import { Brain, CalendarClock, CalendarDays, Files, FolderClosed, Inbox, LayoutGrid, ListChecks, MessageSquare, Moon, NotebookPen, PanelsTopLeft, Pin, Plug, Search, Settings, Sparkles, SquarePen, Sun, Wand } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
+import { pageAt, usePinApps } from "./places";
 
 interface Item {
   id: string;
@@ -29,6 +31,9 @@ export function CommandPalette() {
   const canvas = useApp((s) => s.settings.canvas === true);
   const start = useApp((s) => s.settings.start !== false);
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const pinned = usePin();
+  const appOf = usePinApps(), view = pageAt(pathname), app = view && appOf(view), pinName = app && app.pin !== pinned ? app.name : undefined;
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -64,6 +69,7 @@ export function CommandPalette() {
       { id: "skills", label: t("nav.skills"), icon: <Wand className="size-4" />, group: goToGroup, run: go("/skills") },
       { id: "personality", label: t("settings.nav.personality"), icon: <Sparkles className="size-4" />, group: goToGroup, run: go("/settings?section=personality") },
       { id: "settings", label: t("nav.settings"), icon: <Settings className="size-4" />, group: goToGroup, run: go("/settings") },
+      ...(view && pinName ? [{ id: "pin", label: t("pin.action", { name: pinName }), icon: <Pin className="size-4" />, group: goToGroup, run: () => useApp.getState().set({ pinning: view }) }] : []),
       {
         id: "theme",
         label: dark ? t("palette.switchLight") : t("palette.switchDark"),
@@ -94,7 +100,7 @@ export function CommandPalette() {
       ...actions.filter((a) => match(a.label)),
       ...tileItems.filter((tile) => match(tile.label)),
     ];
-  }, [chats, tiles, projects, canvas, start, query, navigate, locale, t]);
+  }, [chats, tiles, projects, canvas, start, query, navigate, locale, t, view, pinName]);
 
   useEffect(() => {
     setActive(0);

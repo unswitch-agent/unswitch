@@ -91,4 +91,10 @@ test("assets are sent compressed to browsers that accept it, and the compiled se
     assert.deepEqual([res.status, await res.text()], [404, "Not found."]);
   }
   assert.equal((await get("/settings")).status, 200);
+
+  const pinned = await get("/app/notes/manifest.webmanifest?name=Notes&icon=notes");
+  assert.deepEqual([pinned.status, pinned.headers.get("content-type"), pinned.headers.get("cache-control")], [200, "application/manifest+json", "no-store"]);
+  assert.equal((await pinned.json()).start_url, "/app/notes/");
+  assert.equal((await get("/app/other/manifest.webmanifest")).status, 404);
+  assert.match(await (await get("/app/notes/chat/c1")).text(), /<title>App/, "every address of a pinned view is the app");
 });

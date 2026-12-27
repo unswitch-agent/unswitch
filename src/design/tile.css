@@ -161,6 +161,7 @@ details[open] > summary:not(.list-none)::before { rotate: 90deg; }
 .menu-top .menu-toggle { box-shadow: none; }
 @media (width < 48rem) { .menu-top { height: 3.5rem; padding-left: 0.625rem; } }
 .menu-item { display: flex; width: 100%; min-height: 2.5rem; align-items: center; gap: 0.75rem; border-radius: 0.25rem; padding-inline: 0.625rem; color: var(--ink); font-size: 1rem; line-height: 1.25; text-align: start; transition: background-color 0.15s, color 0.15s; }
+.menu-row { position: relative; }
 .menu-item > svg { flex-shrink: 0; color: var(--ink-2); }
 .menu-item:hover { background: var(--hover); }
 .menu-item[aria-current="page"], .menu-item[data-current] { background: var(--tile-accent); color: #fff; }

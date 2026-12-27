@@ -10,7 +10,10 @@ import { startTestBroker } from "./broker-harness.ts";
 // Styles are the browser's business.
 registerHooks({ load: (url, context, next) => url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context) });
 
-export const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
+const page = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
+export const { window } = page;
+/** Opens the page on another device, which reaches the app by another address. */
+export const visit = url => page.reconfigure({ url });
 window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 window.HTMLElement.prototype.scrollTo ??= () => {};
 window.HTMLElement.prototype.scrollIntoView ??= () => {};
@@ -70,18 +73,19 @@ export const main = () => $("#main").textContent;
 export const named = (name, root = document) => [...root.querySelectorAll("button, a")].find(node => (node.getAttribute("aria-label") ?? node.textContent).trim() === name);
 export const press = async (name, root) => { const node = named(name, root); assert.ok(node, `Missing ${name}`); await act(async () => { node.focus(); node.click(); }); };
 
-export async function open(t, { path = "/", settings, today = view, ...state } = {}) {
+/** `base` is the address of a window that was pinned as one view. See shared/pins.ts. */
+export async function open(t, { path = "/", base = "/", settings, today = view, ...state } = {}) {
   const saved = db.resetUser(db.LOCAL_USER).settings;
   Object.assign(saved, { locale: "en", ...settings });
   const previous = app.getState();
   t.mock.method(api, "today", typeof today === "function" ? today : async () => today);
   app.setState({
     init: async () => {}, status: "ready", runtime: { version: "test" }, setup: { ...previous.setup, completed: true }, settings: { ...previous.settings, ...saved },
-    chats: waitingChats, tiles: builtIn, artifacts: [], projects: [], schedules: [], connections: [], plugins: [], providers: [], toasts: [], paletteOpen: false, navDocked: true,
+    chats: waitingChats, tiles: builtIn, artifacts: [], projects: [], schedules: [], connections: [], plugins: [], providers: [], toasts: [], paletteOpen: false, pinning: null, navDocked: true,
     today: view.summary, jobs: view.jobs.summary, pendingPermission: null, ...state,
   });
   const root = createRoot($("#root"));
   t.after(async () => { await act(async () => root.unmount()); app.setState(previous, true); });
-  await act(async () => root.render(el(Tooltip.Provider, null, el(MemoryRouter, { initialEntries: [path] }, el(App)))));
+  await act(async () => root.render(el(Tooltip.Provider, null, el(MemoryRouter, { basename: base, initialEntries: [path] }, el(App)))));
 }
 export const openStart = async (t, options) => { await open(t, options); await until(() => $(".start"), "Start is open"); };

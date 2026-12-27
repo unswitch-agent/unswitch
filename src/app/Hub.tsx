@@ -1,8 +1,8 @@
-import { Plus } from "lucide-react";
+import { Pin, Plus } from "lucide-react";
 import { type ComponentType, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { type Location, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import type { AppTabName, StartTab } from "@shared/start-layout";
-import { BUILT_IN_TILES, isBuiltInTile, isTileId } from "@shared/tiles";
+import { isBuiltInTile, isTileId } from "@shared/tiles";
 import { ErrorBoundary, lazyImport } from "@/design/ErrorBoundary";
 import { Pivot, type PivotTab } from "@/design/Pivot";
 import { IconButton, Spinner } from "@/design/ui";
@@ -10,10 +10,10 @@ import type { Room } from "@/features/scene/Room";
 import { SceneContext, useSceneTheme } from "@/features/scene/sceneContext";
 import { StartPage } from "@/features/start/StartPage";
 import { useLocale, useT } from "@/lib/i18n";
+import { usePin } from "@/lib/pinned";
 import { useApp } from "@/lib/store";
-import { tilePath } from "@/features/tiles/savedTiles";
 import { useMinute } from "@/features/tiles/useMinute";
-import { usePlaces, useStartLayout } from "./places";
+import { pageAt, usePinApps, usePlaces, useStartLayout } from "./places";
 import { useWaiting } from "./waiting";
 
 const PAGES: Record<AppTabName, ComponentType> = {
@@ -33,17 +33,6 @@ const TabsDialog = lazyImport(() => import("@/features/start/TabsDialog"), m => 
 const Scene = lazyImport(() => import("@/features/scene/Scene"), m => m.Scene);
 /** Pages that only read what the app already has, or one small request. */
 const LIGHT: readonly StartTab[] = ["start", "today", "projects"];
-
-const isPage = (name: string): name is AppTabName => Object.hasOwn(PAGES, name);
-
-/** The page an address is for. */
-function pageAt(pathname: string): StartTab | undefined {
-  const [first = "", second, ...rest] = pathname.replace(/\/+$/, "").split("/").slice(1);
-  if (first === "tile" && second && !rest.length) return isTileId(second) ? second : undefined;
-  if (second !== undefined) return undefined;
-  if (isPage(first)) return first;
-  return (Object.keys(BUILT_IN_TILES) as StartTab[]).find(id => isBuiltInTile(id) && tilePath(id) === `/${first}`);
-}
 
 /** The time and the day, across from the names. A phone already shows them. */
 function Now() {
@@ -67,13 +56,15 @@ function HubPage({ name, location }: { name: StartTab; location: Location | stri
 /** A page that a tile on Start opened over it. The address is the page's own, so it can be reloaded and shared. */
 const overStart = (state: unknown) => typeof state === "object" && state !== null && "over" in state && state.over === "start";
 
-/** Pages that can be tabs. One the person has across the top opens among the others, and any other opens by itself. */
+/** Pages that can be tabs. One the person has across the top opens among the others, and any other opens by itself. So does the one a window was pinned as. */
 export function Hub() {
   const t = useT();
   const navigate = useNavigate();
   const location = useLocation();
   const on = useApp(s => s.settings.start !== false);
   const placeOf = usePlaces();
+  const appOf = usePinApps();
+  const pin = usePin();
   const { layout, broken } = useStartLayout();
   const { count } = useWaiting();
   const [editing, setEditing] = useState(false);
@@ -102,7 +93,9 @@ export function Hub() {
     }] : [];
   });
   const isTab = tabs.some(tab => tab.id === here), open = theme && on && !isTab && stays !== null;
-  if (!on || !isTab && !open) return <HubPage key={here} name={here} location={location} />;
+  const alone = !!pin && here !== "start" && appOf(here)?.pin === pin;
+  if (!on || alone || !isTab && !open) return <HubPage key={here} name={here} location={location} />;
+  const current = open ? "start" : here, app = appOf(current);
   const close = () => void (overStart(location.state) ? navigate(-1) : navigate("/start", { replace: true }));
   const stage = theme ? {
     covered: !!open, above: setAbove,
@@ -112,8 +105,10 @@ export function Hub() {
   } : undefined;
   return (
     <SceneContext value={scene}>
-      <Pivot label={t("tabs.label")} tabs={tabs} current={open ? "start" : here} stage={stage} onSettle={tab => void navigate(tab.to, { replace: true })}
-        actions={<><Now />{!broken && <IconButton label={t("tabs.edit")} onClick={() => setEditing(true)}><Plus className="size-5" /></IconButton>}</>} />
+      <Pivot label={t("tabs.label")} tabs={tabs} current={current} stage={stage} onSettle={tab => void navigate(tab.to, { replace: true })}
+        actions={<><Now />
+          {app && app.pin !== pin && <IconButton label={t("pin.action", { name: app.name })} onClick={() => useApp.getState().set({ pinning: current })}><Pin className="size-5" /></IconButton>}
+          {!broken && <IconButton label={t("tabs.edit")} onClick={() => setEditing(true)}><Plus className="size-5" /></IconButton>}</>} />
       {editing && <Suspense fallback={null}><TabsDialog onClose={() => setEditing(false)} /></Suspense>}
     </SceneContext>
   );

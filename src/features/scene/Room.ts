@@ -1,5 +1,6 @@
 // Start in the lit themes: its tiles stand on the wall that is behind every page. The app's own tiles, links and pages stay what they are.
 // This puts them in one picture with the slabs and shadows that Light draws, and moves everything in the same frame, so words never slide off their tile.
+import { ownPath } from "@shared/pins";
 import { type Light, SLAB_NUMBERS, theLight } from "./light";
 import type { SceneTheme } from "./looks";
 import { clamp, each, mix, put, type Rgb, spring, toScreen } from "./numbers";
@@ -479,7 +480,7 @@ export class Room extends Wall {
   /** The page at `path` is ready to be the back of the tile that opens it. */
   show(page: HTMLElement, path: string) {
     const asked = this.open?.busy === "open" && !this.open.page ? this.open : null;
-    const link = [...this.slabs.values()].find(({ el }) => el?.querySelector("a.uc-open")?.getAttribute("href") === path);
+    const link = [...this.slabs.values()].find(({ el }) => ownPath(el?.querySelector("a.uc-open")?.getAttribute("href") ?? "") === path);
     const slab = asked ?? (this.open?.busy === "back" ? this.open : link) ?? new Slab(null, "paper");
     if (this.open && this.open !== slab) this.landed(this.open);
     if (slab.page && slab.page !== page) slab.page.remove();

@@ -132,11 +132,11 @@ export function StartPage() {
   });
   /** In the lit themes a tab slides in, and any other page opens on the back of its tile. */
   const open = (event: MouseEvent) => {
-    const pressed = pressedTile(event), room = scene?.room.current, as = pressed && scene?.opensAs(pressed.link.pathname);
+    const pressed = pressedTile(event), room = scene?.room.current, as = pressed && scene?.opensAs(pressed.to.pathname);
     if (!pressed || !room || !as || as === "page") { openTile(event, to => void navigate(to)); return; }
     event.preventDefault();
     if (as === "back") room.take(pressed.tile);
-    void navigate(pressed.link.pathname + pressed.link.search, as === "back" ? { state: { over: "start" } } : undefined);
+    void navigate(pressed.to, as === "back" ? { state: { over: "start" } } : undefined);
   };
   const root = useRef<HTMLDivElement>(null);
   const named = (name: StartTileName) => ({ name, words: [label(name)], open: () => {

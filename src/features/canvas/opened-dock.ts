@@ -2,6 +2,7 @@
 import type { ChatMessage } from "@shared/types";
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
+import { ownPath } from "@shared/pins";
 import { api } from "@/lib/api";
 import { askedHere } from "@/lib/dock-link";
 import { useApp } from "@/lib/store";
@@ -22,7 +23,7 @@ export function useOpenedDock(chatId: string, messages: readonly ChatMessage[], 
     const fresh = messages.flatMap(openedDocks).filter(id => !known.has(id));
     for (const id of fresh) known.add(id);
     const id = fresh.at(-1);
-    const free = () => askedHere.has(chatId) && document.visibilityState === "visible" && !useApp.getState().drafts[chatId]?.trim() && window.location.pathname === `/chat/${chatId}`;
+    const free = () => askedHere.has(chatId) && document.visibilityState === "visible" && !useApp.getState().drafts[chatId]?.trim() && ownPath(window.location.pathname) === `/chat/${chatId}`;
     if (!id || docked || !free()) return;
     void api.readDock(id).then(dock => { if (dock.chatId === chatId && free()) void navigate(`/canvas/${id}`); }, () => undefined);
   }, [chatId, docked, loaded, messages, navigate]);

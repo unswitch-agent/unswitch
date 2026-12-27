@@ -3,7 +3,7 @@ import { isLoopbackHost } from "@shared/http-target";
 import { startThemeOf, themeChoiceFor, themeColorOf } from "@shared/types";
 import { ErrorBoundary, lazyImport, OverlayErrorBoundary } from "@/design/ErrorBoundary";
 import { Logo } from "@/design/icons";
-import { Button, Spinner } from "@/design/ui";
+import { Button, Field, Spinner, TextInput } from "@/design/ui";
 import { ChatPage } from "@/features/chat/ChatPage";
 import { t, useLocale, useT } from "@/lib/i18n";
 import { api, ApiError } from "@/lib/api";
@@ -12,8 +12,10 @@ import { proofMarker } from "@/lib/browserProof";
 import { PluginGlobalOverlays } from "@/lib/pluginUi";
 import { keepLook, REQUEST_KEY_STORAGE, STORAGE_KEYS, writeString } from "@/lib/storage";
 import { useApp } from "@/lib/store";
-import { Suspense, useEffect, useState } from "react";
+import { type FormEvent, Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
+import { pinHome } from "@shared/pins";
+import { usePin } from "@/lib/pinned";
 import { Shell } from "./Shell";
 import { Toasts } from "./Toasts";
 
@@ -58,6 +60,37 @@ function useAppearance() {
     media.addEventListener("change", applyTheme);
     return () => media.removeEventListener("change", applyTheme);
   }, [theme, color, textSize, locale, ready]);
+}
+
+/** Signs in with a link that can't be opened here: an app on the Home Screen has no address bar, and nothing of Safari's sign-in. */
+function PasteLink() {
+  const t = useT();
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const key = /(?:^|[#&])k=([a-f0-9]{64})$/.exec(text.trim())?.[1];
+    if (!key) { setError(t("splash.pasteInvalid")); return; }
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.openSession(key);
+      await useApp.getState().init();
+    } catch (err) {
+      setError(err instanceof ApiError && err.message || t("splash.pairFailed"));
+    } finally { setBusy(false); }
+  };
+  return (
+    <form className="mt-6 w-full max-w-sm text-left" onSubmit={event => void submit(event)}>
+      <Field label={t("splash.pasteLabel")} htmlFor="sign-in-link" hint={t("splash.pasteHint")} error={error}>
+        <div className="flex gap-2">
+          <TextInput id="sign-in-link" className="min-w-0 flex-1" value={text} onChange={event => setText(event.target.value)} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} />
+          <Button type="submit" className="h-11" loading={busy} disabled={busy || !text.trim()}>{t("splash.pasteButton")}</Button>
+        </div>
+      </Field>
+    </form>
+  );
 }
 
 function Splash({ offline, locked, pairingError }: { offline?: boolean; locked?: boolean; pairingError?: string | null }) {
@@ -125,6 +158,7 @@ function Splash({ offline, locked, pairingError }: { offline?: boolean; locked?:
                 {recoveryError}
               </p>
             )}
+            {!isLoopback && <PasteLink />}
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               {isLoopback && (
                 <Button onClick={() => void handleRecover()} disabled={recovering}>
@@ -163,11 +197,13 @@ function PageFallback() {
   );
 }
 
-/** The address with no page. Opening the app goes to Start, unless the person turned it off. New chat, pressed later, stays a new chat. */
+/** The address with no page. Opening the app goes to Start, unless the person turned it off, and a pinned window goes to its view. New chat, pressed later, stays a new chat. */
 function Home() {
   const start = useApp((s) => s.settings.start !== false);
+  const pin = usePin();
   const { key, search } = useLocation();
-  return start && key === "default" && !search ? <Navigate to="/start" replace /> : <ChatPage />;
+  const first = pin && pin !== "start" ? pinHome(pin) : start ? "/start" : null;
+  return first && key === "default" && !search ? <Navigate to={first} replace /> : <ChatPage />;
 }
 
 export function App() {

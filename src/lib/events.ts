@@ -34,6 +34,7 @@ import { api, invalidateListenerProof, isUnauthorizedError } from "./api";
 import { replaceLiveOwner } from "./live-owner";
 import { clearLiveReviews, isRetiredLiveSession, receiveLiveReview, retireLiveReview } from "./live-reviews";
 import { clearLiveTranscripts, receiveLiveTranscript } from "./live-transcripts";
+import { BASE } from "./pinned";
 import { dispatchPluginEvent } from "./pluginEvents";
 import { screenRequested } from "./screenEvents";
 import { resetBrowserData } from "./storage";
@@ -225,7 +226,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       // The server keeps the requesting browser's session alive while revoking all other browsers;
       // preserve this origin's request key so the reload does not lock out the browser that asked.
       resetBrowserData(event.installId);
-      window.location.replace("/");
+      window.location.replace(`${BASE}/`);
       return;
     case "chat.upsert":
       set((s) => {
@@ -368,7 +369,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
           alert.close();
           window.focus();
           window.location.hash = "";
-          window.history.pushState({}, "", `/chat/${encodeURIComponent(event.chatId)}`);
+          window.history.pushState({}, "", `${BASE}/chat/${encodeURIComponent(event.chatId)}`);
           window.dispatchEvent(new PopStateEvent("popstate"));
         };
       } catch {

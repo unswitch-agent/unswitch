@@ -20,6 +20,7 @@
 .pivot-now { color: var(--ink-2); font-size: 0.875rem; line-height: 1.35; text-align: end; }
 .pivot-now strong { display: block; color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
 @container pivot (width < 60rem) { .pivot-now { display: none; } }
+@container pivot (width < 48rem) { .pivot-actions { gap: 0; } }
 /* The day is across from the names, so a page does not say it again. */
 @container pivot (width >= 60rem) { .page-date { display: none; } .page-head:has(.page-date):not(:has(button, a)) { display: none; } }
 

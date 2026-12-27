@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Pin a page as its own app.** Calendar, Inbox, Tasks, Notes or any other page can have its own icon in the Dock, taskbar or Home Screen. Press the pin beside the tabs, or on the page's row in the menu, and follow the steps for your browser. The new window always opens on that page. All of Unswitch works in it, with a way back at the top. A new app on an iPhone can now sign in with a pasted link.
 - **Events show everything, and can repeat.** Open an event on the Calendar page to see its notes, who takes part and what they answered, how it repeats and a button to join the meeting. Under **Repeats**, make a new event or one in Mac Calendar, iCloud or CalDAV come back every day, week, month or year, or by your own rule, and choose when it stops. New Google Calendar events can repeat too.
 
 ## v0.1.23

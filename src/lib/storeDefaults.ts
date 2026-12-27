@@ -33,6 +33,7 @@ import {
   type ThinkingEffort,
 } from "@shared/types";
 import type { Pages, TasksPage } from "@shared/pages";
+import type { StartTab } from "@shared/start-layout";
 import type { SavedTile } from "@shared/tiles";
 import { readString, STORAGE_KEYS } from "./storage";
 
@@ -89,6 +90,7 @@ export interface FreshSensitiveState {
   setupOtherApp: { id: string; name?: string; connected?: boolean } | null;
   modelDialog: boolean;
   modelDialogProvider: string | null;
+  pinning: StartTab | null;
   featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
   pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
   voiceFor: string | null;
@@ -165,6 +167,7 @@ export function createFreshSensitiveState(): FreshSensitiveState {
     setupOtherApp: null,
     modelDialog: false,
     modelDialogProvider: null,
+    pinning: null,
     featureReview: undefined,
     pendingPermission: null,
     voiceFor: null,

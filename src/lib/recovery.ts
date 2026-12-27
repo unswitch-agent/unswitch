@@ -1,4 +1,5 @@
 import { storageKey } from "../../shared/brand.ts";
+import { ownPath } from "../../shared/pins.ts";
 import { clearRecoverableUiStorage, type RemovableStorage } from "./storage.ts";
 
 export const RECOVERY_WINDOW_MS = 60_000;
@@ -66,7 +67,7 @@ function resolveLocalStorage(storage?: RemovableStorage): RemovableStorage | und
 function currentRoutePath(loc?: Pick<RecoveryLocation, "pathname" | "search" | "hash">): string {
   // Loop detection runs before pairing. Keep only a static route group and a numeric
   // tab index, never chat IDs, project names, arbitrary query values or fragments.
-  const path = loc?.pathname || "/";
+  const path = ownPath(loc?.pathname || "/");
   const group = path === "/" ? "/" :
     /^\/(?:setup|today|chat|files|projects|connections|skills|memory|notes|schedules|settings)(?=\/|$)/.exec(path)?.[0] ?? "/other";
   const tab = new URLSearchParams(loc?.search).get("tab");

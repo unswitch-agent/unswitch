@@ -8,13 +8,14 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { App } from "./app/App";
+import { BASE } from "./lib/pinned";
 import { installPreloadRecovery } from "./lib/recovery";
 
 installPreloadRecovery();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={BASE || "/"}>
       <Tooltip.Provider delayDuration={400} skipDelayDuration={200}>
         <App />
       </Tooltip.Provider>

@@ -136,7 +136,7 @@ export const HARMLESS: ReadonlySet<string> = new Set<Key>([
   "tile.words.board", "tile.words.back", "tile.words.details", "tile.words.dayOf",
   "mail.write", "mail.reply", "chat.placeholderReply", "mail.replyAll", "mail.forward", "browser.navigation.forward", "mail.folderRefresh", "mail.searchAll", "mail.searchFolder", "mail.searchClear",
   "write.addCopy", "write.underline", "notes.fmtBold", "notes.fmtItalic", "notes.fmtLink", "notes.fmtList", "notes.fmtOrderedList", "notes.fmtQuote", "notes.fmtH1", "notes.fmtH2", "notes.fmtH3",
-  "event.new", "start.edit", "start.add", "start.showAll", "tabs.edit", "pages.inbox.add", "pages.inbox.manage", "pages.calendar.add", "pages.calendar.manage",
+  "event.new", "start.edit", "start.add", "start.showAll", "tabs.edit", "pin.action", "pages.inbox.add", "pages.inbox.manage", "pages.calendar.add", "pages.calendar.manage",
   "notes.newNote", "notes.newNoteTitle", "notes.backToList", "memory.addAction", "memory.addModal.title", "schedules.newTask", "schedules.createModalTitle",
   "projects.new", "nav.newProject", "chatMenu.newProjectOption", "projects.backToProjects", "today.newGoal", "today.listen", "canvas.back", "chat.backToChat",
   "chat.activity.showPanel", "chat.activity.hidePanel", "chat.activity.showMore", "chat.activity.showLess",

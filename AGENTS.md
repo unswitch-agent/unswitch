@@ -30,6 +30,7 @@ Never commit real personal email addresses, personal domains, real OAuth/Composi
 | Policy kernel, ABI bridge & proofs | `rust/rust-toolchain.toml`, `rust/.cargo/mutants.toml`, `rust/policy-kernel/src/lib.rs` (`POLICY_ABI_VERSION`), `scripts/generate-policy-bridge.mjs`, `scripts/generate-policy-rules.mjs`, `scripts/generate-tool-policy-manifest.mjs`, `scripts/tool-kernel-decisions.ts`, `scripts/build-policy-kernel.mjs`, `scripts/verify-policy-kernel.mjs`, `scripts/check-cargo-mutants.mjs`, `scripts/policy-proof-key.mjs` (inputs that let CI skip the long checks), `formal/decision-tables.json`, `formal/tool-policy-manifest.json`, `formal/invariants.json` |
 | macOS sandbox profiles | `server/security/process-sandbox.ts` (`ALL_MAC_PROFILES`) |
 | Tile types, previews at each size & tabs | `@unswitch/cards/tiles` (types, schemas, faces), `shared/tiles.ts`, `shared/cards.ts`, `shared/start-layout.ts`, `server/tiles/`, `src/app/places.ts` |
+| Views pinned as apps of their own | `shared/pins.ts` (addresses, what the browser installs), `src/features/pin/`, `scripts/app-icons.ts` (run it after changing a tab's icon or color) |
 | What the app reads for its own pages, without a model | `server/broker/page-reads.ts` (apps and operations for each page), `server/pages/`, `shared/pages.ts`, `src/features/pages/` |
 | What one press on those pages may change | `server/broker/page-changes.ts`, `shared/page-changes.ts`, `server/pages/{mail,event}-changes.ts` |
 | What a page sends along with a chat message | `shared/chat-about.ts`, `server/pages/context.ts` |

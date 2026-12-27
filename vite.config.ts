@@ -6,6 +6,7 @@ import { defineConfig, type Plugin } from "vite";
 import { compileServer, compressAssets } from "./scripts/build-output.ts";
 import { earlyTexts, initialJavaScriptGzip } from "./scripts/frontend-budget.ts";
 import { BRAND, brandCopy, envName } from "./shared/brand.ts";
+import { pinManifest } from "./shared/pins.ts";
 import { buildSecurityHeadersRecord } from "./shared/security-headers.ts";
 import { later } from "./src/locales/en/later.ts";
 
@@ -36,6 +37,20 @@ const buildOutput: Plugin = {
   },
 };
 
+/** The same answer as server/static-spa.ts gives in production. */
+const pinManifests: Plugin = {
+  name: "pin-manifests",
+  apply: "serve",
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      const manifest = pinManifest(new URL(req.url ?? "/", "http://localhost"));
+      if (!manifest) return next();
+      res.setHeader("Content-Type", "application/manifest+json");
+      res.end(JSON.stringify(manifest));
+    });
+  },
+};
+
 const brandHtmlPlugin = (): Plugin => ({
   name: "brand-html-meta",
   transformIndexHtml(html) {
@@ -50,7 +65,7 @@ const brandHtmlPlugin = (): Plugin => ({
 export default defineConfig(({ command }) => {
   const isServe = command === "serve";
   return {
-    plugins: [react(), tailwindcss(), brandHtmlPlugin(), frontendBudget, buildOutput],
+    plugins: [react(), tailwindcss(), brandHtmlPlugin(), pinManifests, frontendBudget, buildOutput],
     ...(isServe ? { html: { cspNonce: devCspNonce } } : {}),
     resolve: {
       alias: {
