@@ -354,6 +354,8 @@ it("reads and searches a text file that mentions the PDF marker, and still recog
     ["download", "application/octet-stream", pdf, /Walrus invoice/],
     ["invoice.docx", "application/octet-stream", pdf, /Walrus invoice/],
   ] as const) {
+    // Windows itself has no process sandbox to read a PDF in. There, the app does this inside WSL2.
+    if (bytes === pdf && process.platform === "win32") continue;
     // Mail names every file it offers, and one without a known type is not read at all.
     if (name !== "download") assert.match((await readTemporaryFiles([{ name, mime }], async () => Buffer.from(bytes), {})).text, text, name);
     const file = storeChatFile(state, mine.id, name, mime, Buffer.from(bytes), "upload");
