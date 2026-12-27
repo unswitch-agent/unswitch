@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { HardwareProfile } from "../../shared/local-llm.ts";
+import { wrapLocalLlmCommand } from "../security/process-sandbox.ts";
+import { verifyPackagedBinary } from "../security/sealed-binary.ts";
 
 const exec = promisify(execFile);
 
@@ -86,6 +88,30 @@ export function freeDiskSpaceBytes(targetDir: string): number {
   } catch {
     return 0;
   }
+}
+
+/** Asks the runner, confined as it is when it runs a model, which devices it can use. */
+export async function listRunnerDevices(binary: string, dataDir: string): Promise<string> {
+  const verified = await verifyPackagedBinary(binary, "local-llm.sha256", "com.unswitch.local-llm");
+  if (!verified) throw new Error("Local LLM binary verification failed.");
+  const socketDir = fs.mkdtempSync(path.join(os.tmpdir(), "usw-llm-"));
+  try {
+    const { command, args, env } = wrapLocalLlmCommand(verified, ["--list-devices"], {}, { socketDir, dataDir });
+    const { stdout } = await exec(command, args, { cwd: socketDir, env, timeout: 15_000 });
+    return stdout;
+  } finally {
+    fs.rmSync(socketDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The profile without its graphics card, unless the runner lists a device with memory of its own, for example
+ * `  CUDA0: NVIDIA GeForce RTX 4090 (24564 MiB, 24210 MiB free)`. A math library is listed with 0 MiB.
+ */
+export function hardwareForRunner(found: HardwareProfile, listed: string): HardwareProfile {
+  if (/^\s+\w+: .*\([1-9]\d* MiB, \d+ MiB free\)\s*$/m.test(listed)) return found;
+  const { gpuName: _name, vramBytes: _memory, ...rest } = found;
+  return { ...rest, accelerator: "cpu" };
 }
 
 interface StaticHardwareProbe {

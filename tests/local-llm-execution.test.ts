@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -25,7 +25,7 @@ import { RunSession, type SystemPromptSection } from "../server/engine/session.t
 import { FILE_TOOLS } from "../server/files/tools.ts";
 import { buildLlamaServerArgs, LocalLlmService, resolveLocalContextSize, resolveLocalIdleUnloadMs } from "../server/local-llm/service.ts";
 import { buildLocalOpenAiPayload, extractLocalLlmErrorDiagnostics } from "../server/local-llm/openai-payload.ts";
-import { inspectLocalHardware } from "../server/local-llm/hardware.ts";
+import { hardwareForRunner, inspectLocalHardware, listRunnerDevices } from "../server/local-llm/hardware.ts";
 import { streamLocalCompletionOverSocket } from "../server/local-llm/sse-stream.ts";
 import { captureWeightsIdentity, verifyWeightsUnchanged } from "../server/models/weights-lock.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
@@ -1662,6 +1662,29 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     assert.equal(unloaded, 1);
   });
 
+  it("says how a runner that crashed ended, and leaves nothing of it behind", { skip: process.platform === "win32", timeout: 20_000 }, async (t) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-crash-")));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const service = new LocalLlmService(dir, () => assert.fail("unexpected download"));
+    t.after(() => service.shutdown());
+    const socketDir = path.join(dir, "socket");
+    fs.mkdirSync(socketDir);
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "pipe"] });
+    t.after(() => child.kill("SIGKILL"));
+    const server: NonNullable<LocalLlmService["active"]> = {
+      spec: LOCAL_LLM_CATALOG[0]!, weightsPath: "", weightsIdentity: { dev: 0, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0, uid: 0 },
+      socketPath: path.join(socketDir, "s.sock"), socketDir, child, stderrTail: [], exited: false,
+      idleTimer: setTimeout(() => undefined, 0), idleUnloadMs: 60_000,
+    };
+    service["followRunner"](server, child);
+    service["active"] = server;
+    child.kill("SIGKILL");
+    await once(child, "exit");
+    assert.equal(service["active"], null);
+    assert.match(server.exitError?.message ?? "", /SIGKILL/);
+    assert.equal(fs.existsSync(socketDir), false);
+  });
+
   it("leaves no model loaded when it is unloaded while it starts", { timeout: 20_000 }, async (t) => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-unload-")));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -1684,6 +1707,24 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     await unloading;
     await service["startPromise"];
     assert.equal(service["active"], null);
+  });
+
+  it("counts a graphics card only when the runner can use it", () => {
+    const { gpuName: _name, ...profile } = makeHw(64);
+    const card: HardwareProfile = { ...profile, platform: "linux", arch: "x64", accelerator: "cuda", gpuName: "NVIDIA GeForce RTX 4090", vramBytes: 24 * GiB };
+    const onCard = "Available devices:\n  CUDA0: NVIDIA GeForce RTX 4090 (24564 MiB, 24210 MiB free)\n";
+    assert.deepEqual(hardwareForRunner(card, onCard), card);
+    for (const listed of ["", "Available devices:\n", "Available devices:\n  (none)\n", "Available devices:\n  BLAS: OpenBLAS (0 MiB, 0 MiB free)\n"]) {
+      assert.deepEqual(hardwareForRunner(card, listed), { ...profile, platform: "linux", arch: "x64", accelerator: "cpu" }, listed);
+    }
+    assert.equal(assessLocalHardwareRecommendation(hardwareForRunner(card, "")).tier, "cpu-only");
+  });
+
+  it("asks the runner for its devices without a model", { skip: process.platform === "win32" }, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-devices-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    // Stands in for the runner: it runs in the same sandbox, and answers with what it was asked.
+    assert.equal(await listRunnerDevices("/bin/echo", dir), "--list-devices\n");
   });
 
   it("pads reasoning budget message, preserves visible headroom, keeps intra-turn thinking, supports continue_final_message, parses cached_tokens, enforces stall timeout, and preempts low-priority calls", async (t) => {
