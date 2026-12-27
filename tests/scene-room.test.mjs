@@ -13,7 +13,7 @@ globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 // It draws nothing, and keeps the numbers of the boxes it was asked to draw.
-const chip = { getProgramParameter: () => 1, getActiveUniform: () => null, bufferSubData: (_target, _at, slabs, _from, count) => { drawn = [...slabs.slice(0, count)]; } };
+const chip = { getProgramParameter: () => 1, getActiveUniform: () => null, bufferSubData: (_target, _at, slabs, _from, count) => { drawn = slabs.slice(0, count); } };
 window.HTMLCanvasElement.prototype.getContext = () => new Proxy(chip, { get: (known, name) => known[name] ?? (/^[A-Z]/.test(String(name)) ? 1 : () => ({})) });
 
 const { Room } = await import("../src/features/scene/Room.ts");
