@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import childProcess, { execFileSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
@@ -46,7 +47,7 @@ import { addMemory, SELF_ID } from "../server/memory/store.ts";
 import { buildNotesTools } from "../server/notes/tools.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
 import { buildComputerUseMacProfile, buildGuestMacProfile } from "../server/security/process-sandbox.ts";
-import { verifySealedMacAppBinary } from "../server/security/sealed-binary.ts";
+import { verifySealedMacAppBinary, verifySealedMacAppBundleSync } from "../server/security/sealed-binary.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { VAULT_FILES } from "../server/store/vault-paths.ts";
@@ -203,6 +204,31 @@ describe("Round-5 security and coherence regressions", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("asks codesign for one inline requirement on a helper in a Developer ID app", { skip: process.platform !== "darwin" }, t => {
+    const app = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-signed-app-")));
+    t.after(() => rmSync(app, { recursive: true, force: true }));
+    const binary = join(app, "helper"), digest = join(app, "helper.sha256");
+    writeFileSync(binary, "helper", { mode: 0o755 });
+    writeFileSync(digest, createHash("sha256").update("helper").digest("hex"));
+    const requirements: string[][] = [];
+    const exec = t.mock.method(childProcess, "execFileSync", (_file: string, args: string[]) => {
+      requirements.push(args.slice(args.indexOf("-R") + 1));
+      return "";
+    });
+    const spawn = t.mock.method(childProcess, "spawnSync", () => ({ status: 0, stderr: "TeamIdentifier=ABCDE12345\n" }));
+    syncBuiltinESMExports();
+    t.after(() => { exec.mock.restore(); spawn.mock.restore(); syncBuiltinESMExports(); });
+    const team = 'anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345"';
+    const opts = { bundleReal: app, binaryReal: binary, digestFile: digest, expectedTeamId: "ABCDE12345" };
+    assert.equal(verifySealedMacAppBundleSync(opts), true);
+    assert.equal(verifySealedMacAppBundleSync({ ...opts, codesignId: "com.unswitch.helper" }), true);
+    // Without the leading "=", codesign reads the text as the name of a file.
+    assert.deepEqual(requirements, [
+      ["=" + team, app], ["=" + team, binary],
+      ["=" + team, app], ['=identifier "com.unswitch.helper" and ' + team, binary],
+    ]);
   });
 
   it("B-8 / B-9 / B-10: macOS Seatbelt denies personal docs & xattrs, sealed binary checks bundle containment, and spawn-policy enforces caps & vault roots", async () => {

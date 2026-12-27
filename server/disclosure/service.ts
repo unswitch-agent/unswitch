@@ -31,8 +31,8 @@ export function verifySealedReviewerBinarySync(binaryPath: string) {
   return verifyPackagedBinarySync(binaryPath, REVIEWER_DIGEST);
 }
 
-export function verifySealedReviewerBinary(binaryPath: string): Promise<string | null> {
-  return verifyPackagedBinary(binaryPath, REVIEWER_DIGEST, "com.unswitch.disclosure-reviewer");
+export function verifySealedReviewerBinary(binaryPath: string, signal: AbortSignal): Promise<string | null> {
+  return verifyPackagedBinary(binaryPath, REVIEWER_DIGEST, "com.unswitch.disclosure-reviewer", signal);
 }
 
 export interface AssessOptions {
@@ -162,7 +162,8 @@ export class DisclosureReviewer {
               AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(45_000)]),
             );
           }
-          const verifiedBinary = await verifySealedReviewerBinary(this.binaryPath);
+          // A check that did not finish throws and leaves the state alone, so the next review checks again.
+          const verifiedBinary = await verifySealedReviewerBinary(this.binaryPath, AbortSignal.any([signal, this.lifetime.signal]));
           if (!verifiedBinary) {
             this.state = "unavailable";
             return "uncertain";

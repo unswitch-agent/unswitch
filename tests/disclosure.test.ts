@@ -566,6 +566,68 @@ test("runtime and broker agree on mandatory detections, trust, opaque input, and
   }
 });
 
+test("a signature check that did not finish leaves the reviewer available, and a mismatch turns it off", { skip: process.platform !== "darwin" }, async t => {
+  const { DisclosureReviewer } = await import("../server/disclosure/service.ts");
+  const childProcess = (await import("node:child_process")).default;
+  const { syncBuiltinESMExports } = await import("node:module");
+  const { createHash } = await import("node:crypto");
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { dirname } = await import("node:path");
+  const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "disclosure-signature-")));
+  const resources = join(dir, "Fixture.app", "Contents", "Resources");
+  const binary = join(resources, "app", "server", "disclosure", "build", "disclosure-reviewer");
+  fs.mkdirSync(dirname(binary), { recursive: true });
+  fs.writeFileSync(binary, "reviewer", { mode: 0o755 });
+  fs.writeFileSync(join(resources, "disclosure-reviewer.sha256"), createHash("sha256").update("reviewer").digest("hex"));
+  const appPath = process.env.UNSWITCH_APP_PATH;
+  process.env.UNSWITCH_APP_PATH = join(dir, "Fixture.app");
+  type Done = (error: Error | null, stdout: string, stderr: string) => void;
+  let outcome: "timeout" | "wait" | "mismatch" = "timeout";
+  const checks: string[] = [];
+  let started = () => {};
+  const exec = t.mock.method(childProcess, "execFile", (_file: string, _args: string[], options: { signal?: AbortSignal }, done: Done) => {
+    checks.push(outcome);
+    const fail = (fields: object) => done(Object.assign(new Error("Command failed"), fields), "", "");
+    if (outcome === "timeout") fail({ killed: true, signal: "SIGTERM", code: null });
+    else if (outcome === "mismatch") fail({ killed: false, signal: null, code: 3 });
+    else options.signal?.addEventListener("abort", () => fail({ name: "AbortError", code: "ABORT_ERR" }), { once: true });
+    started();
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    exec.mock.restore();
+    syncBuiltinESMExports();
+    if (appPath === undefined) delete process.env.UNSWITCH_APP_PATH;
+    else process.env.UNSWITCH_APP_PATH = appPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const reviewer = new DisclosureReviewer(join(dir, "private"), () => {}, undefined, binary);
+  t.after(() => reviewer.close());
+  assert.equal(reviewer.status(), "missing");
+  Reflect.set(reviewer, "state", "ready");
+  const input = JSON.stringify({ operation: "search", destination: "fixture", intent: "", sources: [], outgoing: { query: "library hours" } });
+  const assess = (signal = new AbortController().signal) => reviewer.assess(input, signal);
+
+  assert.equal(await assess(), "uncertain");
+  assert.equal(reviewer.status(), "ready");
+
+  outcome = "wait";
+  const cancelled = new AbortController();
+  const waiting = new Promise<void>(resolve => { started = resolve; });
+  const pending = assess(cancelled.signal);
+  await waiting;
+  cancelled.abort();
+  assert.equal(await pending, "uncertain");
+  assert.equal(reviewer.status(), "ready");
+
+  outcome = "mismatch";
+  assert.equal(await assess(), "uncertain");
+  assert.equal(reviewer.status(), "unavailable");
+  assert.equal(await assess(), "uncertain");
+  assert.deepEqual(checks, ["timeout", "wait", "mismatch"]);
+});
+
 test("critical reviewer fixtures pause under Ask first with Always trust opt-in and run automatically under Always trust", async t => {
   const { disclosureCases } = await import("../scripts/disclosure-qualification.ts");
   const { startTestBroker } = await import("./helpers/broker-harness.ts");

@@ -2,7 +2,6 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { envName } from "../../shared/brand.ts";
 import { sameSecret } from "./same-secret.ts";
 import { PINNED_APPLE_TEAM_ID } from "./release-signing.ts";
@@ -11,7 +10,16 @@ const CODESIGN_BIN = "/usr/bin/codesign";
 // Whole-bundle `codesign --verify --strict` hashes every file inside `Contents/Resources/app/node_modules`,
 // which regularly exceeds 5 seconds on cold APFS caches and 3-vCPU CI runners.
 const CODESIGN_VERIFY_TIMEOUT_MS = 30_000;
-const execFileAsync = promisify(execFile);
+
+/** Runs codesign and returns what it printed about the signature. */
+function codesign(args: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(CODESIGN_BIN, args, { timeout: CODESIGN_VERIFY_TIMEOUT_MS, env, signal, encoding: "utf8" }, (error, _stdout, stderr) => {
+      if (error) reject(error);
+      else resolve(stderr);
+    });
+  });
+}
 
 /** True only for a regular, non-symlink file owned by the current user (or root) and not group/world-writable. */
 export function trustedBinaryFile(file: string): boolean {
@@ -94,6 +102,7 @@ export interface SealedMacAppBinaryOptions {
   codesignId: string;
   expectedTeamId?: string | null;
   env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
 }
 
 /**
@@ -104,6 +113,7 @@ export interface SealedMacAppBinaryOptions {
  *    on both the `.app` bundle and the helper binary (rejecting ad-hoc or foreign-team re-signing, F189).
  * 3. Verifies the sealed post-signing SHA-256 digest file.
  * 4. Verifies the helper binary's code signature and identifier (plus Apple Developer Team ID when present).
+ * Rejects when codesign ran out of time or was cancelled. Callers must not use the binary then either.
  */
 export async function verifySealedMacAppBinary(opts: SealedMacAppBinaryOptions): Promise<boolean> {
   if (process.platform !== "darwin") return false;
@@ -116,26 +126,24 @@ export async function verifySealedMacAppBinary(opts: SealedMacAppBinaryOptions):
     const appVerifyArgs = pinnedTeamId
       ? ["--verify", "--strict", "-R", `=anchor apple generic and certificate leaf[subject.OU] = "${pinnedTeamId}"`, opts.bundleReal]
       : ["--verify", "--strict", opts.bundleReal];
-    await execFileAsync(CODESIGN_BIN, appVerifyArgs, { timeout: CODESIGN_VERIFY_TIMEOUT_MS, env: cleanEnv });
+    await codesign(appVerifyArgs, cleanEnv, opts.signal);
     const digestReal = fs.realpathSync(opts.digestFile);
     if (!digestReal.startsWith(opts.bundleReal + path.sep)) return false;
     if (!verifyDigestFile(opts.binaryReal, digestReal)) return false;
-    const { stderr: appInfo } = await execFileAsync(CODESIGN_BIN, ["-dv", "--verbose=2", opts.bundleReal], {
-      timeout: CODESIGN_VERIFY_TIMEOUT_MS,
-      env: cleanEnv,
-    });
+    const appInfo = await codesign(["-dv", "--verbose=2", opts.bundleReal], cleanEnv, opts.signal);
     const teamMatch = appInfo.match(/^TeamIdentifier=([A-Z0-9]{10})$/m);
     if (pinnedTeamId && teamMatch?.[1] !== pinnedTeamId) return false;
     const effectiveTeam = pinnedTeamId ?? teamMatch?.[1] ?? null;
     const req = effectiveTeam
       ? `=identifier "${opts.codesignId}" and anchor apple generic and certificate leaf[subject.OU] = "${effectiveTeam}"`
       : `=identifier "${opts.codesignId}"`;
-    await execFileAsync(CODESIGN_BIN, ["--verify", "--strict", "-R", req, opts.binaryReal], {
-      timeout: CODESIGN_VERIFY_TIMEOUT_MS,
-      env: cleanEnv,
-    });
+    await codesign(["--verify", "--strict", "-R", req, opts.binaryReal], cleanEnv, opts.signal);
     return true;
-  } catch {
+  } catch (error) {
+    // A check that ran out of time or was cancelled says nothing about the signature.
+    if (error instanceof Error && (error.name === "AbortError" || ("killed" in error && error.killed === true))) {
+      throw new Error("The signature check did not finish.", { cause: error });
+    }
     return false;
   }
 }
@@ -199,10 +207,10 @@ export function verifySealedMacAppBundleSync(opts: SealedMacAppBinarySyncOptions
     if (!digestReal.startsWith(opts.bundleReal + path.sep)) return false;
     if (!verifyDigestFile(opts.binaryReal, digestReal)) return false;
     const clauses: string[] = [];
-    if (opts.codesignId) clauses.push(`=identifier "${opts.codesignId}"`);
+    if (opts.codesignId) clauses.push(`identifier "${opts.codesignId}"`);
     if (appSig.effectiveTeam) clauses.push(`anchor apple generic and certificate leaf[subject.OU] = "${appSig.effectiveTeam}"`);
     const binArgs = clauses.length
-      ? ["--verify", "--strict", "-R", clauses.join(" and "), opts.binaryReal]
+      ? ["--verify", "--strict", "-R", `=${clauses.join(" and ")}`, opts.binaryReal]
       : ["--verify", "--strict", opts.binaryReal];
     execFileSync(CODESIGN_BIN, binArgs, { timeout: CODESIGN_VERIFY_TIMEOUT_MS, env: cleanEnv, stdio: "ignore" });
     return true;
@@ -234,13 +242,13 @@ export function verifyPackagedBinarySync(binaryPath: string, digestName: string)
   return { ok: true, binaryReal: paths.binaryReal, bundleReal: paths.bundleReal };
 }
 
-export async function verifyPackagedBinary(binaryPath: string, digestName: string, codesignId: string): Promise<string | null> {
+export async function verifyPackagedBinary(binaryPath: string, digestName: string, codesignId: string, signal?: AbortSignal): Promise<string | null> {
   const paths = packagedBinaryPaths(binaryPath, digestName);
   if (!paths) return null;
   const { binaryReal, bundleReal, digestFile } = paths;
   if (!bundleReal || !digestFile) return binaryReal;
   const verified = process.platform === "darwin"
-    ? await verifySealedMacAppBinary({ bundleReal, binaryReal, digestFile, codesignId })
+    ? await verifySealedMacAppBinary({ bundleReal, binaryReal, digestFile, codesignId, signal })
     : verifyDigestFile(binaryReal, digestFile);
   return verified ? binaryReal : null;
 }
