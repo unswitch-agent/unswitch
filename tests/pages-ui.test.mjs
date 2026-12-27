@@ -128,7 +128,8 @@ describe("the Calendar page", () => {
       ["off", "Work (CalDAV) is turned off in Connections, so nothing from it is shown.", "Open connection"],
     ];
     for (const [problem, text, button] of cases) await t.test(problem, async t => {
-      const failed = source("caldav-calendar", problem === "permission" ? [] : [event("Old review", 2)], { problem });
+      // It starts now: later on a Sunday evening would be next week, which the page doesn't show yet.
+      const failed = source("caldav-calendar", problem === "permission" ? [] : [event("Old review", 0)], { problem });
       const { refresh, show } = await calendar(t, {
         connections: connections({ "mac-calendar": "ready", "caldav-calendar": problem === "off" ? "disabled" : problem === "account" ? "expired" : "ready" }),
         pages: pages(source("mac-calendar", [event("Dentist")]), failed),
