@@ -101,11 +101,12 @@ function finalizeMatchedOccurrence(
     now,
   );
 
-  if (occRes.occurrence.state === "queued") {
-    updateJobOccurrence(
+  let run = occRes.occurrence;
+  if (run.state === "queued") {
+    const started = updateJobOccurrence(
       userId,
-      occRes.occurrence.runId,
-      { revision: occRes.occurrence.revision },
+      run.runId,
+      { revision: run.revision },
       () => ({
         nextState: "running",
         transition: "trigger:evaluating",
@@ -114,10 +115,14 @@ function finalizeMatchedOccurrence(
       }),
       { now },
     );
+    if (started.ok) run = started.occurrence;
+  }
+  // Also picks up a run whose earlier attempt could not save its end.
+  if (run.state === "running") {
     updateJobOccurrence(
       userId,
-      occRes.occurrence.runId,
-      { revision: occRes.occurrence.revision },
+      run.runId,
+      { revision: run.revision },
       (occ) => {
         occ.summary = summary;
         return {

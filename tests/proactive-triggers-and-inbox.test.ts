@@ -7,8 +7,10 @@ import { createJobDefinition, createJobOccurrence } from "../server/jobs/store.t
 import { createJobReview } from "../server/jobs/reviews.ts";
 import { evaluateTriggerEvent, pollTriggers } from "../server/triggers/evaluator.ts";
 import { computeLocalNoteDiff, recordSelfNoteWrite } from "../server/triggers/note-diff.ts";
-import { createTrigger, deleteTrigger, previewAndDryRunTrigger } from "../server/triggers/store.ts";
+import { createTrigger, deleteTrigger, previewAndDryRunTrigger, triggerJobId } from "../server/triggers/store.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
+import { PermissionSaveError } from "../server/store/permission-commit.ts";
+import { _setWritePrivateHooksForTest } from "../server/store/private.ts";
 import type { TodayView } from "../shared/types.ts";
 
 describe("Phase 3 proactive inbox, triggers, and notifications (A1-A4)", () => {
@@ -183,3 +185,23 @@ it("note polling distinguishes later revisions and discards undone pending edits
     assert.equal(await poll(content,time,time+30),0);
   }
 });
+
+for (const step of ["running", "completed"] as const) {
+  it(`a draft whose "${step}" step could not be saved is finished by the next check`, () => {
+    const path = `Project/Retry-${step}.md`;
+    const watch = createTrigger(LOCAL_USER, { name: "Retry watch", sourceKind: "note-changed", scope: { notePath: path },
+      debounceMs: 0, cooldownMs: 0, baselineContent: "Before" });
+    assert.ok(watch.ok);
+    const { id } = watch.trigger;
+    const runs = () => user(LOCAL_USER).jobs!.occurrences.filter(o => o.jobId === triggerJobId(id));
+    const check = () => evaluateTriggerEvent(LOCAL_USER, id, { eventId: "evt_retry", triggerId: id, sourceKind: "note-changed",
+      detectedAt: 1, origin: "user", payload: { notePath: path, afterContent: "After" } });
+    _setWritePrivateHooksForTest({ onFileFsync() { if (runs().some(o => o.state === step)) throw new Error("disk full"); } });
+    try { assert.throws(check, PermissionSaveError); }
+    finally { _setWritePrivateHooksForTest(null); }
+
+    assert.equal(check().status, "matched");
+    assert.deepEqual(runs().map(o => o.state), ["completed"]);
+    assert.equal(user(LOCAL_USER).triggers!.matches.filter(m => m.triggerId === id).length, 1);
+  });
+}

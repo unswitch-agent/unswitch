@@ -60,27 +60,37 @@ export function ensureJobsState(state: UserState): JobsState {
   return state.jobs;
 }
 
-export function commitJobs(
-  userId: string,
-  mutate: (jobs: JobsState, state: UserState) => void,
-  invalidate = false,
-): void {
+const copied = <T extends object>(records: T[]): T[] => records.map((record) => ({ ...record }));
+
+/**
+ * Saves one change to the jobs. `mutate` gets copies, which replace the records only once they are on disk.
+ * A record found before the change still belongs to the saved state: look it up again in `jobs` before editing it.
+ */
+export function commitJobs<T>(userId: string, mutate: (jobs: JobsState, state: UserState) => T, invalidate = false): T {
   const state = user(userId);
   const prev = ensureJobsState(state);
   const next: JobsState = {
-    definitions: [...prev.definitions],
-    occurrences: [...prev.occurrences],
+    definitions: copied(prev.definitions),
+    occurrences: prev.occurrences.map((occ) => ({ ...occ, budgetUsed: { ...occ.budgetUsed } })),
     steps: { ...prev.steps },
     checkpoints: { ...prev.checkpoints },
-    reviews: [...prev.reviews],
-    effects: [...prev.effects],
+    reviews: copied(prev.reviews),
+    effects: copied(prev.effects),
     events: [...prev.events],
     handledRequests: { ...prev.handledRequests },
     nextEventSeq: prev.nextEventSeq,
   };
-  mutate(next, state);
+  const result = mutate(next, state);
   commitPermission(state, { jobs: next });
   if (invalidate) invalidatePendingSends(state);
+  return result;
+}
+
+/** The occurrence to edit inside a change that has already checked it exists. */
+export function occurrenceIn(jobs: JobsState, runId: string): JobOccurrence {
+  const occ = jobs.occurrences.find((o) => o.runId === runId);
+  if (!occ) throw new Error("Job occurrence was not found.");
+  return occ;
 }
 
 export function appendJobEvent(
@@ -385,17 +395,18 @@ export function updateJobOccurrence(
 ): { ok: true; occurrence: JobOccurrence } | { ok: false; status: 404 | 409; error: string } {
   const state = user(userId);
   const jobs = ensureJobsState(state);
-  const occ = jobs.occurrences.find((o) => o.runId === runId);
-  if (!occ) return { ok: false, status: 404, error: "Job occurrence was not found." };
-  if (expected.revision !== undefined && occ.revision !== expected.revision) {
+  const current = jobs.occurrences.find((o) => o.runId === runId);
+  if (!current) return { ok: false, status: 404, error: "Job occurrence was not found." };
+  if (expected.revision !== undefined && current.revision !== expected.revision) {
     return { ok: false, status: 409, error: "Job state changed. Reload and try again." };
   }
-  if (expected.leaseGeneration !== undefined && occ.leaseGeneration !== expected.leaseGeneration) {
+  if (expected.leaseGeneration !== undefined && current.leaseGeneration !== expected.leaseGeneration) {
     return { ok: false, status: 409, error: "Stale worker lease rejected." };
   }
   const now = opts.now ?? Date.now();
   let shouldInvalidate = false;
-  commitJobs(userId, (jobs) => {
+  const occurrence = commitJobs(userId, (jobs) => {
+    const occ = occurrenceIn(jobs, runId);
     const info = mutate(occ, jobs, now);
     if (info.nextState && info.nextState !== occ.state) {
       applyJobTransition(occ, info.nextState, now);
@@ -417,10 +428,11 @@ export function updateJobOccurrence(
       now,
     );
     trimJobsHistory(jobs);
+    return occ;
   });
   if (shouldInvalidate) invalidatePendingSends(state);
   publishJobs(userId, opts.notificationId);
-  return { ok: true, occurrence: occ };
+  return { ok: true, occurrence };
 }
 
 export function saveJobCheckpoint(userId: string, runId: string, checkpoint: Omit<JobCheckpoint, "runId" | "revision" | "savedAt">, now = Date.now()): JobCheckpoint | null {
