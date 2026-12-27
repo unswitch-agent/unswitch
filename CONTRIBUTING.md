@@ -106,6 +106,12 @@ Update Node.js versions and official SHA-256 values in `packaging/toolchain-pins
 
 The release workflow calls CI at the same revision and requires all prerequisite jobs to succeed. The Windows job pairs with the packaged app in its disposable managed WSL distro. When the repository variable `UNSWITCH_RELEASE_MACOS_RUNNER` is set to the label of an isolated, HVF-capable Apple Silicon runner dedicated to trusted release builds, tagged releases enforce a live macOS hypervisor boot (`UNSWITCH_CI_ALLOW_NO_HVF=0`); on GitHub's default virtualized `macos-latest` runner without HVF, bundle verification, Seatbelt, QEMU launch, packaging, and tests still run while live VM boots are covered on Linux and Windows WSL2. Keep release tags protected.
 
+### How CI runs the tests
+
+CI splits `npm test` into shards that run at the same time: three on Linux and Windows, two on macOS, where fewer runners are available. `scripts/run-tests.mjs` deals the test files out in name order. To repeat one shard locally, run `TEST_SHARD=2/3 npm test`. A shard cannot finish before its longest file, so split a file that takes more than about a minute.
+
+A pull request that passes leaves an artifact named after the exact files it tested. When a merge puts the same files on `main`, the test jobs there skip and the run links to the one that passed. They run in full if the files differ, `package-lock.json` changed, the pull request came from a fork, or the lookup fails. Releases and manual runs always run every test.
+
 ### Policy verification workflow
 
 Register each Quint model, its invariants, mandatory scenarios and runtime replay file in `formal/invariants.json`. Include a deterministic success and rejection when extending an authorization protocol. Run `npm run check:formal -- --update-traces` and inspect changed transitions before committing. Replay tests read the checked-in traces. The nightly job changes the simulation seed and leaves those fixtures intact.

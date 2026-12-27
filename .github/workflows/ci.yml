@@ -25,6 +25,34 @@ permissions:
   contents: read
 
 jobs:
+  # A merge usually puts files on main that a pull request run already tested. This finds that run, and the
+  # test jobs then skip. Pull requests, releases and manual runs always test. scripts/ci-tested-tree.mjs explains.
+  earlier:
+    if: github.event_name != 'schedule'
+    name: Look for an earlier pass on the same files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tree: ${{ steps.files.outputs.tree }}
+      passed: ${{ steps.lookup.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Name the files under test
+        id: files
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: Look for a pull request run that passed on them
+        id: lookup
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.release
+        continue-on-error: true
+        env:
+          BEFORE: ${{ github.event.before }}
+          TREE: ${{ steps.files.outputs.tree }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-tested-tree.mjs
+
   secrets:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
@@ -200,15 +228,16 @@ jobs:
       - uses: ./.github/actions/build-guest
 
   test-linux:
-    if: ${{ !cancelled() && github.event_name != 'schedule' }}
-    needs: guest-linux
-    name: ubuntu-24.04
+    if: github.event_name != 'schedule' && needs.earlier.outputs.passed != 'true'
+    needs: [earlier, guest-linux]
+    name: Linux tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
-      - name: Require Linux guest build
-        if: needs.guest-linux.result != 'success'
-        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -237,6 +266,13 @@ jobs:
           }
           PROFILE
           fi
+      # The runner has KVM, but its user cannot open it. The guest tests then emulate a whole CPU and take minutes.
+      - name: Let guest VMs use hardware virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --settle --name-match=kvm
+          if ! test -r /dev/kvm || ! test -w /dev/kvm; then echo "::warning::No access to /dev/kvm, so the guest tests will be slow."; fi
 
       - run: npm ci --no-audit --no-fund
         env:
@@ -254,21 +290,31 @@ jobs:
       - name: Verify guest source parity
         run: node --input-type=module -e "import {verifyGuestBundle} from './server/guest/verify-bundle.mjs'; verifyGuestBundle('server/guest/build/'+process.platform+'-'+process.arch)"
       - name: Boot the packaged guest and use the policy channel
+        if: matrix.shard == 1
         env:
           TSX_DISABLE_CACHE: "1"
         run: node --import tsx scripts/smoke-guest.mjs
-      - name: Run the full test suite
+      - name: Run this shard of the test suite
         timeout-minutes: 25
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: npm test
-      - run: npm run build
+      - if: matrix.shard == 2
+        run: npm run build
       - name: Start the production runtime with kernel isolation
+        if: matrix.shard == 2
         run: node scripts/smoke-production.mjs
 
   test-windows:
-    if: github.event_name != 'schedule'
-    name: Windows native tests
+    if: github.event_name != 'schedule' && needs.earlier.outputs.passed != 'true'
+    needs: earlier
+    name: Windows tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -279,6 +325,7 @@ jobs:
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - name: Validate PowerShell script AST syntax
+        if: matrix.shard == 1
         shell: pwsh
         run: |
           $files = @(Get-Item install.ps1) + @(Get-ChildItem -Path packaging/windows -Filter '*.ps1')
@@ -290,11 +337,15 @@ jobs:
               exit 1
             }
           }
-      - name: Run the full test suite
+      - name: Run this shard of the test suite
         timeout-minutes: 25
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: npm test
-      - run: npm run build
+      - if: matrix.shard == 2
+        run: npm run build
       - name: Start the production runtime with kernel isolation
+        if: matrix.shard == 2
         run: node scripts/smoke-production.mjs
 
   wsl:
@@ -339,12 +390,17 @@ jobs:
         timeout-minutes: 8
         run: node --import tsx scripts/smoke-wsl-release.mjs
 
+  # Two shards, not three: few macOS runners are available at once, and jobs that wait for one gain nothing.
   test-macos:
-    if: github.event_name != 'schedule'
-    needs: guest-macos
-    name: macOS tests
+    if: github.event_name != 'schedule' && needs.earlier.outputs.passed != 'true'
+    needs: [earlier, guest-macos]
+    name: macOS tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -356,6 +412,7 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - uses: ./.github/actions/restore-macos
       - name: Typecheck and verify native macOS Swift sources
+        if: matrix.shard == 1
         run: |
           swiftc -warnings-as-errors -typecheck -target arm64-apple-macos14.0 plugins/fastforward/native/*.swift
           swiftc -warnings-as-errors -typecheck -target arm64-apple-macos14.0 packaging/mac/Launcher.swift packaging/mac/LauncherProof.swift
@@ -375,17 +432,21 @@ jobs:
       - name: Verify guest source parity
         run: node --input-type=module -e "import {verifyGuestBundle} from './server/guest/verify-bundle.mjs'; verifyGuestBundle('server/guest/build/'+process.platform+'-'+process.arch)"
       - name: Boot the packaged guest and use the policy channel
+        if: matrix.shard == 1
         env:
           TSX_DISABLE_CACHE: "1"
           UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER && '0' || '1' }}
         run: node --import tsx scripts/smoke-guest.mjs
-      - name: Run the full test suite
+      - name: Run this shard of the test suite
         timeout-minutes: 25
         env:
+          TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER && '0' || '1' }}
         run: npm test
-      - run: npm run build
+      - if: matrix.shard == 2
+        run: npm run build
       - name: Start the production runtime with kernel isolation
+        if: matrix.shard == 2
         run: node scripts/smoke-production.mjs
 
   package-macos:
@@ -459,34 +520,49 @@ jobs:
           ! printf '%s\n' "$entitlements" | grep -q 'com.apple.security.cs.allow-unsigned-executable-memory'
 
   # Keep the protected check names while letting each leg be retried independently.
+  # Tests may only be skipped when `earlier` found a pass on the same files.
+  linux:
+    if: always() && github.event_name != 'schedule'
+    name: ubuntu-24.04
+    needs: [earlier, guest-linux, test-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$BUILD" = success && { test "$TESTS" = success || test "$TESTS/$PASSED" = skipped/true; }
+        env:
+          BUILD: ${{ needs.guest-linux.result }}
+          TESTS: ${{ needs.test-linux.result }}
+          PASSED: ${{ needs.earlier.outputs.passed }}
+
   windows:
     if: always() && github.event_name != 'schedule'
     name: windows-latest
-    needs: [guest-linux, test-windows, wsl]
+    needs: [earlier, guest-linux, test-windows, wsl]
     runs-on: ubuntu-latest
     steps:
-      - run: test "$BUILD" = success && test "$TESTS" = success && test "$RUNTIME" = success
+      - run: test "$BUILD" = success && test "$RUNTIME" = success && { test "$TESTS" = success || test "$TESTS/$PASSED" = skipped/true; }
         env:
           BUILD: ${{ needs.guest-linux.result }}
           TESTS: ${{ needs.test-windows.result }}
+          PASSED: ${{ needs.earlier.outputs.passed }}
           RUNTIME: ${{ needs.wsl.result }}
 
   macos:
     if: always() && github.event_name != 'schedule'
     name: macos-latest
-    needs: [guest-macos, test-macos, package-macos]
+    needs: [earlier, guest-macos, test-macos, package-macos]
     runs-on: ubuntu-latest
     steps:
-      - run: test "$BUILD" = success && test "$TESTS" = success && test "$PACKAGE" = success
+      - run: test "$BUILD" = success && test "$PACKAGE" = success && { test "$TESTS" = success || test "$TESTS/$PASSED" = skipped/true; }
         env:
           BUILD: ${{ needs.guest-macos.result }}
           TESTS: ${{ needs.test-macos.result }}
+          PASSED: ${{ needs.earlier.outputs.passed }}
           PACKAGE: ${{ needs.package-macos.result }}
 
   verdict:
     name: CI verdict
     if: always() && github.event_name != 'schedule'
-    needs: [secrets, static-analysis, policy-verification, guest-linux, guest-macos, test-linux, test-windows, wsl, test-macos, package-macos, windows, macos]
+    needs: [earlier, secrets, static-analysis, policy-verification, guest-linux, guest-macos, test-linux, test-windows, wsl, test-macos, package-macos, linux, windows, macos]
     runs-on: ubuntu-latest
     steps:
       - name: Require every CI and release check to have succeeded
@@ -495,10 +571,26 @@ jobs:
         shell: node {0}
         run: |
           const jobs = JSON.parse(process.env.RESULTS);
-          const required = ["secrets", "static-analysis", "policy-verification", "guest-linux", "guest-macos", "test-linux",
-            "test-windows", "wsl", "test-macos", "package-macos", "windows", "macos"];
-          const failed = required.filter(name => jobs[name]?.result !== "success");
+          const required = ["earlier", "secrets", "static-analysis", "policy-verification", "guest-linux", "guest-macos", "test-linux",
+            "test-windows", "wsl", "test-macos", "package-macos", "linux", "windows", "macos"];
+          const tested = jobs.earlier?.outputs?.passed === "true" ? ["test-linux", "test-windows", "test-macos"] : [];
+          const failed = required.filter(name => jobs[name]?.result !== "success" && !(tested.includes(name) && jobs[name]?.result === "skipped"));
           if (failed.length || Object.keys(jobs).length !== required.length) {
             console.error("Unexpected job list or unsuccessful CI dependencies", failed);
             process.exit(1);
           }
+      # Every job of this run checked out the same merge commit, so its tree names what they all tested.
+      - name: Write down which files passed
+        if: github.event_name == 'pull_request'
+        env:
+          TREE: ${{ needs.earlier.outputs.tree }}
+        run: printf '%s\n' "$TREE" > "$RUNNER_TEMP/tree.txt"
+      - name: Save the pass for the push to main
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-passed-tree-${{ needs.earlier.outputs.tree }}
+          path: ${{ runner.temp }}/tree.txt
+          retention-days: 14
+          overwrite: true
