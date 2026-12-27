@@ -171,7 +171,7 @@ Gmail, Google Calendar, Google Drive, Docs, Sheets, Slides, Google Meet, Outlook
 
 ### How to Connect
 1. Open **Connections** in the menu.
-2. Click **Sign in to Composio** and finish signing in (or creating a free account) on Composio's page.
+2. Click **Sign in to Composio** and finish signing in (or creating a free account) on Composio's page. You can do this on a paired phone too. Keep Tailscale connected, because Composio returns you to this computer's Tailscale address and so learns its name. If that page doesn't open, copy its whole address, paste it into the field in Unswitch and choose **Continue**.
 3. On a new computer, sign in to the same Composio account. Unswitch checks for existing accounts and reuses them. Permissions you granted in Unswitch on another computer stay on that computer.
 4. For an app that still needs setup, click **Connect**. Unswitch checks for existing accounts before opening a sign-in page. If no tab opens, use **Open the sign-in page** or **Open Composio Connect** when offered. Choose **Add account** only to link a different account.
 5. Complete sign-in and return to Unswitch. If the app was off, choose **Turn on** to enable it. If your sign-in link expired before you finished, choose **Connect** again for a fresh link.

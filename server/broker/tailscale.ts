@@ -5,6 +5,7 @@ import { isValidTailscaleHostname } from "../security/lan-address.ts";
 import { brokerDirectory, privateDir, scrubLogMessage } from "../store/private.ts";
 import { readBrokerRecord, writeBrokerRecord } from "../store/broker-records.ts";
 import { startLanHttpsProxy, type LanHttpsProxy } from "./lan-https.ts";
+import { SignInReturn } from "./sign-in-return.ts";
 import {
   buildTailscaleCliEnv,
   extractTailscaleAuthUrl,
@@ -149,6 +150,7 @@ export class TailscaleHttpsManager {
   private readonly now: () => number;
   private readonly bootRetryDelaysMs: readonly number[];
   private readonly retryPreferredPortMs?: number;
+  readonly signInReturn = new SignInReturn();
 
   private onConfigChange?: (config: TailscaleProxyConfig | null) => void;
   private hasPairedRemoteSessions?: () => boolean;
@@ -390,6 +392,7 @@ export class TailscaleHttpsManager {
       certPem: bundle.certPem,
       keyPem: bundle.keyPem,
       bindAddresses,
+      signInReturn: this.signInReturn,
       ...(this.allowLoopbackForTest ? { allowLoopbackForTest: true } : {}),
     });
     this.persistActiveHttpsPort(hostname, bundle, this.proxy.port);

@@ -26,6 +26,8 @@ import {
 } from "../../models/stream-errors.ts";
 import type { EncryptedVaultStore } from "../../store/credentials.ts";
 import { scrubLogMessage } from "../../store/private.ts";
+import { remoteModelSignIn } from "../model-sign-in.ts";
+import { askPerson, type PendingAnswers } from "../pending-answers.ts";
 import { checkApplicationData, type TransactionReview } from "../transaction.ts";
 import { authorizeProviderSend, withCredentialCheck } from "../provider-authority.ts";
 
@@ -88,7 +90,7 @@ export interface BrokerLlmDeps {
   vault: EncryptedVaultStore;
   piModels: ReturnType<typeof createPiModels>;
   localLlm: LocalLlmService;
-  pendingAnswers: Map<number, (answer: string) => void>;
+  pendingAnswers: PendingAnswers;
   getDeviceId: () => string;
   openrouterZdrFetch?: typeof fetch;
 }
@@ -140,7 +142,7 @@ export class BrokerLlmHandlers {
         const result = await this.deps.vault.withEnrollment(id, () =>
           withCredentialCheck(
             () => this.deps.vault.assertEnrolling(id),
-            () => this.handleLlmLogin(reqId, id, emitEvent, signal),
+            () => this.handleLlmLogin(reqId, id, params.remote === true, emitEvent, signal),
           ),
         );
         return { handled: true, result };
@@ -426,29 +428,18 @@ export class BrokerLlmHandlers {
   private async handleLlmLogin(
     reqId: number,
     providerId: string,
+    remote: boolean,
     emitEvent: (event: unknown) => void,
     signal: AbortSignal,
   ) {
+    const ask = (prompt: unknown, until: AbortSignal) => askPerson(this.deps.pendingAnswers, reqId, emitEvent, prompt, until);
     await this.deps.piModels.login(
       providerId,
       "oauth",
-      {
+      remote ? remoteModelSignIn(providerId, emitEvent, ask, signal) : {
         signal,
         notify: (event: AuthEvent) => emitEvent({ kind: "notify", event }),
-        prompt: (prompt: AuthPrompt) =>
-          new Promise<string>((resolve, reject) => {
-            if (signal.aborted) return reject(new Error("Sign-in was cancelled."));
-            const onAbort = () => {
-              this.deps.pendingAnswers.delete(reqId);
-              reject(new Error("Sign-in was cancelled."));
-            };
-            signal.addEventListener("abort", onAbort, { once: true });
-            this.deps.pendingAnswers.set(reqId, (answer) => {
-              signal.removeEventListener("abort", onAbort);
-              resolve(answer);
-            });
-            emitEvent({ kind: "prompt", reqId, prompt });
-          }),
+        prompt: (prompt: AuthPrompt) => ask(prompt, signal),
       },
       { agentName: BRAND.id, getDeviceId: this.deps.getDeviceId },
     );

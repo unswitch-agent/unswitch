@@ -79,6 +79,7 @@ export async function dispatchVaultAndConnectorsRpc(
     authority?: string;
     preparedId?: string;
     replyReview?: (target: unknown, text: string) => Promise<void>;
+    ask: (prompt: unknown, signal: AbortSignal) => Promise<string>;
   },
   deps: VaultAndConnectorRpcDeps,
 ): Promise<{ handled: true; result: unknown } | { handled: false }> {
@@ -253,7 +254,7 @@ export async function dispatchVaultAndConnectorsRpc(
     case "composio.renew":
       return { handled: true, result: await deps.composio.composioRenew() };
     case "composio.startSignIn":
-      return { handled: true, result: await deps.composio.composioStartSignIn(ctx.emitEvent, ctx.abort.signal) };
+      return { handled: true, result: await deps.composio.composioStartSignIn(ctx.emitEvent, ctx.abort.signal, params.remote === true ? ctx.ask : undefined) };
     case "composio.signOut":
       return { handled: true, result: await deps.composio.composioSignOut() };
 

@@ -11,6 +11,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // the most recent click can open a tab, and only in the view that owns it.
 const pendingSignIns = new Map<string, symbol>();
 const ACTIVE: SignInState["status"][] = ["starting", "waiting", "finishing"];
+const PASTE = {
+  fallback: { copy: "models.pasteAddress", wrong: "models.pasteAddressWrong", placeholder: "http://localhost…" },
+  address: { copy: "models.pasteAddressRemote", wrong: "models.pasteAddressWrong", placeholder: "http://127.0.0.1…" },
+  code: { copy: "models.pasteCode", wrong: "models.pasteCodeWrong", placeholder: "" },
+} as const;
 
 /**
  * Browser sign-in flow shared by model providers (ChatGPT, OpenRouter, Claude Code) and Composio.
@@ -23,6 +28,7 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
   const [started, setStarted] = useState<symbol>();
   const [answer, setAnswer] = useState("");
   const active = ACTIVE.includes(state.status);
+  const paste = PASTE[state.prompt?.paste ?? "fallback"];
   const address = state.providerId === id && state.status === "waiting" ? safeExternalUrl(state.url, id !== "composio") : null;
   // The Composio broker only initiates account sign-in on its own Connect origin.
   const target = address && (id !== "composio" || new URL(address).origin === "https://connect.composio.dev")
@@ -132,7 +138,9 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
       )}
 
       {state.prompt && state.prompt.kind !== "select" && (
+        // What is pasted can hold a one-time code, so voice control leaves it to the person.
         <form
+          data-hands=""
           className="mt-3"
           onSubmit={(e) => {
             e.preventDefault();
@@ -143,14 +151,15 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
             }
           }}
         >
+          {state.prompt.rejected && <p role="alert" className="mb-1.5 text-[0.875rem] text-bad">{t(paste.wrong)}</p>}
           <label className="block text-[0.875rem] text-ink-2">
-            {viaApp ? t("models.claudeSignInCode") : state.prompt.kind === "code" ? t("models.pasteAddress") : state.prompt.message}
+            {viaApp ? t("models.claudeSignInCode") : state.prompt.kind === "code" ? t(paste.copy) : state.prompt.message}
             <span className="mt-1.5 flex gap-2">
               <TextInput
                 value={answer}
                 onChange={(e) => setAnswer(e.target.value)}
                 type={state.prompt.kind === "secret" ? "password" : "text"}
-                placeholder={viaApp ? "" : state.prompt.kind === "code" ? "http://localhost…" : (state.prompt.placeholder ?? "")}
+                placeholder={viaApp ? "" : state.prompt.kind === "code" ? (id === "composio" ? "https://…" : paste.placeholder) : (state.prompt.placeholder ?? "")}
                 autoComplete="off"
                 spellCheck={false}
                 className="h-10 font-mono text-[0.875rem]"
