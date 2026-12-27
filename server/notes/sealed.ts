@@ -24,11 +24,11 @@ const invalid = () => new Error("The encrypted Notes workspace is damaged or uns
 const key = (name: string) => norm(name);
 const parent = (name: string) => name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "";
 
-export function newEntry(path: string, kind: NoteEntry["kind"], size: number, mode: number, modified: number): NoteEntry {
+function newEntry(path: string, kind: NoteEntry["kind"], size: number, mode: number, modified: number): NoteEntry {
   return { path, kind, id: newId(), version: newId(), size, mode, modified };
 }
 
-export function validNotePath(name: string): boolean {
+function validNotePath(name: string): boolean {
   const parts = name.split("/");
   return parts.length <= 12 && parts.every(p => p && !p.startsWith(".") && p.trim() === p &&
     p.length <= 120 && !/[<>:"\\|?*]/.test(p) && !hasUnsafePathChars(p));
@@ -142,8 +142,7 @@ async function request(root: string, worker: WorkerRequest, op: string, args: No
     entries.clear();
     return commit();
   }
-  const rel = assertPath(root, op === "rename" ? args.from : op === "search" ? args.root : args.path,
-    op === "search" || op === "list");
+  const rel = assertPath(root, op === "rename" ? args.from : args.path, op === "list");
   const full = join(root, rel);
   const entry = get(rel);
   const directory = entry?.kind === "directory";
@@ -178,24 +177,6 @@ async function request(root: string, worker: WorkerRequest, op: string, args: No
         name: basename(e.path), kind: e.kind === "directory" ? "folder" : "file", size: e.size, modified: e.modified,
       }));
       return { path: full, entries: items.slice(0, 400), truncated: items.length > 400 };
-    }
-    case "search": {
-      const words = String(args.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-      const hits = [];
-      for (const item of entries.values()) {
-        if (item.kind !== "file" || (rel && !key(item.path).startsWith(key(rel) + "/"))) continue;
-        const path = join(root, item.path);
-        assertPath(root, path);
-        const name = basename(path).toLowerCase();
-        let match = words.every(w => name.includes(w)) ? "name" : "";
-        if (!match) {
-          const text = (await content(item)).toString("utf8").toLowerCase();
-          if (words.every(w => text.includes(w))) match = "content";
-        }
-        if (match) hits.push({ path, match, size: item.size, modified: item.modified });
-        if (hits.length >= (args.maxResults ?? 40)) return { hits, complete: false };
-      }
-      return { hits, complete: true };
     }
     case "read": {
       if (!entry) throw new Error("Note was not found.");

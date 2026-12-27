@@ -17,7 +17,7 @@ import { probeLocalFileSandbox, selectFileSandboxDriver } from "./local-probe.ts
 import type { GrantSpec, SandboxDriver, SandboxStatus } from "./types.ts";
 
 export { alwaysDenied };
-export type { GrantSpec, SandboxDriver, SandboxStatus };
+export type { SandboxDriver, SandboxStatus };
 
 /** How long a freshly started helper may take to say it is ready before it is stopped. */
 let readyTimeoutMs = 10_000;
@@ -258,14 +258,14 @@ const TEST_STUB_DRIVER: SandboxDriver = {
   },
 };
 
-/** Test-only helper to inspect fail-closed gating across sandbox levels. Refuses outside NODE_ENV=test. */
+/** Test-only helper to inspect fail-closed gating across sandbox levels. Refuses outside NODE_ENV=test. @internal */
 export function _setSandboxStatusForTest(next: SandboxStatus): void {
   if (!testMode()) throw new Error("_setSandboxStatusForTest is available only when NODE_ENV is test.");
   status = next;
   activeDriver = next.level === "os" ? (selectFileSandboxDriver() ?? TEST_STUB_DRIVER) : null;
 }
 
-/** Test-only: shortens the wait for a helper to report ready. Refuses outside NODE_ENV=test. */
+/** Test-only: shortens the wait for a helper to report ready. Refuses outside NODE_ENV=test. @internal */
 export function _setHelperReadyTimeoutForTest(ms: number): void {
   if (!testMode()) throw new Error("_setHelperReadyTimeoutForTest is available only when NODE_ENV is test.");
   readyTimeoutMs = ms;

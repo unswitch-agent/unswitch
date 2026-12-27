@@ -9,7 +9,11 @@ import type { Tone } from "./slab";
 const TONES: Record<Tone, string> = { accent: "--tile-accent", deep: "--tile-deep", tint: "--tile-tint", paper: "--surface", hot: "--tile-hot" };
 export const isTone = (value: string | undefined): value is Tone => value !== undefined && Object.hasOwn(TONES, value);
 /** The light never gets sharper than this. The words are drawn by the browser and always are as sharp as the screen. */
-const SHARPEST = 1.75;
+const SHARPEST = 2.5;
+/** A frame that takes longer than this, in milliseconds, is late. */
+const LATE = 21, FRAMES = 24;
+/** A page that moves this many pixels in a second is a blur. */
+const QUICK = 1400;
 /** The shapes follow a page less and less, so a long one never leaves the wall empty. */
 const FAR = 3000;
 
@@ -41,9 +45,12 @@ export class Wall {
   /** The wall goes on beside the page, behind the side menu and side panels. */
   private whole: Frame = [0, 0, 0, 0];
   protected readonly eyeX = spring(0, 90, 17, 0.0004); protected readonly eyeY = spring(0, 90, 17, 0.0004); protected readonly dim = spring(0, 160, 25, 0.003);
+  /** How quickly the page moves, from 0 to 1. The edges of the sun get softer on tiles that rush past them, or every tile would flicker. */
+  private readonly rush = spring(0, 120, 22, 0.004);
   protected readonly pointer = { x: 0, y: 0, at: -9 };
   private raf = 0; private frameAt = 0; protected clock = 0; protected moved = -9; private scrolled = 0; private wind = 0; private phase = 0;
-  private ratio: number; private slow = 0; private frames = 0;
+  /** One pixel of the light covers this many of the screen's, across and down. It is a whole number, so the edge of a tile looks the same wherever it has scrolled to. */
+  private grain = 1; private late = 0; private frames = 0;
   /** What scrolls on the page that is open. */
   private scroller: Element | null = null;
   protected readonly numbers = {
@@ -60,7 +67,6 @@ export class Wall {
 
   protected constructor(protected readonly light: Light, protected readonly view: HTMLElement, theme: SceneTheme, order: number) {
     this.look = LOOKS[theme];
-    this.ratio = Math.min(window.devicePixelRatio || 1, SHARPEST);
     light.prepare(this.look.n);
     this.turn = paintLight(order, () => { this.refresh(); });
   }
@@ -102,6 +108,8 @@ export class Wall {
   }
 
   private get fall() { return fallOf(this.look); }
+  /** How many pixels the light has for each one of the page. */
+  protected get ratio(): number { const screen = window.devicePixelRatio || 1; return screen / Math.max(this.grain, Math.ceil(screen / SHARPEST)); }
   protected get still() { return this.calm.matches; }
   /** Something else paints, or there is nowhere to paint yet. */
   private get hidden() { return !this.turn.first() || !this.light.canvas.isConnected; }
@@ -153,20 +161,21 @@ export class Wall {
     const gap = this.frameAt ? ms - this.frameAt : 0;
     this.frameAt = ms;
     const busy = this.step(gap ? clamp(gap / 1000, 0.001, 0.05) : 1 / 60);
-    this.paint();
+    // Another sharpness empties the picture, so it has to change before this frame is painted and never after.
     if (gap) this.pace(gap);
+    this.paint();
     if (busy) this.wake(); else this.frameAt = 0;
   }
 
-  /** On a slow device only the light gets less sharp. The words never do. */
+  /** On a slow device only the light gets less sharp. The words never do. A few late frames, as when a page loads, change nothing. */
   private pace(gap: number) {
     if (gap > 400) return;
-    this.slow += gap;
-    if (++this.frames < 24) return;
-    const long = this.slow / 24;
-    this.slow = this.frames = 0;
-    if (long <= 21 || this.ratio <= 1) return;
-    this.ratio = Math.max(1, this.ratio - (long > 30 ? 0.5 : 0.25));
+    if (gap > LATE) this.late++;
+    if (++this.frames < FRAMES) return;
+    const slow = this.late > FRAMES / 2, screen = window.devicePixelRatio || 1, next = Math.round(screen / this.ratio) + 1;
+    this.late = this.frames = 0;
+    if (!slow || screen / next < 1) return;
+    this.grain = next;
     this.light.resize(this.whole[2], this.whole[3], this.ratio);
   }
 
@@ -189,6 +198,9 @@ export class Wall {
     this.eyeX.to = !still && fresh ? -pointer.x * look.eye : 0;
     this.eyeY.to = still ? 0 : (fresh ? -pointer.y * look.eye * 0.8 : 0) + clamp(speed / 3200, -1, 1) * look.scroll;
     for (const s of [this.eyeX, this.eyeY, this.dim]) if (this.go(s, dt)) busy = true;
+    // This moves nothing, so it is as gradual for someone who wants less motion.
+    this.rush.to = look.n === 2 ? clamp(Math.abs(speed) / QUICK, 0, 1) : 0;
+    if (move(this.rush, dt, false)) busy = true;
     if (look.n === 2 && !still) {
       // The leaves move a little after someone does something, and come to rest.
       const want = this.clock - Math.max(this.moved, pointer.at) < 1.6 ? 1 : 0;
@@ -215,7 +227,7 @@ export class Wall {
     numbers.shapeColors.set(paints.shapes.flat());
     const size = Math.max(wide, tallest * 1.6) * 1.12, x = left + (wide - W) / 2, y = top + (tallest - H) / 2;
     this.light.draw({
-      ...numbers, look: look.n, width: W, height: H, whole, count, first, eye: [this.eyeX.x, this.eyeY.x], fall: this.fall, soft: look.soft, wall, time: this.phase, dim: this.dim.x, reading: this.reading, bevel: look.bevel,
+      ...numbers, look: look.n, width: W, height: H, whole, count, first, eye: [this.eyeX.x, this.eyeY.x], fall: this.fall, soft: look.soft, wall, time: this.phase, dim: this.dim.x, reading: this.reading, rush: this.rush.x, bevel: look.bevel,
       sun: look.n === 1 ? paints.dusk : sun.color, sky: sun.sky, from: look.n === 2 ? sun.from : [0, -0.3, 0.954], near: paints.near, far: paints.far,
       window: [x - size / 2 + (wide < tallest ? size * 0.12 : 0) - sun.side * wide * 0.1, y - size / 3.2 + sun.up * tallest * 0.05 - tallest * 0.02, size, size / 1.6], edges,
     });

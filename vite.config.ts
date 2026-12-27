@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { compileServer, compressAssets } from "./scripts/build-output.ts";
 import { earlyTexts, initialJavaScriptGzip } from "./scripts/frontend-budget.ts";
 import { BRAND, brandCopy, envName } from "./shared/brand.ts";
 import { buildSecurityHeadersRecord } from "./shared/security-headers.ts";
@@ -26,6 +27,15 @@ const frontendBudget: Plugin = {
   },
 };
 
+const buildOutput: Plugin = {
+  name: "build-output",
+  apply: "build",
+  async writeBundle({ dir = "dist" }) {
+    const [assets, sources] = await Promise.all([compressAssets(dir), compileServer(fileURLToPath(new URL(".", import.meta.url)), dir)]);
+    this.info(`Compressed ${assets} assets and compiled ${sources} server files`);
+  },
+};
+
 const brandHtmlPlugin = (): Plugin => ({
   name: "brand-html-meta",
   transformIndexHtml(html) {
@@ -40,7 +50,7 @@ const brandHtmlPlugin = (): Plugin => ({
 export default defineConfig(({ command }) => {
   const isServe = command === "serve";
   return {
-    plugins: [react(), tailwindcss(), brandHtmlPlugin(), frontendBudget],
+    plugins: [react(), tailwindcss(), brandHtmlPlugin(), frontendBudget, buildOutput],
     ...(isServe ? { html: { cspNonce: devCspNonce } } : {}),
     resolve: {
       alias: {

@@ -405,7 +405,7 @@ function ProjectsNav() {
                   e.preventDefault();
                   setDropTargetId(null);
                   const draggedChatId = e.dataTransfer.getData(CHAT_DRAG_MIME);
-                  if (draggedChatId) void useApp.getState().moveChatToProject(draggedChatId, project.id);
+                  if (draggedChatId) void useApp.getState().moveChatsToProject([draggedChatId], project.id);
                 }}
               >
                 <NavLink

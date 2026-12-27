@@ -377,7 +377,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                       onChange={(e) => setModelQuery(e.target.value)}
                       placeholder={t("models.searchPlaceholder")}
                       aria-label={t("models.searchAria")}
-                      className="pr-10 pl-10"
+                      className="pr-10 pl-10 [&::-webkit-search-cancel-button]:hidden"
                     />
                     {modelQuery && (
                       <button

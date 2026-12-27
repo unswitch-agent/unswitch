@@ -1,13 +1,10 @@
 // Shared types for the Standup Comedy plugin (used by both plugins/standup/server.ts and client.tsx).
 
-import type { DisclosurePolicy } from "../../shared/types.ts";
-import type { VoiceInfo } from "../../shared/voice.ts";
+import type { ElevenLabsPluginStatus, VoiceInfo } from "../../shared/voice.ts";
 
-export interface StandupStatus {
-  disclosurePolicy: DisclosurePolicy;
+export interface StandupStatus extends ElevenLabsPluginStatus {
   voiceId: string;
   voices: VoiceInfo[];
-  elevenLabs: { connected: boolean; keyHint?: string };
 }
 
 export interface StandupDialogueInput {

@@ -291,7 +291,8 @@ if (["darwin", "linux"].includes(process.platform) && installedCli) it("runs off
 
 if (["darwin", "linux"].includes(process.platform) && installedCli) it("links a fresh private Claude profile after paste, verifies once, and signs out through the broker", { timeout: 60_000 }, async t => {
   const { Hono } = await import("hono");
-  const { registerClaudeCodeProvider, isClaudeCodeLinked } = await import("../server/engine/claude-code/index.ts");
+  const { registerClaudeCodeProvider } = await import("../server/engine/claude-code/index.ts");
+  const { isClaudeCodeLinked } = await import("../server/engine/claude-code/auth.ts");
   const { signInState, cancelSignIn } = await import("../server/engine/signin.ts");
   const { providerRoutes } = await import("../server/routes/providers.ts");
   const { sessionRoutes } = await import("../server/routes/session.ts");

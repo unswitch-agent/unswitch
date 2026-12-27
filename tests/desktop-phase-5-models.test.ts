@@ -10,7 +10,6 @@ import { startTestBroker } from "./helpers/broker-harness.ts";
 import {
   COMPUTER_USE_BENCHMARK_CANDIDATES,
   recommendComputerUseModel,
-  resolveComputerUseEscalation,
   resolveComputerUseSelection,
 } from "../plugins/fastforward/core/computer-use-model.ts";
 import { DesktopSessionManager } from "../plugins/fastforward/core/agent-desktop.ts";
@@ -224,18 +223,11 @@ describe("Phase 5: Computer Use candidate models & ordinary-chat routing", () =>
 
     const localSelection = resolveComputerUseSelection(settings, { provider: "local", id: "gemma-4-e4b" }, providers);
     assert.equal(localSelection?.model.provider, "local", "cloud computerUseModel override must be ignored for local chats");
-    assert.equal(resolveComputerUseEscalation(settings, { provider: "local", id: "gemma-4-e4b" }, providers), null);
 
-    // Cloud chats resolve both primary and distinct escalation model cleanly.
+    // Cloud chats use the chosen model, and the escalation model is kept beside it.
     const cloudSelection = resolveComputerUseSelection(settings, { provider: "google", id: "gemini-4-pro" }, providers);
     assert.equal(cloudSelection?.model.id, "gemini-4-hydrogen");
-    const escalation = resolveComputerUseEscalation(settings, cloudSelection!.model, providers);
-    assert.equal(escalation?.model.provider, "openai");
-    assert.equal(escalation?.model.id, "gpt-6.1-terra");
-
-    // Identical escalation model collapses to null (no duplicate model pair).
-    updateSettings(ctx, { computerUseEscalationModel: { provider: "google", id: "gemini-4-hydrogen" } });
-    assert.equal(resolveComputerUseEscalation(currentSettings(ctx), cloudSelection!.model, providers), null);
+    assert.deepEqual(settings.computerUseEscalationModel, { provider: "openai", id: "gpt-6.1-terra" });
 
     // Local provider cannot be persisted as an escalation override.
     const invalidEsc = updateSettings(ctx, { computerUseEscalationModel: { provider: "local", id: "gemma-4-e4b" } });

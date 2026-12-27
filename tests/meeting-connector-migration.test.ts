@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { it } from "node:test";
 import type { AppId, OtherApp } from "../shared/types.ts";
 import { applyConnectionStates } from "../server/connectors/composio/status.ts";
 import { recoverAccountPolicy } from "../server/connectors/connection-permissions.ts";
 import { canScheduleConnector } from "../server/schedules/connectors.ts";
-import { _reloadFromDiskForTest, DATA_DIR, flush, LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { _reloadFromDiskForTest, flush, LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 
 function oldState() {
   const state = resetUser(LOCAL_USER);
@@ -94,15 +92,12 @@ it("keeps unresolved accounts restricted until a complete inventory and leaves n
   }
 });
 
-it("keeps migrated scheduling off across the v1 reset and later preserves explicit new choices", () => {
+it("keeps scheduling of an app that became built in off, leaves others alone and later preserves explicit new choices", () => {
   const old = oldState();
   old.otherApps = [row("zoom")];
   old.settings.scheduledConnectors = { "other:zoom": true, "other:microsoftteams": true, "other:fixture": true };
-  flush();
-  writeFileSync(join(DATA_DIR, "state.json"), JSON.stringify({ version: 1, users: { [LOCAL_USER]: old } }));
-  _reloadFromDiskForTest();
   const state = reload();
-  assert.deepEqual(state.settings.scheduledConnectors, { zoom: false, "microsoft-teams": false });
+  assert.deepEqual(state.settings.scheduledConnectors, { zoom: false, "microsoft-teams": false, "other:fixture": true });
   assert.equal(connection("zoom").readPolicy, "each");
   state.settings.scheduledConnectors.zoom = true;
   Object.assign(connection("zoom"), { live: true, readPolicy: "chat", disclosurePolicy: "trust" });

@@ -463,7 +463,7 @@ export type CatalogSemanticProvider = (params: {
 let testCatalogProvider: CatalogSemanticProvider | null = null;
 const syncedCatalogDigests = new Map<string, string>();
 
-/** Test hook to supply a deterministic catalog similarity provider without downloading ONNX weights. */
+/** Test hook to supply a deterministic catalog similarity provider without downloading ONNX weights. @internal */
 export function _setCatalogSemanticProviderForTest(provider: CatalogSemanticProvider | null): void {
   testCatalogProvider = provider;
 }

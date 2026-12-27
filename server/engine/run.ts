@@ -244,6 +244,7 @@ export function reserveDecision(chatId: string, body: DecisionBody) {
   return runs.get(chatId)?.session.reserveDecision(body) ?? null;
 }
 
+/** Answers a card without a request. Only tests use this. @internal */
 export function decide(chatId: string, body: DecisionBody): boolean {
   return runs.get(chatId)?.session.decide(body) ?? false;
 }

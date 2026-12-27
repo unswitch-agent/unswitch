@@ -1,6 +1,5 @@
 export {
   type DesktopToolDeps,
-  judgeDesktopAction,
   OWN_PORTS,
 } from "./desktop-review.ts";
 import { type PluginContext } from "../../server/core/plugins.ts";

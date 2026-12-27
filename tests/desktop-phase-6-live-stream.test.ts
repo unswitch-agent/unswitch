@@ -23,7 +23,7 @@ import {
 import { MockLiveSocket } from "./helpers/live-socket.ts";
 import { LiveDesktopController, type LiveDesktopBrokerBridge, type LiveDesktopCapturedFrame } from "../server/desktop/live-stream.ts";
 import {
-  isLiveDesktopCallAllowed, LIVE_DESKTOP_FUNCTION_DECLARATIONS, liveDesktopDispatch, unavailableHooks, validateLiveDesktopCall,
+  LIVE_DESKTOP_FUNCTION_DECLARATIONS, liveDesktopDispatch, unavailableHooks, validateLiveDesktopCall,
 } from "../server/desktop/live-stream-tools.ts";
 import { LiveToolProgress } from "../server/desktop/live-progress.ts";
 import { LiveHistory } from "../server/desktop/live-history.ts";
@@ -142,7 +142,7 @@ describe("Phase 6: Pinned WSS origin, protocol setup/parser, and PCM codec", () 
   });
 
   it("limits Live arguments even when the corresponding ordinary tool supports broader actions", () => {
-    const allowed = (name: string, args: Record<string, unknown>) => isLiveDesktopCallAllowed({ id: "fixture", name, args });
+    const allowed = (name: string, args: Record<string, unknown>) => liveDesktopDispatch({ id: "fixture", name, args }) !== undefined;
     const nav = { action: "press", keys: "down" };
     const batch = (...actions: unknown[]) => allowed("desktop_act_batch", { window_id: "w-1", actions });
     assert.ok(allowed("desktop_select_cell", { window_id: "w-1", cell: "C3", add_to_selection: true }));
@@ -2012,15 +2012,15 @@ describe("Phase 6: Runtime LiveDesktopController — redaction gate, local-only 
 
   it("delegates run_agent_task non-blocking with fresh redacted screen context, capability prompt, approval media pause, and cancellation", async () => {
     assert.equal(
-      isLiveDesktopCallAllowed({ id: "ok1", name: "run_agent_task", args: { task: "Add contact from this tab", include_screen: true } }),
+      liveDesktopDispatch({ id: "ok1", name: "run_agent_task", args: { task: "Add contact from this tab", include_screen: true } }) !== undefined,
       true,
     );
     assert.equal(
-      isLiveDesktopCallAllowed({ id: "bad1", name: "run_agent_task", args: { task: "   " } }),
+      liveDesktopDispatch({ id: "bad1", name: "run_agent_task", args: { task: "   " } }) !== undefined,
       false,
     );
     assert.equal(
-      isLiveDesktopCallAllowed({ id: "bad2", name: "run_agent_task", args: { task: "Do work", extra: 1 } }),
+      liveDesktopDispatch({ id: "bad2", name: "run_agent_task", args: { task: "Do work", extra: 1 } }) !== undefined,
       false,
     );
 

@@ -28,6 +28,8 @@ A recurring occurrence key includes the definition and intended time slot with t
 
 ## D2 Admit, pause and recover
 
+> **Not built.** Waiting for input, backing off, verifying and `POST /api/jobs/:id/answer` are plans. Jobs today move between queued, running, waiting for approval, paused, uncertain, blocked and the four final states.
+
 | From | Input or condition | Result |
 | --- | --- | --- |
 | Queued | Capacity, scope and budget available | Claim one lease and enter running |

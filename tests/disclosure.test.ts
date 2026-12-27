@@ -928,7 +928,7 @@ test("shared multi-app account email, web category, trusted model prose, Claude 
 
 test("multi-step email summary honors Always allow + Always trust across normalizeContext, assistant toolCalls, memory overlap, multi-account mail, and Turn 2 replay", async t => {
   const { normalizeContext } = await import("@earendil-works/pi-ai");
-  const { buildSystemPrompt, turnSystemPrompt } = await import("../server/engine/prompt.ts");
+  const { buildSystemPrompt, turnPrompt } = await import("../server/engine/prompt.ts");
   const { composioSpecs } = await import("../server/connectors/composio/index.ts");
   const { buildDirectMailTools } = await import("../server/connectors/direct/mail.ts");
   const { upsertDirectSecretAsync } = await import("../server/connectors/direct/store.ts");
@@ -1117,7 +1117,7 @@ test("multi-step email summary honors Always allow + Always trust across normali
   const session = new RunSession(LOCAL_USER, chat, model, allSpecs, { requestText: "Summarize my emails from sarah@company.com" });
   t.after(() => session.stop());
   session.begin();
-  const systemPrompt = await turnSystemPrompt(session, "Summarize my emails from sarah@company.com");
+  const { systemPrompt } = await turnPrompt(session, "Summarize my emails from sarah@company.com");
   const tools = allSpecs.map(({ name, label, description, parameters }) => ({ name, label, description, parameters }));
   const contextFor = (messages: unknown[]) => structuredClone(normalizeContext({ systemPrompt, messages: messages as never, tools: tools as never }));
 
@@ -1234,7 +1234,7 @@ test("multi-step email summary honors Always allow + Always trust across normali
   const turn2Same = new RunSession(LOCAL_USER, structuredClone(chat), model, allSpecs, { requestText: "Tell me more about invoice 884210" });
   t.after(() => turn2Same.stop());
   turn2Same.begin();
-  const turn2System = await turnSystemPrompt(turn2Same, "Tell me more about invoice 884210");
+  const { systemPrompt: turn2System } = await turnPrompt(turn2Same, "Tell me more about invoice 884210");
   const turn2Context = structuredClone(normalizeContext({
     systemPrompt: turn2System,
     messages: [...cleanTranscript, { role: "user", content: "Tell me more about invoice 884210", timestamp: 20 }] as never,

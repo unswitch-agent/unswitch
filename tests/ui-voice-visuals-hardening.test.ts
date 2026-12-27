@@ -170,7 +170,7 @@ describe("Harness 5: Approval vocabulary, link/Markdown XSS, Visuals export esca
     assert.match(html, /href="https:\/\/example\.com\/guide"[^>]*rel="noreferrer noopener"/, "Valid external https link must render safely");
   });
 
-  it("F130: buildVisualExportBundle escapes hostile SVG/HTML/Mermaid payloads across every chart and graph type", () => {
+  it("F130: buildVisualExportBundle escapes hostile SVG/HTML/Mermaid payloads across every chart and graph type", async () => {
     const xssSvg = '</text><script>alert(1)</script>';
     const xssAttr = '<a href="https://evil.example/x" onclick="alert(1)">bad</a>';
     const hostileMermaid = 'Node "quote" | pipe ```\n<script>alert(1)</script>';
@@ -237,7 +237,7 @@ describe("Harness 5: Approval vocabulary, link/Markdown XSS, Visuals export esca
       },
     });
 
-    const bundle = buildVisualExportBundle(spec, true);
+    const bundle = await buildVisualExportBundle(spec);
     assert.equal(bundle.svgs.length, 5, "all 5 chart/graph types must produce SVGs");
     for (const file of bundle.svgs) {
       assert.ok(file.svg.startsWith("<svg"), `${file.path} must start with <svg`);

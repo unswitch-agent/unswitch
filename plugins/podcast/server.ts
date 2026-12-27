@@ -1,35 +1,20 @@
 // Podcast plugin entrypoint: registers the `create_podcast` tool, `/api/plugins/podcast/voice*`
 // routes, dynamic instructions, and audio cleanup hooks through the HarnessPlugin SDK.
 
-import { translator } from "../../shared/messages.ts";
 import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { Hono } from "hono";
-import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
-import { formatBytes, formatDuration } from "../../shared/format.ts";
+import { translator } from "../../shared/messages.ts";
 import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
-import { saveArtifact } from "../../server/core/tools.ts";
-import { BODY_CHARS, cut } from "../../server/connectors/review-card.ts";
-import { optionalJsonObject } from "../../server/routes/validation.ts";
-import { removeAllAudio, removeAudio } from "../../server/store/audio.ts";
 import { LOCAL_USER, newId } from "../../server/store/db.ts";
 import { LOCAL_SYNTHESIS } from "../../server/voice/config.mjs";
-import { clearElevenLabsCache, elevenLabsPluginDisclosure, syncElevenLabsStatusFromBroker, withElevenLabsEnrollment } from "../../server/voice/elevenlabs.ts";
+import { deleteElevenLabsKey, withElevenLabsEnrollment } from "../../server/voice/elevenlabs.ts";
+import { finishRecording } from "../../server/voice/elevenlabs-recording.ts";
 import { pieces, recordWithElevenLabs } from "./elevenlabs.ts";
 import { detectPodcastLocale, prepareScript, recordPodcastLocally } from "./local.ts";
 import { PODCAST_MANIFEST, podcastInstructions } from "./manifest.ts";
 import { cleanSpokenText } from "./sanitize.ts";
-import {
-  currentDisclosurePolicy,
-  currentQuality,
-  podcastVoiceStatus,
-  podcastDispatchPolicy,
-  removeElevenLabsKey,
-  setPodcastDisclosurePolicy,
-  setPodcastVoice,
-} from "./settings.ts";
+import { currentQuality, podcastVoice } from "./settings.ts";
 
-const elevenLabs = elevenLabsPluginDisclosure("podcast");
-const missingKeyMessage = "Hyper-realistic podcasts need an ElevenLabs key. Ask the user to add one in Podcast settings or switch to standard quality.";
 const quote = (s: string | undefined) => (s && s.trim() ? `“${s.trim()}”` : "");
 
 const BCP47_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
@@ -57,46 +42,32 @@ function reviewedScript(args: Record<string, unknown>, defaultLocale: string, qu
   return { locale, script: prepareScript(args.turns, text => cleanSpokenText(text, locale)) };
 }
 
-function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: string) {
-  const lines = pieces(reviewedScript(args, defaultLocale, "hyper").script).map(t => `${t.speaker}: ${t.text}`);
-  const fullScript = lines.join("\n\n");
-  const title = String(args.title ?? "").trim() || "Podcast";
-  const t = translator(defaultLocale);
-  const lengthMeta = [
-    t("plugin.podcast.turns", { count: lines.length }),
-    t("plugin.audio.characters", { count: fullScript.length, formatted: fullScript.length.toLocaleString(defaultLocale) }),
-  ].join(" · ");
+const titleOf = (args: Record<string, unknown>) => String(args.title ?? "").trim() || "Podcast";
+
+function toElevenLabs(args: Record<string, unknown>, locale: string) {
+  const title = titleOf(args);
+  const lines = pieces(reviewedScript(args, locale, "hyper").script).map(t => `${t.speaker}: ${t.text}`);
+  const script = lines.join("\n\n");
+  const turns = translator(locale)("plugin.podcast.turns", { count: lines.length });
   return {
-    title,
-    fullScript,
-    card: {
-      ...elevenLabs.card(),
-      title: t("plugin.podcast.send"),
-      fields: [
-        { label: t("plugin.audio.destination"), value: "ElevenLabs (api.elevenlabs.io)" },
-        { label: t("plugin.podcast.title"), value: title },
-        { label: t("plugin.audio.length"), value: lengthMeta },
-        { label: t("plugin.audio.why"), value: t("plugin.podcast.why") },
-      ],
-      body: cut(fullScript, BODY_CHARS),
-      details: fullScript,
-      partial: fullScript.length > BODY_CHARS,
-    },
+    outgoing: { title, script },
+    card: podcastVoice.card(locale, script, {
+      send: "plugin.podcast.send",
+      title: ["plugin.podcast.title", title],
+      length: ["plugin.audio.length", turns],
+      why: "plugin.podcast.why",
+    }),
   };
 }
 
 export const podcastPlugin: BuiltInHarnessPlugin = {
   manifest: PODCAST_MANIFEST,
-  onBrokerReady: async () => {
-    await syncElevenLabsStatusFromBroker();
-  },
+  ...podcastVoice.lifecycle,
 
   instructions: (ctx) => LOCAL_SYNTHESIS || currentQuality(ctx) === "hyper" ? podcastInstructions(currentQuality(ctx)) : "Podcast recording is off. Users can enable ElevenLabs in Podcast settings.",
 
   formattingGuidance: () =>
     '- For two-host audio podcasts or spoken briefings, call load_skill("podcast") first for script and voice guidelines, then call create_podcast.',
-
-  disclosure: elevenLabs.hooks,
 
   tools: (pluginCtx) => {
     const resolveQuality = (ctx: { reviewedTarget?: string }) =>
@@ -128,73 +99,28 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
         ),
       }),
       running: (a) => `Recording ${quote(a.title) || "the podcast"}`,
-      dispatchPolicyKey: () => podcastDispatchPolicy(pluginCtx),
-      targetIdentity: async () => currentQuality(pluginCtx) === "hyper" ? elevenLabs.targetIdentity() : "standard",
-      outboundDisclosure: (a, ctx) => {
-        const quality = resolveQuality(ctx);
-        if (quality !== "hyper") return undefined;
-        let built: ReturnType<typeof buildElevenLabsCard>;
-        try {
-          built = buildElevenLabsCard(a, pluginCtx.locale);
-        } catch {
-          return undefined;
-        }
-        return {
-          destination: "https://api.elevenlabs.io",
-          outgoing: { title: built.title, script: built.fullScript },
-          card: built.card,
-        };
-      },
-      review: (a, ctx) => {
-        const quality = resolveQuality(ctx);
-        if (quality !== "hyper") return { outcome: "allow" };
-        const liveEnrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
-        if (liveEnrollment === "missing") return { outcome: "refuse", reason: missingKeyMessage };
-        if (liveEnrollment && currentDisclosurePolicy(pluginCtx, liveEnrollment) === "trust") return { outcome: "allow" };
-        try {
-          return { outcome: "ask", request: buildElevenLabsCard(a, pluginCtx.locale).card };
-        } catch (error) {
-          return { outcome: "refuse", reason: error instanceof Error ? error.message : "Invalid podcast script." };
-        }
-      },
+      dispatchPolicyKey: () => podcastVoice.dispatchPolicy(pluginCtx),
+      targetIdentity: async () => currentQuality(pluginCtx) === "hyper" ? podcastVoice.targetIdentity() : "standard",
+      outboundDisclosure: (a, ctx) =>
+        resolveQuality(ctx) === "hyper" ? podcastVoice.outbound(() => toElevenLabs(a, pluginCtx.locale)) : undefined,
+      review: (a, ctx) =>
+        resolveQuality(ctx) === "hyper" ? podcastVoice.review(pluginCtx, ctx, () => toElevenLabs(a, pluginCtx.locale)) : { outcome: "allow" },
       run: async (a, ctx, signal) => {
         const quality = resolveQuality(ctx);
-        const hyper = quality === "hyper";
-        const enrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
-        if (hyper && (!enrollment || enrollment === "missing")) throw new Error(missingKeyMessage);
+        const enrollment = quality === "hyper" ? podcastVoice.reviewedEnrollment(ctx) : undefined;
         const { locale, script } = reviewedScript(a, pluginCtx.locale, quality);
         const id = newId("art");
-        const recording = hyper && enrollment
-          ? await withElevenLabsEnrollment(enrollment, () => recordWithElevenLabs(id, script, undefined, signal))
+        const recording = enrollment
+          ? await withElevenLabsEnrollment(enrollment, () => recordWithElevenLabs(id, script, signal))
           : await recordPodcastLocally(id, script, { locale, signal });
-        if (signal?.aborted) {
-          removeAudio(id);
-          signal.throwIfAborted();
-        }
-        const title = String(a.title ?? "").trim() || "Podcast";
-        const art = saveArtifact(
-          ctx,
-          {
-            kind: "audio",
-            title,
-            audio: {
-              seconds: recording.seconds,
-              bytes: recording.bytes,
-              transcript: script,
-              format: recording.format,
-              voice: hyper ? "elevenlabs" : "local",
-            },
-          },
-          id,
-        );
-        const sizeNote = recording.bytes > MAX_EMAIL_ATTACHMENT_BYTES
-          ? ` Its file size (${formatBytes(recording.bytes)} ${recording.format.toUpperCase()}) exceeds the 20 MiB email attachment limit; split longer episodes into shorter parts before emailing.`
-          : ` To attach it to an email or upload it, pass file_id "${art.id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, or onedrive_upload_chat_file.`;
-        return {
-          text: `The podcast "${title}" is recorded: ${formatDuration(recording.seconds)}, ${script.length} turns, ${formatBytes(recording.bytes)} ${recording.format.toUpperCase()} (file_id: ${art.id}). It is shown to the user as an audio file they can play and save.${sizeNote} Continue with any remaining steps the user requested; in your reply, do not paste the script unless asked, and say in a sentence or two what the episode covers.`,
-          summary: `Podcast ready, ${formatDuration(recording.seconds)}`,
-          artifactId: art.id,
-        };
+        const title = titleOf(a);
+        return finishRecording(ctx, signal, { ...recording, id, title, transcript: script, voice: enrollment ? "elevenlabs" : "local" }, {
+          done: `The podcast "${title}" is recorded`,
+          count: `${script.length} turns`,
+          tooLarge: "; split longer episodes into shorter parts before emailing",
+          reply: "do not paste the script unless asked, and say in a sentence or two what the episode covers.",
+          ready: "Podcast ready",
+        });
       },
     },
   ];
@@ -202,45 +128,16 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
 
   routes: (runtime) => {
     const router = new Hono();
-    router.get("/voice", async (c) => c.json(await podcastVoiceStatus(runtime.contextFor(LOCAL_USER))));
-    router.post("/voice", async (c) => {
-      const body = await optionalJsonObject(c);
-      if (!body) return c.json({ error: "Send a JSON object." }, 400);
-      if (body.quality !== undefined && body.quality !== "standard" && body.quality !== "hyper") {
-        return c.json({ error: "Unknown podcast voice quality." }, 400);
-      }
-      if (body.disclosurePolicy !== undefined && body.disclosurePolicy !== "ask" && body.disclosurePolicy !== "trust") {
-        return c.json({ error: "Unknown sensitive data policy." }, 400);
-      }
-      if (body.key !== undefined && typeof body.key !== "string") {
-        return c.json({ error: "Invalid ElevenLabs key." }, 400);
-      }
+    const { read, save, revoke } = podcastVoice.handlers(runtime);
+    router.get("/voice", read);
+    router.post("/voice", save);
+    router.delete("/voice/disclosure", revoke);
+    router.delete("/voice/key", async (c) => {
       const ctx = runtime.contextFor(LOCAL_USER);
-      if (body.quality === undefined && body.key === undefined && body.disclosurePolicy !== undefined) {
-        const res = await setPodcastDisclosurePolicy(ctx, body.disclosurePolicy);
-        if (!res.ok) return c.json({ error: res.problem }, 409);
-        return c.json(res.status);
-      }
-      const result = await setPodcastVoice(
-        ctx,
-        body.quality ?? currentQuality(ctx),
-        body.key,
-        body.disclosurePolicy,
-      );
-      if (!result.ok) return c.json({ error: result.problem }, 400);
-      return c.json(result.status);
+      await deleteElevenLabsKey(ctx.userId);
+      ctx.notifyCatalogChanged();
+      return c.json(await podcastVoice.status(ctx));
     });
-    router.delete("/voice/disclosure", async (c) => {
-      const res = await setPodcastDisclosurePolicy(runtime.contextFor(LOCAL_USER), "ask");
-      if (!res.ok) return c.json({ error: res.problem }, 409);
-      return c.json(res.status);
-    });
-    router.delete("/voice/key", async (c) => c.json(await removeElevenLabsKey(runtime.contextFor(LOCAL_USER))));
     return router;
-  },
-
-  onReset: ({ forgetKeys }) => {
-    removeAllAudio();
-    clearElevenLabsCache({ forgetKey: forgetKeys });
   },
 };

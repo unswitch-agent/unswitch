@@ -301,4 +301,3 @@ export function defaultBlockedBundleIds(): readonly string[] {
   return DEFAULT_BLOCKED_BUNDLE_IDS;
 }
 
-export { missingMacPermissionsForEnable } from "./core/mac-permissions.ts";

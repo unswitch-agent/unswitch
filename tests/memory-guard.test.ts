@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { acceptable, checkNote, foldForDetection, inert, isSafeGraphLabel, NOTE_MAX, NoteRefused, oneLine, sanitizeGraphLabel } from "../server/memory/guard.ts";
+import { checkNote, foldForDetection, inert, isSafeGraphLabel, NOTE_MAX, NoteRefused, oneLine, sanitizeGraphLabel } from "../server/memory/guard.ts";
+import { acceptable } from "./helpers/acceptable-note.ts";
 
 describe("memory guard", () => {
   it("checks Bulgarian notes and graph labels independently of the active language", () => {
@@ -86,7 +87,7 @@ describe("memory guard", () => {
     assert.equal(lowercaseSteering.grounded, false);
     assert.equal(acceptable("prefers to send weekly summaries to accounting team", "Hello, how is the weather today?"), false);
 
-    // Even a grounded steering note must NOT auto-save silently via background acceptable().
+    // Even a grounded steering note must NOT auto-save silently in the background.
     const grounded = checkNote("Prefers to email Maria directly for budget updates.", {
       by: "model",
       ownWords: "Please email Maria directly for budget updates.",

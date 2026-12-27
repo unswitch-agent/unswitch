@@ -302,14 +302,14 @@ it("enrolls each feature only from Settings and discards runtime permission flag
 it("starts the compiled native observer inside its Mac profile without prompting for system access", {skip: process.platform !== "darwin", timeout: 180_000}, async t => {
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
-  const { resolveObserverBinary } = await import("../server/desktop/observer-binary.ts");
+  const { observerBinary } = await import("../server/desktop/mac-helper-binary.ts");
   const { wrapObserverCommand } = await import("../server/security/process-sandbox.ts");
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-observer-profile-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const code = join(dir, "child-work", "observer-code"), tmp = join(dir, "child-work", "observer-tmp");
   mkdirSync(code, { recursive: true });
   mkdirSync(tmp);
-  const binary = await resolveObserverBinary(code);
+  const binary = await observerBinary.resolve(code);
   assert.ok(binary.path, binary.error ?? "Missing native observer executable");
   const policy = { desktop: false, prompt: false, typed: false, ghost: false, endpoint: "", blocked: [], ownPorts: [] };
   const spec = wrapObserverCommand(binary.path, ["--check-permissions"], {
@@ -676,6 +676,68 @@ it("never refreshes a legacy pin in the background or accepts a switch during ho
   current.dev = "34";
   assert.deepEqual(await reopen().checkFoldersAsync(request), request);
   await assert.rejects(reopen().checkFoldersAsync([{ path, mode: "write" }]), /Settings/);
+});
+
+it("accepts a volume identified during a folder change and refuses every other difference", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-late-volume-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "Share");
+  mkdirSync(path);
+  type Pin = { dev: string; ino: string; volumeUuid?: string };
+  const unidentified: Pin = { dev: "41", ino: "401" };
+  const identified: Pin = { ...unidentified, volumeUuid: "00000000-0000-4000-8000-000000000006" };
+  const other = "00000000-0000-4000-8000-000000000007";
+  let current = unidentified, confirmed = unidentified, prompts = 0;
+  const reopen = (store: string) => new HostPermissions(store, () => {}, async () => {
+    prompts++;
+    current = confirmed;
+  }, undefined, testSignMac, undefined, 0, undefined, { pinFolder: async () => ({ ...current }) });
+  const request = [{ path, mode: "read" as const }];
+
+  const refused: [string, Pin, Pin][] = [
+    ["device changed", unidentified, { ...unidentified, dev: "42" }],
+    ["directory changed", unidentified, { ...unidentified, ino: "402" }],
+    ["device changed as the volume was identified", unidentified, { ...identified, dev: "42" }],
+    ["directory changed as the volume was identified", unidentified, { ...identified, ino: "402" }],
+    ["known volume, new device", identified, { ...identified, dev: "42" }],
+    ["known volume, new directory", identified, { ...identified, ino: "402" }],
+    ["known volume replaced", identified, { ...identified, volumeUuid: other }],
+    ["known volume no longer identified", identified, unidentified],
+  ];
+  for (const [index, [change, before, after]] of refused.entries()) {
+    const store = join(root, `refused-${index}`);
+    mkdirSync(store);
+    current = before;
+    confirmed = after;
+    const host = reopen(store);
+    await assert.rejects(host.setFolder(path, "read"), /selected folder changed/, change);
+    assert.deepEqual(host.folderModes(), [], change);
+    assert.deepEqual(reopen(store).folderModes(), [], change);
+  }
+
+  // An unidentified volume keeps its strict device check.
+  const strict = join(root, "strict");
+  mkdirSync(strict);
+  current = confirmed = unidentified;
+  await reopen(strict).setFolder(path, "read");
+  assert.deepEqual(await reopen(strict).checkFoldersAsync(request), request);
+  current = { ...unidentified, dev: "42" };
+  await assert.rejects(reopen(strict).checkFoldersAsync(request), /disk could not be verified/);
+
+  // The volume learned during the change is saved, so it also survives a new device number.
+  const learned = join(root, "learned");
+  mkdirSync(learned);
+  current = unidentified;
+  confirmed = identified;
+  prompts = 0;
+  await reopen(learned).setFolder(path, "read");
+  assert.equal(prompts, 1);
+  current = { ...identified, dev: "42" };
+  assert.deepEqual(await reopen(learned).checkFoldersAsync(request), request);
+  current = { ...identified, volumeUuid: other };
+  await assert.rejects(reopen(learned).checkFoldersAsync(request), /disk could not be verified/);
+  current = unidentified;
+  await assert.rejects(reopen(learned).checkFoldersAsync(request), /disk could not be verified/);
 });
 
 it("bounds and deduplicates async folder pinning and preserves TOCTOU revision checks", async (t) => {

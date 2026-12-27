@@ -70,7 +70,6 @@ export function normalizeGarminApiKey(raw: string): string {
   return normalizeCredential(raw, /^(?:ApiKey|Bearer)\s+/i);
 }
 
-export { parseTokenResponseBody } from "../../server/broker/garmin-token.ts";
 
 export class GarminApiError extends Error {
   constructor(

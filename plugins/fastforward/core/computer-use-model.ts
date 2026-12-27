@@ -249,22 +249,3 @@ export function resolveComputerUseSelection(
   const info = p?.models.find((m) => m.id === recommended.model.id);
   return info ? toSelection(info, desiredEffort, true) : { ...recommended, recommended: true };
 }
-
-/**
- * Resolves an optional paired escalation model for difficult screens.
- * Never escalates a local-only chat to a cloud provider, and never returns the same model as `primaryModel`.
- */
-export function resolveComputerUseEscalation(
-  settings: { computerUseEscalationModel?: ModelRef | null },
-  primaryModel: ModelRef | null | undefined,
-  providers: readonly ProviderInfo[],
-): ComputerUseModelSelection | null {
-  if (!primaryModel || primaryModel.provider === "local") return null;
-  const ref = settings.computerUseEscalationModel;
-  if (!ref || ref.provider === "local") return null;
-  if (ref.provider === primaryModel.provider && ref.id === primaryModel.id) return null;
-  const p = providers.find((item) => item.status === "ready" && item.id === ref.provider);
-  const info = p?.models.find((m) => m.id === ref.id);
-  if (!info) return null;
-  return toSelection(info, "medium", false);
-}

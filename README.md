@@ -147,7 +147,7 @@ If you don't have material yet, explore the [fictional website demo](https://www
 
 ### Encryption and recovery
 
-On first launch or upgrade, **save and confirm your recovery code** in the host dialog. Keep it separate from your backups. The app verifies the new encrypted store before removing legacy copies. Ordinary upgrades and reinstalls reuse the existing key. If the key store is locked, unlock it and restart. Never reset to address a missing key.
+On first launch, **save and confirm your recovery code** in the host dialog. Keep it separate from your backups. This version can't open a profile from v0.1.3 or earlier: open it once with v0.1.22 first. Ordinary upgrades and reinstalls reuse the existing key. If the key store is locked, unlock it and restart. Never reset to address a missing key.
 
 Stop Unswitch and run `unswitch storage backup NEW_DIRECTORY` to create a verified encrypted backup on another disk. **Export everything** produces a readable ZIP. See [backup, restore, headless setup and key recovery](docs/storage-recovery.md).
 

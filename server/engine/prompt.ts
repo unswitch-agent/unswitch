@@ -686,8 +686,3 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
   session.recordTurnContext(ctx.text, ctx.sections);
   return { systemPrompt, turnContext: ctx.text, turnContextSections: ctx.sections };
 }
-
-/** Both chat engines use the same prompt and provenance for the context they send. */
-export async function turnSystemPrompt(session: RunSession, request: string, voice?: boolean) {
-  return (await turnPrompt(session, request, voice)).systemPrompt;
-}

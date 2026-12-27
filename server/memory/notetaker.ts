@@ -3,7 +3,6 @@
 
 import { bindChatProject, effectiveChatModel, modelSelectionKey } from "../disclosure/model-transfer.ts";
 import { buildNotetakerInstructions } from "../disclosure/auxiliary-input.ts";
-export { buildNotetakerInstructions } from "../disclosure/auxiliary-input.ts";
 import { resolveBackgroundModel } from "../engine/background-model.ts";
 import { messagePlainText } from "../../shared/chat.ts";
 import { ALWAYS_BUDGET, type Chat, type ChatMessage, type Memory, type MemoryKind, type MemorySuggestion, type ModelRef } from "../../shared/types.ts";

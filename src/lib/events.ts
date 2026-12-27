@@ -146,7 +146,40 @@ function bumpChatEvent(chatId: string): void {
 
 /** Monotonic sequence counter for message/part SSE mutations on a chat (used to avoid stale resync clobbers). */
 export function getChatEventSeq(chatId: string): number {
+  // Whoever asks is about to compare or replace what is on screen, so nothing may still be waiting.
+  flushDeltas();
   return chatEventSeq.get(chatId) ?? 0;
+}
+
+type Delta = Extract<ServerEvent, { type: "part.delta" }>;
+/** A model can send a hundred pieces a second. The screen takes them in groups, 25 times a second. */
+const DELTA_MS = 40;
+let waiting: { deltas: Delta[]; timer: number; apply: (delta: Delta) => void } | null = null;
+
+function flushDeltas(): void {
+  if (!waiting) return;
+  const { deltas, timer, apply } = waiting;
+  waiting = null;
+  window.clearTimeout(timer);
+  for (const delta of deltas) apply(delta);
+}
+
+function dropDeltas(): void {
+  if (waiting) window.clearTimeout(waiting.timer);
+  waiting = null;
+}
+
+/** Applies events in their order, with the text for one block that arrives close together as one change. */
+export function receiveServerEvent(event: ServerEvent, set: Setter, get: Getter): void {
+  if (event.type !== "part.delta") {
+    flushDeltas();
+    applyServerEvent(event, set, get);
+    return;
+  }
+  waiting ??= { deltas: [], timer: window.setTimeout(flushDeltas, DELTA_MS), apply: (delta) => applyServerEvent(delta, set, get) };
+  const last = waiting.deltas.at(-1);
+  if (last && last.partId === event.partId && last.messageId === event.messageId && last.chatId === event.chatId) last.delta += event.delta;
+  else waiting.deltas.push({ ...event });
 }
 
 export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): void {
@@ -336,6 +369,7 @@ function clearReconnectTimer(): void {
 export function disconnectEvents(): void {
   replaceLiveOwner();
   ++connectAttempt;
+  dropDeltas();
   chatEventSeq.clear();
   clearReconnectTimer();
   pageLifecycle?.abort();
@@ -456,7 +490,7 @@ function openStream(opts: EventOptions, ticket: string, attempt: number): void {
   source.onmessage = (e) => {
     if (activeSource !== source || attempt !== connectAttempt || opts.get().status === "locked") return;
     try {
-      applyServerEvent(JSON.parse(e.data) as ServerEvent, opts.set, opts.get);
+      receiveServerEvent(JSON.parse(e.data) as ServerEvent, opts.set, opts.get);
     } catch {
       // Ignore malformed frames rather than breaking the stream.
     }

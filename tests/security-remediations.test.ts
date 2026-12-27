@@ -21,7 +21,8 @@ import { RunSession } from "../server/engine/session.ts";
 import { unshareable } from "../server/files/paths.ts";
 import { ciRegexLiteral } from "../server/files/sandbox/macos.ts";
 import { findSandboxShadows } from "../server/files/sandbox/shadow.ts";
-import { acceptable, checkNote } from "../server/memory/guard.ts";
+import { checkNote } from "../server/memory/guard.ts";
+import { acceptable } from "./helpers/acceptable-note.ts";
 import { folderRoutes } from "../server/routes/folders.ts";
 import { normalizeScheduleSpec } from "../server/schedules/cron.ts";
 import { PORT } from "../server/security/gate.ts";
@@ -317,6 +318,7 @@ describe("security audit remediation regressions", () => {
       const interactiveReview = await tool.review?.(args, {
         userId: LOCAL_USER,
         chatId: "chat_live",
+        reviewedTarget: "elevenlabs:generation_fixture",
       } as never);
       assert.equal(interactiveReview?.outcome, "ask");
       if (interactiveReview?.outcome === "ask") {
@@ -333,8 +335,8 @@ describe("security audit remediation regressions", () => {
   });
 
   it("Fast-Forward observer bridge discovers Swift sources dynamically including RecorderWindowTarget.swift", async () => {
-    const { swiftSourceFiles } = await import("../server/desktop/observer-binary.ts");
-    const discovered = swiftSourceFiles().map((p) => p.split("/").at(-1)).sort();
+    const { observerBinary } = await import("../server/desktop/mac-helper-binary.ts");
+    const discovered = observerBinary.sources().map((p) => p.split("/").at(-1)).sort();
     const onDisk = readdirSync(join(process.cwd(), "plugins/fastforward/native"))
       .filter((f) => f.endsWith(".swift"))
       .sort();
@@ -859,7 +861,9 @@ describe("security architecture & policy hardening", () => {
     const { decideWebDestination } = await import("../server/security/web-policy.ts");
     const { sanitizeGraphLabel } = await import("../server/memory/guard.ts");
     const { mountPluginRoutes, setExtensionEnabledAsync } = await import("../server/core/plugins.ts");
-    const { assertSafeICloudUrl, isPlainEmail, parseDavXml } = await import("../server/connectors/direct/caldav.ts");
+    const { isPlainEmail } = await import("../server/connectors/direct/caldav.ts");
+    const { assertSafeICloudUrl } = await import("../server/connectors/direct/caldav-url.ts");
+    const { parseDavXml } = await import("../server/connectors/direct/caldav-protocol.ts");
     const { discoverSkills } = await import("../server/core/skills.ts");
     const { parseFrontmatter } = await import("../server/core/frontmatter.ts");
     const { decodeWav } = await import("../server/voice/wav.ts");
@@ -1357,7 +1361,7 @@ describe("security architecture & policy hardening", () => {
     const { syncDirectConnections, upsertDirectSecretAsync, removeAllDirectAccountsAsync } = await import("../server/connectors/direct/store.ts");
     const { setHostCapabilities } = await import("../plugins/fastforward/settings.ts");
     const { startTestBroker } = await import("./helpers/broker-harness.ts");
-    const { withoutId3 } = await import("../plugins/podcast/elevenlabs.ts");
+    const { stripId3Tags } = await import("../server/voice/mp3.ts");
     const { DATA_DIR } = await import("../server/store/db.ts");
 
     const state = user(LOCAL_USER);
@@ -1529,13 +1533,13 @@ describe("security architecture & policy hardening", () => {
       yahoo.standing = prevYahoo.standing;
     }
 
-    // 5. withoutId3 strips both leading ID3v2 and trailing 128-byte ID3v1 "TAG" metadata
+    // 5. stripId3Tags strips both leading ID3v2 and trailing 128-byte ID3v1 "TAG" metadata
     const id3v2Header = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x41, 0x42, 0x43, 0x44]);
     const audioPayload = Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x01, 0x02, 0x03, 0x04]);
     const id3v1Tag = Buffer.alloc(128, 0);
     id3v1Tag.write("TAG", 0, "latin1");
     const combined = Buffer.concat([id3v2Header, audioPayload, id3v1Tag]);
-    assert.deepEqual(withoutId3(combined), audioPayload, "withoutId3 must strip leading ID3v2 and trailing 128-byte ID3v1 tag");
+    assert.deepEqual(stripId3Tags(combined), audioPayload, "stripId3Tags must strip leading ID3v2 and trailing 128-byte ID3v1 tag");
   });
 
   it("sandbox profiles, Notes/rules, review-card, connectors, memory, SSRF, registry, TTY sanitization, downloads, and approval parity", async () => {
@@ -1942,7 +1946,7 @@ describe("security architecture & policy hardening", () => {
     const { showInvisible } = await import("../server/connectors/review-card.ts");
     const { isResetting, setResetting, subscribe, DATA_DIR } = await import("../server/store/db.ts");
     const { RunSession } = await import("../server/engine/session.ts");
-    const { acceptable, checkNote, NoteRefused } = await import("../server/memory/guard.ts");
+    const { checkNote, NoteRefused } = await import("../server/memory/guard.ts");
     const { removeAllDirectAccountsAsync, upsertDirectSecretAsync } = await import("../server/connectors/direct/store.ts");
     const { startTestBroker } = await import("./helpers/broker-harness.ts");
     const { scrubLogMessage } = await import("../server/store/private.ts");

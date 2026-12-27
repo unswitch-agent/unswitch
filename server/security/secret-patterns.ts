@@ -11,7 +11,7 @@ export const KNOWN_SECRET_TOKEN_CI_RE =
 
 /** Log-scrubbing variant matching key prefixes even when truncated in error messages. */
 export const KNOWN_SECRET_LOG_RE =
-  /\b(?:bot)?[0-9]{5,16}:[a-zA-Z0-9_-]{8,128}|\b(?:sk-(?:proj-|ant-)?|sk_(?:live|test)_|rk_(?:live|test)_|sk_[0-9a-f]{16,64}|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|(?:AKIA|ASIA)[0-9A-Z]{16})[A-Za-z0-9_-]{0,256}\b/g;
+  /\b(?:bot)?[0-9]{5,16}:[a-zA-Z0-9_-]{8,128}|\b(?:sk-(?:proj-|ant-)?|sk_(?:live|test)_|rk_(?:live|test)_|sk_[0-9a-f]{16,64}|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|xapp-|AIza|(?:AKIA|ASIA)[0-9A-Z]{16})[A-Za-z0-9_-]{0,256}\b/g;
 
 export const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/i;
 const AUTH_CANDIDATE_RE = /\b(Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/=-]{8,512})(?=$|[\s,;'"`<>)\]}\\])/gi;

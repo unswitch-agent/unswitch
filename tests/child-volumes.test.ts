@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
@@ -8,8 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { importChildFiles } from "../server/broker/child-volume-migration.ts";
+import { importChildFiles } from "../server/broker/child-volume-import.ts";
 import { prepareChildVolumes, requireChildVolume } from "../server/broker/child-volumes.ts";
+import { OlderProfileError } from "../server/store/profile-setup.ts";
 import { encryptRecord, subkey } from "../server/store/sealed.ts";
 
 function fixture(t: TestContext) {
@@ -149,51 +150,70 @@ it("leaves retired encrypted device storage detached and untouched on startup", 
   assert.deepEqual(readdirSync(join(broker, "signal-mount")), []);
 });
 
-it("verifies a detached, encrypted Claude and Signal snapshot before deleting its old files, and resumes a partial import", t => {
-  const { root, key, work, base, broker } = fixture(t);
-  const login = "synthetic login marker";
-  const device = "synthetic Signal marker";
-  const nested = join(work, "claude-config");
-  mkdirSync(nested);
-  mkdirSync(join(nested, "empty"));
-  const original = Buffer.from(login.repeat(55_000));
-  writeFileSync(join(nested, ".credentials.json"), original);
-  const oldSignal = join(broker, "signal-device");
-  mkdirSync(oldSignal);
-  writeFileSync(join(oldSignal, "device-file"), device);
-  prepareChildVolumes(root, key).close();
-  assert.equal(existsSync(oldSignal), false);
-  assert.equal(existsSync(nested), false);
-  for (const kind of ["work", "signal"]) {
-    const pending = join(base, kind, "pending");
-    const files = readdirSync(pending);
-    assert.ok(files.length >= 2);
-    for (const name of files) {
-      const cipher = readFileSync(join(pending, name));
-      for (const token of [login, device, "device-file", ".credentials.json"]) assert.equal(cipher.includes(token), false);
+// Up to 0.1.22 an upgrade left the files of private tools in this form until their first use.
+function waitingFiles(base: string, volumeKey: Buffer, files: Record<string, Buffer>, folders: string[][]) {
+  const pending = join(base, "pending");
+  mkdirSync(pending, { recursive: true, mode: 0o700 });
+  const record = (id: string, kind: string, data: Buffer) => encryptRecord(volumeKey, kind, id, data);
+  writeFileSync(join(base, "identity"), record("identity", "volume", Buffer.concat([Buffer.from([1]), randomBytes(32)])));
+  const items = [...folders.map(path => ({ path })), ...Object.entries(files).map(([path, data]) => {
+    const chunks: string[] = [];
+    for (let at = 0; at < data.length; at += 1024 * 1024) {
+      const id = randomBytes(16).toString("hex");
+      writeFileSync(join(pending, id), record(id, "child-file", data.subarray(at, at + 1024 * 1024)));
+      chunks.push(id);
     }
-  }
+    return { path: path.split("/"), file: { chunks, hash: createHash("sha256").update(data).digest("hex"), mode: 0o600 } };
+  })];
+  writeFileSync(join(pending, "manifest"), record("inventory", "child-files", Buffer.from(JSON.stringify({ items }))));
+  return pending;
+}
+
+it("keeps tool files that still wait for their first use, imports them once and never accepts a loss or a change", t => {
+  const { root, key, base } = fixture(t);
+  const volume = join(base, "work"), volumeKey = subkey(key, "volume/work");
+  const login = Buffer.from("synthetic login marker".repeat(55_000));
+  const pending = waitingFiles(volume, volumeKey, { "claude-config/.credentials.json": login }, [["claude-config"], ["claude-config", "empty"]]);
+  const waiting = readdirSync(pending);
+  prepareChildVolumes(root, key).close();
+  assert.deepEqual(readdirSync(pending), waiting);
   assert.throws(() => prepareChildVolumes(root, randomBytes(32)));
-  const pending = join(base, "work", "pending");
   renameSync(pending, pending + "-moved");
   assert.throws(() => prepareChildVolumes(root, key), /encrypted child storage/);
   renameSync(pending + "-moved", pending);
-  prepareChildVolumes(root, key).close();
   // The real call site mounts an encrypted filesystem here. Exercise its import
   // separately on synthetic data so ordinary unit checks need no OS mounts.
   const target = join(root, "test-mount");
   mkdirSync(target);
-  for (const kind of ["work", "signal"]) {
-    const restore = () => importChildFiles(target, join(base, kind), subkey(key, "volume/" + kind));
-    restore();
-    restore();
-  }
-  assert.ok(readFileSync(join(target, "claude-config", ".credentials.json")).equals(original));
+  const restore = () => importChildFiles(target, volume, volumeKey);
+  restore();
+  restore();
+  assert.ok(readFileSync(join(target, "claude-config", ".credentials.json")).equals(login));
   assert.equal(existsSync(join(target, "claude-config", "empty")), true);
-  assert.equal(readFileSync(join(target, "device", "device-file"), "utf8"), device);
-  const manifest = join(base, "work", "pending", "manifest");
+  writeFileSync(join(target, "claude-config", ".credentials.json"), "changed");
+  assert.throws(restore, /changed/);
+  const manifest = join(pending, "manifest");
   writeFileSync(manifest, readFileSync(manifest).subarray(1));
-  assert.throws(() => prepareChildVolumes(root, key));
+  assert.throws(restore);
+});
+
+it("never opens or changes unencrypted tool files of a profile from 0.1.3 or earlier", t => {
+  const { root, key, work, broker, base } = fixture(t);
+  const login = join(work, "claude-config");
+  writeFileSync(login, "synthetic login marker");
+  assert.throws(() => prepareChildVolumes(root, key), /encrypted child storage/);
+  assert.equal(readFileSync(login, "utf8"), "synthetic login marker");
+  rmSync(login);
+  for (const name of ["signal-device", "signal.retired", "work.retired"]) {
+    const device = join(broker, name);
+    mkdirSync(device);
+    writeFileSync(join(device, "file"), "synthetic device marker");
+    assert.throws(() => prepareChildVolumes(root, key), OlderProfileError);
+    assert.equal(readFileSync(join(device, "file"), "utf8"), "synthetic device marker");
+    rmSync(device, { recursive: true });
+  }
+  prepareChildVolumes(root, key).close();
+  assert.deepEqual(readdirSync(base), []);
 });
 
 it("refuses linked or divergent CLI profiles and never changes the target of an external link", { skip: process.platform === "win32" }, t => {

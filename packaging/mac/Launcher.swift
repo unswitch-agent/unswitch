@@ -1123,8 +1123,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func runtimeExited(_ child: pid_t, _ status: Int32) {
         guard child == pid, !quitting else { return }
-        if state == .starting, status & 0x7f == 0, (status >> 8) & 0xff == 78 {
-            log.note("Storage locked. Unlock the key store or use unswitch storage recover.")
+        if state == .starting, status & 0x7f == 0 {
+            switch (status >> 8) & 0xff {
+            case 78: log.note("Storage locked. Unlock the key store or use unswitch storage recover.")
+            case 79: log.note("This profile is from Unswitch 0.1.3 or earlier. Open it once with Unswitch 0.1.22, then update again.")
+            default: break
+            }
         }
         log.note("the runtime stopped (\(status & 0x7f == 0 ? "exit code \((status >> 8) & 0xff)" : "signal \(status & 0x7f)"))")
         stopGroup(child)

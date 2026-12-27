@@ -12,7 +12,6 @@ import type {
 } from "../../../server/broker/win-host-bridge.ts";
 import { parseADResult, type ADResult, type AgentDesktopCheck } from "../../../server/desktop/agent-desktop-parse.ts";
 import { parseLiveActionState, type LiveActionState } from "../../../server/desktop/live-action-state.ts";
-export { parseADResult, scrubbedAgentDesktopEnv } from "../../../server/desktop/agent-desktop-parse.ts";
 export type { ADNode, ADResult, AgentDesktopCheck, WindowBounds } from "../../../server/desktop/agent-desktop-parse.ts";
 
 export async function beginDesktopScope(chatId: string, signal?: AbortSignal, observation = false, liveSessionId?: string): Promise<string> {

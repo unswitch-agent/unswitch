@@ -230,7 +230,8 @@ Always open with a friendly greeting.
   });
 
   it("does not report Claude Code as connected on fresh start or after reset", async () => {
-    const { isClaudeCodeLinked, registerClaudeCodeProvider } = await import("../server/engine/claude-code/index.ts");
+    const { registerClaudeCodeProvider } = await import("../server/engine/claude-code/index.ts");
+    const { isClaudeCodeLinked } = await import("../server/engine/claude-code/auth.ts");
     const { setClaudeCodeLinked } = await import("../server/engine/claude-code/auth.ts");
     registerClaudeCodeProvider();
 

@@ -1,7 +1,6 @@
 import "./setup-env.mjs";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import JSZip from "jszip";
 import { BudgetTracker, checkDailyAutomationCap, usdToMicros } from "../server/engine/budget.ts";
 import {
   recordRouteTrialOutcome,
@@ -11,13 +10,11 @@ import {
 } from "../server/engine/routing.ts";
 import {
   intersectChildCapabilities,
-  isReviewReceiptValid,
   joinChildResults,
-  runIsolatedReviewer,
   runParallelReadOnlyChildren,
 } from "../server/engine/specialists.ts";
 import { ToolCatalog } from "../server/engine/tool-catalog.ts";
-import { validateArtifactStructure, validateDraftSections, validateWorkbookArtifact } from "../server/engine/validators.ts";
+import { validateDraftSections } from "../server/engine/validators.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 import { emptyJobBudgetUsage } from "../shared/types/jobs.ts";
 
@@ -177,26 +174,11 @@ describe("Phase 4 intelligence: catalog, routing, budget, validators, specialist
     assert.equal(daily.ok, false);
   });
 
-  it("R4 & R5: validates workbooks/sections, enforces depth=1 read-only reviewer, max-2 parallel join, and stale rejection", async () => {
+  it("R4 & R5: validates sections, enforces depth=1 read-only children, max-2 parallel join, and stale rejection", async () => {
     // Deterministic draft section validator.
     const goodDraft = "## Open decisions\nShip Friday.\n\n## Highlights\nDone.\n\n## Next steps\nReview.";
     assert.equal(validateDraftSections(goodDraft, ["Open decisions", "Highlights", "Next steps"]).ok, true);
     assert.equal(validateDraftSections(goodDraft, ["Highlights", "Open decisions"]).ok, false);
-
-    // Deterministic workbook reopen validator via JSZip.
-    const zip = new JSZip();
-    zip.file("xl/workbook.xml", "<workbook/>");
-    zip.file("xl/worksheets/sheet1.xml", "<worksheet><sheetData><c><f>SUM(A1:A2)</f><v>42</v></c></sheetData></worksheet>");
-    const goodXlsx = await zip.generateAsync({ type: "uint8array" });
-    assert.equal((await validateWorkbookArtifact(goodXlsx, { expectedTotals: [42] })).ok, true);
-
-    const badZip = new JSZip();
-    badZip.file("xl/workbook.xml", "<workbook/>");
-    badZip.file("xl/worksheets/sheet1.xml", "<worksheet><sheetData><c><v>#REF!</v></c></sheetData></worksheet>");
-    const badXlsx = await badZip.generateAsync({ type: "uint8array" });
-    assert.equal((await validateWorkbookArtifact(badXlsx)).ok, false);
-    assert.equal(validateArtifactStructure("xlsx", goodXlsx).ok, true);
-    assert.equal(validateArtifactStructure("pdf", Buffer.from("%PDF-1.7")).ok, true);
 
     // Capability intersection strictly strips write/desktop/schedule tools.
     const caps = intersectChildCapabilities(new Set(["recall", "notes_read", "gmail_send", "desktop_click", "schedules_create"]));
@@ -204,43 +186,6 @@ describe("Phase 4 intelligence: catalog, routing, budget, validators, specialist
 
     const parentBudget = new BudgetTracker({ maxCostMicros: usdToMicros(0.1), hardCap: true });
     const ac = new AbortController();
-
-    // Depth > 1 refused!
-    const deep = await runIsolatedReviewer({
-      subjectContent: goodDraft,
-      spec: {
-        childId: "rev_deep", role: "reviewer", depth: 2, parentRunId: "p1", parentLeaseGeneration: 1,
-        question: "Check draft", allowedEvidenceRefs: [], outputSchema: "review-findings",
-        deadlineAt: Date.now() + 60_000, budgetSlice: { maxCostMicros: usdToMicros(0.01), hardCap: true },
-        approvedModel: { provider: "google", id: "gemini-4-hydrogen" },
-      },
-      parentBudget, parentCapabilities: new Set(["notes_read"]), parentSignal: ac.signal,
-      getCurrentLeaseGeneration: () => 1,
-      runDeterministic: () => validateDraftSections(goodDraft, ["Open decisions"]),
-    });
-    assert.equal(deep.ok, false);
-
-    // Valid depth=1 reviewer produces receipt invalidated by any subsequent edit.
-    const rev = await runIsolatedReviewer({
-      subjectContent: goodDraft,
-      spec: {
-        childId: "rev_ok", role: "reviewer", depth: 1, parentRunId: "p1", parentLeaseGeneration: 1,
-        question: "Check draft", allowedEvidenceRefs: [{ id: "e1", label: "Note", text: "Ship Friday", source: "notes" }],
-        outputSchema: "review-findings", deadlineAt: Date.now() + 60_000,
-        budgetSlice: { maxCostMicros: usdToMicros(0.01), hardCap: true },
-        approvedModel: { provider: "google", id: "gemini-4-hydrogen" },
-      },
-      parentBudget, parentCapabilities: new Set(["notes_read"]), parentSignal: ac.signal,
-      getCurrentLeaseGeneration: () => 1,
-      runDeterministic: () => validateDraftSections(goodDraft, ["Open decisions", "Highlights", "Next steps"]),
-      invokeModelReviewer: async () => [{ assertion: "Ship Friday", evidenceRef: "e1", status: "supported" }],
-    });
-    assert.equal(rev.ok, true);
-    if (rev.ok) {
-      assert.equal(rev.receipt.overallOk, true);
-      assert.equal(isReviewReceiptValid(rev.receipt, goodDraft), true);
-      assert.equal(isReviewReceiptValid(rev.receipt, goodDraft + " edited"), false);
-    }
 
     // Parallel read-only children refuse greetings and cap at 2!
     const refused = await runParallelReadOnlyChildren({
@@ -252,7 +197,7 @@ describe("Phase 4 intelligence: catalog, routing, budget, validators, specialist
     });
     assert.equal(refused.ok, false);
 
-    const par = await runParallelReadOnlyChildren({
+    const children: Parameters<typeof runParallelReadOnlyChildren>[0] = {
       taskFamily: "analysis-synthesis",
       specs: [
         {
@@ -271,7 +216,11 @@ describe("Phase 4 intelligence: catalog, routing, budget, validators, specialist
       parentBudget, parentCapabilities: new Set(["notes_read"]), parentSignal: ac.signal,
       getCurrentLeaseGeneration: () => 1,
       executeChild: async (spec) => `Result for ${spec.childId}`,
-    });
+    };
+    // Depth > 1 refused!
+    const deep = await runParallelReadOnlyChildren({ ...children, specs: children.specs.map(spec => ({ ...spec, depth: 2 })) });
+    assert.equal(deep.ok, false);
+    const par = await runParallelReadOnlyChildren(children);
     assert.equal(par.ok, true);
     if (par.ok) assert.equal(par.joined.completed.length, 2);
 

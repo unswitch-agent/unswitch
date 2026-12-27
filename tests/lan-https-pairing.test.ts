@@ -3,7 +3,6 @@ import { createHash, createHmac, randomBytes, X509Certificate } from "node:crypt
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import https from "node:https";
 import net from "node:net";
-import type os from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type tls from "node:tls";
@@ -17,7 +16,6 @@ import {
   isTailscaleIpv6,
   isValidIpv4,
   isValidTailscaleHostname,
-  listTailscaleIpv4s,
   parseTailscaleHttpsOrigin,
 } from "../server/security/lan-address.ts";
 import { createTestTlsCa, issueTestDnsCert } from "./helpers/test-tls.ts";
@@ -45,11 +43,11 @@ process.env.NODE_ENV = "test";
 const {
   buildTailscaleCliEnv,
   findTrustedMacApp,
-  isTailscaleDeviceAuthUrl,
   parseAndValidateTailscalePem,
   parseTailscaleStatus,
   TailscaleHttpsManager,
 } = await import("../server/broker/tailscale.ts");
+const { isTailscaleDeviceAuthUrl } = await import("../server/broker/tailscale-cli.ts");
 const { startLanHttpsProxy } = await import("../server/broker/lan-https.ts");
 
 const sha256Hex = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -138,13 +136,6 @@ describe("tailscale address, hostname, and origin helpers", () => {
     assert.equal(isAllowedTailscaleActionUrl("https://login.tailscale.com/admin/dns"), true);
     assert.equal(isAllowedTailscaleActionUrl("http://login.tailscale.com/admin/dns"), false);
     assert.equal(isAllowedTailscaleActionUrl("https://evil.tailscale.com.attacker.test/"), false);
-
-    const mockIfaces = {
-      en0: [{ address: "192.168.1.42", family: "IPv4", internal: false }],
-      utun4: [{ address: "100.88.12.34", family: "IPv4", internal: false }],
-      lo0: [{ address: "127.0.0.1", family: "IPv4", internal: true }],
-    } as unknown as ReturnType<typeof os.networkInterfaces>;
-    assert.deepEqual(listTailscaleIpv4s(mockIfaces), ["100.88.12.34"]);
   });
 });
 

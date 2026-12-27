@@ -384,8 +384,8 @@ for (const opaque of [false, true]) test(opaque
   assert.equal((await deniedEpisode).isError, true);
   assert.equal(sends, 0);
 
-  const { setPodcastDisclosurePolicy } = await import("../plugins/podcast/settings.ts");
-  await setPodcastDisclosurePolicy(pluginContextFor(LOCAL_USER, "podcast"), "trust");
+  const { podcastVoice } = await import("../plugins/podcast/settings.ts");
+  await podcastVoice.setDisclosure(pluginContextFor(LOCAL_USER, "podcast"), "trust");
   const pending = run.callTool("record-trust", "create_podcast", args);
   if (!opaque) {
     assert.equal((await pending).isError, false);

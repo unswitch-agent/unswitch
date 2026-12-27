@@ -17,7 +17,6 @@ import {
   formatTelebeeError,
   formatTelebeeResult,
   isTelebeeReadOperation,
-  isTelebeeWriteOperation,
   validateTelebeeRequest,
 } from "../server/connectors/telebee-operations.ts";
 
@@ -27,8 +26,10 @@ describe("Telebee operations & contract validation", () => {
     assert.ok(isTelebeeReadOperation("list_calls"));
     assert.ok(isTelebeeReadOperation("track_call"));
     assert.ok(!isTelebeeReadOperation("place_call"));
-    assert.ok(isTelebeeWriteOperation("place_call"));
-    assert.ok(isTelebeeWriteOperation("save_group"));
+    for (const name of ["place_call", "save_group"] as const) {
+      assert.ok(TELEBEE_OPERATIONS.includes(name));
+      assert.ok(!isTelebeeReadOperation(name));
+    }
     assert.throws(() => validateTelebeeRequest("connect_webhook", { url: "https://example.test/hook" }));
   });
 

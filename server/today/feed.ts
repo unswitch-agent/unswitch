@@ -171,7 +171,8 @@ export function refreshReminders(data: TodayData, now: number) {
   return changed;
 }
 
-export function trimHistory(data: TodayData, now: number) {
+/** Returns whether a goal expired, whose definition has to go too. */
+export function trimHistory(data: TodayData, now: number): boolean {
   // A rolling window also bounds the amount of private context held by the feed.
   const cutoff = now - 30 * 86_400_000;
   data.items = data.items.filter(item => item.updatedAt >= cutoff || (item.snoozedUntil ?? 0) > now ||
@@ -182,4 +183,5 @@ export function trimHistory(data: TodayData, now: number) {
   data.goals = data.goals.filter(goal => !expired.has(goal.id));
   const retained = new Set([...data.items.map(i => i.chatId), ...data.goals.map(g => g.lastChatId)]);
   data.runs = data.runs.filter((run, index) => index < 100 || run.status === "running" || retained.has(run.chatId));
+  return expired.size > 0;
 }

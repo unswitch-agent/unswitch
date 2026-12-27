@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import type { Context, Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { COMPILED_FOLDER } from "./compiled.mjs";
 
 function statSignature(st: Stats): string {
   return `${st.mtimeMs}:${st.size}:${st.ino}`;
@@ -50,7 +51,10 @@ export function registerProductionStatic(app: Hono, distDir = "dist"): boolean {
   app.get("/", sendHtml);
   app.get("/index.html", sendHtml);
 
-  app.use("/*", serveStatic({ root: distDir }));
+  // The compiled server is in the same folder (see compiled.mjs) and is not part of the page.
+  app.all(`/${COMPILED_FOLDER}/*`, c => c.text("Not found.", 404, { "Cache-Control": "no-store" }));
+
+  app.use("/*", serveStatic({ root: distDir, precompressed: true }));
 
   app.get("*", (c) => {
     const pathname = new URL(c.req.url).pathname;

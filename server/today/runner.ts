@@ -6,6 +6,7 @@ import { withScheduledDispatch } from "../broker/client.ts";
 import { sourceForAccount } from "../connectors/access.ts";
 import { resolveBackgroundModel } from "../engine/background-model.ts";
 import { isRunning, onRunCompleted, sendMessage, stopRun, type RunCompletedInfo } from "../engine/run.ts";
+import { syncJobDefinitions } from "../jobs/store.ts";
 import { NoteRefused } from "../memory/guard.ts";
 import { addMemorySuggestion } from "../memory/store.ts";
 import { canScheduleConnector } from "../schedules/connectors.ts";
@@ -150,8 +151,9 @@ function finish(info: RunCompletedInfo, now = Date.now()) {
     }
   }
   if (goal) notify = advanceGoal(state, goal, run, now, report) || notify;
-  trimHistory(data, now);
+  const goalsExpired = trimHistory(data, now);
   publishToday(uid, notify && (withinHours(data.settings, now) || run.kind === "brief"));
+  if (goalsExpired) syncJobDefinitions(uid);
   cleanupOrphanTodayChats(uid, state, data);
 }
 
@@ -342,8 +344,9 @@ function start(uid: string, now: number, request: Scan | BackgroundGoal, attende
       const detail = t("today.missing");
       state.messages[chatId] = [{ id: newId("msg"), role: "assistant", chatId, createdAt: now, parts: [{ type: "text", text: detail, id: newId("part") }], status: "done" }];
       const notify = addAttention(state, run, detail, now);
-      trimHistory(data, now);
+      const goalsExpired = trimHistory(data, now);
       publishToday(uid, notify && withinHours(data.settings, now));
+      if (goalsExpired) syncJobDefinitions(uid);
       cleanupOrphanTodayChats(uid, state, data);
       return chatId;
     }

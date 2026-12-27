@@ -181,10 +181,12 @@ interface State {
   removeChat: (chatId: string) => void;
   removeChats: (chatIds: string[]) => void;
   upsertChat: (chat: Chat) => void;
-  moveChatToProject: (chatId: string, projectId: string | null, opts?: { silent?: boolean }) => Promise<Chat | undefined>;
-  moveChatsToProject: (chatIds: string[], projectId: string | null, opts?: { silent?: boolean }) => Promise<Chat[] | undefined>;
-  deleteChats: (chatIds: string[], opts?: { silent?: boolean }) => Promise<{ deletedIds: string[]; pluginCleanupFailed?: boolean } | undefined>;
+  /** Resolves to the chats that are in the project now, or to undefined when the request failed. */
+  moveChatsToProject: (chatIds: string[], projectId: string | null) => Promise<Chat[] | undefined>;
+  deleteChats: (chatIds: string[]) => Promise<{ deletedIds: string[]; pluginCleanupFailed?: boolean } | undefined>;
 }
+
+const RELOAD_MS = 30_000;
 
 let toastSeq = 0;
 let initInFlight: Promise<void> | null = null;
@@ -209,6 +211,19 @@ function mergeMessagesWithLive(fetched: ChatMessage[], live: ChatMessage[] | und
     if (!seen.has(m.id)) merged.push(m);
   }
   return merged;
+}
+
+/** Conversations on screen, with how many places show each of them. */
+const shownChats = new Map<string, number>();
+
+/** Keeps a conversation current while it is on screen. Returns how to stop. */
+export function showChat(chatId: string): () => void {
+  shownChats.set(chatId, (shownChats.get(chatId) ?? 0) + 1);
+  return () => {
+    const left = (shownChats.get(chatId) ?? 1) - 1;
+    if (left) shownChats.set(chatId, left);
+    else shownChats.delete(chatId);
+  };
 }
 
 let sessionEpoch = 0;
@@ -242,15 +257,18 @@ export const useApp = create<State>((set, get) => {
         }
       }
       get().applyBootstrap(boot);
-      const loaded = Object.keys(get().loaded);
-      set({ loaded: {}, dockRevisions: {} });
+      // What is on screen is read again in place, so nobody loses the line they are reading. Any other
+      // chat is read when it is opened next.
+      const { loaded: opened, voiceFor } = get();
+      const loaded = Object.keys(opened).filter((id) => shownChats.has(id) || id === voiceFor);
+      set({ loaded: Object.fromEntries(loaded.map((id) => [id, true])), dockRevisions: {} });
       // Bound chat reload concurrency so resync never saturates the broker's per-cookie challenge window (`F134`).
       let cursor = 0;
       const workers = Array.from({ length: Math.min(4, loaded.length) }, async () => {
         while (cursor < loaded.length) {
           const id = loaded[cursor++];
           if (epoch !== sessionEpoch || get().status === "locked") return;
-          await get().loadChat(id);
+          await get().loadChat(id, AbortSignal.timeout(RELOAD_MS));
         }
       });
       await Promise.all(workers);
@@ -731,32 +749,9 @@ export const useApp = create<State>((set, get) => {
       set((s) => ({
         chats: s.chats.map((c) => c.id === chat.id ? chat : c),
       })),
-    moveChatToProject: async (chatId, projectId, opts) => {
-      const current = get().chats.find((c) => c.id === chatId);
-      if (current && current.projectId === projectId) return current;
-      const valid = cache.guard(chatId);
-      const updated = await attempt(() => api.patchChat(chatId, { projectId }));
-      if (!valid() || !updated) return undefined;
-      const now = Date.now();
-      set((s) => ({
-        chats: s.chats.some((c) => c.id === chatId) ? s.chats.map((c) => (c.id === chatId ? updated : c)) : [updated, ...s.chats],
-        artifacts: s.artifacts.map((a) => (a.chatId === chatId ? { ...a, projectId: updated.projectId } : a)),
-        projects: updated.projectId
-          ? s.projects.map((p) => (p.id === updated.projectId ? { ...p, updatedAt: Math.max(p.updatedAt, now) } : p))
-          : s.projects,
-      }));
-      if (!opts?.silent) {
-        if (updated.projectId) {
-          const name = get().projects.find((p) => p.id === updated.projectId)?.name;
-          if (name) get().toast(t("chatMenu.movedToProjectToast", { project: name }), "ok");
-        } else {
-          get().toast(t("chatMenu.removedFromProjectToast"), "neutral");
-        }
-      }
-      return updated;
-    },
-    moveChatsToProject: async (chatIds, projectId, opts) => {
-      if (chatIds.length === 0) return [];
+    moveChatsToProject: async (chatIds, projectId) => {
+      const already = get().chats.filter((c) => c.projectId === projectId && chatIds.includes(c.id));
+      if (already.length === chatIds.length) return already;
       const epoch = sessionEpoch;
       const res = await attempt(() => api.batchMoveChats(chatIds, projectId));
       if (epoch !== sessionEpoch || !res) return undefined;
@@ -772,36 +767,23 @@ export const useApp = create<State>((set, get) => {
           ? s.projects.map((p) => (p.id === projectId ? { ...p, updatedAt: Math.max(p.updatedAt, now) } : p))
           : s.projects,
       }));
-      if (!opts?.silent && res.chats.length > 0) {
-        if (projectId) {
-          const name = get().projects.find((p) => p.id === projectId)?.name;
-          if (name) {
-            get().toast(
-              res.chats.length === 1
-                ? t("chatMenu.movedToProjectToast", { project: name })
-                : t("projects.movedChatsToast", { count: res.chats.length, project: name }),
-              "ok",
-            );
-          }
-        } else {
-          get().toast(t("chatMenu.removedChatsFromProjectToast", { count: res.chats.length }), "neutral");
-        }
+      const count = res.chats.length;
+      if (count > 0 && projectId) {
+        const project = get().projects.find((p) => p.id === projectId)?.name;
+        if (project) get().toast(t("projects.movedChatsToast", { count, project }), "ok");
+      } else if (count > 0) {
+        get().toast(t("chatMenu.removedChatsFromProjectToast", { count }), "neutral");
       }
       return res.chats;
     },
-    deleteChats: async (chatIds, opts) => {
+    deleteChats: async (chatIds) => {
       if (chatIds.length === 0) return { deletedIds: [] };
       const epoch = sessionEpoch;
       const res = await attempt(() => api.batchDeleteChats(chatIds));
       if (epoch !== sessionEpoch || !res) return undefined;
       get().removeChats(res.deletedIds);
-      if (!opts?.silent) {
-        if (res.pluginCleanupFailed) {
-          get().toast(t("chatMenu.cleanupFailed"), "bad");
-        } else if (res.deletedIds.length > 0) {
-          get().toast(t("chatMenu.deletedChatsToast", { count: res.deletedIds.length }), "ok");
-        }
-      }
+      if (res.pluginCleanupFailed) get().toast(t("chatMenu.cleanupFailed"), "bad");
+      else if (res.deletedIds.length > 0) get().toast(t("chatMenu.deletedChatsToast", { count: res.deletedIds.length }), "ok");
       return res;
     },
   };

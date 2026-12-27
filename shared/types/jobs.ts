@@ -6,11 +6,8 @@ import type { ModelRef } from "./models.ts";
 export type JobState =
   | "queued"
   | "running"
-  | "waiting-input"
   | "waiting-approval"
-  | "backoff"
   | "paused"
-  | "verifying"
   | "uncertain"
   | "completed"
   | "cancelled"
@@ -124,7 +121,6 @@ export interface JobOccurrence {
   leaseGeneration: number;
   cancellationRevision: number;
   attempt: number;
-  nextEligibleAt?: number;
   deadlineAt?: number;
   activeMs: number;
   waitingMs: number;
@@ -168,15 +164,6 @@ export interface JobValidatedArtifact {
   preview?: string;
 }
 
-export interface JobUnresolvedQuestion {
-  questionId: string;
-  prompt: string;
-  askedAt: number;
-  requiredRevision: number;
-  answer?: string;
-  answeredAt?: number;
-}
-
 export interface JobCheckpoint {
   schemaVersion: 1;
   runId: string;
@@ -184,7 +171,6 @@ export interface JobCheckpoint {
   savedAt: number;
   plan: { stepId: string; title: string; kind: string }[];
   completedStepIds: string[];
-  unresolvedQuestion?: JobUnresolvedQuestion;
   validatedArtifacts: JobValidatedArtifact[];
   nextEligibleSteps: string[];
 }

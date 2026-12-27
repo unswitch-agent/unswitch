@@ -17,7 +17,7 @@ const APPROVED_HOST_FS_WRITE_FILES = new Set([
   "server/files/sandbox/self-test.ts",
   "server/files/sandbox/linux.ts",
   "server/routes/settings.ts",
-  "server/desktop/observer-binary.ts",
+  "server/desktop/mac-helper-binary.ts",
   "plugins/fastforward/server.ts",
 ]);
 

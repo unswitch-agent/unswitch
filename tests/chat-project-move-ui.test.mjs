@@ -135,6 +135,19 @@ function baseProject(overrides = {}) {
   };
 }
 
+/** Answers a move the way the server does: the run stops and the pin is cleared. Returns what was asked. */
+function mockMoves(t, api, useApp, before = () => {}) {
+  const moves = [];
+  t.mock.method(api, "batchMoveChats", async (ids, projectId) => {
+    moves.push({ ids, projectId });
+    before();
+    const chats = useApp.getState().chats.filter((c) => ids.includes(c.id))
+      .map((c) => (c.projectId === projectId ? c : { ...c, projectId, running: false, pinned: false }));
+    return { chats, skippedIds: [] };
+  });
+  return moves;
+}
+
 function resetStore(useApp, patch = {}) {
   useApp.setState((s) => ({
     status: "ready",
@@ -284,7 +297,7 @@ test("Fast-Forward composer button is removed while shortcut review receiver and
   assert.equal(useApp.getState().drafts["chat-ff"], "Send the quarterly summary to Alex.");
 });
 
-test("ChatMenu moves a chat via MoveChatToProjectModal (0 projects inline creation, search/running warning, error recovery, and Portuguese remove)", async (t) => {
+test("ChatMenu moves a chat via MoveChatsToProjectModal (0 projects inline creation, search/running warning, error recovery, and Portuguese remove)", async (t) => {
   const { window, cleanup } = setupDom(360);
   const { createRoot } = await import("react-dom/client");
   const { MemoryRouter } = await import("react-router");
@@ -294,8 +307,7 @@ test("ChatMenu moves a chat via MoveChatToProjectModal (0 projects inline creati
   const { api } = await import("../src/lib/api.ts");
 
   const createdProjects = [];
-  const patchCalls = [];
-  let failNextPatch = false;
+  let failNextMove = false;
 
   t.mock.method(api, "createProject", async ({ name, description = "" }) => {
     const p = baseProject({ id: `prj-new-${createdProjects.length + 1}`, name, description, updatedAt: Date.now() });
@@ -303,19 +315,10 @@ test("ChatMenu moves a chat via MoveChatToProjectModal (0 projects inline creati
     return p;
   });
 
-  t.mock.method(api, "patchChat", async (id, patch) => {
-    patchCalls.push({ id, patch });
-    if (failNextPatch) {
-      failNextPatch = false;
-      throw new Error("Could not move chat.");
-    }
-    const cur = useApp.getState().chats.find((c) => c.id === id);
-    return {
-      ...cur,
-      ...patch,
-      running: patch.projectId !== undefined && patch.projectId !== cur.projectId ? false : cur.running,
-      pinned: patch.projectId !== undefined && patch.projectId !== cur.projectId ? false : cur.pinned,
-    };
+  const moves = mockMoves(t, api, useApp, () => {
+    if (!failNextMove) return;
+    failNextMove = false;
+    throw new Error("Could not move chat.");
   });
 
   const root = createRoot(document.getElementById("root"));
@@ -362,7 +365,7 @@ test("ChatMenu moves a chat via MoveChatToProjectModal (0 projects inline creati
   assert.match(dialog1.textContent ?? "", /Give the project a name/);
   assert.equal(createdProjects.length, 0);
 
-  const nameInput = dialog1.querySelector("#move-new-project-name");
+  const nameInput = dialog1.querySelector('input[maxlength="60"]');
   await act(async () => {
     setInputValue(window, nameInput, "Product Launch");
   });
@@ -372,7 +375,7 @@ test("ChatMenu moves a chat via MoveChatToProjectModal (0 projects inline creati
   await flushUi();
 
   assert.equal(createdProjects.length, 1);
-  assert.deepEqual(patchCalls[0], { id: "c1", patch: { projectId: "prj-new-1" } });
+  assert.deepEqual(moves[0], { ids: ["c1"], projectId: "prj-new-1" });
   assert.equal(useApp.getState().chats[0].projectId, "prj-new-1");
   assert.equal(useApp.getState().artifacts[0].projectId, "prj-new-1");
   assert.equal(document.querySelector('[role="dialog"]'), null);
@@ -413,7 +416,7 @@ test("ChatMenu moves a chat via MoveChatToProjectModal (0 projects inline creati
   assert.ok(alphaBtn);
 
   // Failure keeps modal open and shows error toast
-  failNextPatch = true;
+  failNextMove = true;
   await act(async () => {
     alphaBtn.click();
   });
@@ -458,11 +461,7 @@ test("ChatPage header button moves an existing chat into a project and updates t
   const work = baseProject({ id: "p-work", name: "Work" });
 
   t.mock.method(api, "getChat", async () => ({ chat, messages: [] }));
-  const patched = [];
-  t.mock.method(api, "patchChat", async (id, patch) => {
-    patched.push({ id, patch });
-    return { ...useApp.getState().chats.find((c) => c.id === id), ...patch };
-  });
+  const moves = mockMoves(t, api, useApp);
 
   const root = createRoot(document.getElementById("root"));
   t.after(async () => {
@@ -503,7 +502,7 @@ test("ChatPage header button moves an existing chat into a project and updates t
   });
   await flushUi();
 
-  assert.deepEqual(patched, [{ id: "c-hdr", patch: { projectId: "p-work" } }]);
+  assert.deepEqual(moves, [{ ids: ["c-hdr"], projectId: "p-work" }]);
   assert.ok(document.querySelector('a[href="/projects/p-work"]'), "project pill link appears in chat header");
   assert.ok(document.querySelector('button[aria-label="Change project"]'), "header button label updates to Change project");
 });
@@ -524,12 +523,7 @@ test("ProjectPage AddExistingChatsModal moves multiple existing chats and update
   const cStub = baseChat({ id: "c-stub", title: "New chat", preview: "", projectId: null, updatedAt: 1000 });
   const a2 = { id: "a2", kind: "file", title: "data.csv", chatId: "c2", projectId: "p-other", createdAt: 2500 };
 
-  const patchCalls = [];
-  t.mock.method(api, "patchChat", async (id, patch) => {
-    patchCalls.push({ id, patch });
-    const cur = useApp.getState().chats.find((c) => c.id === id);
-    return { ...cur, ...patch };
-  });
+  const moves = mockMoves(t, api, useApp);
 
   const root = createRoot(document.getElementById("root"));
   t.after(async () => {
@@ -591,10 +585,9 @@ test("ProjectPage AddExistingChatsModal moves multiple existing chats and update
   await flushUi();
 
   assert.deepEqual(
-    patchCalls,
+    moves,
     [
-      { id: "c1", patch: { projectId: "p-target" } },
-      { id: "c2", patch: { projectId: "p-target" } },
+      { ids: ["c1", "c2"], projectId: "p-target" },
     ],
   );
   assert.equal(document.querySelector('[role="dialog"]'), null);
@@ -616,12 +609,7 @@ test("Sidebar drag-and-drop moves a standalone chat onto a project", async (t) =
   const p1 = baseProject({ id: "p1", name: "Inbox Project" });
   const c1 = baseChat({ id: "c1", title: "Draggable chat", projectId: null });
 
-  const patchCalls = [];
-  t.mock.method(api, "patchChat", async (id, patch) => {
-    patchCalls.push({ id, patch });
-    const cur = useApp.getState().chats.find((c) => c.id === id);
-    return { ...cur, ...patch };
-  });
+  const moves = mockMoves(t, api, useApp);
 
   const root = createRoot(document.getElementById("root"));
   t.after(async () => {
@@ -688,7 +676,7 @@ test("Sidebar drag-and-drop moves a standalone chat onto a project", async (t) =
   });
   await flushUi();
 
-  assert.deepEqual(patchCalls, [{ id: "c1", patch: { projectId: "p1" } }]);
+  assert.deepEqual(moves, [{ ids: ["c1"], projectId: "p1" }]);
   assert.equal(useApp.getState().chats[0].projectId, "p1");
   assert.equal(document.querySelector('a[href="/chat/c1"]'), null, "moved chat leaves standalone Conversations list");
   assert.ok(useApp.getState().toasts.some((toast) => toast.text === "Moved to Inbox Project."));

@@ -29,11 +29,8 @@ import { scrubLogMessage, brokerDirectory } from "../store/private.ts";
 import { inspectLocalHardware } from "./hardware.ts";
 import {
   buildLocalOpenAiPayload,
-  estimateOpenAiPayloadTokens,
-  extractLocalLlmErrorDiagnostics,
   LocalLlmRequestError,
   resolveLocalContextSize,
-  toOpenAiPayload,
 } from "./openai-payload.ts";
 import {
   completeLocalStreamWithError,
@@ -42,11 +39,8 @@ import {
 } from "./sse-stream.ts";
 
 export {
-  estimateOpenAiPayloadTokens,
-  extractLocalLlmErrorDiagnostics,
   LocalLlmRequestError,
   resolveLocalContextSize,
-  toOpenAiPayload,
 };
 
 const GiB = 1024 ** 3;

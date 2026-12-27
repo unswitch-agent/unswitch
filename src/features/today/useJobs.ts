@@ -64,19 +64,7 @@ export function useJobs(onChanged?: () => void) {
     [onChanged,t],
   );
 
-  const answer = async (runId:string, expectedRevision:number, questionId:string, value:string) => {
-    setBusyId(runId);
-    setError(null);
-    try {
-      await apiRequest("POST",`/jobs/${runId}/answer`,{expectedRevision,questionId,answer:value,requestId:crypto.randomUUID()});
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save answer.");
-    } finally {
-      setBusyId(null);
-      onChanged?.();
-    }
-  };
-  return { busyId, error, decideReview, controlJob, answer };
+  return { busyId, error, decideReview, controlJob };
 }
 
 export function useJobReview(runId: string, reviewId?: string, reviewText?: string) {

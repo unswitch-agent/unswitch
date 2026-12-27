@@ -40,7 +40,7 @@ type WritePrivateHooks = {
 };
 let writePrivateHooks: WritePrivateHooks | null = null;
 
-/** Test-only hook to exercise file and directory fsync failure paths without mocking `node:fs`. */
+/** Test-only hook to exercise file and directory fsync failure paths without mocking `node:fs`. @internal */
 export function _setWritePrivateHooksForTest(hooks: WritePrivateHooks | null): void {
   if (process.env.NODE_ENV !== "test") throw new Error("Write-private test hooks are available in tests only.");
   writePrivateHooks = hooks;
@@ -141,11 +141,14 @@ export function writePrivate(file: string, data: string | Uint8Array): void {
 
 /** Publish a completely written file only if its name is still unused, even under concurrent creation. */
 export function writePrivateExclusive(file: string, data: string | Uint8Array): void {
-  writePrivateChunks(file, [typeof data === "string" ? Buffer.from(data, "utf8") : data], true);
+  writePrivateChunks(file, [typeof data === "string" ? Buffer.from(data, "utf8") : data], { exclusive: true });
 }
 
-/** Encrypt large payloads incrementally without creating an unencrypted staging file. */
-export function writePrivateChunks(file: string, chunks: Iterable<Uint8Array>, exclusive = false): void {
+/**
+ * Encrypt large payloads incrementally without creating an unencrypted staging file. A caller that writes
+ * many files can turn `syncFolder` off and flush the folder once, before anything refers to them.
+ */
+export function writePrivateChunks(file: string, chunks: Iterable<Uint8Array>, { exclusive = false, syncFolder = true } = {}): void {
   const tmp = `${file}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
   const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW, 0o600);
   let closed = false;
@@ -179,7 +182,7 @@ export function writePrivateChunks(file: string, chunks: Iterable<Uint8Array>, e
       unlinkSync(tmp);
     } else renameSync(tmp, file);
     renamed = true;
-    syncPrivateDirectory(dirname(file));
+    if (syncFolder) syncPrivateDirectory(dirname(file));
   } finally {
     if (!closed) {
       try {

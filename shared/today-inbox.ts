@@ -141,15 +141,14 @@ export function classifyTodayInbox(view: Pick<TodayView, "items" | "goals" | "jo
         occ.state === "uncertain" ||
         hasUncertainEffect ||
         occ.state === "waiting-approval" ||
-        occ.state === "waiting-input" ||
         occ.state === "blocked" ||
         occ.state === "failed" ||
         Boolean(pendingReview)
       ) {
         buckets.needsYou.jobs.push(entry);
-      } else if (occ.state === "queued" || occ.state === "running" || occ.state === "verifying") {
+      } else if (occ.state === "queued" || occ.state === "running") {
         buckets.working.jobs.push(entry);
-      } else if (occ.state === "backoff" || occ.state === "paused") {
+      } else if (occ.state === "paused") {
         buckets.waiting.jobs.push(entry);
       } else if (occ.state === "completed") {
         // Completed trigger/draft jobs appear in both Ready (if they carry a deliverable summary) and Completed.
@@ -171,11 +170,3 @@ export function classifyTodayInbox(view: Pick<TodayView, "items" | "goals" | "jo
   return buckets;
 }
 
-/** True only for finished items/goals eligible for bulk dismiss (excludes approvals, uncertain effects, active jobs). */
-export function isBulkDismissableTodayItem(item: TodayItem): boolean {
-  return item.status === "done" || item.status === "dismissed" || item.kind === "completed";
-}
-
-export function isBulkDismissableGoal(goal: BackgroundGoal): boolean {
-  return isFinishedGoal(goal) && goal.actionStatus !== "pending" && goal.actionStatus !== "uncertain";
-}

@@ -5,7 +5,6 @@ import {
   type ActionKind,
   APP_IDS,
   type AppId,
-  COMPOSIO_APP_IDS,
   type ComposioAppId,
   DIRECT_APP_IDS,
   type DirectAppId,
@@ -13,7 +12,7 @@ import {
   isDirectApp,
 } from "./policy-primitives.ts";
 
-export { type ActionKind, APP_IDS, type AppId, COMPOSIO_APP_IDS, type ComposioAppId, DIRECT_APP_IDS, type DirectAppId, isDirectApp };
+export { type ActionKind, APP_IDS, type AppId, type ComposioAppId, DIRECT_APP_IDS, type DirectAppId, isDirectApp };
 
 export const READ_POLICIES = ["allow", "chat", "each"] as const;
 export type ReadPolicy = (typeof READ_POLICIES)[number];

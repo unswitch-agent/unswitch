@@ -8,7 +8,6 @@ import {
 import { runLearnedProcedureDryRun } from "../server/learning/dry-run.ts";
 import {
   computeMaintenanceSuggestions,
-  diffProcedureVersions,
   exportLearnedProcedure,
 } from "../server/learning/maintenance.ts";
 import {
@@ -237,7 +236,6 @@ describe("Phase 1 continuous learning (L1-L4)", () => {
     // Sanitized export + inactive-by-default import.
     const exported = exportLearnedProcedure(activated.procedure);
     assert.equal("grounding" in exported.procedure, false);
-    assert.ok(diffProcedureVersions(activated.procedure, { ...activated.procedure, title: "Updated title" }).includes("Title:"));
     const imported = importInactiveLearnedProcedure(LOCAL_USER, exported, "personal", null);
     assert.equal(imported.ok, true);
     if (imported.ok) {

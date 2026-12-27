@@ -1,5 +1,4 @@
-// Phase 2 D3: Write-ahead effect ledger, per-item batch tracking,
-// read-only reconciliation, and honest verification claim helpers.
+// Phase 2 D3: Write-ahead effect ledger with per-item batch tracking.
 
 import { createHash } from "node:crypto";
 import type {
@@ -16,26 +15,6 @@ import { applyJobTransition } from "./state-machine.ts";
 export function fingerprintEffectPayload(targetRef: string, accountId: string | undefined, payload: unknown): string {
   const canonical = JSON.stringify({ targetRef, accountId: accountId ?? null, payload });
   return createHash("sha256").update(canonical).digest("hex");
-}
-
-export function classifyOperationClass(hint: {
-  operationClass?: OperationClass;
-  kind?: "local-pure" | "read" | "write" | "send" | "delete" | "other";
-  supportsDedup?: boolean;
-  reversible?: boolean;
-}): OperationClass {
-  if (hint.operationClass) return hint.operationClass;
-  if (hint.kind === "local-pure") return "local-pure";
-  if (hint.kind === "read") return "read";
-  if (hint.kind === "write") {
-    if (hint.reversible) return "reversible-write";
-    if (hint.supportsDedup) return "provider-dedup";
-    return "non-repeatable";
-  }
-  if (hint.kind === "send" || hint.kind === "delete") {
-    return hint.supportsDedup ? "provider-dedup" : "non-repeatable";
-  }
-  return "unknown";
 }
 
 export interface PrepareEffectInput {
@@ -221,108 +200,3 @@ export function settleEffectOutcome(
   return effect;
 }
 
-export type ReconcileProbeResult =
-  | { outcome: "confirmed"; providerEvidence?: JobEffectProviderEvidence; verificationMethod: string; verificationClaim: JobVerificationClaim }
-  | { outcome: "not-found-authoritative"; reason: string }
-  | { outcome: "still-uncertain"; reason: string };
-
-/**
- * D3.4: Read-only reconciliation ONLY. Never resubmits a non-repeatable write
- * and never infers absence from an incomplete search.
- */
-export async function reconcileEffect(
-  userId: string,
-  effectId: string,
-  probe: (effect: JobEffect) => Promise<ReconcileProbeResult>,
-): Promise<{ ok: true; effect: JobEffect; result: ReconcileProbeResult } | { ok: false; error: string }> {
-  const state = user(userId);
-  const jobs = ensureJobsState(state);
-  const effect = jobs.effects.find((e) => e.effectId === effectId);
-  if (!effect) return { ok: false, error: "Effect record was not found." };
-  if (effect.state !== "pending" && effect.state !== "uncertain") {
-    return {
-      ok: true,
-      effect,
-      result: { outcome: "confirmed", verificationMethod: effect.verificationMethod ?? "already-settled", verificationClaim: effect.verificationClaim },
-    };
-  }
-  const result = await probe(effect);
-  if (result.outcome === "confirmed") {
-    const settled = settleEffectOutcome(userId, effectId, {
-      state: "verified",
-      providerEvidence: result.providerEvidence,
-      verificationMethod: result.verificationMethod,
-      verificationClaim: result.verificationClaim,
-    });
-    return { ok: true, effect: settled ?? effect, result };
-  }
-  if (result.outcome === "not-found-authoritative") {
-    const settled = settleEffectOutcome(userId, effectId, {
-      state: "failed",
-      verificationMethod: "authoritative-readback-absent",
-      verificationClaim: "none",
-      errorDetail: result.reason,
-    });
-    return { ok: true, effect: settled ?? effect, result };
-  }
-  const kept = settleEffectOutcome(userId, effectId, {
-    state: "uncertain",
-    errorDetail: result.reason,
-  });
-  return { ok: true, effect: kept ?? effect, result };
-}
-
-/** D3.5: Produces exact, honest verification claims without overstating provider guarantees. */
-export function describeVerificationClaim(claim: JobVerificationClaim): string {
-  switch (claim) {
-    case "saved-and-checked":
-      return "Saved and checked";
-    case "verified-local":
-      return "Checked locally";
-    case "verified-readback":
-      return "Verified from account";
-    case "submitted-not-delivery":
-      return "Submitted (delivery not guaranteed)";
-    case "partial-batch":
-      return "Partially completed";
-    case "unverified":
-      return "Unverified";
-    case "none":
-    default:
-      return "Not executed";
-  }
-}
-
-export function buildMailSendVerification(sentCopyVerified: boolean): {
-  claim: JobVerificationClaim;
-  label: string;
-} {
-  return {
-    claim: "submitted-not-delivery",
-    label: sentCopyVerified ? "Sent copy verified (recipient delivery not guaranteed)" : "Submitted (recipient delivery not guaranteed)",
-  };
-}
-
-export function buildBatchEffectSummary(effects: readonly JobEffect[]): {
-  claim: JobVerificationClaim;
-  succeeded: string[];
-  failed: string[];
-  uncertain: string[];
-} {
-  const succeeded: string[] = [];
-  const failed: string[] = [];
-  const uncertain: string[] = [];
-  for (const e of effects) {
-    const key = e.itemKey ?? e.effectId;
-    if (e.state === "verified" || e.state === "accepted") succeeded.push(key);
-    else if (e.state === "failed" || e.state === "cancelled") failed.push(key);
-    else uncertain.push(key);
-  }
-  const claim: JobVerificationClaim =
-    uncertain.length === 0 && failed.length === 0 && succeeded.length > 0
-      ? "verified-readback"
-      : succeeded.length > 0 || uncertain.length > 0
-        ? "partial-batch"
-        : "none";
-  return { claim, succeeded, failed, uncertain };
-}

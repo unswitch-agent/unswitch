@@ -1,9 +1,10 @@
 import clsx from "clsx";
-import { memo, type ComponentPropsWithoutRef } from "react";
+import { memo, useState, type ComponentPropsWithoutRef } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { isOutsideLink } from "../../lib/outside-link.ts";
+import { markdownBlocks } from "./markdownBlocks.ts";
 
 function StaticLink({ node: _node, href, children, ...props }: ComponentPropsWithoutRef<"a"> & ExtraProps) {
   return isOutsideLink(href) ? (
@@ -36,6 +37,10 @@ const STATIC_COMPONENTS: Components = {
   img: SafeImage,
 };
 
+const Block = memo(function Block({ text }: { text: string }) {
+  return <ReactMarkdown remarkPlugins={[remarkGfm]} components={STATIC_COMPONENTS}>{text}</ReactMarkdown>;
+});
+
 /**
  * Renders model output as formatted text. Raw HTML is never rendered and images are not
  * loaded, so a reply cannot run scripts or fetch outside resources.
@@ -49,11 +54,14 @@ export const Markdown = memo(function Markdown({
   className?: string;
   streaming?: boolean;
 }) {
+  // A reply that arrived in pieces keeps its blocks when it ends, so nothing on screen is drawn again.
+  const [split] = useState(markdownBlocks);
+  const [grown, setGrown] = useState(streaming);
+  if (streaming && !grown) setGrown(true);
+  const blocks = grown ? split(text) : [text];
   return (
     <div className={clsx("prose-u", streaming && "streaming", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={STATIC_COMPONENTS}>
-        {text}
-      </ReactMarkdown>
+      {blocks.map((block, i) => <Block key={i} text={block} />)}
     </div>
   );
 });
