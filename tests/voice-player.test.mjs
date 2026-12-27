@@ -98,3 +98,43 @@ test("with ElevenLabs, the app's own lines are its voice too, and Kokoro comes b
     assert.deepEqual(byDevice, [true]);
   }
 });
+
+test("trusting ElevenLabs during a reply counts from the next sentence, also when that one was ready", async t => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "window");
+  t.after(() => { if (before) Object.defineProperty(globalThis, "window", before); else delete globalThis.window; });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { location: { origin: "http://localhost" } } });
+  const reply = { chatId: "chat_fixture", messageId: "msg_fixture_0001" };
+  for (const ready of [true, false]) {
+    let trusted = false, answerSecond;
+    const asked = [], reasons = [], sources = [], problems = [];
+    t.mock.method(globalThis, "fetch", async (_url, init) => {
+      const { provider, text } = JSON.parse(init.body);
+      asked.push([provider, text]);
+      if (provider === "elevenlabs" && !trusted) return new Response(null, { status: 204, headers: { "X-Voice-Provider": "device", "X-Voice-Fallback-Reason": "privacy" } });
+      // The second sentence is still being made on this computer when the person decides.
+      if (!ready && provider === "kokoro" && text === "Two.") await new Promise(resolve => { answerSecond = resolve; });
+      return new Response(new Uint8Array(4));
+    });
+    const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+    const ctx = { currentTime: 0, decodeAudioData: async () => ({ duration: 1 }), createBufferSource: () => { const source = { connect() {}, start() {}, stop() {} }; sources.push(source); return source; } };
+    let idle = false;
+    const player = new SpeechPlayer(ctx, () => "voice", { onSentence() {}, onIdle: () => { idle = true; }, onProblem: words => problems.push(words), onLocalFallback: reason => reasons.push(reason) }, "elevenlabs", () => "en");
+    for (const text of ["One.", "Two.", "Three."]) player.enqueue(text, undefined, reply);
+    await settle();
+    assert.deepEqual(asked, [["elevenlabs", "One."], ["kokoro", "One."], ["kokoro", "Two."]]);
+    if (!ready) { sources[0].onended(); await settle(); }
+    trusted = true;
+    player.resetPrivacyFallback();
+    answerSecond?.();
+    if (ready) sources[0].onended();
+    await settle();
+    sources[1].onended();
+    await settle();
+    sources[2].onended();
+    await settle();
+    assert.deepEqual(asked.slice(3), [["elevenlabs", "Two."], ["elevenlabs", "Three."]]);
+    assert.deepEqual(reasons, ["privacy", null, null], "the notice doesn't come back");
+    assert.equal(sources.length, 3, "each sentence is heard once");
+    assert.deepEqual([idle, problems], [true, []]);
+  }
+});

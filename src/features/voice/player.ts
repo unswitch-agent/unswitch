@@ -125,9 +125,14 @@ export class SpeechPlayer {
     for (const { text, promptLocale, source } of rest ?? []) this.enqueue(text, promptLocale, source, owner);
   }
 
-  /** Clears per-reply local privacy fallback sticky state (for example after trusting ElevenLabs). */
+  /** ElevenLabs is trusted from here on. What is ready but not yet heard was decided before that, so it is asked for again. */
   resetPrivacyFallback(): void {
     this.privateMessageId = null;
+    for (const item of this.items) {
+      if (!item.messageId) continue;
+      item.abort.abort();
+      Object.assign(item, this.request(item));
+    }
   }
 
   /** Stops speaking at once and forgets everything queued. */
@@ -225,16 +230,20 @@ export class SpeechPlayer {
     return { audio: { kind: "buffer", buffer }, localFallback: cloudFallbackReset };
   }
 
+  private request({ text, promptLocale, source }: Line): Pick<Item, "abort" | "audio"> {
+    const abort = new AbortController();
+    const audio = this.prepare(text, promptLocale, abort.signal, source).catch((err: unknown) => {
+      if (!abort.signal.aborted) this.events.onProblem(err instanceof Error ? err.message : t("errors.voiceSpeakFailed"));
+      return { audio: null };
+    });
+    return { abort, audio };
+  }
+
   private fill(): void {
     const limit = this.provider === "elevenlabs" ? 1 : LOOKAHEAD;
     while (this.items.length < limit && this.waiting.length) {
-      const { text, promptLocale, source } = this.waiting.shift()!;
-      const abort = new AbortController();
-      const audio = this.prepare(text, promptLocale, abort.signal, source).catch((err: unknown) => {
-        if (!abort.signal.aborted) this.events.onProblem(err instanceof Error ? err.message : t("errors.voiceSpeakFailed"));
-        return { audio: null };
-      });
-      this.items.push({ text, abort, audio, promptLocale, source, messageId: sourceMessageId(source) });
+      const line = this.waiting.shift()!;
+      this.items.push({ ...line, ...this.request(line), messageId: sourceMessageId(line.source) });
     }
   }
 
@@ -242,11 +251,12 @@ export class SpeechPlayer {
     const generation = this.generation;
     this.playing = true;
     while (this.items.length) {
-      const item = this.items[0];
-      const entry = await item.audio;
-      if (generation !== this.generation) {
+      const item = this.items[0], { audio } = item;
+      const entry = await audio;
+      if (generation !== this.generation || audio !== item.audio) {
         if (entry.audio?.kind === "pcm-stream") void entry.audio.reader.cancel().catch(() => undefined);
-        return;
+        if (generation !== this.generation) return;
+        continue;
       }
       this.items.shift();
       let prepared = entry.audio;
