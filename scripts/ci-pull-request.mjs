@@ -2,11 +2,13 @@
 // - The Mac jobs. Few macOS runners are available at once, and they rarely find what Linux and Windows do not. So a
 //   pull request runs them only when it changes something made for macOS or for the policy kernel.
 // - The approval regression check. It plants faults in approval code, so its result can only change with that code.
+// - Linux and Windows tests that the change cannot affect. scripts/affected-tests.mjs finds the others.
 // On a branch without a merge queue nothing is left out. An error here leaves the answers unset, and everything runs.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { affectedTests, fileGraph, isTest } from "./affected-tests.mjs";
 import { APPROVAL_INPUTS } from "./check-authorization-mutations.mjs";
 import { githubApi } from "./ci-tested-tree.mjs";
 import { POLICY_PROOF_INPUTS } from "./policy-proof-key.mjs";
@@ -51,11 +53,12 @@ export function macFiles(before, after, cwd = process.cwd()) {
     MAC_INPUTS.some(input => file === input || file.startsWith(input + "/"))));
 }
 
-/** The files changed between two commits that the approval regression check depends on. */
-export function approvalFiles(before, after, cwd = process.cwd()) {
-  return execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", before, after, "--"], { cwd, encoding: "utf8" })
-    .split("\0").filter(file => APPROVAL_INPUTS.includes(file));
+function changedFiles(before, after, cwd = process.cwd()) {
+  return execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", before, after, "--"], { cwd, encoding: "utf8" }).split("\0").filter(Boolean);
 }
+
+/** The files changed between two commits that the approval regression check depends on. */
+export const approvalFiles = (before, after, cwd) => changedFiles(before, after, cwd).filter(file => APPROVAL_INPUTS.includes(file));
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { GITHUB_BASE_REF, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
@@ -76,5 +79,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         ? `Running the ${name} for ${found.slice(0, 5).join(", ")}${found.length > 5 ? ` and ${found.length - 5} more` : ""}.`
         : `Leaving the ${name} to the merge queue: nothing here can change the result.`);
     }
+    const graph = fileGraph();
+    const { tests, reason } = affectedTests(changedFiles("HEAD^1", "HEAD"), graph);
+    if (tests) appendFileSync(GITHUB_OUTPUT, `tests=${tests.map(test => basename(test)).join(" ")}\n`);
+    report(tests
+      ? `Running ${tests.length} of ${[...graph.keys()].filter(isTest).length} test files on Linux and Windows. This change cannot affect the others, and the merge queue runs them all.`
+      : `Running every test: ${reason}.`);
   }
 }

@@ -131,7 +131,7 @@ test("jobs are left out only after a pass on the same files, or for the merge qu
   // Compares a pull request with the first parent of the merge commit under test.
   assert.equal(jobs.earlier.steps[0].with["fetch-depth"], 2);
   assert.deepEqual(jobs.earlier.outputs, { tree: "${{ steps.files.outputs.tree }}",
-    ...Object.fromEntries(["defer_mac", "defer_approval_check"].map(name => [name, "${{ steps.queue.outputs." + name + " }}"])),
+    ...Object.fromEntries(["defer_mac", "defer_approval_check", "tests"].map(name => [name, "${{ steps.queue.outputs." + name + " }}"])),
     ...Object.fromEntries(["linux", "windows", "macos"].map(name => [name + "_passed", "${{ steps.lookup.outputs." + name + "_passed }}"])) });
 
   const [check] = jobs.verdict.steps;
@@ -189,17 +189,19 @@ test("the protected platform checks fail unless their tests passed now or before
   }
 });
 
-test("each protected platform check records its own pass before it reports, and never one it left to the queue", () => {
+test("each protected platform check records its own pass before it reports, and never one that left something to the queue", () => {
   for (const name of ["linux", "windows", "macos"]) {
     const [, write, save, ...rest] = jobs[name].steps;
     assert.deepEqual(rest, []);
     assert.equal(save.with.name, "ci-passed-" + name + "-${{ needs.earlier.outputs.tree }}");
     // Without a status function such as always(), both wait for the check above them to succeed.
     for (const { if: condition } of [write, save]) {
-      const records = (event_name, defer_mac) => evaluate(condition, { github: { event_name }, needs: { earlier: { outputs: { defer_mac } } } });
+      const records = (event_name, outputs = {}) => evaluate(condition, { github: { event_name }, needs: { earlier: { outputs } } });
       for (const event of ["pull_request", "merge_group"]) assert.equal(records(event), true, name + " " + event);
       for (const event of ["push", "workflow_dispatch"]) assert.equal(records(event), false, name + " " + event);
-      assert.equal(records("pull_request", "true"), name !== "macos");
+      assert.equal(records("pull_request", { defer_mac: "true" }), name !== "macos");
+      // Linux and Windows ran only some of their tests then, so the queue must not take it for a pass. macOS never does that.
+      assert.equal(records("pull_request", { tests: "a.test.ts" }), name === "macos");
     }
   }
   assert.equal(jobs.verdict.steps.length, 1);
@@ -292,7 +294,7 @@ test("the approval regression check runs for every file it plants a fault in or 
 
 test("a pull request leaves jobs to the queue only when its branch has one and the change cannot affect them", { skip: process.platform === "win32" }, async t => {
   const { root, git, commit } = repository(t);
-  commit({ "app.ts": "1\n" });
+  commit({ "app.ts": "1\n", "server/engine/session.ts": "1\n", "tests/app.test.mjs": 'import "../app.ts";\n', "tests/other.test.mjs": 'import "../server/engine/session.ts";\n' });
   const main = git("rev-parse", "--abbrev-ref", "HEAD");
   const merge = files => {
     git("checkout", "-q", "-B", "change", main);
@@ -305,14 +307,16 @@ test("a pull request leaves jobs to the queue only when its branch has one and t
   const queue = [{ type: "deletion" }, { type: "merge_queue" }];
   assert.deepEqual(await decide(queue), [1, ""]); // Not a merge commit.
   merge({ "app.ts": "2\n" });
-  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ndefer_approval_check=true\n"]);
+  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ndefer_approval_check=true\ntests=app.test.mjs\n"]);
   assert.deepEqual(await decide([{ type: "deletion" }]), [0, ""]);
   assert.deepEqual(await decide(undefined), [1, ""]);
   merge({ "app.ts": "3\n", "packaging/mac/build.sh": "a\n" });
   assert.deepEqual(await decide(queue), [0, "defer_approval_check=true\n"]);
   merge({ "app.ts": "4\n", "server/engine/session.ts": "a\n" });
-  assert.deepEqual(await decide(queue), [0, "defer_mac=true\n"]);
+  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ntests=app.test.mjs other.test.mjs\n"]);
   assert.deepEqual(approvalFiles("HEAD^1", "HEAD", root), ["server/engine/session.ts"]);
+  merge({ "docs/guide.md": "a\n" });
+  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ndefer_approval_check=true\n"]);
 });
 
 test("a release grants CI every permission its jobs ask for", () => {
@@ -338,6 +342,13 @@ test("the shards of each platform run every test file exactly once", () => {
     const step = jobs[name].steps.find(item => item.run === "npm test");
     assert.equal(step.env.TEST_SHARD, "${{ matrix.shard }}/${{ strategy.job-total }}");
     assert.equal(step.if, undefined);
+    // Only a pull request may run fewer tests, and never on macOS.
+    if (name === "test-macos") assert.equal(step.env.TEST_ONLY, undefined);
+    else for (const event_name of ["pull_request", "merge_group", "push", "workflow_dispatch"]) {
+      const only = tests => evaluate(/^\$\{\{ (.*) \}\}$/.exec(step.env.TEST_ONLY)[1], { github: { event_name }, needs: { earlier: { outputs: { tests } } } });
+      assert.equal(only("a.test.ts"), event_name === "pull_request" ? "a.test.ts" : "", event_name);
+      assert.equal(only(undefined), "", event_name);
+    }
     const dealt = shard.map(index => shardFiles(all, index + "/" + shard.length));
     assert.deepEqual(dealt.flat().sort(), all);
     // Steps that need to run only once must name a shard that exists.

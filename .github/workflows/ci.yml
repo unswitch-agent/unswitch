@@ -27,8 +27,9 @@ permissions:
 
 jobs:
   # Decides what this run can leave out. A pull request leaves the Mac jobs and the approval regression check to
-  # the merge queue when it cannot change their result (scripts/ci-pull-request.mjs). The queue and main skip tests
-  # that already passed on exactly these files (scripts/ci-tested-tree.mjs). Releases and manual runs leave nothing out.
+  # the merge queue when it cannot change their result, and runs only the Linux and Windows tests it can affect
+  # (scripts/ci-pull-request.mjs). The queue and main skip tests that already passed on exactly these files
+  # (scripts/ci-tested-tree.mjs). Releases and manual runs leave nothing out.
   # A failed or unclear lookup leaves its output unset, and the jobs then run.
   earlier:
     name: Decide which jobs this run needs
@@ -44,6 +45,7 @@ jobs:
       macos_passed: ${{ steps.lookup.outputs.macos_passed }}
       defer_mac: ${{ steps.queue.outputs.defer_mac }}
       defer_approval_check: ${{ steps.queue.outputs.defer_approval_check }}
+      tests: ${{ steps.queue.outputs.tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -334,6 +336,7 @@ jobs:
         timeout-minutes: 25
         env:
           TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          TEST_ONLY: ${{ github.event_name == 'pull_request' && needs.earlier.outputs.tests || '' }}
         run: npm test
       - if: matrix.shard == 2
         run: npm run build
@@ -377,6 +380,7 @@ jobs:
         timeout-minutes: 25
         env:
           TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          TEST_ONLY: ${{ github.event_name == 'pull_request' && needs.earlier.outputs.tests || '' }}
         run: npm test
       - if: matrix.shard == 2
         run: npm run build
@@ -560,7 +564,8 @@ jobs:
   # also be skipped when it left them to the merge queue. Each check records its own pass before it reports. The
   # queue merges as soon as the required checks report, so a record that a later job wrote could come too late for
   # the push to main.
-  # Every job of a run checks out the same commit, so its tree names what they all tested.
+  # Every job of a run checks out the same commit, so its tree names what they all tested. A run of only some tests
+  # leaves no record, so the queue runs them all.
   linux:
     if: always() && github.event_name != 'schedule'
     name: ubuntu-24.04
@@ -578,12 +583,12 @@ jobs:
           TESTS: ${{ needs.test-linux.result }}
           PASSED: ${{ needs.earlier.outputs.linux_passed }}
       - name: Write down which files passed
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !needs.earlier.outputs.tests
         env:
           TREE: ${{ needs.earlier.outputs.tree }}
         run: printf '%s\n' "$TREE" > "$RUNNER_TEMP/tree.txt"
       - name: Save the pass for the merge queue and main
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !needs.earlier.outputs.tests
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -605,12 +610,12 @@ jobs:
           PASSED: ${{ needs.earlier.outputs.windows_passed }}
           RUNTIME: ${{ needs.wsl.result }}
       - name: Write down which files passed
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !needs.earlier.outputs.tests
         env:
           TREE: ${{ needs.earlier.outputs.tree }}
         run: printf '%s\n' "$TREE" > "$RUNNER_TEMP/tree.txt"
       - name: Save the pass for the merge queue and main
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !needs.earlier.outputs.tests
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
