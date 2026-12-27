@@ -39,6 +39,7 @@ const purposes: Record<AppId, Purpose[]> = {
   "google-slides": ["files"],
   "google-drive": ["files"],
   "icloud-drive": ["files"],
+  dropbox: ["files"],
   onedrive: ["files"],
   notion: ["files"],
   slack: ["messages"],

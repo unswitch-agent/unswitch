@@ -12,6 +12,7 @@ import { catalogEffect, hasAlternateAccount } from "../connectors/composio/opera
 import { parameterCoverage } from "../connectors/composio/parameters.ts";
 import { hostedChangeScopes } from "../connectors/composio/sensitive-changes.ts";
 import { appForSlug } from "../connectors/composio/toolkits.ts";
+import { checkedDropboxRequest, dropboxScopes, changesDropbox } from "../connectors/direct/dropbox-protocol.ts";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
 import { CHANGE_GRANTS_KEY } from "../store/vault-paths.ts";
 import { composioGrantIdentity, digest, type ReadScopes } from "./read-scopes.ts";
@@ -70,13 +71,21 @@ function macChange(mac: Record<string, unknown>, account: string) {
     : mac.op === "edit" ? scoped("calendarUpdate", mac.key) : mac.op === "delete" ? scoped("calendarDelete", mac.key) : undefined;
 }
 
+/** The broker compares the reviewed places with Dropbox again before it runs the request. */
+function dropboxChange({ app: _app, ...params }: Record<string, unknown>, kind: ActionKind) {
+  const request = checkedDropboxRequest(params);
+  if (!changesDropbox(request)) return;
+  const scopes = dropboxScopes(request);
+  return scopes.length ? scopes.flatMap(s => scoped(s.effect, s.target) ?? []) : [{ kind }];
+}
+
 /** The change a direct account request makes. `effect` comes from the broker's own reading of the request. */
 export function directChange(effect: string, params: Record<string, unknown>): AccountChanges | undefined {
   const app = APP_IDS.find(id => id === params.app);
   if (!app || typeof params.accountId !== "string" || typeof params.connectedAt !== "number") return;
   const kind = (["write", "invite", "delete", "send"] as const).find(k => k === effect);
   if (!kind) return;
-  const changes = isRecord(params.mac) ? macChange(params.mac, params.accountId)
+  const changes = app === "dropbox" ? dropboxChange(params, kind) : isRecord(params.mac) ? macChange(params.mac, params.accountId)
     : params.op !== undefined ? mailChange(isRecord(params.args) ? params.args : {}, params.op, kind) : calendarChange(params, kind);
   return changes && accepted({ app, fingerprint: digest(params.accountId), connectedAt: params.connectedAt, changes });
 }

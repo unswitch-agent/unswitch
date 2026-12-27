@@ -72,7 +72,7 @@ async function fixture(t: TestContext) {
   for (const id of HEALTH_PROVIDERS) state.pluginSettings[id] = {};
   setScheduledAccess(state, "composio", true);
   broker.vault.writeBlob("composio:oauth", { brokerEnrollment: "fixture" });
-  for (const op of ["directCaldavOp", "directMacCalendarOp"] as const) t.mock.method(DirectAccounts.prototype, op, async () => ({}));
+  for (const op of ["directCaldavOp", "directMacCalendarOp", "directDropboxOp"] as const) t.mock.method(DirectAccounts.prototype, op, async () => ({}));
   // Providers answer only after the vault let the request through.
   for (const proxy of ["handleGarminProxy", "handleOuraProxy"] as const) t.mock.method(ProviderProxies.prototype, proxy, async () => ({ ok: true }));
   t.mock.method(BrokerComposio.prototype, "composioCallTool", async () => ({ text: "OK" }));
@@ -133,6 +133,7 @@ function subjects({ broker, state }: Fixture): Subject[] {
         args: { tools: [{ tool_slug: CATALOG_READ_TOOLS[id][0]!, connected_account_id: accountId, arguments: {} }] } });
       if (id === "mac-calendar") return vault("direct.macCalendarOp", { app: id, accountId, connectedAt,
         mac: { op: "list", start: "2026-01-01T00:00:00Z", end: "2026-01-02T00:00:00Z" } });
+      if (id === "dropbox") return vault("direct.dropboxOp", { accountId, connectedAt, op: "list", path: "" });
       return id.includes("calendar") ? vault("direct.caldavOp", { app: id, accountId, connectedAt, method: "PROPFIND", url: "https://caldav.icloud.com/" })
         : vault("direct.mailOp", { app: id, accountId, connectedAt, op: "search", args: { query: "fixture" } });
     };

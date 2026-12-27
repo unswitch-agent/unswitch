@@ -7,6 +7,8 @@ import { buildCalDavCalendarTools, buildICloudCalendarTools, clearCalDavCaches, 
 import { buildMacCalendarTools, clearMacCalendarCaches, readyMacCalendarTools } from "./mac-calendar.ts";
 import { serverSettings } from "./server-settings.ts";
 import { calendarServiceForSetup } from "./caldav-discovery.ts";
+import { buildDropboxTools, readyDropboxTools } from "./dropbox.ts";
+import { clearDropboxCaches } from "./dropbox-tools.ts";
 import { buildICloudDriveTools, probeICloudDrive, readyICloudDriveTools } from "./icloud-drive.ts";
 import { buildDirectMailTools, isDirectMailApp, readyDirectMailAppTools, validateLoopbackHost, validatePort, verifyDirectMailAccount } from "./mail.ts";
 import {
@@ -23,7 +25,7 @@ import {
 
 export {
   clearAllDirectSecretsAsync,
-  clearCalDavCaches, clearMacCalendarCaches,
+  clearCalDavCaches, clearDropboxCaches, clearMacCalendarCaches,
   isDirectApp,
   probeICloudDrive,
   removeAllDirectAccountsAsync,
@@ -40,6 +42,7 @@ export async function connectDirectAccount(
   input: DirectConnectInput,
 ): Promise<{ accountId: string }> {
   if (app === "mac-calendar") throw new Error("Choose and confirm this calendar on the Mac.");
+  if (app === "dropbox") throw new Error("Sign in to Dropbox from its page in Connections.");
   if (app === "icloud-drive") {
     const saved = await upsertDirectSecretAsync(userId, {
       app,
@@ -117,6 +120,7 @@ const DIRECT_TOOL_PROVIDERS = {
   "yahoo-mail": (userId) => readyDirectMailAppTools(userId, "yahoo-mail"),
   "icloud-calendar": (userId) => readyICloudCalendarTools(userId),
   "icloud-drive": (userId) => readyICloudDriveTools(userId),
+  dropbox: (userId) => readyDropboxTools(userId),
 } as const satisfies Record<DirectAppId, (userId: string) => ToolSpec[]>;
 
 const DIRECT_STATIC_BUILDERS = {
@@ -128,6 +132,7 @@ const DIRECT_STATIC_BUILDERS = {
   "yahoo-mail": () => buildDirectMailTools("yahoo-mail"),
   "icloud-calendar": () => buildICloudCalendarTools(),
   "icloud-drive": () => buildICloudDriveTools(),
+  dropbox: () => buildDropboxTools(),
 } as const satisfies Record<DirectAppId, () => ToolSpec[]>;
 
 function withDirectDefaults(spec: ToolSpec): ToolSpec {

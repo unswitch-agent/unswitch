@@ -176,6 +176,7 @@ npm start
 | **Connected Apps** | Search Connections by app, account or purpose. Connect Gmail, Outlook, Google Calendar/Docs/Sheets/Slides/Drive, OneDrive, Slack, Notion, [Google Meet, Microsoft Teams and Zoom](docs/connecting-apps.md#meetings-and-teams-chats) or **Other apps** through Composio. Connect **iCloud Mail/Calendar/Drive**, **Proton Mail Bridge** and **Yahoo Mail** directly from this computer. |
 | **[Direct mail and calendars](docs/connecting-apps.md#direct-mail-and-calendars)** | Add multiple mailboxes under **IMAP / SMTP**. Gmail and Outlook settings fill in automatically. Under **CalDAV → Calendar provider**, choose Google Calendar, Outlook, iCloud, Fastmail, Yahoo, Nextcloud or another server. Unswitch fills in known calendar paths. Google sign-in depends on the build. Outlook needs a DavMail site. Other servers can use automatic discovery by hostname. |
 | **[Mac Calendar](docs/connecting-apps.md#mac-calendar)** | On supported Macs, connect calendars already in Apple Calendar, including Google and Outlook. Confirm each calendar on the Mac. List events and create, edit or delete individual personal events. macOS manages sign-in. |
+| **[Dropbox](docs/connecting-apps.md#dropbox)** | Sign in directly to find, read, save, move, copy, delete, restore and share files, including in shared and team folders. Sign-in depends on the build. |
 | **[Messaging](docs/connecting-apps.md#messaging-on-this-computer)** | Chat with Unswitch through a dedicated Telegram bot. Choose when to approve reads of recent messages visible to your bot. |
 | **[OpenBudget](plugins/openbudget/README.md)** | Read balances and bank transactions across US accounts. With Investor, review holdings, trades and dividends. |
 | **Local Folders & Files** | Share specific host folders as **Read only**, **Ask me before each change** *(default)*, or **Allow changes without asking**. Unswitch also creates Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PDF, and charts right inside chats (**Files** library). |
@@ -206,6 +207,7 @@ tests/          Automated unit and UI test suite (`npm test`)
 ## Documentation
 
 - [Release Notes](RELEASE_NOTES.md) — Highlights and changes by version
+- [Privacy Policy](PRIVACY.md) — What stays on your computer, what each online service receives, and how to delete it
 - [Security Policy & Model](SECURITY.md) — Privacy principles, process isolation, vault encryption, and reporting
 - [Architecture Overview](docs/architecture.md) — Processes, trust boundaries, tool gate, and storage
 - [Proposed Harness Roadmap](docs/harness-roadmap/README.md) — Six phases, feature priorities, requirements, and release criteria

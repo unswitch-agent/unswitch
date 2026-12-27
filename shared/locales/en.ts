@@ -42,7 +42,9 @@ export const labels = {
   "connector.sensitive.calendarPublic": "Publish full event details, including to people who normally see only availability",
   "connector.sensitive.calendarPublish": "Create events visible to the calendar’s readers, potentially including the public",
   "connector.sensitive.calendarUpdate": "Edit an event or recurring series and notify its guests or organizer",
+  "connector.sensitive.changeShared": "Add, change or move items in a shared folder, where everyone with access to it sees the change",
   "connector.sensitive.createMeeting": "Create online meetings with their default protections",
+  "connector.sensitive.deleteFiles": "Delete files and folders, including shared ones that other people use",
   "connector.sensitive.deleteMail": "Delete messages, drafts or entire threads, including permanent deletion",
   "connector.sensitive.draft": "Create and edit mail drafts, including their recipients and contents",
   "connector.sensitive.folderDraft": "Save drafts where people with folder access can read them",
@@ -60,6 +62,7 @@ export const labels = {
   "connector.sensitive.sendMail": "Send emails and chat attachments",
   "connector.sensitive.shareEdit": "Give any specified recipients edit access to a file or folder, including its contents",
   "connector.sensitive.shareRead": "Give any specified recipients read access to a file or folder, including its contents",
+  "connector.sensitive.stopSharing": "Remove links to a file or folder, or people’s access to it",
   "connector.sensitive.trashMail": "Move messages to Trash, where folder readers can see them",
 } as const;
 

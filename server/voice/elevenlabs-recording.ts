@@ -95,7 +95,7 @@ export function finishRecording(
   const facts = [formatDuration(seconds), say.count, size].filter(Boolean).join(", ");
   const sizeNote = bytes > MAX_EMAIL_ATTACHMENT_BYTES
     ? ` Its file size (${size}) exceeds the 20 MiB email attachment limit${say.tooLarge ?? ""}.`
-    : ` To attach it to an email or upload it, pass file_id "${id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, or onedrive_upload_chat_file.`;
+    : ` To attach it to an email or upload it, pass file_id "${id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, onedrive_upload_chat_file or dropbox_save_file.`;
   return {
     text: `${say.done}: ${facts} (file_id: ${id}). It is shown to the user as an audio file they can play and save.${say.note ?? ""}${sizeNote} Continue with any remaining steps the user requested; in your reply, ${say.reply}`,
     summary: `${say.ready}, ${formatDuration(seconds)}`,

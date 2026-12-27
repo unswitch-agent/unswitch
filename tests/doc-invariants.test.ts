@@ -127,12 +127,13 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       .sort();
     assert.deepEqual(
       listenerFiles,
-      ["claude-egress.ts", "composio.ts", "google-calendar.ts", "lan-https.ts", "listeners.ts", "microsoft-mail.ts", "openbudget.ts", "telebee.ts", "trusted-ui.ts"],
+      ["claude-egress.ts", "composio.ts", "dropbox.ts", "google-calendar.ts", "lan-https.ts", "listeners.ts", "microsoft-mail.ts", "openbudget.ts", "telebee.ts", "trusted-ui.ts"],
       `Unexpected broker listener module list (${listenerFiles.join(", ")}) — update SECURITY.md and this invariant test`,
     );
     assert.ok(security.includes("server/broker/trusted-ui.ts"), "Document the production browser origin and private socket");
     assert.ok(security.includes("server/broker/claude-egress.ts"), "SECURITY.md must document per-turn Claude gateway listener");
     assert.ok(security.includes("server/broker/composio.ts"), "SECURITY.md must document transient Composio OAuth callback listener");
+    assert.ok(security.includes("server/broker/dropbox.ts"), "Document the Dropbox callback listener");
     assert.ok(security.includes("server/broker/google-calendar.ts"), "Document the Google Calendar callback listener");
     assert.ok(security.includes("server/broker/microsoft-mail.ts"), "Document the Microsoft mail callback listener");
     assert.ok(security.includes("server/broker/openbudget.ts"), "SECURITY.md must document transient OpenBudget OAuth callback listener");

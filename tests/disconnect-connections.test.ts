@@ -30,6 +30,7 @@ import { registerBuiltInPlugins } from "../plugins/index.ts";
 import { garminPlugin } from "../plugins/garmin/server.ts";
 import { ouraPlugin } from "../plugins/oura/server.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { enrollDropbox } from "./helpers/dropbox.ts";
 import { mockMacCalendarEnrollment } from "./helpers/mac-calendar.ts";
 
 const COMPOSIO_APPS: { app: AppId; toolkit: string; readSlug: string; writeSlug: string }[] = [
@@ -297,9 +298,9 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
     for (const directApp of DIRECT_APP_IDS) {
       const server = directApp === "imap-mail" ? { imapHost: "imap.example.test", smtpHost: "smtp.example.test" }
         : directApp === "caldav-calendar" ? { caldavUrl: "https://calendar.example.test/" } : {};
-      const defaultPolicy = directApp === "imap-mail" || directApp === "caldav-calendar" || directApp === "mac-calendar" ? "chat" : "allow";
+      const defaultPolicy = directApp === "imap-mail" || directApp === "caldav-calendar" || directApp === "mac-calendar" || directApp === "dropbox" ? "chat" : "allow";
       const first =
-        directApp === "mac-calendar" ? await enrollCalendar("Work") : directApp === "icloud-drive"
+        directApp === "mac-calendar" ? await enrollCalendar("Work") : directApp === "dropbox" ? await enrollDropbox(t, broker.client) : directApp === "icloud-drive"
           ? await upsertDirectSecretAsync(LOCAL_USER, { app: directApp, folderPath: icloudDir, alias: "Primary" })
           : await upsertDirectSecretAsync(LOCAL_USER, {
               app: directApp,
@@ -316,7 +317,8 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
 
       // Multi-account single removal test for mail/calendar apps.
       if (directApp !== "icloud-drive") {
-        const second = directApp === "mac-calendar" ? await enrollCalendar("Personal") : await upsertDirectSecretAsync(LOCAL_USER, {
+        const second = directApp === "mac-calendar" ? await enrollCalendar("Personal")
+          : directApp === "dropbox" ? await enrollDropbox(t, broker.client, "home@example.test") : await upsertDirectSecretAsync(LOCAL_USER, {
           app: directApp,
           ...server,
           email: `two@${directApp}.example`,
@@ -361,6 +363,8 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
         await upsertDirectSecretAsync(LOCAL_USER, { app: directApp, folderPath: icloudDir });
       } else if (directApp === "mac-calendar") {
         await enrollCalendar("Work");
+      } else if (directApp === "dropbox") {
+        await enrollDropbox(t, broker.client);
       } else {
         await upsertDirectSecretAsync(LOCAL_USER, { app: directApp, email: `three@${directApp}.example`, password: "pw3", ...server });
       }
@@ -382,7 +386,7 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
         'process.stdout.write(JSON.stringify(user().connections.filter(c => c.uninstalled && c.connector === "direct").map(c => [c.app, c.readPolicy])));',
     ], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: DATA_DIR, UNSWITCH_DATA_DIR: DATA_DIR } }));
     const policies = new Map<string, string>(restored);
-    for (const id of ["mac-calendar", "caldav-calendar", "imap-mail"]) assert.equal(policies.get(id), "chat", id);
+    for (const id of ["mac-calendar", "caldav-calendar", "imap-mail", "dropbox"]) assert.equal(policies.get(id), "chat", id);
   });
 
   it("removes Other Composio Apps, Custom MCP servers, and disconnects Garmin & Oura health plugins cleanly", async () => {

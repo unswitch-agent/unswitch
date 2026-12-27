@@ -573,6 +573,13 @@ export const api = {
   pollGoogleCalendar: (id: string) => apiRequest<{ status: "waiting" | "error" | "done"; connection?: Connection }>(
     "GET", `/connections/caldav-calendar/google/${encodeURIComponent(id)}`),
   cancelGoogleCalendar: (id: string) => apiRequest("DELETE", `/connections/caldav-calendar/google/${encodeURIComponent(id)}`),
+  dropboxStatus: () => apiRequest<{ available: boolean }>("GET", "/connections/dropbox/sign-in"),
+  startDropbox: (input: { alias?: string }) => apiRequest<{ id: string; url: string }>("POST", "/connections/dropbox/sign-in", input),
+  pollDropbox: (id: string) => apiRequest<{ status: "waiting" | "error" | "done"; connection?: Connection }>(
+    "GET", `/connections/dropbox/sign-in/${encodeURIComponent(id)}`),
+  enterDropboxCode: (id: string, code: string) =>
+    apiRequest<{ accepted: boolean }>("POST", `/connections/dropbox/sign-in/${encodeURIComponent(id)}/code`, { code }),
+  cancelDropbox: (id: string) => apiRequest("DELETE", `/connections/dropbox/sign-in/${encodeURIComponent(id)}`),
   macCalendarStatus: () => apiRequest<{ available: boolean }>("GET", "/connections/mac-calendar/status"),
   listMacCalendars: () => apiRequest<{ calendars: MacCalendarChoice[] }>("POST", "/connections/mac-calendar/calendars", {}),
   connectMacCalendar: (input: { id: string; alias?: string }) =>
