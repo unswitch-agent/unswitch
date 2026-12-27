@@ -11,6 +11,7 @@ import { useBrowserShape } from "./useBrowserShape";
 import { useBrowserView } from "./useBrowserView";
 import { createBrowserRenderer, type PaintedFrame } from "./browser-frames";
 import { createInputQueue, MAX_INSERT_LENGTH, textInputEvents, type InputEventItem } from "./takeover-input";
+import { createTouchInput } from "./takeover-touch";
 
 export interface BrowserBlockedOriginView {
   origin: string;
@@ -314,6 +315,7 @@ export function useBrowserPanel() {
   const rendererRef = useRef<ReturnType<typeof createBrowserRenderer> | null>(null);
   const inputSeqRef = useRef(0);
   const queue = useRef<ReturnType<typeof createInputQueue> | null>(null);
+  const touch = useRef<ReturnType<typeof createTouchInput> | null>(null);
   const textRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -395,7 +397,11 @@ export function useBrowserPanel() {
       },
     );
     queue.current = input;
+    const finger = createTouchInput((item, immediate) => input.enqueue([item], immediate));
+    touch.current = finger;
     return () => {
+      finger.dispose();
+      touch.current = null;
       input.dispose();
       queue.current = null;
     };
@@ -761,6 +767,7 @@ export function useBrowserPanel() {
     insertText,
     canvasRef,
     queueInput,
+    touch,
     setMode,
     chatTyping: chat ? chat.browserTypingAllowed === true : undefined,
     setChatTyping,

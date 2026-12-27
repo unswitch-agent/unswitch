@@ -1,8 +1,8 @@
-import { isLoopbackHost } from "@shared/http-target";
 import type { Connection } from "@shared/types";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import type { MessageKey } from "@/lib/i18n";
+import { isOnHost } from "@/lib/onHost";
 import { openSignInTab, safeExternalUrl } from "@/lib/safeUrl";
 import { useOAuthPolling } from "./useOAuthPolling";
 
@@ -27,8 +27,6 @@ function cancel(request: Provider<unknown>["cancel"], attempt: Attempt | null) {
     // Closed attempts are also expired by the broker.
   });
 }
-
-export const isOnHost = () => typeof window !== "undefined" && isLoopbackHost(window.location.hostname);
 
 /** Availability checks must not prompt for permission, enumerate accounts or start sign-in. */
 export function useDirectAvailability(selected: boolean, status: Provider<unknown>["status"], timeoutMs?: number, elsewhere = false) {

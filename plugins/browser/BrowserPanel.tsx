@@ -110,6 +110,11 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
     if (!isTakeover) return;
     if (action === "down") e.currentTarget.focus();
     const { nx, ny } = normalizedCoords(e.currentTarget, e.clientX, e.clientY);
+    if (e.pointerType === "touch") {
+      b.touch.current?.[action]({ id: e.pointerId, x: e.clientX, y: e.clientY, nx, ny,
+        scale: active.viewport.width / (e.currentTarget.getBoundingClientRect().width || active.viewport.width) });
+      return;
+    }
     const button = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
     b.queueInput(
       {
@@ -414,6 +419,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
           onPointerDown={onPointer("down")}
           onPointerUp={onPointer("up")}
           onPointerMove={onPointer("move")}
+          onPointerCancel={e => b.touch.current?.cancel(e.pointerId)}
           onWheel={onWheel}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
@@ -422,7 +428,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
           }}
           className={cn(
             "block h-auto max-h-full w-auto max-w-full rounded-lg border border-line bg-surface shadow-soft outline-none",
-            isTakeover ? "cursor-crosshair ring-2 ring-warn/50" : "cursor-default",
+            isTakeover ? "cursor-crosshair touch-pinch-zoom ring-2 ring-warn/50" : "cursor-default",
           )}
         />
       </div>

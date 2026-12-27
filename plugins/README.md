@@ -87,7 +87,7 @@ Health plugins use `withHealthGate` for their separate scheduled policy. Built-i
 - **`manifest`** — Static metadata (plus optional `locales` map keyed by locale code, e.g. `"pt-BR"`) and `hasSettings: true` if the plugin registers a frontend settings panel.
 - **`instructions(ctx)`** — Returns the dynamic system prompt snippet appended when the plugin is enabled.
 - **`tools(ctx)`** — Returns `ToolSpec` definitions added to the assistant only while the plugin is enabled. Every tool automatically flows through `RunSession.gate()` for activity tracking and approval cards.
-- **`routes(runtime)`** — Returns a Hono sub-router mounted automatically under `/api/plugins/<id>/*` (protected by the runtime's session cookie and origin gates).
+- **`routes(runtime)`** — Returns a Hono sub-router mounted automatically under `/api/plugins/<id>/*` (protected by the runtime's session cookie and origin gates). A step that only works at the computer itself, such as a sign-in that returns to a loopback address, takes `onHostOnly(reason)` or `signInOnHostOnly(name)` from `server/security/gate.ts`, which refuse paired phones.
 - **`allowDisabledPostPaths`** — Optional list of `POST` sub-paths under `/api/plugins/<id>` allowed even while the plugin is disabled (for local settings cleanup or emergency stop actions).
 - **`publicRoutes(runtime)`** — Optional browser-facing OAuth callback sub-router mounted at `/oauth/<id>/*` (must enforce single-use cryptographic `state` and PKCE).
 - **`onChatDeleted` / `onReset`** — Clean up temporary chat resources or reset plugin settings. Saved library files survive chat deletion. The runtime removes their stored copies when the user deletes the file or its project.

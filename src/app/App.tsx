@@ -1,5 +1,4 @@
 import { brandCopy } from "@shared/brand";
-import { isLoopbackHost } from "@shared/http-target";
 import { startThemeOf, themeChoiceFor, themeColorOf } from "@shared/types";
 import { ErrorBoundary, lazyImport, OverlayErrorBoundary } from "@/design/ErrorBoundary";
 import { Logo } from "@/design/icons";
@@ -7,6 +6,7 @@ import { Button, Field, Spinner, TextInput } from "@/design/ui";
 import { ChatPage } from "@/features/chat/ChatPage";
 import { t, useLocale, useT } from "@/lib/i18n";
 import { api, ApiError } from "@/lib/api";
+import { isOnHost } from "@/lib/onHost";
 import { guardPendingDrafts } from "@/lib/browserData";
 import { proofMarker } from "@/lib/browserProof";
 import { PluginGlobalOverlays } from "@/lib/pluginUi";
@@ -98,7 +98,7 @@ function Splash({ offline, locked, pairingError }: { offline?: boolean; locked?:
   const [recovering, setRecovering] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
-  const isLoopback = typeof window === "undefined" || isLoopbackHost(window.location.hostname);
+  const onHost = isOnHost();
 
   const handleRecover = async () => {
     if (recovering) return;
@@ -134,16 +134,16 @@ function Splash({ offline, locked, pairingError }: { offline?: boolean; locked?:
           </>
         ) : locked ? (
           <>
-            <h1 className="mt-6 font-display text-2xl text-ink">{t("splash.lockedTitle")}</h1>
-            <p className="mt-2 max-w-sm text-sm text-ink-2">{t("splash.lockedBody")}</p>
-            <ul className="mt-5 max-w-sm space-y-2 text-left text-sm text-ink-2">
+            <h1 className="mt-6 font-display text-2xl text-ink">{t(onHost ? "splash.lockedTitle" : "splash.pairTitle")}</h1>
+            <p className="mt-2 max-w-sm text-sm text-ink-2">{t(onHost ? "splash.lockedBody" : "splash.pairBody")}</p>
+            {onHost && <ul className="mt-5 max-w-sm space-y-2 text-left text-sm text-ink-2">
               <li>
                 <span className="font-medium text-ink">{t("splash.lockedMacLabel")}</span> {t("splash.lockedMacText")}
               </li>
               <li>
                 <span className="font-medium text-ink">{t("splash.lockedCliLabel")}</span> {t("splash.lockedCliText")}
               </li>
-            </ul>
+            </ul>}
             {recoveryCode && (
               <div role="status" aria-live="polite" className="mt-5 w-full max-w-sm rounded-xl border border-accent/30 bg-surface px-4 py-3 text-center">
                 <div className="flex items-center justify-center gap-2 text-xs font-medium text-ink-2">
@@ -158,14 +158,14 @@ function Splash({ offline, locked, pairingError }: { offline?: boolean; locked?:
                 {recoveryError}
               </p>
             )}
-            {!isLoopback && <PasteLink />}
+            {!onHost && <PasteLink />}
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-              {isLoopback && (
+              {onHost && (
                 <Button onClick={() => void handleRecover()} disabled={recovering}>
                   {t("splash.pairThisBrowser")}
                 </Button>
               )}
-              <Button variant={isLoopback ? "secondary" : "primary"} disabled={recovering} onClick={() => window.location.reload()}>
+              <Button variant={onHost ? "secondary" : "primary"} disabled={recovering} onClick={() => window.location.reload()}>
                 {t("common.tryAgain")}
               </Button>
             </div>

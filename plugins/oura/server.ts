@@ -8,6 +8,7 @@ import { brandCopy } from "../../shared/brand.ts";
 import { escapeHtml } from "../../shared/format.ts";
 import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
 import { optionalJsonObject } from "../../server/routes/validation.ts";
+import { signInOnHostOnly } from "../../server/security/gate.ts";
 import {
   capHealthJson,
   registerHealthConnectionProbe,
@@ -495,7 +496,7 @@ export const ouraPlugin: BuiltInHarnessPlugin = {
   routes: (runtime) => {
     const router = new Hono();
     router.get("/status", async (c) => c.json(await ouraStatusAsync(runtime.contextFor(LOCAL_USER))));
-    router.post("/oauth/start", async (c) => {
+    router.post("/oauth/start", signInOnHostOnly("Oura"), async (c) => {
       const body = await optionalJsonObject(c);
       if (!body) return c.json({ error: "Send a JSON object." }, 400);
       revokeHealthAccess(LOCAL_USER, "oura");

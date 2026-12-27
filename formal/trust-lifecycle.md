@@ -12,13 +12,13 @@ Read permission allows obtaining data. Disclosure trust allows sending inspectab
 
 | Area | State and events | Observations | Transitions |
 | --- | --- | --- | ---: |
-| Registered lookups | Read and trust bits per enrollment. Ordinary and sensitive filters, deny, voice, once, always, revoke either choice, restart | Exact card sequence, persistence, dispatch count, two further requests in new chats | 1,077 |
+| Registered lookups | Read and trust bits per enrollment. Ordinary and sensitive filters, deny, voice, once, always, revoke either choice, restart | Exact card sequence, persistence, dispatch count, two further requests in new chats | 1,156 |
 | Chat model | All 16 combinations of three category choices and sensitive-data trust. Set and clear each bit | Settings response, all eight source subsets in each state, two concurrent broker requests per edit | 128 |
 | Website reading and search | Broad access, exact access and disclosure trust for each tool. Set and clear each bit | Signed Settings edits, stage matching and different sensitive requests through the broker | 96 |
 | Outbound plugins | All 16 combinations for the three audio plugins and Shop. Set and clear each bit | All four plugin hooks after disk reload, matching and mismatched destinations | 128 |
 | Composio metadata, Other apps and custom MCP | All eight combinations of destination trust. Set and clear each bit | Metadata review, transfer trust, mandatory action approval and MCP credential binding after reload | 48 |
 
-The current registry has 21 account connectors, three ordinary plugin read scopes and two health scopes. The lookup model in [trust-machine.ts](./trust-machine.ts) imports no production policy code. It enumerates reachable states breadth-first until no new states appear. Each account has 44 edges, each ordinary plugin scope has 35, and each health scope has 24. Self-loops count. The checker replays a shortest path to each source state and its outgoing event through the real session, permission store and card decision code. It then probes the resulting state. Failures include the owner and event sequence or the starting mask and edit. The other models enumerate their full bit products directly.
+The current registry has 22 account connectors, four ordinary plugin read scopes and two health scopes. The lookup model in [trust-machine.ts](./trust-machine.ts) imports no production policy code. It enumerates reachable states breadth-first until no new states appear. Each account has 44 edges, each ordinary plugin scope has 35, and each health scope has 24. Self-loops count. The checker replays a shortest path to each source state and its outgoing event through the real session, permission store and card decision code. It then probes the resulting state. Failures include the owner and event sequence or the starting mask and edit. The other models enumerate their full bit products directly.
 
 ## Checking the checker
 

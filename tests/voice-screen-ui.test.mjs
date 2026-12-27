@@ -138,6 +138,17 @@ describe("voice mode as a bar", () => {
     assert.ok(sent[0].about, "the message goes along");
     assert.ok(bar(), "the page stays");
   });
+
+  it("sends the ticked messages along, also when the page has no button for what is asked", async t => {
+    const { say, ask, sent, seen } = await talk(t);
+    for (const who of ["Ana Kaneva", "Bo"]) assert.equal((await ask({ do: "press", what: "Choose", in: who, on: true })).answer, "done", who);
+    await until(() => /2 messages/.test(main()), "both have a tick");
+    assert.equal((await ask({ do: "press", what: "Make a task" })).answer, "not_found", "only an open message has that button");
+    assert.ok(seen().some(({ name }) => name === "Archive") && !seen().some(({ name }) => /task/i.test(name) && name !== "Tasks" && name !== "Scheduled tasks"), "nor is it named to the assistant");
+    await say("Add them as tasks");
+    await until(() => sent.length === 1, "it is sent");
+    assert.deepEqual([sent[0].about?.ids, sent[0].about?.whole], [["m1", "m2"], undefined]);
+  });
 });
 
 describe("mail by voice", () => {

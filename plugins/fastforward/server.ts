@@ -6,7 +6,7 @@ import { getBrokerClient, isBrokerActive } from "../../server/broker/client.ts";
 import { desktopChatKey } from "../../server/broker/desktop-state.ts";
 import fs from "node:fs";
 import os from "node:os";
-import { cookieOf } from "../../server/security/gate.ts";
+import { cookieOf, onHostOnly } from "../../server/security/gate.ts";
 import { reviewJson } from "../../shared/review-json.ts";
 import { createHash } from "node:crypto";
 import type { ApprovalPart, ApprovalPreview } from "../../shared/types.ts";
@@ -864,6 +864,8 @@ function wireBridgeHandlers(ctxProvider: () => PluginContext): void {
 }
 
 const PLUGIN_OFF_MESSAGE = "Turn on Computer Use & Fast-Forward under Skills first.";
+// These open a window or wait for a key on this computer, where a person with a phone may not be.
+const onScreenHere = onHostOnly("Do this on the computer that Computer Use controls.");
 
 function pluginEnabled(userId: string): boolean {
   return hasActiveExtension(userId, FASTFORWARD_MANIFEST.id);
@@ -1192,7 +1194,7 @@ export const fastForwardPlugin: BuiltInHarnessPlugin = {
       return c.json({ ok: true });
     });
 
-    router.post("/open-permission", async (c) => {
+    router.post("/open-permission", onScreenHere, async (c) => {
       // Requesting a permission can compile and run the native helper, so it needs the plugin on.
       if (!pluginEnabled(LOCAL_USER)) return c.json({ error: PLUGIN_OFF_MESSAGE }, 400);
       const body = await optionalJsonObject(c);
@@ -1213,12 +1215,12 @@ export const fastForwardPlugin: BuiltInHarnessPlugin = {
       return c.json(await observerBridge.requestPermission(kind));
     });
 
-    router.post("/reveal-app", async (c) => {
+    router.post("/reveal-app", onScreenHere, async (c) => {
       if (!pluginEnabled(LOCAL_USER)) return c.json({ error: PLUGIN_OFF_MESSAGE }, 400);
       return c.json({ ok: await revealMacAppInFinder() });
     });
 
-    router.post("/test-hotkey", async (c) => {
+    router.post("/test-hotkey", onScreenHere, async (c) => {
       if (!pluginEnabled(LOCAL_USER)) return c.json({ error: PLUGIN_OFF_MESSAGE }, 400);
       const ctx = runtime.contextFor(LOCAL_USER);
       const settings = currentSettings(ctx);

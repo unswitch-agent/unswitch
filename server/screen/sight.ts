@@ -10,7 +10,7 @@ function describe({ name, kind, on, group, options, many }: ScreenControl): stri
 export function describeSight({ page, controls }: Partial<ScreenSight>): string | undefined {
   if (!controls?.length) return page && `The page that is open: ${page}.`;
   return [
-    `${page ? `The page that is open: ${page}. ` : ""}The app's own controls on it now, by name. Use them with press and fill of the screen tool. “…” stands for a name you can't see here, such as whose message it is.`,
+    `${page ? `The page that is open: ${page}. ` : ""}The app's own controls on it now, by name. Use them with press and fill of the screen tool. “…” stands for a name you can't see here, such as whose message it is. What none of them does, do with your other tools.`,
     ...controls.map(describe),
   ].join("\n");
 }

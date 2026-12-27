@@ -6,6 +6,7 @@ import { Button, Modal, Notice } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
+import { ConfirmOnComputer } from "@/features/folders/ConfirmOnComputer";
 
 export function EnableConnectionDialog({ conn, close }: {
   conn: Connection; close: () => void;
@@ -51,6 +52,7 @@ export function EnableConnectionDialog({ conn, close }: {
         <AppIcon app={conn.app} size="lg" />
         <p className="text-sm text-ink-2">{t(`connections.description.${conn.app}`)}</p>
       </div>
+      {conn.app === "icloud-drive" && <ConfirmOnComputer waiting={busy} className="mt-4" />}
       {error && (
         <Notice tone="bad" className="mt-4" icon={<TriangleAlert className="size-4.5" aria-hidden />} title={t("connectDialog.thatDidNotWork")}>
           {error}

@@ -10,7 +10,7 @@ import { useApp } from "@/lib/store";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { useGoogleCalendar } from "./useGoogleCalendar";
 import { SignInProgress } from "./SignInProgress";
-import { AppPasswordLink, focusError, formActions, wrapButton } from "./AccountSetupLinks";
+import { AppPasswordLink, focusError, formActions, HostedAppButton, wrapButton } from "./AccountSetupLinks";
 import { activeAccountsOf, ConnectedAccountsSummary } from "./shared";
 
 function endpoint(provider: CalendarProvider | "", site: string, email: string) {
@@ -162,7 +162,8 @@ export function CalendarAccountForm({ conn, title, close, onConnected }: {
         </Button>}
         {checking && <Button loading className={wrapButton}>{t("disclosure.loading")}</Button>}
         {statusFailed && <Button variant="primary" className={wrapButton} onClick={signIn.retryStatus}>{t("common.tryAgain")}</Button>}
-        {external && <LinkButton variant="primary" className={wrapButton} href="https://calendar.google.com/" target="_blank" rel="noreferrer noopener">
+        {external && !signIn.onHost && <HostedAppButton app="google-calendar" />}
+        {external && signIn.onHost && <LinkButton variant="primary" className={wrapButton} href="https://calendar.google.com/" target="_blank" rel="noreferrer noopener">
           {t("serverAccount.googleOpen")} <ExternalLink className="size-4 shrink-0" aria-hidden />
         </LinkButton>}
         {showFields && <Button variant="primary" className={wrapButton} type="submit" form={prefix}
@@ -181,9 +182,9 @@ export function CalendarAccountForm({ conn, title, close, onConnected }: {
           </Field>
           {statusFailed && <Notice tone="bad">{t("serverAccount.googleStatusFailed")}</Notice>}
           {external && <>
-            <Notice title={t(signIn.onHost ? "serverAccount.googleUnavailable" : "serverAccount.googleOnHost")}>
-              {t("serverAccount.googleExternal")}
-            </Notice>
+            {signIn.onHost
+              ? <Notice title={t("serverAccount.googleUnavailable")}>{t("serverAccount.googleExternal")}</Notice>
+              : <Notice>{t("serverAccount.googleHosted")}</Notice>}
             {details}
           </>}
           {disabled && <Notice>{t("serverAccount.appleDisabled")}</Notice>}

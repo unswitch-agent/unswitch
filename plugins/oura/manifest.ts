@@ -55,6 +55,6 @@ export function ouraInstructions(connected: boolean, redirectUri: string): strin
     `1. Open the Oura Developer Portal at ${OURA_DEVELOPER_PORTAL_URL}, sign in, and click New Application.`,
     `2. Name it (e.g. ${brandCopy().name}) and set the Redirect URI to exactly: ${redirectUri}`,
     "3. Save the application, then copy the Client ID and Client Secret.",
-    "4. Open Skills & Plugins → Oura Ring in this app, paste the Client ID and Client Secret, and click Save & sign in with Oura.",
+    `4. On the computer running ${brandCopy().name}, not on a paired phone, open Skills & Plugins → Oura Ring, paste the Client ID and Client Secret, and click Save & sign in with Oura.`,
   ].join("\n");
 }

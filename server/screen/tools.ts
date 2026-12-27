@@ -13,7 +13,7 @@ import { askWindow } from "./window.ts";
 const MEANS: Record<ScreenAnswer, string> = {
   done: "It is on screen now. The person can see it, so say little or nothing about it.",
   asked: "The app is asking the person for their Yes and shows them exactly what it is about. It carries it out by itself if they agree. Don't ask again, and don't say it is done.",
-  not_found: "Nothing on that page goes by that name. Look at the controls below for the one that does this, and use its exact name. Otherwise ask what it is called.",
+  not_found: "Nothing on that page goes by that name. Look at the controls below for the one that does this, and use its exact name. When none does, do what they asked with your other tools, such as those for notes, mail or calendars. Ask what it is called only when it has to be something on this page.",
   several: "More than one thing matches. Say which row or group with in, or ask the person which one they mean.",
   not_here: "That can't be done on the page that is open. Go to the right page, or open the message or event first.",
   not_allowed: "The account or a setting doesn't allow that. Say so. The person can change it under Connections or Settings.",
@@ -36,7 +36,7 @@ export function buildScreenTools(): ToolSpec[] {
       "The names of the app's own controls on the page come with a spoken message and with each answer. What people wrote, such as subjects and names, does not: name those things as the person did, and the window finds them. To know what a message or event says, use the mail or calendar tools. " +
       "press: use any control on the page by its name (what): a button, link, menu, filter, tab, switch or choice. in: the row or group it is in, when there are several. on: true or false for a switch, filter or choice, so it isn't turned the wrong way. After a menu opens, press what is in it. " +
       "fill: put text in a field, or choose from a list. enter: true to press Enter after it. " +
-      "When a control on the page does what was asked, press it. Don't search for its name, and don't open another page or the chat instead. After not_found, try the control that fits from the list, not the chat. " +
+      "When a control on the page does what was asked, press it. Don't search for its name, and don't open another page or the chat instead. After not_found, try the control that fits from the list, not the chat. When none fits, use your other tools, as for a typed message. " +
       "go: open a page. chat only when they ask to see the conversation. open: a message, event, task, tile, tab, note, project or chat on the page, by name (what) or place (at: 1 is the first or newest, -1 the last). step: the next (1) or previous (-1) message, or days. tab: the next or previous tab. scroll. search: look for mail with certain words in it, before you open one of the results. Never for a filter such as unread. " +
       "look: theme, light or dark mode, accent color. tile: give a tile on Start a size or a place (off takes it off Start). To arrange all of Start, use tile_arrange. calendar: a view, or the day to show. " +
       "write: open a reply, a new mail or a new event with what you were given. Leave text out when the person wants to dictate it themselves: what they say next is then written down. reply and forward are for the open message. For to, a name is enough. repeat: how often an event repeats. " +

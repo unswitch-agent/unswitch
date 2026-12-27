@@ -4,9 +4,11 @@ import type { TelebeeStatus } from "@shared/telebee";
 import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, SecretInput, Spinner } from "@/design/ui";
 import { PluginReadPermissionsControl } from "@/features/connections/PluginReadPermissionsControl";
+import { SignInOnComputer } from "@/features/connections/SignInOnComputer";
 import { revealPluginStatus, usePluginStatus } from "@/features/skills/usePluginStatus";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { isOnHost } from "@/lib/onHost";
 import { registerPluginSettings } from "@/lib/pluginUi";
 import { useApp } from "@/lib/store";
 
@@ -133,12 +135,14 @@ function TelebeeSettings() {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              {status.authMode === "api-key" && (
+              {status.authMode === "api-key" && isOnHost() && (
                 <Button disabled={busy || !ready} onClick={() => void startOAuth(true)}>{t("telebee.switchOAuth")}</Button>
               )}
               <Button disabled={busy} onClick={() => void disconnect()}>{t("connections.disconnect")}</Button>
             </div>
           </div>
+
+          {status.authMode === "api-key" && !isOnHost() && <p className="text-xs">{t("telebee.oauthOnComputer")}</p>}
 
           {status.problem && (
             <p role="alert" className="text-xs text-bad">
@@ -180,10 +184,11 @@ function TelebeeSettings() {
         </div>
       ) : (
         <div className="space-y-3">
+          {!isOnHost() && <SignInOnComputer name="Telebee" />}
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" disabled={busy} loading={busy} onClick={() => void startOAuth(false)}>
+            {isOnHost() && <Button variant="primary" disabled={busy} loading={busy} onClick={() => void startOAuth(false)}>
               {t("telebee.signIn")}
-            </Button>
+            </Button>}
             <a
               className="inline-flex items-center gap-1 text-xs text-accent underline underline-offset-2"
               target="_blank"

@@ -57,6 +57,7 @@ examples:
   - Why couldn't my scheduled task create or email a podcast?
   - Where do I enable a plugin or change an app's permissions?
   - How do I reconnect a shared folder after restarting my Mac?
+  - Why does my phone tell me to sign in on the computer?
   - How do I set up Computer Use, agent-desktop, and Fast-Forward?
   - How can Live Desktop switch Chrome tabs or select one Excel cell?
   - What does Live Desktop share with Google Gemini and how do I stop sharing?
@@ -113,7 +114,7 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 ## Using Unswitch by voice
 
 - **Open it from any page:** the waveform icon in the message box opens **Voice Mode** as a bar, and the page stays in view. In a chat it fills the window until the person chooses **Shrink to a bar** or asks to go somewhere.
-- **What people can say:** go to a page, tab, message, event, task, note, project or chat; next and previous; scroll; back; close; undo; themes and light or dark; size and place of tiles on Start; day, week or month; reply, reply all, forward, new email and new event; archive, delete, read and unread. Short phrases work in English, Portuguese and Bulgarian without a model. Anything else is a request to the assistant.
+- **What people can say:** go to a page, tab, message, event, task, note, project or chat; next and previous; scroll; back; close; undo; themes and light or dark; size and place of tiles on Start; day, week or month; reply, reply all, forward, new email and new event; archive, delete, read and unread. Short phrases work in English, Portuguese and Bulgarian without a model. Anything else is a request to the assistant, which can also do what the page has no button for: tick two emails and say “add them as tasks”.
 - **Any control on the page:** people can name a button, filter, switch, menu or field: “filter unread emails”, “turn off unread”, “click New message”. Said by the person, it happens at once.
 - **Interrupting:** start talking while the assistant speaks or works. It falls silent, stops and listens. After a noise or a nod such as “okay” it goes on. *If it can't be interrupted by talking:* the browser doesn't cancel echo, or the reply is read by a voice of the device. Tap the orb, choose **Stop** or press **Space**.
 - **No sound with ElevenLabs:** The first text sent there needs your OK. The question is on screen, over the page while Voice Mode is a bar, and only a press answers it.
@@ -226,7 +227,7 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 
 - **Setting up another computer or repairing an existing connection**
   - Sign in to the same Composio account. Unswitch checks for existing accounts at startup, on sign-in, and before connecting an app. Local approvals stay on each computer. Use **Add account** only for a different account.
-  - If a sign-in expired before you finished, choose **Connect** again for a fresh link. After signing in, return to Unswitch. If the app was off, choose **Turn on** to enable it or **Keep off** to leave it disabled.
+  - If a sign-in expired before you finished, choose **Connect** again for a fresh link. After signing in, return to Unswitch. If the app was off, choose **Turn on** to enable it or **Keep it off** (*Manter desativado*) to leave it disabled.
   - Open **Connections → app → Details → Refresh**. If an account still shows **Inactive** or **Needs attention**, **Reconnect** checks existing accounts again. Unswitch checks for existing accounts before opening a sign-in page. If no tab opens, use **Open the sign-in page** or **Open Composio Connect** when offered. Repair the affected account in Composio if prompted. If verification fails, retry the check. Other active accounts remain usable when selected explicitly.
   - If Composio already has duplicate entries, verify which one is in use before managing them in Composio. Unswitch does not delete them or copy permissions between them.
   - A file permission error alone does not establish that a sign-in expired. Confirm the intended account has access to that file. Never suggest switching accounts or sharing a private file just to bypass a denial.
@@ -265,11 +266,18 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
   - A recipient exception can cover an in-chat decision. Sending still requires confirmation on the computer running Unswitch. Use **Run now** to complete a scheduled task while present. **Always trust** skips content review for the service. Recognizable credentials remain blocked. For Outlook attachments, download the file from the chat and attach it in Outlook.
 - **Find the link behind an email button**
   - Read the full message in the original account. An inbox preview can show just the button label. Check the links in the message for the matching destination. Only open the link if the user requested that step. If the full message lacks a usable URL, say what you could read and avoid guessing why the link is missing.
+- **A paired phone or another computer says to sign in, confirm or finish on the computer running Unswitch**
+  - **Oura Ring**, **OpenBudget** and **Telebee** (OAuth) return to the computer itself, so sign in there. One sign-in covers every paired device. A **Telebee** API key can be entered on a phone. For **Google Calendar** on a phone, choose **Use Google Calendar via Composio** (*Usar Google Calendar via Composio*).
+  - Sharing a folder, choosing an Obsidian vault, iCloud Drive and Computer Use changes can start on a phone. Then answer the prompt on the computer within 90 seconds. Buttons that open macOS settings, show Unswitch.app or test the hotkey appear only on that computer.
+  - If the phone shows **Pair this device with Unswitch** (*Pareie este dispositivo com o Unswitch*), open **Settings → Privacy and security → Generate one-time link** on the computer and scan the code with the phone.
 - **Hosted Browser on a phone or in a narrow window**
   - A strip above the chat shows what the browser is doing. **Open** shows the page, and **Back to chat** (*Voltar à conversa*) returns. When the chat needs an answer, it comes back by itself, except during **Take control**. There, a bar over the page says so, and its **Answer** (*Responder*) opens the chat.
+  - After **Take control**, tap to click and move one finger to scroll. Hold still for a moment, then move, to drag a slider or a map. Pinch to zoom.
 - **Navigate in Hosted Browser**
   - Choose **Take control** to see Back, Forward, Reload and the editable address bar. Type a public address and press Enter or **Go**. Check the displayed site before choosing **Allow and open**. Choose **Always allow & open** to remember this exact site in future sessions.
+  - During **Take control**, accents and shortcuts such as Shift+Tab reach the site, and Command works as Control. Copy and cut do nothing there.
 - **Hosted Browser is paused or the live view has disconnected**
+  - It stops by itself after 30 minutes without use, and its panel closes. Ask again in the same chat to open a new session. Permissions given for the earlier session have to be approved again.
   - Switching away during **Take control** pauses manual control so background input is ignored until you choose **Take control** again. Assistant browsing continues across tab or window switches while a chat turn is running and still pauses for approvals. Returning to the same live session shows the current page without reloading it. Use **Show Hosted Browser** if another window has the view.
   - While paused, you can allow trusted sites, choose **Take control** or **Take control & reload**, or resume the assistant when available. Reloading may clear unsaved entries.
   - **Reconnect** requests the current view again. Check the page and permissions before retrying an action that timed out.

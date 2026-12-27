@@ -36,7 +36,7 @@ Page and search approvals start with **Allow just this once**. In chat or on the
 
 Open **Connections → Built-in connectors → Web search** or **Website reading** to inspect, add or revoke each saved permission. Removing a permission stops queued requests using that grant. Restoring it lets you make a fresh request. Both connectors are always available. **Settings → Privacy → Web permissions** opens the same controls. Saving an exact search or page keeps its text on this computer until you remove the permission, even if you delete the chat.
 
-Open **Connections → Scheduled task access** to choose which apps and tools a scheduled task can use. Saved page, origin, query and all-search permissions apply consistently in interactive chats and scheduled tasks with that connector enabled. Computer Use stays off for all scheduled tasks. When an automatic task needs approval, it stops and shows the action on the Schedules page. Choose **Run now** to run it again in a fresh chat where you can review the action.
+Open **Connections → Scheduled task access** to choose which apps and tools a scheduled task can use. Saved page, origin, query and all-search permissions apply consistently in interactive chats and scheduled tasks with that connector enabled. Computer Use stays off for all scheduled tasks. When an automatic task needs approval, it stops and shows the action under **Scheduled tasks**. Choose **Run now** to run it again in a fresh chat where you can review the action.
 
 Turning a scheduled connector off cancels its pending permission. Turning it on again applies to fresh requests. Deleting a project pauses its tasks. Open each task in Scheduled Tasks, choose another project or the main chat list, and enable it when ready. Deleting a task prevents future runs. A run already underway can finish in its existing chat.
 
@@ -159,7 +159,7 @@ Dropbox’s page lists permission to read, change and share files. Allow all of 
 - **Move, rename and copy** files and folders. Nothing at the new path is replaced.
 - **Delete** files and folders. A folder is deleted with everything in it.
 - **Restore** a deleted file or an earlier version of one. Dropbox keeps them for 30 days or longer, depending on your plan. Restore a whole deleted folder on Dropbox’s website.
-- **Share** an item by inviting up to 20 people by email or by creating a link, with view or edit access. **Stop sharing** by removing one person, everyone who was invited, or every link.
+- **Share** an item by inviting up to 20 people by email or by creating a link, with view or edit access. If the item already has a link with a password or an end date, Unswitch says so. **Stop sharing** by removing one person, everyone who was invited, or every link.
 
 Paper documents and Google files stored in Dropbox have no file to download, so they open only in Dropbox and can’t be replaced here. Scripts and app settings files can’t be saved to Dropbox. Unswitch can’t delete anything permanently.
 
@@ -267,7 +267,7 @@ Unswitch can change supported documents, images and media. Scripts, executables,
 
 Open **Connections → Scheduled task access** and turn on the apps and tools your tasks may use. Web search and Website reading have separate switches. Account permissions, private-data reviews, approved web addresses and folder access still apply. A request needing your approval stops the run and records the action and reason in its history. When the assistant saves a task, the privacy rules for identifiers copied into its title or instructions follow it into later runs. Older assistant-created tasks with missing privacy history require review. You can recreate the task from reviewed instructions to use it unattended.
 
-Supported hosted and direct accounts, local files, Notes, documents, memory, built-in web search and website reading (DuckDuckGo and Wikipedia fallback for web search; direct public HTTP(S) for website reading), and code execution start enabled for schedules. Updating tiles needs **Documents** and the apps the tile reads. OpenBudget, Custom HTTP requests (`web_request`), health connectors (Garmin and Oura — which also support per-provider **Same as chat**, **Ask before reading**, or **Allow reads without asking** scheduled read policies once enabled and connected), custom MCP servers, unrecognized connectors, visual, podcast, standup comedy, and music generator plugins, and schedule management start off by default. Computer Use is always off.
+Supported hosted and direct accounts, local files, Notes, documents, memory, built-in web search and website reading (DuckDuckGo and Wikipedia fallback for web search; direct public HTTP(S) for website reading), and code execution start enabled for schedules. Updating tiles needs **Documents** and the apps the tile reads. OpenBudget, Custom HTTP requests (`web_request`), health connectors (Garmin and Oura — which also support per-provider **Same as chat**, **Ask first** or **Always allow** scheduled read policies once enabled and connected), custom MCP servers, unrecognized connectors, visual, podcast, standup comedy, and music generator plugins, and schedule management start off by default. Computer Use is always off.
 
 ## Today and background goals
 

@@ -75,8 +75,8 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```sh
 (
   set -eu
-  tag=v0.1.23
-  expected_sh=85b8e5af8b2734dab0be70dcdd66d46a9f7ad1fa079878355833627d370d9035
+  tag=v0.1.24
+  expected_sh=7de36e6d7b9c108985e40df42f31c660375a85aee3fe5e7fe0797a9914bb02e9
   dir=$(mktemp -d)
   trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
   curl --proto '=https' --proto-redir '=https' -fsSL -o "$dir/install.sh" "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.sh"
@@ -100,7 +100,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
-  $tag = 'v0.1.23'
+  $tag = 'v0.1.24'
   $expectedPs1 = '488f86c69fcba924ca8e68436b84759bdfc8669796dc16a15fb43ef90de18b6f'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {
@@ -180,10 +180,10 @@ npm start
 | **[Messaging](docs/connecting-apps.md#messaging-on-this-computer)** | Chat with Unswitch through a dedicated Telegram bot. Choose when to approve reads of recent messages visible to your bot. |
 | **[OpenBudget](plugins/openbudget/README.md)** | Read balances and bank transactions across US accounts. With Investor, review holdings, trades and dividends. |
 | **Local Folders & Files** | Share specific host folders as **Read only**, **Ask me before each change** *(default)*, or **Allow changes without asking**. Unswitch also creates Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PDF, and charts right inside chats (**Files** library). |
-| **Calendar, Inbox & Tasks pages** | Choose which connected calendars and mailboxes to show. Search and open mail, reply with attachments, and turn a message into a task or an event. **Tasks** shows the checkboxes of your to-do note. |
+| **Calendar, Inbox & Tasks pages** | Choose which connected calendars and mailboxes to show. Search and open mail, reply with attachments, and turn a message into a task or an event. Events can repeat. **Tasks** shows the checkboxes of your to-do note. |
 | **Notes & Scheduled Tasks** | Use built-in Markdown **Notes** or connect an Obsidian vault, and turn any workflow into a recurring **Scheduled task** (Computer Use always stays off in schedules; actions needing approval pause with **Needs approval**). |
 | **Custom MCP (Advanced)** | Attach remote `https://`/loopback Streamable HTTP or offline guest stdio MCP servers under **Settings → Advanced → Custom MCP servers**. |
-| **Remote Phone/Tablet Access** | Generate a 60-second **Tailscale HTTPS** pairing link and QR code (`https://<machine>.<tailnet>.ts.net:<port>`) under **Settings → Privacy and security** or the macOS menu bar (**Generate Pairing Link…**). Live Desktop requires the browser on the host computer. |
+| **Remote Phone/Tablet Access** | Generate a 60-second **Tailscale HTTPS** pairing link and QR code (`https://<machine>.<tailnet>.ts.net:<port>`) under **Settings → Privacy and security** or the macOS menu bar (**Generate Pairing Link…**). Live Desktop, and signing in to Oura, OpenBudget and Telebee, require the browser on the host computer. |
 
 See [docs/connecting-apps.md](docs/connecting-apps.md) for app permissions, [docs/memory-and-voice.md](docs/memory-and-voice.md) for memory & voice, and [SECURITY.md](SECURITY.md) for the full threat model.
 

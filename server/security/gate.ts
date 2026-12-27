@@ -61,22 +61,30 @@ const sha256Hex = (value: string) => createHash("sha256").update(value).digest("
 
 function summarizeUserAgent(ua: string | undefined): string {
   if (!ua) return "Browser";
-  const browser = /Edg\//.test(ua)
+  // On iPhone and iPad every browser also says Safari, and names itself in its own way.
+  const browser = /Edg(?:iOS|A)?\//.test(ua)
     ? "Edge"
-    : /Chrome\//.test(ua) && !/Chromium\//.test(ua)
+    : /(?:Chrome|CriOS)\//.test(ua) && !/Chromium\//.test(ua)
       ? "Chrome"
-      : /Firefox\//.test(ua)
+      : /(?:Firefox|FxiOS)\//.test(ua)
         ? "Firefox"
         : /Safari\//.test(ua) && !/Chrome\//.test(ua)
           ? "Safari"
           : "Browser";
-  const os = /Mac OS X|Macintosh/.test(ua)
-    ? "macOS"
-    : /Windows/.test(ua)
-      ? "Windows"
-      : /Linux/.test(ua)
-        ? "Linux"
-        : "";
+  // Phones come first: an iPhone also says Mac OS X, and Android also says Linux.
+  const os = /iPhone|iPod/.test(ua)
+    ? "iPhone"
+    : /iPad/.test(ua)
+      ? "iPad"
+      : /Android/.test(ua)
+        ? "Android"
+        : /Mac OS X|Macintosh/.test(ua)
+          ? "macOS"
+          : /Windows/.test(ua)
+            ? "Windows"
+            : /Linux/.test(ua)
+              ? "Linux"
+              : "";
   return os ? `${browser} on ${os}` : browser;
 }
 
@@ -651,6 +659,15 @@ export const directLoopbackOnly: MiddlewareHandler = async (c, next) => {
   if (!reqOrigin.allowed || reqOrigin.isHttps) return refuse(c, 403, "Not allowed.");
   await next();
 };
+
+/** For steps that only work in front of the computer: refuse paired phones and computers, and say why. */
+export const onHostOnly = (reason: string): MiddlewareHandler => async (c, next) => {
+  if (resolveRequestOrigin(c).isHttps) return refuse(c, 403, reason);
+  await next();
+};
+
+/** A provider that returns to a loopback address can finish only in a browser on this computer. */
+export const signInOnHostOnly = (name: string) => onHostOnly(`Sign in to ${name} on the computer running ${brandCopy().name}.`);
 
 export const sameOriginOnly: MiddlewareHandler = async (c, next) => {
   const reqOrigin = resolveRequestOrigin(c);

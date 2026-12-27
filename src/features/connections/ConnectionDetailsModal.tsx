@@ -6,6 +6,7 @@ import { Button, Card, Choices, Modal, Notice, SectionTitle, SettingRow, StatusP
 import { api } from "@/lib/api";
 import { relativeTime, shortDate } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
+import { ConfirmOnComputer } from "@/features/folders/ConfirmOnComputer";
 import { type ShownAccount, showOnPage, usePageAccounts } from "@/features/pages/pageAccounts";
 import type { AccountPage } from "@shared/pages";
 import { attempt, useApp } from "@/lib/store";
@@ -381,6 +382,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             options={accessOptions(conn)}
             disabled={!linked || busy}
           />
+          {conn.app === "icloud-drive" && <ConfirmOnComputer waiting={busy && !confirming} className="mt-3" />}
           {unconfirmedEdits && linked && (
             <Notice className="mt-3 flex-wrap" action={
               <Button size="sm" disabled={busy} aria-label={t("connections.edits.confirmFor", { name: conn.name })}

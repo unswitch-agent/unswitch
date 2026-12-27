@@ -1,12 +1,12 @@
 import { Check, Copy, Link2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { isLoopbackHost } from "@shared/http-target";
 import { pinBase, pinHome, pinIconPath } from "@shared/pins";
 import type { StartTab } from "@shared/start-layout";
 import { type PinApp, usePinApps } from "@/app/places";
 import { Button, LinkButton, Modal, Spinner } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { isOnHost } from "@/lib/onHost";
 import { attempt, useApp } from "@/lib/store";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { deviceOf, howToKeep, howToPin, signsInAgain } from "./device";
@@ -72,7 +72,7 @@ function OnePin({ app }: { app: PinApp }) {
   else if (how) steps.push(t(how));
   else steps.push(<>{t("pin.how.none")}<CopyRow text={`${window.location.origin}${pinBase(pin)}/`} /></>);
   if (keep && (ready || how)) steps.push(t(keep));
-  if (signsInAgain(device)) steps.push(isLoopbackHost(window.location.hostname) ? t("pin.signIn.mac", { button: t("splash.pairThisBrowser") }) : <>{t("pin.signIn.phone")}<SignInLink /></>);
+  if (signsInAgain(device)) steps.push(isOnHost() ? t("pin.signIn.mac", { button: t("splash.pairThisBrowser") }) : <>{t("pin.signIn.phone")}<SignInLink /></>);
 
   return (
     <Modal open onOpenChange={open => { if (!open) close(); }} title={t("pin.title", { name })} footer={<Button variant={done ? "primary" : "secondary"} onClick={close}>{t("common.done")}</Button>}>

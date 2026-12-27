@@ -6,23 +6,10 @@ import { useId, useRef, useState } from "react";
 import { Button, Field, Modal, Notice, SecretInput, Select, TextInput } from "@/design/ui";
 import { api } from "@/lib/api";
 import { type MessageKey, useT } from "@/lib/i18n";
-import { useApp } from "@/lib/store";
-import { AppPasswordLink, focusError, formActions, wrapButton } from "./AccountSetupLinks";
+import { AppPasswordLink, focusError, formActions, HostedAppButton, wrapButton } from "./AccountSetupLinks";
 import { activeAccountsOf, ConnectedAccountsSummary } from "./shared";
 import { SignInProgress } from "./SignInProgress";
 import { useMicrosoftMail } from "./useMicrosoftMail";
-
-function HostedMailButton({ app, secondary }: { app: "gmail" | "outlook"; secondary?: boolean }) {
-  const t = useT();
-  const target = useApp(s => s.connections.find(c => c.app === app));
-  if (!target) return null;
-  const open = () => useApp.getState().set({ connectApp: app, connectAddAnother: target.state === "ready" });
-  return (
-    <Button className={wrapButton} variant={secondary ? "ghost" : "primary"} size={secondary ? "sm" : "md"} onClick={open}>
-      {t("serverAccount.hosted", { name: target.name })}
-    </Button>
-  );
-}
 
 function MailSettings({ provider }: { provider: Exclude<MailProvider, "custom"> }) {
   const { imapHost, imapPort, smtpHost, smtpPort } = MAIL_PRESETS[provider];
@@ -124,7 +111,7 @@ export function ServerAccountForm({ conn, title, close, onConnected }: {
     <Modal open title={title} onOpenChange={open => !open && !testing && close()} scrollDescription
       description={<span className="[@media(max-height:25rem)]:sr-only">{t(`connections.description.${conn.app}`)}</span>} footer={<div className={formActions}>
         <Button variant="ghost" onClick={close} disabled={testing} className="[@media(max-height:25rem)]:hidden">{t("common.cancel")}</Button>
-        {hosted ? <HostedMailButton app="outlook" /> :
+        {hosted ? <HostedAppButton app="outlook" /> :
           <Button variant="primary" className={wrapButton} form={prefix} type="submit" disabled={!canSubmit} loading={busy || checking}>{submitLabel}</Button>}
       </div>}>
       <form id={prefix} autoComplete="off" className="[@media(max-height:25rem)]:-mt-4"
@@ -176,7 +163,7 @@ export function ServerAccountForm({ conn, title, close, onConnected }: {
             </Field>}
             {provider === "gmail" && <div className="flex flex-wrap items-center gap-x-3 text-[0.875rem]">
               <AppPasswordLink provider="gmail" />
-              <HostedMailButton app="gmail" secondary />
+              <HostedAppButton app="gmail" secondary />
             </div>}
             {microsoft && <Notice>{t("serverAccount.microsoftHint")}</Notice>}
             <Field label={t("connectDialog.aliasLabel")} htmlFor={prefix + "alias"} hint={t("connectDialog.aliasHint", { name: conn.name })}>

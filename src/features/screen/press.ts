@@ -4,7 +4,7 @@ import { MAX_CONTROLS, type ScreenAnswer, type ScreenControl, type ScreenPage, t
 import { t } from "@/lib/i18n";
 import { type Asker, dictation, type Outcome } from "@/lib/screenParts";
 import { askPerson } from "./confirm";
-import { type Control, controls, isOwn, ruleFor } from "./controls";
+import { type Control, controls, isOwn, ruleFor, said as textIn } from "./controls";
 import { isCalled, matching, plain } from "./match";
 
 type Press = Extract<ScreenStep, { do: "press" }>;
@@ -14,13 +14,16 @@ const ROWS = "li, tr, article, [role=row], [role=listitem], [role=radiogroup], [
 const seen = (at: HTMLElement) => typeof at.checkVisibility !== "function" || at.checkVisibility({ visibilityProperty: true, opacityProperty: true });
 const nameOf = ({ own, words }: Control) => own?.text ?? words[0] ?? "";
 /** What tells it from another one with the same name. */
-const placeOf = ({ at, group }: Control) => group?.text ?? (at.closest("li, tr, article, [role=row], [role=listitem]")?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+const placeOf = ({ at, group }: Control) => { const row = at.closest("li, tr, article, [role=row], [role=listitem]"); return group?.text ?? (row ? textIn(row).slice(0, 160) : ""); };
 
 /** The controls that go by this name. A button that is drawn comes before one that only shows under the pointer. */
 function named(what: string, within: string | undefined, sure: boolean, fits: (control: Control) => boolean): Control[] {
   let pool = controls().filter(fits);
   if (within) {
-    const rows = pool.map(control => ({ control, words: [control.group?.text, control.at.parentElement?.closest(ROWS)?.textContent?.slice(0, 400)] }));
+    // Piece by piece, because a name and the time next to it are two words. Many controls share one section, which is read once.
+    const texts = new Map<Element, string>();
+    const textOf = (row: Element) => { const text = texts.get(row) ?? textIn(row).slice(0, 400); texts.set(row, text); return text; };
+    const rows = pool.map(control => { const row = control.at.parentElement?.closest(ROWS); return { control, words: [control.group?.text, row ? textOf(row) : undefined] }; });
     pool = matching(within, rows).map(({ control }) => control);
   }
   const found = matching(what, pool.map(control => ({ control, words: [control.own?.text, ...control.words] })), sure).map(({ control }) => control);

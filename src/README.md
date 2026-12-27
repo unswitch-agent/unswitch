@@ -13,6 +13,8 @@ The frontend is a React 19 + Vite + Tailwind CSS v4 single-page application desi
 | `features/setup/` | First-run onboarding wizard with language switcher |
 | `features/chat/` | New chat & conversation views, composer, model picker, streaming parts (activity, approvals, artifacts), Office & file previews, and artifact panel |
 | `features/start/` | Start, its tiles, and the **Add a tile** and **Edit tabs** windows |
+| `features/scene/` | The lit Start themes: the wall, the tiles as slabs, and their light and shadows |
+| `features/screen/` | Using Unswitch's own pages by voice: finding controls by name, pressing them, and asking the person for a Yes. Each page registers its parts in `lib/screenParts.ts` |
 | `features/tiles/` | The page of a tile, its description, look and schedule, and **Keep on Start** |
 | `features/pages/` | The Calendar, Inbox and Tasks pages |
 | `features/today/` | Today, its settings and goals |
@@ -27,7 +29,7 @@ The frontend is a React 19 + Vite + Tailwind CSS v4 single-page application desi
 | `features/projects/` | Optional project workspaces (Chats, Files, Instructions, Project Memory) |
 | `features/memory/` | Memory list, visual entity/relationship map, and local SQLite and `Xenova/multilingual-e5-small` semantic search toggle |
 | `features/settings/` | Settings, with its sections as pages side by side: Model, Personality, Today, Notes & To-Dos, Voice, Appearance (theme, text size, language, Open on Start, Canvas), Startup, Browser, Privacy (including optional offline **Local privacy check** `DisclosureModel.tsx`), Help, and **Advanced** (Custom MCP servers, export, reset) |
-| `features/voice/` | Local half-duplex live voice modal (`VoiceMode`, `useVoiceSession`, `useVoiceVisuals`, `VoiceOrb`, `VoiceSetup`, `VoiceCards`, VAD, speech segmenter) |
+| `features/voice/` | Local voice mode, full screen or as a bar below the page (`VoiceMode`, `VoiceBar`, `useVoiceSession`, `VoiceOrb`, `VoiceSetup`, `VoiceCards`), speech detection (`vad.ts`), interrupting a reply by talking (`talkOver.ts`, `useTalkOver.ts`), and Live Desktop (`useLiveDesktop.ts`) |
 
 ## Key Conventions
 
