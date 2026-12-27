@@ -32,9 +32,10 @@ export function checkApplicationData(value: unknown, vault?: EncryptedVaultStore
   if (finding) throw new Error("Cannot safely inspect the outgoing content. Reduce it before sending.");
 }
 
+const SPEECH = { provider: "ElevenLabs", purpose: "Speech synthesis", category: "Text" };
+
 // The standard JPEG compression tables (ITU T.81, tables K.5 and K.6) contain these bytes in
 // order. As text they read as a bot token, so a scan refused nearly every photo.
-const SPEECH = { provider: "ElevenLabs", purpose: "Speech synthesis", category: "Text" };
 const JPEG_TABLE_TEXT = Buffer.from("56789:CDEFGHIJSTUVWXYZcdefghijstuvwxyz", "latin1");
 
 function withoutJpegTables(bytes: Buffer) {
