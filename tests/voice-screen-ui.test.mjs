@@ -31,7 +31,8 @@ const accounts = (...names) => db.resetUser(db.LOCAL_USER).connections.map(conn 
 const letter = (id, from, subject) => ({ id, from, subject, address: `${from.toLowerCase().replace(/\W+/g, ".")}@example.test`, at: new Date(now - hour).toISOString(), ref: JSON.stringify(["INBOX", id, "7"]) });
 const letters = [letter("m1", "Ana Kaneva", "Garden room"), letter("m2", "Bo", "Lunch on Friday"), { ...letter("m3", "Ana Petrova", "Invoice for May"), unread: true }];
 const event = (title, hours, more = {}) => ({ id: title, title, start: new Date(now + hours * hour).toISOString(), end: new Date(now + (hours + 1) * hour).toISOString(), ref: { key: title, version: "1", start: "x" }, ...more });
-const pages = { inbox: { sources: [{ ...known("imap-mail"), checkedAt: now, messages: letters }] }, calendar: { sources: [{ ...known("mac-calendar"), checkedAt: now, can: ["create", "edit", "delete", "repeat"], events: [event("Dentist", 1), event("Team lunch", 3, { repeats: true })] }] } };
+// The dentist is now: an hour later would be next week late on a Sunday, which the Calendar page doesn't show yet.
+const pages = { inbox: { sources: [{ ...known("imap-mail"), checkedAt: now, messages: letters }] }, calendar: { sources: [{ ...known("mac-calendar"), checkedAt: now, can: ["create", "edit", "delete", "repeat"], events: [event("Dentist", 0), event("Team lunch", 3, { repeats: true })] }] } };
 const bar = () => $("[data-voice-bar]"), question = () => $(".voice-ask"), editor = () => $(".mail-write .tiptap");
 
 /** The app with voice mode open. `say` is what the microphone hears next. */
