@@ -1,8 +1,19 @@
 # Release Notes
 
-## Unreleased
+## v0.1.24
 
+- **ElevenLabs stays your voice.** With ElevenLabs chosen, questions such as "Send this message?" and other set phrases now use it too, once you allowed it. A reply no longer changes voice only because the chat read something new meanwhile. **Always trust** now also counts in long chats and in chats with screenshots, and from the next sentence when you press it during a reply. When something is still read on your computer, Voice Mode says why, also as a bar. In English and Portuguese it then uses the natural Kokoro voice instead of the computer's own.
 - **Events show everything, and can repeat.** Open an event on the Calendar page to see its notes, who takes part and what they answered, how it repeats and a button to join the meeting. Under **Repeats**, make a new event or one in Mac Calendar, iCloud or CalDAV come back every day, week, month or year, or by your own rule, and choose when it stops. New Google Calendar events can repeat too.
+- **Files show what is in them.** Files, project files, file cards in chats and the Files tile show the picture itself, or the first page of a PDF.
+- **Chats recover better.** When a phone or laptop comes back while a reply is written, the chat shows it once and in full. When a reply fails or can't be saved, the chat says why and can be used again right away. A long reply from a local model is no longer cut off after 15 or 30 minutes.
+- **Tiles stay whole.** A tile that was moved in **Flat 3D**, **Daylight** or **After dark** no longer turns transparent.
+- **Fewer sign-ins, and large mailboxes.** A short network failure no longer asks you to reconnect an account. Mail folders with tens of thousands of messages can be listed and searched. A draft stays with the account it was written from. Moving an event and undoing that reach the same event, also when another one has the same title and time.
+- **Scheduled tasks run on time.** Renaming a task no longer postpones its next run, and the clock change in spring moves only the skipped one. A date that never comes, such as 31 February, is refused with an explanation. A task saved earlier with such a date shows no next run until you correct its timing.
+- **Notes never replace each other.** A new note whose name is taken is refused, and what you typed is kept. Unsaved text follows a renamed note, and Undo leaves changes by the assistant or another program alone.
+- **Computer Use stops at once.** On a Mac, Escape ends the current step immediately and lets go of held buttons and keys. Dragging and resizing windows stays responsive while Fast-Forward is on.
+- **Hosted Browser.** Accents, Shift, Alt and Control reach the site, and Cmd works as Control. A chat notices when its browser has stopped and starts a new one with new approvals.
+- **Phones, restarts and backups.** Phones stay connected more reliably, and a large file sent over a slow connection has up to 30 minutes. `unswitch stop` waits until everything has ended. Unfinished files no longer make a backup fail, and starting over also removes leftover copies of your chats and settings.
+- **Other fixes.** Shared folders and custom MCP servers that were refused by mistake are accepted. Telebee looks at every calendar and note you approved. Saved charts open as pictures, and a slide with missing data no longer keeps a presentation from opening. Scanned forms above 9 MB can be filled in. On a Canvas, a first message goes to the dock you wrote it on.
 
 ## v0.1.23
 
