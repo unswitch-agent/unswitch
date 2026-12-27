@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { RunSession } from "../server/engine/session.ts";
 import { readChatFile, type ChatFiles } from "../server/store/chat-logs.ts";
-import { DATA_DIR, flushIfDirty, LOCAL_USER, save, user, type UserState } from "../server/store/db.ts";
+import { DATA_DIR, flushIfDirty, LOCAL_USER, save, subscribe, user, type UserState } from "../server/store/db.ts";
 import { commitPermission } from "../server/store/permission-commit.ts";
 import { setSealingKey, unseal } from "../server/store/sealed.ts";
 import type { Chat, ChatMessage } from "../shared/types.ts";
@@ -79,4 +79,18 @@ test("permissions and other changes never wait for the streaming timer", t => {
   const settled = bytes();
   t.mock.timers.tick(5_000);
   assert.deepEqual(bytes(), settled, "the timer has nothing left to save");
+});
+
+test("every streamed piece says where it belongs in its block", t => {
+  const { session } = setup(t, "chat_stream_places");
+  const pieces: [number, string][] = [];
+  t.after(subscribe(LOCAL_USER, event => { if (event.type === "part.delta") pieces.push([event.at, event.delta]); }));
+  session.thinkingDelta("Check ");
+  session.thinkingDelta("dates.");
+  session.textDelta("Olá ");
+  session.textDelta("🙂 ");
+  session.textDelta("done");
+  session.endText();
+  session.textDelta("Next");
+  assert.deepEqual(pieces, [[0, "Check "], [6, "dates."], [0, "Olá "], [4, "🙂 "], [7, "done"], [0, "Next"]]);
 });

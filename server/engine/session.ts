@@ -1045,8 +1045,9 @@ export class RunSession {
       (this.current.parts ??= []).push(this.textPart);
       emit(this.userId, { type: "part.upsert", chatId: this.chatId, messageId: this.current.id, part: { ...this.textPart } });
     }
+    const at = this.textPart.text.length;
     this.textPart.text += delta;
-    emit(this.userId, { type: "part.delta", chatId: this.chatId, messageId: this.current.id, partId: this.textPart.id, delta });
+    emit(this.userId, { type: "part.delta", chatId: this.chatId, messageId: this.current.id, partId: this.textPart.id, at, delta });
     saveSoon();
   }
 
@@ -1068,11 +1069,12 @@ export class RunSession {
       (this.current.parts ??= []).push(this.thinkingPart);
       emit(this.userId, { type: "part.upsert", chatId: this.chatId, messageId: this.current.id, part: { ...this.thinkingPart } });
     }
-    const remaining = MAX_THINKING_CHARS - this.thinkingPart.text.length;
+    const at = this.thinkingPart.text.length;
+    const remaining = MAX_THINKING_CHARS - at;
     if (remaining <= 0) return;
     const chunk = delta.length > remaining ? delta.slice(0, remaining) : delta;
     this.thinkingPart.text += chunk;
-    emit(this.userId, { type: "part.delta", chatId: this.chatId, messageId: this.current.id, partId: this.thinkingPart.id, delta: chunk });
+    emit(this.userId, { type: "part.delta", chatId: this.chatId, messageId: this.current.id, partId: this.thinkingPart.id, at, delta: chunk });
     saveSoon();
   }
 

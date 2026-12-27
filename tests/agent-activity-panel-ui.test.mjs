@@ -601,7 +601,7 @@ test("applyServerEvent appends part.delta to ThinkingPart", async () => {
     },
   };
   applyServerEvent(
-    { type: "part.delta", chatId: "c-1", messageId: "m-1", partId: "th-1", delta: "second." },
+    { type: "part.delta", chatId: "c-1", messageId: "m-1", partId: "th-1", at: 6, delta: "second." },
     (patch) => {
       const next = typeof patch === "function" ? patch(slice) : patch;
       slice = { ...slice, ...next };

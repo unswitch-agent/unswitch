@@ -167,7 +167,8 @@ export type ServerEvent =
   | { type: "message.upsert"; chatId: string; message: ChatMessage }
   | { type: "message.removed"; chatId: string; messageId: string }
   | { type: "part.upsert"; chatId: string; messageId: string; part: Part }
-  | { type: "part.delta"; chatId: string; messageId: string; partId: string; delta: string }
+  /** `at` is how much text the part had before this piece, so a piece it already holds is not added again. */
+  | { type: "part.delta"; chatId: string; messageId: string; partId: string; at: number; delta: string }
   | { type: "connections"; connections: Connection[] }
   | { type: "otherApps"; apps: OtherApp[] }
   | { type: "otherAppStatuses"; statuses: Record<string, OtherAppStatusResult> }

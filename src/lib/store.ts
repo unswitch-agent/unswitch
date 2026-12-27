@@ -38,7 +38,7 @@ import {
   type SignInState,
   type ThinkingEffort,
 } from "@shared/types";
-import type { Pages, TasksPage } from "@shared/pages";
+import { type Pages, type TasksPage, withNewer } from "@shared/pages";
 import type { SavedTile } from "@shared/tiles";
 import { create } from "zustand";
 import { api, ApiError, clearRequestKey, isUnauthorizedError, setOnUnauthorized } from "./api";
@@ -49,7 +49,7 @@ import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachm
 import { ConversationCache, dockDraftKey } from "./conversationCache";
 import type { ScreenSight } from "@shared/screen";
 import { askedHere, dockFocus, useDockHere } from "./dock-link";
-import { connectEvents, disconnectEvents, getChatEventSeq } from "./events";
+import { connectEvents, disconnectEvents, inBootstrap, inChat, readWithEvents, withEvents } from "./events";
 import { bindLocaleSource, t } from "./i18n";
 import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS } from "./storage";
 import { type ActivityFocus, createFreshSensitiveState } from "./storeDefaults";
@@ -140,7 +140,7 @@ interface State {
 
   init: () => Promise<void>;
   clearSensitiveState: (opts?: { keepPairingError?: boolean }) => void;
-  applyBootstrap: (b: Bootstrap) => void;
+  applyBootstrap: (b: Omit<Bootstrap, "learning"> & Pick<State, "learning">) => void;
   set: (patch: Partial<State>) => void;
   /** Shows a saved result as a panel of the dock on this page, or beside the page when there is none. */
   openArtifact: (id: string, panelId?: string) => void;
@@ -210,17 +210,6 @@ export function registerLogoutCleanup(fn: () => void): () => void {
   return () => { logoutCleanups.delete(fn); };
 }
 
-function mergeMessagesWithLive(fetched: ChatMessage[], live: ChatMessage[] | undefined): ChatMessage[] {
-  if (!live || live.length === 0) return fetched;
-  const liveById = new Map(live.map((m) => [m.id, m]));
-  const merged = fetched.map((m) => liveById.get(m.id) ?? m);
-  const seen = new Set(fetched.map((m) => m.id));
-  for (const m of live) {
-    if (!seen.has(m.id)) merged.push(m);
-  }
-  return merged;
-}
-
 /** Conversations on screen, with how many places show each of them. */
 const shownChats = new Map<string, number>();
 
@@ -249,22 +238,29 @@ export const useApp = create<State>((set, get) => {
       try { cleanup(); } catch { /* Best-effort plugin cleanup */ }
     }
   }
-  async function resync() {
-    const epoch = sessionEpoch;
+  let resyncs = 0;
+  /** Resolves to false when it has to be tried again. */
+  async function resync(): Promise<boolean> {
+    const epoch = sessionEpoch, run = ++resyncs;
+    const outdated = () => epoch !== sessionEpoch || run !== resyncs || get().status === "locked";
     try {
       const before = get();
-      const boot = await api.bootstrap();
-      if (epoch !== sessionEpoch || get().status === "locked") return;
-      // Preserve live changes that arrived during this snapshot, including removals.
+      const [boot, events] = await readWithEvents(() => api.bootstrap());
+      if (outdated()) return true;
       const latest = get();
-      if (boot.installId === installation) {
-        for (const key of Object.keys(boot) as (keyof Bootstrap)[]) {
-          if (key in latest && Reflect.get(latest, key) !== Reflect.get(before, key)) {
-            Object.assign(boot, { [key]: Reflect.get(latest, key) });
-          }
-        }
-      }
-      get().applyBootstrap(boot);
+      const now = withEvents({ ...latest, ...boot }, events.filter(inBootstrap));
+      const known = new Set([...before.chats, ...now.chats].map((c) => c.id));
+      get().applyBootstrap(boot.installId !== installation ? boot : {
+        ...now,
+        // A chat this window just made may be here before its event is.
+        chats: [...latest.chats.filter((c) => !known.has(c.id)), ...now.chats],
+        // A look this window asked for is not sent to every window, so it may be newer without an event.
+        ...(latest.pages !== before.pages && { pages: withNewer(now.pages, latest.pages) }),
+        // No event tells about these, so what was changed here meanwhile stays.
+        ...(latest.setup !== before.setup && { setup: latest.setup }),
+        ...(latest.personality !== before.personality && { personality: latest.personality }),
+        ...(latest.resetWarnings !== before.resetWarnings && { resetWarnings: latest.resetWarnings }),
+      });
       // What is on screen is read again in place, so nobody loses the line they are reading. Any other
       // chat is read when it is opened next.
       const { loaded: opened, voiceFor } = get();
@@ -275,15 +271,20 @@ export const useApp = create<State>((set, get) => {
       const workers = Array.from({ length: Math.min(4, loaded.length) }, async () => {
         while (cursor < loaded.length) {
           const id = loaded[cursor++];
-          if (epoch !== sessionEpoch || get().status === "locked") return;
+          if (outdated()) return;
           await get().loadChat(id, AbortSignal.timeout(RELOAD_MS));
         }
       });
       await Promise.all(workers);
+      return true;
     } catch (err) {
-      if (epoch !== sessionEpoch || get().status === "locked") return;
-      if (isUnauthorizedError(err)) get().clearSensitiveState();
-      else set({ status: "offline" });
+      if (outdated()) return true;
+      if (isUnauthorizedError(err)) {
+        get().clearSensitiveState();
+        return true;
+      }
+      set({ status: "offline" });
+      return false;
     }
   }
 
@@ -538,19 +539,14 @@ export const useApp = create<State>((set, get) => {
     loadChat: async (chatId, refresh) => {
       if (!refresh && get().loaded[chatId]) return true;
       const valid = cache.guard(chatId);
-      const startSeq = getChatEventSeq(chatId);
       try {
-        const { chat, messages } = await api.getChat(chatId, refresh);
+        const [answer, events] = await readWithEvents(() => api.getChat(chatId, refresh));
         if (!valid() || get().status === "locked") return false;
-        // Asking adds the text still waiting to the store, so it has to come before the change below, which would undo it.
-        const current = getChatEventSeq(chatId) === startSeq;
+        const read = withEvents({ ...get(), chats: [answer.chat], messages: { [chatId]: answer.messages } }, events.filter(inChat(chatId)));
+        const [chat] = read.chats;
         set((s) => ({
           loaded: { ...s.loaded, [chatId]: true },
-          messages: {
-            ...s.messages,
-            // Preserve live SSE updates if events arrived while the snapshot was in flight.
-            [chatId]: current ? messages : mergeMessagesWithLive(messages, s.messages[chatId]),
-          },
+          messages: { ...s.messages, ...read.messages },
           chats: s.chats.some((c) => c.id === chatId) ? s.chats.map((c) => (c.id === chatId ? chat : c)) : [chat, ...s.chats],
         }));
         return true;

@@ -113,8 +113,6 @@ export function subscribeLiveDesktopEvent(listener: (event: LiveDesktopStreamEve
   };
 }
 
-let messageEventSeq = 0;
-const chatEventSeq = new Map<string, number>();
 let localResetInFlight = false;
 let handledResetInstallId: string | null = null;
 
@@ -142,16 +140,42 @@ function isLocalResetHandled(installId?: string): boolean {
   return false;
 }
 
-function bumpChatEvent(chatId: string): void {
-  chatEventSeq.set(chatId, ++messageEventSeq);
+const reads = new Set<ServerEvent[]>();
+
+/** Waits for an answer from the server, and gives it with the events that arrived meanwhile. The answer may be older than those. */
+export async function readWithEvents<T>(read: () => Promise<T>): Promise<[T, ServerEvent[]]> {
+  const events: ServerEvent[] = [];
+  reads.add(events);
+  try {
+    return [await read(), events];
+  } finally {
+    reads.delete(events);
+  }
 }
 
-/** Monotonic sequence counter for message/part SSE mutations on a chat (used to avoid stale resync clobbers). */
-export function getChatEventSeq(chatId: string): number {
-  // Whoever asks is about to compare or replace what is on screen, so nothing may still be waiting.
-  flushDeltas();
-  return chatEventSeq.get(chatId) ?? 0;
+/** What an answer shows once these events are applied to it. Each may already be in the answer, and then changes nothing. */
+export function withEvents<S extends EventSlice>(answer: S, events: ServerEvent[]): S {
+  const set: Setter = (patch) => { next = { ...next, ...(typeof patch === "function" ? patch(next) : patch) }; };
+  let next: S = {
+    ...answer,
+    removeChat: (id: string) => set((s) => ({ chats: s.chats.filter((chat) => chat.id !== id) })),
+    replaceProjects: (projects: Project[]) => set({ projects }),
+  };
+  for (const event of events) applyServerEvent(event, set, () => next);
+  return next;
 }
+
+/** Events that say how something in the bootstrap is now, and do nothing else. */
+const BOOTSTRAP_EVENTS: ReadonlySet<ServerEvent["type"]> = new Set([
+  "chat.upsert", "chat.removed", "projects", "connections", "otherApps", "otherAppStatuses", "mcpServers", "providers", "runtime",
+  "settings", "folders", "plugins", "memories", "memorySearch", "artifact", "artifact.removed", "tile", "tile.removed", "page",
+  "schedules", "today", "jobs", "learning",
+]);
+export const inBootstrap = (event: ServerEvent) => BOOTSTRAP_EVENTS.has(event.type);
+
+const CHAT_EVENTS: ReadonlySet<ServerEvent["type"]> = new Set(["message.upsert", "message.removed", "part.upsert", "part.delta"]);
+export const inChat = (chatId: string) => (event: ServerEvent) =>
+  event.type === "chat.upsert" ? event.chat.id === chatId : CHAT_EVENTS.has(event.type) && "chatId" in event && event.chatId === chatId;
 
 type Delta = Extract<ServerEvent, { type: "part.delta" }>;
 /** A model can send a hundred pieces a second. The screen takes them in groups, 25 times a second. */
@@ -173,6 +197,7 @@ function dropDeltas(): void {
 
 /** Applies events in their order, with the text for one block that arrives close together as one change. */
 export function receiveServerEvent(event: ServerEvent, set: Setter, get: Getter): void {
+  for (const events of reads) events.push(event);
   if (event.type !== "part.delta") {
     flushDeltas();
     applyServerEvent(event, set, get);
@@ -180,7 +205,7 @@ export function receiveServerEvent(event: ServerEvent, set: Setter, get: Getter)
   }
   waiting ??= { deltas: [], timer: window.setTimeout(flushDeltas, DELTA_MS), apply: (delta) => applyServerEvent(delta, set, get) };
   const last = waiting.deltas.at(-1);
-  if (last && last.partId === event.partId && last.messageId === event.messageId && last.chatId === event.chatId) last.delta += event.delta;
+  if (last && last.partId === event.partId && last.messageId === event.messageId && last.chatId === event.chatId && last.at + last.delta.length === event.at) last.delta += event.delta;
   else waiting.deltas.push({ ...event });
 }
 
@@ -212,22 +237,18 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       get().replaceProjects(event.projects);
       return;
     case "chat.removed":
-      chatEventSeq.delete(event.chatId);
       get().removeChat(event.chatId);
       return;
     case "message.upsert":
-      bumpChatEvent(event.chatId);
       set((s) => ({ messages: { ...s.messages, [event.chatId]: upsertMessage(s.messages[event.chatId], event.message) } }));
       return;
     case "message.removed":
-      bumpChatEvent(event.chatId);
       set((s) => {
         const list = s.messages[event.chatId];
         return list ? { messages: { ...s.messages, [event.chatId]: list.filter((m) => m.id !== event.messageId) } } : s;
       });
       return;
     case "part.upsert":
-      bumpChatEvent(event.chatId);
       retireLiveReview(event.chatId, event.messageId, event.part);
       set((s) => {
         const next = mapMessage(s.messages[event.chatId], event.messageId, (m) => ({ ...m, parts: upsertPart(m.parts, event.part) }));
@@ -235,11 +256,10 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       });
       return;
     case "part.delta":
-      bumpChatEvent(event.chatId);
       set((s) => {
         const next = mapMessage(s.messages[event.chatId], event.messageId, (m) => ({
           ...m,
-          parts: (m.parts ?? []).map((p) => (p.id === event.partId && (p.type === "text" || p.type === "thinking") ? { ...p, text: p.text + event.delta } : p)),
+          parts: (m.parts ?? []).map((p) => (p.id === event.partId && (p.type === "text" || p.type === "thinking") ? { ...p, text: p.text + event.delta.slice(Math.max(0, p.text.length - event.at)) } : p)),
         }));
         return next ? { messages: { ...s.messages, [event.chatId]: next } } : s;
       });
@@ -363,6 +383,7 @@ let activeSource: EventSource | null = null;
 let pageLifecycle: AbortController | undefined;
 let reconnectTimer: number | null = null;
 let connectAttempt = 0;
+const MAX_RESYNC_MS = 30_000;
 
 function clearReconnectTimer(): void {
   if (reconnectTimer !== null) {
@@ -376,7 +397,6 @@ export function disconnectEvents(): void {
   replaceLiveOwner();
   ++connectAttempt;
   dropDeltas();
-  chatEventSeq.clear();
   clearReconnectTimer();
   pageLifecycle?.abort();
   pageLifecycle = undefined;
@@ -384,7 +404,8 @@ export function disconnectEvents(): void {
   activeSource = null;
 }
 
-type EventOptions = { set: Setter; get: Getter; onResync: () => Promise<void>; onLocked: () => void };
+/** `onResync` resolves to false when it could not read what changed. */
+type EventOptions = { set: Setter; get: Getter; onResync: () => Promise<boolean>; onLocked: () => void };
 
 // On local HTTP, leave room for the signed browser preview and at least
 // one ordinary request (approval, heartbeat, Stop). Only excess windows
@@ -492,6 +513,14 @@ function openStream(opts: EventOptions, ticket: string, attempt: number): void {
   const lock = () => opts.onLocked();
   const source = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);
   activeSource = source;
+  let closed = false;
+  const sync = async (tries = 0): Promise<void> => {
+    // The stream only says what changes from now on. Without this read, everything before that stays old.
+    if (await opts.onResync() !== false) return;
+    window.setTimeout(() => {
+      if (!closed && activeSource === source && attempt === connectAttempt && opts.get().status !== "locked") void sync(tries + 1);
+    }, Math.min(MAX_RESYNC_MS, 1000 * 2 ** tries));
+  };
 
   source.onmessage = (e) => {
     if (activeSource !== source || attempt !== connectAttempt || opts.get().status === "locked") return;
@@ -505,7 +534,7 @@ function openStream(opts: EventOptions, ticket: string, attempt: number): void {
   source.onopen = () => {
     if (activeSource !== source || attempt !== connectAttempt || opts.get().status === "locked") return;
     // The initial bootstrap also predates the subscription and can miss changes.
-    void opts.onResync();
+    void sync();
   };
 
   source.onerror = () => {
@@ -516,6 +545,7 @@ function openStream(opts: EventOptions, ticket: string, attempt: number): void {
     // The ticket in this stream's address is spent, so the browser's own retry would be refused.
     // Close it and reconnect through connectEvents, which gets a fresh one.
     if (source.readyState !== EventSource.OPEN) {
+      closed = true;
       source.close();
       clearReconnectTimer();
       reconnectTimer = window.setTimeout(() => {

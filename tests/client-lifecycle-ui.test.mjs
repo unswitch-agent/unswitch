@@ -10,7 +10,7 @@ for (const key of ["window", "document", "localStorage", "AbortController"]) {
 const { useApp, createFreshSensitiveState, attempt, showChat } = await import("../src/lib/store.ts");
 const { api } = await import("../src/lib/api.ts");
 const { toAttachment } = await import("../src/lib/attachments.ts");
-const { applyServerEvent, connectEvents, disconnectEvents } = await import("../src/lib/events.ts");
+const { applyServerEvent, connectEvents, disconnectEvents, receiveServerEvent } = await import("../src/lib/events.ts");
 const { readDrafts } = await import("../src/lib/storage.ts");
 const { getState: app, setState: set } = useApp;
 const chat = { id: "chat_fixture", projectId: null, running: false };
@@ -153,7 +153,12 @@ it("groups streamed pieces, applies them before any other event and drops them o
   const message = { id: "msg_fixture", chatId: chat.id, role: "assistant", createdAt: 1, status: "streaming", parts: [{ type: "text", id: "part_a", text: "" }, { type: "text", id: "part_b", text: "" }] };
   set({ messages: { [chat.id]: [message] } });
   const receive = event => source.onmessage({ data: JSON.stringify(event) });
-  const piece = (partId, delta) => receive({ type: "part.delta", chatId: chat.id, messageId: message.id, partId, delta });
+  const lengths = {};
+  const piece = (partId, delta) => {
+    const at = lengths[partId] ?? 0;
+    lengths[partId] = at + delta.length;
+    receive({ type: "part.delta", chatId: chat.id, messageId: message.id, partId, at, delta });
+  };
   const texts = () => app().messages[chat.id][0].parts.map(part => part.text);
   let changes = 0;
   t.after(useApp.subscribe(() => { changes++; }));
@@ -175,34 +180,155 @@ it("groups streamed pieces, applies them before any other event and drops them o
   assert.deepEqual(app().messages, {});
 });
 
+const waitUntil = async ready => { for (let i = 0; i < 400 && !ready(); i++) await new Promise(resolve => setTimeout(resolve, 5)); };
+const receive = event => receiveServerEvent(event, set, app);
+const reply = (id, text, more = {}) => ({ id: "msg_" + id, chatId: id, role: "assistant", createdAt: 1, status: "streaming", parts: [{ type: "text", id: "part_" + id, text }], ...more });
+const piece = (id, at, delta) => receive({ type: "part.delta", chatId: id, messageId: "msg_" + id, partId: "part_" + id, at, delta });
+const shownText = id => app().messages[id][0].parts[0].text;
+
 it("opening a chat keeps text that arrives while it is being read, there and in other chats", async t => {
+  t.after(disconnectEvents);
+  const other = { ...chat, id: "chat_other" };
+  const answer = Promise.withResolvers();
+  t.mock.method(api, "getChat", () => answer.promise);
+  set({ chats: [chat, other], messages: { [chat.id]: [reply(chat.id, "One ")], [other.id]: [reply(other.id, "Uno ")] } });
+
+  const opening = app().loadChat(chat.id);
+  piece(chat.id, 4, "two ");
+  piece(other.id, 4, "dos ");
+  answer.resolve({ chat, messages: [reply(chat.id, "One ")] });
+  assert.equal(await opening, true);
+  piece(chat.id, 8, "three");
+  piece(other.id, 8, "tres");
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(shownText(chat.id), "One two three");
+  assert.equal(shownText(other.id), "Uno dos tres");
+});
+
+it("a chat read while it changes shows the answer and what came after it, each piece once", async t => {
+  t.after(disconnectEvents);
+  const card = status => ({ type: "approval", id: "card_fixture", app: "browser", status });
+  const old = reply("old", "Failed", { chatId: chat.id, status: "error" });
+  const messages = (text, status) => [reply(chat.id, text, { parts: [{ type: "text", id: "part_" + chat.id, text }, card(status)] })];
+  const answer = Promise.withResolvers();
+  t.mock.method(api, "getChat", () => answer.promise);
+  // The window was away: it misses "two ", still has a message that was removed, and shows the card undecided.
+  set({ loaded: { [chat.id]: true }, messages: { [chat.id]: [...messages("One ", "pending"), old] } });
+  const reading = app().loadChat(chat.id, new AbortController().signal);
+  piece(chat.id, 8, "three ");
+  piece(chat.id, 14, "four");
+  receive({ type: "message.upsert", chatId: chat.id, message: reply("next", "", { chatId: chat.id }) });
+  receive({ type: "chat.upsert", chat: { ...chat, running: true } });
+  // The server answered after the first of those pieces.
+  answer.resolve({ chat, messages: messages("One two three ", "approved") });
+  assert.equal(await reading, true);
+  assert.equal(shownText(chat.id), "One two three four");
+  assert.equal(app().messages[chat.id][0].parts[1].status, "approved");
+  assert.deepEqual(app().messages[chat.id].map(m => m.id), ["msg_" + chat.id, "msg_next"]);
+  assert.equal(app().chats[0].running, true, "the chat started after the answer was made");
+});
+
+it("a reply that is replaced while its chat is read stays gone, and text before the first answer is kept", async t => {
+  t.after(disconnectEvents);
+  const answer = Promise.withResolvers();
+  t.mock.method(api, "getChat", () => answer.promise);
+  const opening = app().loadChat(chat.id);
+  receive({ type: "message.removed", chatId: chat.id, messageId: "msg_old" });
+  receive({ type: "message.upsert", chatId: chat.id, message: reply(chat.id, "") });
+  piece(chat.id, 0, "Hello");
+  answer.resolve({ chat, messages: [reply("old", "Failed", { chatId: chat.id })] });
+  await opening;
+  assert.deepEqual(app().messages[chat.id].map(m => m.id), ["msg_" + chat.id]);
+  assert.equal(shownText(chat.id), "Hello");
+
+  const later = Promise.withResolvers();
+  const other = "chat_cold";
+  api.getChat.mock.mockImplementation(() => later.promise);
+  const cold = app().loadChat(other);
+  piece(other, 6, "world");
+  later.resolve({ chat: { ...chat, id: other }, messages: [reply(other, "Hello ")] });
+  await cold;
+  assert.equal(shownText(other), "Hello world");
+});
+
+/** Opens the event stream on a store that starts with `boot()`, and gives its source. */
+async function connected(t, bootstrap) {
   t.mock.method(api, "eventsTicket", async () => ({ ticket: "ticket_fixture" }));
   let source;
   globalThis.EventSource = class {
+    static OPEN = 1;
+    readyState = 1;
     constructor() { source = this; }
-    close() {}
+    close() { this.readyState = 2; }
   };
-  connectEvents({ set, get: app, onResync: async () => {}, onLocked: () => assert.fail() });
+  const read = t.mock.method(api, "bootstrap", async () => boot());
+  const random = t.mock.method(crypto, "getRandomValues", () => { throw new Error("No browser data in this test."); });
+  await app().init();
+  random.mock.restore();
   t.after(disconnectEvents);
-  await Promise.resolve();
-  const other = { ...chat, id: "chat_other" };
-  const streaming = (id, text) => ({ id: "msg_" + id, chatId: id, role: "assistant", createdAt: 1, status: "streaming", parts: [{ type: "text", id: "part_" + id, text }] });
-  const piece = (id, delta) => source.onmessage({ data: JSON.stringify({ type: "part.delta", chatId: id, messageId: "msg_" + id, partId: "part_" + id, delta }) });
-  const text = id => app().messages[id][0].parts[0].text;
-  const answer = Promise.withResolvers();
-  t.mock.method(api, "getChat", () => answer.promise);
-  set({ chats: [chat, other], messages: { [chat.id]: [streaming(chat.id, "One ")], [other.id]: [streaming(other.id, "Uno ")] } });
+  await waitUntil(() => source);
+  read.mock.mockImplementation(bootstrap);
+  return { source, read };
+}
 
-  const opening = app().loadChat(chat.id);
-  piece(chat.id, "two ");
-  piece(other.id, "dos ");
-  answer.resolve({ chat, messages: [streaming(chat.id, "One ")] });
-  assert.equal(await opening, true);
-  piece(chat.id, "three");
-  piece(other.id, "tres");
-  await new Promise(resolve => setTimeout(resolve, 80));
-  assert.equal(text(chat.id), "One two three");
-  assert.equal(text(other.id), "Uno dos tres");
+it("a change during a reconnect does not keep the rest of an old list", async t => {
+  const answer = Promise.withResolvers();
+  const { source } = await connected(t, () => answer.promise);
+  const [gone, renamed, fresh, made] = ["chat_gone", "chat_renamed", "chat_new", "chat_made"].map(id => ({ ...chat, id, title: "Before" }));
+  const artifact = id => ({ id, chatId: chat.id, name: id + ".txt" });
+  set({ chats: [chat, gone, renamed], artifacts: [artifact("art_gone")] });
+  app().setDraft(made.id, "typed at once");
+  source.onopen();
+  const send = event => source.onmessage({ data: JSON.stringify(event) });
+  send({ type: "chat.upsert", chat: { ...renamed, title: "After" } });
+  send({ type: "chat.upsert", chat: fresh });
+  send({ type: "chat.removed", chatId: chat.id });
+  send({ type: "artifact", artifact: artifact("art_new") });
+  app().setDraft(fresh.id, "typed text");
+  // Made in this window. Its event is still on the way.
+  set(s => ({ chats: [made, ...s.chats] }));
+  set({ setup: { ...app().setup, done: true } });
+  const page = revision => ({ sources: [], revision });
+  set({ pages: { calendar: page(3), inbox: page(1) } });
+  answer.resolve({ ...boot(), chats: [chat, renamed], artifacts: [artifact("art_kept")], pages: { calendar: page(2), inbox: page(2) } });
+  await waitUntil(() => !app().chats.some(c => c.id === gone.id));
+  assert.deepEqual(app().chats.map(c => [c.id, c.title]), [[made.id, "Before"], [fresh.id, "Before"], [renamed.id, "After"]]);
+  assert.deepEqual(app().artifacts.map(a => a.id), ["art_new", "art_kept"]);
+  assert.equal(app().drafts[fresh.id], "typed text");
+  assert.equal(app().drafts[made.id], "typed at once");
+  assert.deepEqual([app().pages.calendar.revision, app().pages.inbox.revision], [3, 2], "the newer one of each page");
+  assert.equal(app().setup.done, true, "no event tells about the setup, so a change made here stays");
+});
+
+it("a failed read after reconnecting is tried again until it works, but not after a lock", async t => {
+  const { source, read } = await connected(t, async () => { throw new TypeError("Failed to fetch"); });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(window, "setTimeout", (...args) => setTimeout(...args));
+  const tick = async ms => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)); };
+  const before = read.mock.callCount();
+  const reads = () => read.mock.callCount() - before;
+  source.onopen();
+  await tick(0);
+  assert.equal(app().status, "offline");
+  assert.equal(reads(), 1);
+  await tick(1000);
+  assert.equal(reads(), 2);
+  await tick(1000);
+  assert.equal(reads(), 2, "the wait grows");
+  read.mock.mockImplementation(async () => ({ ...boot(), chats: [] }));
+  await tick(1000);
+  assert.equal(app().status, "ready");
+  assert.deepEqual(app().chats, []);
+  await tick(60_000);
+  assert.equal(reads(), 3);
+
+  read.mock.mockImplementation(async () => { throw new TypeError("Failed to fetch"); });
+  source.onopen();
+  await tick(0);
+  app().clearSensitiveState();
+  await tick(60_000);
+  assert.equal(reads(), 4);
+  assert.equal(app().status, "locked");
 });
 
 it("a reconnect reads the chat on screen again in place and leaves the others for later", async t => {
