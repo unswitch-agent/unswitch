@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { brokerDirectory, writePrivate, writePrivateExclusive } from "./private.ts";
 import {
   BINDING,
+  CHATS_FORMAT,
   ensureFolder,
   makeFolder,
   move,
@@ -28,14 +29,12 @@ import {
 } from "./profile-keys.ts";
 import {
   authenticateActive,
-  cleanupOriginals,
-  inspectLegacy,
-  publish,
-  stageMigration,
+  createProfile,
   installProfileKeys,
+  leftoverConversion,
+  requireNoData,
   type Checkpoint,
-} from "./profile-migration.ts";
-import { migrateRuntimeLogs } from "./profile-logs.ts";
+} from "./profile-setup.ts";
 import { backupProfile } from "./profile-backup.ts";
 import { subkey } from "./sealed.ts";
 
@@ -75,11 +74,11 @@ export function lockProfile(dir: string) {
   return () => lock.close();
 }
 
-export async function askRecovery(opts: Pick<ProfileOptions, "recoveryFile" | "prompt">, create: boolean, bytes = 0) {
+export async function askRecovery(opts: Pick<ProfileOptions, "recoveryFile" | "prompt">, create: boolean) {
   if (typeof opts.recoveryFile === "function") return opts.recoveryFile();
   if (opts.recoveryFile) return Buffer.from(opts.recoveryFile);
   const offer = create ? randomBytes(32).toString("hex") : null;
-  const entered = recoverySecret(await opts.prompt(offer, bytes));
+  const entered = recoverySecret(await opts.prompt(offer));
   if (offer && entered.toString("hex") !== offer) throw new Error("Recovery code did not match. No new key was saved.");
   return entered;
 }
@@ -98,7 +97,7 @@ export function loadHeader(meta: string, useSpare = false) {
   return readHeader(readOwned(present(primary) ? primary : copy).toString());
 }
 
-// Independent of the application installation and of the migration directory.
+// Independent of the application installation and of the key slots.
 // Disappearance of the active generation can never look like a fresh profile.
 export function checkBinding(dir: string, store: string) {
   const file = join(dir, BINDING);
@@ -150,12 +149,11 @@ export async function unlockProfile(directory: string, opts: ProfileOptions) {
     if (initial) {
       if (action !== "open") throw new Error("There is no initialized encrypted store here.");
       if (present(join(dir, BINDING))) throw new Error("Encrypted profile missing. Locate the original directory.");
-      const legacy = opts.keys.legacy();
-      const { sources, bytes } = inspectLegacy(dir, legacy?.key);
-      if (!Object.keys(sources).length && legacy && legacy.status.backend !== "env") {
+      requireNoData(dir);
+      if (opts.keys.earlier()) {
         throw new Error("A key still exists but the original profile is missing. Locate or restore the data.");
       }
-      recovery = await askRecovery(opts, true, bytes);
+      recovery = await askRecovery(opts, true);
       const store = storageId(),
         slot = storageId();
       // Creating a slot cannot change any prior slot, even across a power loss.
@@ -164,7 +162,7 @@ export async function unlockProfile(directory: string, opts: ProfileOptions) {
       root = randomBytes(32);
       header = wrapRoot(store, slot, root, device.key, recovery);
       const pending = makeFolder(meta + ".setup-" + store);
-      writePrivateExclusive(join(pending, "preparing"), JSON.stringify({ store, slot }));
+      writePrivateExclusive(join(pending, "preparing"), JSON.stringify({ store, slot, empty: true }));
       saveHeader(pending, header);
       move(pending, meta);
       device = await opts.keys.open(slot, false);
@@ -192,27 +190,24 @@ export async function unlockProfile(directory: string, opts: ProfileOptions) {
     }
     installProfileKeys(root);
     const active = present(join(meta, "active"));
+    const settle = action === "open" || !active ? leftoverConversion(dir, root) : null;
     if (!active) {
       if (present(join(meta, "complete"))) throw new Error("Missing activation record.");
       if (action !== "open" && action !== "recover")
-        throw new Error("Complete migration before using maintenance commands.");
-      if (!present(join(meta, "pending"))) {
-        const intent = JSON.parse(readOwned(join(meta, "preparing")).toString());
-        if (intent.store !== header.store || intent.slot !== header.slot) throw new Error("Missing activation record.");
-        const legacy = opts.keys.legacy();
-        const { sources, bytes, key } = inspectLegacy(dir, legacy?.key);
-        recovery ??= await askRecovery(opts, false, bytes);
-        if (!openRoot(header, "recovery", recovery).equals(root)) throw new Error("Recovery code verification failed.");
-        checkBinding(dir, header.store);
-        stageMigration(dir, header, root, recovery, key, sources);
-        opts.checkpoint?.("staged");
-      }
-      publish(dir, header, root, opts.checkpoint);
+        throw new Error("Start Unswitch once before using maintenance commands.");
+      const intent = JSON.parse(readOwned(join(meta, "preparing")).toString());
+      if (intent.store !== header.store || intent.slot !== header.slot) throw new Error("Missing activation record.");
+      // A first start that a release before this one began has not said yet that the folder was empty.
+      if (!intent.empty && !settle) requireNoData(dir);
+      recovery ??= await askRecovery(opts, false);
+      if (!openRoot(header, "recovery", recovery).equals(root)) throw new Error("Recovery code verification failed.");
+      checkBinding(dir, header.store);
+      createProfile(dir, header, root, opts.checkpoint);
     }
-    const id = authenticateActive(dir, header, root);
+    authenticateActive(dir, header, root);
     checkBinding(dir, header.store);
     if (!device) {
-      // Recovery can resume an interrupted publication, but cannot enroll a
+      // Recovery can finish an interrupted first start, but cannot enroll a
       // replacement until the original store has passed every activation check.
       if (!recovery) throw new Error("Recovery code required.");
       const slot = storageId();
@@ -226,8 +221,9 @@ export async function unlockProfile(directory: string, opts: ProfileOptions) {
     }
     if (!present(join(meta, "complete"))) writePrivateExclusive(join(meta, "complete"), "2");
     if (action === "open") {
-      migrateRuntimeLogs(dir, root);
-      if (active) cleanupOriginals(dir, root, id, opts.checkpoint);
+      // Before the runtime can save a chat in the new format.
+      if (!present(join(dir, CHATS_FORMAT))) makeFolder(join(dir, CHATS_FORMAT));
+      settle?.();
     }
     if (action === "backup" || action === "renew") {
       if (!opts.destination) throw new Error("Provide a new encrypted backup directory.");
@@ -243,7 +239,6 @@ export async function unlockProfile(directory: string, opts: ProfileOptions) {
       vaultKey: vaultKey(root, device),
       id: header.store,
       close,
-      finishMigration: () => cleanupOriginals(dir, root, id, opts.checkpoint),
     };
   } catch (error) {
     close();

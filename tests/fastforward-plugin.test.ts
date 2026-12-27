@@ -4,13 +4,8 @@ import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import {
-  DesktopSessionManager,
-  parseADResult,
-  parseWindowList,
-  renderSnapshotTree,
-  scrubbedAgentDesktopEnv,
-} from "../plugins/fastforward/core/agent-desktop.ts";
+import { DesktopSessionManager, renderSnapshotTree } from "../plugins/fastforward/core/agent-desktop.ts";
+import { parseADResult, parseWindowList, scrubbedAgentDesktopEnv } from "../server/desktop/agent-desktop-parse.ts";
 import {
   type Episode,
   extractEpisodeKeyframes,
@@ -595,7 +590,8 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
   it("registers as opt-in with independent toggles, 11 valid desktop_* tools, and strict policy gating", async () => {
     const { Hono } = await import("hono");
     const { registerBuiltInPlugins } = await import("../plugins/index.ts");
-    const { buildDesktopTools, fastForwardPlugin, judgeDesktopAction } = await import("../plugins/fastforward/server.ts");
+    const { buildDesktopTools, fastForwardPlugin } = await import("../plugins/fastforward/server.ts");
+    const { judgeDesktopAction } = await import("../plugins/fastforward/desktop-review.ts");
     const { currentSettings, setHostCapabilities, updateSettings } = await import("../plugins/fastforward/settings.ts");
     const { startTestBroker } = await import("./helpers/broker-harness.ts");
     const { listExtensions, mountPluginRoutes, pluginContextFor } = await import("../server/core/plugins.ts");
@@ -821,7 +817,7 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
 
     // Observer binary verification checks regular file, POSIX mode, and SHA-256 integrity sidecar (macOS/POSIX).
     if (process.platform !== "win32") {
-      const { verifyObserverBinary } = await import("../plugins/fastforward/observer-bridge.ts");
+      const { verifyDigestFile } = await import("../server/security/sealed-binary.ts");
       const binDir = mkdtempSync(join(tmpdir(), "unswitch-obs-verify-"));
       try {
         const binFile = join(binDir, "unswitch-observer");
@@ -830,22 +826,22 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
         writeFileSync(binFile, payload, { mode: 0o700 });
         const digest = createHash("sha256").update(payload).digest("hex");
         writeFileSync(hashFile, `${digest}\n`, { mode: 0o600 });
-        assert.equal(verifyObserverBinary(binFile, hashFile), true);
+        assert.equal(verifyDigestFile(binFile, hashFile), true);
 
         // Tampering with the binary fails verification.
         writeFileSync(binFile, Buffer.from("#!/bin/sh\necho pwn\n"), { mode: 0o700 });
-        assert.equal(verifyObserverBinary(binFile, hashFile), false);
+        assert.equal(verifyDigestFile(binFile, hashFile), false);
 
         // World-writable binary fails verification even with matching hash.
         writeFileSync(binFile, payload, { mode: 0o700 });
         chmodSync(binFile, 0o777);
-        assert.equal(verifyObserverBinary(binFile, hashFile), false);
+        assert.equal(verifyDigestFile(binFile, hashFile), false);
 
         // Symlink fails verification.
         chmodSync(binFile, 0o700);
         const linkPath = join(binDir, "link-observer");
         symlinkSync(binFile, linkPath);
-        assert.equal(verifyObserverBinary(linkPath, hashFile), false);
+        assert.equal(verifyDigestFile(linkPath, hashFile), false);
       } finally {
         rmSync(binDir, { recursive: true, force: true });
       }
@@ -1770,10 +1766,7 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
     const modMain = await import("../plugins/fastforward/core/agent-desktop.ts");
     const modParse = await import("../server/desktop/agent-desktop-parse.ts");
     assert.equal(modMain.confirmResultTarget, modParse.confirmResultTarget);
-    assert.equal(modMain.parseWindowList, modParse.parseWindowList);
     assert.equal(modMain.renderSnapshotTree, modParse.renderSnapshotTree);
-    assert.equal(modMain.isUsableWindow, modParse.isUsableWindow);
-    assert.equal(modMain.bundleIdsByPid, modParse.bundleIdsByPid);
 
     const bounds = { x: 10, y: 20, width: 800, height: 600 };
     const confirmed = modMain.confirmResultTarget(
@@ -2129,8 +2122,8 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
     const { mountPluginRoutes, registerPlugin } = await import("../server/core/plugins.ts");
     const { fastForwardPlugin } = await import("../plugins/fastforward/server.ts");
     const { observerBridge } = await import("../plugins/fastforward/observer-bridge.ts");
-    const { missingMacPermissionsForEnable } = await import("../plugins/fastforward/settings.ts");
-    const { observerFeaturesForAction } = await import("../server/broker/service.ts");
+    const { missingMacPermissionsForEnable } = await import("../plugins/fastforward/core/mac-permissions.ts");
+    const { observerFeaturesForAction } = await import("../server/broker/spawner.ts");
     const { sanitizeSpawnProfile } = await import("../server/broker/spawn-policy.ts");
     const { wrapObserverCommand } = await import("../server/security/process-sandbox.ts");
     const { LOCAL_USER, user } = await import("../server/store/db.ts");

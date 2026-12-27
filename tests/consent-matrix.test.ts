@@ -1006,7 +1006,7 @@ for (const change of ["local", "revoke before retry", "replace key", "replace ke
     resetUser(LOCAL_USER);
     registerBuiltInPlugins();
     const { pluginContextFor } = await import("../server/core/plugins.ts");
-    const { setPodcastVoice, setPodcastDisclosurePolicy } = await import("../plugins/podcast/settings.ts");
+    const { podcastVoice } = await import("../plugins/podcast/settings.ts");
     const { clearElevenLabsCache } = await import("../server/voice/elevenlabs.ts");
     const state = user(LOCAL_USER);
     state.enabledExtensions.podcast = true;
@@ -1029,7 +1029,7 @@ for (const change of ["local", "revoke before retry", "replace key", "replace ke
     t.after(() => { resume.resolve(); broker.close(); clearElevenLabsCache(); });
     clearElevenLabsCache();
     await broker.vault.writeSecret("elevenlabs", "fixture-eleven");
-    await setPodcastDisclosurePolicy(ctx, "trust");
+    await podcastVoice.setDisclosure(ctx, "trust");
     const spec = { ...podcastPlugin.tools!(ctx)[0], pluginId: "podcast" };
     const run = new RunSession(LOCAL_USER, freshChat("episode"), { provider: "fixture", id: "local", name: "Fixture" }, [spec]);
     t.after(() => run.stop());
@@ -1042,10 +1042,10 @@ for (const change of ["local", "revoke before retry", "replace key", "replace ke
       await setExtensionEnabledAsync(LOCAL_USER, "podcast", false);
       await setExtensionEnabledAsync(LOCAL_USER, "podcast", true);
     } else if (change.startsWith("replace")) await broker.vault.writeSecret("elevenlabs", "replacement-key");
-    else if (change === "local") await setPodcastVoice(ctx, "standard");
+    else if (change === "local") await podcastVoice.save(ctx, { quality: "standard" });
     else {
-      await setPodcastDisclosurePolicy(ctx, "ask");
-      await setPodcastDisclosurePolicy(ctx, "trust");
+      await podcastVoice.setDisclosure(ctx, "ask");
+      await podcastVoice.setDisclosure(ctx, "trust");
     }
     resume.resolve();
     const result = await request;
@@ -1053,7 +1053,7 @@ for (const change of ["local", "revoke before retry", "replace key", "replace ke
     assert.equal(recording, 2);
     assert.equal(state.artifacts.length, 0);
     hold = false;
-    await setPodcastVoice(ctx, "hyper", undefined, "trust");
+    await podcastVoice.save(ctx, { quality: "hyper" }, { disclosurePolicy: "trust" });
     assert.equal((await run.callTool("after", "create_podcast", args)).isError, false);
     assert.equal(recording, 8);
     assert.equal(state.artifacts.length, 1);
@@ -1395,7 +1395,7 @@ it("S3: binds Voice and Podcast Always trust to durable ElevenLabs generation ac
   const { pluginContextFor } = await import("../server/core/plugins.ts");
   const { clearElevenLabsCache, saveElevenLabsKey } = await import("../server/voice/elevenlabs.ts");
   const { getVoiceSettingsStatus, voiceRoutes } = await import("../server/voice/index.ts");
-  const { podcastVoiceStatus, setPodcastVoice } = await import("../plugins/podcast/settings.ts");
+  const { podcastVoice } = await import("../plugins/podcast/settings.ts");
 
   resetUser(LOCAL_USER);
   registerBuiltInPlugins();
@@ -1438,7 +1438,7 @@ it("S3: binds Voice and Podcast Always trust to durable ElevenLabs generation ac
   assert.equal(saveVoiceTrust.status, 200);
   const ctx = pluginContextFor(LOCAL_USER, "podcast");
   await import("../server/core/plugins.ts").then((m) => m.setExtensionEnabledAsync(LOCAL_USER, "podcast", true));
-  const podTrusted = await setPodcastVoice(ctx, "hyper", undefined, "trust");
+  const podTrusted = await podcastVoice.save(ctx, { quality: "hyper" }, { disclosurePolicy: "trust" });
   assert.equal(podTrusted.ok, true);
   assert.equal(user(LOCAL_USER).settings.voice?.disclosureTrustEnrollment, k1Id);
   assert.equal(user(LOCAL_USER).pluginSettings.podcast?.disclosureTrustEnrollment, k1Id);
@@ -1449,7 +1449,7 @@ it("S3: binds Voice and Podcast Always trust to durable ElevenLabs generation ac
   _reloadFromDiskForTest();
   activeBroker = startTestBroker({ dataDir: DATA_DIR, providerFetch: mockFetch });
   assert.equal((await getVoiceSettingsStatus()).elevenLabs.disclosurePolicy, "trust");
-  assert.equal((await podcastVoiceStatus(pluginContextFor(LOCAL_USER, "podcast"))).disclosurePolicy, "trust");
+  assert.equal((await podcastVoice.status(pluginContextFor(LOCAL_USER, "podcast"))).disclosurePolicy, "trust");
   const chat = freshChat("s3-chat", ["notes"]);
   const secretReply = "Private reply from contact@example.test for playback.";
   (user(LOCAL_USER).disclosureEvidence ??= {})[chat.id] = { tokens: [], results: [], overflow: false, incomplete: false };
@@ -1488,7 +1488,7 @@ it("S3: binds Voice and Podcast Always trust to durable ElevenLabs generation ac
   activeBroker = startTestBroker({ dataDir: DATA_DIR, providerFetch: mockFetch });
 
   assert.equal((await getVoiceSettingsStatus()).elevenLabs.disclosurePolicy, "ask");
-  assert.equal((await podcastVoiceStatus(pluginContextFor(LOCAL_USER, "podcast"))).disclosurePolicy, "ask");
+  assert.equal((await podcastVoice.status(pluginContextFor(LOCAL_USER, "podcast"))).disclosurePolicy, "ask");
   const speakAfterSwap = await voiceRoutes.request("/speak", {
     method: "POST",
     headers: { "content-type": "application/json" },

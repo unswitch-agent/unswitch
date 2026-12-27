@@ -3,54 +3,29 @@
 
 import { boundedBody } from "../../server/connectors/bounded-http.ts";
 import { writeAudioFile } from "../../server/store/audio.ts";
-import {
-  ELEVENLABS_MUSIC_MODEL,
-  explainElevenLabsError,
-  fetchElevenLabs,
-} from "../../server/voice/elevenlabs.ts";
+import { ELEVENLABS_MUSIC_MODEL, explainElevenLabsError } from "../../server/voice/elevenlabs.ts";
+import { mp3Seconds, postForAudio, readAudio } from "../../server/voice/elevenlabs-recording.ts";
 import { stripId3Tags } from "../../server/voice/mp3.ts";
 import { ELEVENLABS_MAX_MUSIC_PROMPT_CHARS, parseElevenLabsMusicError } from "./prompt.ts";
 import type { MusicRecording } from "./types.ts";
 
-export const MUSIC_MODEL = ELEVENLABS_MUSIC_MODEL;
-const OUTPUT_FORMAT = "mp3_44100_128";
-const BITS_PER_SECOND = 128_000;
-const TIMEOUT_MS = 300_000;
-const MAX_AUDIO_BYTES = 16 * 1024 * 1024;
 const MAX_ERROR_BYTES = 64 * 1024;
 
 interface MusicRequestOptions {
   prompt: string;
   instrumental?: boolean;
   durationSeconds?: number;
-  key?: string;
   signal?: AbortSignal;
 }
 
-async function sendMusicRequest(opts: MusicRequestOptions): Promise<Response> {
-  const payload: Record<string, unknown> = {
-    prompt: opts.prompt,
-    model_id: MUSIC_MODEL,
+function sendMusicRequest({ prompt, instrumental, durationSeconds, signal }: MusicRequestOptions): Promise<Response> {
+  const payload = {
+    prompt,
+    model_id: ELEVENLABS_MUSIC_MODEL,
+    ...(instrumental && { force_instrumental: true }),
+    ...(durationSeconds !== undefined && { music_length_ms: durationSeconds * 1000 }),
   };
-  if (opts.instrumental) payload.force_instrumental = true;
-  if (opts.durationSeconds !== undefined) payload.music_length_ms = opts.durationSeconds * 1000;
-
-  try {
-    return await fetchElevenLabs(
-      `/music?output_format=${OUTPUT_FORMAT}`,
-      opts.key,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "audio/mpeg" },
-        body: JSON.stringify(payload),
-      },
-      opts.signal,
-      TIMEOUT_MS,
-    );
-  } catch (err) {
-    if (opts.signal?.aborted) throw new Error("Music generation was stopped.");
-    throw new Error("ElevenLabs could not be reached. Check your internet connection and try again.", { cause: err });
-  }
+  return postForAudio("/music", payload, { signal, timeoutMs: 300_000, stopped: "Music generation was stopped." });
 }
 
 async function readErrorBody(response: Response): Promise<string> {
@@ -58,14 +33,6 @@ async function readErrorBody(response: Response): Promise<string> {
     return (await boundedBody(response, MAX_ERROR_BYTES)).toString("utf8");
   } catch {
     return "";
-  }
-}
-
-async function readAudioBody(response: Response): Promise<Buffer> {
-  try {
-    return await boundedBody(response, MAX_AUDIO_BYTES);
-  } catch {
-    throw new Error("ElevenLabs returned an unexpectedly large music file.");
   }
 }
 
@@ -88,10 +55,7 @@ export async function generateMusicWithElevenLabs(
   id: string,
   options: MusicRequestOptions,
 ): Promise<MusicRecording> {
-  if (options.signal?.aborted) throw new Error("Music generation was stopped.");
-
   let response = await sendMusicRequest(options);
-  let promptUsed = options.prompt;
   let retriedWithSuggestion = false;
 
   if (!response.ok) {
@@ -106,8 +70,6 @@ export async function generateMusicWithElevenLabs(
       suggestion &&
       suggestion.length <= ELEVENLABS_MAX_MUSIC_PROMPT_CHARS
     ) {
-      if (options.signal?.aborted) throw new Error("Music generation was stopped.");
-      promptUsed = suggestion;
       retriedWithSuggestion = true;
       response = await sendMusicRequest({ ...options, prompt: suggestion });
       if (!response.ok) {
@@ -119,7 +81,7 @@ export async function generateMusicWithElevenLabs(
     }
   }
 
-  const audio = await readAudioBody(response);
+  const audio = await readAudio(response, "music file");
   if (!audio.length) {
     throw new Error("ElevenLabs returned no music audio. Try again.");
   }
@@ -128,10 +90,9 @@ export async function generateMusicWithElevenLabs(
   const payloadBytes = stripId3Tags(audio).length || audio.length;
   return {
     file,
-    seconds: Math.max(1, (payloadBytes * 8) / BITS_PER_SECOND),
+    seconds: Math.max(1, mp3Seconds(payloadBytes)),
     bytes: audio.length,
     format: "mp3",
-    promptUsed,
     retriedWithSuggestion,
   };
 }

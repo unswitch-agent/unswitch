@@ -72,6 +72,8 @@ export interface LearnedProcedureVersion {
   createdAt: number;
   updatedAt: number;
   reviewedAt?: number;
+  /** The job this was suggested for. It stays the same when the person renames the workflow. */
+  intentKey?: string;
   title: string;
   whenToUse: string;
   exclusions: string[];

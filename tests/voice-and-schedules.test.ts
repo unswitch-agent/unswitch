@@ -760,10 +760,8 @@ describe("Voice TTS provider settings (Kokoro default + ElevenLabs streaming)", 
   });
 
   it("accepts scoped TTS-only keys without voices_read, normalizes pasted keys, and explains missing permissions & unusual activity", async () => {
-    const { ELEVEN_MODEL } = await import("../plugins/podcast/elevenlabs.ts");
     const { ELEVENLABS_VOICE_MODEL } = await import("../server/voice/elevenlabs.ts");
     assert.equal(ELEVENLABS_VOICE_MODEL, "eleven_v4_turbo");
-    assert.equal(ELEVEN_MODEL, "eleven_v4_turbo");
     assert.ok(seenTtsModelIds.length > 0 && seenTtsModelIds.every((id) => id === "eleven_v4_turbo"));
 
     // 1. Scoped TTS-only key (GET /v1/voices returns 401 missing_permissions for voices_read)

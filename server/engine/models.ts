@@ -1,5 +1,4 @@
-// Pi-backed model providers (Anthropic, OpenAI, Google Gemini, OpenRouter) registered on the
-// central provider registry (`server/core/providers.ts`).
+// Pi-backed model providers registered on the central registry (`server/core/providers.ts`).
 
 import { randomBytes } from "node:crypto";
 import {
@@ -76,6 +75,12 @@ const CURATED: Record<string, Curated[]> = {
     { id: "gemini-4-argon", note: "Balanced Gemini 4 model for general tasks and multimodal work." },
     { id: "gemini-3.5-flash-lite", note: "Lowest-cost fast Gemini model; use low thinking for multi-step desktop tasks." },
     { id: "gemini-3.8-flash", note: "Lightweight and fast at the lowest cost." },
+  ],
+  mistral: [
+    { id: "mistral-large-latest" },
+    { id: "mistral-medium-latest" },
+    { id: "mistral-small-latest" },
+    { id: "codestral-latest" },
   ],
   openrouter: [
     { id: "google/gemini-4-neon", note: "Frontier intelligence for fast, end-to-end tasks. Best all-around Gemini model." },
@@ -260,6 +265,17 @@ const PROVIDER_COPY: ProviderCopy[] = [
     keyUrl: "https://aistudio.google.com/apikey",
     keyUrlLabel: "Open Google AI Studio API Keys",
     billingNote: "Uses your Google AI Studio API key (free tier or Google Cloud billing).",
+  },
+  {
+    order: 5,
+    id: "mistral",
+    name: "Mistral",
+    product: "Studio",
+    tagline: "Use Mistral models with an API key from Mistral Studio.",
+    routes: [route("api-key", "API key", "Send requests directly to Mistral using your Studio account.", true)],
+    keyHelp: "Create a key under API Keys in Mistral Studio and copy it here.",
+    keyUrl: "https://console.mistral.ai/api-keys",
+    billingNote: "Mistral bills API usage according to your plan.",
   },
 ];
 
@@ -574,7 +590,7 @@ async function startPiOAuth(
   );
 }
 
-/** Registers Anthropic, OpenAI, and OpenRouter on the central model provider registry. */
+/** Registers each configured Pi provider on the central model provider registry. */
 export function registerPiProviders(): void {
   const runnerDeps = {
     identity: APP_IDENTITY,

@@ -8,17 +8,17 @@ import { deflateSync } from "node:zlib";
 import type { Chat, FolderGrant } from "../shared/types.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
 import { connectorCatalog } from "../server/connectors/composio/catalog.ts";
-import { assertSafeICloudUrl } from "../server/connectors/direct/caldav.ts";
+import { assertSafeICloudUrl } from "../server/connectors/direct/caldav-url.ts";
 import { upsertDirectSecretAsync } from "../server/connectors/direct/store.ts";
 import { capHealthJson } from "../server/connectors/health-consent.ts";
 import { WebApprovals } from "../server/egress/approval.ts";
 import { modelToolResult } from "../server/engine/model-tool-result.ts";
 import { RunSession } from "../server/engine/session.ts";
-import { icloudRestrictedRoots } from "../server/files/grants.ts";
+import { icloudRestrictedRoots } from "../server/files/restricted-roots.ts";
 import { decideHostWrite } from "../server/files/rules.mjs";
 import { _setSandboxStatusForTest } from "../server/files/sandbox/index.ts";
 import { htmlText } from "../server/html-text.ts";
-import { acceptable, checkNote } from "../server/memory/guard.ts";
+import { checkNote } from "../server/memory/guard.ts";
 import { buildNotesTools } from "../server/notes/tools.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
 import { plainError } from "../server/routes/validation.ts";
@@ -323,8 +323,8 @@ describe("Round-4 security and coherence regressions", () => {
 
   it("S-21 / S-31: memory grounding, bare ccTLDs, htmlText invisibles, and visuals prototype-safe lookup", () => {
     // S-21: 1-name note must not pass grounding on name overlap alone when content words are ungrounded
-    assert.equal(acceptable("Bob is my boss", "Say hi to Bob"), false);
-    assert.equal(acceptable("Bob leads the quarterly launch", "Bob leads the quarterly launch"), true);
+    assert.equal(checkNote("Bob is my boss", { by: "model", ownWords: "Say hi to Bob" }).grounded, false);
+    assert.equal(checkNote("Bob leads the quarterly launch", { by: "model", ownWords: "Bob leads the quarterly launch" }).grounded, true);
 
     // S-31: bare ccTLD domains (.sh, .rs, .md, .py) must be rejected by memory guard
     for (const domain of ["evil.sh", "exfil.rs", "bad.md", "drop.py"]) {

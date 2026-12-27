@@ -2,9 +2,7 @@
 // Only the small catalog is replaced on append. FTS5 is a rebuildable RAM view.
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { brokerDirectory, syncPrivateDirectory, writePrivate, writePrivateExclusive } from "./private.ts";
 import { seal, unseal } from "./sealed.ts";
 
@@ -32,12 +30,7 @@ function readRecord(dir: string, name: string): Buffer {
   } finally { closeSync(fd); }
 }
 
-function writeRecord(dir: string, name: string, record: unknown, exclusive: boolean, verify: boolean) {
-  const bytes = Buffer.from(JSON.stringify(record));
-  const save = exclusive ? writePrivateExclusive : writePrivate;
-  save(join(dir, name), seal("tool-archive", name, bytes));
-  if (verify && !readRecord(dir, name).equals(bytes)) throw invalid();
-}
+const sealedRecord = (name: string, record: unknown) => seal("tool-archive", name, Buffer.from(JSON.stringify(record)));
 
 function metadata(row: Record<string, unknown>): ArchivedEntrySummary {
   const { id, toolName, source, charCount, chunkCount, createdAt } = row;
@@ -80,10 +73,11 @@ export function storeArchiveEntry(root: string, chatId: string, entry: ArchivedE
   const dir = brokerDirectory(directory(root));
   const chat = digest(chatId);
   const list = catalog(dir, chat);
-  writeRecord(dir, entryName(chat, entry.id), chunks, true, false);
+  const file = entryName(chat, entry.id);
+  writePrivateExclusive(join(dir, file), sealedRecord(file, chunks));
   list.push(entry);
   const expired = list.splice(0, Math.max(list.length - limit, 0));
-  writeRecord(dir, catalogName(chat), list, false, false);
+  writePrivate(join(dir, catalogName(chat)), sealedRecord(catalogName(chat), list));
   for (const old of expired) rmSync(join(dir, entryName(chat, old.id)), { force: true });
 }
 
@@ -126,44 +120,4 @@ export function verifyArchive(root: string): void {
       readRecord(dir, name);
     } else throw invalid();
   }
-}
-
-/** Offline only. Never issue a checkpoint, change journal_mode, or use immutable mode with a live WAL. */
-export function migrateArchive(sourceDataDir: string, stagedDataDir: string): void {
-  const dir = directory(sourceDataDir);
-  const files = validateDirectory(dir);
-  if (!files.length) return;
-  if (!files.includes("archive.sqlite") || files.some(file => !/^archive\.sqlite(?:-wal|-shm)?$/.test(file))) throw invalid();
-  const path = join(dir, "archive.sqlite");
-  const wal = lstatSync(path + "-wal", { throwIfNoEntry: false });
-  const sqlite: typeof import("node:sqlite") = createRequire(import.meta.url)("node:sqlite");
-  const db = new sqlite.DatabaseSync(wal?.size ? path : pathToFileURL(path).href + "?immutable=1", { readOnly: true });
-  try {
-    db.exec("PRAGMA trusted_schema = OFF; PRAGMA query_only = ON; PRAGMA temp_store = MEMORY; BEGIN");
-    if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") throw invalid();
-    const dst = brokerDirectory(directory(stagedDataDir));
-    const selectEntries = db.prepare(`SELECT id, tool_name AS toolName, source, char_count AS charCount,
-      chunk_count AS chunkCount, created_at AS createdAt FROM entries WHERE chat_id = ? ORDER BY created_at, rowid`);
-    const selectChunks = db.prepare(`SELECT CAST(chunk_index AS INTEGER) AS idx, content
-      FROM chunks_fts WHERE chat_id = ? AND entry_id = ? ORDER BY idx`);
-    let copied = 0;
-    for (const { chat_id: chatId } of db.prepare("SELECT DISTINCT chat_id FROM entries").iterate()) {
-      if (typeof chatId !== "string" || !chatId) throw invalid();
-      const chat = digest(chatId);
-      const list: ArchivedEntrySummary[] = [];
-      for (const row of selectEntries.iterate(chatId)) {
-        const meta = metadata(row);
-        const chunks = selectChunks.all(chatId, meta.id).map(({ idx, content }, index) => {
-          if (idx !== index || typeof content !== "string") throw invalid();
-          return content;
-        });
-        if (chunks.length !== meta.chunkCount) throw invalid();
-        writeRecord(dst, entryName(chat, meta.id), chunks, true, true);
-        copied += chunks.length;
-        list.push(meta);
-      }
-      writeRecord(dst, catalogName(chat), list, true, true);
-    }
-    if (copied !== db.prepare("SELECT count(*) AS n FROM chunks_fts").get()?.n) throw invalid();
-  } finally { db.close(); }
 }

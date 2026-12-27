@@ -36,12 +36,9 @@ import { defaultDataDir, DATA_DIR } from "./data-dir.ts";
 import { retainedTranscript } from "./transcript-privacy.ts";
 export { defaultDataDir, DATA_DIR };
 
+import { loadChats, removeReplacedChats, saveChats, sweepChats, watchChats, type ChatFiles } from "./chat-logs.ts";
 import { isSealed, seal, unseal } from "./sealed.ts";
 const stateFile = () => join(DATA_DIR, isSealed() ? "state.enc" : "state.json");
-function stateBytes(): string | Buffer {
-  const raw = stateForDisk();
-  return isSealed() ? seal("state", "main", Buffer.from(raw)) : raw;
-}
 
 /** Single-user local runtime, keyed by user id so the shape scales cleanly to multi-user setups. */
 export const LOCAL_USER = "local";
@@ -116,6 +113,9 @@ export interface UserState {
   tileEvidence?: Record<string, { tokens: string[]; sources: string[]; metadata: string[]; incomplete: boolean }>;
 }
 
+/** Encrypted profiles keep each chat in a file of its own, see chat-logs.ts. Earlier releases stop at this number. */
+const CHATS_VERSION = 3;
+
 interface DbFile {
   version: number;
   users: Record<string, UserState>;
@@ -157,6 +157,9 @@ let loaded = false;
 let dirty = false;
 let scrubbedOnLoad = false;
 
+/** The most streamed text a crash can lose. */
+const STREAM_SAVE_MS = 1_000;
+
 const IMAGE_NOT_KEPT = "[A screenshot or image was returned here. Images from tools are held in memory only and were not saved.]";
 
 /**
@@ -191,19 +194,21 @@ export function clearReviewPayload(part: NonNullable<ChatMessage["parts"]>[numbe
   return changed;
 }
 
+const messageListForStorage = (list: ChatMessage[]): ChatMessage[] => list.map(message => ({
+  ...message, parts: message.parts?.map(part => {
+    if (part.type === "memory" && part.status === "removed") return { ...part, text: "" };
+    if (part.type !== "approval") return part;
+    const receipt = { ...part };
+    clearReviewPayload(receipt);
+    return receipt;
+  }),
+}));
+
 export function messagesForStorage(messages: UserState["messages"]): UserState["messages"] {
-  return Object.fromEntries(Object.entries(messages).map(([id, list]) => [id, list.map(message => ({
-    ...message, parts: message.parts?.map(part => {
-      if (part.type === "memory" && part.status === "removed") return { ...part, text: "" };
-      if (part.type !== "approval") return part;
-      const receipt = { ...part };
-      clearReviewPayload(receipt);
-      return receipt;
-    }),
-  }))]));
+  return Object.fromEntries(Object.entries(messages).map(([id, list]) => [id, messageListForStorage(list)]));
 }
 
-let saveTimer: NodeJS.Timeout | null = null;
+let saveTimer: { due: number; timer: NodeJS.Timeout } | null = null;
 
 /** Older Telegram conversations persisted the private reply adapter as a tool step.
  * Its name is independent of the user-editable conversation title. */
@@ -225,6 +230,7 @@ function ensureLoaded(): void {
         throw new SyntaxError("Unexpected state file shape");
       }
       db = parsed as DbFile;
+      if (isSealed()) loadChatFiles();
     } catch (err) {
       if (!isSealed() && err instanceof SyntaxError) {
         const backup = `${stateFile()}.corrupt-${Date.now()}`;
@@ -239,24 +245,8 @@ function ensureLoaded(): void {
   loaded = true;
   // Work that was running when the runtime last stopped cannot be resumed; mark it clearly instead.
   for (const state of Object.values(db.users)) {
-    migrate(state, (db.version ?? 1) < 2);
-    if ((db.version ?? 1) < 2) {
-      for (const folder of state.folders) {
-        folder.writePolicy = "ask";
-        delete (folder as FolderGrant & { askBeforeWrite?: boolean }).askBeforeWrite;
-      }
-      for (const task of state.schedules) {
-        task.createdBy = "assistant";
-        task.approvedUrls = [];
-        task.privateContext = true;
-        const chat = state.chats.find(c => c.id === task.lastRunChatId);
-        if (chat) {
-          chat.scheduledTaskId = task.id;
-          const initial = state.messages[chat.id]?.find(m => m.role === "user");
-          if (initial) initial.scheduleApprovedUrls = [];
-        }
-      }
-    }
+    migrate(state);
+    watchChats(state);
     // Screenshots an earlier version wrote into the state file: dropped here, and gone from the
     // file itself at the next save.
     const liveChats = new Set(state.chats.map(chat => chat.id));
@@ -281,7 +271,6 @@ function ensureLoaded(): void {
           overflow: true, incomplete: true, scheduleBound: true };
         scrubbedOnLoad = true;
       }
-      if ("reviewedDrafts" in chat) { delete chat.reviewedDrafts; scrubbedOnLoad = true; }
       chat.running = false;
       chat.waiting = null;
     }
@@ -305,8 +294,33 @@ function ensureLoaded(): void {
       }
     }
   }
-  if ((db.version ?? 1) < 2) { db.version = 2; scrubbedOnLoad = true; }
   if (scrubbedOnLoad) save();
+}
+
+/** Chats of a profile saved by an earlier release are in state.enc itself, and the next save gives them their files. */
+function loadChatFiles(): void {
+  if (db.version !== CHATS_VERSION) {
+    scrubbedOnLoad = true;
+    return;
+  }
+  for (const [id, saved] of Object.entries(db.users) as [string, UserState & { chatFiles?: ChatFiles }][]) {
+    Object.assign(saved, loadChats(id, saved.chatFiles!));
+    delete saved.chatFiles;
+  }
+  if (!sweepChats()) console.warn("[store] could not remove files of deleted chats");
+}
+
+function sealedState(everyChat: boolean): Buffer {
+  const users: Record<string, unknown> = {};
+  for (const [id, state] of Object.entries(db.users)) {
+    const chatFiles = saveChats(id, state, chatId => ({
+      messages: state.messages[chatId] && messageListForStorage(state.messages[chatId]),
+      transcripts: state.transcripts[chatId] && transcriptForDisk(state.transcripts[chatId], state.messages[chatId] ?? []),
+      disclosureEvidence: state.disclosureEvidence?.[chatId],
+    }), everyChat);
+    users[id] = { ...state, messages: undefined, transcripts: undefined, disclosureEvidence: undefined, chatFiles };
+  }
+  return seal("state", "main", Buffer.from(JSON.stringify({ ...db, version: CHATS_VERSION, users })));
 }
 
 function stateForDisk(): string {
@@ -322,15 +336,17 @@ function stateForDisk(): string {
   return JSON.stringify({ ...db, users });
 }
 
-function writeState(preserveCheckpoint = false): void {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
+const stateBytes = (everyChat = false): string | Buffer => isSealed() ? sealedState(everyChat) : stateForDisk();
+
+function writeState(preserveCheckpoint = false, everyChat = false): void {
+  if (saveTimer) clearTimeout(saveTimer.timer);
+  saveTimer = null;
   ensureLoaded();
   privateDir(DATA_DIR);
   if (!preserveCheckpoint) recoverPermissionFile(stateFile());
-  writePrivate(stateFile(), stateBytes());
+  writePrivate(stateFile(), stateBytes(everyChat));
+  // A restrictive copy that is still waiting names the chats as they were when it was made.
+  if (isSealed() && !preserveCheckpoint) removeReplacedChats();
   dirty = false;
 }
 
@@ -338,6 +354,11 @@ export function flush(): void { writeState(); }
 
 export function flushIfDirty(): void {
   if (dirty) flush();
+}
+
+/** The last save of the runtime. It compares every chat, including any that nothing looked up for a while. */
+export function flushBeforeExit(): void {
+  if (dirty || (loaded && isSealed())) writeState(false, true);
 }
 
 export function stagePermissionRecovery(): (commit: boolean) => void {
@@ -353,18 +374,34 @@ export function savePermissions(preserveCheckpoint = false): void {
   writeState(preserveCheckpoint);
 }
 
-export function save(): void {
+function saveWithin(ms: number): void {
   dirty = true;
-  if (isSealed()) return flush();
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => {
+  const due = Date.now() + ms;
+  if (saveTimer && saveTimer.due <= due) return;
+  if (saveTimer) clearTimeout(saveTimer.timer);
+  const timer = setTimeout(() => {
     saveTimer = null;
     try {
       flush();
     } catch (err) {
       console.error("[store] could not save state:", scrubLogMessage(err));
     }
-  }, 200);
+  }, ms);
+  saveTimer = { due, timer };
+}
+
+export function save(): void {
+  if (!isSealed()) return saveWithin(200);
+  dirty = true;
+  flush();
+}
+
+/**
+ * For text that is still streaming in. A save rewrites the profile, so saving every piece would keep the
+ * runtime busy with nothing else. Any other save includes the text, and a stop of the runtime flushes it.
+ */
+export function saveSoon(): void {
+  saveWithin(STREAM_SAVE_MS);
 }
 
 export function user(userId: string = LOCAL_USER): UserState {
@@ -380,9 +417,8 @@ export function user(userId: string = LOCAL_USER): UserState {
 }
 
 /** Take over all spellings of a newly listed toolkit without carrying over unverified grants. */
-function migrateOtherApps(state: UserState, legacy: boolean, missing: Set<AppId>) {
-  const oldSchedule = state.settings.scheduledConnectors ?? {};
-  state.settings.scheduledConnectors = legacy ? {} : oldSchedule;
+function migrateOtherApps(state: UserState, missing: Set<AppId>) {
+  const schedule = (state.settings.scheduledConnectors ??= {});
   const promoted = new Map<AppId, OtherApp[]>();
   state.otherApps = state.otherApps.filter(other => {
     const app = builtInToolkitApp(other.id);
@@ -390,10 +426,10 @@ function migrateOtherApps(state: UserState, legacy: boolean, missing: Set<AppId>
     promoted.set(app, [...(promoted.get(app) ?? []), other]);
     return false;
   });
-  for (const key of Object.keys(oldSchedule)) {
+  for (const key of Object.keys(schedule)) {
     const app = key.startsWith("other:") && builtInToolkitApp(key.slice(6));
     if (!app) continue;
-    delete state.settings.scheduledConnectors[key];
+    delete schedule[key];
     // A missing policy row may have left only its schedule switch behind.
     if (missing.has(app) && !promoted.has(app)) promoted.set(app, []);
     scrubbedOnLoad = true;
@@ -403,7 +439,7 @@ function migrateOtherApps(state: UserState, legacy: boolean, missing: Set<AppId>
   for (const conn of state.connections) {
     const prior = promoted.get(conn.app);
     if (!prior) continue;
-    state.settings.scheduledConnectors[conn.app] = false;
+    schedule[conn.app] = false;
     // A saved installation may coexist with an older alias. Keep the most
     // restrictive choices, including an explicit Off across recovery retries.
     if (prior.some(other => other.access === "off")) {
@@ -429,7 +465,7 @@ function migrateOtherApps(state: UserState, legacy: boolean, missing: Set<AppId>
 }
 
 /** Ensures newly introduced required collections exist on a loaded user state. */
-function migrate(state: UserState, legacy: boolean): void {
+function migrate(state: UserState): void {
   state.folders ??= [];
   state.artifacts ??= [];
   state.memories ??= [];
@@ -539,7 +575,7 @@ function migrate(state: UserState, legacy: boolean): void {
       live: true,
     };
   });
-  migrateOtherApps(state, legacy, missingConnectors);
+  migrateOtherApps(state, missingConnectors);
   if (missingConnectors.size) state.checkRetainedConnectors = [...missingConnectors];
   else delete state.checkRetainedConnectors;
   for (const conn of state.connections) refreshAccountLabels(conn, state.settings.locale);
@@ -563,7 +599,7 @@ export const setResetting = (value: boolean): void => {
 /** Increments on reset so in-flight background work never writes into the fresh state. */
 export const generation = (userId: string): number => generations.get(userId) ?? 0;
 
-/** Reloads the in-memory database from disk (test helper for verifying disk migrations). */
+/** Reloads the in-memory database from disk (test helper for verifying disk migrations). @internal */
 export function _reloadFromDiskForTest(): void {
   loaded = false;
   ensureLoaded();
@@ -639,7 +675,7 @@ export function touchChat(
 
 process.on("beforeExit", () => {
   try {
-    flushIfDirty();
+    flushBeforeExit();
   } catch {
     // Best-effort flush on normal exit.
   }

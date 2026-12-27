@@ -15,7 +15,7 @@ export {
   SLIDE_LAYOUTS,
   SLIDE_WIDTH,
 } from "./presentation/themes.mjs";
-export { isNumericCell, presentationToMarkdown } from "./presentation/markdown.mjs";
+export { isNumericCell } from "./presentation/markdown.mjs";
 
 export function compilePresentation(source) {
   const { title, slides, presentation } = validatePresentationSource(source);

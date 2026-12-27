@@ -5,7 +5,6 @@ import { directAttachmentReader } from "./read-attachments.ts";
 import type { submitMail } from "../../broker/direct-accounts.ts";
 import type { ReadMailBatchEntry, ReadMailBodyResult, downloadMailPart } from "../../broker/direct-mail-transport.ts";
 import { formatRecipients } from "../../../shared/mail-address.ts";
-export { parseSafeRecipients } from "../../../shared/mail-address.ts";
 import { type MailPlacement, type searchMessages } from "./imap-operations.ts";
 import { mailContent, messageIdentity, placementQuery, sendFileIds, submissionContent } from "./mail-authorization.ts";
 import {
@@ -19,10 +18,7 @@ import {
 export {
   type DirectMailAppId,
   isDirectMailApp,
-  resolveMailEndpoints,
   validateLoopbackHost,
-  validateMailHeaderValue,
-  validateMessageId,
   validatePort,
 } from "./mail-rules.ts";
 import { emailBody } from "../../html-text.ts";

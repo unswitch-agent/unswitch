@@ -23,15 +23,8 @@ import { buildSystemPrompt, buildTurnContext } from "../server/engine/prompt.ts"
 import { ToolCatalog } from "../server/engine/tool-catalog.ts";
 import { RunSession, type SystemPromptSection } from "../server/engine/session.ts";
 import { FILE_TOOLS } from "../server/files/tools.ts";
-import {
-  buildLlamaServerArgs,
-  estimateOpenAiPayloadTokens,
-  extractLocalLlmErrorDiagnostics,
-  LocalLlmService,
-  resolveLocalContextSize,
-  resolveLocalIdleUnloadMs,
-  toOpenAiPayload,
-} from "../server/local-llm/service.ts";
+import { buildLlamaServerArgs, LocalLlmService, resolveLocalContextSize, resolveLocalIdleUnloadMs } from "../server/local-llm/service.ts";
+import { buildLocalOpenAiPayload, extractLocalLlmErrorDiagnostics } from "../server/local-llm/openai-payload.ts";
 import { inspectLocalHardware } from "../server/local-llm/hardware.ts";
 import { streamLocalCompletionOverSocket } from "../server/local-llm/sse-stream.ts";
 import { captureWeightsIdentity, verifyWeightsUnchanged } from "../server/models/weights-lock.ts";
@@ -51,6 +44,18 @@ import {
 } from "../shared/local-llm.ts";
 import type { Chat, ModelInfo } from "../shared/types.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+
+const toOpenAiPayload = (...args: Parameters<typeof buildLocalOpenAiPayload>) => buildLocalOpenAiPayload(...args).payload;
+
+/** An estimate of the prompt's size that does not rely on the one the payload builder makes. */
+function estimateOpenAiPayloadTokens(payload: Record<string, unknown>): number {
+  const messages = payload.messages as Record<string, unknown>[];
+  const tools = Array.isArray(payload.tools) ? payload.tools : [];
+  const size = (value: unknown) => typeof value === "string" ? value.length : value === undefined || value === null ? 0 : JSON.stringify(value).length;
+  return messages.reduce((total, m) =>
+    total + 8 + Math.ceil((size(m.content) + size(m.reasoning_content) + size(m.name) + size(m.tool_calls)) / 3.5), 32) +
+    (tools.length ? Math.ceil(size(tools) / 3.5) + 64 : 0);
+}
 
 const GiB = 1024 ** 3;
 

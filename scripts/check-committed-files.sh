@@ -10,7 +10,7 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   server/broker/desktop-command.ts server/broker/desktop-authority.ts server/broker/host-permissions.ts \
   server/guest/verify-bundle.mjs server/guest/verify-bundle.d.mts server/connectors/composio/transport.ts \
   server/connectors/health-consent.ts server/connectors/composio/file-stage.ts server/connectors/composio/dispatch.ts \
-  server/security/http-gateway.ts server/broker/mac-ui.ts server/desktop/observer-binary.ts server/desktop/guardrails.ts tests/NativePolicyChecks.swift \
+  server/security/http-gateway.ts server/broker/mac-ui.ts server/desktop/mac-helper-binary.ts server/desktop/guardrails.ts tests/NativePolicyChecks.swift \
   server/documents/renderer.d.mts shared/http-target.ts tsconfig.tests.json tests/host-permissions.test.ts \
   tests/setup-env.mjs \
   AGENTS.md packaging/mac/licenses/Roboto-OFL.txt packaging/mac/licenses/GPL-2.0.txt \

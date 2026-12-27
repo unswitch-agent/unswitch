@@ -92,25 +92,6 @@ export function computeMaintenanceSuggestions(
   return suggestions;
 }
 
-/** Simple human-readable diff summary between two versions of a learned procedure. */
-export function diffProcedureVersions(
-  prev: LearnedProcedureVersion,
-  next: Pick<LearnedProcedureVersion, "title" | "whenToUse" | "steps" | "requiredCapabilities">,
-): string {
-  const changes: string[] = [];
-  if (prev.title !== next.title) changes.push(`Title: "${prev.title}" → "${next.title}"`);
-  if (prev.whenToUse !== next.whenToUse) changes.push("Updated 'when to use' trigger");
-  const prevStepIds = new Set(prev.steps.map((s) => `${s.id}:${s.instruction}`));
-  const nextStepIds = new Set(next.steps.map((s) => `${s.id}:${s.instruction}`));
-  const added = [...nextStepIds].filter((k) => !prevStepIds.has(k)).length;
-  const removed = [...prevStepIds].filter((k) => !nextStepIds.has(k)).length;
-  if (added || removed) changes.push(`Steps modified: +${added} / -${removed}`);
-  const prevCaps = [...prev.requiredCapabilities].sort().join(",");
-  const nextCaps = [...next.requiredCapabilities].sort().join(",");
-  if (prevCaps !== nextCaps) changes.push("Declared capabilities changed");
-  return changes.length ? changes.join("; ") : "No substantive changes";
-}
-
 /** Produces a sanitized declarative export stripping all chat IDs, project IDs, and grounding excerpts. */
 export function exportLearnedProcedure(
   proc: LearnedProcedureVersion,

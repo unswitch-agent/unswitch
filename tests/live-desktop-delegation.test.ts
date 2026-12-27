@@ -6,7 +6,7 @@ import { buildGeminiLiveSetupMessage } from "../server/broker/gemini-live-protoc
 import { judge } from "../server/connectors/access.ts";
 import { registerModelProvider } from "../server/core/providers.ts";
 import { getLiveAgentBridge, executeLiveAgentDelegation } from "../server/desktop/live-agent-bridge.ts";
-import { LIVE_DESKTOP_FUNCTION_DECLARATIONS, unavailableHooks, isLiveDesktopCallAllowed } from "../server/desktop/live-stream-tools.ts";
+import { LIVE_DESKTOP_FUNCTION_DECLARATIONS, unavailableHooks, liveDesktopDispatch } from "../server/desktop/live-stream-tools.ts";
 import { registerLiveDesktopAgentBridge } from "../server/engine/live-agent-registration.ts";
 import { retry } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
@@ -22,9 +22,9 @@ test("Live offers no undeclared capability, app inventory or delegated desktop p
   const enabled = setup(true);
   assert.match(enabled, /Google Gemini Helium via run_agent_task/);
   assert.match(enabled, /Ask Google Gemini Helium to run a task/);
-  assert.equal(isLiveDesktopCallAllowed({
+  assert.equal(liveDesktopDispatch({
     id: "bad", name: "run_agent_task", args: { task: "Read", allow_desktop_control: true },
-  }), false);
+  }), undefined);
 });
 
 test("Live proposals never prove user intent, including after a failed capture. Return sharing is independent of chat trust", async t => {

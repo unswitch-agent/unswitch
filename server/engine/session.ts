@@ -79,7 +79,7 @@ import type {
 } from "../../shared/types.ts";
 import { extensionEnrollment, getPlugin, hasActiveExtension, lookupDisclosureGranted, notifyPluginsToolStart, notifyPluginsUserPromptWaiting } from "../core/plugins.ts";
 import type { ApprovalRequest, ConnectorTransfer, DesktopCommitApprovalInput, ReadDisclosureRequest, InspectedResponse, Review, ToolContext, ToolImageBlock, ToolOutcome, ToolSpec } from "../core/tools.ts";
-import { clearReviewPayload, emit, findChat, generation, isResetting, newId, save, touchChat, user, type UserState } from "../store/db.ts";
+import { clearReviewPayload, emit, findChat, generation, isResetting, newId, save, saveSoon, touchChat, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { noteAppendSpec, type NoteAppend } from "../docks/note-append.ts";
 
@@ -1047,11 +1047,12 @@ export class RunSession {
     }
     this.textPart.text += delta;
     emit(this.userId, { type: "part.delta", chatId: this.chatId, messageId: this.current.id, partId: this.textPart.id, delta });
-    save();
+    saveSoon();
   }
 
   /** The next text starts a new block (after a tool step, or a new model message). */
   endText(): void {
+    if (this.textPart && this.isLive()) save();
     this.textPart = null;
   }
 
@@ -1072,7 +1073,7 @@ export class RunSession {
     const chunk = delta.length > remaining ? delta.slice(0, remaining) : delta;
     this.thinkingPart.text += chunk;
     emit(this.userId, { type: "part.delta", chatId: this.chatId, messageId: this.current.id, partId: this.thinkingPart.id, delta: chunk });
-    save();
+    saveSoon();
   }
 
   /** Finalizes the active thinking block with its elapsed duration. */

@@ -228,22 +228,21 @@ test("Windows storage RPCs require authenticated, well-formed device keys and fu
   });
   await assert.rejects(bridge.storageSlot("../" + slot, true), /Invalid/);
   await assert.rejects(bridge.storageSlot(slot.toUpperCase(), true), /Invalid/);
-  await assert.rejects(bridge.storageRecovery(code.slice(2), 0), /Invalid/);
-  await assert.rejects(bridge.storageRecovery(null, -1), /Invalid/);
+  await assert.rejects(bridge.storageRecovery(code.slice(2)), /Invalid/);
   assert.equal(requests.length, 0);
   const opened = await bridge.storageSlot(slot, false);
   assert.equal(opened.key.toString("hex"), key);
   assert.equal(opened.status.backend, "windows-dpapi");
-  assert.equal(await bridge.storageRecovery(code, 1234), code);
-  assert.equal(await bridge.storageRecovery(null, 0), code);
+  assert.equal(await bridge.storageRecovery(code), code);
+  assert.equal(await bridge.storageRecovery(null), code);
   assert.deepEqual(requests.map(req => [req.op, JSON.parse(req.body)]), [
     ["storage_slot", { slot, create: false }],
-    ["storage_recovery", { offer: code, bytes: 1234 }],
+    ["storage_recovery", { offer: code, bytes: 0 }],
     ["storage_recovery", { offer: null, bytes: 0 }],
   ]);
   response = { key: key.slice(1), code: key };
   await assert.rejects(bridge.storageSlot(slot, true), /Invalid/);
-  await assert.rejects(bridge.storageRecovery(code, 0), /confirmation failed/);
+  await assert.rejects(bridge.storageRecovery(code), /confirmation failed/);
 });
 
 test("Windows launcher and installers preserve device keys and the legacy key", () => {

@@ -1,5 +1,5 @@
 import { translator } from "../../shared/messages.ts";
-import { observerChildEnv } from "../../server/desktop/observer-binary.ts";
+import { observerChildEnv } from "../../server/desktop/mac-helper-binary.ts";
 import { promisify } from "node:util";
 import type { EventEmitter } from "node:events";
 import { type BrokerChildHandle, getBrokerClient } from "../../server/broker/client.ts";
@@ -51,7 +51,6 @@ export type WindowScreenshotOutcome =
 
 /** System tools are always called by absolute path, never resolved through PATH. */
 const PS_BIN = "/bin/ps";
-export { verifyObserverBinary } from "../../server/desktop/observer-binary.ts";
 
 /**
  * Pure-Node fallback to determine the macOS app name that System Settings -> Privacy & Security

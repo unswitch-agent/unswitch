@@ -132,18 +132,6 @@ function estimateMessageTokens(msg: Record<string, unknown>): number {
   return 8 + Math.ceil(chars / 3.5);
 }
 
-export function estimateOpenAiPayloadTokens(payload: {
-  messages?: unknown;
-  tools?: unknown;
-}): number {
-  const messages = Array.isArray(payload.messages) ? (payload.messages as Record<string, unknown>[]) : [];
-  const tools = Array.isArray(payload.tools) ? payload.tools : [];
-  let total = 32;
-  for (const m of messages) total += estimateMessageTokens(m);
-  if (tools.length > 0) total += Math.ceil(JSON.stringify(tools).length / 3.5) + 64;
-  return total;
-}
-
 function trimToolContent(msg: Record<string, unknown>, targetChars: number, note: string): boolean {
   if (typeof msg.content !== "string" || msg.content.length <= targetChars) return false;
   msg.content = `${msg.content.slice(0, targetChars)}\n${note}`;
@@ -423,14 +411,4 @@ export function buildLocalOpenAiPayload(
     }
   }
   return { payload, compacted, estimatedTokensBefore, estimatedTokensAfter };
-}
-
-export function toOpenAiPayload(
-  spec: LocalLlmSpec,
-  context: Context,
-  options: Record<string, unknown>,
-  stream: boolean,
-  ctxSize = spec.contextWindow,
-): Record<string, unknown> {
-  return buildLocalOpenAiPayload(spec, context, options, stream, ctxSize).payload;
 }

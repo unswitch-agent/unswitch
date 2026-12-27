@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { forgetLocal, readDrafts, REQUEST_KEY_STORAGE, startedOver, STORAGE_KEYS, writeDrafts } from "../src/lib/storage.ts";
+import { storageKey } from "../shared/brand.ts";
+import { setBrowserValue } from "../src/lib/browserData.ts";
+import { forgetLocal, readDrafts, REQUEST_KEY_STORAGE, startedOver, STORAGE_KEYS } from "../src/lib/storage.ts";
 
 it("keeps the authenticated session when bootstrap detects a new install and clears it on explicit reset", (t) => {
   class BrowserStorage {
@@ -18,7 +20,7 @@ it("keeps the authenticated session when bootstrap detects a new install and cle
   });
 
   assert.equal(startedOver("first-install"), false);
-  writeDrafts({ chat: "old draft" });
+  void setBrowserValue(storageKey("drafts"), JSON.stringify({ chat: "old draft" }));
   storage.setItem(STORAGE_KEYS.theme, "dark");
   storage.setItem(REQUEST_KEY_STORAGE, "newly-issued-key");
 

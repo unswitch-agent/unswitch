@@ -4,16 +4,14 @@ import { commitPermission, commitWithHostApproval } from "../store/permission-co
 import { invalidatePendingSends, permissionRevision } from "../security/permission-revision.ts";
 import type { ApprovalRequest } from "../core/tools.ts";
 import { expand } from "./picker.ts";
-export { browse } from "./picker.ts";
 import path from "node:path";
 import type { FolderGrant, ScheduledFolderPolicy } from "../../shared/types.ts";
 import { listDirectSecrets } from "../connectors/direct/store.ts";
 import { emit, newId, user, type UserState } from "../store/db.ts";
 import { bestGrant, inGitFolder, inside, insideFolded, isAlwaysDenied, isSecretFile, realTarget, unshareable } from "./paths.ts";
-import { icloudRestrictedRoots, scheduledRestrictedRoots } from "./restricted-roots.ts";
 import { resetFileHelper } from "./sandbox/index.ts";
 
-export { icloudRestrictedRoots, realTarget, scheduledRestrictedRoots, unshareable };
+export { realTarget, unshareable };
 
 /** Shared location guardrails enforced before any path is sent to the confined file worker. */
 export function assertAccessibleHostPath(target: string): void {

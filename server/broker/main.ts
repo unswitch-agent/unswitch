@@ -26,6 +26,7 @@ import { detectProcessSandboxEngine, spawnWrapped, verifyRuntimeSandbox, wrapRun
 import { isInheritedPipe, takeLauncherSecret, takeStdinMasterKey } from "../security/secret-pipe.ts";
 import { DATA_DIR } from "../store/data-dir.ts";
 import { rejectVaultOverlap } from "../store/profile-files.ts";
+import { OlderProfileError } from "../store/profile-setup.ts";
 import { unlockProfile } from "../store/profile.ts";
 import { prepareChildVolumes } from "./child-volumes.ts";
 import { hostOptions } from "./storage-setup.ts";
@@ -46,6 +47,7 @@ const RUNTIME_LOG_PREFIX = "[runtime] ";
 
 export const SDK_PROVIDER_ORIGINS: ReadonlySet<string> = new Set([
   "https://api.anthropic.com",
+  "https://api.mistral.ai",
   "https://api.openai.com",
   "https://auth.openai.com",
   "https://chatgpt.com",
@@ -180,8 +182,12 @@ export async function runBrokerSupervisor(): Promise<void> {
     profile = await unlockProfile(dataDir,hostOptions(dataDir,stdinMasterKey,winHostBridge));
     volumes = prepareChildVolumes(dataDir,profile.volumeKey);
     profile.volumeKey.fill(0);
-  } catch {
+  } catch (error) {
     if (runtimeTmp) safeRmTree(runtimeTmp);
+    if (error instanceof OlderProfileError) {
+      console.error(error.message);
+      process.exit(79);
+    }
     console.error("Storage locked. Unlock the key store, confirm recovery setup or use unswitch storage recover.");
     process.exit(78);
   }
@@ -203,7 +209,6 @@ export async function runBrokerSupervisor(): Promise<void> {
     dataDir,
     launcherSecret,
     profileKey: profile.vaultKey,
-    storageReady: profile.finishMigration,
     runtimeReady: recordRuntimeReady,
     isolation,
     tailscale,

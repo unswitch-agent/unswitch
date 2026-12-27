@@ -5,7 +5,6 @@ import { signInSettled } from "../renewal.ts";
 import {
   claudeCodeModels,
   claudeCodeProviderInfo,
-  isClaudeCodeLinked,
   signOutClaudeCode,
   startClaudeCodeSignIn,
   syncClaudeCodeLinkedFromBroker,
@@ -21,7 +20,6 @@ export {
   claudeCodeModels,
   clearRunFiles,
   forgetAllClaudeSessions,
-  isClaudeCodeLinked,
   completeClaudeCode,
   verifyClaudeCode,
   signOutClaudeCode,

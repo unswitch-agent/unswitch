@@ -8,7 +8,7 @@ import { useOpenedDock } from "@/features/canvas/opened-dock";
 import { api } from "@/lib/api";
 import { greeting } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
-import { attempt, useApp } from "@/lib/store";
+import { attempt, showChat, useApp } from "@/lib/store";
 import { useVoiceCovers } from "@/lib/voiceLayout";
 import type { Attachment, ChatMessage } from "@shared/types";
 import { ArrowDown, ArrowRight, BrainCircuit, CalendarClock, FolderClosed, FolderInput, MessageSquareDashed, PanelRight, PanelRightClose, X } from "lucide-react";
@@ -22,7 +22,7 @@ import { ModelPicker } from "./ModelPicker";
 import { NewChatComposer } from "./NewChatComposer";
 import { PENDING_REVIEW, useChatScroll } from "./useChatScroll";
 
-const MoveChatToProjectModal = lazyImport(() => import("@/features/projects/MoveChatModals"), (m) => m.MoveChatToProjectModal);
+const MoveChatsToProjectModal = lazyImport(() => import("@/features/projects/MoveChatModals"), (m) => m.MoveChatsToProjectModal);
 const AgentActivityPanel = lazyImport(() => import("./AgentActivityPanel"), (m) => m.AgentActivityPanel);
 const ChatToScheduleModal = lazyImport(() => import("@/features/schedules/ScheduleTaskModal"), (m) => m.ChatToScheduleModal);
 
@@ -152,12 +152,14 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
 
   useEffect(() => {
     let cancelled = false;
+    const leave = showChat(chatId);
     void useApp
       .getState()
       .loadChat(chatId)
       .then((found) => !cancelled && setMissing(!found));
     return () => {
       cancelled = true;
+      leave();
     };
   }, [chatId]);
 
@@ -332,7 +334,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
       )}
       {chat && movingProject && (
         <Suspense fallback={null}>
-          <MoveChatToProjectModal chat={chat} onClose={() => setMovingProject(false)} />
+          <MoveChatsToProjectModal chats={[chat]} onClose={() => setMovingProject(false)} />
         </Suspense>
       )}
       {chat && scheduling && (

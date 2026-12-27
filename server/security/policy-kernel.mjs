@@ -42,6 +42,7 @@ function loadExports() {
   return cachedExports;
 }
 
+/** Loads and checks the kernel. Only tests use this. @internal */
 export function isPolicyKernelLoaded() {
   return Boolean(loadExports());
 }

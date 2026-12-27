@@ -88,6 +88,7 @@ chatRoutes.post("/chats/batch-delete", async (c) => {
 
   for (const id of ids) {
     forgetTodayChat(uid, id);
+    scrubLearningForDeletedSource(uid, { chatId: id });
     emit(uid, { type: "chat.removed", chatId: id });
   }
 

@@ -4,7 +4,7 @@ import { getBrokerClient } from "../broker/client.ts";
 import { user } from "../store/db.ts";
 import { liveTodayScope } from "../today/store.ts";
 import { prepareAndPersistEffect, settleEffectOutcome } from "./effects.ts";
-import { createJobOccurrence, syncLegacyDefinitions, updateJobOccurrence } from "./store.ts";
+import { createJobOccurrence, goalJobId, syncJobDefinitions, updateJobOccurrence } from "./store.ts";
 
 export function prepareDelivery(userId: string, chat: Chat, payload: unknown) {
   const state = user(userId);
@@ -12,8 +12,8 @@ export function prepareDelivery(userId: string, chat: Chat, payload: unknown) {
   if (action?.kind !== "send") return;
   const goal = state.today?.goals.find(g => g.lastChatId === chat.id);
   if (!goal || goal.actionStatus) throw new Error("No pending delivery.");
-  syncLegacyDefinitions(userId);
-  const run = createJobOccurrence(userId, "job_goal_" + goal.id, "delivery", {
+  syncJobDefinitions(userId);
+  const run = createJobOccurrence(userId, goalJobId(goal.id), "delivery", {
     initialState: "running", sourceChatId: chat.id,
   });
   if (!run?.created || run.blockedReason) throw new Error("Check the previous submission before continuing.");
@@ -32,7 +32,7 @@ export function finishDelivery(userId: string, effectId: string, confirmed: bool
   if (!confirmed || !effect) return;
   const state = user(userId);
   const run = state.jobs?.occurrences.find(o => o.runId === effect.runId);
-  const goal = state.today?.goals.find(g => "job_goal_" + g.id === run?.jobId && g.lastChatId === run?.sourceChatId);
+  const goal = state.today?.goals.find(g => goalJobId(g.id) === run?.jobId && g.lastChatId === run?.sourceChatId);
   if (goal && (goal.actionStatus === "pending" || goal.actionStatus === "uncertain")) {
     goal.actionStatus = "confirmed";
     goal.progress = translator(state.settings.locale)("today.submitted");

@@ -28,10 +28,10 @@ const {
   inside,
   insideFolded,
   isAlwaysDenied,
-  isAutoRunOrScript,
   isSecretFile,
   realTarget,
 } = await import("../server/files/paths.ts");
+const { isAutoRunOrScript } = await import("../server/files/rules.mjs");
 const { FILE_TOOLS, reviewedFile } = await import("../server/files/tools.ts");
 const { DATA_DIR, defaultDataDir, user } = await import("../server/store/db.ts");
 
@@ -730,7 +730,8 @@ describe("a bare Git repository cannot be written into or assembled without a ca
     const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
-    const { inGitFolder, isAutoRunOrScript, looksLikeGitStorage } = await import("../server/files/paths.ts");
+    const { inGitFolder } = await import("../server/files/paths.ts");
+    const { isAutoRunOrScript, looksLikeGitStorage } = await import("../server/files/rules.mjs");
     const root = mkdtempSync(join(tmpdir(), "usw-bare-"));
     try {
       // By name: the usual `<project>.git` folder.

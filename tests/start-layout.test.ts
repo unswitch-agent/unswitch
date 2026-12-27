@@ -116,7 +116,7 @@ describe("Start on the server", () => {
   it("counts jobs the way the Today page sorts them", async () => {
     const { computeJobInboxSummary, createJobDefinition, createJobOccurrence } = await import("../server/jobs/store.ts");
     const { classifyTodayInbox } = await import("../shared/today-inbox.ts");
-    const states: JobState[] = ["queued", "running", "verifying", "waiting-approval", "waiting-input", "backoff", "paused", "blocked", "failed", "uncertain", "completed"];
+    const states: JobState[] = ["queued", "running", "waiting-approval", "paused", "blocked", "failed", "uncertain", "completed"];
     for (const state of states) {
       const profile = db.resetUser(db.LOCAL_USER);
       const { jobId } = createJobDefinition(db.LOCAL_USER, { origin: "manual", projectId: null, title: "Weekly update", goal: "Draft it", trigger: { kind: "manual" } });

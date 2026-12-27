@@ -177,7 +177,7 @@ A dock belongs to Personal or one project. Save layout and calculator changes 50
 
 ### Storage
 
-Store each dock as its own encrypted blob with [`writeBlob`](../server/store/sealed-blobs.ts) in a new `docks` folder, and add that folder to the [profile file registry](../server/store/profile-files.ts). Keep only the dock list in `state.enc`. Write the blob before the list entry, and remove unlisted blobs at startup. Every save of `state.enc` rewrites the whole file, chats included, so frequent slider changes don't belong there.
+Store each dock as its own encrypted blob with [`writeBlob`](../server/store/sealed-blobs.ts) in a new `docks` folder, and add that folder to the [profile file registry](../server/store/profile-files.ts). Keep only the dock list in `state.enc`. Write the blob before the list entry, and remove unlisted blobs at startup. Every save of `state.enc` rewrites the whole file, so frequent slider changes don't belong there.
 
 Include docks in migration, backup, restore, reset and project deletion. The readable export holds them too. A panel holds only a note's path, the ID of a file, a hidden mark or the values of a calculator, which is less than the chats beside it reveal. Import checks each dock like a saved one and leaves a file panel empty when its file is missing.
 

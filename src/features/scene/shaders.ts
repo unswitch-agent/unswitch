@@ -10,7 +10,7 @@ const COMMON = `
 precision highp float; precision highp int;
 uniform int uN; uniform vec4 uA[${MAX}]; uniform vec4 uB[${MAX}]; uniform vec3 uC[${MAX}];
 uniform vec4 uU[3]; uniform vec4 uK[3]; uniform vec3 uUc[3];
-uniform vec2 uD; uniform vec2 uView; uniform float uTop, uSoft, uWall, uT, uDim, uRead, uPixel; uniform vec3 uSun, uAmb, uL, uEye, uBg0, uBg1; uniform vec4 uFade;
+uniform vec2 uD; uniform vec2 uView; uniform float uTop, uSoft, uWall, uT, uDim, uRead, uRush, uPixel; uniform vec3 uSun, uAmb, uL, uEye, uBg0, uBg1; uniform vec4 uFade;
 uniform sampler2D uCookie, uGrain; uniform vec4 uCk;
 float sdB(vec2 p, vec2 h, float r){ vec2 q = abs(p) - h + r; return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r; }
 float sdL(vec2 p, vec4 u){ p -= u.xy; return p.y < 0. ? length(vec2(abs(p.x) - u.z, max(-p.y - u.w, 0.))) : abs(length(p) - u.z); }
@@ -32,9 +32,10 @@ float open(vec3 P, int me, int meU){
   }
   return max(v, 0.);
 }
-float cookie(vec3 P){
+/* The window can be out of focus. The smaller copies of its picture have the same light in all, with softer edges. */
+float cookie(vec3 P, float blur){
   vec2 q = (P.xy + uD * (P.z - uWall) - uCk.xy) / uCk.zw; vec2 s = vec2(sin(uT * .9 + q.y * 9.), cos(uT * .7 + q.x * 7.)) * .007;
-  /* Where people read, the shadows are lighter. */ return mix(texture(uCookie, q).r * texture(uCookie, q + s).g, 1., .3 * uRead);
+  /* Where people read, the shadows are lighter. */ return mix(textureLod(uCookie, q, blur).r * textureLod(uCookie, q + s, blur).g, 1., .3 * uRead);
 }
 vec3 neon(vec2 p){ vec3 c = vec3(0.); for (int i = 0; i < 3; i++) { float d = max(sdL(p, uU[i]) - uK[i].x, 0.); c += uUc[i] * (.95 * exp(-d / 13.) + .5 * exp(-d / 58.) + .17 * exp(-d / 210.)); } return c; }
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -56,7 +57,7 @@ void main(){
   float t = length((P.xy - vec2(-.22 * uView.x, -.5 * uView.y - 112.)) / vec2(1.5 * uView.x, 544.)); c = mix(uBg0, uBg1, clamp(t, 0., 1.));
   c *= 1. - .30 * (1. - mix(1., open(P, -1, -1), f)) - .10 * a;
 #elif LOOK == 2
-  vec3 n = normalize(vec3((g.rg - .5) * .42, 1.)); float v = mix(1., open(P, -1, -1), f) * cookie(P);
+  vec3 n = normalize(vec3((g.rg - .5) * .42, 1.)); float v = mix(1., open(P, -1, -1), f) * cookie(P, 0.);
   c = uBg1 * (uAmb * (1. - .42 * a) + uSun * v * max(dot(n, uL), 0.) / uL.z) * (.985 + .03 * g.b);
 #else
   float rough = .8 + .4 * g.b + (g.r - .5) * .5; c = uBg1 * (.8 + .4 * g.b) + neon(P.xy) * .34 * (1. - .5 * uRead) * rough + spill * .16 * rough;
@@ -91,7 +92,7 @@ void main(){
   c = mix(col, dusk, g * vE.y * (1. - hand)) * mix(1., .80 + .2 * open(P, vI, uMeU), 1. - hand);
   c = mix(c, c * (.62 - .34 * N.y) + max(-N.y, 0.) * .10 * (.2 + col), smoothstep(.02, .8, side));
 #elif LOOK == 2
-  float v = open(P, vI, uMeU) * cookie(P); if (vI >= 0) v = mix(.30, 1., v); v = mix(v, 1., hand);
+  float v = open(P, vI, uMeU) * cookie(P, vI < 0 ? 0. : 7. * uRush); if (vI >= 0) v = mix(.30, 1., v); v = mix(v, 1., hand);
   float low = mix(1., mix(.42, 1., clamp((P.z - uWall) / 46., 0., 1.)), side);
   vec3 amb = uAmb * mix(1., .80 - .45 * N.y, side) * low; float ndl = clamp(dot(N, uL) / uL.z, 0., 1.7);
   c = col * (amb + uSun * v * ndl);

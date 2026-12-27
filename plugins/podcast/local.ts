@@ -3,6 +3,7 @@
 import { writeAudioFile } from "../../server/store/audio.ts";
 import { hasSynthesisReady, localVoiceLocale, PODCAST_VOICES_BY_LOCALE, prepareVoice, speak, voiceStatus } from "../../server/voice/engine.ts";
 import { encodeMp3Async } from "../../server/voice/mp3.ts";
+import { splitSentences } from "../../shared/voice-speech.ts";
 import { cleanSpokenText } from "./sanitize.ts";
 import type { Recording, Turn } from "./types.ts";
 
@@ -42,14 +43,13 @@ const PAUSE_TURN_MS = 380;
 
 /** Splits one turn into pieces short enough to be spoken cleanly, preferring sentence boundaries. */
 export function chunks(text: string): string[] {
-  const sentences = text.match(/[^.!?…]+[.!?…]+["')\]]*|[^.!?…]+$/g) ?? [text];
   const out: string[] = [];
   let current = "";
   const push = () => {
     if (current.trim()) out.push(current.trim());
     current = "";
   };
-  for (const sentence of sentences.map((s) => s.trim()).filter(Boolean)) {
+  for (const sentence of splitSentences(text)) {
     if (sentence.length > CHUNK_CHARS) {
       push();
       let rest = sentence;

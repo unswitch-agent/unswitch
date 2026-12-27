@@ -472,6 +472,8 @@ export async function runSupervisor(opts = {}) {
     if (!stopping) {
       if (state === "starting" && code === 78) {
         logger.note("Storage locked. Unlock the key store or use unswitch storage recover.");
+      } else if (state === "starting" && code === 79) {
+        logger.note("This profile is from Unswitch 0.1.3 or earlier. Open it once with Unswitch 0.1.22, then update again.");
       } else {
         logger.note(`runtime exited unexpectedly (${sig || `code ${code}`})`);
       }

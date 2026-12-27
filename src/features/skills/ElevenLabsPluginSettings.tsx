@@ -2,58 +2,85 @@
 // Reuses the single encrypted ElevenLabs API key configured in Settings → Voice so users never
 // have to enter their key more than once.
 
+import { DISCLOSURE_TRUST_OWNERS } from "@shared/consent-registry";
 import type { DisclosurePolicy } from "@shared/types";
+import type { ElevenLabsPluginStatus } from "@shared/voice";
 import { CircleAlert, CircleCheck, ExternalLink, Settings } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useCallback, useId, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, cn, SecretInput, Spinner } from "@/design/ui";
 import { DisclosurePolicyControl } from "@/features/connections/DisclosurePolicyControl";
 import { disclosureTrustControlId } from "@/features/connections/consentControls";
+import { usePluginStatus } from "@/features/skills/usePluginStatus";
+import { apiRequest } from "@/lib/api";
 import { type MessageKey, useT } from "@/lib/i18n";
+import { useApp } from "@/lib/store";
 
 const ELEVENLABS_KEYS_URL = "https://elevenlabs.io/app/developers/api-keys";
 
-export interface ElevenLabsSharedStatus {
-  disclosurePolicy: DisclosurePolicy;
-  elevenLabs: { connected: boolean; keyHint?: string };
-}
-
-interface ElevenLabsPluginSettingsProps {
+interface ElevenLabsPluginSettingsProps<Status> {
+  pluginId: "music" | "standup";
   titleKey: MessageKey;
   hintKey: MessageKey;
   extraNoteKey?: MessageKey;
-  status: ElevenLabsSharedStatus;
-  enabled: boolean;
-  busy: boolean;
-  problem: string | null;
-  onSaveKey: (key: string) => Promise<boolean>;
-  onChangeDisclosure: (policy: DisclosurePolicy) => Promise<void>;
-  children?: ReactNode;
+  connectedKey: MessageKey;
+  /** The plugin's own choices. `save` shows the message once the choice is saved. */
+  children?: (panel: { status: Status; disabled: boolean; save: (body: Partial<Status>, saved: MessageKey) => void }) => ReactNode;
 }
 
-export function ElevenLabsPluginSettings({
+export function ElevenLabsPluginSettings<Status extends ElevenLabsPluginStatus>({
+  pluginId,
   titleKey,
   hintKey,
   extraNoteKey,
-  status,
-  enabled,
-  busy,
-  problem,
-  onSaveKey,
-  onChangeDisclosure,
+  connectedKey,
   children,
-}: ElevenLabsPluginSettingsProps) {
+}: ElevenLabsPluginSettingsProps<Status>) {
   const t = useT();
   const navigate = useNavigate();
   const keyId = useId();
   const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const settings = useApp((s) => s.settings);
+  const plugin = useApp((s) => s.plugins.find((p) => p.id === pluginId));
+  const enabled = !plugin || plugin.state === "ready";
+  const load = useCallback(() => apiRequest<Status>("GET", `/plugins/${pluginId}/status`), [pluginId]);
+  const { status, setStatus, fallback } = usePluginStatus(load, [plugin, settings]);
+  if (!status) return fallback;
+
+  const change = async (request: () => Promise<Status>, failed: MessageKey, saved?: MessageKey) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      setStatus(await request());
+      if (saved) useApp.getState().toast(t(saved), "ok");
+      return true;
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : t(failed));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const post = (body: object) => () => apiRequest<Status>("POST", `/plugins/${pluginId}/settings`, body);
+
+  const changeDisclosure = (policy: DisclosurePolicy) => {
+    if (busy || policy === status.disclosurePolicy || (policy === "trust" && !enabled)) return;
+    const [method, path] = DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints[pluginId];
+    void change(
+      policy === "ask"
+        ? () => apiRequest<Status>(method, path)
+        : post({ disclosurePolicy: policy }),
+      "podcast.saveError",
+    );
+  };
   const connected = status.elevenLabs.connected;
 
   const submitKey = async () => {
     const trimmed = key.trim();
     if (!enabled || !trimmed) return;
-    const ok = await onSaveKey(trimmed);
-    if (ok) setKey("");
+    if (await change(post({ key: trimmed }), "podcast.checkError", connectedKey)) setKey("");
   };
 
   return (
@@ -75,10 +102,10 @@ export function ElevenLabsPluginSettings({
               label={`ElevenLabs · ${t("disclosure.sensitiveCheck")}`}
               value={status.disclosurePolicy}
               disabled={busy}
-              onChange={(policy) => void onChangeDisclosure(policy)}
+              onChange={changeDisclosure}
             />
           ) : (
-            <Button size="sm" disabled={busy} onClick={() => void onChangeDisclosure("ask")}>
+            <Button size="sm" disabled={busy} onClick={() => changeDisclosure("ask")}>
               {t("sensitive.revoke")}
             </Button>
           )}
@@ -110,7 +137,11 @@ export function ElevenLabsPluginSettings({
               </Button>
             </div>
 
-            {children}
+            {children?.({
+              status,
+              disabled: busy || !enabled,
+              save: (body, saved) => void change(post(body), "podcast.saveError", saved),
+            })}
 
             <div data-consent-control={disclosureTrustControlId("plugin")} className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
               <div className="min-w-0 flex-1 basis-48">
@@ -118,7 +149,7 @@ export function ElevenLabsPluginSettings({
                 <p className="text-xs text-ink-3">{t("disclosure.audioPluginHint")}</p>
               </div>
               {!enabled && status.disclosurePolicy === "trust" ? (
-                <Button size="sm" disabled={busy} onClick={() => void onChangeDisclosure("ask")}>
+                <Button size="sm" disabled={busy} onClick={() => changeDisclosure("ask")}>
                   {t("sensitive.revoke")}
                 </Button>
               ) : (
@@ -126,7 +157,7 @@ export function ElevenLabsPluginSettings({
                   label={`ElevenLabs · ${t("disclosure.sensitiveCheck")}`}
                   value={status.disclosurePolicy}
                   disabled={busy || !enabled}
-                  onChange={(policy) => void onChangeDisclosure(policy)}
+                  onChange={changeDisclosure}
                 />
               )}
             </div>

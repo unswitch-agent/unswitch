@@ -12,7 +12,7 @@ import {
 } from "../plugins/music/prompt.ts";
 import { musicPlugin } from "../plugins/music/server.ts";
 import { podcastPlugin } from "../plugins/podcast/server.ts";
-import { setPodcastVoice } from "../plugins/podcast/settings.ts";
+import { podcastVoice } from "../plugins/podcast/settings.ts";
 import { STANDUP_MANIFEST, standupInstructions } from "../plugins/standup/manifest.ts";
 import {
   batchDialogueInputs,
@@ -380,7 +380,7 @@ describe("Shared ElevenLabs key lifecycle, Standup Comedy, and Music Generator p
         const local = await session("local", true);
         assert.equal(await local.gate("local", tool, args), null);
         assert.equal(local.stoppedFor, undefined);
-        assert.ok((await setPodcastVoice(pluginContextFor(LOCAL_USER, pluginId), "hyper")).ok);
+        assert.ok((await podcastVoice.save(pluginContextFor(LOCAL_USER, pluginId), { quality: "hyper" })).ok);
       }
       const checkStopped = async (id: string) => {
         const run = await session(id, true);

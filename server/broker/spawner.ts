@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { findExistingObserverBinary, observerChildEnv, resolveObserverBinary } from "../desktop/observer-binary.ts";
+import { observerBinary, observerChildEnv } from "../desktop/mac-helper-binary.ts";
 import { locateAgentDesktopOnHost } from "../desktop/agent-desktop-parse.ts";
 import { validateLocalLlmUrl } from "../desktop/guardrails.ts";
 import { BRAND, envName, ownPorts } from "../../shared/brand.ts";
@@ -707,7 +707,7 @@ export class BrokerSpawner {
         requireChildVolume(this.deps.dataDir, "work");
         const dir = brokerDirectory(path.join(this.deps.dataDir, "child-work", "observer-code"));
         const resolved =
-          profile.action === "status" ? { path: await findExistingObserverBinary(dir) } : await resolveObserverBinary(dir);
+          profile.action === "status" ? { path: await observerBinary.findExisting(dir) } : await observerBinary.resolve(dir);
         if (!resolved.path) throw new Error(resolved.error ?? "The macOS observer is not installed.");
         const currentPolicy = hostPermissions.observerPolicy;
         const currentDesktop = hostPermissions.desktopEnabled;
