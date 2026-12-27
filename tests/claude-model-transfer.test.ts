@@ -17,6 +17,7 @@ import { setClaudeCodeLinked } from "../server/engine/claude-code/auth.ts";
 import { MCP_SERVER, TOOL_PREFIX } from "../server/engine/claude-code/cli.ts";
 import { claudeCodeMcp, registerActiveRun, unregisterActiveRun } from "../server/engine/claude-code/mcp-server.ts";
 import { runClaudeCode, runClaudeCodeTurn } from "../server/engine/claude-code/runner.ts";
+import { friendlyRunError } from "../server/engine/errors.ts";
 import { registerPiProviders } from "../server/engine/models.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { PORT } from "../server/security/gate.ts";
@@ -265,6 +266,49 @@ for (const decision of ["approve", "deny"] as const) {
     assert.partialDeepStrictEqual(state.transcripts[chat.id], [{ role: "user", content: task }]);
   });
 }
+
+test("a dropped Claude Code connection is tried once more and then explained as a connection problem", { timeout: 15_000 }, async t => {
+  const drops = [true, false, true, true];
+  let turns = 0;
+  const previous = _setBrokerClientForTest({
+    call: async () => true,
+    spawnSandboxed: async ({ invocation }: { invocation: ClaudeInvocation }) => {
+      const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill() {} });
+      child.stdin.resume();
+      child.stdin.once("end", () => {
+        if (invocation.action !== "turn") {
+          child.stdout.write(invocation.action === "version" ? "1.0.0" : '{"loggedIn":true}');
+          child.emit("close", 0);
+          return;
+        }
+        child.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: invocation.session, tools: [], mcp_servers: [] }) + "\n");
+        const dropped = drops[turns++];
+        child.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: dropped,
+          result: dropped ? "API Error: Unable to connect to API (ECONNRESET) for person@example.test" : "" }) + "\n");
+        child.emit("close", dropped ? 1 : 0);
+      });
+      return child;
+    },
+  } as unknown as BrokerClient);
+  const model = { provider: "claude-code", id: "sonnet", name: "Claude" };
+  const session = new RunSession(LOCAL_USER, { id: "claude-dropped", title: "Fixture", model, createdAt: 1, updatedAt: 1,
+    projectId: null, privateSources: [], running: false, memoryPaused: true, preview: "", pinned: false, waiting: null }, model, []);
+  session.begin();
+  t.after(async () => {
+    session.stop();
+    await setClaudeCodeLinked(false);
+    _setBrokerClientForTest(previous);
+  });
+  await setClaudeCodeLinked(true);
+  const request = { prompt: "Hello", modelId: "sonnet", systemPrompt: "Fixture" };
+  assert.equal((await runClaudeCode(session, request)).failure, undefined);
+  assert.equal(turns, 2);
+  const { failure, diagnostics } = await runClaudeCode(session, request);
+  assert.equal(turns, 4);
+  assert.ok(failure);
+  assert.doesNotMatch(failure, /person@example\.test/);
+  assert.equal(friendlyRunError("Claude Code", failure, diagnostics).title, "Connection to Claude Code failed");
+});
 
 test("fresh-turn requests parse and removed resume field is rejected", async () => {
   const { parseClaudeInvocation, claudeCommand } = await import("../server/broker/claude-invocation.ts");
