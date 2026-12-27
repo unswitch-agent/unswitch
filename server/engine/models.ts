@@ -90,6 +90,7 @@ const CURATED: Record<string, Curated[]> = {
     { id: "google/gemini-3.5-flash-lite", note: "Lowest-cost fast Gemini model; use low thinking for multi-step desktop tasks." },
     { id: "openai/gpt-6.1-terra", note: "Fast, lower-cost OpenAI model tuned for Computer Use." },
     { id: "~anthropic/claude-sonnet-latest" },
+    { id: "anthropic/claude-haiku-5.5", note: "Quickest Claude replies at the lowest cost." },
     { id: "~openai/gpt-sol-latest" },
     { id: "openrouter/auto", note: "Lets OpenRouter pick a model for each request." },
   ],
@@ -352,6 +353,7 @@ async function piProviderInfo(copy: ProviderCopy): Promise<ProviderInfo> {
     if (!endpoints?.modelIds?.includes(OPENROUTER_HELIUM_ID)) {
       available = available.filter(m => m.id !== OPENROUTER_HELIUM_ID);
     }
+    available = available.map(m => endpoints?.modelIds?.includes(m.id) ? { ...m, noRetention: true } : m);
   }
   const { order: _order, ...infoCopy } = copy;
   return {
