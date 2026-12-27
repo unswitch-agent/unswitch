@@ -26,6 +26,7 @@ import { BRAND, envName, ownPorts } from "../../shared/brand.ts";
 import { defaultAgentDesktopInstallCommand, detectHostPlatform } from "../../shared/host-platform.ts";
 import { findObsidianRoot, notesFolderOutsideData } from "../files/notes-roots.ts";
 import { alwaysDenied, deniedForBuiltinNotes, hasUnsafePathChars, realTarget, unshareable } from "../files/paths.ts";
+import { MAX_EXTRA_RESTRICTIONS } from "../files/sandbox/types.ts";
 import { DATA_DIR } from "../store/data-dir.ts";
 import { brokerDirectory } from "../store/private.ts";
 import { EMBEDDING_DTYPE, EMBEDDING_ENGINE, EMBEDDING_MODEL } from "../memory/config.mjs";
@@ -69,7 +70,6 @@ const ML_WORKERS = {
 const MAX_GRANTS = 64;
 const MAX_PATH_CHARS = 4096;
 const MAX_NOTES_ROOTS = 4;
-const MAX_EXTRA_RESTRICTIONS = 16;
 const MAX_ARGS = 256;
 const MAX_ARG_CHARS = 512 * 1024;
 

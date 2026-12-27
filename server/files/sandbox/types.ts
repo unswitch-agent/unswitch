@@ -2,6 +2,9 @@ import type { FolderGrant, SandboxEngine, SandboxLevel } from "../../../shared/t
 
 export type GrantSpec = Pick<FolderGrant, "path" | "mode">;
 
+/** How many closed and how many read-only folders the broker accepts for one file helper. */
+export const MAX_EXTRA_RESTRICTIONS = 16;
+
 export interface SandboxStatus {
   /** "os": kernel sandbox verified; "blocked": fail-closed (file tools disabled). */
   level: SandboxLevel;

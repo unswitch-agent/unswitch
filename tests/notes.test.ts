@@ -316,6 +316,86 @@ describe("hierarchical Markdown notes store, security confinement, and memory sy
     }
   });
 
+  it("keeps a subfolder whose access is off closed while the folder around it stays shared", async () => {
+    const { LOCAL_USER, user } = await import("../server/store/db.ts");
+    const { resolveNotesWorker } = await import("../server/notes/store.ts");
+    const { addVerifiedFolder, patchFolder, reconcileFoldersWithBroker, removeFolder, usableGrants } = await import("../server/files/grants.ts");
+    const { fileRequest } = await import("../server/files/sandbox/index.ts");
+    const state = user(LOCAL_USER);
+    const previous = state.settings.notes;
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "notes-pending-")));
+    const vault = join(base, "Vault"), closed = join(vault, "Closed"), half = join(vault, "Half"), open = join(half, "Open");
+    const note = (dir: string) => join(dir, "Fixture.md");
+    const share = async (path: string, scheduledPolicy?: "off") => {
+      await harness.client.call("permissions.folder", { path, mode: "read" });
+      const grant = addVerifiedFolder(LOCAL_USER, path, "read").find(g => g.path === path)!;
+      if (scheduledPolicy) patchFolder(LOCAL_USER, grant.id, { scheduledPolicy });
+    };
+    const lose = (...paths: string[]) =>
+      reconcileFoldersWithBroker(LOCAL_USER, state.folders.filter(g => !paths.includes(g.path)).map(({ path, mode }) => ({ path, mode })));
+    const search = async (root: string, scheduled = false) => {
+      const found = await fileRequest<{ hits: { path: string }[] }>(usableGrants(state, "read", { scheduled }), "search", { root, query: "fixture" },
+        undefined, undefined, { scheduled });
+      return found.hits.map(hit => hit.path).sort();
+    };
+    try {
+      for (const dir of [vault, closed, half, open]) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(note(dir), "# Fixture");
+      }
+      await share(vault);
+      await share(closed);
+      await share(half, "off");
+      await share(open);
+      state.settings.notes = { provider: "obsidian", path: vault };
+      assert.deepEqual(await search(vault), [closed, half, open, vault].map(note).sort());
+
+      lose(closed, half);
+      // Closing Half as well would also close Open, which is still shared.
+      assert.deepEqual(await search(vault), [half, open, vault].map(note).sort());
+      assert.deepEqual(await search(open), [note(open)]);
+      const reader = resolveNotesWorker(LOCAL_USER, "read");
+      await reader.request("read", { path: note(vault) });
+      await reader.request("read", { path: note(open) });
+      await assert.rejects(reader.request("read", { path: note(closed) }), /never available/i);
+      await assert.rejects(reader.request("list", { path: closed }), /never available/i);
+      // What was off for scheduled tasks stays off.
+      assert.deepEqual(await search(vault, true), [note(vault)]);
+
+      // An active folder inside one whose access is off keeps working when nothing around it is shared.
+      lose(vault, closed, half);
+      assert.deepEqual(await search(open), [note(open)]);
+      assert.deepEqual(await search(open, true), [note(open)]);
+    } finally {
+      for (const g of state.folders.filter(g => g.path.startsWith(base))) removeFolder(LOCAL_USER, g.id);
+      state.settings.notes = previous;
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a shared folder that holds more closed subfolders than the file helper accepts", async () => {
+    const { LOCAL_USER, user } = await import("../server/store/db.ts");
+    const { usableGrants } = await import("../server/files/grants.ts");
+    const { fileRequest } = await import("../server/files/sandbox/index.ts");
+    const state = user(LOCAL_USER);
+    const previous = state.folders;
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "notes-many-pending-")));
+    const grant = (path: string, requiresReauthorization: boolean) =>
+      ({ id: path, name: path, path, mode: "read" as const, writePolicy: "ask" as const, addedAt: 1, requiresReauthorization });
+    const list = () => fileRequest(usableGrants(state, "read"), "list", { path: base });
+    try {
+      await harness.client.call("permissions.folder", { path: base, mode: "read" });
+      // A folder inside a closed one is closed with it.
+      state.folders = [grant(base, false), grant(join(base, "0", "Nested"), true), ...Array.from({ length: 16 }, (_, i) => grant(join(base, String(i)), true))];
+      await list();
+      state.folders.push(grant(join(base, "16"), true));
+      await assert.rejects(list(), /Too many shared folders are closed/);
+    } finally {
+      state.folders = previous;
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it("seeds starter To-Do.md, manages nested folders/notes, searches, renames, and deletes via file-worker", async () => {
     const store = await import("../server/notes/store.ts");
     const { LOCAL_USER } = await import("../server/store/db.ts");

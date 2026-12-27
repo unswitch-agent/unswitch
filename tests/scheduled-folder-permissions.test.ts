@@ -268,7 +268,7 @@ test("per-folder scheduledPolicy enforces off, read, ask, never, F75 safety limi
   assert.equal(parentGrant.writePolicy, "ask");
 
   // Scheduled restricted roots capture both "off" and "read" subtrees for sandbox enforcement.
-  const restricted = scheduledRestrictedRoots(state);
+  const restricted = scheduledRestrictedRoots(state, usableGrants(state, "read", { scheduled: true }));
   assert.ok(restricted.disabled.includes(realTarget(subOffDir)));
   assert.ok(restricted.disabled.includes(realTarget(hostRoGrant.path)));
   assert.ok(restricted.readOnly.includes(realTarget(subReadDir)));

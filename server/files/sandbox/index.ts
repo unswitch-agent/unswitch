@@ -11,10 +11,10 @@ import { user } from "../../store/db.ts";
 import { isSealed } from "../../store/sealed.ts";
 import { sealedNoteRequest } from "../../notes/sealed.ts";
 import { findObsidianRoot, sharedNotesRoot } from "../notes-roots.ts";
-import { icloudRestrictedRoots, scheduledRestrictedRoots } from "../restricted-roots.ts";
+import { icloudRestrictedRoots, pendingRestrictedRoots, scheduledRestrictedRoots } from "../restricted-roots.ts";
 import { alwaysDenied, deniedForBuiltinNotes, inside, realTarget } from "../paths.ts";
 import { probeLocalFileSandbox, selectFileSandboxDriver } from "./local-probe.ts";
-import type { GrantSpec, SandboxDriver, SandboxStatus } from "./types.ts";
+import { type GrantSpec, MAX_EXTRA_RESTRICTIONS, type SandboxDriver, type SandboxStatus } from "./types.ts";
 
 export { alwaysDenied };
 export type { SandboxDriver, SandboxStatus };
@@ -223,10 +223,13 @@ export async function fileRequest<T>(
   const notesRoot = sharedNotesRoot(currentUser);
   const icloud = icloudRestrictedRoots(currentUser);
   const scheduled = opts?.scheduled === true;
-  const sched = scheduled ? scheduledRestrictedRoots(currentUser) : { disabled: [], readOnly: [] };
-  const extraDenied = [...icloud.disabled, ...sched.disabled];
-  const readOnlyRoots = [...icloud.readOnly, ...sched.readOnly];
   grants = grantsForOperation(grants.filter(g => !g.requiresReauthorization), op, args);
+  const sched = scheduled ? scheduledRestrictedRoots(currentUser, grants) : { disabled: [], readOnly: [] };
+  const extraDenied = [...new Set([...icloud.disabled, ...sched.disabled, ...pendingRestrictedRoots(currentUser, grants, scheduled)])];
+  if (extraDenied.length > MAX_EXTRA_RESTRICTIONS) {
+    throw new Error("Too many shared folders are closed right now. Remove the ones you do not need in Settings.");
+  }
+  const readOnlyRoots = [...icloud.readOnly, ...sched.readOnly];
   const key = JSON.stringify([grants.map((g) => [g.path, g.mode]), notesRoot, extraDenied, readOnlyRoots]);
   const pool = scheduled ? scheduledHelpers : interactiveHelpers;
   const pooled = acquirePooledHelper(pool, key, () => new Helper(grants, notesRoot, { extraDenied, readOnlyRoots }));
