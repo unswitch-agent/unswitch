@@ -7,7 +7,7 @@ import { text } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
 import { createServer as createTlsServer } from "node:tls";
 import { fileURLToPath } from "node:url";
-import { connectPinned } from "../server/egress/dispatch.ts";
+import { connectAny } from "../server/egress/dispatch.ts";
 import { detectProcessSandboxEngine, spawnWrapped, wrapEgressWorkerCommand } from "../server/security/process-sandbox.ts";
 import { createTestTlsCa, issueTestDnsCert, type TestTlsCa } from "./helpers/test-tls.ts";
 
@@ -195,7 +195,7 @@ function tlsWorker(t: TestContext, host: string, port: number, ca: TestTlsCa, pr
     retry?: boolean; method?: string; body?: string; bodyBase64?: string; limit?: number; complete?: boolean;
   } = {}) {
     const { retry, method = "GET", body: payload, bodyBase64, limit = 65_536, complete = true } = options;
-    const socket = await connectPinned("127.0.0.1", port, t.signal);
+    const socket = await connectAny(["127.0.0.1"], port, t.signal);
     const fd = (socket as typeof socket & { _handle?: { fd: number } })._handle?.fd;
     assert.ok(fd !== undefined && fd >= 0);
     const child = spawnWrapped(worker, { cwd: "/", stdio: ["pipe", "pipe", "pipe", fd, "pipe"] });
