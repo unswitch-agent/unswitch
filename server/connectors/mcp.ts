@@ -207,6 +207,7 @@ class BrokerStdioTransport implements McpTransport {
 
 interface InflightConnect {
   promise: Promise<LiveConnection>;
+  stdio: boolean;
   controller: AbortController;
   waiters: number;
 }
@@ -247,15 +248,28 @@ function touchConnection(serverId: string, conn: LiveConnection): void {
 }
 
 async function evictLruStdioIfNeeded(excludingId?: string): Promise<void> {
-  const stdioEntries = [...live.entries()].filter(([id, c]) => Boolean(c.client) && id !== excludingId);
-  if (stdioEntries.length < MAX_LIVE_STDIO) return;
-  // Entries in `live` are maintained in LRU order; prefer idle connections first.
-  const victim = stdioEntries.find(([, c]) => c.inFlight === 0);
-  if (!victim) return;
-  const [victimId, victimConn] = victim;
-  clearIdleTimer(victimConn);
-  live.delete(victimId);
-  await victimConn.client?.close().catch(() => undefined);
+  for (;;) {
+    const stdioEntries = [...live.entries()].filter(([id, c]) => Boolean(c.client) && id !== excludingId);
+    const starting = [...connecting].filter(([id, c]) => c.stdio && id !== excludingId).length;
+    if (stdioEntries.length + starting < MAX_LIVE_STDIO) return;
+    // Entries in `live` are maintained in LRU order; prefer idle connections first.
+    const victim = stdioEntries.find(([, c]) => c.inFlight === 0);
+    if (!victim) return;
+    const [victimId, victimConn] = victim;
+    clearIdleTimer(victimConn);
+    live.delete(victimId);
+    await victimConn.client?.close().catch(() => undefined);
+  }
+}
+
+/** A test and a chat can connect to one server at the same time. The first guest stays, because a call may already use it. */
+function keepOneConnection(serverId: string, conn: LiveConnection): LiveConnection {
+  const current = live.get(serverId);
+  const kept = current?.client?.connectionState === "connected" ? current : conn;
+  if (kept !== conn) void conn.client?.close().catch(() => undefined);
+  else live.set(serverId, conn);
+  touchConnection(serverId, kept);
+  return kept;
 }
 
 function clearDiscoveryBackoff(serverId: string): void {
@@ -625,15 +639,14 @@ async function ensureConnected(
       await conn.client?.close().catch(() => undefined);
       throw new Error(`${server.name} was disconnected while connecting.`);
     }
-    live.set(server.id, conn);
-    touchConnection(server.id, conn);
     clearDiscoveryBackoff(server.id);
-    return conn;
+    return keepOneConnection(server.id, conn);
   });
   const entry: InflightConnect = {
     controller,
     waiters: 0,
     promise: work,
+    stdio: server.transport === "stdio",
   };
   connecting.set(server.id, entry);
   const clearEntry = () => {
@@ -998,10 +1011,8 @@ export async function testMcpServer(userId: string, id: string): Promise<McpTest
     server.toolCount = tools.length;
     server.lastError = undefined;
     clearDiscoveryBackoff(server.id);
-    if (server.enabled) {
-      live.set(server.id, conn);
-      touchConnection(server.id, conn);
-    } else if (conn.brokerHttp) await disconnectMcpServer(server.id);
+    if (server.enabled) keepOneConnection(server.id, conn);
+    else if (conn.brokerHttp) await disconnectMcpServer(server.id);
     else {
       clearIdleTimer(conn);
       await conn.client?.close().catch(() => undefined);
@@ -1018,6 +1029,29 @@ export async function testMcpServer(userId: string, id: string): Promise<McpTest
 
 // ---------- ToolProvider integration ----------
 
+/** Runs `work` for every server at once, except that no more guests start together than may stay open. */
+async function discoverEach<T>(servers: CustomMcpServer[], work: (server: CustomMcpServer) => Promise<T>): Promise<PromiseSettledResult<T>[]> {
+  const jobs = new Map<string, Promise<T>>();
+  const run = async (server: CustomMcpServer) => {
+    const job = work(server);
+    jobs.set(server.id, job);
+    await job.catch(() => undefined);
+  };
+  const guests = servers.filter((server) => server.transport === "stdio").values();
+  await Promise.all([
+    ...servers.filter((server) => server.transport === "http").map(run),
+    ...Array.from({ length: MAX_LIVE_STDIO }, async () => { for (const server of guests) await run(server); }),
+  ]);
+  return Promise.allSettled(servers.map((server) => jobs.get(server.id)!));
+}
+
+function settlesBefore(work: Promise<unknown>, limit: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    limit.addEventListener("abort", () => resolve(false), { once: true });
+    work.then(() => resolve(true), () => resolve(true));
+  });
+}
+
 export async function customMcpToolSpecs(userId: string, connectorAllowed?: (id: string) => boolean, connectorSignal?: (id: string) => AbortSignal): Promise<ToolSpec[]> {
   const enabled = user(userId).mcpServers.filter(s => s.enabled && s.access !== "read" && connectorAllowed?.(mcpSource(s.id)) !== false);
   if (!enabled.length) return [];
@@ -1027,40 +1061,31 @@ export async function customMcpToolSpecs(userId: string, connectorAllowed?: (id:
 
   // Discover enabled servers concurrently under a shared per-turn budget with per-server backoff.
   // Stdio servers whose VMs were LRU- or idle-evicted reuse their cached tool catalog until invoked.
-  const discovered = await Promise.allSettled(
-    enabled.map(async (server): Promise<{ server: CustomMcpServer; generation: number; tools: Tool[] } | null> => {
+  const discovered = await discoverEach(
+    enabled, async (server): Promise<{ server: CustomMcpServer; generation: number; tools: Tool[] } | null> => {
       const generation = connGeneration.get(server.id) ?? 0;
       const backoff = discoveryBackoff.get(server.id);
       if (backoff && now < backoff.retryAfter) return null;
 
-      if (server.transport === "stdio" && !live.has(server.id)) {
+      const stdio = server.transport === "stdio";
+      if (stdio && (!live.has(server.id) || turnBudget.aborted)) {
         const cached = stdioCatalogCache.get(server.id);
         if (cached && cached.signature === stdioSignature(server)) {
           return { server, generation, tools: cached.tools };
         }
+        if (turnBudget.aborted) return null;
       }
 
       const scope = mcpSource(server.id);
       const grant = connectorSignal?.(scope);
-      const signal = grant ? AbortSignal.any([grant, turnBudget]) : turnBudget;
+      // A guest can take longer to start than this turn waits. It then finishes for the next one, unless its permission ends.
+      const signal = stdio ? grant : grant ? AbortSignal.any([grant, turnBudget]) : turnBudget;
       const check = () => {
-        signal.throwIfAborted();
+        signal?.throwIfAborted();
         if (editing.has(server.id) || generation !== (connGeneration.get(server.id) ?? 0) || !server.enabled ||
             server.access === "read" || connectorAllowed?.(scope) === false) throw new Error("MCP discovery permission changed.");
       };
-      try {
-        check();
-        const conn = await withProviderDispatch(check, signal, () => ensureConnected(server, { signal, refreshTools: true }));
-        check();
-        clearDiscoveryBackoff(server.id);
-        if (server.lastError || server.toolCount !== conn.tools.length) {
-          server.toolCount = conn.tools.length;
-          server.lastError = undefined;
-          publish(userId);
-        }
-        return { server, generation, tools: conn.tools };
-      } catch (err) {
-        if (grant?.aborted) return null;
+      const failed = (err: unknown) => {
         recordDiscoveryFailure(server.id);
         const msg = server.privateEndpoint
           ? "The private MCP endpoint could not be reached."
@@ -1070,9 +1095,30 @@ export async function customMcpToolSpecs(userId: string, connectorAllowed?: (id:
           publish(userId);
         }
         console.warn(`[mcp] server "${server.name}" skipped:`, scrubLogMessage(msg));
+      };
+      try {
+        check();
+        const connect = withProviderDispatch(check, signal, () => ensureConnected(server, { signal, refreshTools: true }));
+        if (stdio && !await settlesBefore(connect, turnBudget)) {
+          connect.catch((err: unknown) => {
+            if (!grant?.aborted && generation === (connGeneration.get(server.id) ?? 0)) failed(err);
+          }).catch((err: unknown) => console.warn(`[mcp] server "${server.name}" could not be updated:`, scrubLogMessage(err)));
+          return null;
+        }
+        const conn = await connect;
+        check();
+        clearDiscoveryBackoff(server.id);
+        if (server.lastError || server.toolCount !== conn.tools.length) {
+          server.toolCount = conn.tools.length;
+          server.lastError = undefined;
+          publish(userId);
+        }
+        return { server, generation, tools: conn.tools };
+      } catch (err) {
+        if (!grant?.aborted) failed(err);
         return null;
       }
-    }),
+    },
   );
 
   const taken = new Set<string>();
