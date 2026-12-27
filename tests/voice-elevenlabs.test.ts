@@ -30,7 +30,7 @@ async function speaking(t: TestContext, allowed: "once" | "always" = "always") {
   } });
   t.after(() => { harness.close(); resetUser(LOCAL_USER); });
   const settings = async (body: object) => assert.equal((await voiceRoutes.request("/settings", json("PUT", { provider: "elevenlabs", ...body }))).status, 200);
-  await settings({ apiKey: "voice-fixture" });
+  await settings({ apiKey: "voice-fixture-voice-fixture-voice-fixture" });
   sent.length = 0;
   const chat: Chat = { id: "chat_fixture", title: "Mail", projectId: null, createdAt: 1, updatedAt: 1, model: null, pinned: false, memoryPaused: false,
     running: true, waiting: null, preview: "", privateSources: ["gmail"] };
