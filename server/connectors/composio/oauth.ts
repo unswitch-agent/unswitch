@@ -6,7 +6,9 @@ import { commitPermission, withdrawCredentialOwner } from "../../store/permissio
 // exclusively inside the outside Vault Broker (`server/broker/composio.ts`).
 
 import type { SignInState } from "../../../shared/types.ts";
+import { isRecord } from "../../../shared/record.ts";
 import { getBrokerClient } from "../../broker/client.ts";
+import type { SignInPrompter } from "../../core/providers.ts";
 import { classifyFailure, registerSignIn, SignInExpired, signInSettled } from "../../engine/renewal.ts";
 import { scrubLogMessage } from "../../store/private.ts";
 import { resetComposioDisclosurePolicy } from "./policy.ts";
@@ -61,16 +63,29 @@ registerSignIn({
   },
 });
 
-export async function startConnectSignIn(update: (patch: Partial<SignInState>) => void, signal: AbortSignal): Promise<void> {
+/** A paired device also gets a field for the address, in case its browser cannot return over Tailscale. */
+export async function startConnectSignIn(
+  update: (patch: Partial<SignInState>) => void, signal: AbortSignal, askPrompt: SignInPrompter, remote: boolean,
+): Promise<void> {
   if (user(LOCAL_USER).composioSignOutPending) await signOutConnect();
   try {
-    await getBrokerClient().call(
+    const broker = getBrokerClient();
+    await broker.call(
       "composio.startSignIn",
-      {},
+      { remote },
       {
         signal,
         onEvent: (ev) => {
-          if (ev && typeof ev === "object") update(ev as Partial<SignInState>);
+          if (!isRecord(ev)) return;
+          const { reqId } = ev;
+          if (typeof reqId === "number") {
+            const rejected = isRecord(ev.prompt) && ev.prompt.rejected === true;
+            void askPrompt({ id: "", kind: "code", message: "Paste the address shown after you sign in.", rejected })
+              .then(answer => broker.sendAnswer(reqId, answer), () => undefined);
+          } else {
+            // The browser returned by itself, so the address is no longer needed.
+            update({ ...(ev.status === "finishing" ? { prompt: undefined } : {}), ...ev });
+          }
         },
       },
     );
