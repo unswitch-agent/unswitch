@@ -1,30 +1,12 @@
-// What is read when an event is opened: who takes part, and where to join. It is gone again when the window closes.
+// Shows what was read when an event was opened: who takes part, and where to join.
 import { Check, CircleHelp, Clock, ExternalLink, Video, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { EventDetails, PageAccount, PageEvent, Person } from "@shared/pages";
+import { useState } from "react";
+import type { Person } from "@shared/pages";
 import { Button, buttonClass, Notice, Spinner } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { safeExternalUrl } from "@/lib/safeUrl";
-import { inCalendar } from "./moveEvent";
-import { pageApi } from "./pageApi";
+import type { Rest } from "./useEventRest";
 import { usePageT } from "./usePageT";
-
-/** `state`: nothing for an event whose account has no more to say. */
-export interface Rest { state?: "reading" | "failed" | "read"; details?: EventDetails; again: () => void }
-
-export function useEventRest(event: PageEvent | undefined, account: PageAccount | undefined): Rest {
-  const asked = event && account && (event.ref ?? event.kept) ? event : undefined;
-  const [rest, setRest] = useState<Omit<Rest, "again">>(asked ? { state: "reading" } : {});
-  const [turn, setTurn] = useState(0);
-  useEffect(() => {
-    if (!asked || !account) return;
-    let open = true;
-    // It has another ID after a move that was still being saved when it was opened.
-    pageApi.eventDetails(account, inCalendar(asked, account)?.id ?? asked.id).then(details => { if (open) setRest({ state: "read", details }); }, () => { if (open) setRest({ state: "failed" }); });
-    return () => { open = false; };
-  }, [asked, account, turn]);
-  return { ...rest, again: () => { setRest({ state: "reading" }); setTurn(turn + 1); } };
-}
 
 const FOLDED = 6;
 const ANSWERS = { yes: [Check, "text-ok"], no: [X, "text-bad"], maybe: [CircleHelp, "text-warn"], none: [Clock, "text-ink-3"] } as const;

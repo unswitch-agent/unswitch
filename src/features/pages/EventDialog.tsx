@@ -17,12 +17,13 @@ import { sameSession, useApp } from "@/lib/store";
 import { setPage, type ShownAccount } from "./pageAccounts";
 import { changeProblem, pageApi } from "./pageApi";
 import { newTimeOf } from "./calendarVoice";
-import { EventLinks, EventRest, useEventRest } from "./EventRest";
+import { EventLinks, EventRest } from "./EventRest";
 import { deleteEvents } from "./heldEvents";
 import { latestRef } from "./moveEvent";
 import { OpenMail } from "./OpenMail";
 import { beginning, dayFor, RepeatField, ruleOn, simpleRule, wrongIn } from "./RepeatField";
 import { useRepeatWords } from "./repeatWords";
+import { useEventRest } from "./useEventRest";
 import { usePageT } from "./usePageT";
 
 /** `repeats`: a new event there can repeat. */
