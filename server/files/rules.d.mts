@@ -38,6 +38,8 @@ export function foldName(name: string): string;
 export function foldedSegments(p: string): string[];
 export function inside(root: string, target: string, caseInsensitive?: boolean): boolean;
 export function insideFolded(root: string, target: string): boolean;
+/** The path of `target` below `root`, also when `root` is written with other case or accents. Null when it is not inside. */
+export function relativeInside(root: string, target: string): string | null;
 export function isPathWithin(paths: { parent: string; child: string }): boolean;
 export function realTarget(target: string): string;
 export function looksLikeGitStorage(dir: string): boolean;
