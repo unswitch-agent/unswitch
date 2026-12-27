@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -290,6 +291,27 @@ describe("Broker runtime readiness", () => {
       if (process.platform !== "win32") assert.equal(statSync(marker).mode & 0o777, 0o600);
     });
   }
+});
+
+describe("Claude Code processes", () => {
+  it("ends a process that ignores the request to stop", { skip: !["darwin", "linux"].includes(process.platform), timeout: 30_000 }, async t => {
+    const dataDir = mkdtempSync(join(tmpdir(), "unswitch-stubborn-"));
+    const cli = join(dataDir, "claude");
+    writeFileSync(cli, "#!/bin/sh\ntrap '' TERM\necho started\nwhile :; do sleep 1; done\n", { mode: 0o755 });
+    const harness = startTestBroker({ dataDir, spawnPolicy: { findClaude: () => cli } });
+    t.after(() => {
+      harness.close();
+      rmSync(dataDir, { recursive: true, force: true });
+    });
+    const child = await harness.client.spawnSandboxed({ kind: "claude-code", invocation: { action: "version" } });
+    const closed = once(child, "close");
+    let output = "";
+    child.stderr.on("data", chunk => { output += chunk; });
+    await Promise.race([once(child.stdout, "data"), closed.then(() => assert.fail("The process stopped by itself: " + output))]);
+    child.kill();
+    const [, signal] = await closed;
+    assert.equal(signal, "SIGKILL");
+  });
 });
 
 describe("Direct Vault Broker RPC coverage", () => {

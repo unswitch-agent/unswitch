@@ -45,6 +45,7 @@ import { requireChildVolume } from "./child-volumes.ts";
 import { sanitizeSpawnProfile, type SpawnPolicyContext } from "./spawn-policy.ts";
 
 const ALLOWED_CHILD_SIGNALS = new Set<NodeJS.Signals>(["SIGTERM", "SIGINT", "SIGKILL"]);
+const CLAUDE_STOP_GRACE_MS = 3_000;
 const OBSERVER_PROMPT_MIN_SPACING_MS = 1_500;
 const OBSERVER_PROMPT_WINDOW_MS = 60_000;
 const OBSERVER_PROMPT_MAX_PER_WINDOW = 6;
@@ -344,6 +345,11 @@ export class BrokerSpawner {
         ? (signal as NodeJS.Signals)
         : "SIGTERM";
     this.killChild(child, sig);
+    // A chat stays busy until its CLI has closed, and a hung CLI can ignore a request to stop.
+    if (sig !== "SIGKILL" && this.claudeChildren.has(child)) {
+      const force = setTimeout(() => this.killChild(child, "SIGKILL"), CLAUDE_STOP_GRACE_MS);
+      child.once("close", () => clearTimeout(force));
+    }
   }
 
   cleanupOwned(ownedChildren: Iterable<string>): void {
