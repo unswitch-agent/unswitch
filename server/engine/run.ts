@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { messagePlainText } from "../../shared/chat.ts";
-import { message } from "../../shared/messages.ts";
+import { message, translator } from "../../shared/messages.ts";
 import { buildVoiceRedirectPrompt, summarizeCompletedDesktopSteps } from "../../shared/voice-barge-in.ts";
 import { liveChatProblem, liveChatReserved } from "../desktop/live-eligibility.ts";
 import { LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
@@ -25,7 +25,7 @@ import { reviewExchange } from "../memory/notetaker.ts";
 import { cardExcerpt, SAVED_FILES } from "../files/saved-scope.ts";
 import type { PageContext } from "../../shared/chat-about.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
-import { emit, findChat, isResetting, newId, save, touchChat, user } from "../store/db.ts";
+import { emit, findChat, isResetting, newId, save, saveSoon, touchChat, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { attachmentIntro, retainedTranscript } from "../store/transcript-privacy.ts";
 import { ToolCatalog } from "./tool-catalog.ts";
@@ -49,6 +49,12 @@ interface ActiveRun {
   steer?: (content: string) => Promise<boolean>;
   done: Promise<void>;
   resolveDone: () => void;
+}
+
+/** How far a turn got, for when it fails outside the model request. */
+interface StartedTurn {
+  run?: ActiveRun;
+  begun?: boolean;
 }
 
 const runs = new Map<string, ActiveRun>();
@@ -506,19 +512,20 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
   } catch (error) {
     return { ok: false, status: 409, error: error instanceof Error ? error.message : "Could not reserve a scheduled run." };
   }
+  // The task may be reserved by now. These changes are saved when the turn begins, which can report a failure.
   const last = list[list.length - 1];
   const lastFailed = Boolean(last?.role === "assistant" && (last.status === "error" || last.status === "stopped"));
   if (lastFailed && last) {
     const hasContent = (last.parts ?? []).some((p) => (p.type === "text" || p.type === "thinking") ? p.text.trim() : true);
     if (!hasContent) {
       list.pop();
-      save();
+      saveSoon();
       emit(userId, { type: "message.removed", chatId, messageId: last.id });
     } else if (last.status === "error" || last.stoppedFor) {
       last.status = "done";
       delete last.error;
       delete last.stoppedFor;
-      save();
+      saveSoon();
       emit(userId, { type: "message.upsert", chatId, message: last });
     }
   }
@@ -526,7 +533,7 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
     if (msg.role !== "assistant" || !msg.stoppedFor) continue;
     delete msg.stoppedFor;
     if (msg.status === "stopped") msg.status = "done";
-    save();
+    saveSoon();
     emit(userId, { type: "message.upsert", chatId, message: msg });
   }
   const transcript = ((state.transcripts[chatId] ??= []) as AgentMessage[]).filter((m) => m.role !== "system");
@@ -542,7 +549,7 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
       (typeof trailing.timestamp === "number" && trailing.timestamp >= lastUser.createdAt));
   if (lastFailed && trailingBelongsToFailedTurn) {
     transcript.pop();
-    save();
+    saveSoon();
   }
   const retryType: TurnRequest["type"] = transcript.length === 0 || transcript.at(-1)?.role === "assistant" ? "prompt" : "continue";
   emit(userId, { type: "chat.upsert", chat: { ...chat } });
@@ -566,11 +573,53 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
   return { ok: true };
 }
 
-function execute(...args: Parameters<typeof executeTurn>) {
-  return withChatDispatch(args[1].id, () => executeTurn(...args));
+/**
+ * Runs one turn. Its beginning and end save the chat, and the disk may refuse that. The chat is then
+ * free again and says why, and whoever waits for the answer hears that it failed.
+ */
+async function execute(
+  userId: string,
+  chat: Chat,
+  mode: TurnRequest,
+  opts?: RunSessionOptions,
+  pendingAttachments?: Attachment[],
+): Promise<ChatMessage> {
+  const turn: StartedTurn = {};
+  try {
+    return await withChatDispatch(chat.id, () => executeTurn(turn, userId, chat, mode, opts, pendingAttachments));
+  } catch (error) {
+    // The model has not seen this message yet, so the next turn has to include it.
+    if (!turn.begun && !opts?.liveDelegation && !pendingAttachments?.length) rememberRequest(user(userId), chat.id, mode);
+    return failTurn(turn.run, userId, chat, error);
+  }
+}
+
+function failTurn(run: ActiveRun | undefined, userId: string, chat: Chat, cause: unknown): ChatMessage {
+  console.error("[run] A chat turn could not be saved:", scrubLogMessage(cause));
+  const state = user(userId);
+  const t = translator(state.settings.locale);
+  const error = { title: t("chat.saveFailedTitle"), detail: t("chat.saveFailed"), action: "retry" as const };
+  const reply = run?.session.current ?? { id: newId("msg"), chatId: chat.id, role: "assistant", createdAt: Date.now(), status: "error", error, parts: [] };
+  if (run && runs.get(chat.id) === run) runs.delete(chat.id);
+  try {
+    if (run) run.session.finish("error", error);
+    else if (findChat(state, chat.id) === chat) {
+      (state.messages[chat.id] ??= []).push(reply);
+      emit(userId, { type: "message.upsert", chatId: chat.id, message: reply });
+      touchChat(userId, chat, { updatedAt: Date.now() });
+    }
+  } catch (again) {
+    // The failure is already on screen. Try to keep it once more in a moment, or with the next change.
+    console.error("[run] The failed turn could not be saved either:", scrubLogMessage(again));
+    saveSoon();
+  }
+  notifyRunCompleted({ userId, chatId: chat.id, status: "error", error: error.detail });
+  run?.resolveDone();
+  return reply;
 }
 
 async function executeTurn(
+  turn: StartedTurn,
   userId: string,
   chat: Chat,
   mode: TurnRequest,
@@ -587,9 +636,11 @@ async function executeTurn(
     resolveDone = resolve;
   });
   const run: ActiveRun = { userId, session, done, resolveDone };
+  turn.run = run;
   // Reserve synchronously so cancellation and a second send see this turn during provider lookup.
   runs.set(chatId, run);
   session.begin();
+  turn.begun = true;
 
   let workspace: Awaited<ReturnType<typeof codeSession>>;
   let failure: string | null = null;

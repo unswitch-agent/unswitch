@@ -1,9 +1,10 @@
 import "./setup-env.mjs";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { duplexPair } from "node:stream";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { LOCAL_USER as uid, user } from "../server/store/db.ts";
+import { flush, LOCAL_USER as uid, user } from "../server/store/db.ts";
 import { registerJobExecutor, recoverJobsOnStartup, tickJobs } from "../server/jobs/runner.ts";
 import { queuePrivateDraft, runPrivateDraft } from "../server/jobs/private-draft.ts";
 import { decideJobReview } from "../server/jobs/reviews.ts";
@@ -14,9 +15,11 @@ import { admitAutomation } from "../server/engine/budget.ts";
 import { effectiveChatModel } from "../server/disclosure/model-transfer.ts";
 import { BrokerClient, _setBrokerClientForTest } from "../server/broker/client.ts";
 import { modelInfoFor, registerModelProvider, type ModelProviderAdapter } from "../server/core/providers.ts";
-import { onRunCompleted, redirectRun, type RunCompletedInfo, sendMessage, stopRun } from "../server/engine/run.ts";
+import { isRunning, onRunCompleted, redirectRun, retry, type RunCompletedInfo, sendMessage, stopRun } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { storeChatFile } from "../server/store/chat-files.ts";
+import { _setWritePrivateHooksForTest } from "../server/store/private.ts";
+import { setSealingKey } from "../server/store/sealed.ts";
 import type { Chat, ChatMessage, ModelInfo, ModelRef } from "../shared/types.ts";
 
 const state = user(uid);
@@ -260,4 +263,54 @@ test("a PDF that is still being read when the answer ends starts the next answer
   assert.deepEqual((await done).map(r => r.status),["done","done"]);
   assert.equal(asked.length,2);
   assert.match(asked[1]!,/^Read this[^]*report\.pdf/);
+});
+
+test("a chat whose save fails says so and can be used again", async t => {
+  t.after(() => { _setWritePrivateHooksForTest(null); setSealingKey(null); });
+  setSealingKey(randomBytes(32));
+  let answers = 0;
+  const model = fixtureProvider("fixture-disk",async({session}) => {
+    assert.ok(session instanceof RunSession);
+    session.textDelta("Answer " + ++answers);
+    return {failure:null};
+  });
+  for (const [name,unsent,fails] of [
+    ["before the turn",1,() => true],
+    ["as the turn begins",1,(id:string) => isRunning(id)],
+    ["as the turn ends",0,(id:string) => !isRunning(id) && answers > 0],
+  ] as const) await t.test(name,async () => {
+    answers = 0;
+    const fresh = fixtureChat("disk_fixture_" + name.replaceAll(" ","_"),model);
+    flush();
+    _setWritePrivateHooksForTest({onFileFsync() { if (fails(fresh.id)) throw new Error("simulated disk failure"); }});
+    try {
+      for (const attempt of [() => sendMessage(uid,fresh.id,{text:"Hello",card:"art_missing"}),() => retry(uid,fresh.id)]) {
+        const done = results(fresh.id,1);
+        assert.ok(attempt().ok);
+        assert.deepEqual((await done).map(r => r.status),["error"]);
+      }
+    } finally {
+      _setWritePrivateHooksForTest(null);
+    }
+    assert.equal(isRunning(fresh.id),false);
+    assert.equal(fresh.running,false);
+    const reply = state.messages[fresh.id]!.at(-1);
+    assert.deepEqual([reply?.role,reply?.status,reply?.error?.title],["assistant","error","This chat could not be saved"]);
+    assert.ok(fresh.privateSources?.includes("search_saved_files"));
+    assert.equal(JSON.stringify(state.transcripts[fresh.id]).split("Hello").length - 1,unsent,"The next turn includes a message no model has seen");
+    const again = results(fresh.id,1);
+    assert.ok(retry(uid,fresh.id).ok);
+    assert.deepEqual((await again).map(r => r.status),["done"]);
+  });
+
+  await t.test("when its saved records are damaged",async () => {
+    const fresh = fixtureChat("damaged_fixture",model);
+    (state.disclosureEvidence ??= {})[fresh.id] = JSON.parse('{"results":[],"overflow":false,"incomplete":false}');
+    const done = results(fresh.id,1);
+    assert.ok(sendMessage(uid,fresh.id,{text:"Hello"}).ok);
+    assert.deepEqual((await done).map(r => r.status),["error"]);
+    assert.equal(isRunning(fresh.id),false);
+    assert.equal(state.messages[fresh.id]!.at(-1)?.status,"error");
+    delete state.disclosureEvidence[fresh.id];
+  });
 });

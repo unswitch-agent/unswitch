@@ -357,6 +357,7 @@ export class RunSession {
   private readonly historyRevision: number;
   private readonly todayRunId?: string;
   private readonly initialTodayAccess?: string;
+  private readonly constructed: boolean = false;
   private promptMemories: { note: Memory; revision: number }[] = [];
   private userWaitMs = 0;
   private userWaitListeners = new Set<(waiting: boolean) => void>();
@@ -522,6 +523,7 @@ export class RunSession {
     this.ctx = ctxBase as ToolContext;
     this.current = this.newMessage();
     if (this.liveDelegation) this.current.liveDelegation = this.liveDelegation;
+    this.constructed = true;
   }
 
   /** Settles the model before anything is sent. Only a route this turn pinned itself also becomes the chat's reviewed choice. */
@@ -838,7 +840,13 @@ export class RunSession {
       overflow: this.evidenceOverflow,
       incomplete: this.incompletePrivateEvidence,
     };
-    save();
+    this.saveEvidence();
+  }
+
+  /** What a new turn starts with is saved by begin(), where a disk that refuses it can still be reported in the chat. */
+  private saveEvidence(): void {
+    if (this.constructed) save();
+    else saveSoon();
   }
 
   private recordTokens(text: string, owner?: string | readonly string[]): void {
@@ -910,7 +918,7 @@ export class RunSession {
       this.externalUntrustedRead = true;
       this.chat.untrustedContentRead = true;
     }
-    if (this.isLive()) save();
+    if (this.isLive()) this.saveEvidence();
   }
 
   recordUserRequest(text: string): void {

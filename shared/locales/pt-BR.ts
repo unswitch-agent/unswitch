@@ -92,6 +92,8 @@ export const ptBR = /* @__PURE__ */ Object.assign({ ...labels, ...today }, conne
   "chat.changed": "O contexto mudou. Tente novamente.",
   "today.review": "Abra Hoje para conversar sobre o resultado ou revisar o próximo passo.",
   "today.scope": "Este pedido está fora das fontes ou da ação selecionadas para Hoje.",
+  "chat.saveFailedTitle": "Não foi possível salvar esta conversa",
+  "chat.saveFailed": "Verifique se há espaço livre no disco. O Unswitch pode perder mensagens recentes se fechar antes de salvá-las.",
   "chat.connect": "Conectar {name}",
   "chat.tooManyReviews": "Muitos pedidos de revisão",
   "chat.access": "Para fazer isso, preciso de acesso a {connName}. Ele ainda não está conectado.",

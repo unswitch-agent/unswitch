@@ -90,6 +90,8 @@ export const en = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connect
   "chat.changed": "The chat context changed. Please retry.",
   "today.review": "Open Today to discuss this result or review the next step.",
   "today.scope": "This request is outside the sources or action selected for Today.",
+  "chat.saveFailedTitle": "This chat could not be saved",
+  "chat.saveFailed": "Make sure this computer has free disk space. Unswitch may lose recent messages if it closes before it can save them.",
   "chat.connect": "Connect {name}",
   "chat.tooManyReviews": "Too many review requests",
   "chat.access": "To do this I need access to {connName}. It is not connected yet.",
