@@ -109,6 +109,9 @@ it("a Composio sign-in from a paired device returns to the Tailscale address and
   // None of these may finish the sign-in, end it or be passed on.
   assert.equal((await visit(COMPOSIO_RETURN_PATH + "?code=stolen&state=guess")).status, 403);
   assert.equal((await visit(COMPOSIO_RETURN_PATH + "?error=access_denied")).status, 403);
+  for (const state of ["constructor", "__proto__", "accept"]) {
+    assert.equal((await visit(`${COMPOSIO_RETURN_PATH}?code=stolen&state=${state}`)).status, 403);
+  }
   for (const [path, method] of [[back, "POST"], [back.replace("callback", "Callback"), "GET"], [back.replace("callback", "callback/x"), "GET"],
     ["/oauth/oura/callback?code=x&state=y", "GET"]]) {
     const refused = await visit(path!, method);

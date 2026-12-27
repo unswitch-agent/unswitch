@@ -20,7 +20,7 @@ export function signInPage(ok: boolean) {
  * `state` of a sign-in that is still waiting is accepted, once. Nothing here reaches the runtime.
  */
 export class SignInReturn {
-  private readonly waiting = new Map<string, (url: URL) => boolean>();
+  private readonly waiting = new Map<string, { accept: (url: URL) => boolean }>();
 
   wait(authorization: Authorization, signal: AbortSignal): Promise<OAuthCallback> {
     return new Promise((resolve, reject) => {
@@ -30,7 +30,7 @@ export class SignInReturn {
       };
       if (signal.aborted) return stop();
       signal.addEventListener("abort", stop, { once: true });
-      this.waiting.set(authorization.state, url => {
+      const accept = (url: URL) => {
         this.waiting.delete(authorization.state);
         signal.removeEventListener("abort", stop);
         try {
@@ -40,14 +40,16 @@ export class SignInReturn {
           reject(error);
           return false;
         }
-      });
+      };
+      this.waiting.set(authorization.state, { accept });
     });
   }
 
   /** Undefined for any other path or method, which the proxy then refuses as usual. */
   answer(method: string | undefined, url: URL): { status: 200 | 403; page: string } | undefined {
     if (method !== "GET" || url.pathname !== COMPOSIO_RETURN_PATH) return undefined;
-    const ok = this.waiting.get(url.searchParams.get("state") ?? "")?.(url) ?? false;
+    const signIn = this.waiting.get(url.searchParams.get("state") ?? "");
+    const ok = signIn ? signIn.accept(url) : false;
     return { status: ok ? 200 : 403, page: signInPage(ok) };
   }
 }
