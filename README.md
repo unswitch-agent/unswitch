@@ -210,8 +210,6 @@ tests/          Automated unit and UI test suite (`npm test`)
 - [Privacy Policy](PRIVACY.md) — What stays on your computer, what each online service receives, and how to delete it
 - [Security Policy & Model](SECURITY.md) — Privacy principles, process isolation, vault encryption, and reporting
 - [Architecture Overview](docs/architecture.md) — Processes, trust boundaries, tool gate, and storage
-- [Proposed Harness Roadmap](docs/harness-roadmap/README.md) — Six phases, feature priorities, requirements, and release criteria
-- [Unswitch Anywhere proposal](docs/unswitch-anywhere.md) — Universal shortcut, native menus, searchable clippings, browser tabs without extensions and screen capture
 - [Start, tabs and tiles](docs/canvas/start-and-tiles.md) — What each tile shows at each size, and how tiles are filled and updated
 - [Connecting Apps & Custom MCP](docs/connecting-apps.md) — OAuth, direct connections, shared folders, and schedules
 - [Memory, Voice Mode and Live Desktop](docs/memory-and-voice.md) — Local speech, memory and what the experimental screen-sharing mode sends to Google

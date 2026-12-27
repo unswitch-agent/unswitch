@@ -51,7 +51,6 @@
 - **Credential-block attribution and Claude Code gateway errors.** Identifies which part of a blocked model request matched a credential (without echoing it), offers the matching recovery step, and separates local Claude Code gateway blocks from Anthropic sign-in expirations.
 - **Scheduled-run stop receipts and one-click permission saving.** Surfaces the exact missing broker permission when an automatic scheduled task pauses and lets a signed click on the stopped run card save that read, model, voice, or account-change permission for later runs without replaying.
 - **Telebee plugin rename (formerly ClawCall).** Renames the ClawCall calling plugin, tools (`telebee_*`), settings, and locales to **Telebee** and switches endpoints to `https://api.telebee.ai` with `telebee_sk_` API keys (keeping legacy `clawcall_sk_` key compatibility and automatically retiring old `clawcall` vault/settings entries on upgrade; reconnect once in **Skills & Plugins → Telebee** if previously connected).
-- **Unswitch Canvas specification drafts.** Adds initial product and engineering proposal documents under `docs/canvas.md` and `docs/canvas/`.
 
 ## v0.1.18
 

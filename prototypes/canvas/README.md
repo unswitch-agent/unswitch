@@ -1,6 +1,6 @@
 # Canvas prototype
 
-A throwaway build for Stage 0 of [the first Canvas proposal](../../docs/canvas-rev1.md#delivery-stages). It also covers most of the feasibility questions in [the smaller rewrite](../../docs/canvas.md). Nothing in the app imports it.
+A throwaway build that tested whether Canvas was feasible before it was built. Nothing in the app imports it.
 
 It shows the real chat and note editor beside a calculator, in one dock. Chat replies, notes and approvals in the page are mock data held in memory. It never starts the runtime or opens a profile.
 

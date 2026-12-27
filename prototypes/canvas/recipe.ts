@@ -1,4 +1,4 @@
-// The declarative calculator from docs/canvas-rev1.md, section 6. A recipe is data. It can only name
+// The declarative calculator from the first Canvas proposal. A recipe is data. It can only name
 // controls, inputs and earlier results, and combine them with the operations listed here.
 
 export interface SliderControl {

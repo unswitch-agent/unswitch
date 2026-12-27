@@ -2,8 +2,6 @@
 
 **Built: Start as the first screen, tabs, saved tiles, Keep on Start, and tiles that the assistant keeps up to date. Calendar, Inbox and Tasks show the person's own accounts and to-do note without a model.**
 
-[Canvas](../canvas.md) · Previous: [Markdown views](markdown-views.md) · Next: [Sharing tiles](sharing-tiles.md)
-
 How people move around Unswitch, what a tile is, how a chat result becomes one, and what lives in the Unswitch Cards package.
 
 ## In short
@@ -269,7 +267,7 @@ A chat card can ask for something. A tile only shows, so `DecisionCard`, `DraftC
 | 1 | Try Gmail and Outlook through Composio with live accounts | Certainty that both work as published |
 | 2 | The assistant's marks beside those rows | What needs a reply, and what clashes |
 | 3 | Reminders, other task apps, and learned maps for the rest | Tiles from any connected app |
-| 4 | [Markdown blocks](markdown-views.md) that use the tile types | The same tile inside a note |
+| 4 | Markdown blocks that use the tile types | The same tile inside a note |
 
 ## Evidence for release
 
