@@ -205,3 +205,64 @@ for (const step of ["running", "completed"] as const) {
     assert.equal(user(LOCAL_USER).triggers!.matches.filter(m => m.triggerId === id).length, 1);
   });
 }
+
+it("the match history drops its oldest entry, not the new one", () => {
+  const path = "Project/History.md";
+  const watch = createTrigger(LOCAL_USER, { name: "History watch", sourceKind: "note-changed", scope: { notePath: path },
+    debounceMs: 0, cooldownMs: 0, baselineContent: "Before" });
+  assert.ok(watch.ok);
+  const triggerId = watch.trigger.id;
+  user(LOCAL_USER).triggers!.matches = Array.from({ length: 500 }, (_, n) =>
+    ({ matchId: `tmatch_${500 - n}`, triggerId, eventId: `evt_${500 - n}`, occurrenceId: "run_fixture", matchedAt: 500 - n, summary: "" }));
+  const result = evaluateTriggerEvent(LOCAL_USER, triggerId, { eventId: "evt_new", triggerId, sourceKind: "note-changed",
+    detectedAt: 501, origin: "user", payload: { notePath: path, afterContent: "After" } });
+  assert.equal(result.status, "matched");
+  const matches = user(LOCAL_USER).triggers!.matches;
+  assert.deepEqual([matches.length, matches[0]!.eventId, matches.at(-1)!.eventId], [500, "evt_new", "evt_2"]);
+});
+
+it("a watch remembers the last 256 changes, also those it ignored", () => {
+  const watched = (path: string, extra = {}) => {
+    const watch = createTrigger(LOCAL_USER, { name: "Quiet watch", sourceKind: "note-changed", scope: { notePath: path },
+      debounceMs: 0, cooldownMs: 0, baselineContent: "x", ...extra });
+    assert.ok(watch.ok);
+    return watch.trigger.id;
+  };
+  const seen = (id: string) => user(LOCAL_USER).triggers!.cursors[id]!.seenEventIds;
+  // A cursor as an earlier version left it, already over the limit.
+  const fill = (id: string) => seen(id).push(...Array.from({ length: 300 }, (_, n) => `evt_${n}`));
+  const send = (triggerId: string, path: string, origin: "user" | "assistant", afterContent: string) =>
+    evaluateTriggerEvent(LOCAL_USER, triggerId, { eventId: "evt_new", triggerId, sourceKind: "note-changed", detectedAt: 1, origin,
+      payload: { notePath: path, afterContent } });
+
+  const small = watched("Project/Small.md", { minChangedChars: 50 });
+  const own = watched("Project/Own.md");
+  for (const id of [small, own]) fill(id);
+  assert.equal(send(small, "Project/Small.md", "user", "xy").status, "ignored");
+  assert.equal(send(own, "Project/Own.md", "assistant", "xy").status, "ignored");
+  for (const id of [small, own]) {
+    assert.equal(seen(id).length, 256);
+    assert.deepEqual([seen(id)[0], seen(id).at(-1)], ["evt_45", "evt_new"]);
+  }
+});
+
+it("a watch that waits for more edits saves only when the note changed again", async () => {
+  const path = "Project/Waiting.md";
+  const watch = createTrigger(LOCAL_USER, { name: "Waiting watch", sourceKind: "note-changed", scope: { notePath: path },
+    debounceMs: 60_000, cooldownMs: 0, baselineContent: "Before" });
+  assert.ok(watch.ok);
+  const poll = (content: string, now: number) => pollTriggers(LOCAL_USER, now, async (_uid, notePath) => {
+    assert.equal(notePath, path);
+    return { path, name: "Waiting", content, updatedAt: 1, version: content };
+  });
+  const pending = () => user(LOCAL_USER).triggers!.cursors[watch.trigger.id]!.pendingDebounce;
+  user(LOCAL_USER).triggers!.definitions = user(LOCAL_USER).triggers!.definitions.filter(d => d.id === watch.trigger.id);
+  await poll("After", 1000);
+  const saved = user(LOCAL_USER).triggers;
+  await poll("After", 16_000);
+  assert.equal(user(LOCAL_USER).triggers, saved, "nothing new, nothing saved");
+  await poll("After that", 31_000);
+  assert.notEqual(user(LOCAL_USER).triggers, saved);
+  assert.deepEqual([pending()?.afterContent, pending()?.eligibleAt], ["After that", 61_000]);
+  assert.equal(await poll("After that", 61_000), 1);
+});

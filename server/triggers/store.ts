@@ -257,7 +257,8 @@ export function deleteTrigger(
 
 export function trimTriggerMatches(triggers: TriggersState): void {
   if (triggers.matches.length > MAX_MATCHES) {
-    triggers.matches.splice(0, triggers.matches.length - MAX_MATCHES);
+    // Newest first.
+    triggers.matches.length = MAX_MATCHES;
   }
 }
 

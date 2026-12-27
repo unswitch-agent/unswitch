@@ -7,7 +7,7 @@ import { admitAutomation } from "../engine/budget.ts";
 import { newId, user } from "../store/db.ts";
 import { createJobDefinition, createJobOccurrence, saveJobCheckpoint, updateJobOccurrence } from "../jobs/store.ts";
 import { readNoteAsync } from "../notes/store.ts";
-import type { TriggerEvent, TriggerMatch } from "../../shared/types/triggers.ts";
+import type { TriggerCursor, TriggerEvent, TriggerMatch } from "../../shared/types/triggers.ts";
 import { computeLocalNoteDiff, consumeSelfNoteWrite, digestNoteContent } from "./note-diff.ts";
 import {
   commitTriggers,
@@ -21,6 +21,12 @@ import {
 
 const MAX_SEEN_EVENT_IDS = 256;
 const SELF_LOOP_PAUSE_THRESHOLD = 2;
+
+/** Notes that an event was dealt with. Only the latest ones can come again. */
+function rememberEvent(cursor: TriggerCursor, eventId: string): void {
+  if (cursor.seenEventIds.includes(eventId)) return;
+  cursor.seenEventIds = [...cursor.seenEventIds, eventId].slice(-MAX_SEEN_EVENT_IDS);
+}
 
 export type TriggerEvalResult =
   | { status: "matched"; match: TriggerMatch; runId: string; modelCalls: 0 }
@@ -152,12 +158,7 @@ function finalizeMatchedOccurrence(
     const cur = triggers.cursors[triggerId];
     if (def) def.lastFiredAt = now;
     if (cur) {
-      if (!cur.seenEventIds.includes(eventId)) {
-        cur.seenEventIds.push(eventId);
-        if (cur.seenEventIds.length > MAX_SEEN_EVENT_IDS) {
-          cur.seenEventIds.splice(0, cur.seenEventIds.length - MAX_SEEN_EVENT_IDS);
-        }
-      }
+      rememberEvent(cur, eventId);
       cur.cursorToken = `cur_${now}_${eventId.slice(0, 12)}`;
       cur.lastCheckedAt = now;
       cur.consecutiveSelfLoops = 0;
@@ -227,7 +228,7 @@ export function evaluateTriggerEvent(
         c.baselineDigest = noteDigest;
         c.baselineContent = event.payload.afterContent;
       }
-      if (!c.seenEventIds.includes(event.eventId)) c.seenEventIds.push(event.eventId);
+      rememberEvent(c, event.eventId);
       if (c.consecutiveSelfLoops >= SELF_LOOP_PAUSE_THRESHOLD) trippedLoop = true;
     });
     if (trippedLoop) {
@@ -278,7 +279,7 @@ export function evaluateTriggerEvent(
       commitTriggers(userId, (t) => {
         const c = t.cursors[triggerId];
         if (c) {
-          c.seenEventIds.push(event.eventId);
+          rememberEvent(c, event.eventId);
           delete c.pendingDebounce;
           c.baselineContent = after;
           c.baselineDigest = digestNoteContent(after);
@@ -291,7 +292,7 @@ export function evaluateTriggerEvent(
     if (!hay.includes(def.predicate.titleContains.toLowerCase())) {
       commitTriggers(userId, (t) => {
         const c = t.cursors[triggerId];
-        if (c && !c.seenEventIds.includes(event.eventId)) c.seenEventIds.push(event.eventId);
+        if (c) rememberEvent(c, event.eventId);
       });
       return { status: "ignored", reason: "predicate-mismatch", modelCalls: 0 };
     }
@@ -313,6 +314,8 @@ export function evaluateTriggerEvent(
     const existing = cursor.pendingDebounce;
     const eligibleAt = existing ? existing.eligibleAt : now + def.debounceMs;
     if (now < eligibleAt) {
+      // The same text as at the last check. Mail and calendar changes have no digest and are always noted.
+      if (noteDigest !== undefined && existing?.afterDigest === noteDigest) return { status: "debounced", eligibleAt, modelCalls: 0 };
       commitTriggers(userId, (t) => {
         const c = t.cursors[triggerId];
         if (!c) return;
@@ -445,10 +448,7 @@ export function observeProviderChanges(
           payload: { messageId: "watched message" } }, { now });
         // The first reply owns the pending summary. Suppress every additional reply in that batch.
         if (res.status === "debounced" && cursor.pendingDebounce?.eventId !== eventId) {
-          commitTriggers(userId, t => {
-            const current = t.cursors[def.id]!;
-            current.seenEventIds = [...current.seenEventIds, eventId].slice(-MAX_SEEN_EVENT_IDS);
-          });
+          commitTriggers(userId, t => rememberEvent(t.cursors[def.id]!, eventId));
         }
         continue;
       }
