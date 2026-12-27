@@ -114,9 +114,9 @@ function changeTool(def: Definition): ToolSpec {
     accountReads: (args, ctx) => directChangeReads(ctx.userId, app, def.name, args),
     targetReadsAccount: true,
     targetIdentity: async (args, ctx) => {
-      const selected = account(args);
       const reviewed: Reviewed = { change: "" };
       try {
+        const selected = account(args);
         const change = def.plan(args, ctx, false);
         reviewed.change = JSON.stringify([selected.id, selected.connectedAt, change]);
         const conn = user(ctx.userId).connections.find(c => c.app === app);
@@ -290,7 +290,9 @@ const definitions: Definition[] = [
     finish: (request, { path: item, link, failed = [] }) => {
       if (link) {
         const audience = { public: "anyone with it", team: "members of the Dropbox team", limited: "only people Dropbox already lets in" }[link.audience];
-        return { text: `Link to ${item}: ${link.url}\nIt opens for ${audience}, with ${link.access === "unknown" ? "the access Dropbox chose" : link.access + " access"}`, summary: "Created a Dropbox link" };
+        // An item keeps the link it already has, and that one can have a password or an end date.
+        const limits = (link.password ? ". It has a password, which they need too" : "") + (link.expires ? ". It ends on " + link.expires.slice(0, 10) : "");
+        return { text: `Link to ${item}: ${link.url}\nIt opens for ${audience}, with ${link.access === "unknown" ? "the access Dropbox chose" : link.access + " access"}${limits}`, summary: "Created a Dropbox link" };
       }
       const invited = request.op === "invite" ? request.people.filter(person => !failed.some(row => row.person === person)) : [];
       return { text: [`${invited.length ? `Shared ${item} with ${invited.join(", ")}` : `${item} was not shared`}`,
@@ -323,13 +325,12 @@ const definitions: Definition[] = [
 export function plannedChange(tool: string, args: Args, ctx: ToolContext, lookup: boolean): DropboxRequest[] | undefined {
   const def = definitions.find(row => row.name === tool);
   if (!def) return;
-  const selected = account(args);
   if (!lookup) {
     const reviewed: Reviewed | undefined = ctx.reviewedTarget ? JSON.parse(ctx.reviewedTarget) : undefined;
-    return [dropboxChangeRequest(selected, def.plan(args, ctx, true), reviewed?.places ?? [])];
+    return [dropboxChangeRequest(account(args), def.plan(args, ctx, true), reviewed?.places ?? [])];
   }
   try {
-    const { places, versions } = lookups(selected, def.plan(args, ctx, false));
+    const { places, versions } = lookups(account(args), def.plan(args, ctx, false));
     return [...places, ...(versions ? [versions] : [])];
   } catch {
     // The review explains invalid arguments. Without a plan nothing can be asked from Dropbox.
