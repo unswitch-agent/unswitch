@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { once } from "node:events";
 import { browserRequestText, listenerProofText } from "../shared/brand.ts";
 import { hmacHex, sha256Hex } from "./helpers/signed-request.ts";
 import { withProviderDispatch } from "../server/broker/client.ts";

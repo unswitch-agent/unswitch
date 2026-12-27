@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import fs, { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { TOOLS } from "../server/tools/index.ts";
 import { archiveToolOutput, clearContextArchive, deleteArchivedChat, listArchivedEntries, searchArchivedOutputs } from "../server/engine/context-archive.ts";
 import { artifactRoutes } from "../server/routes/artifacts.ts";
 import { openAudioFile, writeAudioFile } from "../server/store/audio.ts";
@@ -14,7 +16,6 @@ import { seal, setSealingKey, SEAL_OVERHEAD } from "../server/store/sealed.ts";
 import { verifyArchive } from "../server/store/sealed-archive.ts";
 import { readBlob, writeBlob } from "../server/store/sealed-blobs.ts";
 import { readZipArchive } from "../server/store/zip-archive.ts";
-import { TOOLS } from "../server/tools/index.ts";
 
 const marker = "SYNTHETIC-CONTENT-91674";
 const chunk = 256 * 1024;
