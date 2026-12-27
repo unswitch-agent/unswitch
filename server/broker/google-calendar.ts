@@ -8,6 +8,7 @@ import { boundedBody } from "../connectors/bounded-http.ts";
 import { googleCalendarRegistration } from "../env.ts";
 import { buildSafeMcpFetch } from "../security/mcp-http.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
+import { endedSignIn, renewalProblem, SignInEnded } from "./token-renewal.ts";
 
 const issuer = "https://accounts.google.com";
 const tokenUrl = "https://oauth2.googleapis.com/token";
@@ -30,7 +31,7 @@ function checkScopes(raw: unknown) {
   const granted = new Set(raw.trim().split(/\s+/).map(value =>
     value === "https://www.googleapis.com/auth/userinfo.email" ? "email" : value));
   const requested = scope.split(" ");
-  if (granted.size !== requested.length || requested.some(value => !granted.has(value))) throw failed();
+  if (granted.size !== requested.length || requested.some(value => !granted.has(value))) throw new SignInEnded();
 }
 
 /** Only the broker handles exchange, identity verification, CalDAV verification and renewal. */
@@ -62,8 +63,7 @@ export class GoogleCalendar {
     signal.throwIfAborted();
     const response = await send(url, { ...init, redirect: "error", signal });
     if (response.status !== 200 || response.redirected) {
-      await response.body?.cancel();
-      throw failed();
+      throw await endedSignIn(response) ? new SignInEnded() : failed();
     }
     const result = asRecord(JSON.parse((await boundedBody(response, 128 * 1024)).toString("utf8")));
     await authorizeProviderSend();
@@ -102,10 +102,10 @@ export class GoogleCalendar {
   async refresh(previous: GoogleCalendarTokens, signal?: AbortSignal) {
     try {
       const app = configuredClient();
-      if (!app || previous.clientId !== app.clientId || !previous.refreshToken) throw failed();
+      if (!app || previous.clientId !== app.clientId || !previous.refreshToken) throw new SignInEnded();
       return await this.exchange(app, signal ?? AbortSignal.timeout(30_000), { previous });
-    } catch {
-      throw new Error("Could not renew Google Calendar access. Reconnect the account in Connections.");
+    } catch (error) {
+      throw renewalProblem("Google Calendar", error);
     }
   }
 

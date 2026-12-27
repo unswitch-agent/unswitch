@@ -9,6 +9,7 @@ import { DROPBOX_PORTS, DROPBOX_PORTS_BUSY } from "../connectors/direct/dropbox-
 import { buildSafeMcpFetch } from "../security/mcp-http.ts";
 import { dropboxRoots, type DropboxRoots } from "./dropbox-api.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
+import { endedSignIn, renewalProblem, SignInEnded } from "./token-renewal.ts";
 
 const issuer = "https://www.dropbox.com";
 const api = "https://api.dropboxapi.com";
@@ -49,7 +50,7 @@ function checkScopes(raw: unknown) {
   if (typeof raw !== "string") throw failed();
   const granted = new Set(raw.trim().split(/\s+/));
   const requested = scope.split(" ");
-  if (granted.size !== requested.length || requested.some(value => !granted.has(value))) throw failed();
+  if (granted.size !== requested.length || requested.some(value => !granted.has(value))) throw new SignInEnded();
 }
 
 async function listen() {
@@ -61,7 +62,8 @@ async function listen() {
           <title>Dropbox</title><p>${page.ok ? "Return to Unswitch to finish connecting Dropbox." : "Sign-in failed. Return to Unswitch."}</p>`,
       });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+      // Windows can keep a port for itself and then refuses it with EACCES.
+      if (!["EADDRINUSE", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
     }
   }
   throw new PortsBusy();
@@ -98,14 +100,14 @@ export class Dropbox {
   }
 
   /** Never log or forward a reply. Token replies hold credentials and account replies hold personal details. */
-  private async request(url: typeof tokenUrl | typeof identityUrl, init: RequestInit, parent: AbortSignal) {
+  private async request(url: typeof tokenUrl | typeof identityUrl, init: RequestInit, parent: AbortSignal, renewing = false) {
     const signal = AbortSignal.any([parent, AbortSignal.timeout(30_000)]);
     const send = process.env.NODE_ENV === "test" && this.testingFetch ? this.testingFetch : buildSafeMcpFetch(api, this.dataDir);
     await authorizeProviderSend();
     signal.throwIfAborted();
     const response = await send(url, { ...init, method: "POST", redirect: "error", signal });
     if (response.status !== 200 || response.redirected) {
-      await response.body?.cancel();
+      if (await endedSignIn(response) && renewing) throw new SignInEnded();
       throw response.status === 400 && url === tokenUrl ? new CodeRefused() : failed();
     }
     const result = asRecord(JSON.parse((await boundedBody(response, 128 * 1024)).toString("utf8")));
@@ -131,7 +133,7 @@ export class Dropbox {
       form.set("scope", scope);
     }
     const started = Date.now();
-    const tokens = await this.request(tokenUrl, { body: form }, signal);
+    const tokens = await this.request(tokenUrl, { body: form }, signal, Boolean(previous));
     // RFC 6749 lets a renewal omit scopes that have not changed. A first exchange must state them.
     if (!previous || tokens.scope !== undefined) checkScopes(tokens.scope);
     const accountId = tokens.account_id === undefined ? previous?.accountId : tokens.account_id;
@@ -151,10 +153,10 @@ export class Dropbox {
 
   async refresh(previous: DropboxTokens, signal?: AbortSignal): Promise<DropboxTokens> {
     try {
-      if (!previous.refreshToken || !previous.clientId || previous.clientId !== configuredClient()) throw failed();
+      if (!previous.refreshToken || !previous.clientId || previous.clientId !== configuredClient()) throw new SignInEnded();
       return { ...await this.exchange(previous.clientId, signal ?? AbortSignal.timeout(30_000), { previous }), root: previous.root, home: previous.home };
-    } catch {
-      throw new Error("Could not renew Dropbox access. Reconnect the account in Connections.");
+    } catch (error) {
+      throw renewalProblem("Dropbox", error);
     }
   }
 

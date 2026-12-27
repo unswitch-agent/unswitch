@@ -3,9 +3,12 @@ import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { GoogleCalendar } from "../server/broker/google-calendar.ts";
 import { asRecord } from "../shared/record.ts";
+import { failedRenewals } from "./helpers/failed-renewals.ts";
 
 const clientId = "123-fixture.apps.googleusercontent.com";
 const account = { email: "work@example.test", alias: "Work" };
+const signInAgain = { message: "Could not renew Google Calendar access. Reconnect the account in Connections." };
+const notReached = { message: "Could not reach Google Calendar. Check your internet connection and try again." };
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const identityUrl = "https://openidconnect.googleapis.com/v1/userinfo";
 const identity = { sub: "fixture-user", email: "WORK@example.test", email_verified: true };
@@ -157,18 +160,33 @@ test("Google renewal retains or rotates the refresh token, rejects privilege cha
   assert.equal(forms[0]?.get("refresh_token"), previous.refreshToken);
   reply = tokens;
   assert.equal((await google.refresh(renewed)).refreshToken, tokens.refresh_token);
+  for (const scope of ["openid email", tokens.scope + " extra"]) {
+    reply = { ...tokens, scope };
+    await assert.rejects(google.refresh(previous), signInAgain);
+  }
   for (const fields of [
-    { scope: "openid email" }, { scope: tokens.scope + " extra" }, { token_type: "other" }, { expires_in: 0 },
-    { access_token: "old-refresh" }, { access_token: tokens.refresh_token }, { access_token: "fixture-client" },
+    { token_type: "other" }, { expires_in: 0 }, { access_token: "old-refresh" }, { access_token: tokens.refresh_token }, { access_token: "fixture-client" },
   ]) {
     reply = { ...tokens, ...fields };
-    await assert.rejects(google.refresh(previous), /Could not renew/);
+    await assert.rejects(google.refresh(previous), notReached);
   }
   redirect = true;
-  await assert.rejects(google.refresh(previous), /Could not renew/);
+  await assert.rejects(google.refresh(previous), notReached);
   const count = forms.length;
-  await assert.rejects(google.refresh({ ...previous, clientId: "other" }));
+  await assert.rejects(google.refresh({ ...previous, clientId: "other" }), signInAgain);
   assert.equal(forms.length, count);
+});
+
+test("only a Google sign-in that ended asks the person to connect again", async t => {
+  let answer: () => Response | Promise<Response>;
+  const google = setup(t, async () => answer());
+  const previous = { clientId, expiresAt: Date.now(), accessToken: "old-access", refreshToken: "old-refresh" };
+  for (const failed of failedRenewals) {
+    answer = failed;
+    await assert.rejects(google.refresh(previous), notReached);
+  }
+  answer = () => Response.json({ error: "invalid_grant", error_description: "fixture-private" }, { status: 400 });
+  await assert.rejects(google.refresh(previous), signInAgain);
 });
 
 test("cancellation closes the OAuth listener and invalidates a staged Google Calendar connection", async t => {

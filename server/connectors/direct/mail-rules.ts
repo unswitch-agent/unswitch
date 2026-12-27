@@ -1,6 +1,7 @@
 // Pure direct-mail profile metadata and header/endpoint validators shared between runtime and broker (`F273`).
 
 import { isPermissionRefusal } from "../../broker/protocol.ts";
+import { isRenewalProblem } from "../../broker/token-renewal.ts";
 import { brandCopy, ownPorts } from "../../../shared/brand.ts";
 import { resolveDirectServers } from "../../../shared/direct-servers.ts";
 import { isLoopbackHost } from "../../../shared/http-target.ts";
@@ -177,8 +178,8 @@ export const MAIL_TOO_LARGE = "The attached files are larger than 20 MB together
 
 export function normalizeImapError(error: unknown, verifying = false): Error {
   if (isPermissionRefusal(error) || error instanceof Error && error.message === MAIL_TOO_LARGE) return error;
-  if (error instanceof Error && (error.message === "Could not renew Microsoft mail access. Reconnect the account in Connections." ||
-      error.message === "The mail connection changed. Select the account again.")) return new Error(error.message);
+  if (isRenewalProblem("Microsoft mail", error) ||
+      error instanceof Error && error.message === "The mail connection changed. Select the account again.") return new Error(error.message);
   const auth = error && typeof error === "object" && (
     ("authenticationFailed" in error && error.authenticationFailed === true) ||
     ("code" in error && error.code === "EAUTH") ||
