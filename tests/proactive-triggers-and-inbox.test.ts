@@ -7,7 +7,7 @@ import { createJobDefinition, createJobOccurrence } from "../server/jobs/store.t
 import { createJobReview } from "../server/jobs/reviews.ts";
 import { evaluateTriggerEvent, pollTriggers } from "../server/triggers/evaluator.ts";
 import { computeLocalNoteDiff, recordSelfNoteWrite } from "../server/triggers/note-diff.ts";
-import { createTrigger, deleteTrigger, previewAndDryRunTrigger, triggerJobId } from "../server/triggers/store.ts";
+import { createTrigger, deleteTrigger, previewAndDryRunTrigger, setTriggerPaused, triggerJobId } from "../server/triggers/store.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 import { PermissionSaveError } from "../server/store/permission-commit.ts";
 import { _setWritePrivateHooksForTest } from "../server/store/private.ts";
@@ -205,6 +205,75 @@ for (const step of ["running", "completed"] as const) {
     assert.equal(user(LOCAL_USER).triggers!.matches.filter(m => m.triggerId === id).length, 1);
   });
 }
+
+describe("a watch whose change cannot be saved", () => {
+  const path = "Project/Full disk.md";
+  const watches = () => user(LOCAL_USER).triggers!;
+  function newWatch(debounceMs = 0) {
+    user(LOCAL_USER).triggers = undefined;
+    const watch = createTrigger(LOCAL_USER, { name: "Full disk watch", sourceKind: "note-changed", scope: { notePath: path },
+      debounceMs, cooldownMs: 0, baselineContent: "Before" });
+    assert.ok(watch.ok);
+    return watch.trigger.id;
+  }
+  async function withoutDisk<T>(work: () => T): Promise<Awaited<T>> {
+    _setWritePrivateHooksForTest({ onFileFsync() { throw new Error("disk full"); } });
+    try { return await work(); }
+    finally { _setWritePrivateHooksForTest(null); }
+  }
+  const edited = (triggerId: string, afterContent: string, origin: "user" | "assistant" = "user") =>
+    evaluateTriggerEvent(LOCAL_USER, triggerId, { eventId: `evt_${afterContent}`, triggerId, sourceKind: "note-changed", detectedAt: 1, origin,
+      payload: { notePath: path, afterContent } }, { now: 1 });
+
+  it("stays as it was, and the same change then works", async () => {
+    const id = newWatch(60_000);
+    const pause = () => setTriggerPaused(LOCAL_USER, id, true, "person", 2);
+    const resume = () => setTriggerPaused(LOCAL_USER, id, false, undefined, 3);
+    const changes: [string, () => unknown][] = [
+      ["wait for more edits", () => edited(id, "After")], ["skip an edit of its own", () => edited(id, "Own edit", "assistant")],
+      ["pause", pause], ["resume", resume], ["delete", () => deleteTrigger(LOCAL_USER, id)],
+    ];
+    for (const [name, change] of changes) {
+      const saved = structuredClone(watches());
+      await withoutDisk(() => assert.throws(change, PermissionSaveError, name));
+      assert.deepEqual(watches(), saved, name);
+      change();
+      assert.notDeepEqual(watches(), saved, name);
+    }
+    assert.deepEqual(watches().definitions, []);
+  });
+
+  it("is not paused as if its note were gone, and fires at the next check", async () => {
+    const id = newWatch();
+    const poll = (now: number) => pollTriggers(LOCAL_USER, now, async () => ({ path, name: "Full disk", content: "After", updatedAt: 1, version: "1" }));
+    const before = structuredClone(watches());
+    assert.equal(await withoutDisk(() => poll(10)), 0);
+    assert.deepEqual(watches(), before);
+    assert.equal(await poll(20), 1);
+    assert.equal(watches().definitions[0]!.lastFiredAt, 20);
+    assert.equal(watches().matches.filter((m) => m.triggerId === id).length, 1);
+
+    // A note that really is gone still pauses it.
+    assert.equal(await pollTriggers(LOCAL_USER, 30, async () => { throw new Error("That note is not there."); }), 0);
+    assert.deepEqual([watches().definitions[0]!.paused, watches().definitions[0]!.pausedReason], [true, "missing-or-moved-note"]);
+  });
+
+  it("is checked as it is now, not as it was when the round of checks began", async () => {
+    const first = newWatch();
+    const other = createTrigger(LOCAL_USER, { name: "Second watch", sourceKind: "note-changed", scope: { notePath: "Project/Second.md" },
+      debounceMs: 0, cooldownMs: 0, baselineContent: "Before" });
+    assert.ok(other.ok);
+    const read: string[] = [];
+    // The second one is paused while the first one's note is being read.
+    await pollTriggers(LOCAL_USER, 10, async (_userId, notePath) => {
+      read.push(notePath);
+      setTriggerPaused(LOCAL_USER, other.trigger.id, true, "person", 10);
+      return { path: notePath, name: "Note", content: "Before", updatedAt: 1, version: "1" };
+    });
+    assert.deepEqual(read, [path]);
+    assert.equal(watches().definitions.find((d) => d.id === first)!.paused, false);
+  });
+});
 
 it("the match history drops its oldest entry, not the new one", () => {
   const path = "Project/History.md";

@@ -31,6 +31,10 @@ export function ensureTriggersState(state: UserState): TriggersState {
   return state.triggers;
 }
 
+/**
+ * Saves one change to the watches. `mutate` gets copies, which replace the records only once they are on disk.
+ * A record found before the change still belongs to the saved state: look it up again in `triggers` before editing it.
+ */
 export function commitTriggers(
   userId: string,
   mutate: (triggers: TriggersState, state: UserState) => void,
@@ -39,8 +43,8 @@ export function commitTriggers(
   const state = user(userId);
   const prev = ensureTriggersState(state);
   const next: TriggersState = {
-    definitions: [...prev.definitions],
-    cursors: { ...prev.cursors },
+    definitions: prev.definitions.map((def) => ({ ...def })),
+    cursors: Object.fromEntries(Object.entries(prev.cursors).map(([id, cursor]) => [id, { ...cursor, dailyCount: { ...cursor.dailyCount } }])),
     matches: [...prev.matches],
   };
   mutate(next, state);
