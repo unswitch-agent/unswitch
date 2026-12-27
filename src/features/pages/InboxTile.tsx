@@ -364,7 +364,7 @@ function Mailboxes({ content, focus, onFocus }: InboxProps) {
           );
         }} /></Steady>
       {place && !query.trim() && listing?.partial && <p className="mt-4 text-sm text-ink-3">{t("mail.folderPartial", { count: listing.messages.length })}</p>}
-      {writing && <MailEditor {...writing} accounts={senders} onClose={() => setWriting(undefined)} />}
+      {writing && <MailEditor key={writing.draft.key} {...writing} accounts={senders} onClose={() => setWriting(undefined)} />}
     </div>
   );
 }

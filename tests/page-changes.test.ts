@@ -129,6 +129,23 @@ it("sends exactly the mail the person signed", { timeout: 20_000 }, async t => {
   assert.equal(status, 409, "nobody can tell whether it left, so the page says so");
 });
 
+it("counts the blind copies that weren't delivered, and never names them", { timeout: 20_000 }, async t => {
+  const f = await mailbox(t);
+  const mail = { account: f.who, to: "ana@example.test", cc: "bo@example.test", bcc: "cy@example.test, di@example.test, eva@example.test", subject: "Dinner", text: "Eight?" };
+  const none = { accepted: 0, rejected: 0, unconfirmed: 0 }, all = { accepted: ["ana@example.test", "bo@example.test"], rejected: [], unconfirmed: [] };
+  for (const [visible, blind, expected] of [
+    [all, { ...none, accepted: 3 }, {}],
+    [all, { accepted: 1, rejected: 1, unconfirmed: 1 }, { missedBlind: 2 }],
+    [{ accepted: ["ana@example.test"], rejected: ["bo@example.test"], unconfirmed: [] }, { ...none, rejected: 3 }, { missed: ["bo@example.test"], missedBlind: 3 }],
+    [{ accepted: [], rejected: ["bo@example.test"], unconfirmed: ["ana@example.test"] }, { ...none, accepted: 3 }, { missed: ["bo@example.test", "ana@example.test"] }],
+  ] as const) {
+    f.answers(() => ({ visible, blind }));
+    const { status, json } = await f.send("pages/inbox/send", { ...mail, subject: `Dinner ${JSON.stringify(blind)}` });
+    assert.deepEqual([status, json], [200, { ok: true, ...expected }]);
+    assert.doesNotMatch(JSON.stringify(json), /cy@|di@|eva@/);
+  }
+});
+
 it("lets a click stand for that change alone, once, for a minute, in that window", () => {
   const account: PageAccount = { app: "imap-mail", accountId: "one", connectedAt: 1 };
   const ref = JSON.stringify(["INBOX", 4, "7"]), body = { account, do: "archive", refs: [ref] };

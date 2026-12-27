@@ -59,11 +59,13 @@ type Receipt = { failure: "recipients" | "unconfirmed" } | { visible: Record<"ac
 /** Files take a while on a slow line. */
 const FILES_TIMEOUT = 10 * 60_000;
 
-/** Sends once. `missed` names the addresses that did not take it, when others did. */
-export async function sendMail(userId: string, mail: OutgoingMail): Promise<{ ok: true; missed?: string[] }> {
+interface Sent { ok: true; missed?: string[]; missedBlind?: number }
+
+/** Sends once. `missed` names the addresses that did not take it, when others did. Of the blind copies it only says how many. */
+export async function sendMail(userId: string, mail: OutgoingMail): Promise<Sent> {
   const { account, files = [] } = mail, app = mailApp(account);
   const contents = outgoing(files);
-  const answer = await changeAt(inboxShelf, userId, account, async ({ signal, send }): Promise<{ ok: true; missed?: string[] }> => {
+  const answer = await changeAt(inboxShelf, userId, account, async ({ signal, send }): Promise<Sent> => {
     if (app === "gmail" || app === "outlook") {
       if (mail.forwards) throw new PageError(400, "Files can't be forwarded from this account here.");
       const call = hostedSendCall(mail), connectedAt = connected(user(userId), account).account?.connectedAt;
@@ -78,9 +80,10 @@ export async function sendMail(userId: string, mail: OutgoingMail): Promise<{ ok
     const { authorize, read } = plannedMail<Receipt>(app, plan);
     const receipt = await send(read, authorize);
     if ("failure" in receipt) throw receipt.failure === "recipients" ? new PageError(400, "The mail server did not accept these addresses.") : new Error("Delivery was not confirmed.");
-    const missed = [...receipt.visible.rejected, ...receipt.visible.unconfirmed];
-    if (!receipt.visible.accepted.length && !receipt.blind.accepted) throw new Error("Delivery was not confirmed.");
-    return { ok: true, ...(missed.length ? { missed } : {}) };
+    const { visible, blind } = receipt;
+    if (!visible.accepted.length && !blind.accepted) throw new Error("Delivery was not confirmed.");
+    const missed = [...visible.rejected, ...visible.unconfirmed], missedBlind = blind.rejected + blind.unconfirmed;
+    return { ok: true, ...(missed.length ? { missed } : {}), ...(missedBlind ? { missedBlind } : {}) };
   }, files.length || mail.forwards ? FILES_TIMEOUT : undefined);
   forgetOutgoing(files);
   return answer;

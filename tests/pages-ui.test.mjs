@@ -491,7 +491,6 @@ describe("the Inbox page", () => {
     assert.ok(named("Send", dialog()).disabled);
     await type(labelled("To", dialog()), "cy@example.test");
     await act(async () => { editor().editor.commands.setContent("<p>Here is <strong>the plan</strong></p><p></p><p>Alex</p>", { emitUpdate: true }); });
-    const choose = (...list) => act(async () => { const input = $('[role="dialog"] input[type=file]'); Object.defineProperty(input, "files", { configurable: true, value: list }); input.dispatchEvent(new window.Event("change", { bubbles: true })); });
     const plan = new File(["Meet at eight."], "plan.txt", { type: "text/plain" });
     await choose(plan, plan, new File([], "empty.txt"));
     assert.match(dialog().textContent, /“empty\.txt” is empty/);
@@ -513,6 +512,132 @@ describe("the Inbox page", () => {
     await until(() => /can’t be read any more/.test(dialog().textContent), "a file that went missing is named as the reason");
     assert.equal(mailed.mock.callCount(), 1);
     await press("Discard", dialog());
+  });
+
+  const choose = (...list) => act(async () => { const input = $('[role="dialog"] input[type=file]'); Object.defineProperty(input, "files", { configurable: true, value: list }); input.dispatchEvent(new window.Event("change", { bubbles: true })); });
+  const pick = (select, value) => act(async () => { Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set.call(select, value); select.dispatchEvent(new window.Event("change", { bubbles: true })); });
+  /** A new message to someone, with a word in it. */
+  const compose = async (to, words) => {
+    await until(() => named("New message"), "the list is shown");
+    await press("New message");
+    await until(() => editor(), "the window is open");
+    await type(labelled("To", dialog()), to);
+    await act(async () => { editor().editor.commands.setContent(`<p>${words}</p>`, { emitUpdate: true }); });
+  };
+
+  it("sends a draft from the account it was written from, or asks again when that one is gone", async t => {
+    const change = (name, more) => list => list.map(conn => conn.app === name ? { ...conn, ...more } : conn);
+    const again = list => list.map(conn => conn.app === "imap-mail" ? { ...conn, accounts: conn.accounts.map(account => ({ ...account, connectedAt: 6 })) } : conn);
+    const more = list => list.map(conn => conn.app === "imap-mail" ? { ...conn, accounts: [{ ...conn.accounts[0], id: "imap-mail-0", label: "desk@example.test" }, ...conn.accounts] } : conn);
+    const imap = box("imap-mail", [at("from-1", "Ana", "Dinner")]), gmail = box("gmail", [post("from-2", "Bo", "Lunch")]);
+    for (const [name, then, stays] of [
+      ["one more before it", list => ({ connections: more(list), pages: mail({ ...imap, accountId: "imap-mail-0", messages: [] }, imap, gmail) }), true],
+      ["read only", list => ({ connections: change("imap-mail", { access: "read" })(list) }), false],
+      ["removed", list => ({ connections: change("imap-mail", { state: "not-connected", accounts: [] })(list), pages: mail(gmail) }), false],
+      ["connected again", list => ({ connections: again(list), pages: mail({ ...imap, connectedAt: 6 }, gmail) }), false],
+    ]) await t.test(name, async t => {
+      const mailed = t.mock.method(pageApi, "sendMail", async () => ({ ok: true }));
+      t.mock.method(pageApi, "sendFile", async () => {});
+      const both = connections({ "imap-mail": "ready", gmail: "ready" });
+      await inbox(t, { connections: both, pages: mail(imap, gmail) });
+      await compose("cy@example.test", "The plan");
+      await choose(new File(["Meet at eight."], "plan.txt", { type: "text/plain" }));
+      const from = labelled("From", dialog());
+      assert.match(from.selectedOptions[0].textContent, /alex@example\.test/);
+      await press("Close", dialog());
+      await act(async () => app.setState(then(both)));
+      await press("New message");
+      await until(() => editor()?.textContent.includes("The plan"), "the draft is there");
+      assert.match(dialog().textContent, /plan\.txt/);
+      if (!stays) {
+        assert.ok(labelled("From", dialog()), "it asks, even with one account left");
+        assert.equal(labelled("From", dialog()).value, "");
+        assert.match(dialog().textContent, /can’t send any more/);
+        assert.ok(named("Send", dialog()).disabled);
+        const other = [...labelled("From", dialog()).options].find(option => option.textContent.includes("alex@work.example"));
+        await pick(labelled("From", dialog()), other.value);
+        assert.doesNotMatch(dialog().textContent, /can’t send any more/);
+      }
+      await press("Send", dialog());
+      await until(() => mailed.mock.callCount() === 1, "it is sent");
+      const [sent] = plain(mailed.mock.calls[0].arguments);
+      assert.deepEqual([sent.account, sent.to, sent.text, sent.files.length], [known(stays ? "imap-mail" : "gmail"), "cy@example.test", "The plan", 1]);
+    });
+  });
+
+  it("can't be changed while it is on its way, and stays when it didn't go", async t => {
+    let upload, answer;
+    t.mock.method(pageApi, "sendFile", () => new Promise(resolve => { upload = resolve; }));
+    const mailed = t.mock.method(pageApi, "sendMail", () => new Promise((resolve, reject) => { answer = { resolve, reject }; }));
+    await mailbox(t, [at("slow-1", "Ana", "Dinner")]);
+    await compose("cy@example.test", "The plan");
+    await choose(new File(["Meet at eight."], "plan.txt", { type: "text/plain" }));
+    const locked = () => [labelled("To", dialog()), labelled("Subject", dialog()), named("Bold", dialog()), named("Attach files", dialog()), named("Remove plan.txt", dialog()), named("Discard", dialog())].map(node => node.matches(":disabled")).concat(editor().getAttribute("contenteditable") === "false");
+    const all = value => Array(7).fill(value);
+    assert.deepEqual(locked(), all(false));
+    const { dictation } = await import("../src/lib/screenParts.ts"), voice = dictation();
+    await press("Send", dialog());
+    await until(() => upload, "the file is on its way");
+    assert.deepEqual(locked(), all(true), "during the upload");
+    await act(async () => { voice.add("Said too late."); voice.subject("Said too late"); });
+    assert.deepEqual([editor().textContent, labelled("Subject", dialog()).value], ["The plan", ""], "words that were still on their way from the microphone");
+    await act(async () => upload());
+    await until(() => answer, "the message is on its way");
+    assert.deepEqual(locked(), all(true), "during the sending");
+    await act(async () => answer.reject(new ApiError("x", 422)));
+    await until(() => /password or key/.test(dialog().textContent), "the refusal is explained");
+    assert.deepEqual(locked(), all(false));
+    await act(async () => { editor().editor.commands.insertContentAt(1, "Changed. "); });
+    upload = answer = undefined;
+    await press("Send", dialog());
+    await until(() => upload, "the file is on its way again");
+    await act(async () => upload());
+    await until(() => answer, "the message is on its way again");
+    await act(async () => answer.resolve({ ok: true }));
+    await until(() => !dialog(), "it is sent");
+    assert.equal(mailed.mock.calls[1].arguments[0].text, "Changed. The plan");
+    await press("New message");
+    await until(() => editor(), "the window is open");
+    assert.equal(editor().textContent + labelled("To", dialog()).value, "", "nothing is left of what was sent");
+    await press("Close", dialog());
+  });
+
+  it("names the field with an address that can't be sent to, before anything leaves", async t => {
+    const upload = t.mock.method(pageApi, "sendFile", async () => {}), mailed = t.mock.method(pageApi, "sendMail", async () => ({ ok: true }));
+    await mailbox(t, [at("wrong-1", "Ana", "Dinner")]);
+    await compose("cy@example.test", "The plan");
+    await choose(new File(["Meet at eight."], "plan.txt", { type: "text/plain" }));
+    await press("Add Cc or Bcc", dialog());
+    for (const name of ["To", "Cc", "Bcc"]) for (const [line, shown] of [["ana@example.test; bo@example.test", "ana@example.test; bo@example.test"], ['di@example.test, "Smith, Pat" <pat@example.test>', '"Smith, Pat" <pat@example.test>'], ["ana@", "ana@"]]) {
+      const field = labelled(name, dialog()), before = field.value;
+      await type(field, line);
+      await press("Send", dialog());
+      assert.equal($('[role="dialog"] [role="alert"]')?.textContent, `Check this address in ${name}: ${shown}`);
+      await type(field, before);
+    }
+    await type(labelled("To", dialog()), " , ");
+    assert.ok(named("Send", dialog()).disabled, "a comma is nobody");
+    assert.deepEqual([upload.mock.callCount(), mailed.mock.callCount()], [0, 0]);
+    await press("Discard", dialog());
+  });
+
+  it("says how many blind copies weren't delivered, without naming them or offering to send again", async t => {
+    let answer;
+    t.mock.method(pageApi, "sendMail", async () => answer);
+    await mailbox(t, [at("blind-1", "Ana", "Dinner")]);
+    for (const [result, text, kind] of [
+      [{ ok: true }, "Message sent", "ok"],
+      [{ ok: true, missed: ["bo@example.test"] }, "Sent, but not delivered to bo@example.test.", "bad"],
+      [{ ok: true, missedBlind: 1 }, "Sent, but not delivered to 1 Bcc address.", "bad"],
+      [{ ok: true, missed: ["bo@example.test"], missedBlind: 2 }, "Sent, but not delivered to bo@example.test and 2 Bcc addresses.", "bad"],
+    ]) {
+      answer = result;
+      await compose("cy@example.test", "The plan");
+      await press("Send", dialog());
+      await until(() => !dialog(), "it is over");
+      const toast = app.getState().toasts.at(-1);
+      assert.deepEqual([toast.text, toast.tone, toast.action, toast.undo], [text, kind, undefined, undefined]);
+    }
   });
 
   it("deletes the ticked messages at once, and brings them back when the account says no", async t => {

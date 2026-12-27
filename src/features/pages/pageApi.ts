@@ -28,7 +28,7 @@ export const pageApi = {
     const answer = await apiFetch("/api/pages/inbox/files", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
     if (!answer.ok) throw new ApiError("The file could not be sent.", answer.status);
   },
-  sendMail: (mail: OutgoingMail) => apiRequest<{ ok: true; missed?: string[] }>("POST", "/pages/inbox/send", mail),
+  sendMail: (mail: OutgoingMail) => apiRequest<{ ok: true; missed?: string[]; missedBlind?: number }>("POST", "/pages/inbox/send", mail),
   pictures: (urls: string[]) => apiRequest<{ pictures: Record<string, string> }>("POST", "/pages/inbox/pictures", { urls }),
   changeEvent: (change: EventChange) => apiRequest<CalendarPage>("POST", "/pages/calendar/changes", change),
   addTask: (task: { title: string; due?: string; mail?: string }) => apiRequest<TasksPage & { added?: string }>("POST", "/pages/tasks", task),

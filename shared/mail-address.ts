@@ -36,6 +36,19 @@ export function formatRecipients(list: readonly Mailbox[]): string {
   return list.map(({ name, address }) => name ? `${name} <${address}>` : address).join(", ");
 }
 
+/** The first part of a line of addresses that `parseSafeRecipients` refuses, as it was written. */
+export function refusedRecipient(line: string): string | undefined {
+  return line.split(",").find(part => {
+    try { return !parseSafeRecipients(part, "recipients"); } catch { return true; }
+  })?.trim();
+}
+
+/** One person the way `parseSafeRecipients` takes them. Marks it refuses in a name are left out, and so is a name that could pass for an address. */
+export function writtenRecipient(name: string, address: string): string {
+  const plain = name.includes("@") ? "" : name.split(forbiddenName).join(" ").replace(/\s+/g, " ").trim();
+  return plain ? `${plain} <${address}>` : address;
+}
+
 /** Normalizes a single bare email address (no display name, commas, or controls), or returns null. */
 export function normalizeRecipientEmail(raw: unknown): string | null {
   if (typeof raw !== "string") return null;

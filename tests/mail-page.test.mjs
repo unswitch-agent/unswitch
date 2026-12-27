@@ -5,8 +5,9 @@ import { before, describe, it } from "node:test";
 import { Editor } from "@tiptap/core";
 import { JSDOM } from "jsdom";
 import { mailHtml } from "../server/pages/mail-html.ts";
+import { parseSafeRecipients } from "../shared/mail-address.ts";
 import { isWrittenHtml, MAX_PICTURES } from "../shared/page-changes.ts";
-import { addressesIn, answerDraft, answerTo, forwardDraft, looksLikeAddress } from "../src/features/pages/mailDraft.ts";
+import { addressesIn, answerDraft, answerTo, badAddress, forwardDraft } from "../src/features/pages/mailDraft.ts";
 import { linesHtml, quotedHtml, written } from "../src/features/pages/mailWords.ts";
 
 const html = value => mailHtml(value)?.html ?? "";
@@ -96,7 +97,27 @@ it("answers the right people", () => {
   assert.deepEqual(answerTo(own, open({ to: "bo@example.test" }), false).to, ["bo@example.test"], "a message sent by oneself is followed up with the people it went to");
   assert.deepEqual(answerTo(own, open({ to: "alex@example.test", cc: "" }), true).to, ["alex@example.test"]);
   assert.deepEqual(addressesIn('"a, b" <a@example.test>; c@example.test ,, '), ['"a, b" <a@example.test>', "c@example.test"]);
-  assert.deepEqual(["a@example.test", "A <a@example.test>", "a@", "a b@example.test", "a@example.test, b@example.test"].map(looksLikeAddress), [true, true, false, false, false]);
+});
+
+it("takes an address in To, Cc and Bcc exactly when it can be sent to, and names the one that can't", () => {
+  for (const [line, wrong] of [
+    ["a@example.test"], ["A <a@example.test>"], ["Tomás Reis <a@example.test>, b@example.test"], ["a@example.test,, b@example.test ,"], ["o'brien+x@example.test"], [""], [" , "],
+    ["a@", "a@"], ["a b@example.test", "a b@example.test"], ["b@example.test, a@example", "a@example"], ["a@example.test b@example.test", "a@example.test b@example.test"],
+    ["a@example.test; b@example.test", "a@example.test; b@example.test"], ["c@example.test, a@example.test; b@example.test", "a@example.test; b@example.test"],
+    ['c@example.test, "Smith, Pat" <pat@example.test>', '"Smith, Pat" <pat@example.test>'], ['"Pat" <pat@example.test>', '"Pat" <pat@example.test>'],
+    ["Friends: a@example.test", "Friends: a@example.test"], ["Ana", "Ana"], ["Ana <ana@example.test", "Ana <ana@example.test"], ["tomás@example.test", "tomás@example.test"],
+  ]) for (const field of ["to", "cc", "bcc"]) {
+    const sent = () => parseSafeRecipients(line, field);
+    if (wrong === undefined) assert.doesNotThrow(sent, line); else assert.throws(sent, line);
+    assert.equal(badAddress(line), wrong, line);
+  }
+});
+
+it("starts an answer to people whose names have marks in them with a line that can be sent", () => {
+  const to = 'Alex <alex@example.test>, "Reis, Tomás" <tomas@example.test>, "Desk: \\"Lisbon\\"" <desk@example.test>, "," <eva@example.test>';
+  const answer = answerDraft(row, open({ to, cc: '"Bo (Sales)" <bo@example.test>' }), account, true, words, "en");
+  assert.deepEqual([answer.to, answer.cc], ["ana@example.test, Reis Tomás <tomas@example.test>, Desk Lisbon <desk@example.test>, eva@example.test", "Bo Sales <bo@example.test>"]);
+  assert.deepEqual([badAddress(answer.to), badAddress(answer.cc)], [undefined, undefined]);
 });
 
 it("starts an answer with the original under it, and a forwarded message with its files", () => {
