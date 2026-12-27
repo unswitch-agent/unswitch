@@ -36,6 +36,7 @@ import {
   type Checkpoint,
 } from "./profile-setup.ts";
 import { backupProfile } from "./profile-backup.ts";
+import { removeOrphanedFiles, removeTemporaryFiles } from "./profile-cleanup.ts";
 import { subkey } from "./sealed.ts";
 
 export interface ProfileOptions {
@@ -119,6 +120,12 @@ export function saveHeader(meta: string, h: ProfileHeader, previous?: ProfileHea
   if (JSON.stringify(loadHeader(meta)) !== body) throw new Error("Could not verify storage header.");
 }
 
+/** A setup that stopped before its header was saved. No key or data was ever stored under its ID. */
+function abandonedSetup(dir: string, pending: string) {
+  return !present(join(dir, BINDING)) &&
+    readdirSync(pending).every((name) => /^(?:preparing|(?:preparing|profile\.json)\.tmp-\d+-[0-9a-f]{12})$/.test(name));
+}
+
 export async function unlockProfile(directory: string, opts: ProfileOptions) {
   const dir = realpathSync.native(directory);
   const release = lockProfile(dir);
@@ -137,13 +144,17 @@ export async function unlockProfile(directory: string, opts: ProfileOptions) {
     const remnants = readdirSync(join(dir, "broker-private")).filter((name) =>
       /^storage-v2\.setup-[0-9a-f]{32}$/.test(name),
     );
+    let abandoned: string | undefined;
     if (remnants.length) {
       if (present(meta) || remnants.length !== 1) throw new Error("Conflicting storage setup records.");
       const pending = join(dir, "broker-private", remnants[0]!);
       ensureFolder(pending);
-      const prepared = loadHeader(pending);
-      if (!pending.endsWith(prepared.store)) throw new Error("Inconsistent interrupted setup.");
-      move(pending, meta);
+      if (action === "open" && abandonedSetup(dir, pending)) abandoned = pending;
+      else {
+        const prepared = loadHeader(pending);
+        if (!pending.endsWith(prepared.store)) throw new Error("Inconsistent interrupted setup.");
+        move(pending, meta);
+      }
     }
     const initial = !present(meta);
     if (initial) {
@@ -153,6 +164,7 @@ export async function unlockProfile(directory: string, opts: ProfileOptions) {
       if (opts.keys.earlier()) {
         throw new Error("A key still exists but the original profile is missing. Locate or restore the data.");
       }
+      if (abandoned) move(abandoned, meta + ".retired-" + abandoned.slice(-32));
       recovery = await askRecovery(opts, true);
       const store = storageId(),
         slot = storageId();
@@ -206,6 +218,7 @@ export async function unlockProfile(directory: string, opts: ProfileOptions) {
     }
     authenticateActive(dir, header, root);
     checkBinding(dir, header.store);
+    removeTemporaryFiles(dir);
     if (!device) {
       // Recovery can finish an interrupted first start, but cannot enroll a
       // replacement until the original store has passed every activation check.
@@ -224,6 +237,7 @@ export async function unlockProfile(directory: string, opts: ProfileOptions) {
       // Before the runtime can save a chat in the new format.
       if (!present(join(dir, CHATS_FORMAT))) makeFolder(join(dir, CHATS_FORMAT));
       settle?.();
+      removeOrphanedFiles(dir);
     }
     if (action === "backup" || action === "renew") {
       if (!opts.destination) throw new Error("Provide a new encrypted backup directory.");

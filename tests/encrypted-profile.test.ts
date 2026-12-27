@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,12 +11,15 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { DATA_DIR, freshUserState } from "../server/store/db.ts";
 import { decryptVault, encryptVault } from "../server/store/keyring/index.ts";
+import { _setWritePrivateHooksForTest } from "../server/store/private.ts";
 import { loadHeader, unlockProfile } from "../server/store/profile.ts";
 import { OlderProfileError } from "../server/store/profile-setup.ts";
 import { CHATS, CHATS_FORMAT, PROFILE, STATE, VAULT } from "../server/store/profile-files.ts";
@@ -161,6 +165,136 @@ for (const at of ["header", "stored", "active"]) {
     assert.deepEqual(loadHeader(f.meta), header);
   });
 }
+const temp = ".tmp-4321-0123456789ab";
+/** A first start that stops when it saves this file of the setup folder. Returns the folder. */
+async function interruptSetup(t: TestContext, f: ReturnType<typeof fixture>, file: string) {
+  t.after(() => _setWritePrivateHooksForTest(null));
+  _setWritePrivateHooksForTest({ onFileFsync: (path) => { if (path.endsWith(file)) throw new Error("Disk full"); } });
+  await assert.rejects(unlockProfile(f.dir, f.options), /Disk full/);
+  _setWritePrivateHooksForTest(null);
+  const folder = join(f.dir, "broker-private", readdirSync(join(f.dir, "broker-private")).find((name) => name.startsWith("storage-v2.setup-"))!);
+  // What a process that was killed there would not have removed.
+  writeFileSync(join(folder, file + temp), "");
+  return folder;
+}
+for (const file of ["preparing", "profile.json"]) {
+  test("a first start interrupted before " + file + " was saved begins again", async (t) => {
+    const f = fixture(t);
+    await interruptSetup(t, f, file);
+    const before = contents(f.dir);
+    // Only a start may begin again.
+    await assert.rejects(unlockProfile(f.dir, { ...f.options, action: "recover" }), /Missing encrypted profile header/);
+    assert.deepEqual(contents(f.dir), before);
+    const opened = await unlockProfile(f.dir, f.options);
+    opened.close();
+    assert.equal(loadHeader(f.meta).store, opened.id);
+    assert.equal(readdirSync(join(f.dir, "broker-private")).filter((name) => /^storage-v2\.retired-[0-9a-f]{32}$/.test(name)).length, 1);
+    (await unlockProfile(f.dir, f.options)).close();
+    assert.equal(f.creates(), 2);
+  });
+}
+test("an interrupted setup that may belong to a profile is refused and stays as it was", async (t) => {
+  const cases: ((dir: string, setup: string) => void)[] = [
+    (dir) => writeFileSync(join(dir, "broker-private", "storage.binding"), "0".repeat(32)),
+    (_, setup) => writeFileSync(join(setup, "active"), "record"),
+    (_, setup) => writeFileSync(join(setup, "profile.copy"), "damaged"),
+    (_, setup) => mkdirSync(join(setup, "logs")),
+    (_, setup) => mkdirSync(setup.slice(0, -32) + "0".repeat(32)),
+    (dir) => writeFileSync(join(dir, STATE), "sealed"),
+    (dir) => { mkdirSync(join(dir, "chat-files")); writeFileSync(join(dir, "chat-files", fileId), marker); },
+  ];
+  for (const change of cases) {
+    const f = fixture(t);
+    change(f.dir, await interruptSetup(t, f, "profile.json"));
+    const before = contents(f.dir);
+    await assert.rejects(unlockProfile(f.dir, f.options));
+    assert.deepEqual(contents(f.dir), before);
+    assert.equal(f.creates(), 1);
+  }
+});
+test("a backup works after a stop while files were being written", async (t) => {
+  const f = fixture(t);
+  await f.fill();
+  const left = [
+    join("chat-files", "art_0000000000000001"),
+    join("audio", "art_0000000000000002.mp3"),
+    join("docks", "dock_0000000000000003"),
+    join("context-archive", "a".repeat(64) + ".enc"),
+    join("context-archive", "a".repeat(64) + "-" + "b".repeat(64) + ".enc"),
+  ].map((name) => join(f.dir, name + temp));
+  for (const folder of ["audio", "docks", "context-archive"]) mkdirSync(join(f.dir, folder));
+  for (const file of left) writeFileSync(file, "partial");
+  // A new file has two names until its temporary one is removed.
+  const linked = join(f.dir, "chat-files", fileId + temp);
+  linkSync(join(f.dir, "chat-files", fileId), linked);
+  const backup = (name: string) => unlockProfile(f.dir, { ...f.options, action: "backup", destination: join(f.base, name) });
+  const copied = await backup("backup");
+  for (const file of [...left, linked]) assert.equal(existsSync(file), false, file);
+  assert.equal(readBlob(join(f.dir, "chat-files", fileId), "chat-files/" + fileId).toString(), marker);
+  copied.close();
+
+  // Anything else is not ours to remove, and a backup still refuses it.
+  const outside = join(f.base, "outside");
+  writeFileSync(outside, marker);
+  const others = ["report" + temp, fileId + ".tmp-1", "art_0000000000000001" + temp].map((name) => join(f.dir, "chat-files", name));
+  writeFileSync(others[0], marker);
+  writeFileSync(others[1], marker);
+  symlinkSync(outside, others[2]);
+  await assert.rejects(backup("refused"));
+  (await unlockProfile(f.dir, f.options)).close();
+  assert.deepEqual(readdirSync(join(f.dir, "chat-files")).sort(), [fileId, ...others.map((file) => file.slice(join(f.dir, "chat-files").length + 1))].sort());
+  assert.equal(readFileSync(outside, "utf8"), marker);
+});
+test("a start removes the files of deleted artifacts and nothing that a state may still name", async (t) => {
+  const f = fixture(t);
+  await f.fill();
+  const id = (n: number) => "art_" + String(n).padStart(16, "0");
+  const path = (name: string) => join(f.dir, name);
+  const add = (name: string, minutes: number) => {
+    writeBlob(path(name), name, Buffer.from(marker));
+    utimesSync(path(name), new Date(), new Date(Date.now() - minutes * 60_000));
+  };
+  const state = (...ids: string[]) => ({ ...freshUserState(), artifacts: ids.map((id) => ({ id })) });
+  const save = (users: Record<string, unknown>, suffix = "") =>
+    writeFileSync(path(STATE + suffix), seal("state", "main", Buffer.from(JSON.stringify({ version: 2, users }))));
+  const start = async () => (await unlockProfile(f.dir, f.options)).close();
+  const files = () => ["chat-files", "audio"].flatMap((folder) => readdirSync(path(folder)).map((name) => folder + "/" + name)).sort();
+
+  const opened = await unlockProfile(f.dir, f.options);
+  mkdirSync(path("audio"));
+  rmSync(path("chat-files/" + fileId));
+  const kept = ["chat-files/" + id(1), "chat-files/" + id(2), "audio/" + id(3) + ".mp3", "audio/" + id(3) + ".wav", "audio/older_name.mp3"];
+  const deleted = ["chat-files/" + id(4), "audio/" + id(5) + ".mp3", "audio/" + id(6) + ".wav"];
+  for (const name of [...kept, ...deleted]) add(name, 60);
+  // Written after the last save, which may still have been under way.
+  add("chat-files/" + id(7), -60);
+  const all = files();
+  const users = { local: state(id(1), id(3)), other: state(id(2)) };
+
+  // A state that does not list files, or a second one that does, cannot tell which are deleted.
+  save({});
+  opened.close();
+  await start();
+  assert.deepEqual(files(), all);
+  const again = await unlockProfile(f.dir, f.options);
+  save({ ...users, damaged: { ...freshUserState(), artifacts: undefined } });
+  again.close();
+  await start();
+  assert.deepEqual(files(), all);
+  const third = await unlockProfile(f.dir, f.options);
+  save(users);
+  save({ ...users, local: state(id(1), id(3), id(4)) }, ".rollback");
+  third.close();
+  await start();
+  assert.deepEqual(files(), all);
+  rmSync(path(STATE + ".rollback"));
+  // Maintenance only copies.
+  (await unlockProfile(f.dir, { ...f.options, action: "backup", destination: join(f.base, "backup") })).close();
+  assert.deepEqual(files(), all);
+
+  await start();
+  assert.deepEqual(files(), [...kept, "chat-files/" + id(7)].sort());
+});
 test("a missing key, invalid recovery attempt, damaged or missing files never reseed a store", async (t) => {
   const f = fixture(t);
   const original = await unlockProfile(f.dir, f.options);
