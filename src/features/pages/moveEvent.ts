@@ -17,6 +17,11 @@ const now = (id: string): string => { const next = became.get(id); return next ?
 const renewed = new Map<string, EventRef>();
 /** What a change has to name for an event that was opened before a move of it was saved. */
 export const latestRef = (ref: EventRef): EventRef => { const next = renewed.get(JSON.stringify(ref)); return next ? latestRef(next) : ref; };
+/** An event that goes back to an earlier time can get its earlier ID and version again. That one is the latest then, so it leads nowhere else. */
+function follow<T>(steps: Map<string, T>, from: string, to: string, value: T) {
+  steps.delete(to);
+  if (from !== to) steps.set(from, value);
+}
 const useMoves = create<{ waiting: readonly Move[] }>(() => ({ waiting: [] }));
 let turn: Promise<unknown> = Promise.resolve();
 
@@ -43,9 +48,9 @@ async function save({ id, account, to }: Move, before: NewTime) {
   setPage("calendar", await pageApi.changeEvent({ account, do: "edit", ref, only, event: { title: untitled ? "" : title, ...to, ...(where ? { place: where } : {}), ...(notes ? { notes } : {}) } }));
   // Its ID comes from its time, so a longer event keeps it and a moved one has another.
   const later = eventsIn(account), after = later.find(item => !known.has(item.id) && item.title === title && sameTime(item.start, to.start));
-  if (after) became.set(event.id, after.id);
+  if (after) follow(became, event.id, after.id, after.id);
   const { ref: next } = after ?? later.find(item => item.id === event.id) ?? {};
-  if (next && JSON.stringify(next) !== JSON.stringify(ref)) renewed.set(JSON.stringify(ref), next);
+  if (next) follow(renewed, JSON.stringify(ref), JSON.stringify(next), next);
 }
 
 /** `say`: how the new time reads. Taking it back is a move like any other. It says when the calendar has it, and nothing if that failed. */

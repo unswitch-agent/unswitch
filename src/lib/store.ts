@@ -46,7 +46,7 @@ import { lockBrowserData } from "./browserData";
 import { proofMarker } from "./browserProof";
 import { openBrowserData, redeemLaunchKey, takeLaunchKeyFromHash } from "./browserSession";
 import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachments";
-import { ConversationCache } from "./conversationCache";
+import { ConversationCache, dockDraftKey } from "./conversationCache";
 import type { ScreenSight } from "@shared/screen";
 import { askedHere, dockFocus, useDockHere } from "./dock-link";
 import { connectEvents, disconnectEvents, getChatEventSeq } from "./events";
@@ -185,6 +185,7 @@ interface State {
   upsertProject: (p: Project) => void;
   removeProject: (id: string) => void;
   replaceProjects: (projects: Project[]) => void;
+  removeDockDraft: (dockId: string) => void;
   removeChat: (chatId: string) => void;
   removeChats: (chatIds: string[]) => void;
   upsertChat: (chat: Chat) => void;
@@ -371,7 +372,7 @@ export const useApp = create<State>((set, get) => {
           }
         }
         return {
-          ...(restarted ? { ...createFreshSensitiveState(), drafts: {} } : cache.reconcile(s, b.chats, b.projects)),
+          ...(restarted ? { ...createFreshSensitiveState(), drafts: {} } : cache.reconcile(s, b)),
           status: "ready",
           pairingError: null,
           resetWarnings: b.resetWarnings,
@@ -541,12 +542,14 @@ export const useApp = create<State>((set, get) => {
       try {
         const { chat, messages } = await api.getChat(chatId, refresh);
         if (!valid() || get().status === "locked") return false;
+        // Asking adds the text still waiting to the store, so it has to come before the change below, which would undo it.
+        const current = getChatEventSeq(chatId) === startSeq;
         set((s) => ({
           loaded: { ...s.loaded, [chatId]: true },
           messages: {
             ...s.messages,
             // Preserve live SSE updates if events arrived while the snapshot was in flight.
-            [chatId]: getChatEventSeq(chatId) === startSeq ? messages : mergeMessagesWithLive(messages, s.messages[chatId]),
+            [chatId]: current ? messages : mergeMessagesWithLive(messages, s.messages[chatId]),
           },
           chats: s.chats.some((c) => c.id === chatId) ? s.chats.map((c) => (c.id === chatId ? chat : c)) : [chat, ...s.chats],
         }));
@@ -747,6 +750,7 @@ export const useApp = create<State>((set, get) => {
       const ids = new Set(projects.map(p => p.id));
       return { projects, ...cache.remove(s, s.projects.filter(p => !ids.has(p.id)).map(p => `new:${p.id}`)) };
     }),
+    removeDockDraft: id => set(s => cache.remove(s, [dockDraftKey(id)])),
     removeChat: id => set(s => ({ ...cache.remove(s, [id]), chats: s.chats.filter(c => c.id !== id) })),
     removeChats: ids => {
       const idSet = new Set(ids);

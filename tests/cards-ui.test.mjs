@@ -1,9 +1,10 @@
-// The tile of every kind of saved file, drawn by the cards package at every size.
+// The tile of every kind of saved file, drawn by the cards package at every size, and the visuals that keep what someone types.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TILE_SIZES } from "@unswitch/cards/tiles";
 import { TileFace, TileHost } from "@unswitch/cards/tiles/react";
-import { createElement } from "react";
+import { JSDOM } from "jsdom";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fileTile } from "../shared/cards.ts";
 
@@ -22,5 +23,37 @@ test("each file draws at each size, and what is in it is only ever text", () => 
     const html = renderToStaticMarkup(createElement(TileHost, { locale: "en", now: 0 }, face));
     assert.doesNotMatch(html, /NaN|Infinity|<script>|javascript:/, `${item.kind} ${size}`);
     assert.match(html, /The name/);
+  }
+});
+
+test("another draft in the same place shows its own words, and one that is being changed keeps them", async t => {
+  const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
+  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  for (const key of ["window", "document", "HTMLElement", "Element", "Node", "Event", "MutationObserver", "localStorage", "sessionStorage", "getComputedStyle"]) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: window[key] });
+  }
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const { createRoot } = await import("react-dom/client");
+  const { validateVisualSpec } = await import("../plugins/visuals/validate.ts");
+  const { VisualPanel, VisualVoice } = await import("../plugins/visuals/components/VisualRenderer.tsx");
+  const draft = (id, name) => file({ id, kind: "visual", visual: validateVisualSpec({ title: `For ${name}`,
+    ui: { type: "DraftCard", props: { to: [`${name}@example.test`], subject: `Hello ${name}`, body: `Dear ${name}` } } }) });
+  const root = createRoot(document.querySelector("#root"));
+  t.after(async () => { await act(async () => root.unmount()); window.close(); });
+  const shown = () => [document.querySelector(".uc-chip").textContent, document.querySelector("input").value, document.querySelector("textarea").value];
+  for (const View of [VisualPanel, VisualVoice]) {
+    const show = artifact => act(async () => root.render(createElement(View, { artifact })));
+    await show(draft("art_ana", "ana"));
+    assert.deepEqual(shown(), ["ana@example.test", "Hello ana", "Dear ana"]);
+    const body = document.querySelector("textarea");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(body, "Changed");
+      body.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    await show(draft("art_ana", "ana"));
+    assert.equal(shown()[2], "Changed");
+    await show(draft("art_ben", "ben"));
+    assert.deepEqual(shown(), ["ben@example.test", "Hello ben", "Dear ben"], View.name);
   }
 });

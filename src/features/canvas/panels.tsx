@@ -13,6 +13,7 @@ import { ModelPicker } from "@/features/chat/ModelPicker";
 import { NoteConflict } from "@/features/notes/NoteConflict";
 import { useNote } from "@/features/notes/useNote";
 import { api } from "@/lib/api";
+import { dockDraftKey } from "@/lib/conversationCache";
 import { relativeTimeMidSentence } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
@@ -100,7 +101,7 @@ function FilePanel({ panel, dock }: { panel: PanelOf<"file">; dock: Dock }) {
 /** Until the first message, a dock has no conversation. Sending one creates it and links the two. */
 function NewConversation({ dock }: { dock: Dock }) {
   const t = useT();
-  const draftKey = `dock:${dock.id}`;
+  const draftKey = dockDraftKey(dock.id);
   const pending = useApp(s => s.pendingModels[draftKey] ?? null);
   const effort = useApp(s => s.pendingEfforts[draftKey] ?? null);
   const start = async (): Promise<Chat | null> => {

@@ -220,6 +220,38 @@ describe("the Calendar page", () => {
     assert.equal(change.mock.callCount(), 3, "what can't be changed can't be moved");
   });
 
+  it("takes a move back, and that back again", async t => {
+    // An event's ID comes from its time, and so does the version some calendars give, so going back brings back both.
+    const change = t.mock.method(pageApi, "changeEvent", async ({ event: { start, end } }) =>
+      pages(source("mac-calendar", [{ ...own("Dentist"), id: start, start, end, ref: { key: "k", version: start, start } }], { can })).calendar);
+    const start = new Date(now); start.setHours(12, 0, 0, 0);
+    const time = start.toISOString();
+    const first = { ...own("Dentist"), id: time, start: time, end: new Date(+start + hour).toISOString(), ref: { key: "k", version: time, start: time } };
+    await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [first], { can })) });
+    await until(() => button("Dentist"), "it is shown");
+    const at = () => /\d+:\d+/.exec(button("Dentist")?.getAttribute("aria-label") ?? "")?.[0];
+    let last;
+    const saved = async shown => {
+      await until(() => app.getState().toasts.at(-1)?.id !== last, "the calendar has it");
+      last = app.getState().toasts.at(-1).id;
+      assert.equal(at(), shown);
+    };
+    await act(async () => { button("Dentist").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true, cancelable: true })); });
+    await act(async () => { button("Dentist").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    await saved("12:15");
+    for (const shown of ["12:00", "12:15", "12:00"]) {
+      await act(async () => app.getState().toasts.at(-1).undo.run());
+      await saved(shown);
+    }
+    assert.equal(change.mock.callCount(), 4);
+    await twice(button("Dentist"));
+    await until(dialog, "its details still open");
+    await type(labelled("Title", dialog()), "Dentist again");
+    await press("Save", dialog());
+    await until(() => change.mock.callCount() === 5, "it can still be changed");
+    assert.equal(change.mock.calls[4].arguments[0].ref.version, time);
+  });
+
   it("deletes one only when that can't be taken back anymore", async t => {
     const change = t.mock.method(pageApi, "changeEvent", async () => pages(source("mac-calendar", [], { can })).calendar);
     await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [own("Dentist")], { can })) });

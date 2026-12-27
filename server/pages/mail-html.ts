@@ -24,11 +24,20 @@ const PLAIN = new Set("align alt bgcolor border cellpadding cellspacing class co
 const RICH = new Set("img table ul ol h1 h2 h3 h4 h5 h6 b strong i em u font hr pre code center mark".split(" "));
 const RICH_STYLE = /(?:^|;)\s*(?:background|border|font-weight\s*:\s*(?:bold|[6-9]00)|text-align\s*:\s*center)/i;
 
-/** Nothing in a style may name an address or leave its place on the page. */
-const cleanStyle = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@import[^;]*;?/gi, "").replace(/(?:-webkit-)?(?:url|image-set|src)\s*\([^)]*\)?/gi, "none")
+/** A browser reads "\75rl(" as "url(", so escaped letters are written out. Other escapes stay and end with a space that belongs to them, so no letter after one can become a part of it. */
+const plainLetters = (css: string) => css.replace(/\\(?:([\da-f]{1,6})(?:\r\n|\s)?|[\s\S])/gi, (escape, hex?: string) => {
+  const code = hex ? parseInt(hex, 16) : escape.charCodeAt(1), char = code < 128 ? String.fromCharCode(code) : "";
+  return /[a-z-]/i.test(char) ? char : hex ? `\\${hex} ` : escape;
+});
+/** Nothing in a style may name an address, leave its place on the page or end the style. What is taken out leaves a space, so the words around it can't join into something new. */
+const cleanStyle = (css: string) => plainLetters(css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, " "))
+  // ">" stays, because "table > td" needs it.
+  .replace(/<!--|-->|<|@import[^;]*;?|expression\s*\(|-moz-binding|behavior\s*:/gi, " ")
+  .replace(/(?:-webkit-)?(?:url|image-set|src)\s*\([^)]*\)?/gi, "none")
   // The frame is as tall as the message, so a height that depends on the frame would never stop growing.
-  .replace(/[\d.]+(?:[sld]?v[hb]|vmin|vmax)\b/gi, "auto")
-  .replace(/position\s*:\s*(?:fixed|sticky)/gi, "position:static").replace(/expression\s*\(|-moz-binding|behavior\s*:/gi, "");
+  .replace(/(?<![\d.])[\d.]+(?:[sld]?v(?:[hbi]|min|max)|cq(?:[whib]|min|max))\b/gi, "auto")
+  // Last, because a space that was left above changes nothing for a browser here.
+  .replace(/position\s*:\s*(?:fixed|(?:-webkit-)?sticky)/gi, "position:static");
 
 const size = (value: string | undefined) => /^\s*\d/.test(value ?? "") ? parseFloat(value ?? "") : undefined;
 /** A picture nobody could see is only there to tell the sender that the message was opened. */
@@ -97,7 +106,7 @@ export function mailHtml(html: string): MailHtml | undefined {
     },
     ontext(value) {
       if (gone) return;
-      if (style) { rich = true; out.push(`<style>${cleanStyle(value).replace(/<\/?(?=style|script)/gi, "")}</style>`); }
+      if (style) { rich = true; out.push(`<style>${cleanStyle(value)}</style>`); }
       else if (!open.some(({ name }) => name === "head")) out.push(escapeHtml(value));
     },
     onclosetag(name) {

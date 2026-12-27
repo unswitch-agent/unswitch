@@ -1,4 +1,4 @@
-import type { Chat, ChatMessage, ModelRef, Project, ThinkingEffort } from "@shared/types";
+import type { Bootstrap, ChatMessage, ModelRef, ThinkingEffort } from "@shared/types";
 import { editDrafts } from "./browserData";
 import { clearLiveTranscripts } from "./live-transcripts";
 
@@ -10,6 +10,9 @@ interface ConversationState {
   pendingEfforts: Record<string, ThinkingEffort | null>;
   voiceFor: string | null;
 }
+
+/** Where the words typed on a dock wait until its first message starts a conversation. */
+export const dockDraftKey = (id: string) => `dock:${id}`;
 
 function without<T>(items: Record<string, T>, gone: Set<string>): Record<string, T> {
   const next = { ...items };
@@ -64,11 +67,13 @@ export class ConversationCache {
     };
   }
 
-  reconcile(state: ConversationState, chats: Chat[], projects: Project[]) {
-    const live = new Set(["new", ...chats.map(c => c.id), ...projects.map(p => `new:${p.id}`)]);
+  reconcile(state: ConversationState, { chats, projects, tiles = [] }: Pick<Bootstrap, "chats" | "projects" | "tiles">) {
+    const live = new Set<string>(["new", ...chats.map(c => c.id), ...projects.map(p => `new:${p.id}`), ...tiles.map(tile => tile.id)]);
+    // The bootstrap doesn't list docks. A dock's words go when the dock is deleted.
+    const gone = (key: string) => !live.has(key) && !key.startsWith(dockDraftKey(""));
     const keys = new Set([...this.active.keys(), ...Object.keys(state.drafts), ...Object.keys(state.loaded),
       ...Object.keys(state.messages), ...Object.keys(state.pendingModels), ...Object.keys(state.pendingEfforts)]);
     if (state.voiceFor) keys.add(state.voiceFor);
-    return this.remove(state, [...keys].filter(key => !live.has(key)));
+    return this.remove(state, [...keys].filter(gone));
   }
 }

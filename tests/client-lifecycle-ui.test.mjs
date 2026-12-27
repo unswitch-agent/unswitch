@@ -64,6 +64,27 @@ it("reconnect reconciles removed chats and their cached state even if the event 
   assert.deepEqual(readDrafts(), {});
 });
 
+it("a reconnect keeps unsent text for tiles and docks that still exist", () => {
+  const tile = id => ({ id, title: "Example", content: { type: "text", text: "Example" } });
+  const kept = ["new", "new:prj_fixture", chat.id, "tile_inbox", "tile_00000000000000aa", "dock:dock_fixture"];
+  const tiles = [tile("tile_inbox"), tile("tile_00000000000000aa")];
+  const model = { provider: "provider_fixture", id: "model_fixture" };
+  for (const key of [...kept, "tile_00000000000000bb", "new:prj_removed"]) app().setDraft(key, "typed on " + key);
+  app().setPendingModel("tile_inbox", model);
+  app().applyBootstrap({ ...boot(), tiles });
+  const expected = Object.fromEntries(kept.map(key => [key, "typed on " + key]));
+  assert.deepEqual(app().drafts, expected);
+  assert.deepEqual(readDrafts(), expected);
+  assert.deepEqual(app().pendingModels.tile_inbox, model);
+
+  emit({ type: "dock.changed", dockId: "dock_fixture", revision: 2, layoutRevision: 1 });
+  assert.equal(app().drafts["dock:dock_fixture"], "typed on dock:dock_fixture");
+  emit({ type: "dock.changed", dockId: "dock_fixture", revision: 0, layoutRevision: 0 });
+  assert.equal(app().drafts["dock:dock_fixture"], undefined, "a deleted dock takes its unsent text along");
+  assert.equal(readDrafts()["dock:dock_fixture"], undefined);
+  assert.equal(app().dockRevisions.dock_fixture, 0);
+});
+
 it("lock and installation reset invalidate response and rollback of profile changes", async t => {
   for (const lock of [true, false]) {
     app().applyBootstrap(boot());
@@ -152,6 +173,36 @@ it("groups streamed pieces, applies them before any other event and drops them o
   app().clearSensitiveState();
   await new Promise(resolve => setTimeout(resolve, 80));
   assert.deepEqual(app().messages, {});
+});
+
+it("opening a chat keeps text that arrives while it is being read, there and in other chats", async t => {
+  t.mock.method(api, "eventsTicket", async () => ({ ticket: "ticket_fixture" }));
+  let source;
+  globalThis.EventSource = class {
+    constructor() { source = this; }
+    close() {}
+  };
+  connectEvents({ set, get: app, onResync: async () => {}, onLocked: () => assert.fail() });
+  t.after(disconnectEvents);
+  await Promise.resolve();
+  const other = { ...chat, id: "chat_other" };
+  const streaming = (id, text) => ({ id: "msg_" + id, chatId: id, role: "assistant", createdAt: 1, status: "streaming", parts: [{ type: "text", id: "part_" + id, text }] });
+  const piece = (id, delta) => source.onmessage({ data: JSON.stringify({ type: "part.delta", chatId: id, messageId: "msg_" + id, partId: "part_" + id, delta }) });
+  const text = id => app().messages[id][0].parts[0].text;
+  const answer = Promise.withResolvers();
+  t.mock.method(api, "getChat", () => answer.promise);
+  set({ chats: [chat, other], messages: { [chat.id]: [streaming(chat.id, "One ")], [other.id]: [streaming(other.id, "Uno ")] } });
+
+  const opening = app().loadChat(chat.id);
+  piece(chat.id, "two ");
+  piece(other.id, "dos ");
+  answer.resolve({ chat, messages: [streaming(chat.id, "One ")] });
+  assert.equal(await opening, true);
+  piece(chat.id, "three");
+  piece(other.id, "tres");
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(text(chat.id), "One two three");
+  assert.equal(text(other.id), "Uno dos tres");
 });
 
 it("a reconnect reads the chat on screen again in place and leaves the others for later", async t => {

@@ -79,3 +79,41 @@ it("reads cached values first and treats uncached formulas as inert text", async
   const text = await officeText(await zip.generateAsync({ type: "nodebuffer" }), "xlsx", 1000);
   assert.match(text, /0\t=IF\(A1<1,2,3\)\t5/);
 });
+
+const workbook = async (rows, { strings, sheet = "xl/worksheets/sheet1.xml", shared = "xl/sharedStrings.xml", tag = "" } = {}) => {
+  const zip = new JSZip().file("[Content_Types].xml", "<Types/>");
+  const prefixed = xml => tag ? xml.replace(/<(\/?)(?=\w)/g, `<$1${tag}:`) : xml;
+  if (strings) zip.file(shared, prefixed(`<sst>${strings.map(text => `<si><t>${text}</t></si>`).join("")}</sst>`));
+  zip.file(sheet, prefixed(`<worksheet><sheetData>${rows}</sheetData></worksheet>`));
+  return zip.generateAsync({ type: "nodebuffer" });
+};
+const rowsOf = async (bytes, limit = 10_000) => (await officeText(bytes, "xlsx", limit)).split("\n").slice(1).filter(Boolean).map(line => line.replace(/\t$/, "").split("\t"));
+
+it("keeps every value of a spreadsheet under its own heading", async () => {
+  const strings = ["Name", "Paid", "Owed", "Ann", "Bo"];
+  const heading = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row>';
+  // Excel leaves blank cells out, or writes them without a value when they have a format.
+  assert.deepEqual(await rowsOf(await workbook(heading + '<row r="2"><c r="A2" t="s"><v>3</v></c><c r="C2"><v>500</v></c></row><row r="3"><c r="B3" s="1"/><c r="C3"><v>20</v></c><c r="D3" s="1"/></row>', { strings })),
+    [["Name", "Paid", "Owed"], ["Ann", "", "500"], ["", "", "20"]]);
+  // Some export tools write a blank cell as text without a value, or no positions at all.
+  assert.deepEqual(await rowsOf(await workbook(heading + '<row r="2"><c r="A2" t="s"/><c r="B2" t="s"><v></v></c><c r="C2" t="s"><v>4</v></c></row><row><c t="s"><v>3</v></c><c/><c><v>7</v></c></row>', { strings })),
+    [["Name", "Paid", "Owed"], ["", "", "Bo"], ["Ann", "", "7"]]);
+  assert.deepEqual(await rowsOf(await workbook('<row><c r="ZZ1: Paid"><v>1</v></c><c r=""><v>2</v></c></row>')), [["1", "2"]], "something else in the place of a position is no position");
+  assert.deepEqual(await rowsOf(await workbook('<row r="1"><c r="Z1"><v>26</v></c><c r="AB1"><v>28</v></c></row>')), [[...Array(25).fill(""), "26", "", "28"]]);
+});
+
+it("reads spreadsheets whose XML has prefixes or whose parts are named in another case", async () => {
+  const rows = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1"><v>5</v></c></row>', strings = ["Total"];
+  for (const more of [{ tag: "x" }, { sheet: "xl/worksheets/Sheet1.xml" }, { shared: "xl/SharedStrings.xml" }]) assert.deepEqual(await rowsOf(await workbook(rows, { strings, ...more })), [["Total", "", "5"]], JSON.stringify(more));
+});
+
+it("names the cell of a value far to the right instead of filling the text with blanks", async () => {
+  const rows = Array.from({ length: 2_000 }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}"><v>1</v></c><c r="XFD${i + 1}"><v>2</v></c></row>`).join("");
+  const found = await rowsOf(await workbook(rows), 100_000);
+  assert.deepEqual([found.length, found[0], found.at(-1)], [2_000, ["1", "[XFD1] 2"], ["1", "[XFD2000] 2"]]);
+});
+
+it("doesn't take the tab stops of a slide for tabs in its text", async () => {
+  const zip = new JSZip().file("[Content_Types].xml", "<Types/>").file("ppt/slides/slide1.xml", '<p:sld><a:p><a:pPr><a:tabLst><a:tab pos="1"/></a:tabLst></a:pPr><a:r><a:t>One</a:t></a:r><a:br/><a:r><a:t>Two</a:t></a:r></a:p></p:sld>');
+  assert.equal(await officeText(await zip.generateAsync({ type: "nodebuffer" }), "pptx", 1000), "--- slide1 ---\nOne\nTwo\n");
+});

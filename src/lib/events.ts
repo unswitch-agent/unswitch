@@ -46,6 +46,7 @@ export interface EventSlice {
   projects: Project[];
   replaceProjects: (projects: Project[]) => void;
   removeChat: (id: string) => void;
+  removeDockDraft: (dockId: string) => void;
   messages: Record<string, ChatMessage[]>;
   connections: Connection[];
   otherApps: OtherApp[];
@@ -315,6 +316,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       return;
     case "dock.changed":
       set((s) => ({ dockRevisions: { ...s.dockRevisions, [event.dockId]: event.revision } }));
+      if (event.revision === 0) get().removeDockDraft(event.dockId);
       return;
     case "tile":
       set((s) => ({ tiles: s.tiles.some((tile) => tile.id === event.tile.id) ? s.tiles.map((tile) => tile.id === event.tile.id ? event.tile : tile) : [...s.tiles, event.tile] }));

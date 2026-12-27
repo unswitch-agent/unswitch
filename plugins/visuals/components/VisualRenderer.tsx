@@ -23,6 +23,7 @@ function formatDraftReply(intent: Extract<CardIntent, { kind: "submit_draft" }>)
   return `${headerLines.join("\n")}\n\n${intent.payload.body}`;
 }
 
+/** Drafts and decisions keep what someone types. Where one visual can take another's place, give each a key, or the next one shows the words of the last. */
 function VisualCanvas({
   artifact: { id, chatId },
   spec,
@@ -149,7 +150,7 @@ export function VisualPanel({ artifact }: ArtifactPanelProps) {
             {spec.spokenSummary && <p className={cn("text-sm leading-relaxed text-ink", spec.subtitle && "mt-1")}>{spec.spokenSummary}</p>}
           </div>
         )}
-        <VisualCanvas artifact={artifact} spec={spec} surface="panel" />
+        <VisualCanvas key={artifact.id} artifact={artifact} spec={spec} surface="panel" />
       </div>
     </div>
   );
@@ -167,7 +168,7 @@ export function VisualVoice({ artifact, expanded }: ArtifactVoiceProps) {
   return (
     <div className={cn("min-w-0", expanded ? "mx-auto max-w-[48rem] px-4 py-5 sm:px-7 sm:py-6" : "p-3.5 sm:p-4")}>
       {spec.subtitle && <p className="mb-3 text-xs font-medium text-ink-3">{spec.subtitle}</p>}
-      <VisualCanvas artifact={artifact} spec={spec} surface="voice" framelessSingle />
+      <VisualCanvas key={artifact.id} artifact={artifact} spec={spec} surface="voice" framelessSingle />
     </div>
   );
 }

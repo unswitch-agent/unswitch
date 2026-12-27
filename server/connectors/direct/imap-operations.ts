@@ -10,6 +10,12 @@ export function formatAddressList(list?: { name?: string; address?: string }[]):
     .join(", ");
 }
 
+/** A sender can write anything as the date, and then the mail library hands over the text itself. */
+function timeOf(value: Date | string | undefined): number | undefined {
+  const time = value ? new Date(value).getTime() : NaN;
+  return Number.isNaN(time) ? undefined : time;
+}
+
 async function findSpecialFolder(client: ImapFlow, specialUse: string, fallbacks: string[]): Promise<string | null> {
   const boxes = await client.list();
   const flagged = boxes.filter(box => box.specialUse === specialUse || box.flags?.has(specialUse));
@@ -58,13 +64,14 @@ export async function searchMessages(client: ImapFlow, args: Record<string, unkn
     const rows: { messageId?: string; parentId?: string; receivedAt: number; uid: number; uidValidity: string; date: string; from: string; to: string; subject: string; unread: boolean; flagged: boolean }[] = [];
     await authorizeProviderSend();
     for await (const msg of client.fetch(uids, { uid: true, envelope: true, flags: true, internalDate: true }, { uid: true })) {
+      const receivedAt = timeOf(msg.internalDate), date = timeOf(msg.envelope?.date) ?? receivedAt;
       rows.push({
         messageId: msg.envelope?.messageId,
         parentId: msg.envelope?.inReplyTo,
-        receivedAt: msg.internalDate ? new Date(msg.internalDate).getTime() : 0,
+        receivedAt: receivedAt ?? 0,
         uid: msg.uid,
         uidValidity: client.mailbox ? String(client.mailbox.uidValidity) : "",
-        date: msg.envelope?.date ? new Date(msg.envelope.date).toISOString().slice(0, 16).replace("T", " ") : "",
+        date: date === undefined ? "" : new Date(date).toISOString().slice(0, 16).replace("T", " "),
         from: formatAddressList(msg.envelope?.from) || "(unknown sender)",
         to: formatAddressList(msg.envelope?.to),
         subject: msg.envelope?.subject || "(no subject)",

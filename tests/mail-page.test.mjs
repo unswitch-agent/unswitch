@@ -37,6 +37,42 @@ it("takes addresses and tricks out of styles", () => {
   assert.doesNotMatch(html(`<style></sty/**/le><script>x</script></style><b>y</b>`), /<script/i);
 });
 
+it("keeps every style inside its style, however it is written", () => {
+  for (const trick of ["</sty/*x*/le>", "</</sty/*x*/le>", "<!--</sty<!--le>", "</sty@import x;le>", "</stbehavior:yle>", "<<//ststyleyle>"]) {
+    const out = html(`<style>${trick}<iframe src="https://bad.example/"></iframe><a href="https://bad.example/">In</a></style><b>x</b>`);
+    // What a browser makes of it: a style ends at the first </style, whatever is around it.
+    const { document } = new JSDOM(out).window;
+    assert.deepEqual([...document.querySelectorAll("iframe, a")].map(node => node.outerHTML), [], trick);
+    assert.equal(document.querySelector("b")?.textContent, "x", trick);
+  }
+});
+
+it("reads a style the way a browser does, so nothing hides behind an escape or what was taken out", () => {
+  const css = value => /style="([^"]*)"/.exec(html(`<div style="${value}"><b>x</b></div>`))[1];
+  for (const load of ["u\\72l(//bad.example/a)", "u\\000072 l(//bad.example/a)", "\\u\\rl(//bad.example/a)", "image\\2dset('//bad.example/a' 1x)"])
+    assert.doesNotMatch(css(`background:${load}`), /bad\.example/, load);
+  assert.doesNotMatch(css("background:uexpression(rl(x)"), /url/i);
+  assert.match(css("background:ur\\6\\63 (x)"), /ur\\6 c\(/, "written out, a letter doesn't become a part of the escape before it, which would be an l");
+  assert.doesNotMatch(html(`<style>@\\69mport "https://bad.example/a.css";</style><b>x</b>`), /bad\.example/);
+  for (const place of ["fi\\78 ed", "fbehavior:ixed", "fi/**/xed", "-webkit-sticky", "<fixed", "-->fixed", "expression(fixed", "@import;fixed", "\\73ticky"]) assert.doesNotMatch(css(`position:${place}`), /fixed|sticky/i, place);
+  for (const height of ["100\\76h", "100v\\68", "100cqh", "100cqmax", "100dvmax", "100svb", "100vi", "100vmin", "1.5lvh"]) assert.match(css(`height:${height}`), /^height:auto\s*$/, height);
+});
+
+it("leaves ordinary styles as they were", () => {
+  const css = `table > td, .sm\\:hidden{content:"\\201C";width:100px;margin:0 -4px} @media (max-width:600px){.a{font:700 14px/1.4 Arial}}`;
+  const { document } = new JSDOM(html(`<style><!-- ${css} --></style><b>x</b>`)).window;
+  const kept = document.querySelector("style").textContent.replace(/\s+/g, " ").trim();
+  assert.equal(kept, css.replace("201C", "201C "), "an escape may end with a space that belongs to it");
+});
+
+it("cleans a hostile style in a moment", () => {
+  for (const part of ["1", "/* ", "\\6", "url ", "position:", "<!-", "1.", "\\"]) {
+    const start = performance.now();
+    html(`<style>${part.repeat(100_000 / part.length)}</style><b>x</b>`);
+    assert.ok(performance.now() - start < 1_000, `${part} took ${Math.round(performance.now() - start)} ms`);
+  }
+});
+
 it("says where a link goes, whatever its words say", () => {
   const out = html(`<b>Hi</b><a href="https://pay.example/x" title="https://bank.example">https://bank.example</a><a href="javascript:steal()">Go</a><a href="https://user:pass@bad.example/">In</a>`);
   assert.match(out, /<a href="https:\/\/pay\.example\/x" title="https:\/\/pay\.example\/x" target="_blank" rel="noopener noreferrer">/);

@@ -113,3 +113,15 @@ it("asks a mail server for every word", async () => {
   await searchMessages(client, { folder: "INBOX", limit: 50, words: ["ana", "menu", "eight"] });
   assert.deepEqual(asked, [{ text: "ana", or: [{ text: "menu", or: [{ text: "eight" }] }] }]);
 });
+
+it("lists a message whose date can't be read, among the others", async () => {
+  // The IMAP library hands over such a date as the text it found.
+  const row = (uid: number, date: unknown, internalDate?: unknown) => ({ uid, envelope: { date, subject: "Mail " + uid }, flags: new Set<string>(), internalDate });
+  const arrived = new Date("2026-12-25T09:30:00Z");
+  const found = [row(1, new Date("2026-12-24T08:00:00Z"), arrived), row(2, "Fri, 25 Dez 2026 10:00:00 CEST", arrived), row(3, "nonsense", "nonsense"), row(4, undefined)];
+  const client = Object.assign(new ImapFlow({ host: "imap.example.test", port: 993, secure: true, logger: false }), {
+    getMailboxLock: async () => ({ release() {} }), search: async () => found.map(({ uid }) => uid), fetch: async function* () { yield* found; } });
+  const rows = await searchMessages(client, { folder: "INBOX" });
+  assert.deepEqual(rows.map(({ uid, date, receivedAt }) => [uid, date, receivedAt]),
+    [[4, "", 0], [3, "", 0], [2, "2026-12-25 09:30", arrived.getTime()], [1, "2026-12-24 08:00", arrived.getTime()]]);
+});
