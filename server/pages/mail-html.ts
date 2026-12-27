@@ -32,7 +32,7 @@ const plainLetters = (css: string) => css.replace(/\\(?:([\da-f]{1,6})(?:\r\n|\s
 /** Nothing in a style may name an address, leave its place on the page or end the style. What is taken out leaves a space, so the words around it can't join into something new. */
 const cleanStyle = (css: string) => plainLetters(css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, " "))
   // ">" stays, because "table > td" needs it.
-  .replace(/<!--|-->|<|@import[^;]*;?|expression\s*\(|-moz-binding|behavior\s*:/gi, " ")
+  .replace(/<!--|--!?>|<|@import[^;]*;?|expression\s*\(|-moz-binding|behavior\s*:/gi, " ")
   .replace(/(?:-webkit-)?(?:url|image-set|src)\s*\([^)]*\)?/gi, "none")
   // The frame is as tall as the message, so a height that depends on the frame would never stop growing.
   .replace(/(?<![\d.])[\d.]+(?:[sld]?v(?:[hbi]|min|max)|cq(?:[whib]|min|max))\b/gi, "auto")

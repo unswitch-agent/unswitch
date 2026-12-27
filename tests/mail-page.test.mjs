@@ -54,7 +54,7 @@ it("reads a style the way a browser does, so nothing hides behind an escape or w
   assert.doesNotMatch(css("background:uexpression(rl(x)"), /url/i);
   assert.match(css("background:ur\\6\\63 (x)"), /ur\\6 c\(/, "written out, a letter doesn't become a part of the escape before it, which would be an l");
   assert.doesNotMatch(html(`<style>@\\69mport "https://bad.example/a.css";</style><b>x</b>`), /bad\.example/);
-  for (const place of ["fi\\78 ed", "fbehavior:ixed", "fi/**/xed", "-webkit-sticky", "<fixed", "-->fixed", "expression(fixed", "@import;fixed", "\\73ticky"]) assert.doesNotMatch(css(`position:${place}`), /fixed|sticky/i, place);
+  for (const place of ["fi\\78 ed", "fbehavior:ixed", "fi/**/xed", "-webkit-sticky", "<fixed", "-->fixed", "--!>fixed", "expression(fixed", "@import;fixed", "\\73ticky"]) assert.doesNotMatch(css(`position:${place}`), /fixed|sticky/i, place);
   for (const height of ["100\\76h", "100v\\68", "100cqh", "100cqmax", "100dvmax", "100svb", "100vi", "100vmin", "1.5lvh"]) assert.match(css(`height:${height}`), /^height:auto\s*$/, height);
 });
 
