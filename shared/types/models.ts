@@ -30,6 +30,8 @@ export interface ModelInfo extends ModelRef {
   recommended?: boolean;
   /** True for rate-limited zero-cost models (e.g. OpenRouter :free roster) intended for testing, not production. */
   free?: boolean;
+  /** OpenRouter's current list has someone who answers with this model without keeping what was sent. */
+  noRetention?: boolean;
   /** Thinking effort levels this model supports, in ascending order. Omitted for non-reasoning models. */
   thinkingLevels?: ThinkingEffort[];
 }

@@ -62,6 +62,8 @@ export function useVoiceSession(voiceFor: string, { bar, onBar, onEnd }: { /** T
   const waitingQuestion = useApp(s => s.screenQuestion);
   const question = approval ? undefined : waitingQuestion;
   const cardId = approval?.id ?? question?.id;
+  /** What the vault asks before something leaves this computer. Only a press answers it, so nothing is heard meanwhile. */
+  const permission = useApp(s => s.pendingPermission && (!s.pendingPermission.chatId || s.pendingPermission.chatId === chatId) ? s.pendingPermission : null);
   const setupOtherApp = useApp((s) => s.setupOtherApp);
   const modalOpen = useApp((s) => Boolean(s.connectApp || s.modelDialog || s.paletteOpen || s.setupOtherApp || s.voiceSuspendedByPlugin));
   const [dismissedLinkId, setDismissedLinkId] = useState<string | null>(null);
@@ -679,7 +681,7 @@ export function useVoiceSession(voiceFor: string, { bar, onBar, onEnd }: { /** T
   const bargeInActive = Boolean(desktopRunning && !bargeInMuted && !awaitingReply && !connect);
   const busy = transcribing || sending, overVoice = canHear();
   const listenMode = listenModeFor({
-    open: ready && mic === "on" && visible && !modalOpen && !mediaPlaying && !liveOwnsAudio && !suspended && !muted,
+    open: ready && mic === "on" && visible && !modalOpen && !mediaPlaying && !liveOwnsAudio && !suspended && !muted && !permission,
     busy, card: Boolean(cardId), decisionBusy, connect: Boolean(connect), speaking, overVoice, over, running, awaitingReply, desktopRunning, bargeInMuted,
   });
   mayListen.current = listenMode;
@@ -767,12 +769,10 @@ export function useVoiceSession(voiceFor: string, { bar, onBar, onEnd }: { /** T
     voice,
     compatibleVoices: voices.compatibleVoices,
     phase,
-    approval, question,
+    approval, question, permission,
     prompt,
-    excludedPreviews,
-    toggleExcludedPreview,
-    decide,
-    decisionBusy,
+    excludedPreviews, toggleExcludedPreview,
+    decide, decisionBusy,
     speaking,
     connect,
     link,
