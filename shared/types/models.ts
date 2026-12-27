@@ -109,6 +109,10 @@ export interface SignInState {
     message: string;
     placeholder?: string;
     options?: { id: string; label: string; description?: string }[];
+    /** What to bring back from the sign-in page when it cannot return to this device by itself. */
+    paste?: "code" | "address";
+    /** The last answer was not what this sign-in needs, so it asks again. */
+    rejected?: boolean;
   };
   error?: string;
 }

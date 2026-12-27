@@ -81,9 +81,9 @@ export interface ModelProviderAdapter {
   completeOnce: (modelId: string, systemPrompt: string, prompt: string, options?: CompleteOptions) => Promise<string>;
   /** Executes one chat turn against a RunSession. */
   runTurn: (ctx: TurnRunnerContext, mode: TurnRequest, modelId: string) => Promise<TurnResult>;
-  /** Optional browser sign-in flow handler. */
+  /** Optional browser sign-in flow handler. `remote` when a paired device started it. */
   signIn?: {
-    start: (update: (patch: Partial<SignInState>) => void, signal: AbortSignal, askPrompt: SignInPrompter) => Promise<void>;
+    start: (update: (patch: Partial<SignInState>) => void, signal: AbortSignal, askPrompt: SignInPrompter, remote: boolean) => Promise<void>;
   };
 }
 

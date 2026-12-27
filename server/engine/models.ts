@@ -556,6 +556,7 @@ async function startPiOAuth(
   update: (patch: Partial<SignInState>) => void,
   signal: AbortSignal,
   askPrompt: SignInPrompter,
+  remote: boolean,
 ): Promise<void> {
   const handleNotify = (event: AuthEvent) => {
     if (event.type === "auth_url") update({ status: "waiting", url: event.url, instructions: event.instructions });
@@ -567,11 +568,11 @@ async function startPiOAuth(
   const broker = getBrokerClient();
   await broker.call(
     "llm.login",
-    { providerId },
+    { providerId, remote },
     {
       signal,
       onEvent: (raw) => {
-        const ev = raw as { kind?: string; event?: AuthEvent; prompt?: AuthPrompt; reqId?: number };
+        const ev = raw as { kind?: string; event?: AuthEvent; prompt?: AuthPrompt & Pick<NonNullable<SignInState["prompt"]>, "paste" | "rejected">; reqId?: number };
         if (ev.kind === "notify" && ev.event) handleNotify(ev.event);
         else if (ev.kind === "prompt" && ev.prompt) {
           const p = ev.prompt;
@@ -581,9 +582,11 @@ async function startPiOAuth(
             message: p.message,
             placeholder: "placeholder" in p ? p.placeholder : undefined,
             options: p.type === "select" ? p.options.map((o) => ({ ...o })) : undefined,
+            paste: p.paste,
+            rejected: p.rejected,
           }).then((answer) => {
             if (typeof ev.reqId === "number") broker.sendAnswer(ev.reqId, answer);
-          });
+          }, () => undefined);
         }
       },
     },
@@ -639,7 +642,7 @@ export function registerPiProviders(): void {
       ...(hasOAuth
         ? {
             signIn: {
-              start: (update, signal, askPrompt) => startPiOAuth(copy.id, update, signal, askPrompt),
+              start: (update, signal, askPrompt, remote) => startPiOAuth(copy.id, update, signal, askPrompt, remote),
             },
           }
         : {}),

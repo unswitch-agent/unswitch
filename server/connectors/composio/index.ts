@@ -794,6 +794,6 @@ export function registerComposioConnector(): void {
     tools: ({ userId, connectorAllowed }) => connectorAllowed?.("composio") === false ? [] : connectToolSpecs(userId),
   });
   registerSignInFlow("composio", {
-    start: (update, signal) => startConnectSignIn(update, signal),
+    start: startConnectSignIn,
   });
 }
