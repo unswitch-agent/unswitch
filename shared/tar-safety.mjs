@@ -80,14 +80,11 @@ function normalizeArchivePath(raw, label = "path") {
   ) {
     throw new Error(`Unsafe tar archive ${label}: ${value}`);
   }
-  const clean = value.replace(/^\.\/+/, "").replace(/\/+$/, "");
-  if (clean && clean !== ".") {
-    const parts = clean.split("/");
-    if (parts.some((p) => p === "..")) {
-      throw new Error(`Tar archive ${label} traversal rejected: ${value}`);
-    }
+  const parts = value.split("/").filter((p) => p && p !== ".");
+  if (parts.includes("..")) {
+    throw new Error(`Tar archive ${label} traversal rejected: ${value}`);
   }
-  return clean === "." ? "" : clean;
+  return parts.join("/");
 }
 
 function ancestorPrefixes(normPath) {

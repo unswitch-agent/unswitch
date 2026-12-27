@@ -608,6 +608,15 @@ describe("Open-source security invariants & Wave 1-3 regressions", () => {
         "Must reject case-folded write through symlinked directory",
       );
 
+      // Empty and "." parts do not change where a path leads.
+      for (const name of ["app/./sub/file.txt", "app//sub/file.txt", "./app/.//./sub/file.txt", ".//app/sub/./file.txt"]) {
+        for (const link of ["app/sub", "app/./sub", "app//sub/."]) {
+          const tar = makeTar([{ name: link, typeflag: "2", linkname: "real" }, { name, content: "text" }]);
+          assert.throws(() => assertSafeTarBuffer(tar), /symlink/i, link + " then " + name);
+        }
+        assert.doesNotThrow(() => assertSafeTarBuffer(makeTar([{ name: "./", typeflag: "5" }, { name, content: "text" }])), name);
+      }
+
       const traversalTar = makeTar([{ name: "../escape.txt", content: "boom" }]);
       assert.throws(() => assertSafeTarBuffer(traversalTar), /traversal|escape|\.\./i);
 
