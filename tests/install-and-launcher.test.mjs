@@ -344,7 +344,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
 
   it("a start that fails says so and leaves no runtime behind", { skip: process.platform === "win32" }, async (t) => {
     const { dir, dataRoot, children, start } = fixtureSupervisor(t, file => writeFixtureRuntime(file));
-    await assert.rejects(start({ socketPath: path.join(dir, "s".repeat(120)) }));
+    await assert.rejects(start({ socketPath: path.join(dir, "missing", "control.sock") }));
     assert.equal(children.length, 1);
     assert.equal(alive(children[0].pid), false);
     assert.equal(fs.existsSync(portFilePath(dataRoot)), false);
