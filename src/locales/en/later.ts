@@ -2203,6 +2203,7 @@ export const later = {
   "notes.newNoteInDesc": "Creating inside {folder}/.",
   "notes.noteNameLabel": "Note name",
   "notes.noteNameHint": ".md is added automatically. Use / to create nested folders.",
+  "notes.nameTaken": "A note with this name already exists. Choose another name.",
   "notes.noteNamePlaceholder": "For example: Weekly Plan",
   "notes.newFolderTitle": "New folder",
   "notes.newFolderDesc": "Organize your notes into nested folders.",

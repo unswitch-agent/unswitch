@@ -2956,6 +2956,7 @@ export const bg = {
   "notes.newNoteInDesc": "Създаване в {folder}/.",
   "notes.noteNameLabel": "Име на бележката",
   "notes.noteNameHint": "Разширението .md се добавя автоматично. Използвайте /, за да създадете вложени папки.",
+  "notes.nameTaken": "Вече има бележка с това име. Изберете друго име.",
   "notes.noteNamePlaceholder": "Например: Седмичен план",
   "notes.newFolderTitle": "Нова папка",
   "notes.newFolderDesc": "Подредете бележките си във вложени папки.",

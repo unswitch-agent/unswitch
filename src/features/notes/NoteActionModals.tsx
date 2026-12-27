@@ -11,6 +11,7 @@ interface NoteFormModalProps {
   fieldLabel: string;
   fieldId: string;
   fieldHint?: string;
+  fieldError?: string;
   placeholder?: string;
   inputClassName?: string;
   value: string;
@@ -28,6 +29,7 @@ function NoteFormModal({
   fieldLabel,
   fieldId,
   fieldHint,
+  fieldError,
   placeholder,
   inputClassName,
   value,
@@ -60,10 +62,11 @@ function NoteFormModal({
           onSubmit();
         }}
       >
-        <Field label={fieldLabel} htmlFor={fieldId} hint={fieldHint}>
+        <Field label={fieldLabel} htmlFor={fieldId} hint={fieldHint} error={fieldError}>
           <TextInput
             id={fieldId}
             autoFocus
+            aria-invalid={!!fieldError || undefined}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder={placeholder}
@@ -89,6 +92,8 @@ interface NoteActionModalsProps {
   deleteTargetName: string;
   onCloseDelete: () => void;
   onSubmitDelete: () => void;
+  /** The note was not made, because this name is taken. */
+  nameTaken: boolean;
   draftInput: string;
   onDraftInputChange: (value: string) => void;
   modalBusy: boolean;
@@ -108,6 +113,7 @@ export function NoteActionModals({
   deleteTargetName,
   onCloseDelete,
   onSubmitDelete,
+  nameTaken,
   draftInput,
   onDraftInputChange,
   modalBusy,
@@ -129,6 +135,7 @@ export function NoteActionModals({
         fieldLabel={t("notes.noteNameLabel")}
         fieldId="new-note-name"
         fieldHint={t("notes.noteNameHint")}
+        fieldError={nameTaken ? t("notes.nameTaken") : undefined}
         placeholder={t("notes.noteNamePlaceholder")}
         value={draftInput}
         busy={modalBusy}

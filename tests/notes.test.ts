@@ -556,6 +556,64 @@ describe("hierarchical Markdown notes store, security confinement, and memory sy
     await configureNotesPreferenceAsync(LOCAL_USER, { provider: "builtin" });
   });
 
+  it("makes a note only when the name is free, and says what is there when it isn't", async () => {
+    const { configureNotesPreferenceAsync, createNoteAsync, defaultNotesRoot, NoteChangedError, readNoteAsync } = await import("../server/notes/store.ts");
+    const { LOCAL_USER } = await import("../server/store/db.ts");
+    const create = (path: string, content: string) => browser.request("/api/notes/file", {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, content }),
+    });
+    for (const provider of ["builtin", "obsidian"] as const) {
+      if (provider === "obsidian") await configureNotesPreferenceAsync(LOCAL_USER, { provider, path: obsidianVaultDir });
+      assert.equal((await create("Trips/Lisbon.md", "# Lisbon\n\nTram 28\n")).status, 200);
+      const { version } = await readNoteAsync(LOCAL_USER, "Trips/Lisbon.md");
+
+      const ignoresCase = existsSync(obsidianVaultDir.toUpperCase());
+      for (const name of ["Trips/Lisbon.md", "Trips/Lisbon", ...(ignoresCase ? ["trips/LISBON.md", "Trips/lisbon.MD"] : [])]) {
+        const refused = await create(name, "# Lisbon\n\n");
+        assert.equal(refused.status, 409, name);
+        const body = (await refused.json()) as { code: string; note: { content: string; version: string } };
+        assert.deepEqual([body.code, body.note.content, body.note.version], ["note-changed", "# Lisbon\n\nTram 28\n", version], name);
+        assert.equal((await readNoteAsync(LOCAL_USER, "Trips/Lisbon.md")).content, "# Lisbon\n\nTram 28\n");
+      }
+
+      // A name that belongs to a note too long to open is taken as well.
+      const long = join(provider === "builtin" ? defaultNotesRoot() : obsidianVaultDir, "Long.md");
+      writeFileSync(long, "x".repeat(600 * 1024));
+      const tooLong = await create("Long", "# Long\n\n");
+      assert.equal(tooLong.status, 400);
+      assert.match(((await tooLong.json()) as { error: string }).error, /already exists/);
+      assert.equal(statSync(long).size, 600 * 1024);
+      rmSync(long);
+
+      // Two windows that make the same note at once: one gets it, the other learns what it says.
+      const both = await Promise.allSettled(["first\n", "second\n"].map(text => createNoteAsync(LOCAL_USER, "Both.md", text)));
+      const refused = both.flatMap(result => result.status === "rejected" ? [result.reason as unknown] : []);
+      assert.equal(refused.length, 1);
+      assert.ok(refused[0] instanceof NoteChangedError);
+      assert.equal(refused[0].current?.content, (await readNoteAsync(LOCAL_USER, "Both.md")).content);
+      for (const path of ["Trips/Lisbon.md", "Trips", "Both.md"]) {
+        await browser.request(`/api/notes/entry?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+      }
+    }
+    await configureNotesPreferenceAsync(LOCAL_USER, { provider: "builtin" });
+  });
+
+  it("says a note is gone when it is deleted while a save is checking it", async () => {
+    const { createNoteAsync, defaultNotesRoot, NoteChangedError, readNoteAsync, saveNoteAsync } = await import("../server/notes/store.ts");
+    const { LOCAL_USER } = await import("../server/store/db.ts");
+    const { version } = await createNoteAsync(LOCAL_USER, "Leaving.md", "one\n");
+    const file = join(defaultNotesRoot(), "Leaving.md");
+    const deletedFirst = (userId: string, path: string) => { rmSync(file, { force: true }); return readNoteAsync(userId, path); };
+    await assert.rejects(saveNoteAsync(LOCAL_USER, "Leaving.md", "two\n", version, deletedFirst),
+      err => err instanceof NoteChangedError && err.current === null);
+    assert.equal(existsSync(file), false);
+
+    // A note that is still there but can't be read is not reported as gone.
+    await createNoteAsync(LOCAL_USER, "Leaving.md", "one\n");
+    await assert.rejects(saveNoteAsync(LOCAL_USER, "Leaving.md", "two\n", version, async () => { throw new Error("The disk is busy."); }), /disk is busy/);
+    rmSync(file);
+  });
+
   it("serves full /api/notes CRUD and /api/notes/config HTTP routes", async () => {
     const getRes = await browser.request("/api/notes");
     assert.equal(getRes.status, 200);

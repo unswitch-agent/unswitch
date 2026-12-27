@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { _setSandboxStatusForTest, notesFileRequest, resetFileHelper } from "../server/files/sandbox/index.ts";
 import { encodeTree } from "../server/notes/sealed.ts";
 import { verifyBuiltInNotes } from "../server/notes/verify.ts";
-import { createNoteFolderAsync, defaultNotesRoot, deleteNoteEntryAsync, getNotesWorkspaceAsync, readNoteAsync, renameNoteEntryAsync, writeNoteAsync } from "../server/notes/store.ts";
+import { createNoteAsync, createNoteFolderAsync, defaultNotesRoot, deleteNoteEntryAsync, getNotesWorkspaceAsync, NoteChangedError, readNoteAsync, renameNoteEntryAsync, writeNoteAsync } from "../server/notes/store.ts";
 import { collectBuiltInNotesForExport, NoteRestore } from "../server/store/data-transfer-notes.ts";
 import { DATA_DIR, LOCAL_USER, user } from "../server/store/db.ts";
 import { setSealingKey } from "../server/store/sealed.ts";
@@ -50,6 +50,10 @@ test("built-in Notes encrypt names and Markdown while preserving worker policies
   await assert.rejects(writeNoteAsync(LOCAL_USER, rel, "stale content", snap), /changed/);
   await assert.rejects(writeNoteAsync(LOCAL_USER, rel, "<script>alert(1)</script>"), /refused/);
   await assert.rejects(writeNoteAsync(LOCAL_USER, "AGENTS.md", "instruction"), /sandbox/);
+  const taken = (err: unknown) => err instanceof NoteChangedError && err.current?.content === "private change";
+  for (const same of [rel, rel.replace(/\.md$/, ""), ...(process.platform === "darwin" ? [rel.toUpperCase()] : [])]) {
+    await assert.rejects(createNoteAsync(LOCAL_USER, same, "# Starter"), taken, same);
+  }
   await assert.rejects(deleteNoteEntryAsync(LOCAL_USER, folder), /empty folders/);
   await assert.rejects(notesFileRequest(root, "read", { path: join(root, "..", "state.enc") }), /not available/);
   await Promise.all([createNoteFolderAsync(LOCAL_USER, "Empty"), writeNoteAsync(LOCAL_USER, "Other.md", "Other")]);

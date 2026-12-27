@@ -6,6 +6,7 @@ import type { NotesProvider } from "../../shared/types.ts";
 import { emit, LOCAL_USER, user } from "../store/db.ts";
 import {
   configureNotesPreferenceAsync,
+  createNoteAsync,
   createNoteFolderAsync,
   currentNotesConfig,
   deleteNoteEntryAsync,
@@ -15,7 +16,6 @@ import {
   readNoteAsync,
   renameNoteEntryAsync,
   saveNoteAsync,
-  writeNoteAsync,
 } from "../notes/store.ts";
 import { checkNotesChangesAndReindex, clearNotesSearchCache, scheduleNotesIndexSync } from "../notes/search.ts";
 import { scrubLearningForDeletedSource } from "../learning/store.ts";
@@ -55,7 +55,9 @@ notesRoutes.put("/notes/file", async (c) => {
   const rel = typeof body.path === "string" ? body.path : "";
   const content = typeof body.content === "string" ? body.content : "";
   try {
-    const doc = typeof body.version === "string" ? await saveNoteAsync(uid, rel, content, body.version) : await writeNoteAsync(uid, rel, content);
+    // An edit names the version it started from. Without one this is a new note, which never replaces another.
+    const { version } = body, edit = typeof version === "string";
+    const doc = edit ? await saveNoteAsync(uid, rel, content, version) : await createNoteAsync(uid, rel, content);
     emit(uid, { type: "notes.changed", path: doc.path });
     scheduleNotesIndexSync(uid);
     void pollTriggers(uid);

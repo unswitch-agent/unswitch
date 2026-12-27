@@ -422,28 +422,43 @@ export async function writeNoteAsync(userId: string, relPath: string, content: s
 export async function createNoteAsync(userId: string, relPath: string, content: string): Promise<NoteDocument> {
   const ctx = resolveNotesWorker(userId, "write");
   const { full } = resolveLexicalNotePath(ctx.root, relPath, { requireMarkdown: true, forChange: true });
-  const seen = await ctx.request<{ exists?: boolean }>("inspect", { path: full });
-  if (seen.exists) throw new Error("That note already exists.");
-  return writeNoteAsync(userId, relPath, content, JSON.stringify(seen));
+  const inspect = () => ctx.request<{ exists?: boolean }>("inspect", { path: full });
+  const taken = async () => {
+    const message = "That note already exists.";
+    // One that can't be read, such as a very long one, keeps its name too.
+    return readNoteAsync(userId, relPath).then(current => new NoteChangedError(current, message), () => new Error(message));
+  };
+  const seen = await inspect();
+  if (seen.exists) throw await taken();
+  try {
+    return await writeNoteAsync(userId, relPath, content, JSON.stringify(seen));
+  } catch (err) {
+    // Another window may have made it in between.
+    if ((await inspect()).exists) throw await taken();
+    throw err;
+  }
 }
 
 const noteVersion = (content: string) => createHash("sha256").update(content).digest("hex");
 
 /** The note is not the one an edit started from. `current` is what it says now, or null when it is gone. */
 export class NoteChangedError extends Error {
-  constructor(readonly current: NoteDocument | null) {
-    super(current ? "This note was changed somewhere else." : "This note was moved or deleted somewhere else.");
+  constructor(readonly current: NoteDocument | null, message = current ? "This note was changed somewhere else." : "This note was moved or deleted somewhere else.") {
+    super(message);
   }
 }
 
 /** Saves what someone typed, unless the note changed after they opened it. `base` is the version they started from. */
-export async function saveNoteAsync(userId: string, relPath: string, content: string, base: string): Promise<NoteDocument> {
+export async function saveNoteAsync(userId: string, relPath: string, content: string, base: string, readNote = readNoteAsync): Promise<NoteDocument> {
   const ctx = resolveNotesWorker(userId, "write");
   const { full } = resolveLexicalNotePath(ctx.root, relPath, { requireMarkdown: true });
+  const inspect = () => ctx.request<{ exists?: boolean }>("inspect", { path: full });
   // Taken before the text is compared, so the write also refuses a change that lands in between.
-  const seen = await ctx.request<{ exists?: boolean }>("inspect", { path: full });
+  const seen = await inspect();
   const compare = async () => {
-    const current = await readNoteAsync(userId, relPath);
+    const current = await readNote(userId, relPath).catch(async (err: unknown) => {
+      throw (await inspect()).exists ? err : new NoteChangedError(null);
+    });
     if (current.version !== base && current.content !== content) throw new NoteChangedError(current);
     return current;
   };

@@ -102,7 +102,7 @@ export function NoteSideDrawer() {
               }
             >
               <RichNoteEditor
-                noteKey={path}
+                key={path}
                 value={drawer.content}
                 externalRevision={drawer.revision}
                 placeholder={t("notes.editorPlaceholder")}
