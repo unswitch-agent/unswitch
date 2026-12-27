@@ -219,9 +219,8 @@ export class BrokerGrants {
   }
   get purpose() { return this.requests.getStore()?.purpose; }
   get unattended() { return this.requests.getStore()?.unattended === true; }
-  /** Asked for from a window, and not by a chat, a task or anything that runs alone. */
-  /** The page of the app itself that this request is for. */
   get page() { return pageOf(this.requests.getStore()?.task); }
+  /** Asked for from a window, and not by a chat, a task or anything that runs alone. */
   get fromWindow() { const r = this.requests.getStore(); return Boolean(r && !r.chatId && !r.task && !r.unattended); }
   get settingsContext() { return this.fromWindow && this.requests.getStore()?.method === "connector.dispatch"; }
 
@@ -614,9 +613,8 @@ export class BrokerGrants {
   }
 
   accountRead(read: ReadScope, signal: AbortSignal, alternatives: Scope[] = [], operation?: string) {
-    const { page } = this;
+    const { page } = this, shown = page && pageRead(page, read, operation);
     if (page) {
-      const shown = pageRead(page, read, operation);
       if (!shown) throw new Error("A page can't read this.");
       return this.require(shown.scope, shown.enrollment, signal, { target: shown.target });
     }

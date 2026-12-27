@@ -31,7 +31,7 @@ export function fileDetails(ics: string, occurrence: string | undefined, owner: 
   const url = words(component.getFirstPropertyValue("url")), join = ["conference", "x-google-conference", "x-microsoft-skypeteamsmeetingurl"].map(name => words(component.getFirstPropertyValue(name))).find(value => value);
   return {
     ...(description ? { notes: description } : {}), ...(url ? { url } : {}), ...(join ? { join } : {}),
-    people: component.getAllProperties("attendee").filter(isPerson).map(property => person(property, owner)), ...(organizer ? { organizer: person(organizer, owner) } : {}),
+    people: component.getAllProperties("attendee").filter(isPerson).map((property: ICAL.Property) => person(property, owner)), ...(organizer ? { organizer: person(organizer, owner) } : {}),
     ...(series.isRecurring() ? { repeat: { ...seenRepeat(rules, local(startDate), local, first.hasProperty("rdate") || first.hasProperty("exrule")), day: local(start).slice(0, 10) } } : {}),
   };
 }

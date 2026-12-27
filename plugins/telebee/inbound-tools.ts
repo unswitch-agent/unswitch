@@ -90,7 +90,7 @@ async function busyTimes(userId: string, acct: TelebeeInboundCalendarAccount, fr
   if (!secret) throw new Error("Calendar disconnected.");
   if (app === "mac-calendar") {
     const { authorize, read } = macCalendarRange(secret, from, to);
-    return (await withProviderDispatch(check, signal, read, authorize)).map(busyInterval);
+    return (await withProviderDispatch(check, signal, read, authorize)).events.map(busyInterval);
   }
   const { authorize, read } = calDavRange(app, secret, from, to);
   return (await withProviderDispatch(check, signal, read, authorize)).rows.map(busyInterval);
