@@ -48,7 +48,7 @@ describe("voice speech segmenter", () => {
 
     // A cut never lands inside a character, and a lone mark is never a sentence of its own.
     const emoji = "\u{1F600}".repeat(200);
-    assert.ok(toSpokenSentences(`a${emoji}`, true).sentences.every(piece => piece.isWellFormed()));
+    assert.ok(toSpokenSentences(`a${emoji}`, true).sentences.every(piece => !/\p{Surrogate}/u.test(piece)));
     assert.ok(toSpokenSentences("x".repeat(280), true).sentences.every(piece => /[\p{L}\p{N}]/u.test(piece)));
   });
 
