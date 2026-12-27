@@ -248,6 +248,7 @@ export function browserTools(): ToolSpec[] {
       readsUntrustedExternal: true,
       recheckBeforeRun: true,
       dispatchPolicyKey: permissionKey,
+      targetIdentity: (_args, ctx) => browserBridge.liveScope(ctx.chatId),
       description:
         "Open an external HTTP or HTTPS website in Unswitch's sandboxed Chromium browser (Hosted Browser) ONLY when interactive browsing is needed (clicking, forms, JS-only web apps) or user assistance, sign-in, 2FA, or CAPTCHA takeover is required—or after web_fetch cannot read a JS-rendered or gated page. Do NOT use this just to read a public article, blog post, paper, or static webpage; use web_fetch instead. Prefer this over desktop_* Computer Use for interactive websites.",
       parameters: obj({

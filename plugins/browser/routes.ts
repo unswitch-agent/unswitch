@@ -9,7 +9,7 @@ import { stopRun } from "../../server/engine/run.ts";
 import { optionalJsonObject, parseJsonObject } from "../../server/routes/validation.ts";
 import { changeBrowserSite } from "../../server/store/browser-sites.ts";
 import { LOCAL_USER } from "../../server/store/db.ts";
-import { commitSignedBrokerAction, hasSessionAsync, verifiedSessionId } from "../../server/security/gate.ts";
+import { commitSignedBrokerAction, hasSessionAsync, registerStream, verifiedSessionId } from "../../server/security/gate.ts";
 import { browserBridge } from "./session-bridge.ts";
 
 export function browserRoutes(): Hono {
@@ -61,6 +61,7 @@ export function browserRoutes(): Hono {
     return streamSSE(c, async (stream) => {
       const abort = new AbortController();
       stream.onAbort(() => abort.abort());
+      const unregister = registerStream(c, () => abort.abort());
 
       const revalidate = setInterval(async () => {
         if (abort.signal.aborted) return;
@@ -121,15 +122,16 @@ export function browserRoutes(): Hono {
             signal: abort.signal,
             onEvent: (raw) => {
               if (!raw || typeof raw !== "object") return;
-              const evt = raw as { type?: unknown; state?: BrowserSessionSnapshot; frame?: Record<string, unknown>; scopeId?: string };
+              const evt = raw as { type?: unknown; state?: BrowserSessionSnapshot; frame?: Record<string, unknown> };
               if (evt.type === "state" && evt.state) {
                 browserBridge.updateSnapshot(evt.state);
                 enqueue("state", { state: evt.state, takeoverPending: browserBridge.pendingTakeoverInfo(scopeId) });
               } else if (evt.type === "frame" && evt.frame) {
                 enqueue("frame", evt.frame);
               } else if (evt.type === "stopped") {
-                enqueue("stopped", { scopeId: evt.scopeId ?? scopeId });
-                abort.abort();
+                // The broker ends this subscription next. The stream closes once this is written.
+                browserBridge.updateSnapshot(null, scopeId);
+                enqueue("stopped", { scopeId });
               }
             },
           },
@@ -140,6 +142,7 @@ export function browserRoutes(): Hono {
         }
       } finally {
         clearInterval(revalidate);
+        unregister();
         await writeChain.catch(() => {});
       }
     });

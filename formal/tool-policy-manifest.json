@@ -115,7 +115,7 @@
       "hasOutboundDisclosure": true,
       "targetReadsAccount": false,
       "hasDispatchPolicyKey": true,
-      "hasTargetIdentity": false,
+      "hasTargetIdentity": true,
       "hasOnApprove": false,
       "hasOnAlways": false,
       "reviewKernelDecisions": [

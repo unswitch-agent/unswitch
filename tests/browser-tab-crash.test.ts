@@ -14,7 +14,7 @@ import { getBrowserImageStatus } from "../server/guest/browser-launch.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
 import type { ToolContext } from "../server/core/tools.ts";
 import { LOCAL_USER } from "../server/store/db.ts";
-import { browserRunFixture } from "./helpers/browser-run.ts";
+import { browserRunFixture, origin } from "./helpers/browser-run.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { pairTestBrowser } from "./helpers/signed-request.ts";
 
@@ -45,6 +45,73 @@ test("a crash in any page tool forgets the session, and other errors keep it", a
   assert.ok(browserBridge.getSnapshotForChat(f.chat.id));
   await fails(BROWSER_TAB_CRASHED);
   assert.equal(browserBridge.getSnapshotForChat(f.chat.id), undefined);
+});
+
+test("a chat opens the browser again after it stopped by itself, with nothing kept from before", { timeout: 20_000 }, async t => {
+  const { browserBridge } = await import("../plugins/browser/session-bridge.ts");
+  const f = await browserRunFixture(t, { paired: true });
+  const open = ["browser_open", { url: origin + "/next" }] as const;
+  const click = ["browser_click", { ref: "@e1" }] as const;
+  await f.perform(click, { via: "click", browserSession: { actions: true } });
+  await f.perform(click);
+  const old = browserBridge.getSnapshotForChat(f.chat.id)!;
+  assert.equal(old.sessionActions, true);
+
+  // An idle stop with no panel open tells only the panel, so nobody.
+  await f.broker.client.call("browser.stop", { scopeId: old.scopeId });
+  assert.ok(!(await (await f.review(click)).execute()).text.includes("Clicked"));
+  const card = await f.perform(open, { via: "click" });
+  assert.equal(card?.browserSession?.scopeId, null, "the card is about a new session");
+  const now = browserBridge.getSnapshotForChat(f.chat.id)!;
+  assert.notEqual(now.scopeId, old.scopeId);
+  assert.ok(!now.sessionActions, "the earlier session choice is gone");
+  assert.match(String(await (await f.review(click)).outcome), /browser_snapshot/, "earlier references are gone");
+  await f.perform(["browser_snapshot", {}]);
+  const again = await f.review(click);
+  assert.ok(again.card, "a click asks again");
+  assert.ok(await again.choose({ decision: "deny", via: "click" }));
+});
+
+test("an approval given before the browser stopped does not open the next one", { timeout: 20_000 }, async t => {
+  const f = await browserRunFixture(t, { paired: true });
+  const step = await f.review(["browser_open", { url: origin + "/next" }]);
+  assert.ok(await step.choose({ decision: "approve", via: "click" }));
+  await f.broker.client.call("browser.stop", {});
+  const count = f.commands.length;
+  assert.ok((await step.execute()).isError);
+  assert.equal(f.commands.length, count);
+  await f.perform(["browser_open", { url: origin + "/next" }], { via: "click" });
+});
+
+test("the panel is told when the browser stops, and its stream ends with the session", { timeout: 20_000 }, async t => {
+  const { browserBridge } = await import("../plugins/browser/session-bridge.ts");
+  const f = await browserRunFixture(t, { paired: true });
+  const stream = async () => {
+    const { scopeId } = browserBridge.getSnapshotForChat(f.chat.id)!;
+    const res = await f.send("plugins/browser/stream", { scopeId });
+    assert.equal(res.status, 200);
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    while (!text.includes("event: state")) text += (await reader.read()).value ?? assert.fail("The stream ended early");
+    const rest = async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return text;
+        text += value;
+      }
+    };
+    return { rest, scopeId };
+  };
+  const first = await stream();
+  await f.broker.client.call("browser.stop", { scopeId: first.scopeId });
+  assert.match(await first.rest(), /event: stopped\ndata: .*scopeId/);
+  assert.equal(browserBridge.getSnapshotForChat(f.chat.id), undefined);
+
+  await f.open(origin);
+  const second = await stream();
+  assert.equal((await f.send("session/logout", {})).status, 200);
+  const ended = await Promise.race([second.rest().then(() => true), setTimeout(5_000, false)]);
+  assert.ok(ended, "signing out closes the stream at once");
 });
 
 test("a heavy page keeps working, and a crashed tab closes cleanly and opens again", { timeout: 90_000 }, async t => {

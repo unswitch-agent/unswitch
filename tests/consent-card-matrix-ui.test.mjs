@@ -194,6 +194,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
   const privateId = "76152389";
   const privateUrl = actionOrigin + "/#!/reviews/" + privateId + "/90816234";
   browserRun.recordPromptSource("notes", false, privateUrl);
+  t.mock.method(browserBridge, "liveScope", async () => "scope_demo"); // No broker runs here to report the session.
   const linkGate = browserRun.gate("review-link", "browser_open", { url: privateUrl }, t.signal);
   const link = structuredClone(await waitForCard(browserRun));
   assert.deepEqual(link.remember, { kind: "browser-site", site: { origin: actionOrigin, permission: "links" } });
