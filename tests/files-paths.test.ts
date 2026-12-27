@@ -1073,7 +1073,10 @@ it("recognizes a shared folder written with other letter case or accents only wh
   fs.mkdirSync(path.join(root, "Documents"), { recursive: true });
   const grant = { path: root, mode: "write", writePolicy: "ask" } as const;
   // As the app does it: the shared folder a file is in is looked up first.
-  const decideIn = (shared: typeof grant, file: string) => decideHostWrite({ path: file, grant: bestGrant([shared], file), content: "text" }).outcome;
+  const decideIn = (shared: typeof grant, file: string) => {
+    const found = bestGrant([shared], file);
+    return found ? decideHostWrite({ path: file, grant: found, content: "text" }).outcome : "refuse";
+  };
   const decide = (folder: string, name: string) => decideIn(grant, path.join(folder, name));
   for (const spelling of ["caf\u00e9 work", "Cafe\u0301 Work", "CAFE\u0301 WORK"]) {
     const other = path.join(base, spelling);
