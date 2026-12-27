@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { validateToolArguments } from "@earendil-works/pi-ai";
+import { type JsonObject, validateToolArguments } from "@earendil-works/pi-ai";
 import { normalizeMcpInputSchema } from "@earendil-works/pi-mcp";
 import { sanitizeToolSchema } from "../server/security/mcp-tools.ts";
 import { classifyMcpToolAction, reviewMcpCall, validateMcpInput } from "../server/connectors/mcp.ts";
@@ -78,7 +78,7 @@ describe("custom MCP connector validation and gating", () => {
 });
 
 describe("a custom MCP tool's input schema", () => {
-  const accepts = (schema: Record<string, unknown>, args: Record<string, unknown>) => {
+  const accepts = (schema: Record<string, unknown>, args: JsonObject) => {
     try {
       validateToolArguments({ name: "tool", description: "", parameters: normalizeMcpInputSchema(schema) },
         { type: "toolCall", id: "call", name: "tool", arguments: args });
@@ -143,7 +143,7 @@ describe("a custom MCP tool's input schema", () => {
       { pattern: undefined }, { parent: {} }, { limit: 101 }, { format: "pdf" }, { cursor: "next", limit: undefined }, { range: [1, 2, 3] },
       { moreTags: [{}] }, { labels: { ["x".repeat(21)]: "a" } }, { block: { kind: "text", children: [{ kind: "image" }] } }, { extra: 1 },
     ]) {
-      const args = Object.fromEntries(Object.entries({ ...good, ...wrong }).filter(([, value]) => value !== undefined));
+      const args: JsonObject = JSON.parse(JSON.stringify({ ...good, ...wrong }));
       assert.equal(accepts(schema, args), false, `fixture ${JSON.stringify(wrong)}`);
       assert.equal(accepts(sanitizeToolSchema(schema), args), false, JSON.stringify(wrong));
     }
