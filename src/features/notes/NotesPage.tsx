@@ -35,7 +35,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { MovedFromNotion } from "./MovedFromNotion";
 import { NoteActionModals } from "./NoteActionModals";
-import { useNotesLive } from "./notesLive";
+import { foundAt, useNotesLive } from "./notesLive";
 import { NoteConflict } from "./NoteConflict";
 import { RichNoteEditor } from "./RichNoteEditor";
 import { moveUnsaved, useNote } from "./useNote";
@@ -226,6 +226,8 @@ export function NotesPage() {
   useNotesLive();
 
   const [workspace, setWorkspace] = useState<NotesWorkspace | null>(null);
+  /** The fingerprint of the notes when the list was read. */
+  const listedAt = useRef<string | undefined>(undefined);
   const [loadingTree, setLoadingTree] = useState(true);
   const [activePath, setActivePath] = useState<string | null>(null);
   const note = useNote(activePath);
@@ -269,11 +271,14 @@ export function NotesPage() {
 
   // Initial load & live refresh when assistant modifies notes (SSE notes.changed)
   useEffect(() => {
+    // The page's own save raises the version twice: by its event, and by the next look, which finds what is listed already.
+    if (!requestedPathRef.current && listedAt.current !== undefined && listedAt.current === foundAt(notesVersion)) return;
     let alive = true;
     void api
       .getNotes()
       .then((res) => {
         if (!alive) return;
+        listedAt.current = res.fingerprint;
         setWorkspace(res.workspace);
         setLoadingTree(false);
         if (res.workspace.vaultIssue) return;

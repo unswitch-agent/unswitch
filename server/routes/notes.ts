@@ -16,6 +16,7 @@ import {
   readNoteAsync,
   renameNoteEntryAsync,
   saveNoteAsync,
+  sharedNotesWorkspace,
 } from "../notes/store.ts";
 import { checkNotesChangesAndReindex, clearNotesSearchCache, scheduleNotesIndexSync } from "../notes/search.ts";
 import { scrubLearningForDeletedSource } from "../learning/store.ts";
@@ -28,17 +29,17 @@ const PROVIDERS: readonly NotesProvider[] = ["builtin", "obsidian"];
 export const notesRoutes = new Hono();
 
 notesRoutes.get("/notes", async (c) => {
-  const workspace = await getNotesWorkspaceAsync(uid);
+  const workspace = await sharedNotesWorkspace(uid);
   if (!workspace.vaultIssue) {
     void checkNotesChangesAndReindex(uid, {
       prelistedTree: { provider: workspace.provider, root: workspace.rootPath, tree: workspace.tree },
     });
   }
-  return c.json({ config: currentNotesConfig(uid), workspace });
+  return c.json({ config: currentNotesConfig(uid), workspace, fingerprint: notesFingerprint(workspace) });
 });
 
 // A window with notes on it asks this every few seconds, to show what Obsidian or another program changed.
-notesRoutes.get("/notes/fingerprint", async c => c.json({ fingerprint: await notesFingerprint(uid) }));
+notesRoutes.get("/notes/fingerprint", async c => c.json({ fingerprint: notesFingerprint(await sharedNotesWorkspace(uid)) }));
 
 notesRoutes.get("/notes/file", async (c) => {
   const rel = c.req.query("path") ?? "";
@@ -59,9 +60,10 @@ notesRoutes.put("/notes/file", async (c) => {
     const { version } = body, edit = typeof version === "string";
     const doc = edit ? await saveNoteAsync(uid, rel, content, version) : await createNoteAsync(uid, rel, content);
     emit(uid, { type: "notes.changed", path: doc.path });
-    scheduleNotesIndexSync(uid);
+    scheduleNotesIndexSync(uid, doc.path);
     void pollTriggers(uid);
-    return c.json({ note: doc, workspace: await getNotesWorkspaceAsync(uid) });
+    // An edit leaves the list as it was, and autosave comes often.
+    return c.json(edit ? { note: doc } : { note: doc, workspace: await getNotesWorkspaceAsync(uid) });
   } catch (err) {
     if (err instanceof NoteChangedError) return c.json({ error: err.message, code: "note-changed", note: err.current }, 409);
     return c.json({ error: plainError(err) }, 400);

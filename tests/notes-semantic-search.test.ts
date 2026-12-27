@@ -134,6 +134,35 @@ describe(
     );
   });
 
+  it("reads only the changed note again after a save, and nothing of a deleted one stays", async (t) => {
+    _setCatalogSemanticProviderForTest(null);
+    const { FileHelperConnection } = await import("../server/files/sandbox/helper-connection.ts");
+    const { scheduleNotesIndexSync } = await import("../server/notes/search.ts");
+    const calls = t.mock.method(FileHelperConnection.prototype, "request");
+    const readFor = async (query: string) => {
+      calls.mock.resetCalls();
+      const { hits } = await searchNotesSemanticAsync(LOCAL_USER, query);
+      const read = calls.mock.calls.map(call => call.arguments).flatMap(([op, args]) => op === "read" && "path" in args ? [path.basename(String(args.path))] : []);
+      return { hits: hits.map(hit => hit.path), read };
+    };
+    await readFor("rate limits");
+    assert.deepEqual((await readFor("rate limits")).read, []);
+
+    // The same length, as when a task is ticked, and saved by the app itself.
+    const before = fs.statSync(path.join(tempDir, "notes", "Work", "Roadmap.md"));
+    await writeNoteAsync(LOCAL_USER, "Work/Roadmap.md", "# Roadmap\n\nShip v2 mobile sync in Q3 and review API cake prices.\n");
+    assert.equal(fs.statSync(path.join(tempDir, "notes", "Work", "Roadmap.md")).size, before.size);
+    // Some disks keep the time of a change only to the second or two.
+    fs.utimesSync(path.join(tempDir, "notes", "Work", "Roadmap.md"), before.atime, before.mtime);
+    scheduleNotesIndexSync(LOCAL_USER, "Work/Roadmap.md");
+    assert.deepEqual(await readFor("cake prices"), { hits: ["Work/Roadmap.md"], read: ["Roadmap.md"] });
+
+    // Without a name, as after a deletion, no text is kept.
+    scheduleNotesIndexSync(LOCAL_USER);
+    assert.ok((await readFor("cake prices")).read.length >= 2);
+    await writeNoteAsync(LOCAL_USER, "Work/Roadmap.md", "# Roadmap\n\nShip v2 mobile sync in Q3 and review API rate limits.\n");
+  });
+
   it("detects external note edits via tree signature and skips unchanged trees", async () => {
     _setCatalogSemanticProviderForTest(null);
     // Without the embedding model on disk, checkNotesChangesAndReindex is a safe no-op.

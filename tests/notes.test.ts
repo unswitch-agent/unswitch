@@ -614,6 +614,46 @@ describe("hierarchical Markdown notes store, security confinement, and memory sy
     rmSync(file);
   });
 
+  it("lists the folders once for one edit, and shares that with whoever asks at the same moment", async (t) => {
+    const { FileHelperConnection } = await import("../server/files/sandbox/helper-connection.ts");
+    const { createNoteAsync, createNoteFolderAsync, deleteNoteEntryAsync, sharedNotesWorkspace } = await import("../server/notes/store.ts");
+    const { LOCAL_USER } = await import("../server/store/db.ts");
+    const folders = Array.from({ length: 12 }, (_, i) => `Year ${i}`);
+    for (const folder of folders) await createNoteFolderAsync(LOCAL_USER, folder);
+    const { version } = await createNoteAsync(LOCAL_USER, "Year 3/Log.md", "one\n");
+    const calls = t.mock.method(FileHelperConnection.prototype, "request");
+    const lists = async (work: () => Promise<unknown>) => {
+      calls.mock.resetCalls();
+      await work();
+      return calls.mock.calls.map(call => call.arguments).filter(([op, args]) => op === "list" && "path" in args && String(args.path).endsWith("Year 3")).length;
+    };
+    const get = async (path: string) => (await (await browser.request(path)).json()) as { fingerprint: string; workspace: { tree: { path: string }[] } };
+
+    const edit = async () => {
+      const saved = await browser.request("/api/notes/file", {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "Year 3/Log.md", content: "two\n", version }),
+      });
+      assert.equal(saved.status, 200);
+      assert.deepEqual(Object.keys((await saved.json()) as object), ["note"]);
+    };
+    assert.equal(await lists(edit), 0);
+    // The page reads the list after the event, while the regular look is on its way too.
+    assert.equal(await lists(async () => {
+      const [page, look, other] = await Promise.all([get("/api/notes"), get("/api/notes/fingerprint"), get("/api/notes/fingerprint")]);
+      assert.equal(page.fingerprint, look.fingerprint);
+      assert.equal(other.fingerprint, look.fingerprint);
+    }), 1);
+
+    // A list that was on its way before a change is not given to someone who asks after it.
+    const has = async (list: ReturnType<typeof sharedNotesWorkspace>) => (await list).tree.some(node => node.path === "After.md");
+    const early = sharedNotesWorkspace(LOCAL_USER);
+    await createNoteAsync(LOCAL_USER, "After.md", "new\n");
+    const late = sharedNotesWorkspace(LOCAL_USER);
+    await early;
+    assert.ok(await has(late));
+    for (const path of ["After.md", "Year 3/Log.md", ...folders]) await deleteNoteEntryAsync(LOCAL_USER, path);
+  });
+
   it("serves full /api/notes CRUD and /api/notes/config HTTP routes", async () => {
     const getRes = await browser.request("/api/notes");
     assert.equal(getRes.status, 200);

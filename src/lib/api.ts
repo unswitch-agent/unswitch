@@ -682,7 +682,7 @@ export const api = {
     apiRequest<{ ok: boolean }>("PUT", `/docks/${encodeURIComponent(id)}/editing`, body),
 
   notesFingerprint: () => apiRequest<{ fingerprint: string }>("GET", "/notes/fingerprint"),
-  getNotes: () => apiRequest<{ config: NotesConfig; workspace: NotesWorkspace }>("GET", "/notes"),
+  getNotes: () => apiRequest<{ config: NotesConfig; workspace: NotesWorkspace; fingerprint: string }>("GET", "/notes"),
   readNote: (path: string) => apiRequest<NoteDocument>("GET", `/notes/file?path=${encodeURIComponent(path)}`),
   /** Refused when a note with that name is there already. */
   createNote: (path: string, content: string) =>

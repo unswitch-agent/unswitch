@@ -28,7 +28,7 @@ export async function tasksPage(userId: string): Promise<TasksPage> {
 
 function changed(userId: string, path: string) {
   emit(userId, { type: "notes.changed", path });
-  scheduleNotesIndexSync(userId);
+  scheduleNotesIndexSync(userId, path);
   void pollTriggers(userId);
 }
 

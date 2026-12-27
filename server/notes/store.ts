@@ -168,8 +168,29 @@ function assertVaultRequest(root: string, op: string, args: object) {
   throw new Error("That path lies outside your notes folder.");
 }
 
+/** Lists of the whole folder that are on their way. */
+const listings = new Map<string, Promise<NotesWorkspace>>();
+
+/**
+ * The notes for a page that shows them. Windows that ask at the same moment share one walk through the folders.
+ * A change made here ends that, so nobody who asks after it gets a list from before it.
+ */
+export function sharedNotesWorkspace(userId: string): Promise<NotesWorkspace> {
+  const running = listings.get(userId);
+  if (running) return running;
+  const listing = getNotesWorkspaceAsync(userId).finally(() => { if (listings.get(userId) === listing) listings.delete(userId); });
+  listings.set(userId, listing);
+  return listing;
+}
+
 /** Resolves the active confined file-worker handle for either built-in Notes or Obsidian vaults. */
 export function resolveNotesWorker(userId: string, mode: "read" | "write", opts?: { scheduled?: boolean }): NotesWorkerContext {
+  const worker = openNotesWorker(userId, mode, opts);
+  if (mode === "read") return worker;
+  return { ...worker, request: <T>(op: string, args: object) => worker.request<T>(op, args).finally(() => { listings.delete(userId); }) };
+}
+
+function openNotesWorker(userId: string, mode: "read" | "write", opts?: { scheduled?: boolean }): NotesWorkerContext {
   const cfg = currentNotesConfig(userId);
   if (!sandboxAllowsFiles()) {
     throw new Error("Local file sandboxing is not active on this computer, so local notes are disabled.");
@@ -305,8 +326,7 @@ export async function listTreeSandboxed(
  * What the notes folder looks like now, as one short value. It changes when any program adds, removes, renames or saves a note,
  * so a window with notes on it can tell that it has to read them again.
  */
-export async function notesFingerprint(userId: string): Promise<string> {
-  const { provider, rootPath, vaultIssue, tree } = await getNotesWorkspaceAsync(userId);
+export function notesFingerprint({ provider, rootPath, vaultIssue, tree }: NotesWorkspace): string {
   const hash = createHash("sha256").update(JSON.stringify([provider, rootPath, vaultIssue]));
   const walk = (nodes: readonly NoteTreeNode[]) => {
     for (const { path, kind, updatedAt, size, children } of nodes) {
@@ -560,6 +580,7 @@ function saveNotesConfigAndMemory(userId: string, provider: NotesProvider, resol
     ...more,
   };
   commitPermission(state.settings, { notes: config });
+  listings.delete(userId);
   emit(userId, { type: "settings", settings: state.settings });
   emit(userId, { type: "notes.changed" });
   return config;

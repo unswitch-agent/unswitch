@@ -1342,6 +1342,20 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
     assert.equal(editor().getText(), mine, "another note's text never comes back here");
   });
 
+  it("reads the list of notes once for one edit, and again when another program changes something", async (t) => {
+    const page = await openNotesPage(t, { "A.md": "Alpha", "B.md": "Beta" });
+    const before = page.trees.mock.callCount();
+    await page.act(async () => { typeText(page.editor(), "x"); });
+    await page.settle(2_800);
+    assert.match(page.disk.get("A.md"), /x/);
+    assert.equal(page.trees.mock.callCount() - before, 1);
+    // No event says so. Only the regular look can find it.
+    page.disk.set("C.md", "Gamma");
+    await page.settle(2_200);
+    assert.equal(page.trees.mock.callCount() - before, 2);
+    assert.ok(page.button("C"));
+  });
+
   it("moves unsaved text along with a renamed note, and forgets it with a deleted one", async (t) => {
     const page = await openNotesPage(t, { "A.md": "Alpha", "B.md": "Beta" });
     const { say, dialog } = page;
