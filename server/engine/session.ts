@@ -2218,7 +2218,7 @@ export class RunSession {
     return message;
   }
 
-  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: StagedWebReview & { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureScope, approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void, onDesktopSessionApproved?: () => void): Promise<string | null> {
+  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: StagedWebReview & { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureScope, approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void, onDesktopSessionApproved?: () => void, expiresAt?: number): Promise<string | null> {
     if (this.stopped || signal?.aborted) return "Stopped.";
     const { userId, chat } = this;
     const { request } = review;
@@ -2428,7 +2428,7 @@ export class RunSession {
     this.addPart(this.current, card);
     this.setStep(callId, { status: "waiting" });
     if (this.isLive()) touchChat(userId, chat, { waiting: "approval" });
-    const decision = await this.waitFor(card, signal, staged?.expires ?? signed?.expires);
+    const decision = await this.waitFor(card, signal, staged?.expires ?? signed?.expires ?? expiresAt);
     clearReviewPayload(card);
     if (this.onPromptWaiting) await this.onPromptWaiting(false);
     if (this.isLive()) touchChat(userId, chat, { waiting: null });
@@ -2843,6 +2843,7 @@ export class RunSession {
                 () => {
                   allowSession = true;
                 },
+                input.expiresAt,
               );
               if (blocked) return { approved: false as const, reason: blocked };
               this.setStep(callId, { status: "running" });
