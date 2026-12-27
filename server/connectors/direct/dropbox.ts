@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { formatBytes } from "../../../shared/format.ts";
 import type { DirectAuthorization } from "../../broker/direct-effect.ts";
+import { isPermissionRefusal } from "../../broker/protocol.ts";
 import { readRoom, startPosition } from "../../core/read-budget.ts";
 import type { ToolContext, ToolSpec } from "../../core/tools.ts";
 import { ocrFallback, onlineOcrParameter, ReadFailure, readTemporaryFiles, startAtParameter } from "../../documents/attachment.ts";
@@ -163,13 +164,14 @@ export function buildDropboxTools(): ToolSpec[] {
           try {
             return Buffer.from((await call<{ data: string }>(file.request, signal)).data, "base64");
           } catch (err) {
+            if (isPermissionRefusal(err)) throw err;
             // The broker words every Dropbox refusal itself, without repeating Dropbox's reply.
             throw new ReadFailure(err instanceof Error ? err.message : "Dropbox could not open this file.");
           }
         }, { startPage: args.start_page, endPage: args.end_page, startAt: startPosition(args.start_at), maxChars: readRoom(ctx) }, signal,
         ctx.scheduled ? file => JSON.stringify([app, file.request.accountId, file.request.path]) : undefined,
         ocrFallback(ctx, args.online_ocr, current));
-        touchDirectUsed(ctx.userId, app);
+        if (!result.isError) touchDirectUsed(ctx.userId, app);
         return result;
       },
     },

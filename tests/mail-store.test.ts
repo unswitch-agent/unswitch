@@ -1,10 +1,14 @@
 // What the Inbox page keeps between visits: encrypted, for the accounts on the page alone, and only while the mail is in a list.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { it, type TestContext } from "node:test";
 import { ImapFlow } from "imapflow";
+import { buildImapOptions } from "../server/broker/direct-mail-transport.ts";
 import { searchMessages } from "../server/connectors/direct/imap-operations.ts";
 import { findMail, followInLists, forgetMail, keepInbox, keepList, keepOnly, keepText, mailBox } from "../server/pages/mail-store.ts";
 import { DATA_DIR, LOCAL_USER, resetUser, user } from "../server/store/db.ts";
@@ -107,6 +111,56 @@ it("keeps what was used last, and no more than fits", t => {
   assert.deepEqual([...mailBox(state, one).lists.keys()].at(0), "Folder 4");
 });
 
+/** A mail server on this computer with `count` messages. It answers a search on one line, as many do. */
+async function mailServer(t: TestContext, count: number) {
+  const first = 1_200_000, asked: string[] = [];
+  const row = (seq: number) => `* ${seq} FETCH (UID ${first + seq} FLAGS (${seq % 2 ? "" : "\\Seen"}) INTERNALDATE "25-Dec-2026 09:30:00 +0000" ` +
+    `ENVELOPE ("Fri, 25 Dec 2026 09:30:00 +0000" "Mail ${seq}" (("Ana" NIL "ana" "example.test")) NIL NIL (("Me" NIL "me" "example.test")) NIL NIL NIL "<${seq}@example.test>"))\r\n`;
+  const server = createServer(socket => {
+    socket.on("error", () => {}).write("* OK [CAPABILITY IMAP4rev1] Ready\r\n");
+    createInterface(socket).on("line", line => {
+      const [tag, command = "", ...rest] = line.split(" "), what = command === "UID" ? "UID " + rest.shift() : command;
+      if (/SEARCH|FETCH/.test(what)) asked.push(`${what} ${rest.join(" ")}`);
+      if (what === "CAPABILITY") socket.write("* CAPABILITY IMAP4rev1\r\n");
+      else if (what === "SELECT" || what === "EXAMINE") socket.write(`* ${count} EXISTS\r\n* 0 RECENT\r\n* FLAGS (\\Seen)\r\n* OK [UIDVALIDITY 7] Ok\r\n* OK [UIDNEXT ${first + count + 1}] Ok\r\n`);
+      else if (what === "UID SEARCH") socket.write("* SEARCH " + Array.from({ length: count }, (_, index) => first + index + 1).join(" ") + "\r\n");
+      else if (what.endsWith("FETCH")) for (const range of rest[0]!.split(",")) {
+        const [from = 0, to = from] = range.split(":").map(end => end === "*" ? count : Number(end) - (what === "FETCH" ? 0 : first));
+        for (let seq = from; seq <= to; seq++) socket.write(row(seq));
+      }
+      else if (what === "LOGOUT") socket.write("* BYE Bye\r\n");
+      socket.write(`${tag} OK Done\r\n`);
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  // The limits are the ones the app uses. Only the way to the server differs.
+  const client = new ImapFlow({ ...buildImapOptions("imap-mail", { app: "imap-mail", id: "fixture", connectedAt: 1, email: "me@example.test", password: "fixture-password",
+    mailProvider: "custom", imapHost: "imap.example.test", smtpHost: "smtp.example.test" }), host: "127.0.0.1", port, secure: false, doSTARTTLS: false });
+  client.on("error", () => {});
+  t.after(() => client.close());
+  await client.connect();
+  return { client, asked };
+}
+
+it("lists and searches a folder with 45,000 messages", { timeout: 20_000 }, async t => {
+  const { client, asked } = await mailServer(t, 45_000);
+  const newest = await searchMessages(client, { folder: "INBOX", limit: 50 });
+  assert.deepEqual([newest.length, newest[0]?.uid, newest[0]?.subject, newest.at(-1)?.uid, newest[0]?.uidValidity], [50, 1_245_000, "Mail 45000", 1_244_951, "7"]);
+  assert.deepEqual(asked.map(line => line.split(" (")[0]), ["FETCH 44951:*"], "the newest need no search");
+  const unread = await searchMessages(client, { folder: "INBOX", limit: 20, unread_only: true });
+  assert.deepEqual([unread.length, unread[0]?.uid, unread.at(-1)?.uid], [20, 1_245_000, 1_244_981]);
+});
+
+it("lists a short or empty folder", async t => {
+  const few = await mailServer(t, 3), none = await mailServer(t, 0);
+  assert.deepEqual((await searchMessages(few.client, { folder: "INBOX", limit: 50 })).map(({ uid }) => uid), [1_200_003, 1_200_002, 1_200_001]);
+  assert.deepEqual(await searchMessages(none.client, { folder: "INBOX", limit: 50 }), []);
+  assert.deepEqual(none.asked, []);
+});
+
 it("asks a mail server for every word", async () => {
   const asked: unknown[] = [];
   const client = Object.assign(Object.create(ImapFlow.prototype), { getMailboxLock: async () => ({ release() {} }), search: async (criteria: unknown) => { asked.push(criteria); return []; } });
@@ -120,7 +174,7 @@ it("lists a message whose date can't be read, among the others", async () => {
   const arrived = new Date("2026-12-25T09:30:00Z");
   const found = [row(1, new Date("2026-12-24T08:00:00Z"), arrived), row(2, "Fri, 25 Dez 2026 10:00:00 CEST", arrived), row(3, "nonsense", "nonsense"), row(4, undefined)];
   const client = Object.assign(new ImapFlow({ host: "imap.example.test", port: 993, secure: true, logger: false }), {
-    getMailboxLock: async () => ({ release() {} }), search: async () => found.map(({ uid }) => uid), fetch: async function* () { yield* found; } });
+    getMailboxLock: async () => ({ release() {} }), mailbox: { exists: found.length, uidValidity: 7n }, fetch: async function* () { yield* found; } });
   const rows = await searchMessages(client, { folder: "INBOX" });
   assert.deepEqual(rows.map(({ uid, date, receivedAt }) => [uid, date, receivedAt]),
     [[4, "", 0], [3, "", 0], [2, "2026-12-25 09:30", arrived.getTime()], [1, "2026-12-24 08:00", arrived.getTime()]]);

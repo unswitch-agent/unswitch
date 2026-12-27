@@ -122,7 +122,7 @@ export async function folderMessages(userId: string, account: PageAccount, folde
   for (let round = 1; ; round++) {
     const before = refreshInbox.changes(userId, account);
     folderPace.began(key, now);
-    const answer = await lookAt(inboxShelf, userId, account, look => newest(userId, look, { folder }), { quiet: when === "due" });
+    const answer = await lookAt(inboxShelf, userId, account, look => newest(userId, look, { folder }), { quiet: when === "due", part: true });
     folderPace.ended(key, !!answer);
     const overtaken = refreshInbox.changes(userId, account) !== before, list = known();
     // The known list followed whatever overtook this look, and the look itself may not have. Without one it is read again.
@@ -155,7 +155,7 @@ async function lookFor(userId: string, wish: Omit<MailWish, "folder">, only?: { 
       const rows: MailRow[] = [];
       for (const folder of only ? [only.folder] : await searchedFolders(userId, look)) rows.push(...await newest(userId, look, { folder, ...wish }));
       return rows.sort((a, b) => Date.parse(b.at ?? "") - Date.parse(a.at ?? "") || 0);
-    });
+    }, { part: true });
     if (!answer) return { ...account, messages: [], problem: true };
     const messages = listed(userId, account, answer.found);
     keepList(user(userId), account, null, { messages });
@@ -233,7 +233,7 @@ export async function openMessage(userId: string, id: string): Promise<OpenMessa
   const { account, place, message } = placeOf(userId, id);
   let found = mailBox(user(userId), account).texts.get(message.ref);
   if (!found) {
-    const answer = await lookAt(inboxShelf, userId, account, look => textOf(userId, look, place));
+    const answer = await lookAt(inboxShelf, userId, account, look => textOf(userId, look, place), { part: true });
     if (!answer) throw new PageError(409, "This message could not be read.");
     found = answer.found;
     keepText(user(userId), account, message.ref, found);
@@ -260,7 +260,7 @@ export async function messageFile(userId: string, id: string, part: string): Pro
   const answer = await lookAt(inboxShelf, userId, account, ({ run }) => {
     const { authorize, read } = oneFile(app, secretOf(app, account), place, part);
     return run(read, authorize);
-  });
+  }, { part: true });
   if (!answer) throw new PageError(409, "This file could not be read.");
   return { name: answer.found.filename, bytes: Buffer.from(answer.found.data, "base64") };
 }

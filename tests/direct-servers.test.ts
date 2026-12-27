@@ -6,13 +6,15 @@ import { inferMailProvider, resolveDirectServers } from "../shared/direct-server
 import { withProviderDispatch } from "../server/broker/client.ts";
 import { DirectAccounts } from "../server/broker/direct-accounts.ts";
 import type { MailTransportAccount } from "../server/broker/direct-mail-transport.ts";
-import type { MailTokens } from "../server/broker/microsoft-mail.ts";
+import { MicrosoftMail, type MailTokens } from "../server/broker/microsoft-mail.ts";
+import { normalizeImapError } from "../server/connectors/direct/mail-rules.ts";
 import { serverSettings } from "../server/connectors/direct/server-settings.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
 import { COOKIE_NAME, PORT } from "../server/security/gate.ts";
 import { DIRECT_VAULT_KEY } from "../server/store/credentials.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { failedRenewals } from "./helpers/failed-renewals.ts";
 
 const base = "/connections/imap-mail";
 const ms = base + "/microsoft";
@@ -214,4 +216,32 @@ test("Microsoft mail uses PKCE, verifies before saving and rotates tokens only i
   assert.doesNotMatch(JSON.stringify(await broker.client.call("direct.listAccounts")), /fixture-access|fixture-refresh/);
   assert.equal((await request(base + "/disconnect", "POST")).status, 200);
   assert.deepEqual(await broker.client.call("direct.listAccounts"), []);
+});
+
+test("only a Microsoft sign-in that ended asks the person to connect again, and the page is told which it was", async t => {
+  const clientId = randomUUID();
+  let answer: () => Response | Promise<Response>;
+  setup(t);
+  process.env.UNSWITCH_MICROSOFT_MAIL_CLIENT_ID = clientId;
+  const microsoft = new MicrosoftMail("unused", async () => answer());
+  const previous = { clientId, expiresAt: Date.now(), accessToken: "old-access", refreshToken: "old-refresh" };
+  const renew = async (tokens = previous) => {
+    const error = await microsoft.refresh("outlook", tokens).then(() => assert.fail("The renewal went through."), (reason: unknown) => reason);
+    // Mail errors are worded again on the way to the page. This one has to survive that.
+    return normalizeImapError(error).message;
+  };
+  const again = "Could not renew Microsoft mail access. Reconnect the account in Connections.";
+  for (const failed of failedRenewals) {
+    answer = failed;
+    assert.equal(await renew(), "Could not reach Microsoft mail. Check your internet connection and try again.");
+  }
+  for (const error of ["invalid_grant", "interaction_required", "consent_required"]) {
+    answer = () => Response.json({ error, error_description: "fixture-private", error_codes: [700082] }, { status: 400 });
+    assert.equal(await renew(), again);
+  }
+  answer = () => Response.json({ scope: "https://outlook.office.com/IMAP.AccessAsUser.All", token_type: "Bearer",
+    access_token: "fixture-access", refresh_token: "fixture-refresh", expires_in: 3600 });
+  assert.equal(await renew(), again);
+  answer = () => assert.fail("a token issued to another app is never sent");
+  assert.equal(await renew({ ...previous, clientId: randomUUID() }), again);
 });

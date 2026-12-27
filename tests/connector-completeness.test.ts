@@ -9,7 +9,7 @@ import { BrokerComposio } from "../server/broker/composio.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { fileTransfer } from "../server/connectors/composio/files.ts";
 import type { callComposioTool } from "../server/connectors/composio/client.ts";
-import { editCalendarResource } from "../server/connectors/direct/calendar-edit.ts";
+import { editCalendarResource, editCalendarSeries } from "../server/connectors/direct/calendar-edit.ts";
 import { downloadMailPart } from "../server/broker/direct-mail-transport.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { artifactRoutes } from "../server/routes/artifacts.ts";
@@ -44,6 +44,49 @@ it("edits one occurrence including the expanded first occurrence, and preserves 
   const series = new ICAL.Component(ICAL.parse(editCalendarResource(event, "series", undefined, { title: "All weeks" })));
   assert.equal(series.getAllSubcomponents("vevent").length, 1);
   assert.equal(series.getFirstSubcomponent("vevent")!.getFirstPropertyValue("summary"), "All weeks");
+});
+
+/** Some servers name a time zone without defining it, and some events have none. */
+const zoneless = (tzid: string | undefined, ...lines: string[]) => {
+  const zone = tzid ? ";TZID=" + tzid : "";
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT", "UID:series", "SUMMARY:Original",
+    `DTSTART${zone}:20261102T100000`, `DTEND${zone}:20261102T110000`, ...lines, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+};
+/** The start and end as another app reads them: a moment, or a clock time with the name of its zone. */
+const timesOf = (ics: string) => new ICAL.Component(ICAL.parse(ics)).getAllSubcomponents("vevent").map(component =>
+  ["recurrence-id", "dtstart", "dtend"].flatMap(name => {
+    const property = component.getFirstProperty(name), zone = property?.getParameter("tzid");
+    return property ? [[property.getFirstValue(), zone].filter(Boolean).join(" ")] : [];
+  }));
+
+it("saves a new time as the right moment when the file doesn't define its time zone", () => {
+  const edit = (ics: string, changes: { start?: string; end?: string }) => new ICAL.Event(new ICAL.Component(ICAL.parse(editCalendarResource(ics, "series", undefined, changes))).getFirstSubcomponent("vevent")!);
+  const times = (item: ICAL.Event) => [item.startDate.toString(), item.endDate.toString()];
+  const start = "2026-11-02T16:00:00Z", end = "2026-11-02T17:30:00Z";
+  for (const zone of ["Europe/Berlin", "FLE Standard Time", undefined]) {
+    assert.deepEqual(times(edit(zoneless(zone), { start })), [start, "2026-11-02T17:00:00Z"], "it keeps its length");
+    const both = editCalendarResource(zoneless(zone), "series", undefined, { start, end });
+    assert.deepEqual(timesOf(both), [[start, end]]);
+  }
+  // Ten o'clock in Berlin is nine in UTC.
+  assert.deepEqual(times(edit(zoneless("Europe/Berlin"), { end: "2026-11-02T09:30:00Z" })), ["2026-11-02T09:00:00Z", "2026-11-02T09:30:00Z"]);
+  assert.throws(() => edit(zoneless("Europe/Berlin"), { end: "2026-11-02T08:30:00Z" }), /end must follow/);
+  for (const zone of ["FLE Standard Time", undefined]) assert.throws(() => edit(zoneless(zone), { end }), /both the start and the end/);
+});
+
+it("changes a repeating event without its time zone only where the times stay as they are", () => {
+  const weekly = zoneless("Europe/Berlin", "RRULE:FREQ=WEEKLY;COUNT=5"), berlin = (time: string) => time + " Europe/Berlin";
+  const own = ["2026-11-02T10:00:00", "2026-11-02T11:00:00"].map(berlin);
+  assert.deepEqual(timesOf(editCalendarResource(weekly, "series", undefined, { title: "All weeks" })), [own]);
+  const listed = "2026-11-09T10:00:00 (Europe/Berlin)";
+  const one = editCalendarResource(weekly, "series", listed, { title: "This week" });
+  assert.deepEqual(timesOf(one), [own, ["2026-11-09T10:00:00", "2026-11-09T10:00:00", "2026-11-09T11:00:00"].map(berlin)]);
+  assert.deepEqual(timesOf(editCalendarResource(one, "series", listed, { title: "Again" })), timesOf(one));
+  for (const [occurrence, changes] of [[undefined, { start: "2026-11-02T16:00:00Z" }], [listed, { start: "2026-11-09T16:00:00Z" }], [listed, { end: "2026-11-09T16:00:00Z" }], ["2026-11-09T09:00:00Z", { title: "This week" }]] as const) {
+    assert.throws(() => editCalendarResource(weekly, "series", occurrence, changes), /in its own calendar/);
+  }
+  assert.throws(() => editCalendarSeries(weekly, "series", "2026-11-09T10:00:00", { start: "2026-11-09T16:00:00Z" }), /in its own calendar/);
+  assert.throws(() => editCalendarResource(weekly, "series", listed.replace("Berlin", "Lisbon"), { title: "This week" }), /timezone changed/);
 });
 
 it("preserves later instances when editing the first event of a this-and-future range", () => {

@@ -67,6 +67,28 @@ async function fixture(t: TestContext) {
   return { broker, cards, asked, ahead, first: known(first), second: known(second), send, show, open, saved, allow: () => { verdict = "once"; }, answers: (next: typeof answer) => { answer = next; } };
 }
 
+it("blames the account only when its sign-in is refused, not for one message, folder or search", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  f.allow();
+  // The fixture never has the text of this one ahead of time.
+  const id = (await f.show([f.first])).page.sources[0]!.messages[1]!.id;
+  const failures = async () => {
+    const looks = [`messages/${id}`, `messages/${id}/files/2`].map(path => f.send("pages/inbox/" + path));
+    const [message, file] = await Promise.all(looks);
+    const folder = await f.send("pages/inbox/folder", "POST", { account: f.first, folder: "Archive" });
+    const search = await f.send("pages/inbox/search", "POST", { query: "dinner" });
+    const { found } = await search.json() as { found: MailFound[] };
+    return { answers: [message!.status, file!.status, folder.status, found[0]?.problem], account: shownPages(user(LOCAL_USER)).inbox.sources[0] };
+  };
+  f.answers(() => { throw new Error("Message unavailable."); });
+  const one = await failures();
+  assert.deepEqual(one.answers, [409, 409, 409, true], "whoever asked is told");
+  assert.deepEqual([one.account?.problem, one.account?.messages.length], [undefined, 2]);
+  f.answers(() => { throw new Error("Mail authentication failed."); });
+  const refused = await failures();
+  assert.deepEqual([refused.answers, refused.account?.problem], [[409, 409, 409, true], "account"]);
+});
+
 it("shows a mailbox after one signed click, without a model, a chat or a schedule", { timeout: 20_000 }, async t => {
   const f = await fixture(t);
   const model = t.mock.method(f.broker.broker["piModels"], "completeSimple", async () => ({}));

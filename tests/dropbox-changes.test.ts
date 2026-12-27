@@ -299,6 +299,45 @@ test("a chat reviews each change with its real item, then reports what Dropbox d
   assert.equal(get("/Archive/Notes/roadmap.md")?.content, "one");
 });
 
+test("a link that already has a password or an end date is described as it is", async t => {
+  const { open, add, changes, special } = await connected(t);
+  add("/Plan.pdf", "file", "plan");
+  const { call } = open();
+  const share = async (found: { password?: boolean; expires?: string }) => {
+    special.set("sharing/list_shared_links", () => Response.json({ has_more: false, links: [{ ".tag": "file", url: "https://www.dropbox.com/scl/fi/kept/plan", name: "Plan.pdf",
+      ...(found.expires ? { expires: found.expires } : {}),
+      link_permissions: { can_revoke: true, effective_audience: { ".tag": "public" }, link_access_level: { ".tag": "viewer" }, require_password: Boolean(found.password) } }] }));
+    const result = await call("dropbox_share", { path: "/Plan.pdf", link: "anyone" });
+    assert.equal(result.isError, false, result.text);
+    assert.match(result.text, /fi\/kept\/plan\nIt opens for anyone with it, with view access/);
+    return result.text;
+  };
+  const password = /It has a password, which they need too/, ends = /It ends on 2027-03-01/;
+  const both = await share({ password: true, expires: "2027-03-01T10:00:00Z" });
+  assert.match(both, password);
+  assert.match(both, ends);
+  const dated = await share({ expires: "2027-03-01T10:00:00Z" });
+  assert.match(dated, ends);
+  assert.doesNotMatch(dated, /password/);
+  assert.doesNotMatch(await share({}), /password|ends on/);
+  assert.deepEqual(changes(), [], "the existing link is not changed");
+});
+
+test("with two accounts, a change that names neither asks which one to use", async t => {
+  const { open, client, add, sent, conn } = await connected(t);
+  add("/a.txt", "file", "a");
+  await enrollDropbox(t, client, "home@example.test");
+  conn.readPolicy = "allow";
+  const { call, cards } = open();
+  try {
+    const result = await call("dropbox_delete", { path: "/a.txt" });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /work@example\.test[\s\S]*home@example\.test/);
+    assert.deepEqual([sent, cards()], [[], []]);
+    assert.equal((await call("dropbox_delete", { path: "/a.txt", account: "home@example.test" })).isError, false);
+  } finally { await client.call("direct.clearAll"); }
+});
+
 test("declining, spoken answers and read-only access all keep their meaning", async t => {
   const { open, add, changes, conn, sent } = await connected(t);
   add("/a.txt", "file", "a");

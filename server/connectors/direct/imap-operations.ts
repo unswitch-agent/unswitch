@@ -41,7 +41,7 @@ function findTrash(boxes: ListResponse[]): string | null {
 
 export async function searchMessages(client: ImapFlow, args: Record<string, unknown>) {
   const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
-  const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
+  const limit = Math.min(Math.max(Math.trunc(Number(args.limit)) || 20, 1), 50);
   const unreadOnly = args.unread_only === true || String(args.unread_only).toLowerCase() === "true";
   const criteria: Record<string, unknown> = {};
   if (unreadOnly) criteria.seen = false;
@@ -58,12 +58,15 @@ export async function searchMessages(client: ImapFlow, args: Record<string, unkn
   const lock = await client.getMailboxLock(folder, { readOnly: true });
   try {
     await authorizeProviderSend();
-    const allUids = await client.search(hasFilters ? criteria : { all: true }, { uid: true });
-    const uids = (Array.isArray(allUids) ? allUids : []).slice(-limit).reverse();
-    if (!uids.length) return [];
+    const exists = client.mailbox ? client.mailbox.exists : 0;
+    const matches = hasFilters ? await client.search(criteria, { uid: true }) : false;
+    const uids = Array.isArray(matches) ? matches.slice(-limit).reverse() : [];
+    if (hasFilters ? !uids.length : !exists) return [];
+    // The newest messages are the last ones in a folder, so without a filter nothing has to be searched.
+    const wanted = hasFilters ? uids : `${Math.max(1, exists - limit + 1)}:*`;
     const rows: { messageId?: string; parentId?: string; receivedAt: number; uid: number; uidValidity: string; date: string; from: string; to: string; subject: string; unread: boolean; flagged: boolean }[] = [];
     await authorizeProviderSend();
-    for await (const msg of client.fetch(uids, { uid: true, envelope: true, flags: true, internalDate: true }, { uid: true })) {
+    for await (const msg of client.fetch(wanted, { uid: true, envelope: true, flags: true, internalDate: true }, { uid: hasFilters })) {
       const receivedAt = timeOf(msg.internalDate), date = timeOf(msg.envelope?.date) ?? receivedAt;
       rows.push({
         messageId: msg.envelope?.messageId,
@@ -79,7 +82,8 @@ export async function searchMessages(client: ImapFlow, args: Record<string, unkn
         flagged: Boolean(msg.flags?.has("\\Flagged")),
       });
     }
-    return rows.sort((a, b) => b.uid - a.uid);
+    // Mail that arrived meanwhile is in the answer too.
+    return rows.sort((a, b) => b.uid - a.uid).slice(0, limit);
   } finally {
     lock.release();
   }

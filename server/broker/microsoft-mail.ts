@@ -8,6 +8,7 @@ import { boundedBody } from "../connectors/bounded-http.ts";
 import { buildSafeMcpFetch } from "../security/mcp-http.ts";
 import type { MailTransportAccount } from "./direct-mail-transport.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
+import { endedSignIn, renewalProblem, SignInEnded } from "./token-renewal.ts";
 
 const login = "https://login.microsoftonline.com";
 const error = () => new Error("Could not verify Outlook mail. Check Microsoft sign-in, IMAP access and SMTP AUTH.");
@@ -69,8 +70,7 @@ export class MicrosoftMail {
     const started = Date.now();
     const reply = await send(endpoint(provider) + "token", { method: "POST", redirect: "error", body: form, signal: deadline });
     if (reply.status !== 200 || reply.redirected) {
-      await reply.body?.cancel();
-      throw error();
+      throw await endedSignIn(reply) ? new SignInEnded() : error();
     }
     const tokens = asRecord(JSON.parse((await boundedBody(reply, 128 * 1024)).toString("utf8")));
     if (!tokens || tokens.error || typeof tokens.scope !== "string" || typeof tokens.token_type !== "string" ||
@@ -78,7 +78,7 @@ export class MicrosoftMail {
     const granted = new Set(tokens.scope.split(/\s+/).map((value: string) =>
       value.replace(/^https:\/\/outlook\.(?:office365|office)\.com\//i, "").toLowerCase()));
     granted.delete("offline_access");
-    if (granted.size !== permissions.length || permissions.some(p => !granted.has(p.toLowerCase()))) throw error();
+    if (granted.size !== permissions.length || permissions.some(p => !granted.has(p.toLowerCase()))) throw new SignInEnded();
     const accessToken = tokens.access_token;
     const refreshToken = tokens.refresh_token === undefined ? old?.refreshToken : tokens.refresh_token;
     const ttl = tokens.expires_in;
@@ -93,10 +93,10 @@ export class MicrosoftMail {
 
   async refresh(provider: MicrosoftProvider, previous: MailTokens, signal?: AbortSignal) {
     try {
-      if (!previous.refreshToken || !previous.clientId || previous.clientId !== configuredClient()) throw error();
+      if (!previous.refreshToken || !previous.clientId || previous.clientId !== configuredClient()) throw new SignInEnded();
       return await this.exchange(provider, previous.clientId, signal ?? AbortSignal.timeout(30_000), { previous });
-    } catch {
-      throw new Error("Could not renew Microsoft mail access. Reconnect the account in Connections.");
+    } catch (cause) {
+      throw renewalProblem("Microsoft mail", cause);
     }
   }
 

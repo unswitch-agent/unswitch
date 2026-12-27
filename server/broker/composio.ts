@@ -25,6 +25,7 @@ import {
   responseFromRedirectUrl,
   waitForLoopbackSignIn,
 } from "@earendil-works/pi-mcp/oauth";
+import { returnAddress } from "./model-sign-in.ts";
 import { COMPOSIO_RETURN_PATH, signInPage } from "./sign-in-return.ts";
 import type { TailscaleHttpsManager } from "./tailscale.ts";
 import { asRecord } from "../../shared/record.ts";
@@ -68,12 +69,10 @@ type Ask = (prompt: unknown, signal: AbortSignal) => Promise<string>;
 /** Asks again after an address from anywhere else, so a slip does not end the sign-in. */
 async function pastedReturn(ask: Ask, authorization: McpSignInRedirect, signal: AbortSignal): Promise<OAuthCallback> {
   for (let rejected = false; ; rejected = true) {
-    const address = await ask({ rejected }, signal);
-    try {
-      return responseFromRedirectUrl(address, authorization);
-    } catch {
-      // The address is wrong or incomplete. It can hold a code, so it is never logged.
-    }
+    // It can hold a code, so it is never logged.
+    const address = returnAddress((await ask({ rejected }, signal)).trim(), authorization.redirectUrl, authorization.state);
+    // Throws when the person refused, which ends the sign-in.
+    if (address) return responseFromRedirectUrl(address, authorization);
   }
 }
 

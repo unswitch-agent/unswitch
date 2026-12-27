@@ -1,14 +1,27 @@
-/** The instant of a clock time in a named zone, or nothing when the name is not one this computer knows. */
-export function zonedInstant(local: string, zone: string): string | undefined {
-  const guess = Date.parse(local + "Z");
-  if (!Number.isFinite(guess)) return;
-  let format: Intl.DateTimeFormat;
+/** Making one takes far longer than using it, and a calendar asks about the same few zones for every event. */
+const formats = new Map<string, Intl.DateTimeFormat | undefined>();
+/** The names come from calendar files, so there can be any number of them. */
+const MAX_FORMATS = 100;
+
+function formatFor(zone: string): Intl.DateTimeFormat | undefined {
+  if (formats.has(zone)) return formats.get(zone);
+  let format: Intl.DateTimeFormat | undefined;
   try {
     format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   } catch {
     // Outlook also writes zone names that only Windows knows.
-    return;
   }
+  if (formats.size >= MAX_FORMATS) formats.clear();
+  formats.set(zone, format);
+  return format;
+}
+
+/** The instant of a clock time in a named zone, or nothing when the name is not one this computer knows. */
+export function zonedInstant(local: string, zone: string): string | undefined {
+  const guess = Date.parse(local + "Z");
+  if (!Number.isFinite(guess)) return;
+  const format = formatFor(zone);
+  if (!format) return;
   const shown = (at: number) => {
     const part = Object.fromEntries(format.formatToParts(at).map(({ type, value }) => [type, value]));
     return Date.parse(`${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}:${part.second}Z`);

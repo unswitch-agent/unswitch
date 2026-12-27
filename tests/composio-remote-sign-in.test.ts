@@ -48,7 +48,7 @@ function provider() {
   return { registered, exchanged, send };
 }
 
-async function remoteSetup(t: TestContext) {
+async function remoteSetup(t: TestContext, tailscaleHttps = true) {
   const forwarded: string[] = [];
   const runtime = http.createServer((req, res) => { forwarded.push(req.url ?? ""); res.end("runtime"); });
   await new Promise<void>(resolve => runtime.listen(0, "127.0.0.1", resolve));
@@ -74,7 +74,7 @@ async function remoteSetup(t: TestContext) {
   t.after(() => harness.close());
   const composio = provider();
   const service = new BrokerComposio(harness.vault, undefined, undefined,
-    { activeOrigin: () => proxy.origin(), signInReturn }, composio.send);
+    { activeOrigin: () => tailscaleHttps ? proxy.origin() : null, signInReturn }, composio.send);
   t.after(() => service.composioSignOut());
   return { ...composio, forwarded, origin: proxy.origin(), service, visit };
 }
@@ -92,6 +92,9 @@ function begin(service: BrokerComposio, ask?: (prompt: unknown, signal: AbortSig
 }
 const never = (_prompt: unknown, signal: AbortSignal) => new Promise<string>((_resolve, reject) =>
   signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true }));
+
+/** A sign-in that asks again never ends by itself. */
+const soon = <T>(done: Promise<T>) => Promise.race([done, new Promise<never>((_resolve, reject) => { setTimeout(() => reject(new Error("still waiting")), 2000).unref(); })]);
 
 it("a Composio sign-in from a paired device returns to the Tailscale address and never reaches the runtime", async t => {
   const { exchanged, forwarded, origin, registered, service, visit } = await remoteSetup(t);
@@ -153,6 +156,51 @@ it("a pasted address finishes the sign-in, and one from elsewhere asks again", a
   assert.deepEqual(prompts, [{ rejected: false }, { rejected: true }, { rejected: true }]);
   assert.deepEqual(exchanged.map(form => form.code), ["pasted-code"]);
   assert.equal((await visit(`${COMPOSIO_RETURN_PATH}?code=late&state=${state}`)).status, 403);
+});
+
+it("without Tailscale HTTPS, the address a phone switched to https finishes the sign-in", async t => {
+  const { exchanged, service } = await remoteSetup(t, false);
+  const prompts: unknown[] = [];
+  let answers: string[] = [];
+  const { abort, address, done } = begin(service, async (prompt, signal) => {
+    prompts.push(prompt);
+    await until(() => answers.length);
+    return answers[prompts.length - 1] ?? never(prompt, signal);
+  });
+  t.after(() => abort.abort());
+  const url = await address(), state = url.searchParams.get("state")!;
+  const redirect = new URL(url.searchParams.get("redirect_uri")!);
+  assert.equal(redirect.origin, "http://127.0.0.1:" + redirect.port);
+  const back = (base: string, query: Record<string, string>) => base + "?" + new URLSearchParams(query).toString();
+  const secure = redirect.href.replace("http:", "https:");
+  answers = [
+    back(secure, { code: "other", state: "other" }), back(secure, { code: "stateless" }), back(secure, { state }), back(secure + "/x", { code: "path", state }),
+    back(secure.replace(redirect.port, String(Number(redirect.port) - 1)), { code: "port", state }),
+    back(secure.replace("127.0.0.1", "outside.example"), { code: "host", state }),
+    back(secure, { error: "access_denied", state: "other" }),
+    back(secure, { code: "pasted-code", state }),
+  ];
+  await soon(done);
+  assert.deepEqual(prompts, answers.map((_, index) => ({ rejected: index > 0 })));
+  assert.deepEqual(exchanged.map(form => [form.code, form.redirect_uri]), [["pasted-code", redirect.href]]);
+  assert.equal(service.composioStatus().signedIn, true);
+});
+
+it("pasting the address of a refused sign-in ends it instead of asking again", async t => {
+  const { exchanged, origin, service } = await remoteSetup(t);
+  const prompts: unknown[] = [];
+  let state = "";
+  const { abort, address, done } = begin(service, async (prompt, signal) => {
+    prompts.push(prompt);
+    await until(() => state);
+    return prompts.length > 1 ? never(prompt, signal) : `${origin}${COMPOSIO_RETURN_PATH}?error=access_denied&state=${state}`;
+  });
+  t.after(() => abort.abort());
+  state = (await address()).searchParams.get("state")!;
+  await assert.rejects(soon(done), /access_denied/);
+  assert.equal(prompts.length, 1);
+  assert.equal(exchanged.length, 0);
+  assert.equal(service.composioStatus().signedIn, false);
 });
 
 it("a denied or cancelled remote sign-in ends, and this computer still returns to loopback without a question", async t => {
