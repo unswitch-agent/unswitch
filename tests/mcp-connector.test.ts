@@ -88,7 +88,7 @@ describe("a custom MCP tool's input schema", () => {
 
   it("runs no pattern the server wrote, wherever it is written", () => {
     const rule = { pattern: "^never$" };
-    const refTo = ($ref: string, rest: Record<string, unknown>) => ({ type: "object", ...rest, properties: { q: { $ref }, ...(rest.properties ?? {}) } });
+    const refTo = ($ref: string, rest: { [key: string]: unknown; properties?: Record<string, unknown> }) => ({ type: "object", ...rest, properties: { q: { $ref }, ...rest.properties } });
     const cases: Record<string, Record<string, unknown>> = {
       pattern: { properties: { q: rule } },
       patternProperties: { patternProperties: { q: rule } },
