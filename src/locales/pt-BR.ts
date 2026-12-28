@@ -1113,7 +1113,7 @@ export const ptBR = {
   "podcast.standardDesc": "Gravado offline neste computador com as vozes Kokoro integradas (português e inglês). Gratuito e privado.",
   "podcast.standardDownloadNote": " A voz é baixada uma única vez na primeira vez em que você abre o modo de voz.",
   "podcast.hyperTitle": "Qualidade hiper-realista",
-  "podcast.hyperDesc": "Usa sua chave da ElevenLabs (vozes v4 Turbo no {brand}) em 90+ idiomas. Os roteiros são enviados para a ElevenLabs.",
+  "podcast.hyperDesc": "O ElevenLabs v4 interpreta a conversa inteira, em 90+ idiomas. Usa sua chave e seus créditos. Os roteiros são enviados para a ElevenLabs.",
   "podcast.connected": "ElevenLabs conectada",
   "podcast.connectedHint": "ElevenLabs conectada, chave terminando em {hint}",
   "podcast.removeKey": "Remover chave",

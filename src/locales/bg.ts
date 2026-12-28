@@ -1113,7 +1113,7 @@ export const bg = {
   "podcast.standardDesc": "Записва се офлайн на този компютър с вградените гласове на Kokoro (английски и португалски). Безплатно и поверително.",
   "podcast.standardDownloadNote": " Гласът се изтегля еднократно, първия път, когато отворите гласовия режим.",
   "podcast.hyperTitle": "Хиперреалистично качество",
-  "podcast.hyperDesc": "Използва вашия ElevenLabs API ключ (гласове {brand} v4 Turbo) на над 90 езика. Сценариите се изпращат до ElevenLabs.",
+  "podcast.hyperDesc": "ElevenLabs v4 изпълнява целия разговор на над 90 езика. Използва вашия ключ и кредити. Сценариите се изпращат до ElevenLabs.",
   "podcast.connected": "ElevenLabs е свързан",
   "podcast.connectedHint": "ElevenLabs е свързан, ключ, завършващ на {hint}",
   "podcast.removeKey": "Премахване на ключа",

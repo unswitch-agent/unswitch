@@ -1016,7 +1016,7 @@ for (const change of ["local", "revoke before retry", "replace key", "replace ke
     let recording = 0, hold = true;
     const broker = startTestBroker({ providerFetch: async (input, init) => {
       if (String(input).includes("/voices")) return Response.json({ voices: [] });
-      assert.ok(String(input).includes("/text-to-speech/"), String(input));
+      assert.ok(String(input).includes("/text-to-dialogue"), String(input));
       assert.equal(new Headers(init?.headers).get("xi-api-key"), !hold && change.startsWith("replace") ? "replacement-key" : "fixture-eleven");
       recording++;
       if (hold) {
@@ -1034,7 +1034,7 @@ for (const change of ["local", "revoke before retry", "replace key", "replace ke
     const run = new RunSession(LOCAL_USER, freshChat("episode"), { provider: "fixture", id: "local", name: "Fixture" }, [spec]);
     t.after(() => run.stop());
     const args = { title: "Garden", turns: Array.from({ length: 6 }, (_, i) => ({
-      speaker: i % 2 ? "Alex" : "Sam", text: "Water the plants today." })) };
+      speaker: i % 2 ? "Alex" : "Sam", text: "Water the plants today. ".repeat(60) })) };
     const request = run.callTool("before", "create_podcast", args, AbortSignal.timeout(5000));
     await Promise.race([paused.promise, request.then(r => assert.fail(r.text))]);
     if (change === "reinstall plugin") {

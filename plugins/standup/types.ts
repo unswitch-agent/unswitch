@@ -7,11 +7,6 @@ export interface StandupStatus extends ElevenLabsPluginStatus {
   voices: VoiceInfo[];
 }
 
-export interface StandupDialogueInput {
-  text: string;
-  voice_id: string;
-}
-
 export interface StandupRecording {
   file: string;
   seconds: number;

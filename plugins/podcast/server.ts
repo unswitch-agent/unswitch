@@ -9,10 +9,10 @@ import { LOCAL_USER, newId } from "../../server/store/db.ts";
 import { LOCAL_SYNTHESIS } from "../../server/voice/config.mjs";
 import { deleteElevenLabsKey, withElevenLabsEnrollment } from "../../server/voice/elevenlabs.ts";
 import { finishRecording } from "../../server/voice/elevenlabs-recording.ts";
-import { pieces, recordWithElevenLabs } from "./elevenlabs.ts";
+import { recordWithElevenLabs } from "./elevenlabs.ts";
 import { detectPodcastLocale, prepareScript, recordPodcastLocally } from "./local.ts";
 import { PODCAST_MANIFEST, podcastInstructions } from "./manifest.ts";
-import { cleanSpokenText } from "./sanitize.ts";
+import { cleanPerformedText, cleanSpokenText } from "./sanitize.ts";
 import { currentQuality, podcastVoice } from "./settings.ts";
 
 const quote = (s: string | undefined) => (s && s.trim() ? `“${s.trim()}”` : "");
@@ -39,14 +39,15 @@ function reviewedScript(args: Record<string, unknown>, defaultLocale: string, qu
   const locale = quality === "hyper" && explicitLanguage
     ? explicitLanguage
     : detectPodcastLocale(args.turns, defaultLocale, explicitLanguage);
-  return { locale, script: prepareScript(args.turns, text => cleanSpokenText(text, locale)) };
+  const clean = quality === "hyper" ? cleanPerformedText : cleanSpokenText;
+  return { locale, script: prepareScript(args.turns, text => clean(text, locale)) };
 }
 
 const titleOf = (args: Record<string, unknown>) => String(args.title ?? "").trim() || "Podcast";
 
 function toElevenLabs(args: Record<string, unknown>, locale: string) {
   const title = titleOf(args);
-  const lines = pieces(reviewedScript(args, locale, "hyper").script).map(t => `${t.speaker}: ${t.text}`);
+  const lines = reviewedScript(args, locale, "hyper").script.map(t => `${t.speaker}: ${t.text}`);
   const script = lines.join("\n\n");
   const turns = translator(locale)("plugin.podcast.turns", { count: lines.length });
   return {
@@ -114,7 +115,9 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
           ? await withElevenLabsEnrollment(enrollment, () => recordWithElevenLabs(id, script, signal))
           : await recordPodcastLocally(id, script, { locale, signal });
         const title = titleOf(a);
-        return finishRecording(ctx, signal, { ...recording, id, title, transcript: script, voice: enrollment ? "elevenlabs" : "local" }, {
+        // The cues were for the voices. People read only what was said.
+        const transcript = enrollment ? script.map(({ speaker, text }) => ({ speaker, text: cleanSpokenText(text, locale) })) : script;
+        return finishRecording(ctx, signal, { ...recording, id, title, transcript, voice: enrollment ? "elevenlabs" : "local" }, {
           done: `The podcast "${title}" is recorded`,
           count: `${script.length} turns`,
           tooLarge: "; split longer episodes into shorter parts before emailing",

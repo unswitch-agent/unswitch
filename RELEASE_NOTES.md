@@ -4,6 +4,7 @@
 
 - **Deleting a project is one step.** A full disk can no longer leave its chats out of every list. Chats and scheduled tasks that an earlier version left behind this way come back: the chats under **Conversations**, the tasks paused until you choose where they run.
 - **More mail in view.** The Inbox shows each message on one line, with its first words, star and files, under headings such as **Today** and **Last week**. Sort it by date, sender, subject, unread, starred or files, and choose how much of each message shows. Tick a heading to choose everything under it. The list has the whole page until you open a message, which then stands beside it.
+- **Podcasts are recorded as a conversation.** **Hyper-realistic quality** now records with Eleven v4, the most expressive ElevenLabs model, and gives it many turns at once, so Alex and Sam react to each other. They can also laugh, sigh or whisper where it fits. ElevenLabs charges twice as much for this model as for the one used before: about $0.32 instead of $0.16 for five minutes at list prices. Episodes recorded on your computer are unchanged and free.
 - **Less disk space.** Installing or updating now removes old versions of Unswitch and keeps the current and the previous one. Until now every version stayed on the disk. The first time, this may take a few minutes. If you update with `unswitch update`, it starts with the update after this one.
 
 ## v0.1.25

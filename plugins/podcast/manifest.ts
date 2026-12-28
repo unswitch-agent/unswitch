@@ -2,6 +2,7 @@ import { BRAND } from "../../shared/brand.ts";
 import { PLUGIN_CAPABILITY_META } from "../../shared/capabilities.ts";
 import { loadPluginLocales } from "../../server/core/plugin-locales.ts";
 import type { BuiltInPluginManifest } from "../../server/core/plugins.ts";
+import { PODCAST_CUES } from "./sanitize.ts";
 import type { PodcastQuality } from "./types.ts";
 
 export const PODCAST_MANIFEST: BuiltInPluginManifest = {
@@ -44,7 +45,9 @@ const VOICE_NOTES: Record<PodcastQuality, { voice: string; length: string }> = {
   },
   hyper: {
     voice:
-      'For the voice: the hosts are spoken by lifelike voices that read exactly what is written. They do not act out cues, so do not write bracketed tags or stage directions such as [laughs] or (pause): anything in brackets is removed. Carry the tone in the words and punctuation instead ("Ha! Okay, that is ridiculous.", "Hmm...", a dash for an interruption, an exclamation mark where someone is excited). Write numbers, dates, times, money and abbreviations the way they should be said ("twenty twenty-six", "three point five percent", "the F B I"), because they are read as written.',
+      'For the voice: the hosts are lifelike voices that hear the conversation as a whole and can act. Carry the tone in the words and punctuation first ("Ha! Okay, that is ridiculous.", "Hmm...", a dash for an interruption, an exclamation mark where someone is excited). Where that is not enough, these cues are performed instead of read: ' +
+      `${PODCAST_CUES.map((cue) => `[${cue}]`).join(", ")}. ` +
+      'Write them in English whatever the language of the script, in the same turn as the words they affect and right before them, and only a few times in an episode. Every other tag or stage direction, such as [applause] or (pause), is removed. Write numbers, dates, times, money and abbreviations the way they should be said ("twenty twenty-six", "three point five percent", "the F B I"), because they are read as written.',
     length:
       "Length and language: about five minutes unless the user asks otherwise, at roughly 140 spoken words a minute. Write in the language the user asks for, or the language of the source.",
   },
