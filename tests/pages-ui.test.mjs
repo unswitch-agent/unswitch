@@ -15,6 +15,8 @@ before(async () => {
 });
 
 const all = (query, root = document) => [...root.querySelectorAll(query)];
+/** In the tab that is in front. The ones beside it load a moment later, and have the same parts. */
+const here = query => $(`.pivot-page:not([inert]) ${query}`);
 const labels = { "mac-calendar": "Family", "caldav-calendar": "Work", "google-calendar": "alex@example.test", "imap-mail": "alex@example.test", gmail: "alex@work.example" };
 const hosted = { "google-calendar": "ca_calendar_primary", gmail: "ca_gmail_primary" };
 /** The seeded connections, with some of them signed in. */
@@ -523,7 +525,7 @@ describe("the Calendar page", () => {
 
   it("sends the chosen event, or the days in view, along with what is typed", async t => {
     await calendar(t, { connections: connections({ "mac-calendar": "ready" }), pages: pages(source("mac-calendar", [own("Dentist")], { can })) });
-    const chip = () => $(".composer-about").textContent;
+    const chip = () => here(".composer-about").textContent;
     await until(() => button("Dentist"), "it is shown");
     assert.match(chip(), /, 1 event$/);
     await act(async () => button("Dentist").click());
@@ -825,7 +827,7 @@ describe("the Inbox page", () => {
     const before = app.getState().pages;
     for (const name of ["Choose Ana, Dinner", "Choose Cy, Tea"]) await act(async () => all("#main [role=checkbox]").find(node => node.getAttribute("aria-label") === name).click());
     assert.match(main(), /2 chosen/);
-    assert.equal($(".composer-about").textContent, "2 messages");
+    assert.equal(here(".composer-about").textContent, "2 messages");
     await press("Delete");
     assert.deepEqual(plain(change.mock.calls[0].arguments), [{ account: known("imap-mail"), do: "trash", refs: [rows[0].ref, rows[2].ref] }]);
     assert.ok(!main().includes("Dinner") && main().includes("Lunch"));
@@ -930,7 +932,7 @@ describe("the Inbox page", () => {
     await until(() => main().includes("Itinerary"), "the folder is shown");
     assert.deepEqual(plain(look.mock.calls.map(call => call.arguments)), [[known("imap-mail"), "Travel", { kept: true }], [known("imap-mail"), "Travel", null]]);
     assert.ok(!main().includes("Dinner"));
-    assert.equal($(".composer-about").textContent, "Travel, 1 message");
+    assert.equal(here(".composer-about").textContent, "Travel, 1 message");
   });
 
   it("shows a known folder at once, and keeps it when the look behind it fails", async t => {
@@ -965,7 +967,7 @@ describe("the Inbox page", () => {
     await type(field, " ana  dinn");
     assert.ok(main().includes("Dinner") && !main().includes("Invoice"));
     assert.equal(search.mock.callCount(), 0, "typing asks no account");
-    assert.equal($(".composer-about").textContent, "“ana  dinn”, 1 message");
+    assert.equal(here(".composer-about").textContent, "“ana  dinn”, 1 message");
     await type(field, "may");
     assert.ok(main().includes("Press Enter to look further back"));
     await act(async () => field.form.requestSubmit());
@@ -1028,7 +1030,6 @@ describe("the Inbox page", () => {
     await until(() => main().includes("Eight o’clock."), "the email is open on the Inbox page");
     assert.deepEqual(linked.mock.calls[0].arguments, [id]);
     assert.equal($("#main input[aria-label='Search mail']").value, "Dinner in May");
-    const here = query => $(`.pivot-page:not([inert]) ${query}`);
     assert.equal(here(".composer-about").textContent, "“Dinner in May”");
     assert.equal(dialog(), null, "nothing covers it");
     await act(async () => named("Clear the search").click());
@@ -1132,7 +1133,7 @@ describe("the Tasks page", () => {
   it("says when the note has a list but no checkboxes, and lets the message box know", async t => {
     await tasks(t, note([], { loose: 3 }));
     await until(() => main().includes("a list with 3 lines, but no checkboxes"), "it says why nothing is shown");
-    assert.ok($('.pivot-page:not([inert]) .composer-about'), "the page goes along with what is typed");
+    assert.ok(here(".composer-about"), "the page goes along with what is typed");
   });
 
   it("ticks the note, and takes the tick back when it can't be saved", async t => {
@@ -1224,7 +1225,9 @@ describe("the Tasks page", () => {
     await until(() => !dialog() && main().includes("Call Maya back"), "the list follows");
     assert.deepEqual(plain(edit.mock.calls[0].arguments), [place("a"), { title: "Call Maya back" }]);
     assert.deepEqual(tick.mock.calls[0].arguments, [place("b", "2"), "doing"], "the second change is to the note as the first one left it");
-    assert.equal($(".composer-about").textContent, "“Call Maya back”", "it is still the one the message is about");
+    // The Calendar beside it loads a moment later, with a message box of its own that comes first in the page.
+    await until(() => $(".pivot-page[inert] .composer-about"), "the tab beside it is there too");
+    assert.equal(here(".composer-about").textContent, "“Call Maya back”", "it is still the one the message is about");
     await press("Details of Call Maya back");
     await until(dialog, "its details are open");
     await press("Delete", dialog());
