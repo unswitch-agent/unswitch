@@ -44,7 +44,7 @@ export async function asked(tools: ToolSpec[], name: string, args: Record<string
   } finally { session.stop(); }
 }
 
-/** The check on outgoing data is not what these cards are about. It takes some of the random event ids for private numbers. */
+/** The check on outgoing data is not what these cards are about. It has its own test in event-card.test.ts. */
 const trust = (id: "caldav-calendar" | "mac-calendar") => { user(LOCAL_USER).connections.find(({ app }) => app === id)!.disclosurePolicy = "trust"; };
 
 /** One event on a CalDAV server, and what is written over it. */
@@ -82,7 +82,7 @@ export async function calendarWith(t: TestContext, ...properties: string[]) {
 }
 
 /** One event in a Mac's calendar, and what the Mac is asked to do with it. */
-export async function macCalendarWith(t: TestContext, facts: Partial<MacEvent> = {}) {
+export async function macCalendarWith(t: TestContext, facts: Partial<MacEvent> = {}, trusted = true) {
   resetUser(LOCAL_USER);
   const cards: DispatchPermission[] = [];
   const broker = startTestBroker({ reviewPermissionForTest: answerCards(cards) });
@@ -90,7 +90,7 @@ export async function macCalendarWith(t: TestContext, facts: Partial<MacEvent> =
   t.mock.method(MacCalendar.prototype, "available", () => true);
   const enroll = mockMacCalendarEnrollment(t, broker.client);
   await enroll("Work");
-  trust("mac-calendar");
+  if (trusted) trust("mac-calendar");
   const event = { key: "b".repeat(64), version: "a".repeat(64), summary: "Design review", start: "2037-01-22T13:00:00Z", end: "2037-01-22T13:45:00Z", location: "Room 2", editable: true, ...facts };
   const sent: Record<string, unknown>[] = [];
   t.mock.method(MacCalendar.prototype, "run", async (request: Record<string, unknown>) => request.op === "list" ? { events: [event] } : (sent.push(request), { ok: true }));
@@ -100,7 +100,7 @@ export async function macCalendarWith(t: TestContext, facts: Partial<MacEvent> =
     const event_id = /event_id: ([\da-f-]+)/.exec(result.text)?.[1];
     const { card, result: { isError, text } } = await asked(tools, `mac_calendar_${name}_event`, name === "create" ? args : { event_id, ...args });
     assert.ok(card && !isError, text);
-    return card;
+    return { ...card, event_id };
   };
-  return { broker, cards, sent, event, change };
+  return { broker, cards, sent, event, tools, change };
 }

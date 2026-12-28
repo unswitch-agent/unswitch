@@ -1,5 +1,7 @@
 // The card for a calendar change: what the person reads, and that it is what the calendar is then sent.
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 import { after, it } from "node:test";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
 import { occurrences } from "../server/connectors/direct/calendar-occurrences.ts";
@@ -155,6 +157,24 @@ it("shows Mac Calendar changes as the Mac saves them, in every language", async 
     assert.ok(rows[1]?.startsWith(was), rows[1]);
     assert.equal(rows[2], now);
   }
+});
+
+it("does not take the random id of an event for a private number", async t => {
+  const { randomUUID } = crypto;
+  const { mock } = t.mock.method(crypto, "randomUUID", () => "41738105" + randomUUID().slice(8));
+  syncBuiltinESMExports();
+  t.after(() => { mock.restore(); syncBuiltinESMExports(); });
+  const { event, tools, change } = await macCalendarWith(t, { summary: "Call 55501234" }, false);
+  const checked = (card: ApprovalPart) => card.fields.find(({ label }) => label === "Privacy check")?.value ?? "";
+  const moved = await change("edit", monday);
+  assert.match(moved.event_id!, /^41738105-/);
+  assert.match(checked(moved), /^Unverified/);
+  assert.equal(moved.actionScopes?.[0]?.target, event.key);
+  assert.equal(checked(await change("delete", {})), "");
+  // What the change itself says is still checked, and so is an id that belongs to no event.
+  assert.match(checked(await change("edit", { location: "Room 55501234" })), /^Sensitive data/);
+  const edit = tools.find(({ name }) => name === "mac_calendar_edit_event")!;
+  assert.deepEqual(edit.disclosurePayload?.({ event_id: "55501234", ...monday }, { userId: LOCAL_USER, chatId: "event-chat", chatTitle: "Fixture", projectId: null, memoryAllowed: false }), { event_id: "55501234", ...monday });
 });
 
 it("shows when an event for Google Calendar through Composio is, unless its arguments leave that open", async () => {

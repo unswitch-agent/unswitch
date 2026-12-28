@@ -184,6 +184,11 @@ function change(op: Change): ToolSpec {
       : remove ? obj(event) : obj({ ...event, title: opt(str()), start: opt(date()), end: opt(date()), ...details }),
     sources: args => directSources(app, args.account, "single"),
     accountReads: (args, ctx) => directChangeReads(ctx.userId, app, tool, args),
+    ...(create ? {} : { disclosurePayload: (args: Args, ctx: ToolContext) => {
+      const { account: _account, event_id, ...changes } = args;
+      // The random id of a listed event stays here, and its digits can look like a private number. Any other text is checked.
+      try { selection(op, args, ctx); return changes; } catch { return { event_id, ...changes }; }
+    } }),
     targetIdentity: (args, ctx) => selection(op, args, ctx).target,
     running: () => action,
     review: (args, ctx) => {
