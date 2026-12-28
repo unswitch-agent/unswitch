@@ -109,6 +109,7 @@ export const pagesEn = {
   "write.missedBoth": { one: "Sent, but not delivered to {addresses} and {count} Bcc address.", other: "Sent, but not delivered to {addresses} and {count} Bcc addresses." },
   "write.badAddress": "Check this address in {field}: {address}",
   "write.unsure": "It may have been sent. Look in Sent before you try again.",
+  "write.draftUnsure": "The draft couldn’t be saved for certain. Look in Drafts before you try again.",
   "write.refused": "The mail server didn’t take this. Check the addresses and try again.",
   "write.underline": "Underline",
   "write.formatting": "Formatting",

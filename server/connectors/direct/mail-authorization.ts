@@ -20,18 +20,16 @@ export function placementQuery(op: "draft" | "update" | "delete", args: Args) {
   return { action, destination_folder: args.destination_folder };
 }
 
-export function mailContent(args: Args) {
+/** What a message says and who it is for. The same for one that is sent and one that is kept as a draft. */
+export function submissionContent(args: Args) {
   return {
     to: parseSafeRecipients(args.to, "to", true),
     cc: args.cc ? parseSafeRecipients(args.cc, "cc") : [],
+    bcc: args.bcc ? parseSafeRecipients(args.bcc, "bcc") : [],
     subject: validateMailHeaderValue(String(args.subject ?? ""), "subject"),
     body: String(args.body ?? ""),
+    in_reply_to: validateMessageId(args.in_reply_to),
   };
-}
-
-export function submissionContent(args: Args) {
-  return { ...mailContent(args), bcc: args.bcc ? parseSafeRecipients(args.bcc, "bcc") : [],
-    in_reply_to: validateMessageId(args.in_reply_to) };
 }
 
 export function sendFileIds(args: Args) {
@@ -46,6 +44,13 @@ function reviewedFiles(target: unknown, account: DirectAccountSecret) {
   if (!Array.isArray(target) || target.length !== 3 || target[0] !== account.id || target[1] !== account.connectedAt ||
       !Array.isArray(target[2]) || !target[2].every(isRecord)) throw mismatch();
   return target[2];
+}
+
+/** A draft without files names none, so its target reads the same as before files could go along. */
+function draftFiles(target: unknown) {
+  const files = isRecord(target) ? target.files ?? [] : undefined;
+  if (!Array.isArray(files) || !files.every(isRecord)) throw mismatch();
+  return files;
 }
 
 function submission(args: Args, files: Args[], attachments: unknown) {
@@ -103,7 +108,8 @@ export function mailAuthorization(app: DirectMailAppId, tool: string, args: Args
         if (!isRecord(reviewed) || reviewed.identity !== identity || !isRecord(placement) || !placement.folder ||
             (placement.kind !== "delete" && placement.kind !== "share")) throw mismatch();
       } else if (target !== identity) throw mismatch();
-      return permit(op, { ...(op === "draft" ? mailContent(args) : args), reviewedPlacement: query ? placement : undefined });
+      const content = op === "draft" ? submission(args, draftFiles(reviewed), payload.attachments) : args;
+      return permit(op, { ...content, reviewedPlacement: query ? placement : undefined });
     }
     if (lookup) throw mismatch();
     switch (name) {

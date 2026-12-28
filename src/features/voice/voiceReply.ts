@@ -32,7 +32,7 @@ export function voiceReplyDetails(
   const hasError = message.status === "error" || Boolean(message.error) || Boolean(message.stoppedFor);
   const hasSuggestedMemory = parts.some((p) => p.type === "memory" && p.status === "suggested");
   const hasNonVisualArtifact = parts.some((p) => p.type === "artifact" && !hasVoiceArtifactRenderer(p.kind));
-  const hasLinkCard = parts.some((p) => p.type === "link");
+  const hasLinkCard = parts.some((p) => p.type === "link" || p.type === "unsent");
   const hasSkippedContent = detailsOnScreen || (markdown.length > 0 && toSpokenSentences(markdown, true).skipped);
 
   if (hasError || hasSuggestedMemory || hasNonVisualArtifact || hasLinkCard || hasSkippedContent) {

@@ -104,6 +104,7 @@ export const pagesPtBR = {
   "write.missedBoth": { one: "Enviada, mas não entregue a {addresses} e a {count} endereço em Cco.", other: "Enviada, mas não entregue a {addresses} e a {count} endereços em Cco." },
   "write.badAddress": "Confira este endereço em {field}: {address}",
   "write.unsure": "Pode ter sido enviada. Veja em Enviadas antes de tentar de novo.",
+  "write.draftUnsure": "Não foi possível confirmar o rascunho. Veja em Rascunhos antes de tentar de novo.",
   "write.refused": "O servidor de e-mail não aceitou. Confira os endereços e tente de novo.",
   "write.underline": "Sublinhado",
   "write.formatting": "Formatação",

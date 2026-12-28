@@ -16,7 +16,8 @@ const workerPath = fileURLToPath(new URL("./mail-relay.mjs", import.meta.url));
 const maxMailWorkers = 16;
 let activeMailWorkers = 0;
 
-type MailChannel = { protocol: "imap"; operation: string } | { protocol: "smtp" };
+/** `onStop`: called when this app itself ends the connection, because it may no longer send. What was still waiting never left. */
+type MailChannel = { protocol: "imap"; operation: string } | { protocol: "smtp"; onStop?: () => void };
 
 function mailPolicyMethod(channel: MailChannel) {
   // SMTP verification checks submission access but sends no message.
@@ -53,18 +54,25 @@ export async function mailConnection(
     // Also evaluate the default-port host origin so site-level deny rules without a port block mail (`F193`).
     checkProviderPolicy(new URL(`https://${bareHost}/`), method);
   };
-  checkWebPolicy();
-  await authorizeProviderSend();
+  const checkAllowed = async () => {
+    try {
+      await authorizeProviderSend();
+      checkWebPolicy();
+    } catch (error) {
+      if (channel.protocol === "smtp") channel.onStop?.();
+      throw error;
+    }
+  };
+  await checkAllowed();
   const addresses = local
     ? [bareHost === "::1" ? "::1" : "127.0.0.1"]
     : (await assertSafePublicUrlWithPin("https://" + bareHost)).addresses.map(a => a.address);
-  await authorizeProviderSend();
-  checkWebPolicy();
+  await checkAllowed();
   if (activeMailWorkers >= maxMailWorkers) throw new Error("The mail gateway is busy. Try again shortly.");
   const signal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(300_000)]) : AbortSignal.timeout(300_000);
   const socket = await connectAny(addresses, port, signal);
   try {
-    await authorizeProviderSend();
+    await checkAllowed();
     signal.throwIfAborted();
     const fd = (socket as net.Socket & { _handle?: { fd: number } })._handle?.fd;
     if (fd === undefined || fd < 0) throw new Error("Mail connection unavailable.");
@@ -97,8 +105,7 @@ export async function mailConnection(
       try {
         for await (const request of child.stdout!) {
           if (request.length !== 1 || request[0] !== 1) throw new Error("Invalid mail worker request.");
-          await authorizeProviderSend();
-          checkWebPolicy();
+          await checkAllowed();
           signal.throwIfAborted();
           if (released) return;
           child.stdin!.write(Buffer.from([1]));

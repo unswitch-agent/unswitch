@@ -240,7 +240,8 @@ describe("Harness 1: Broker egress, TLS worker, mail relay & local completion", 
     assert.equal(echoed, "A001 NOOP\r\n");
     stream.destroy();
 
-    for (const channel of [read, { protocol: "imap", operation: "draft" }, { protocol: "smtp" }] as const) {
+    let stops = 0;
+    for (const channel of [read, { protocol: "imap", operation: "draft" }, { protocol: "smtp", onStop: () => { stops++; } }] as const) {
       let allowed = true;
       const guarded = await withProviderAuthority(async () => {
         if (!allowed) throw new Error("Mail access was withdrawn.");
@@ -256,6 +257,7 @@ describe("Harness 1: Broker egress, TLS worker, mail relay & local completion", 
       await stopped;
       assert.deepEqual(observed.slice(before), ["first authorized write"]);
     }
+    assert.equal(stops, 1, "a send learns that the app itself stopped it");
 
     // Abort path also releases worker cleanly.
     const ac = new AbortController();
@@ -269,7 +271,7 @@ describe("Harness 1: Broker egress, TLS worker, mail relay & local completion", 
     assert.match(directAccountsSrc, /mailReader\(/, "direct-accounts.ts must use relayed mailReader for IMAP");
     assert.match(
       directAccountsSrc,
-      /const connection = await mailConnection\([\s\S]{0,200}nodemailer\.createTransport\(\{\s*\.\.\.options,\s*connection\s*\}\)/,
+      /connection = await mailConnection\([\s\S]{0,500}nodemailer\.createTransport\(\{\s*\.\.\.options,\s*connection\s*\}\)/,
       "direct-accounts.ts must pass relayed connection to nodemailer",
     );
     const mailSrc = readFileSync(join(process.cwd(), "server/egress/mail.ts"), "utf8");

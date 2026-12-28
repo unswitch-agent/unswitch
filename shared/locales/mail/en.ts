@@ -1,0 +1,32 @@
+// What became of an email, in one place for the chat, the Inbox and the assistant's own answer. See shared/mail-send.ts.
+export const mail = {
+  "mail.send.notSent": "Not sent",
+  "mail.send.notConfirmed": "Not confirmed",
+  "mail.send.probablyNot": "Most likely not sent",
+  "mail.send.found": "Sent. The mail server didn’t confirm it, but the message is in Sent Mail.",
+
+  "mail.send.signIn": "The mail server refused the sign-in. Reconnect this account in Connections.",
+  "mail.send.recipients": "The mail server didn’t accept any of the addresses. Check them for typing mistakes.",
+  "mail.send.sender": "The mail service doesn’t let this account send from this address.",
+  "mail.send.blocked": "The mail service blocked this message. An attached file or something in the text is often the cause.",
+  "mail.send.size": "The message is too large for this mail service. Take out a file or some text.",
+  "mail.send.limit": "This account reached a sending limit of its mail service. Wait a while, or send it to fewer people.",
+  "mail.send.later": "The mail service can’t take it right now. Try again in a few minutes.",
+  "mail.send.refused": "The mail service refused this message.",
+  "mail.send.connection": "The mail server couldn’t be reached. Check the internet connection and try again.",
+  "mail.send.bridge": "Proton Mail Bridge didn’t take the message. Make sure it is running and signed in on this computer.",
+  "mail.send.interrupted": "The connection to the mail server ended before the whole message was through.",
+  "mail.send.stopped": "{brand} stopped before the message was through, because its permission check didn’t pass. Something may have changed.",
+  "mail.send.unconfirmed": "The mail server had the whole message but never confirmed it. Look in Sent Mail before you try again.",
+  "mail.send.missing": "The mail server never confirmed it, and it isn’t in Sent Mail.",
+
+  "mail.send.code": "Mail server code: {code}",
+  "mail.send.retry": "Try again",
+  "mail.send.twice": "If it did go out, trying again sends it twice.",
+  "mail.send.keepDraft": "Save as draft",
+  "mail.send.draftKept": "Saved in Drafts",
+  "mail.send.connections": "Open Connections",
+  "mail.send.askRetry": "Send the email “{subject}” again, exactly as it was.",
+  "mail.send.askDraft": "Save the email “{subject}” as a draft, with its files.",
+  "mail.send.noSubject": "no subject",
+} as const;

@@ -1,6 +1,7 @@
 // Changing mail and events from their pages. One signed click stands for one exact change: these checks make sure it goes
 // through without a second question, only once, and that nothing else can travel with it.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { it, type TestContext } from "node:test";
 import { Hono } from "hono";
 import { getBrokerClient, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
@@ -10,6 +11,7 @@ import { hostedMailCalls, PageChanges } from "../server/broker/page-changes.ts";
 import { connectDirectAccount, removeDirectAccountAsync } from "../server/connectors/direct/index.ts";
 import { listDirectSecrets, syncDirectAccountsFromBroker, syncDirectConnections } from "../server/connectors/direct/store.ts";
 import { mailPictures } from "../server/pages/mail-changes.ts";
+import { keepOutgoing } from "../server/pages/outgoing-files.ts";
 import { pageRoutes } from "../server/routes/pages.ts";
 import { sessionRoutes } from "../server/routes/session.ts";
 import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
@@ -126,8 +128,35 @@ it("sends exactly the mail the person signed", { timeout: 20_000 }, async t => {
   assert.equal(f.asked.length, 1);
   assert.equal(f.cards.length, 1, "without a click it is reviewed like any other message");
   f.answers(() => ({ failure: "unconfirmed" }));
-  const { status } = await f.send("pages/inbox/send", { ...mail, subject: "Re: Dinner again" });
-  assert.equal(status, 409, "nobody can tell whether it left, so the page says so");
+  const unsure = await f.send("pages/inbox/send", { ...mail, subject: "Re: Dinner again" });
+  assert.deepEqual([unsure.status, unsure.json], [200, { ok: false, failure: "unconfirmed" }], "nobody can tell whether it left, so the page says so");
+  f.answers(() => ({ failure: "blocked", code: "552 5.7.0" }));
+  assert.deepEqual((await f.send("pages/inbox/send", mail)).json, { ok: false, failure: "blocked", code: "552 5.7.0" });
+  f.answers(() => ({ found: "<fixture-0002@example.test>" }));
+  assert.deepEqual((await f.send("pages/inbox/send", mail)).json, { ok: true }, "it was in Sent Mail");
+});
+
+it("keeps exactly the message the person signed as a draft, with its files", { timeout: 20_000 }, async t => {
+  const f = await mailbox(t);
+  const content = Buffer.from("the plan"), sha256 = createHash("sha256").update(content).digest("hex");
+  keepOutgoing(content);
+  const mail = { account: f.who, to: "ana@example.test", cc: "", bcc: "cy@example.test", subject: "Dinner", text: "Eight?", html: "<div><strong>Eight?</strong></div>", files: [{ name: "plan.txt", type: "text/plain", bytes: content.length, sha256 }] };
+  const placement = { folder: "Drafts", kind: "share" };
+  f.answers(op => op === "placement" ? placement : { folder: "Drafts" });
+  const { status, json } = await f.send("pages/inbox/drafts", mail);
+  assert.deepEqual([status, json], [200, { ok: true }]);
+  assert.deepEqual(f.asked, [{ op: "placement", args: { action: "draft" } }, { op: "draft", args: { to: "ana@example.test", bcc: "cy@example.test", subject: "Dinner", body: "Eight?", html: "<div><strong>Eight?</strong></div>",
+    attachments: [{ filename: "plan.txt", contentType: "text/plain", contentBase64: content.toString("base64"), sha256 }], reviewedPlacement: placement } }]);
+  assert.deepEqual(f.cards, [], "the click was the permission");
+  assert.equal((await f.send("pages/inbox/drafts", mail)).status, 410, "its files are gone from here once it is kept");
+  // A click on Save as draft never sends, and the other way round. A hosted account can't take one from here.
+  const plain = { ...mail, files: undefined }, asks = (path: string, op: "send" | "draft") => {
+    const changes = new PageChanges(), body = JSON.parse(JSON.stringify(plain)) as unknown;
+    changes.authorize("POST", "/api/pages/inbox/" + path, body, () => true)?.();
+    return changes.direct(op === "send" ? "send" : "write", { ...f.who, op, args: { to: mail.to, bcc: mail.bcc, subject: mail.subject, body: mail.text, html: mail.html } }) !== undefined;
+  };
+  assert.deepEqual([asks("drafts", "draft"), asks("send", "send"), asks("drafts", "send"), asks("send", "draft")], [true, true, false, false]);
+  assert.equal(new PageChanges().authorize("POST", "/api/pages/inbox/drafts", { ...JSON.parse(JSON.stringify(plain)), account: { app: "gmail", accountId: "ca_gmail_primary" } }, () => true), undefined);
 });
 
 it("counts the blind copies that weren't delivered, and never names them", { timeout: 20_000 }, async t => {

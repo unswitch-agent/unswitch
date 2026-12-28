@@ -1,3 +1,4 @@
+import { setTimeout } from "node:timers/promises";
 import { authorizeProviderSend } from "../../broker/provider-authority.ts";
 import { hasCapability } from "imapflow/lib/tools.js";
 import type { CopyResponseObject, ImapFlow, ListResponse } from "imapflow";
@@ -87,6 +88,40 @@ export async function searchMessages(client: ImapFlow, args: Record<string, unkn
   } finally {
     lock.release();
   }
+}
+
+/** A message as it was just sent. `renamed`: the service gives it a Message-ID of its own, so it is told by what it says. */
+export interface SentMessage { messageId: string; subject: string; to: readonly { address: string }[]; startedAt: number; renamed?: boolean }
+/** Services file a message moments after they take it. */
+const LOOKS_AFTER_MS = [1_000, 3_000, 6_000];
+
+/** Looks for one message this app wrote. Only whether it is there comes back, and nothing about any other message. */
+export async function isInSentMail(client: ImapFlow, { messageId, subject, to, startedAt, renamed }: SentMessage, waits: readonly number[] = LOOKS_AFTER_MS): Promise<boolean | undefined> {
+  const folder = await findSpecialFolder(client, "\\Sent", ["Sent", "Sent Mail", "Sent Items", "Sent Messages"]);
+  if (!folder) return;
+  const people = (list: readonly { address?: string }[]) => list.map(({ address }) => address?.toLowerCase()).sort().join();
+  const isThere = async () => {
+    await authorizeProviderSend();
+    if (!renamed) return !!(await client.search({ header: { "message-id": messageId } }, { uid: true }) || []).length;
+    const exists = client.mailbox ? client.mailbox.exists : 0;
+    if (!exists) return false;
+    for await (const { envelope, internalDate } of client.fetch(`${Math.max(1, exists - 9)}:*`, { envelope: true, internalDate: true })) {
+      // Mail servers keep whole seconds.
+      if (envelope?.subject === subject && people(envelope.to ?? []) === people(to) && (timeOf(internalDate) ?? 0) >= Math.floor(startedAt / 1_000) * 1_000) return true;
+    }
+    return false;
+  };
+  const lock = await client.getMailboxLock(folder, { readOnly: true });
+  try {
+    for (const wait of waits) {
+      await setTimeout(wait);
+      await authorizeProviderSend();
+      // The server tells about new messages when it is spoken to.
+      await client.noop();
+      if (await isThere()) return true;
+    }
+    return false;
+  } finally { lock.release(); }
 }
 
 export interface MailPlacement { folder: string; kind: "share" | "delete"; disposition?: "junk" | "unverified" }

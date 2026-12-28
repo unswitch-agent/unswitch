@@ -6,10 +6,10 @@ import { MacCalendar } from "./mac-calendar.ts";
 import { macCalendarEffect } from "../connectors/direct/mac-calendar-protocol.ts";
 import { calendarEffect } from "../connectors/direct/calendar-effect.ts";
 import { downloadName, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
-import { parseSafeRecipients, smtpReceipt, type Mailbox } from "../../shared/mail-address.ts";
+import { parseSafeRecipients } from "../../shared/mail-address.ts";
 import { isWrittenHtml } from "../../shared/page-changes.ts";
-import { searchMessages, changeMessage, mailPlacement, type MailPlacement, assertReviewedPlacement } from "../connectors/direct/imap-operations.ts";
-import { createHash, randomBytes } from "node:crypto";
+import { searchMessages, changeMessage, isInSentMail, mailPlacement, type MailPlacement, assertReviewedPlacement, type SentMessage } from "../connectors/direct/imap-operations.ts";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import type { ConnectedAccount, DirectAppId } from "../../shared/types.ts";
 import { cleanAlias } from "../../shared/format.ts";
@@ -27,7 +27,6 @@ import { GoogleCalendar, type GoogleCalendarTokens } from "./google-calendar.ts"
 import { MicrosoftMail, type MailTokens } from "./microsoft-mail.ts";
 import { assertCalDavBase, verifyGoogleCalendar, discoverCalDavService, fetchCalDavCalendar, assertICloudEventUrl, assertSafeICloudUrl, fetchICloudCalendar, isStrongEventTag } from "./direct-caldav-transport.ts";
 import {
-  buildSafeRfc822,
   downloadMailPart,
   readMailBodies,
   readMailBody,
@@ -46,8 +45,8 @@ import type { DirectAccountSecret } from "../connectors/direct/store.ts";
 import { EncryptedVaultStore } from "../store/credentials.ts";
 import { MAX_STANDARD_BODY_BYTES } from "../security/http-gateway.ts";
 import { mailConnection, mailReader, verifyMailSubmission } from "../egress/mail.ts";
-import nodemailer, { type Transporter } from "nodemailer";
-import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
+import { type OutboundMail, type OutboundMailAttachment, rawMail, type SendProgress, submitMail, type Submitted, watchHandover } from "./mail-submission.ts";
+import nodemailer from "nodemailer";
 
 import { DIRECT_VAULT_KEY } from "../store/credentials.ts";
 const CALDAV_ALLOWED_METHODS = new Set(["PROPFIND", "REPORT", "GET", "PUT", "DELETE"]);
@@ -111,12 +110,6 @@ function movesMailServer(params: Record<string, unknown>, existing: DirectAccoun
   return moved("bridgeCertificate", "string") || moved("imapHost", "string") || moved("imapPort", "number") || moved("smtpHost", "string") || moved("smtpPort", "number");
 }
 
-export interface OutboundMailAttachment {
-  filename: string;
-  content: Buffer;
-  contentType: string;
-}
-
 function parseBrokerAttachments(raw: unknown): OutboundMailAttachment[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 10) throw new Error("Invalid mail attachments.");
@@ -144,29 +137,24 @@ function parseBrokerAttachments(raw: unknown): OutboundMailAttachment[] {
   return out;
 }
 
-/** Return only the disposition of reviewed recipients. Remote reply text may contain blind addresses. */
-export async function submitMail(transport: Pick<Transporter<SMTPTransport.SentMessageInfo>, "sendMail">,
-  message: { from: string; to: Mailbox[]; cc: Mailbox[]; bcc: Mailbox[]; subject: string; text: string; html?: string; inReplyTo?: string; references?: string; attachments?: OutboundMailAttachment[] }) {
-  await authorizeProviderSend();
-  try {
-    const info = await transport.sendMail(message);
-    return smtpReceipt(info, [...message.to, ...message.cc], message.bcc);
-  } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "EENVELOPE" &&
-        "command" in error && error.command === "RCPT TO" && "rejected" in error && Array.isArray(error.rejected)) {
-      return { failure: "recipients" as const };
-    }
-    if (error && typeof error === "object" && "code" in error && error.code === "EAUTH") throw new Error("Mail authentication failed.");
-    return { failure: "unconfirmed" as const };
-  }
-}
-
 export function hasExplicitVerifyCredentials(value: unknown): value is { email: string; password: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const candidate = value as { email?: unknown; password?: unknown };
   return typeof candidate.email === "string" && candidate.email.trim().length > 0 &&
     typeof candidate.password === "string" && candidate.password.length > 0;
 }
+
+/** Every recipient, blind copies included. A message that is in Sent Mail was taken as a whole. */
+function tookAll(result: Submitted): boolean {
+  if ("found" in result) return true;
+  return !("failure" in result) && result.visible.accepted.length > 0 && !result.visible.rejected.length && !result.visible.unconfirmed.length &&
+    !result.blind.rejected && !result.blind.unconfirmed;
+}
+
+/** Long enough for a sign-in and a few looks, and short enough that the person still waits for the answer. */
+const SENT_MAIL_MS = 20_000;
+/** Gmail and Proton put everything they send in Sent Mail by themselves. Elsewhere a message can be sent and not be there. */
+const keepsAllSent = (app: DirectMailAppId, { mailProvider }: MailTransportAccount) => app === "proton-mail" || app === "imap-mail" && mailProvider === "gmail";
 
 const dropboxChanged = () => new Error("The Dropbox connection changed. Select the account again.");
 
@@ -461,6 +449,61 @@ export class DirectAccounts {
     }
   }
 
+  /** The message a request describes, with its files. A draft is the same message, kept instead of sent. */
+  private async written(app: DirectMailAppId, account: MailTransportAccount, args: Record<string, unknown>, signal?: AbortSignal): Promise<OutboundMail> {
+    const inReplyTo = validateMessageId(args.in_reply_to), html = mailHtml(args), text = mailBody(args);
+    const message = {
+      from: validateMailHeaderValue(account.email ?? "", "from"), to: parseSafeRecipients(args.to, "to", true),
+      cc: args.cc ? parseSafeRecipients(args.cc, "cc", false) : [], bcc: args.bcc ? parseSafeRecipients(args.bcc, "bcc", false) : [],
+      subject: validateMailHeaderValue(String(args.subject ?? ""), "subject"), text, ...(html ? { html } : {}),
+      ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
+    };
+    const attachments = [...parseBrokerAttachments(args.attachments), ...await this.forwarded(app, account, args.forward, signal)];
+    if (attachments.reduce((sum, { content }) => sum + content.length, 0) > MAX_EMAIL_ATTACHMENT_BYTES) throw new Error(MAIL_TOO_LARGE);
+    return { ...message, ...(attachments.length ? { attachments } : {}) };
+  }
+
+  /** Sends one message. When the server took all of it and then went quiet, Sent Mail can still tell. */
+  private async submit(app: DirectMailAppId, account: MailTransportAccount, mail: OutboundMail, signal?: AbortSignal): Promise<Submitted> {
+    const messageId = `<${randomUUID()}@${mail.from.split("@").at(-1)}>`, startedAt = Date.now();
+    const progress: SendProgress = {}, options = buildSmtpTransportOptions(app, account);
+    await authorizeProviderSend();
+    let connection: Awaited<ReturnType<typeof mailConnection>>;
+    try {
+      connection = await mailConnection(this.dataDir, app, options.host, options.port, signal, { protocol: "smtp", onStop: () => { progress.stopped = true; } }, account);
+    } catch (error) {
+      if (isPermissionRefusal(error)) throw error;
+      return { failure: progress.stopped ? "stopped" : "connection" };
+    }
+    const transport = nodemailer.createTransport({ ...options, connection });
+    watchHandover(transport, progress);
+    let result: Submitted;
+    try { result = await submitMail(transport, { ...mail, messageId }, progress); }
+    finally {
+      transport.close();
+      connection.destroy();
+    }
+    if (!("failure" in result)) return result;
+    // How a connection on this computer ended says something about its ports, so Bridge has one answer for all of it.
+    if (app === "proton-mail" && result.failure === "interrupted") return { failure: "connection" };
+    if (result.failure !== "unconfirmed") return result;
+    const there = await this.lookInSentMail(app, account, { messageId, subject: mail.subject, to: mail.to, startedAt }, signal);
+    return there ? { found: messageId } : there === false && keepsAllSent(app, account) ? { failure: "missing" } : result;
+  }
+
+  /** Whether a message this app just wrote is in Sent Mail. Nothing when that can't be found out. */
+  private async lookInSentMail(app: DirectMailAppId, account: MailTransportAccount, sent: SentMessage, signal?: AbortSignal): Promise<boolean | undefined> {
+    const deadline = AbortSignal.timeout(SENT_MAIL_MS);
+    try {
+      const client = await mailReader(this.dataDir, app, account, "search", signal ? AbortSignal.any([signal, deadline]) : deadline);
+      try {
+        await authorizeProviderSend();
+        await client.connect();
+        return await isInSentMail(client, { ...sent, renamed: isMicrosoftMail(account.mailProvider) });
+      } finally { await client.logout().catch(() => client.close()); }
+    } catch { return undefined; } // The person hears that nobody can tell, which is what a failed look means.
+  }
+
   submissionAccepted(accountId: unknown, effectId: unknown): boolean {
     return typeof effectId === "string" && this.directReadAll().some(row =>
       row.id === accountId && row.submissions?.includes(effectId));
@@ -475,48 +518,25 @@ export class DirectAccounts {
     if (stored && stored.connectedAt !== params.connectedAt) throw new Error("The mail connection changed. Select the account again.");
     const acct = stored && await this.transportAccount(stored, signal);
     if (!acct?.email || (!acct.password && !acct.accessToken)) throw new Error("Direct mail account credentials were not found.");
+    // Whatever is asked for, a body that isn't text stops it before any connection.
+    mailBody(args);
 
-    const bodyText = mailBody(args);
     if (op === "send") {
-      const toList = parseSafeRecipients(args.to, "to", true);
-      const ccList = args.cc ? parseSafeRecipients(args.cc, "cc", false) : [];
-      const bccList = args.bcc ? parseSafeRecipients(args.bcc, "bcc", false) : [];
-      const subject = validateMailHeaderValue(String(args.subject ?? ""), "subject");
-      const inReplyTo = validateMessageId(args.in_reply_to);
-      const html = mailHtml(args);
-      const attachments = [...parseBrokerAttachments(args.attachments), ...await this.forwarded(app, acct, args.forward, signal)];
-      if (attachments.reduce((sum, { content }) => sum + content.length, 0) > MAX_EMAIL_ATTACHMENT_BYTES) throw new Error(MAIL_TOO_LARGE);
-      const from = validateMailHeaderValue(acct.email, "from");
-      const options = buildSmtpTransportOptions(app, acct);
-      await authorizeProviderSend();
-      try {
-        const connection = await mailConnection(this.dataDir, app, options.host, options.port, signal, { protocol: "smtp" }, acct);
-        const transport = nodemailer.createTransport({ ...options, connection });
-        try {
-          const result = await submitMail(transport, { from, to: toList, cc: ccList, bcc: bccList, subject, text: bodyText, ...(html ? { html } : {}),
-            ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
-            ...(attachments.length ? { attachments } : {}) });
-          const id = args.deliveryEffectId;
-          if (typeof id === "string" && id.length <= 128 && !("failure" in result) &&
-              result.visible.accepted.length && !result.visible.rejected.length && !result.visible.unconfirmed.length &&
-              !result.blind.rejected && !result.blind.unconfirmed) {
-            const accounts = this.directReadAll();
-            const row = accounts.find(a => a.id === accountId && a.app === app && a.connectedAt === params.connectedAt);
-            if (row) {
-              row.submissions = [...(row.submissions ?? []), id].slice(-256);
-              this.directWriteAll(accounts);
-            }
-          }
-          return result;
-        } finally {
-          transport.close();
-          connection.destroy();
+      const result = await this.submit(app, acct, await this.written(app, acct, args, signal), signal);
+      const id = args.deliveryEffectId;
+      if (typeof id === "string" && id.length <= 128 && tookAll(result)) {
+        const accounts = this.directReadAll();
+        const row = accounts.find(a => a.id === accountId && a.app === app && a.connectedAt === params.connectedAt);
+        if (row) {
+          row.submissions = [...(row.submissions ?? []), id].slice(-256);
+          this.directWriteAll(accounts);
         }
-      } catch (err) {
-        throw mailProblem(app, err);
       }
+      return result;
     }
 
+    // Files of another message are read over a connection of their own, so the draft is written before this one opens.
+    const draft = op === "draft" ? await rawMail(await this.written(app, acct, args, signal)) : undefined;
     await authorizeProviderSend();
     try {
     const client = await mailReader(this.dataDir, app, acct, op, signal);
@@ -544,15 +564,11 @@ export class DirectAccounts {
         const rows = await searchMessages(client, args);
         return Array.isArray(args.previews_except) ? await withPreviews(client, folder, rows, args.previews_except) : rows;
       }
-      if (op === "draft") {
-        const toList = parseSafeRecipients(args.to, "to", true);
-        const ccList = args.cc ? parseSafeRecipients(args.cc, "cc", false) : [];
-        const subject = validateMailHeaderValue(String(args.subject ?? ""), "subject");
-        const raw = await buildSafeRfc822({ from: acct.email, to: toList, cc: ccList, subject, body: bodyText });
+      if (draft) {
         const placement = await mailPlacement(client, "draft", undefined);
         await authorizeProviderSend();
         assertReviewedPlacement(placement, args.reviewedPlacement as MailPlacement | undefined);
-        if (!await client.append(placement.folder, raw, ["\\Draft", "\\Seen"])) throw new Error("Saving the draft was not confirmed. Check the folder before retrying.");
+        if (!await client.append(placement.folder, draft, ["\\Draft", "\\Seen"])) throw new Error("Saving the draft was not confirmed. Check the folder before retrying.");
         return { folder: placement.folder };
       }
       if (op === "read" || op === "readBatch" || op === "attachment") {

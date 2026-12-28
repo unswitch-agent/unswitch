@@ -1,6 +1,6 @@
 // What the Calendar, Inbox and Tasks pages ask the app for beyond looking. Each change is signed on its own, and the vault
 // lets exactly that one through.
-import type { EventChange, MailChange, OutgoingMail } from "@shared/page-changes";
+import type { EventChange, MailAnswer, MailChange, OutgoingMail } from "@shared/page-changes";
 import type { CalendarPage, EventDetails, FolderPage, MailFolder, MailFound, OpenMessage, PageAccount, TaskChanged, TaskPlace, TasksPage } from "@shared/pages";
 import { ApiError, apiFetch, apiRequest } from "@/lib/api";
 import type { PageT } from "./usePageT";
@@ -28,7 +28,8 @@ export const pageApi = {
     const answer = await apiFetch("/api/pages/inbox/files", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
     if (!answer.ok) throw new ApiError("The file could not be sent.", answer.status);
   },
-  sendMail: (mail: OutgoingMail) => apiRequest<{ ok: true; missed?: string[]; missedBlind?: number }>("POST", "/pages/inbox/send", mail),
+  sendMail: (mail: OutgoingMail) => apiRequest<MailAnswer>("POST", "/pages/inbox/send", mail),
+  keepDraft: (mail: OutgoingMail) => apiRequest<{ ok: true }>("POST", "/pages/inbox/drafts", mail),
   pictures: (urls: string[]) => apiRequest<{ pictures: Record<string, string> }>("POST", "/pages/inbox/pictures", { urls }),
   /** The rest of an event, read from its account now. */
   eventDetails: (account: PageAccount, id: string) => apiRequest<EventDetails>("POST", "/pages/calendar/details", { account, id }),

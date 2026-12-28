@@ -55,8 +55,6 @@ export const en = {
   "connector.mail.allAccepted": "The mail server accepted the message for all recipients",
   "connector.mail.bcc": "Bcc",
   "connector.mail.checkRecipients": "Check the recipient results before retrying. Do not resend to accepted recipients.",
-  "connector.mail.noneAccepted": "The mail server rejected all recipients.",
-  "connector.mail.notConfirmed": "Mail submission could not be confirmed. Check recipient status before retrying.",
   "connector.mail.partial": "The mail server did not confirm all recipients",
   "connector.mail.rejected": "Rejected",
   "connector.mail.unconfirmed": "Unconfirmed",

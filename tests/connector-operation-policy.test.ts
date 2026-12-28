@@ -27,6 +27,7 @@ import { buildDirectMailTools, isDirectMailApp } from "../server/connectors/dire
 import { upsertDirectSecretAsync } from "../server/connectors/direct/store.ts";
 import type { ToolSpec } from "../server/core/tools.ts";
 import { RunSession } from "../server/engine/session.ts";
+import { storeChatFile } from "../server/store/chat-files.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { enrollDropbox } from "./helpers/dropbox.ts";
@@ -2124,7 +2125,7 @@ it("reports actual SMTP acceptance across direct mail connectors without disclos
   const { createInterface } = await import("node:readline");
   const { once } = await import("node:events");
   const { default: nodemailer } = await import("nodemailer");
-  const { submitMail } = await import("../server/broker/direct-accounts.ts");
+  const { submitMail } = await import("../server/broker/mail-submission.ts");
   const { parseSafeRecipients } = await import("../shared/mail-address.ts");
   let submissions = 0;
   const server = createServer(socket => {
@@ -2180,7 +2181,7 @@ it("reports actual SMTP acceptance across direct mail connectors without disclos
       const before = submissions;
       const rejected = await send("rejected", { to: "reject@example.test", bcc: "reject-blind@example.test" });
       assert.ok(rejected.isError);
-      assert.match(rejected.text, /rejected all recipients/);
+      assert.match(rejected.text, /didn’t accept any of the addresses/);
       assert.doesNotMatch(rejected.text, /reject-blind@/);
       assert.equal(submissions, before);
       const accepted = await send("accepted", { to: "yes@example.test" });
@@ -2189,6 +2190,71 @@ it("reports actual SMTP acceptance across direct mail connectors without disclos
     } finally { run.stop(); }
   }
   assert.equal(submissions, directMailApps.length * 2);
+});
+
+it("explains an email that did not go out, and reviews a draft with files each time", { timeout: 20_000 }, async t => {
+  resetUser(LOCAL_USER);
+  const broker = startTestBroker();
+  t.after(broker.close);
+  const app = "imap-mail", account = await upsertDirectSecretAsync(LOCAL_USER, { app, email: "sender@example.test", password: "fixture", ...serverFixture(app) });
+  const conn = user(LOCAL_USER).connections.find(c => c.app === app)!;
+  Object.assign(conn, { access: "write", disclosurePolicy: "trust" });
+  let answer: Record<string, unknown> = {};
+  const asked: { op: string; args: Record<string, unknown> }[] = [];
+  const original = broker.client.call.bind(broker.client);
+  t.mock.method(broker.client, "call", async (method: string, params: { op: string; args: Record<string, unknown> }) => {
+    if (method !== "direct.mailOp") return original(method, params);
+    asked.push(params);
+    return params.op === "placement" ? { folder: "Drafts", kind: "share" } : params.op === "draft" ? { folder: "Drafts" } : answer;
+  });
+  const record = { ...chat(), privateSources: [] };
+  user(LOCAL_USER).chats.push(record);
+  const file = storeChatFile(user(LOCAL_USER), record.id, "agenda.txt", "text/plain", Buffer.from("Eight sharp"), "upload");
+  const args = { ...mailArgs, bcc: "hidden@example.test", file_id: file.id, account: account.id };
+  const run = new RunSession(LOCAL_USER, record, model, buildDirectMailTools(app));
+  t.after(() => run.stop());
+  const send = async (id: string) => {
+    const pending = run.callTool(id, "imap_mail_send", args, AbortSignal.timeout(3000));
+    await decide(run, "send", true);
+    return pending;
+  };
+  for (const [failure, code, says, offers, never] of [
+    ["blocked", "552 5.7.0", /^Not sent\. The mail service blocked this message/, /“Save as draft”/, /“Try again”/],
+    ["interrupted", undefined, /^Not sent\. The connection to the mail server ended/, /“Try again” and “Save as draft”/, /code/],
+    ["signIn", undefined, /^Not sent\. The mail server refused the sign-in/, /“Open Connections”/, /“Save as draft”|“Try again”/],
+    ["unconfirmed", undefined, /^Not confirmed\. .*Look in Sent Mail/, /“Try again” and “Save as draft”/, /Not sent/],
+    ["missing", undefined, /^Most likely not sent\. .*isn’t in Sent Mail/, /“Try again” and “Save as draft”/, /Not confirmed/],
+  ] as const) {
+    answer = { failure, ...(code ? { code } : {}) };
+    const outcome = await send(failure);
+    assert.ok(outcome.isError);
+    for (const expected of [says, offers]) assert.match(outcome.text, expected);
+    assert.doesNotMatch(outcome.text, never);
+    assert.doesNotMatch(outcome.text, /hidden@/);
+    const card = run.current.parts?.findLast(part => part.type === "unsent");
+    assert.deepEqual(card && { ...card, id: "" }, { type: "unsent", id: "", app, account: "sender@example.test", subject: mailArgs.subject, problem: failure, ...(code ? { code } : {}) });
+  }
+  answer = { found: "<fixture-0001@example.test>" };
+  const found = await send("found");
+  assert.equal(found.isError, false, found.text);
+  assert.match(found.text, /the message is in Sent Mail/);
+
+  // A saved choice for drafts covers one without files, and never one with them.
+  const { file_id: _file, ...plain } = args, draft = (id: string, with_: object) => run.callTool(id, "imap_mail_draft", with_, AbortSignal.timeout(3000));
+  const saving = draft("plain", plain);
+  await decide(run, "read", true);
+  await setImmediate();
+  assert.ok(run.decide({ partId: cards(run).find(c => c.status === "pending")!.id, via: "click", decision: "approve", always: true }));
+  const saved = await saving;
+  assert.equal(saved.isError, false, saved.text);
+  const again = await draft("again", plain);
+  assert.equal(again.isError, false, again.text);
+  const withFile = draft("file", args), card = await decide(run, "write", true);
+  assert.equal(card.sensitiveScopes, undefined, "this can't be saved");
+  assert.match(card.details!, /agenda\.txt/);
+  assert.match(card.details!, /hidden@example\.test/);
+  assert.equal((await withFile).isError, false);
+  assert.deepEqual((asked.at(-1)!.args.attachments as { contentBase64: string }[]).map(({ contentBase64 }) => Buffer.from(contentBase64, "base64").toString()), ["Eight sharp"]);
 });
 
 it("inspects generated search prose from earlier user messages for hosted and direct accounts under Ask first", async t => {

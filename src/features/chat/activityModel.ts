@@ -71,6 +71,7 @@ const INTERACTION_PART_TYPES = new Set<Part["type"]>([
   "artifact",
   "link",
   "live-review",
+  "unsent",
 ]);
 
 export function classifyToolCategory(part: ActivityPart): "tool" | "goal" {

@@ -10,7 +10,7 @@ import { refreshCalendar } from "../pages/calendar.ts";
 import { changeEvent } from "../pages/event-changes.ts";
 import { eventDetails } from "../pages/event-details.ts";
 import { folderMessages, inboxFolders, linkedMessage, messageFile, openMessage, readAhead, refreshInbox, searchMail } from "../pages/inbox.ts";
-import { changeMail, mailPictures, sendMail } from "../pages/mail-changes.ts";
+import { changeMail, keepDraft, mailPictures, sendMail } from "../pages/mail-changes.ts";
 import { keepOutgoing } from "../pages/outgoing-files.ts";
 import { calendarShelf, inboxShelf, namedAccounts, type Shelf, showAccounts } from "../pages/shown-accounts.ts";
 import { PageError } from "../pages/page-error.ts";
@@ -130,6 +130,7 @@ pageRoutes.post("/pages/inbox/files", async c => {
 });
 clicked("/pages/inbox/changes", readMailChange, change => changeMail(uid, change));
 clicked("/pages/inbox/send", readOutgoingMail, mail => sendMail(uid, mail));
+clicked("/pages/inbox/drafts", readOutgoingMail, mail => keepDraft(uid, mail));
 clicked("/pages/inbox/pictures", readPictures, urls => mailPictures(urls));
 clicked("/pages/calendar/changes", readEventChange, change => changeEvent(uid, change));
 

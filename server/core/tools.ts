@@ -200,6 +200,8 @@ export interface ToolOutcome {
   artifactId?: string;
   memoryId?: string;
   suggestionId?: string;
+  /** An email that did not clearly go out. The chat shows a card for it. */
+  unsent?: import("../../shared/types/chat.ts").UnsentMail;
   /** Consent pages the person needs to open. */
   links?: {
     title: string;

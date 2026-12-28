@@ -1,4 +1,5 @@
 import { bg as connectors } from "./connectors/bg.ts";
+import { mail } from "./mail/bg.ts";
 import { bg as plugins } from "./plugins/bg.ts";
 import { bg as today } from "./today/bg.ts";
 import type { Message } from "../i18n.ts";
@@ -69,7 +70,7 @@ export const labels = {
 } satisfies Record<keyof typeof englishLabels, string>;
 
 // Keep the larger server-only translations out of bundles that only use labels.
-export const bg = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connectors, plugins, {
+export const bg = /* @__PURE__ */ Object.assign({ ...labels, ...today, ...mail }, connectors, plugins, {
   "approval.signIn": "Влезте в Composio, преди да изберете „{alwaysTrust}“.",
   "approval.standing": "За постоянни разрешения за действия трябва да изберете „{askFirst}“.",
   "approval.voiceCheck": "Изберете „{askFirst}“ или „{alwaysTrust}“ за проверката за чувствителни данни.",
