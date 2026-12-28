@@ -131,6 +131,8 @@
 
 [data-wall] .uc-days button:not([aria-pressed="true"]) { background-color: color-mix(in oklab, var(--surface) var(--face), transparent); }
 [data-wall] .uc-days button { box-shadow: var(--rim), var(--part); }
+/* The number has the color of the chosen day too, and would paint over its rim. */
+[data-wall] .uc-days [aria-pressed="true"] b { background: none; }
 [data-wall] .uc-day { background: repeating-linear-gradient(var(--line) 0 1px, transparent 1px 3.25rem), color-mix(in oklab, var(--surface) var(--face), transparent); box-shadow: var(--rim), var(--sheet); }
 [data-wall] :is(.uc-days, .uc-grid) [data-today] { --surface: var(--tile-tint); --uc-t-ink-2: var(--ink); }
 /* Where the days stand beside each other, each is one sheet with its name at the top. */

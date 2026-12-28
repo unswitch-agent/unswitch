@@ -23,3 +23,17 @@
 .tile-types button[aria-pressed="true"] { outline: 2px solid var(--accent); }
 .tile-types .uc-tile { display: block; aspect-ratio: 1; }
 .tile-types strong { font-size: 0.8125rem; font-weight: 500; }
+
+/* The calendar's views are one group. It moves to the next line as a whole and is never squeezed until it stacks. */
+.uc-calendar .uc-tools > .uc-choices { flex: none; }
+/* On a phone, the dates share a line with the buttons that move them, and the views share the next one with a new event. */
+@container uc-view (width < 38rem) {
+  .uc-calendar .uc-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; }
+  .uc-calendar .uc-tools > h3 { min-width: 0; text-wrap: balance; }
+  .uc-calendar .uc-tools > .uc-steps { justify-content: space-between; }
+  .uc-calendar .uc-tools > .uc-choices { max-width: 22rem; }
+  .uc-calendar .uc-tools > .uc-choices:last-child { grid-column: 1 / -1; }
+  .uc-calendar .uc-tools > .uc-choices > .uc-choice { flex: 1; justify-content: center; padding-inline: 0.5rem; }
+}
+/* Where even that is too tight for the longest words, a new event has its own line. */
+@container uc-view (width < 20rem) { .uc-calendar .uc-tools > :nth-child(n + 3) { grid-column: 1 / -1; } }
