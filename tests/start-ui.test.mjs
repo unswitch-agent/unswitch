@@ -258,6 +258,43 @@ describe("editing tiles", () => {
     await until(() => !$('[role="dialog"]') && document.activeElement?.closest(".start-tile"), "the keyboard is on another tile");
   });
 
+  it("lets one tile stay still or turn, whatever Settings says", async t => {
+    const sides = name => $(`.start-tile[data-tile="${name}"] .uc-sides`).dataset.sides;
+    const line = name => (db.user().settings.startLayout ?? "").split("\n").find(line => line.startsWith(`${name} |`));
+    const rightClick = async name => {
+      await act(async () => $(`.start-tile[data-tile="${name}"]`).dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+      await until(() => $('[role="dialog"]'), "the options are open");
+    };
+    const checked = () => $('[role="radiogroup"][aria-label="Live or static"] [aria-checked="true"]').textContent;
+    await openStart(t, { chats: waitingChats.map(chat => ({ ...chat, preview: "The clay is here." })), artifacts: ["Plan.md", "Guests.csv", "Map.pdf", "Menu.md", "Budget.csv", "Notes.md"].map((title, index) => ({ id: `f${index}`, title, kind: "document", projectId: null, chatId: "c2", createdAt: now })) });
+    await until(() => sides("chat") === "2", "the chats have a back");
+    const others = [...document.querySelectorAll(".start-tile .uc-sides[data-sides='2']")].length;
+    await rightClick("chat");
+    assert.equal(checked(), "Live");
+    await press("Static", $('[role="dialog"]'));
+    await until(() => line("chat") === "chat | medium | static", "the choice is saved");
+    assert.equal(checked(), "Static");
+    assert.match($('[role="dialog"]').textContent, /Always shows its front/);
+    assert.equal(sides("chat"), "1", "it has nothing to turn to");
+    assert.equal([...document.querySelectorAll(".start-tile .uc-sides[data-sides='2']")].length, others - 1, "the others still turn");
+    // Another change to the tile keeps the choice.
+    await press("Wide", $('[role="dialog"]'));
+    await until(() => line("chat") === "chat | wide | static", "the size is saved with it");
+    await press("Move earlier", $('[role="dialog"]'));
+    await until(() => savedTiles()?.[2] === "chat wide", "the move is saved");
+    assert.equal(line("chat"), "chat | wide | static");
+    await press("Live", $('[role="dialog"]'));
+    await until(() => line("chat") === "chat | wide", "it follows Settings again");
+    assert.equal(sides("chat"), "2");
+    // With Live tiles off, all stay still but the ones chosen to turn.
+    await act(async () => app.getState().patchSettings({ tilesTurn: false }));
+    assert.ok(!$(".start-tile .uc-sides[data-sides='2']"), "none of them turns");
+    assert.equal(checked(), "Static");
+    await press("Live", $('[role="dialog"]'));
+    await until(() => line("chat") === "chat | wide | live", "the choice is saved");
+    assert.deepEqual([...document.querySelectorAll(".start-tile .uc-sides[data-sides='2']")].map(node => node.closest(".start-tile").dataset.tile), ["chat"]);
+  });
+
   it("offers the options for the first tile on an empty Start too", async t => {
     await openStart(t, { settings: { startLayout: "```wall\n```" } });
     assert.equal(tiles().length, 0);

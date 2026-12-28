@@ -10,20 +10,20 @@ import { useT } from "@/lib/i18n";
 import type { OwnTile } from "./useOwnTiles";
 
 /** One of the app's own tiles. */
-function Own({ name, place, size, tile }: { name: AppTileName; place: Found; size: TileSize; tile: OwnTile | null }) {
+function Own({ name, place, size, tile, only }: { name: AppTileName; place: Found; size: TileSize; tile: OwnTile | null; only?: 0 }) {
   const t = useT();
   const icon = <place.icon className="uc-icon" />;
   return (
     <>
       <Link to={place.to} className="uc-open" draggable={false} aria-label={[place.name, tile?.words].filter(Boolean).join(", ")} />
       {!tile ? <div className="uc-face"><div className="start-loading"><span className="sr-only">{t("common.loading")}</span></div><TileName icon={icon} name={place.name} /></div>
-        : "content" in tile ? <TileFace content={tile.content} size={size} name={place.name} icon={icon} source={tile.source} />
-        : <TileSides type={name} size={size} name={place.name} icon={icon} source={tile.source} count={tile.count} sides={tile.sides} />}
+        : "content" in tile ? <TileFace content={tile.content} size={size} name={place.name} icon={icon} source={tile.source} only={only} />
+        : <TileSides type={name} size={size} name={place.name} icon={icon} source={tile.source} count={tile.count} sides={only === undefined ? tile.sides : [tile.sides[0]]} />}
     </>
   );
 }
 
-function Saved({ place, size, tile }: { place: Found; size: TileSize; tile: SavedTile }) {
+function Saved({ place, size, tile, only }: { place: Found; size: TileSize; tile: SavedTile; only?: 0 }) {
   const t = useT();
   const shown = useShownContent();
   const { state } = useTileProgress(tile);
@@ -35,14 +35,15 @@ function Saved({ place, size, tile }: { place: Found; size: TileSize; tile: Save
     <>
       <Link to={place.to} className="uc-open" draggable={false} aria-label={[place.name, status].filter(Boolean).join(", ")} />
       {content.type === "audio" && tile.artifactId
-        ? <TileAudio artifactId={tile.artifactId}>{player => <TileFace content={content} size={size} name={place.name} icon={icon} source={source} player={player} />}</TileAudio>
-        : <TileFace content={content} size={size} name={place.name} icon={icon} source={source} />}
+        ? <TileAudio artifactId={tile.artifactId}>{player => <TileFace content={content} size={size} name={place.name} icon={icon} source={source} player={player} only={only} />}</TileAudio>
+        : <TileFace content={content} size={size} name={place.name} icon={icon} source={source} only={only} />}
     </>
   );
 }
 
-/** One tile on Start. All of them open the page they come from. */
-export function StartTileFace({ tile: { name, size }, place, content }: { tile: StartTile; place: Found; content: (name: AppTileName, size: TileSize) => OwnTile | null }) {
-  if (place.saved) return <Saved place={place} size={size} tile={place.saved} />;
-  return isAppTile(name) ? <Own name={name} place={place} size={size} tile={content(name, size)} /> : null;
+/** One tile on Start. All of them open the page they come from. One that stays still has only its front, so nothing can turn it, not even new mail. */
+export function StartTileFace({ tile: { name, size }, place, content, still }: { tile: StartTile; place: Found; content: (name: AppTileName, size: TileSize) => OwnTile | null; still: boolean }) {
+  const only = still ? 0 : undefined;
+  if (place.saved) return <Saved place={place} size={size} tile={place.saved} only={only} />;
+  return isAppTile(name) ? <Own name={name} place={place} size={size} tile={content(name, size)} only={only} /> : null;
 }

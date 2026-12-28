@@ -6,7 +6,7 @@ import { type CSSProperties, type MouseEvent, Suspense, useRef, useState } from 
 import { Link, useNavigate } from "react-router";
 import { classifyTodayInbox } from "@shared/today-inbox";
 import type { TodayView } from "@shared/types";
-import { isAppTile, START_TILES, startsAt, type StartTile, type StartTileName } from "@shared/start-layout";
+import { isAppTile, START_TILES, startsAt, type StartTile, type StartTileName, type TileMotion } from "@shared/start-layout";
 import { openTile, pressedTile } from "@/app/openTile";
 import { PLACES, usePlaces, useStartLayout } from "@/app/places";
 import { useWaiting } from "@/app/waiting";
@@ -98,13 +98,17 @@ export function StartPage() {
   const shown = tiles.flatMap(tile => { const place = placeOf(tile.name); return place ? [{ tile, place }] : []; });
   const label = (name: StartTileName) => placeOf(name)?.name ?? "";
   const placed = useFlip(wall, tiles.map(({ name, size }) => `${name} ${size}`).join());
-  useLiveTiles(wall, { lean: !editing && !scene, turn: turns && !editing && !options });
+  const usual: TileMotion = turns ? "live" : "static", motionOf = (tile: StartTile) => tile.motion ?? usual;
+  useLiveTiles(wall, { lean: !editing && !scene, turn: !editing && !options && shown.some(({ tile }) => motionOf(tile) === "live") });
 
   const save = (next: readonly StartTile[], message: string) => {
     void store({ ...layout, tiles: next });
     setSaid(message);
   };
-  const resize = (name: StartTileName, size: StartTile["size"]) => save(tiles.map(tile => tile.name === name ? { name, size } : tile), "");
+  const resize = (name: StartTileName, size: StartTile["size"]) => save(tiles.map(tile => tile.name === name ? { ...tile, size } : tile), "");
+  /** Choosing what Settings says already lets the tile follow Settings again. */
+  const setMotion = (name: StartTileName, wanted: TileMotion) =>
+    save(tiles.map(tile => { const { motion: _motion, ...rest } = tile; return tile.name !== name ? tile : wanted === usual ? rest : { ...rest, motion: wanted }; }), "");
   /** Saves the order of the tiles on the wall after one of them moved. One that is turned off stays beside the tile it was next to. */
   const reorder = (order: readonly StartTile[], name: StartTileName) => {
     const at = order.findIndex(tile => tile.name === name), was = shown.findIndex(item => item.tile.name === name);
@@ -154,7 +158,7 @@ export function StartPage() {
       if (!name || beside && !next) return "not_found";
       canTakeBack(() => void store(layout));
       if (place === "off") { if (there) remove(name); return there ? "done" : "not_found"; }
-      const was = order.findIndex(tile => tile.name === name), tile = { name, size: size ?? order[was]?.size ?? firstSize(name) };
+      const was = order.findIndex(tile => tile.name === name), tile = { ...order[was], name, size: size ?? order[was]?.size ?? firstSize(name) };
       const others = order.filter(item => item.name !== name), beside_ = others.findIndex(item => item.name === next?.name), stays = was < 0 ? others.length : was;
       const at = place === "first" ? 0 : place === "last" ? others.length : place === "before" ? beside_ : place === "after" ? beside_ + 1
         : place === "earlier" ? Math.max(0, stays - 1) : place === "later" ? Math.min(others.length, stays + 1) : stays;
@@ -204,12 +208,12 @@ export function StartPage() {
                   style: { "--i": index } as CSSProperties,
                 };
                 const actions = {
-                  tile, place, onResize: (next: TileSize) => resize(name, next), onRemove: () => remove(name),
+                  tile, place, motion: motionOf(tile), onResize: (next: TileSize) => resize(name, next), onMotion: (next: TileMotion) => setMotion(name, next), onRemove: () => remove(name),
                   onEarlier: index > 0 ? () => move(name, -1) : undefined, onLater: index < shown.length - 1 ? () => move(name, 1) : undefined,
                 };
                 return (
                   <li key={name} {...look}>
-                    {editing ? <EditTile {...actions} focusAfterRemove={neighbor ? `start-tile-${neighbor.tile.name}` : "start-add"} /> : <StartTileFace tile={tile} place={place} content={contentOf} />}
+                    {editing ? <EditTile {...actions} focusAfterRemove={neighbor ? `start-tile-${neighbor.tile.name}` : "start-add"} /> : <StartTileFace tile={tile} place={place} content={contentOf} still={motionOf(tile) === "static"} />}
                     {options === name && !editing && <OpenOptions {...actions} anchor={anchor} focusAfterRemove={neighbor?.tile.name ?? name} onClose={() => showOptions(null)} />}
                   </li>
                 );

@@ -41,12 +41,14 @@ tile_calendar
 
 ```wall
 brief | wide
-tile_calendar | wide
+tile_calendar | wide | static
 files | small
 ```
 ````
 
 A plain word is a page or tile the app fills. A name starting with `tile_` is a saved tile.
+
+A tile can end with `live` or `static`, which someone chooses with a right click or a long press. A live tile turns over now and then, and a static one always shows its front. Without either, it follows **Settings → Appearance → Live tiles**.
 
 Until someone changes it, Start has eight tiles: the brief, Calendar, Inbox, chats, Tasks, files, notes and scheduled tasks. They fill whole rows on a phone and on a wide window. Places that are already in the menu, such as Settings, are left out, and anyone can add them.
 

@@ -204,8 +204,8 @@ export function arrangeStart(userId: string, { mark, tiles, tabs }: Arrangement)
   once(tiles.map(tile => tile.name));
   const wall = tiles.map(({ name, size }): StartTile => {
     if (!isAppTile(name) && !there(name)) throw new TileError("invalid", `There is no tile called ${name.slice(0, 40)}. tile_read lists them all.`);
-    const kept = now.layout.tiles.find(tile => tile.name === name)?.size;
-    return { name, size: size ?? kept ?? (isAppTile(name) ? startsAt(name) : TILE_CATALOG[readTile(state, name).content.type].startsAt) };
+    const kept = now.layout.tiles.find(tile => tile.name === name);
+    return { ...kept, name, size: size ?? kept?.size ?? (isAppTile(name) ? startsAt(name) : TILE_CATALOG[readTile(state, name).content.type].startsAt) };
   });
   if (!wall.length) throw new TileError("invalid", "Leave at least one tile.");
   if (state.settings.canvas !== true && [...tiles.map(tile => tile.name), ...tabs ?? []].includes("canvas")) throw new TileError("invalid", "canvas is turned off in Settings.");
@@ -226,7 +226,7 @@ export function arrangeStart(userId: string, { mark, tiles, tabs }: Arrangement)
 
 /** Puts a tile on the wall, or changes its size there. */
 export const placeTile = (userId: string, id: TileId, size: TileSize) => changeStart(userId, ({ tabs, tiles }) => ({
-  tabs, tiles: tiles.some(tile => tile.name === id) ? tiles.map(tile => tile.name === id ? { name: id, size } : tile) : [...tiles, { name: id, size }],
+  tabs, tiles: tiles.some(tile => tile.name === id) ? tiles.map(tile => tile.name === id ? { ...tile, size } : tile) : [...tiles, { name: id, size }],
 }));
 
 /** Gives a tile a tab of its own across the top. */

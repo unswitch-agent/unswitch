@@ -445,6 +445,16 @@ test("a scheduled run fills the tiles its task names and touches nothing else", 
   assert.deepEqual([inbox.instructions, inbox.content.type === "inbox" && inbox.content.messages.length, readTile(user(), other.id).revision], ["Unread mail.", 1, other.revision]);
 });
 
+test("a tile keeps the choice to stay still when the assistant moves or resizes it", async t => {
+  const { call } = await assistant(t);
+  user().settings.startLayout = writeStart({ tabs: ["start"], tiles: [{ name: "chat", size: "medium", motion: "static" }, { name: "tile_tasks", size: "wide", motion: "live" }, { name: "brief", size: "wide" }] });
+  const mark = /layout ([0-9a-f]{8})/.exec((await call("tile_read", {})).text)?.[1] ?? "";
+  assert.equal((await call("tile_arrange", { layout: mark, tiles: [{ name: "brief" }, { name: "tile_tasks" }, { name: "chat", size: "small" }] })).isError, false);
+  assert.deepEqual(layout().tiles, [{ name: "brief", size: "wide" }, { name: "tile_tasks", size: "wide", motion: "live" }, { name: "chat", size: "small", motion: "static" }]);
+  assert.equal((await call("tile_save", { tile_id: "tile_tasks", size: "large" })).isError, false);
+  assert.deepEqual(layout().tiles[1], { name: "tile_tasks", size: "large", motion: "live" });
+});
+
 test("the assistant arranges Start in one go, and the person can take it back", async t => {
   const { call } = await assistant(t);
   const books = make({ title: "Books" }).id;

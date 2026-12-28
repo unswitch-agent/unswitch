@@ -1,5 +1,5 @@
 // The Start file: Markdown with one `tabs` block, where each line is a page across the top, and one `wall` block, where
-// each line is a tile and its size. Approvals are not tiles. The app draws them itself, so nothing here can add, move or hide one.
+// each line is a tile, its size and, when someone chose it for that tile, `live` or `static`. Approvals are not tiles. The app draws them itself, so nothing here can add, move or hide one.
 
 import { TILE_SIZES, type TileSize } from "@unswitch/cards/tiles";
 import { isTileId, type TileId } from "./tiles.ts";
@@ -9,7 +9,11 @@ export const START_TILES = ["brief", "today", "goals", "jobs", "schedules", "cha
 
 export type AppTileName = (typeof START_TILES)[number];
 export type StartTileName = AppTileName | TileId;
-export interface StartTile { name: StartTileName; size: TileSize }
+/** A live tile turns over now and then to show its back. A static one always shows its front. */
+export const TILE_MOTIONS = ["live", "static"] as const;
+export type TileMotion = (typeof TILE_MOTIONS)[number];
+/** Without a motion of its own, a tile follows Live tiles in Settings. */
+export interface StartTile { name: StartTileName; size: TileSize; motion?: TileMotion }
 
 /** Pages that can be tabs. Start is always the first one, so opening the app never shows anything else. */
 export const START_TABS = ["start", "today", "projects", "files", "notes", "schedules", "memory", "canvas", "connections", "skills"] as const;
@@ -59,11 +63,12 @@ function readTabs(block: string): StartTab[] | null {
 function readTiles(block: string): StartTile[] | null {
   const tiles: StartTile[] = [];
   for (const line of lines(block)) {
-    const [name = "", wanted = "", ...rest] = line.split("|").map(part => part.trim());
+    const [name = "", wanted = "", chosen, ...rest] = line.split("|").map(part => part.trim());
     if (rest.length || !(isAppTile(name) || isTileId(name)) || tiles.some(tile => tile.name === name)) return null;
     const size = TILE_SIZES.find(option => option === wanted);
-    if (!size) return null;
-    tiles.push({ name, size });
+    const motion = TILE_MOTIONS.find(option => option === chosen);
+    if (!size || chosen !== undefined && !motion) return null;
+    tiles.push({ name, size, ...(motion ? { motion } : {}) });
   }
   return tiles;
 }
@@ -80,4 +85,4 @@ export function readStart(text: string): StartLayout | null {
 }
 
 export const writeStart = ({ tabs, tiles }: StartLayout): string =>
-  ["# Start", "", "```tabs", ...tabs, "```", "", "```wall", ...tiles.map(({ name, size }) => `${name} | ${size}`), "```", ""].join("\n");
+  ["# Start", "", "```tabs", ...tabs, "```", "", "```wall", ...tiles.map(({ name, size, motion }) => [name, size, ...(motion ? [motion] : [])].join(" | ")), "```", ""].join("\n");

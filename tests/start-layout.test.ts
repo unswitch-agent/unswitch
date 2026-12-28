@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { Hono } from "hono";
 import { TILE_SIZES } from "@unswitch/cards/tiles";
-import { MAX_TABS, readStart, START_TABS, START_TILES, STARTER_LAYOUT, writeStart } from "../shared/start-layout.ts";
+import { MAX_TABS, readStart, START_TABS, START_TILES, STARTER_LAYOUT, TILE_MOTIONS, writeStart } from "../shared/start-layout.ts";
 import type { JobState, TodayItem } from "../shared/types.ts";
 import { startTestBroker, type TestBrokerHarness } from "./helpers/broker-harness.ts";
 
@@ -20,6 +20,11 @@ describe("the Start file", () => {
     for (const name of START_TILES) for (const size of TILE_SIZES) assert.deepEqual(tiles(file(`${name} | ${size}`)), [{ name, size }], `${name} ${size}`);
     for (const size of TILE_SIZES) assert.deepEqual(tiles(file(`${SAVED} | ${size}`, `tile_inbox | ${size}`)), [{ name: SAVED, size }, { name: "tile_inbox", size }]);
     assert.deepEqual(readStart(writeStart(STARTER_LAYOUT)), STARTER_LAYOUT);
+    for (const motion of TILE_MOTIONS) {
+      const chosen = { tabs: STARTER_LAYOUT.tabs, tiles: [{ name: "chat", size: "small", motion }, { name: "files", size: "wide" }] } as const;
+      assert.match(writeStart(chosen), new RegExp(`^chat \\| small \\| ${motion}\\nfiles \\| wide$`, "m"), "only a choice is written down");
+      assert.deepEqual(readStart(writeStart(chosen)), chosen);
+    }
     assert.deepEqual(tiles(writeStart({ ...STARTER_LAYOUT, tiles: [] })), [], "an empty Start is a choice, not a damaged file");
   });
 
@@ -58,7 +63,7 @@ describe("the Start file", () => {
     const many = Array.from({ length: MAX_TABS }, (_, i) => `tile_${String(i).padStart(16, "0")}`);
     for (const [why, text] of Object.entries({
       "no block": "# Start\n", empty: "", "unknown tile": file("brief | large", "weather | medium"), "approval tile": file("needs you | wide"),
-      "unknown size": file("brief | huge"), "no size": file("brief"), "third part": file("brief | large | sender: maya"), twice: file("chat | small", "chat | medium"),
+      "unknown size": file("brief | huge"), "no size": file("brief"), "third part": file("brief | large | sender: maya"), "empty third part": file("brief | large |"), "fourth part": file("brief | large | live | static"), twice: file("chat | small", "chat | medium"),
       "built-in object name": file("constructor | small"), "text after": file("chat | small") + "\nMore", "two blocks": file("chat | small") + file("files | small"),
       "not closed": "```wall\nchat | small\n", "too long": file("chat | small", ...Array<string>(8_000).fill("")), "a tile ID that isn't one": file("tile_x | small"),
       "Start is not first": tabbed("today", "start"), "no Start": tabbed("today"), "no tabs": tabbed(), "unknown tab": tabbed("start", "settings"), "tab twice": tabbed("start", "today", "today"),

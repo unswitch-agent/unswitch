@@ -2,7 +2,7 @@ import { TILE_SIZES, type TileSize } from "@unswitch/cards/tiles";
 import { ArrowLeft, ArrowRight, Trash2 } from "lucide-react";
 import { Popover } from "radix-ui";
 import type { RefObject } from "react";
-import type { StartTile, StartTileName } from "@shared/start-layout";
+import { type StartTile, type StartTileName, TILE_MOTIONS, type TileMotion } from "@shared/start-layout";
 import type { Found } from "@/app/places";
 import { Button, Segmented } from "@/design/ui";
 import { useT } from "@/lib/i18n";
@@ -10,24 +10,32 @@ import { useT } from "@/lib/i18n";
 interface TileActions {
   tile: StartTile;
   place: Found;
+  /** What it does now, chosen for this tile or in Settings. */
+  motion: TileMotion;
   /** Gets the keyboard when this tile is removed. */
   focusAfterRemove: string;
   onResize: (size: TileSize) => void;
+  onMotion: (motion: TileMotion) => void;
   onEarlier?: () => void;
   onLater?: () => void;
   onRemove: () => void;
 }
 
 /** What can be done to a tile, beside it. */
-function TileOptions({ tile: { size }, place: { name: label }, onCloseAutoFocus, onResize, onEarlier, onLater, onRemove }: Omit<TileActions, "focusAfterRemove"> & { onCloseAutoFocus: (event: Event) => void }) {
+function TileOptions({ tile: { size }, place: { name: label }, motion, onCloseAutoFocus, onResize, onMotion, onEarlier, onLater, onRemove }: Omit<TileActions, "focusAfterRemove"> & { onCloseAutoFocus: (event: Event) => void }) {
   const t = useT();
   return (
     <Popover.Portal>
       <Popover.Content sideOffset={8} collisionPadding={12} aria-label={label} onCloseAutoFocus={onCloseAutoFocus}
-        className="float-plate z-[45] w-88 max-w-[calc(100vw-1.5rem)] animate-pop space-y-3 rounded-3xl border border-line bg-raised p-3.5 shadow-overlay outline-none">
+        className="float-plate z-[45] max-h-[max(9rem,var(--radix-popover-content-available-height))] w-88 max-w-[calc(100vw-1.5rem)] animate-pop overflow-y-auto overscroll-contain space-y-3 rounded-3xl border border-line bg-raised p-3.5 shadow-overlay outline-none">
         <p className="ui-heading text-ink">{label}</p>
         <Segmented<TileSize> label={t("start.size")} value={size} onChange={onResize} className="[&>button]:min-h-11"
           options={TILE_SIZES.map(value => ({ value, label: t(`start.size.${value}`) }))} />
+        <div className="space-y-1.5">
+          <Segmented<TileMotion> label={t("start.motion")} value={motion} onChange={onMotion} className="[&>button]:min-h-11"
+            options={TILE_MOTIONS.map(value => ({ value, label: t(`start.motion.${value}`) }))} />
+          <p className="ui-hint text-ink-3">{t(`start.motion.${motion}Hint`)}</p>
+        </div>
         <div className="grid grid-cols-2 gap-2">
           <Button className="h-auto! min-h-11 whitespace-normal! aria-disabled:opacity-45" aria-disabled={!onEarlier} onClick={onEarlier} icon={<ArrowLeft className="size-4" aria-hidden />}>{t("start.earlier")}</Button>
           <Button className="h-auto! min-h-11 whitespace-normal! aria-disabled:opacity-45" aria-disabled={!onLater} onClick={onLater} icon={<ArrowRight className="size-4" aria-hidden />}>{t("start.later")}</Button>
