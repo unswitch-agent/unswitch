@@ -1,0 +1,64 @@
+/* What pages lie on. In Flat and Flat 3D it is one deep gradient in the theme's own color, light or dark, and words straight on it are light.
+   Daylight and After dark have a wall instead (src/features/scene). `data-ground` is on the document, before the first paint too. */
+
+:root { --ground-fill: linear-gradient(128deg, var(--ground), var(--ground-2)); }
+[data-ground="deep"] body { background: var(--ground-2); }
+/* It stays where it is when a whole page scrolls, such as in setup. Paper stays white. */
+@media screen { [data-ground="deep"] body::before { position: fixed; z-index: -1; inset: 0; background: var(--ground-fill); content: ""; pointer-events: none; } }
+[data-ground="deep"] .canvas { background: none; color: var(--ink); }
+
+/* The colors as the app has them, for what doesn't lie straight on the ground. */
+:root, [data-theme] {
+  --own-ink: var(--ink); --own-ink-2: var(--ink-2); --own-ink-3: var(--ink-3); --own-accent: var(--accent); --own-accent-ink: var(--accent-ink); --own-accent-line: var(--accent-line);
+  --own-line: var(--line); --own-line-strong: var(--line-strong); --own-hover: var(--hover); --own-pressed: var(--pressed); --own-ok: var(--ok); --own-warn: var(--warn); --own-bad: var(--bad);
+}
+
+/* Straight on the ground. tests/theme-colors.test.ts reads these too. */
+[data-ground="deep"]:not([data-theme="dark"]) .canvas {
+  --ink: #ffffff; --ink-2: color-mix(in oklab, var(--tile-tint) 70%, #fff); --ink-3: var(--ink-2); --accent: color-mix(in oklab, var(--tile-tint) 70%, #fff); --accent-ink: var(--tile-deep); --accent-line: rgb(255 255 255 / 0.3);
+  --line: rgb(255 255 255 / 0.2); --line-strong: rgb(255 255 255 / 0.45); --hover: rgb(255 255 255 / 0.1); --pressed: rgb(255 255 255 / 0.18);
+  --ok: #8fe3c2; --warn: #ffd58a; --bad: #ffc0ba;
+  /* The mark of the keyboard is around a sheet, so it is on the ground too. Around something on a sheet it has the color it has there. */
+  --ring: #fff;
+  /* The logo is a middle blue. */
+  --logo: brightness(0) invert(1);
+}
+.logo { filter: var(--logo, none); }
+/* In the dark, sheets stand out from the ground by being lighter. */
+[data-ground="deep"][data-theme="dark"] .canvas { --surface: var(--raised); --own-line: color-mix(in oklab, var(--raised), var(--ink-2) 18%); --line: var(--own-line); }
+
+/* ---------- Sheets: everything with a face of its own has the app's own colors on it ---------- */
+
+.canvas :where(.menu, .side-panel, .float-plate, .dialog-card, .bg-surface, .bg-bg, .bg-sunken, .bg-raised, .bg-accent-soft, .bg-ok-soft, .bg-warn-soft, .bg-bad-soft, .bg-ink, .input, .btn-soft, .composer-shell, .menu-toggle, .today-row, .chat-sheet, .note-panes > *,
+  .uc-reader, .uc-task, .uc-lane, .uc-day, .uc-days button, .uc-event, .uc-below > *, .uc-month > button:not([data-out]), .uc-inbox-list, .uc-chosen, .uc-choices, .uc-steps, .uc-picker, .uc-quick, .uc-picked, .voice-bar-row, .voice-bar-panel, .uc-day-field > button, [data-dock-view]):where(:not([data-theme])),
+[data-ground="deep"] .canvas :where(.uc-tile, .canvas-dock, .skip-link, .pinned-bar, .mail-words, .tile-file, .start-foot > div > .btn:not(.btn-ghost), :has(> .input) > :is(.absolute, svg, .input + button), :has(> .uc-tile) > .absolute, .btn-secondary) {
+  --ink: var(--own-ink); --ink-2: var(--own-ink-2); --ink-3: var(--own-ink-3); --accent: var(--own-accent); --accent-ink: var(--own-accent-ink); --accent-line: var(--own-accent-line);
+  --line: var(--own-line); --line-strong: var(--own-line-strong); --hover: var(--own-hover); --pressed: var(--own-pressed); --ok: var(--own-ok); --warn: var(--own-warn); --bad: var(--own-bad);
+  --uc-t-ink: var(--own-ink); --uc-t-ink-2: var(--own-ink-2); --uc-t-line: var(--own-line); --uc-t-accent: var(--own-accent); --uc-t-hot: var(--own-bad); --uc-t-good: var(--own-ok);
+  > * { --ring: var(--accent); --logo: none; --btn-face: transparent; --btn-line: color-mix(in oklab, var(--own-ink) 45%, transparent); }
+}
+/* The words on a sheet take its color, unless they have one of their own. */
+@layer base {
+  [data-ground="deep"] .canvas :where(.menu, .side-panel, .float-plate, .dialog-card, .bg-surface, .bg-bg, .bg-sunken, .bg-raised, .bg-accent-soft, .bg-ok-soft, .bg-warn-soft, .bg-bad-soft, .composer-shell, .today-row, .chat-sheet, .note-panes > *,
+    .uc-reader, .uc-task, .uc-lane, .uc-day, .uc-days button, .uc-below > *, .uc-month > button:not([data-out]), .uc-inbox-list, .uc-chosen, .uc-choices, .uc-steps, .uc-picker, .uc-quick, .uc-picked, .voice-bar-row, .voice-bar-panel, [data-dock-view]):where(:not([data-theme])) { color: var(--ink); }
+}
+
+/* A day of the month is a button, which takes the color of what is around it. */
+[data-ground="deep"] :where(.uc-month > button:not([data-out], [data-today])) { color: var(--ink); }
+/* On a sheet a button only has a line around it. Straight on the ground it is a small sheet of its own. */
+[data-ground="deep"] .canvas { --btn-face: var(--surface); --btn-line: transparent; }
+[data-ground="deep"][data-theme="dark"] .canvas { --btn-line: var(--own-line); }
+[data-ground="deep"]:not([data-light]) .canvas .btn-secondary { border-color: var(--btn-line); background-color: var(--btn-face); }
+[data-ground="deep"]:not([data-light]) .canvas .btn-secondary:hover { background-color: color-mix(in oklab, var(--ink) 7%, var(--btn-face)); }
+
+/* ---------- The names of the tabs ---------- */
+
+/* They step back by their color. See-through words this thin would be hard to read here. */
+[data-ground="deep"] .pivot-names a { opacity: 1; }
+[data-ground="deep"] .pivot-names a:not(:hover) { color: color-mix(in oklab, var(--ink) calc(100% * var(--near, 1)), var(--ink-2)); }
+
+/* ---------- Under the message box ---------- */
+
+/* What passes under it ends just above it. This is the same gradient, in the same place in the window. A chat has its own sheet, which ends there. */
+[data-ground="deep"] .page-foot::before { content: none; }
+[data-ground="deep"] .page-scroll > .page-foot::before { inset: -0.75rem 0 0; background: var(--ground-fill) 100% 100% / 100vw 100dvh; content: ""; mask: linear-gradient(transparent, #000 0.75rem); }

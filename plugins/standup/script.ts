@@ -2,7 +2,7 @@
 // Preserves inline ElevenLabs performance tags (e.g. [laughs], [sighs], [sarcastic]) while
 // normalizing whitespace, stripping markdown/speaker prefixes, and respecting per-input and per-batch limits.
 
-import type { StandupDialogueInput } from "./types.ts";
+import { type DialogueInput, splitOversizedText } from "../../server/voice/elevenlabs-dialogue.ts";
 
 export const DEFAULT_STANDUP_VOICE_ID = "NNl6r8mD7vthiJatiJt1";
 export const DEFAULT_STANDUP_MAX_DIALOGUE_INPUT_CHARS = 260;
@@ -34,67 +34,6 @@ export function removeStandupFastSpeakerTag(text: string | undefined): string {
   return sanitizeDialogueText(sanitized.replace(FAST_TAG_RE, " "));
 }
 
-/** Splits an oversized block preferring sentence boundaries, then word boundaries, avoiding mid-tag splits. */
-export function splitOversizedText(text: string, maxChars: number): string[] {
-  if (!Number.isInteger(maxChars) || maxChars <= 0) {
-    throw new RangeError("maxChars must be a positive integer.");
-  }
-  const pieces: string[] = [];
-  let remaining = text.trim();
-
-  while (remaining.length > maxChars) {
-    const window = remaining.slice(0, maxChars);
-    let splitAt = -1;
-
-    // 1. Prefer sentence boundary (". ", "! ", "? ") outside any bracketed audio tag.
-    for (let i = window.length - 2; i >= 0; i--) {
-      const ch = window[i];
-      if ((ch === "." || ch === "!" || ch === "?") && window[i + 1] === " ") {
-        const candidate = window.slice(0, i + 1);
-        if (!hasUnclosedBracket(candidate)) {
-          splitAt = i + 1;
-          break;
-        }
-      }
-    }
-
-    // 2. Fall back to word boundary outside any bracketed audio tag.
-    if (splitAt < 0) {
-      let searchEnd = window.length;
-      while (searchEnd > 0) {
-        const idx = window.lastIndexOf(" ", searchEnd - 1);
-        if (idx <= 0) break;
-        if (!hasUnclosedBracket(window.slice(0, idx))) {
-          splitAt = idx;
-          break;
-        }
-        searchEnd = idx;
-      }
-    }
-
-    // 3. Fall back to any space, or hard truncate if a single token exceeds maxChars.
-    if (splitAt <= 0) {
-      const anySpace = window.lastIndexOf(" ");
-      splitAt = anySpace > 0 ? anySpace : maxChars;
-    }
-
-    const head = remaining.slice(0, splitAt).trim();
-    if (head) pieces.push(head);
-    remaining = remaining.slice(splitAt).trimStart();
-  }
-
-  if (remaining.length > 0) {
-    pieces.push(remaining);
-  }
-  return pieces;
-}
-
-function hasUnclosedBracket(segment: string): boolean {
-  const open = segment.lastIndexOf("[");
-  const close = segment.lastIndexOf("]");
-  return open > close;
-}
-
 /** Parses a newline-separated standup script into clean spoken lines (without speaker prefixes or internal fast tags). */
 export function parseStandupLines(rawScript: string): string[] {
   const rawLines = rawScript.split(/\r?\n/);
@@ -118,15 +57,15 @@ export function parseStandupLines(rawScript: string): string[] {
 
 /** Merges short adjacent lines and splits oversized inputs so every dialogue input stays within limits. */
 export function chunkStandupDialogueInputs(
-  inputs: readonly StandupDialogueInput[],
+  inputs: readonly DialogueInput[],
   maxCharsPerInput = DEFAULT_STANDUP_MAX_DIALOGUE_INPUT_CHARS,
-): StandupDialogueInput[] {
+): DialogueInput[] {
   if (inputs.length === 0 || maxCharsPerInput <= 0) {
     return [...inputs];
   }
 
   const effectiveMax = Math.min(maxCharsPerInput, ELEVENLABS_MAX_CHARS_PER_INPUT);
-  const chunked: StandupDialogueInput[] = [];
+  const chunked: DialogueInput[] = [];
   let currentVoiceId: string | null = null;
   let currentText = "";
 
@@ -188,8 +127,8 @@ export function chunkStandupDialogueInputs(
 }
 
 /** Deduplicates and prepends the brisk-cadence delivery cue once to the first non-empty dialogue input. */
-export function prependStandupFastSpeakerTag(inputs: readonly StandupDialogueInput[]): StandupDialogueInput[] {
-  const cleaned: StandupDialogueInput[] = [];
+export function prependStandupFastSpeakerTag(inputs: readonly DialogueInput[]): DialogueInput[] {
+  const cleaned: DialogueInput[] = [];
   for (const item of inputs) {
     const text = removeStandupFastSpeakerTag(item.text);
     if (!text) continue;
@@ -214,33 +153,9 @@ export function prependStandupFastSpeakerTag(inputs: readonly StandupDialogueInp
   return cleaned;
 }
 
-/** Groups dialogue inputs into API request batches whose combined character count stays under the provider limit. */
-export function batchDialogueInputs(
-  inputs: readonly StandupDialogueInput[],
-  maxBatchChars = ELEVENLABS_MAX_BATCH_CHARS,
-): StandupDialogueInput[][] {
-  if (inputs.length === 0) return [];
-  const limit = Math.max(1, Math.min(maxBatchChars, ELEVENLABS_MAX_CHARS_PER_INPUT));
-  const batches: StandupDialogueInput[][] = [];
-  let current: StandupDialogueInput[] = [];
-  let currentChars = 0;
-
-  for (const input of inputs) {
-    if (current.length > 0 && currentChars + input.text.length > limit) {
-      batches.push(current);
-      current = [];
-      currentChars = 0;
-    }
-    current.push(input);
-    currentChars += input.text.length;
-  }
-  if (current.length > 0) batches.push(current);
-  return batches;
-}
-
 export interface PreparedStandup {
   lines: string[];
-  inputs: StandupDialogueInput[];
+  inputs: DialogueInput[];
   fullScript: string;
 }
 
@@ -257,7 +172,7 @@ export function prepareStandupScript(rawScript: string, voiceId = DEFAULT_STANDU
   if (fullScript.length > MAX_STANDUP_SCRIPT_CHARS) {
     throw new Error(`Keep the standup script under ${MAX_STANDUP_SCRIPT_CHARS.toLocaleString()} characters.`);
   }
-  const rawInputs: StandupDialogueInput[] = lines.map((text) => ({ text, voice_id: voiceId }));
+  const rawInputs: DialogueInput[] = lines.map((text) => ({ text, voice_id: voiceId }));
   const chunked = chunkStandupDialogueInputs(rawInputs, DEFAULT_STANDUP_MAX_DIALOGUE_INPUT_CHARS);
   const inputs = prependStandupFastSpeakerTag(chunked);
   if (inputs.length === 0) {

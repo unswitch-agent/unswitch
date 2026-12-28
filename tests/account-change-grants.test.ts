@@ -243,6 +243,8 @@ it("the broker reads the change from the request, and asks when it cannot", () =
   assert.deepEqual(change("delete", "delete", place("Trash", "delete")), one("delete", "trashMail", "Trash"));
   assert.deepEqual(change("delete", "delete", { permanently_delete: true }), one("delete", "deleteMail", null));
   assert.deepEqual(change("write", "draft", place("Drafts", "share")), one("write", "folderDraft", "Drafts"));
+  // The saved choice was about words, so files are reviewed each time.
+  for (const files of [{ attachments: [{}] }, { forward: {} }]) assert.equal(change("write", "draft", { ...place("Drafts", "share"), ...files }), undefined);
   for (const [effect, op, args] of [
     ["delete", "update", { action: "move", ...place("Bin", "delete", "unverified") }], ["delete", "delete", {}], ["write", "draft", {}],
     ["send", "send", { to: "not an address" }], ["send", "send", {}], ["read", "search", {}],

@@ -144,7 +144,7 @@ export interface ToolResultInfo {
   paged?: boolean;
   images?: ToolImageBlock[];
   didReadPrivate?: boolean;
-  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; notePaths?: string[]; dockId?: string; tileId?: ToolOutcome["tileId"]; panel?: ToolOutcome["panel"]; links?: ToolOutcome["links"] };
+  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; notePaths?: string[]; dockId?: string; tileId?: ToolOutcome["tileId"]; panel?: ToolOutcome["panel"]; links?: ToolOutcome["links"]; unsent?: ToolOutcome["unsent"] };
   durationMs?: number;
 }
 
@@ -2656,6 +2656,7 @@ export class RunSession {
         ...(link.actionLabel ? { actionLabel: link.actionLabel } : {}),
       });
     }
+    if (details?.unsent) this.addPart(message, { type: "unsent", id: newId("part"), ...details.unsent });
     if (details?.memoryId) {
       const memory = this.state.memories.find((m) => m.id === details.memoryId);
       if (memory) this.addPart(message, { type: "memory", id: newId("part"), memoryId: memory.id, text: memory.text, scope: memory.scope, projectId: memory.projectId, kind: memory.kind, always: memory.always, status: "saved" });
@@ -3039,6 +3040,7 @@ export class RunSession {
           ...(out.tileId ? { tileId: out.tileId } : {}),
           ...(out.panel ? { panel: out.panel } : {}),
           links: out.links,
+          ...(out.unsent ? { unsent: out.unsent } : {}),
         },
         durationMs: performance.now() - started,
       };

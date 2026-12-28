@@ -55,22 +55,22 @@ it("shows blue for a color from another version", async t => {
 });
 
 it("keeps the last look while the settings are on their way", async t => {
-  await act(async () => keepLook({ theme: "dark", color: "teal", text: "large" }));
-  Object.assign(page(), { theme: "dark", color: "teal", text: "large" });
+  await act(async () => keepLook({ theme: "dark", color: "teal", text: "large", ground: "wall" }));
+  Object.assign(page(), { theme: "dark", color: "teal", text: "large", ground: "wall" });
   await open(t, { status: "offline", runtime: null });
-  assert.deepEqual([page().theme, page().color, page().text], ["dark", "teal", "large"]);
+  assert.deepEqual([page().theme, page().color, page().text, page().ground], ["dark", "teal", "large", "wall"]);
   assert.deepEqual(kept(), ["dark", "teal", "large"]);
   await act(async () => app.setState({ status: "ready", runtime: { version: "test" }, settings: { ...app.getState().settings, themeColor: "rose" } }));
-  assert.deepEqual([page().theme, page().color, page().text], ["light", "rose", "default"]);
+  assert.deepEqual([page().theme, page().color, page().text, page().ground], ["light", "rose", "default", "deep"]);
 });
 
 it("gives the browser's own bar the color of the page", async t => {
   const meta = Object.assign(document.createElement("meta"), { name: "theme-color", content: "#ffffff" });
   document.head.append(meta);
-  document.documentElement.style.setProperty("--bg", "#ebf5f5");
+  document.documentElement.style.setProperty("--ground", "#005a57");
   t.after(() => { meta.remove(); document.documentElement.removeAttribute("style"); });
   await openAppearance(t, en, { themeColor: "teal" });
-  assert.equal(meta.content, "#ebf5f5");
+  assert.equal(meta.content, "#005a57");
 });
 
 it("offers the Start themes by picture and name, and lets Daylight and After dark decide between light and dark", async t => {

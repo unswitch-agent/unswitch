@@ -1,7 +1,7 @@
 {
   "name": "unswitch",
   "private": true,
-  "version": "0.1.25",
+  "version": "0.1.26",
   "unswitchStorageReaders": {
     "2": "server/store/profile.ts",
     "3": "server/store/chat-logs.ts"
@@ -104,7 +104,7 @@
     "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
-    "@unswitch/cards": "https://github.com/unswitch-agent/unswitch-cards/releases/download/v0.5.0/unswitch-cards-0.5.0.tgz",
+    "@unswitch/cards": "https://github.com/unswitch-agent/unswitch-cards/releases/download/v0.6.0/unswitch-cards-0.6.0.tgz",
     "better-sqlite3": "^12.11.1",
     "clsx": "^2.1.1",
     "cmu-pronouncing-dictionary": "^3.0.0",

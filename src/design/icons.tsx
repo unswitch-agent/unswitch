@@ -123,7 +123,7 @@ export function ArtifactIcon({ kind, size = "md" }: { kind: ArtifactKind; size?:
 export const artifactLabel = (kind: ArtifactKind, locale?: Locale) => t(ARTIFACT[kind].labelKey, undefined, locale);
 
 export function Logo({ className }: { className?: string }) {
-  return <img src={BRAND.logoPath} alt="" width={256} height={256} draggable={false} className={cn("size-8 select-none", className)} />;
+  return <img src={BRAND.logoPath} alt="" width={256} height={256} draggable={false} className={cn("logo size-8 select-none", className)} />;
 }
 
 export function Wordmark({ className, showExperimental = true }: { className?: string; showExperimental?: boolean }) {

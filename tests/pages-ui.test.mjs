@@ -818,6 +818,49 @@ describe("the Inbox page", () => {
     }
   });
 
+  it("says why a message did not go out, and offers to send it again or keep it as a draft", async t => {
+    let answer;
+    const mailed = t.mock.method(pageApi, "sendMail", async () => { await wait(10); return answer; }), kept = t.mock.method(pageApi, "keepDraft", async () => { throw new ApiError("x", 409); }), files = t.mock.method(pageApi, "sendFile", async () => {});
+    const reveal = t.mock.method(window.HTMLElement.prototype, "scrollIntoView", () => {});
+    await mailbox(t, [at("unsent-1", "Ana", "Dinner")]);
+    await compose("cy@example.test", "The plan");
+    await choose(new File(["Meet at eight."], "plan.txt", { type: "text/plain" }));
+    for (const [result, says, never, buttons] of [
+      [{ failure: "blocked", code: "552 5.7.0" }, /Not sent.*blocked this message.*code: 552 5\.7\.0/, /twice/, ["Send", "Save as draft"]],
+      [{ failure: "unconfirmed" }, /Not confirmed.*Look in Sent Mail.*sends it twice/, /Not sent/, ["Try again", "Save as draft"]],
+      [{ failure: "interrupted" }, /Not sent.*ended before the whole message/, /twice|code:/, ["Try again", "Save as draft"]],
+      [{ failure: "signIn" }, /Not sent.*refused the sign-in/, /twice/, ["Send"]],
+      [{ failure: "missing" }, /Most likely not sent.*isn’t in Sent Mail.*twice/, /Not confirmed/, ["Try again", "Save as draft"]],
+    ]) {
+      answer = { ok: false, ...result };
+      const before = mailed.mock.callCount(), shown = reveal.mock.callCount();
+      await press(named("Try again", dialog()) ? "Try again" : "Send", dialog());
+      await until(() => mailed.mock.callCount() > before && says.test(dialog().textContent), result.failure);
+      assert.doesNotMatch(dialog().textContent, never);
+      assert.ok(reveal.mock.calls.slice(shown).some(call => says.test(call.this.textContent)), "it comes into view, wherever the window was");
+      for (const name of ["Send", "Try again", "Save as draft"]) assert.equal(!!named(name, dialog()), buttons.includes(name), `${result.failure}: ${name}`);
+    }
+    await press("Save as draft", dialog());
+    await until(() => /Look in Drafts/.test(dialog().textContent), "a draft that may be there already is not called sent");
+    assert.ok(named("Save as draft", dialog()), "it can be tried again");
+    kept.mock.mockImplementation(async () => ({ ok: true }));
+    const uploads = files.mock.callCount();
+    await press("Save as draft", dialog());
+    await until(() => !dialog(), "it is kept");
+    assert.equal(app.getState().toasts.at(-1).text, "Saved in Drafts");
+    assert.equal(files.mock.callCount(), uploads + 1, "with its file");
+    assert.deepEqual(plain(kept.mock.calls.at(-1).arguments), plain(mailed.mock.calls.at(-1).arguments), "the same message");
+    // Once it is changed, what was wrong before says nothing about it.
+    answer = { ok: false, failure: "blocked" };
+    await compose("cy@example.test", "The plan");
+    await press("Send", dialog());
+    await until(() => named("Save as draft", dialog()), "it didn't go");
+    await type(labelled("Subject", dialog()), "Plan");
+    assert.doesNotMatch(dialog().textContent, /Not sent/);
+    assert.equal(named("Save as draft", dialog()), undefined);
+    await press("Discard", dialog());
+  });
+
   it("deletes the ticked messages at once, and brings them back when the account says no", async t => {
     let fail;
     const change = t.mock.method(pageApi, "changeMail", () => new Promise((_, reject) => { fail = reject; }));

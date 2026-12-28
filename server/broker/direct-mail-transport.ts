@@ -5,8 +5,7 @@ import { authorizeProviderSend } from "./provider-authority.ts";
 import type { ImapFlow, ImapFlowOptions, MessageStructureObject } from "imapflow";
 import { X509Certificate } from "node:crypto";
 import type { ConnectionOptions } from "node:tls";
-import nodemailer from "nodemailer";
-import { normalizeRecipientEmail, parseSafeRecipients, type Mailbox } from "../../shared/mail-address.ts";
+import { normalizeRecipientEmail } from "../../shared/mail-address.ts";
 import { downloadName } from "../../shared/connector-files.ts";
 import { isMicrosoftMail } from "../../shared/direct-servers.ts";
 import { isRecord } from "../../shared/record.ts";
@@ -384,25 +383,4 @@ export async function withPreviews(client: ImapFlow, folder: string, rows: reado
     if (!isRefusal(error)) throw error;
   } finally { lock.release(); }
   return rows.map(row => ({ ...row, ...found.get(row.uid) }));
-}
-
-/** Builds a standards-compliant RFC 5322 message via Nodemailer's stream transport (no raw header concatenation). */
-export async function buildSafeRfc822(params: {
-  from: string;
-  to: (Mailbox | string)[];
-  subject: string;
-  body: string;
-  cc?: (Mailbox | string)[];
-}): Promise<Buffer> {
-  const from = validateMailHeaderValue(params.from, "from");
-  const subject = validateMailHeaderValue(params.subject, "subject");
-  const composer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: "windows" });
-  const info = await composer.sendMail({
-    from,
-    to: parseSafeRecipients(params.to, "to", true),
-    ...(params.cc?.length ? { cc: parseSafeRecipients(params.cc, "cc") } : {}),
-    subject,
-    text: params.body,
-  });
-  return Buffer.isBuffer(info.message) ? info.message : Buffer.from(String(info.message), "utf8");
 }

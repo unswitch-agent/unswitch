@@ -10,6 +10,7 @@ import { isOnHost } from "@/lib/onHost";
 import { guardPendingDrafts } from "@/lib/browserData";
 import { proofMarker } from "@/lib/browserProof";
 import { PluginGlobalOverlays } from "@/lib/pluginUi";
+import { useSceneTheme } from "@/features/scene/sceneContext";
 import { keepLook, REQUEST_KEY_STORAGE, STORAGE_KEYS, writeString } from "@/lib/storage";
 import { useApp } from "@/lib/store";
 import { type FormEvent, Suspense, useEffect, useState } from "react";
@@ -40,6 +41,8 @@ function useAppearance() {
   const theme = useApp((s) => themeChoiceFor(startThemeOf(s.settings.startTheme), s.settings.theme));
   const color = useApp((s) => themeColorOf(s.settings.themeColor));
   const textSize = useApp((s) => s.settings.textSize);
+  // Daylight and After dark have a wall. Every other page lies on the deep gradient in src/design/ground.css.
+  const scene = useSceneTheme(), ground = scene === null || scene === "flat-3d" ? "deep" : "wall";
   const locale = useLocale();
   // Until the settings are here, the page keeps the look public/theme.js gave it.
   const ready = useApp((s) => s.runtime !== null);
@@ -53,17 +56,18 @@ function useAppearance() {
       const dark = theme === "dark" || (theme === "system" && media.matches);
       document.documentElement.dataset.theme = dark ? "dark" : "light";
       document.documentElement.dataset.color = color;
+      document.documentElement.dataset.ground = ground;
       // The browser's own bar continues the page.
-      const page = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+      const page = getComputedStyle(document.documentElement).getPropertyValue(ground === "deep" ? "--ground" : "--bg").trim();
       if (page) for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = page;
     };
     applyTheme();
     document.documentElement.dataset.text = textSize;
-    keepLook({ theme, color, text: textSize });
+    keepLook({ theme, color, text: textSize, ground });
     writeString(STORAGE_KEYS.locale, locale);
     media.addEventListener("change", applyTheme);
     return () => media.removeEventListener("change", applyTheme);
-  }, [theme, color, textSize, locale, ready]);
+  }, [theme, color, textSize, ground, locale, ready]);
 }
 
 /** Signs in with a link that can't be opened here: an app on the Home Screen has no address bar, and nothing of Safari's sign-in. */

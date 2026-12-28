@@ -40,11 +40,12 @@ export function mailRequests({ account, do: action, refs, to }: MailChange): Mai
   });
 }
 
-export function sendRequest(mail: OutgoingMail): MailRequest {
+/** Sends a message, or keeps the same message as a draft. */
+export function sendRequest(mail: OutgoingMail, op: "send" | "draft" = "send"): MailRequest {
   const { account, to, cc, bcc, subject, text, html, files, answers, forwards } = mail;
   const original = forwards === undefined ? undefined : readMailRef(account.app, forwards);
   if (original && "id" in original) throw new Error("This message is no longer here.");
-  return { ...known(account), op: "send", args: { to, ...(cc.trim() ? { cc } : {}), ...(bcc.trim() ? { bcc } : {}), subject, body: text, ...(html === undefined ? {} : { html }),
+  return { ...known(account), op, args: { to, ...(cc.trim() ? { cc } : {}), ...(bcc.trim() ? { bcc } : {}), subject, body: text, ...(html === undefined ? {} : { html }),
     ...(files ? { attachments: files.map(({ name, type, bytes, sha256 }) => ({ filename: name, contentType: type, bytes, sha256 })) } : {}),
     ...(answers ? { in_reply_to: answers } : {}), ...(original ? { forward: { folder: original.folder, uid: original.uid, uid_validity: original.uidValidity } } : {}) } };
 }
@@ -186,6 +187,10 @@ function expected(pathname: string, body: unknown): Expected[] | undefined {
     const mail = readOutgoingMail(body);
     return mail && [!isHosted(mail.account) ? { direct: sameRequest(sendRequest(mail)) } : mail.files ? { files: hostedFilePlan(mail) } : { hosted: [hostedSendCall(mail)] }];
   }
+  if (pathname === "/api/pages/inbox/drafts") {
+    const mail = readOutgoingMail(body);
+    return mail && !isHosted(mail.account) ? [{ direct: sameRequest(sendRequest(mail, "draft")) }] : undefined;
+  }
   if (pathname === "/api/pages/calendar/changes") {
     const change = readEventChange(body);
     if (!change) return;
@@ -198,7 +203,7 @@ function expected(pathname: string, body: unknown): Expected[] | undefined {
   return pathname === "/api/pages/inbox/pictures" ? readPictures(body)?.map(picture => ({ picture })) : undefined;
 }
 
-export const isPageChange = (method: string, pathname: string) => method.toUpperCase() === "POST" && /^\/api\/pages\/(?:inbox\/(?:changes|send|pictures)|calendar\/changes)$/.test(pathname);
+export const isPageChange = (method: string, pathname: string) => method.toUpperCase() === "POST" && /^\/api\/pages\/(?:inbox\/(?:changes|send|drafts|pictures)|calendar\/changes)$/.test(pathname);
 
 const LASTS = 60_000, MAX_WAITING = 256;
 

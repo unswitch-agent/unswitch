@@ -1,10 +1,20 @@
 # Release Notes
 
-## Unreleased
+## v0.1.26
 
-- **Deleting a project is one step.** A full disk can no longer leave its chats out of every list. Chats and scheduled tasks that an earlier version left behind this way come back: the chats under **Conversations**, the tasks paused until you choose where they run.
+- **A deeper, calmer background.** **Flat** and **Flat 3D** now lie on one gradient in your theme color, darker with **Dark**, and the large letters are gone. **Daylight** loses its letters too and keeps its light and shadows. **After dark** keeps its neon ones.
 - **More mail in view.** The Inbox shows each message on one line, with its first words, star and files, under headings such as **Today** and **Last week**. Sort it by date, sender, subject, unread, starred or files, and choose how much of each message shows. Tick a heading to choose everything under it. The list has the whole page until you open a message, which then stands beside it.
+- **Tasks are easier to read.** Groups stand under a colored band with their name and number. Bold, italic, underlined, highlighted and colored words look as they do in your note. A task that begins with a name in brackets, such as `[Bank] Send the form`, shows that name as a colored label.
+- **Why an email was not sent.** For mail accounts connected directly, such as iCloud, Yahoo, Proton or IMAP / SMTP, the chat and the Inbox now give the reason and offer **Try again**, **Save as draft** or **Open Connections**. When the server's answer got lost, Unswitch looks in Sent Mail before it says anything. Drafts now keep files, blind copies and the message they answer. A wrong password for Proton Mail Bridge, iCloud or Yahoo is no longer reported as a connection problem.
+- **Podcasts are recorded as a conversation.** **Hyper-realistic quality** now records with Eleven v4, the most expressive ElevenLabs model, and gives it many turns at once, so Alex and Sam react to each other. They can also laugh, sigh or whisper where it fits. ElevenLabs charges twice as much for this model as for the one used before: about $0.32 instead of $0.16 for five minutes at list prices. Episodes recorded on your computer are unchanged and free.
+- **Live or static, tile by tile.** Right-click a tile on Start, or hold it, and choose **Live** or **Static**. A static tile always shows its front. The choice for a tile wins over **Live tiles** in Settings. Earlier versions can't read a Start with such a choice in it.
+- **Start is a choice.** Setup now asks what should open first: Start with its tiles, or a new chat with no tiles. You can change this later under **Settings → Appearance**.
+- **Windows folders.** On Windows you can now share folders from your Windows drives, one at a time. Windows itself, programs, app data, your whole home folder, whole drives and network folders stay closed. The programs for local models and the local privacy check are now installed there too. If you update with `unswitch update`, run the installer once more to get them.
+- **Local models on NVIDIA cards (preview).** On Linux and Windows, local models can use a GTX 16, RTX 20 or newer card with driver 580 or newer. This is a download of its own, about 570 MB, only for computers with such a card. When the card can't be used, models run on the processor as before. If you update with `unswitch update`, run the installer once more to get it.
+- **Pinned pages on Android.** One pinned page no longer keeps Chrome from pinning the others. If you pinned Unswitch before, uninstall that app first; the pin window says how.
+- **Deleting a project is one step.** A full disk can no longer leave its chats out of every list. Chats and scheduled tasks that an earlier version left behind this way come back: the chats under **Conversations**, the tasks paused until you choose where they run.
 - **Less disk space.** Installing or updating now removes old versions of Unswitch and keeps the current and the previous one. Until now every version stayed on the disk. The first time, this may take a few minutes. If you update with `unswitch update`, it starts with the update after this one.
+- **Fixes.** An event can be moved again right after it was moved. On phones, the controls above the calendar stay in line. An email found by one search still opens after another search, also in a second window. After a lost connection, an open chat is read again until it is up to date. Saves are faster in the first minutes after a start. `unswitch stop` no longer fails when Unswitch is just ending by itself.
 
 ## v0.1.25
 

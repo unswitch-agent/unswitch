@@ -2,6 +2,7 @@
 // Keeps exported archives free of internal runtime metadata, secrets, live review payloads,
 // and session-bound grants, and validates every imported record before touching disk or state.
 
+import { isSendProblem, isServerCode } from "../../shared/mail-send.ts";
 import { readChatAbout } from "../../shared/chat-about.ts";
 import { isTileId } from "../../shared/tiles.ts";
 import { validNotePath } from "../../shared/today-source.ts";
@@ -37,6 +38,7 @@ import {
   type ScheduledTask,
   type TextPart,
   type ThinkingPart,
+  type UnsentPart,
 } from "../../shared/types.ts";
 import { DataTransferError } from "./data-transfer-limits.ts";
 import { knownModel } from "../core/providers.ts";
@@ -527,6 +529,19 @@ function sanitizePart(
         ...(typeof rec.note === "string" ? { note: rec.note.slice(0, 400) } : {}),
         url: rec.url.slice(0, 2000),
       } satisfies LinkPart;
+    }
+
+    case "unsent": {
+      if (typeof rec.app !== "string" || !rec.app || !isSendProblem(rec.problem)) return null;
+      return {
+        type: "unsent",
+        id,
+        app: rec.app.slice(0, 80) as UnsentPart["app"],
+        ...(typeof rec.account === "string" ? { account: safeCleanLine(rec.account, 200, "") } : {}),
+        ...(typeof rec.subject === "string" ? { subject: safeCleanLine(rec.subject, 200, "") } : {}),
+        problem: rec.problem,
+        ...(isServerCode(rec.code) ? { code: rec.code } : {}),
+      } satisfies UnsentPart;
     }
 
     default:

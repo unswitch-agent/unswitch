@@ -97,6 +97,21 @@ test("SMTP approval binds normalized headers, blind recipients, content and revi
   checkOnce(send, request(first, "send", expected), "send");
 });
 
+test("a draft binds its reviewed files, folder and blind recipients", async t => {
+  const [first] = await mailboxes(t);
+  const file = { file_id: "art_1234567890abcdef", name: "agenda.txt", mimetype: "text/plain", bytes: 2, sha256: createHash("sha256").update("hi").digest("hex") };
+  const args = { account: first.id, to: "Review Team <team@example.test>", bcc: "blind@example.test", in_reply_to: "<thread@example.test>", subject: "Agenda", body: "Notes", file_id: file.file_id };
+  const identity = JSON.stringify([first.id, first.connectedAt, first.email, "INBOX", undefined, undefined]), placement = { folder: "Drafts", kind: "share" };
+  const attachment = { filename: file.name, contentType: file.mimetype, contentBase64: "aGk=", sha256: file.sha256 };
+  const expected = { to: [recipient], cc: [], bcc: [{ name: "", address: args.bcc }], subject: "Agenda", body: "Notes", in_reply_to: args.in_reply_to, attachments: [attachment], reviewedPlacement: placement };
+  const draft = plan("draft", args, JSON.stringify({ identity, placement, files: [file] }));
+  for (const replacement of [{ bcc: [] }, { attachments: [] }, { attachments: undefined }, { attachments: [{ ...attachment, contentBase64: "aG8=" }] }, { attachments: [{ ...attachment, filename: "other.txt" }] }, { reviewedPlacement: { ...placement, folder: "Shared" } }])
+    assert.throws(() => draft(method, request(first, "draft", { ...expected, ...replacement })), mismatch);
+  checkOnce(draft, request(first, "draft", expected), "write");
+  const unseen = plan("draft", args, JSON.stringify({ identity, placement }));
+  assert.throws(() => unseen(method, request(first, "draft", expected)), mismatch, "the review never showed a file");
+});
+
 test("destination lookup cannot change mail, and the eventual change is bound to its reviewed placement", async t => {
   const [first] = await mailboxes(t);
   const draft = { to: "Review Team <team@example.test>", subject: "Agenda", body: "Draft" };
@@ -111,7 +126,7 @@ test("destination lookup cannot change mail, and the eventual change is bound to
     const args = { ...values, account: first.id };
     const identity = JSON.stringify([first.id, first.connectedAt, first.email, "INBOX", values.uid_validity, values.uid]);
     const placement = { folder, kind: effect === "delete" ? "delete" : "share", ...(folder === "Junk" ? { disposition: "junk" } : {}) };
-    const input = { ...(op === "draft" ? { ...draft, to: [recipient], cc: [] } : args), reviewedPlacement: placement };
+    const input = { ...(op === "draft" ? { ...draft, to: [recipient], cc: [], bcc: [] } : args), reviewedPlacement: placement };
     const lookup = plan(name, args, undefined, true);
     assert.throws(() => lookup(method, request(first, op, input)), mismatch);
     checkOnce(lookup, request(first, "placement", { action, destination_folder: values.destination_folder }), "read");

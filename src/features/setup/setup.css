@@ -7,6 +7,9 @@
 /* The title, and what is beside or under it. */
 .first-picture i:nth-child(1) { width: 60%; height: 3.5cqi; margin-bottom: 1cqi; background: var(--ink); }
 .first-picture i:nth-child(2) { height: 2.25cqi; background: var(--ink-3); opacity: 0.6; }
+/* In Flat and Flat 3D a page is dark, so its title is white. */
+[data-ground="deep"] .first-picture { background: var(--ground-fill); }
+[data-ground="deep"] .first-picture i:is(:nth-child(1), :nth-child(2)) { background: #fff; }
 /* The message box, with its button. */
 .first-picture i:last-child { display: flex; height: 8cqi; justify-content: end; margin: 1.5cqi 1px 1px; padding: 1.25cqi; box-shadow: 0 0 0 1px var(--line-strong); grid-column: 1 / -1; }
 .first-picture i:last-child::after { aspect-ratio: 1; border-radius: 1px; background: var(--tile-accent); content: ""; }
@@ -21,3 +24,7 @@
   .first-screen { grid-template-columns: minmax(0, 1fr); }
   .first-picture { gap: 5px; }
 }
+
+/* The buttons under a step, over what scrolls. It is in the middle of the window, so this is the same gradient in the same place. */
+.setup-foot { background: var(--bg); }
+[data-ground="deep"] .setup-foot { background: var(--ground-fill) 50% 100% / 100vw 100dvh; }

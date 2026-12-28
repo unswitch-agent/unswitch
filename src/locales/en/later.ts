@@ -692,7 +692,7 @@ export const later = {
   "podcast.standardDesc": "Recorded offline on this computer with built-in Kokoro voices (English and Portuguese). Free and private.",
   "podcast.standardDownloadNote": " The voice is downloaded once, the first time you open voice mode.",
   "podcast.hyperTitle": "Hyper-realistic quality",
-  "podcast.hyperDesc": "Uses your ElevenLabs API key ({brand} v4 Turbo voices) across 90+ languages. Scripts are sent to ElevenLabs.",
+  "podcast.hyperDesc": "ElevenLabs v4 performs the whole conversation, in 90+ languages. Uses your API key and credits. Scripts are sent to ElevenLabs.",
   "podcast.connected": "ElevenLabs is connected",
   "podcast.connectedHint": "ElevenLabs is connected, key ending {hint}",
   "podcast.removeKey": "Remove key",

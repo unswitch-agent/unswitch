@@ -1,5 +1,6 @@
 // Chat, message parts, artifacts, and run request types.
 
+import type { SendProblem } from "../mail-send.ts";
 import type { SensitiveScope } from "../sensitive-changes.ts";
 import type { TileId } from "../tiles.ts";
 import {
@@ -371,6 +372,10 @@ export interface LinkPart {
   actionLabel?: string;
 }
 
+/** An email the mail server did not clearly take. The card says why and offers what helps. */
+export interface UnsentPart extends UnsentMail { type: "unsent"; id: string }
+export interface UnsentMail { app: SourceId; account?: string; subject?: string; problem: SendProblem; code?: string }
+
 /** The private request belongs to the initiating Live tab. Chat only holds this receipt. */
 export interface LiveReviewPart {
   type: "live-review";
@@ -378,7 +383,7 @@ export interface LiveReviewPart {
   status: ApprovalPart["status"] | ConnectPart["status"];
 }
 
-export type Part = TextPart | ThinkingPart | ActivityPart | ApprovalPart | ConnectPart | LiveReviewPart | ArtifactPart | MemoryPart | LinkPart;
+export type Part = TextPart | ThinkingPart | ActivityPart | ApprovalPart | ConnectPart | LiveReviewPart | ArtifactPart | MemoryPart | LinkPart | UnsentPart;
 
 export type MessageStatus = "streaming" | "done" | "stopped" | "error";
 

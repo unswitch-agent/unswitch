@@ -1,7 +1,8 @@
 // Writes one message: an answer, a forwarded one or a new one. Pressing Send is the permission for exactly this message.
 import { Paperclip, Trash2 } from "lucide-react";
 import { Suspense, useId, useRef, useState } from "react";
-import { MAX_MAIL_TEXT, type OutgoingFile } from "@shared/page-changes";
+import { canKeepDraft, canRetry, type SendFailure, sendReasonKey, sendStatusKey, surelyUnsent } from "@shared/mail-send";
+import { keepsDrafts, MAX_MAIL_TEXT, type OutgoingMail } from "@shared/page-changes";
 import { type PageAccount, samePageAccount } from "@shared/pages";
 import type { DraftWords } from "@shared/screen";
 import { lazyImport } from "@/design/ErrorBoundary";
@@ -34,12 +35,16 @@ const kindOf = (key: string) => Object.entries(KINDS).find(([start]) => key.spli
 
 /** What a refusal means, for the person. */
 const PROBLEMS = { 403: "change.notAllowed", 404: "change.gone", 409: "write.unsure", 413: "write.tooLarge", 422: "write.secret" } as const;
-function problemOf(err: unknown, t: PageT): string {
+function problemOf(err: unknown, t: PageT, draft = false): string {
   const status = err instanceof ApiError ? err.status : undefined;
   if (status === 0 && err instanceof Error) return err.message;
+  if (draft && (status === 400 || status === 409)) return t("write.draftUnsure");
   const known = Object.entries(PROBLEMS).find(([code]) => Number(code) === status);
   return t(known?.[1] ?? "write.refused");
 }
+
+/** What went wrong is said at the top, and the buttons are at the bottom. */
+const reveal = (notice: Element | null) => notice?.scrollIntoView?.({ block: "nearest" });
 
 export function MailEditor({ draft, title, say, accounts: offered, onClose }: { draft: MailDraft; title: string; /** What the person asked for aloud. It goes over what was left behind. */ say?: DraftWords; accounts: readonly ShownAccount[]; onClose: () => void }) {
   const app = useT(), t = usePageT();
@@ -50,6 +55,8 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
   const [opened] = useState(() => fields.words ?? draft.start);
   const [copies, setCopies] = useState(!!(fields.cc || fields.bcc));
   const [problem, setProblem] = useState<string>();
+  /** Why the last try did not go out. It goes away once the message is changed. */
+  const [failed, setFailed] = useState<SendFailure>();
   const [busy, setBusy] = useState(false);
   const [dropping, setDropping] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -70,6 +77,7 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
     put(part);
     unsent.set(draft.key, newest.current);
     setProblem(undefined);
+    setFailed(undefined);
   };
   const attach = (more: Iterable<File>) => { const chosen = [...more]; if (chosen.length) change({ files: withFiles(files, chosen) }); };
   const tooMuch = filesProblem(files, account?.app, t);
@@ -85,42 +93,46 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
     }
     return text.length > MAX_MAIL_TEXT ? t("write.tooLarge") : undefined;
   };
-  /** Says what became of it. */
-  const send = async (): Promise<string | undefined> => {
+  /** Hands this message with its files to `work`, and says what became of it. */
+  const handIn = async (work: (mail: OutgoingMail, here: () => boolean) => Promise<string | undefined>, asDraft = false): Promise<string | undefined> => {
     if (!account || !ready || locked.current) return;
     const why = notYet();
     if (why) { setProblem(why); return why; }
     lock(true);
     setProblem(undefined);
     const here = sameSession();
-    let sending: OutgoingFile[];
-    try { sending = await handOver(files); }
-    catch (err) {
-      // A file that was moved or deleted since it was chosen can't be read any more. That is not the account's doing.
-      const gone = err instanceof ApiError ? problemOf(err, t) : t("write.filesGone");
-      setProblem(gone);
-      lock(false);
-      return gone;
-    }
+    const stop = (words: string) => { setProblem(words); lock(false); return words; };
+    let sending: OutgoingMail["files"];
+    // A file that was moved or deleted since it was chosen can't be read any more. That is not the account's doing.
+    try { sending = await handOver(files); } catch (err) { return stop(err instanceof ApiError ? problemOf(err, t) : t("write.filesGone")); }
     if (!here()) return;
     try {
-      const { missed, missedBlind } = await pageApi.sendMail({ account, to: to.trim(), cc: cc.trim(), bcc: bcc.trim(), subject: subject.trim(), text, ...(html ? { html } : {}), ...(sending.length ? { files: sending } : {}),
-        ...(draft.answers ? { answers: draft.answers } : {}), ...(draft.original && original ? { forwards: draft.original.ref } : {}) });
-      if (!here()) return;
-      unsent.delete(draft.key);
-      const addresses = missed?.join(", ") ?? "", short = !!missed || !!missedBlind;
-      const done = missedBlind ? t(missed ? "write.missedBoth" : "write.missedBlind", { addresses, count: missedBlind }) : missed ? t("write.missed", { addresses }) : t("write.sent");
-      useApp.getState().toast(done, short ? "bad" : "ok");
-      onClose();
-      // Voice says a problem that is shown like this one by itself.
-      return short ? undefined : done;
-    } catch (err) {
-      const refused = problemOf(err, t);
-      setProblem(refused);
-      lock(false);
-      return refused;
-    }
+      return await work({ account, to: to.trim(), cc: cc.trim(), bcc: bcc.trim(), subject: subject.trim(), text, ...(html ? { html } : {}), ...(sending.length ? { files: sending } : {}),
+        ...(draft.answers ? { answers: draft.answers } : {}), ...(draft.original && original ? { forwards: draft.original.ref } : {}) }, here);
+    } catch (err) { return stop(problemOf(err, t, asDraft)); }
   };
+  const finish = (words: string, tone: "ok" | "bad" = "ok") => { unsent.delete(draft.key); useApp.getState().toast(words, tone); onClose(); };
+  const send = () => handIn(async (mail, here) => {
+    setFailed(undefined);
+    const answer = await pageApi.sendMail(mail);
+    if (!here()) return;
+    if (!answer.ok) {
+      setFailed(answer);
+      lock(false);
+      return `${app(sendStatusKey(answer.failure))}. ${app(sendReasonKey(mail.account.app, answer.failure))}`;
+    }
+    const { missed, missedBlind } = answer, addresses = missed?.join(", ") ?? "", short = !!missed || !!missedBlind;
+    const done = missedBlind ? t(missed ? "write.missedBoth" : "write.missedBlind", { addresses, count: missedBlind }) : missed ? t("write.missed", { addresses }) : t("write.sent");
+    finish(done, short ? "bad" : "ok");
+    // Voice says a problem that is shown like this one by itself.
+    return short ? undefined : done;
+  });
+  const keep = () => handIn(async (mail, here) => {
+    await pageApi.keepDraft(mail);
+    if (here()) finish(app("mail.send.draftKept"));
+    return undefined;
+  }, true);
+  const again = !!failed && canRetry(failed.failure), canKeep = !!failed && !!account && keepsDrafts(account.app) && canKeepDraft(failed.failure);
 
   const box = useRef<HTMLDivElement>(null), pen = useRef<Pen>(null);
   /** Sending by voice takes a Yes to exactly this message, with every address and all of its words in view. */
@@ -173,14 +185,22 @@ export function MailEditor({ draft, title, say, accounts: offered, onClose }: { 
     <Modal open onOpenChange={open => { if (!open && !busy) onClose(); }} title={title} size="lg"
       footer={<>
         <Button variant="ghost" className="mr-auto" disabled={busy} icon={<Trash2 className="size-4" aria-hidden />} onClick={discard}>{t("write.discard")}</Button>
-        <Button disabled={busy} onClick={onClose}>{app("common.close")}</Button>
-        <Button variant="primary" loading={busy} disabled={!ready} onClick={() => void send()}>{t("write.send")}</Button>
+        {canKeep ? <Button disabled={busy || !ready} onClick={() => void keep()}>{app("mail.send.keepDraft")}</Button> : <Button disabled={busy} onClick={onClose}>{app("common.close")}</Button>}
+        <Button variant="primary" loading={busy} disabled={!ready} onClick={() => void send()}>{again ? app("mail.send.retry") : t("write.send")}</Button>
       </>}>
       <div ref={box} className="mail-write grid grid-cols-[minmax(0,1fr)] gap-4" data-dropping={dropping || undefined}
         onDragOver={event => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); setDropping(true); }}
         onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); }}
         onDrop={event => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); setDropping(false); attach(event.dataTransfer.files); }}>
-        {problem && <Notice tone="warn"><span role="alert" className="[overflow-wrap:anywhere]">{problem}</span></Notice>}
+        {problem && <div ref={reveal}><Notice tone="warn"><span role="alert" className="[overflow-wrap:anywhere]">{problem}</span></Notice></div>}
+        {failed && account && (
+          <div ref={reveal}>
+            <Notice tone="warn" title={app(sendStatusKey(failed.failure))}>
+              <span role="alert" className="block [overflow-wrap:anywhere]">{app(sendReasonKey(account.app, failed.failure))}{again && !surelyUnsent(failed.failure) && ` ${app("mail.send.twice")}`}</span>
+              {failed.code && <span className="mt-1 block text-xs text-ink-3">{app("mail.send.code", { code: failed.code })}</span>}
+            </Notice>
+          </div>
+        )}
         <fieldset disabled={busy} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
           {!draft.account && (accounts.length > 1 || !account) && (
             <Field label={t("write.from")} htmlFor={`${field}-from`} error={!account && t("write.fromGone")}>

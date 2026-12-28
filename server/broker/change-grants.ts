@@ -47,7 +47,8 @@ function mailChange(args: Record<string, unknown>, op: unknown, kind: ActionKind
   // Files taken from another message were not part of the saved choice.
   if (op === "send" && args.forward !== undefined) return;
   if (op === "send") return recipientSendScopes([args.to, args.cc, args.bcc]).flatMap(s => scoped(s.effect, s.target) ?? []);
-  if (op === "draft") return scoped("folderDraft", folder);
+  // The choice was made for words. A file is reviewed each time, because a shared folder shows it to others.
+  if (op === "draft") return args.attachments === undefined && args.forward === undefined ? scoped("folderDraft", folder) : undefined;
   if (op === "delete") return args.permanently_delete === true ? scoped("deleteMail", null) : scoped("trashMail", folder);
   if (op !== "update") return;
   if (!placement) return [{ kind }];

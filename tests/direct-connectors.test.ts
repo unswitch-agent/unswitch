@@ -19,7 +19,6 @@ const { buildDirectMailTools, validateLoopbackHost } = await import("../server/c
 const { parseSafeRecipients } = await import("../shared/mail-address.ts");
 const { resolveMailEndpoints, validateMailHeaderValue, validateMessageId } = await import("../server/connectors/direct/mail-rules.ts");
 const {
-  buildSafeRfc822,
   MAX_INLINE_MAIL_BYTES,
   readMailBodies,
   readMailBody,
@@ -355,18 +354,23 @@ describe("direct local connectors (iCloud, Proton Mail, Yahoo Mail)", () => {
     ]);
     assert.equal(validateMessageId("<msg-123@example.com>"), "<msg-123@example.com>");
 
-    const raw = await buildSafeRfc822({
+    const { rawMail } = await import("../server/broker/mail-submission.ts");
+    const raw = await rawMail({
       from: "alice@icloud.com",
-      to: ["bob@example.com"],
-      cc: ["carol@example.com"],
+      to: parseSafeRecipients("bob@example.com", "to", true),
+      cc: parseSafeRecipients("carol@example.com", "cc"),
+      bcc: parseSafeRecipients("dave@example.com", "bcc"),
       subject: "Quarterly Update",
-      body: "Hi Bob,\nHere are the numbers.",
+      text: "Hi Bob,\nHere are the numbers.",
+      attachments: [{ filename: "numbers.csv", contentType: "text/csv", content: Buffer.from("a,b\n1,2\n") }],
     });
     const text = raw.toString("utf8");
     assert.match(text, /^From: alice@icloud\.com\r\n/m);
     assert.match(text, /^To: bob@example\.com\r\n/m);
     assert.match(text, /^Cc: carol@example\.com\r\n/m);
     assert.match(text, /^Subject: Quarterly Update\r\n/m);
+    assert.match(text, /^Bcc: dave@example\.com\r\n/m, "a draft keeps its blind copies");
+    assert.match(text, /filename=numbers\.csv[\s\S]*YSxiCjEsMgo=/);
   });
 
   it("validates iCloud CalDAV URLs strictly to *.icloud.com HTTPS and round-trips VEVENT .ics payloads", () => {

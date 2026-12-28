@@ -13,7 +13,7 @@ type Tokens = Record<string, string>;
 type Rgb = [number, number, number];
 
 const read = (file: string) => readFileSync(new URL(`../src/design/${file}`, import.meta.url), "utf8");
-const [base, colors] = [read("tokens.css"), read("colors.css")];
+const [base, colors, ground] = ["tokens.css", "colors.css", "ground.css"].map(read);
 
 /** What the rule with exactly this selector sets. */
 function tokens(css: string, selector: string): Tokens {
@@ -53,6 +53,15 @@ function fromOklab([L, a, b]: Rgb): Rgb {
 }
 /** The quieter text on a tile: color-mix(in oklab, <text> 84%, <fill>). */
 const softened = (text: Rgb, fill: Rgb) => fromOklab(oklab(text).map((c, i) => c * 0.84 + oklab(fill)[i] * 0.16) as Rgb);
+/** A color as the browser works it out from the tokens. */
+function solve(value: string, now: Tokens): Rgb {
+  const name = /^var\(--([\w-]+)\)$/.exec(value)?.[1];
+  if (name) return solve(now[name], now);
+  const mix = /^color-mix\(in oklab, (.+) (\d+)%, (.+)\)$/.exec(value);
+  if (!mix) return linear(value.replace(/^#(\w)(\w)(\w)$/, "#$1$1$2$2$3$3"));
+  const share = Number(mix[2]) / 100, second = oklab(solve(mix[3], now));
+  return fromOklab(oklab(solve(mix[1], now)).map((c, i) => c * share + second[i] * (1 - share)) as Rgb);
+}
 const distance = (a: string, b: string) => Math.hypot(...oklab(linear(a)).map((c, i) => c - oklab(linear(b))[i]));
 
 const PAGES = ["bg", "surface", "raised", "sunken"];
@@ -82,13 +91,25 @@ for (const color of THEME_COLORS) for (const theme of ["light", "dark"] as const
   });
 }
 
+for (const color of THEME_COLORS) for (const theme of ["light", "dark"] as const) {
+  it(`keeps words straight on the ground readable in ${color}, ${theme}`, () => {
+    // In light, too, the ground is dark, so words on it have colors of their own.
+    const now = { ...look(color, theme), ...(theme === "light" ? tokens(ground, '[data-ground="deep"]:not([data-theme="dark"]) .canvas') : {}) };
+    const poor = [...["ink", "ink-2", "ink-3", "accent", "ok", "warn", "bad"].flatMap(text => ["ground", "ground-2"].map(fill => [text, fill])), ["accent-ink", "accent"]].flatMap(([text, fill]) => {
+      const ratio = contrast(solve(now[text], now), solve(now[fill], now));
+      return ratio < 4.5 ? [`${text} on ${fill}: ${ratio.toFixed(2)}`] : [];
+    });
+    assert.deepEqual(poor, []);
+  });
+}
+
 it("changes the same tokens in every color, and all of them again in the dark", () => {
   const known = { ...tokens(base, ":root"), ...tokens(base, '[data-theme="dark"]') };
   const names = Object.keys(light("teal")).sort();
   const darkNames = Object.keys(dark("teal")).sort();
   assert.deepEqual(names.filter(name => !darkNames.includes(name)), [], "the light block would show through in the dark");
   assert.deepEqual(darkNames.filter(name => !(name in known)), []);
-  for (const name of ["bg", "ink", "accent", "tile-accent", "tile-deep", "tile-tint", "shape", "shape-2", "shadow-color", "scrim"]) assert.ok(names.includes(name), name);
+  for (const name of ["bg", "ink", "accent", "tile-accent", "tile-deep", "tile-tint", "ground", "ground-2", "shadow-color", "scrim"]) assert.ok(names.includes(name), name);
   for (const color of others) {
     assert.deepEqual(Object.keys(light(color)).sort(), names, color);
     assert.deepEqual(Object.keys(dark(color)).sort(), darkNames, color);
@@ -121,11 +142,11 @@ it("shows the chosen look before the first paint", t => {
     runInNewContext(script, { localStorage, matchMedia: () => ({ matches: false }), document: { documentElement: { dataset }, querySelector: () => null } });
     return { ...dataset };
   };
-  assert.deepEqual(start(), { theme: "light", color: "blue", text: "default" });
-  keepLook({ theme: "dark", color: "teal", text: "large" });
-  assert.deepEqual(start(), { theme: "dark", color: "teal", text: "large" });
+  assert.deepEqual(start(), { theme: "light", color: "blue", text: "default", ground: "deep" });
+  keepLook({ theme: "dark", color: "teal", text: "large", ground: "wall" });
+  assert.deepEqual(start(), { theme: "dark", color: "teal", text: "large", ground: "wall" });
   // Encrypted browser data opens only after the first paint, so the look can't move there.
-  for (const key of [STORAGE_KEYS.theme, STORAGE_KEYS.color, STORAGE_KEYS.text]) assert.ok(!ENCRYPTED_KEYS.includes(key), key);
+  for (const key of [STORAGE_KEYS.theme, STORAGE_KEYS.color, STORAGE_KEYS.text, STORAGE_KEYS.ground]) assert.ok(!ENCRYPTED_KEYS.includes(key), key);
   assert.ok(ENCRYPTED_KEYS.includes(STORAGE_KEYS.voice));
 });
 
