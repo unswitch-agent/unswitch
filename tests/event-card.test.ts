@@ -46,6 +46,9 @@ async function asked(tools: ToolSpec[], name: string, args: Record<string, unkno
   } finally { session.stop(); }
 }
 
+/** The check on outgoing data is not what these cards are about. It takes some of the random event ids for private numbers. */
+const trust = (id: "caldav-calendar" | "mac-calendar") => { user(LOCAL_USER).connections.find(({ app }) => app === id)!.disclosurePolicy = "trust"; };
+
 /** One event on a CalDAV server, and what is written over it. */
 async function calendarWith(t: TestContext, ...properties: string[]) {
   resetUser(LOCAL_USER);
@@ -64,6 +67,7 @@ async function calendarWith(t: TestContext, ...properties: string[]) {
   } });
   t.after(() => { clearCalDavCaches(); broker.close(); });
   await upsertDirectSecretAsync(LOCAL_USER, { app: "caldav-calendar", email: owner, password: "fixture-secret", caldavUrl: base });
+  trust("caldav-calendar");
   const tools = buildCalDavCalendarTools();
   const days = { start: "2037-01-01T00:00:00Z", end: "2037-02-28T00:00:00Z" };
   return { written, async change(name: "edit" | "delete" | "create", args: Record<string, unknown>, expand_recurring = false, decision?: "deny") {
@@ -202,6 +206,7 @@ it("shows Mac Calendar changes as the Mac saves them, in every language", async 
   t.mock.method(MacCalendar.prototype, "available", () => true);
   const enroll = mockMacCalendarEnrollment(t, broker.client);
   await enroll("Work");
+  trust("mac-calendar");
   const event = { key: "b".repeat(64), version: "a".repeat(64), summary: "Design review", start: "2037-01-22T13:00:00Z", end: "2037-01-22T13:45:00Z", location: "Room 2", editable: true };
   const sent: Record<string, unknown>[] = [];
   t.mock.method(MacCalendar.prototype, "run", async (request: Record<string, unknown>) => request.op === "list" ? { events: [event] } : (sent.push(request), { ok: true }));
