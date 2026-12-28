@@ -7,6 +7,7 @@ import { acceptDecisionClick } from "@/lib/decisionGuard";
 import { useLocale, useT } from "@/lib/i18n";
 import { accountChangeLabel } from "@/features/connections/shared";
 import { useApp } from "@/lib/store";
+import { EventReviewCard } from "./EventReviewCard";
 import { AttachmentNote, changeReach, RememberPermission } from "./ApprovalPermissionChoice";
 
 const isSiteUse = (value: string): value is BrowserSiteUse => BROWSER_SITE_USES.some(use => use === value);
@@ -59,6 +60,7 @@ function PermissionScope({ permission }: { permission: DispatchPermission }) {
   const { provider, model, purpose, account, category, task } = permission;
   const appName = useApp(s => permission.changes && s.connections.find(c => c.app === permission.changes?.app)?.name);
   const name = useApp(s => task && s.schedules.find(item => item.id === task)?.name);
+  if (permission.event) return <EventReviewCard event={permission.event} request={category} />;
   if (permission.onceOnly) return (
     <bdi className="block whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{category}</bdi>
   );

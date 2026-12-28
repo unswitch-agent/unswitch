@@ -89,6 +89,7 @@ export async function dispatchVaultAndConnectorsRpc(
     await deps.transactions.confirm("Remove stored credentials", { operation: method, app: params.app }, ctx.abort.signal, grants.unattended);
     // Do not make credential erasure depend on an unrelated vault write.
     grants.invalidate();
+    deps.transactions.events.clear();
   }
   switch (method) {
     case "vault.status":
@@ -425,7 +426,11 @@ export async function dispatchVaultAndConnectorsRpc(
         () => deps.webPolicy.protectInstalled(["mac-calendar"])) };
     case "direct.macCalendarOp":
       return { handled: true, result: await deps.direct.withAccount("mac-calendar", params, ctx,
-        () => deps.direct.directMacCalendarOp(params, ctx.abort.signal)) };
+        async () => {
+          const answer = await deps.direct.directMacCalendarOp(params, ctx.abort.signal);
+          deps.transactions.events.seen(params, answer);
+          return answer;
+        }) };
     case "direct.googleCalendarAvailable":
       return { handled: true, result: { available: !deps.vault.locked && deps.direct.googleCalendar.available() } };
     case "direct.googleCalendarBegin":
@@ -488,16 +493,19 @@ export async function dispatchVaultAndConnectorsRpc(
       if (params.verifyCredentials !== undefined && !hasExplicitVerifyCredentials(params.verifyCredentials)) {
         throw new Error("iCloud calendar verification requires explicit email and app-specific password.");
       }
+      const app = params.app === "caldav-calendar" ? "caldav-calendar" : "icloud-calendar";
       const send = async () => {
         const answer = await deps.direct.directCaldavOp(params, ctx.abort.signal);
-        if (params.method === "GET") deps.transactions.pages.seen({ ...params, headers: calendarHeaders(params) }, answer);
+        const request = { ...params, app, headers: calendarHeaders(params) };
+        if (params.method === "GET") deps.transactions.pages.seen({ ...params, headers: request.headers }, answer);
+        if (!hasExplicitVerifyCredentials(params.verifyCredentials)) deps.transactions.events.seen(request, answer);
         return answer;
       };
       return {
         handled: true,
         result: await (hasExplicitVerifyCredentials(params.verifyCredentials)
           ? send()
-          : deps.direct.withAccount(params.app === "caldav-calendar" ? "caldav-calendar" : "icloud-calendar", params, ctx, send)),
+          : deps.direct.withAccount(app, params, ctx, send)),
       };
     }
 

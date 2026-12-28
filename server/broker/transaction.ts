@@ -19,6 +19,8 @@ import { ouraEnrollment } from "./provider-proxies.ts";
 import { composioGrantIdentity, digest } from "./read-scopes.ts";
 import type { AccountChanges } from "../../shared/account-changes.ts";
 import { directChange } from "./change-grants.ts";
+import type { EventReview } from "../../shared/event-review.ts";
+import { EventReviews, isCalendar } from "./event-review.ts";
 import { BrokerGrants, type PermissionUI } from "./grants.ts";
 import { PreparedConnectorRequests } from "./connector-requests.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
@@ -56,12 +58,15 @@ export function checkAttachment(content: Buffer, vault?: EncryptedVaultStore) {
   }
 }
 
+/** How long the exact request may be when the card also says what it changes. A person has to read any other one whole. */
+const LISTED_CHARS = 48_000;
+
 /** Show all significant fields or stop. Escape control characters even on a foreground terminal. */
-export function transactionPreview(operation: string, data: unknown) {
+export function transactionPreview(operation: string, data: unknown, limit = 3000) {
   checkApplicationData(data);
   const visible = showInvisible(JSON.stringify(data)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
     ch => "⟨U+" + ch.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0") + "⟩");
-  if (visible.length > 3000) throw new Error("The operation is too large for review. Split it into smaller requests.");
+  if (visible.length > limit) throw new Error("The operation is too large for review. Split it into smaller requests.");
   return operation + "\n\n" + visible;
 }
 
@@ -165,6 +170,7 @@ export class TransactionReview {
   private connectorRequests = new WeakMap<Set<string>, PreparedConnectorRequests>();
   /** Changes the person just made on the Inbox or Calendar page, each good for one matching request. */
   readonly pages = new PageChanges();
+  readonly events = new EventReviews();
   private telebeeSettingsIntents = new Map<string, { expires: number; valid: () => boolean }[]>();
 
   clearTelebeeSettings() {
@@ -231,13 +237,14 @@ export class TransactionReview {
     this.connectorRequests = new WeakMap();
     this.telebeeSettingsIntents.clear();
     this.pages.clear();
+    this.events.clear();
     this.grants.invalidate();
   }
 
   async resolve(method: string, params: Record<string, unknown>, ctx: {
     ownedChildren: Set<string>; abort: AbortController; unattended: boolean;
     replyReview?: (target: unknown, text: string) => Promise<void>;
-    preparedId?: string; directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>) => Promise<void>;
+    preparedId?: string; directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>, account?: string) => Promise<void>;
   }) {
     if (method === "connector.prepare" || method === "connector.dispatch" || method === "connector.discard") {
       let requests = this.connectorRequests.get(ctx.ownedChildren);
@@ -251,7 +258,7 @@ export class TransactionReview {
       params = prepared.params;
       await this.connector(method, params, ctx.abort.signal, ctx.unattended, prepared.expires);
       ctx.abort.signal.throwIfAborted();
-      ctx.directReview = (effect, owner, payload) => this.direct(effect, payload, owner, ctx.abort.signal, ctx.unattended, prepared.expires);
+      ctx.directReview = (effect, owner, payload, account) => this.direct(effect, payload, owner, ctx.abort.signal, ctx.unattended, prepared.expires, account);
       ctx.replyReview = (target, text) => this.confirm(prepared.method, { target, text }, ctx.abort.signal, ctx.unattended, prepared.expires);
     } else throw new Error("Unknown connector operation.");
 
@@ -278,7 +285,8 @@ export class TransactionReview {
   }
 
   /** Resolves to true when saved choices covered the change, so nobody was asked. */
-  private async review(operation: string, value: unknown, signal: AbortSignal, unattended: boolean, expires = Date.now() + 90_000, changes?: AccountChanges[]) {
+  private async review(operation: string, value: unknown, signal: AbortSignal, unattended: boolean, expires = Date.now() + 90_000, changes?: AccountChanges[],
+    describe?: () => EventReview | undefined) {
     const alone = unattended || this.grants.unattended;
     if (alone && !changes) throw new Error(PERSON_REQUIRED);
     this.inspect(value);
@@ -294,8 +302,10 @@ export class TransactionReview {
     const deadline = AbortSignal.timeout(Math.max(0, expires - Date.now()));
     const covered = this.grants.coversChange(changes);
     if (!covered && alone) this.grants.refuseChange();
-    if (!covered)
-      await this.host.confirmTransaction(transactionPreview(operation, value), AbortSignal.any([signal, deadline]));
+    if (!covered) {
+      const event = describe?.();
+      await this.host.confirmTransaction(transactionPreview(operation, value, event && LISTED_CHARS), AbortSignal.any([signal, deadline]), event);
+    }
     current();
     await authorizeProviderSend();
     current();
@@ -450,7 +460,7 @@ export class TransactionReview {
   }
 
   async direct(effect: string, params: Record<string, unknown>, owner: string | undefined, signal: AbortSignal,
-    unattended: boolean, expires: number) {
+    unattended: boolean, expires: number, account?: string) {
     const data = { account: owner, request: withoutFiles(params, this.vault) }, forPage = isRecord(params.mac) && isForPage(params.mac);
     if (effect === "read") {
       // Notes and guests of the Mac's calendar are for the person who opened the event, never for a chat or a task.
@@ -466,6 +476,7 @@ export class TransactionReview {
     if (await this.clicked(() => this.pages.direct(effect, data.request, owner))) return;
     if (forPage) throw new Error("Only a click on the Calendar page can change this.");
     const change = directChange(effect, params);
-    await this.review("Account operation · " + effect, data, signal, unattended, expires, change && [change]);
+    await this.review("Account operation · " + effect, data, signal, unattended, expires, change && [change],
+      isCalendar(params) ? () => this.events.describe(params, owner, account) : undefined);
   }
 }

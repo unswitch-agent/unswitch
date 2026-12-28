@@ -16,6 +16,7 @@ import type { BrowserAuthority } from "../browser-authority.ts";
 import { applyBrowserLogin } from "../browser-logins.ts";
 import type { BrowserSessions } from "../browser-sessions.ts";
 import { isPageChange } from "../page-changes.ts";
+import { isPermissionAnswer, MAX_PERMISSION_ANSWER_BYTES } from "../../../shared/dispatch-permissions.ts";
 import type { TransactionReview } from "../transaction.ts";
 import { LiveOwnerLeases } from "../live-owner-leases.ts";
 import type { DirectAccounts } from "../direct-accounts.ts";
@@ -181,7 +182,7 @@ export class BrokerSignedActionGate {
       (params.method === "POST" && pathname === "/api/plugins/telebee/groups") ||
       (params.method === "PATCH" && /^\/api\/plugins\/telebee\/groups\/[^/]+$/.test(pathname));
     const chatSend = params.method === "POST" && /^\/api\/chats\/([\w-]+)\/messages$/.exec(pathname);
-    const maxSignedBytes = chatSend || isPageChange(String(params.method), pathname) ? MAX_STANDARD_BODY_BYTES : isMcpEnroll || isTelebeeGroupWrite ? 65_536 : 16_384;
+    const maxSignedBytes = chatSend || isPageChange(String(params.method), pathname) ? MAX_STANDARD_BODY_BYTES : isPermissionAnswer(String(params.method), pathname) ? MAX_PERMISSION_ANSWER_BYTES : isMcpEnroll || isTelebeeGroupWrite ? 65_536 : 16_384;
     const hasVerifiedBody =
       typeof params.signedBody === "string" &&
       Buffer.byteLength(params.signedBody) <= maxSignedBytes &&

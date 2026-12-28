@@ -8,7 +8,7 @@ import { isRecord } from "../../shared/record.ts";
 import { appForSlug } from "../connectors/composio/toolkits.ts";
 import type { AccountChanges } from "../../shared/account-changes.ts";
 import { ChangeGrants } from "./change-grants.ts";
-import type { DispatchPermission, DispatchPermissions, DispatchChoice, ReadReceipt } from "../../shared/dispatch-permissions.ts";
+import { MAX_PERMISSION_ANSWER_BYTES, type DispatchPermission, type DispatchPermissions, type DispatchChoice, type ReadReceipt } from "../../shared/dispatch-permissions.ts";
 import { OPENBUDGET_READS, openBudgetPolicyKey, validateOpenBudgetRequest } from "../connectors/openbudget-operations.ts";
 import { OPENBUDGET_VAULT_KEY } from "../store/vault-paths.ts";
 import { randomUUID } from "node:crypto";
@@ -183,18 +183,18 @@ export class BrokerGrants {
   }
 
   // Exact actions share the signed inline queue. Only a change the broker classified itself can offer to be remembered.
-  async reviewOnce(message: string, signal: AbortSignal) {
+  async reviewOnce(message: string, signal: AbortSignal, event?: DispatchPermission["event"]) {
     const request = this.requests.getStore();
     if (!request || request.unattended || this.vault.locked) throw new Error("This operation requires a person.");
     const { offer } = request;
     delete request.offer;
     const card: DispatchPermission = {
       ...(offer ? { changes: { app: offer.app, list: offer.changes }, ...(offer.schedules ? { reach: EVERYWHERE } : {}) } : {}),
-      id: randomUUID(), onceOnly: true, provider: "Unswitch", purpose: "Review", category: message,
+      id: randomUUID(), onceOnly: true, provider: "Unswitch", purpose: "Review", category: message, ...(event ? { event } : {}),
       ...(request.chatId ? { chatId: request.chatId } : {}),
       ...(request.task ? { task: request.task.split(".")[0] } : {}),
     };
-    if (Buffer.byteLength(JSON.stringify(card)) > 15000) throw new Error("The request is too large for review.");
+    if (Buffer.byteLength(JSON.stringify(card)) > (event ? MAX_PERMISSION_ANSWER_BYTES - 1000 : 15000)) throw new Error("The request is too large for review.");
     const operation: Promise<void> = this.pending.then(async () => {
       signal.throwIfAborted();
       this.check(request);

@@ -13,6 +13,7 @@ import { showInvisible } from "../connectors/review-card.ts";
 import { LIVE_DELEGATE_DISPLAY_NAME } from "../desktop/live-models.ts";
 import { inside } from "../files/paths.ts";
 import { verifyFolder } from "../files/picker.ts";
+import type { EventReview } from "../../shared/event-review.ts";
 import { readBrokerRecord, writeBrokerRecord } from "../store/broker-records.ts";
 import { pickEnv } from "./child-env.ts";
 import { sameSecret } from "./protocol.ts";
@@ -579,7 +580,7 @@ export async function pinFolderBounded(
 
 export interface HostPermissionsOptions {
   onDesktopConfirmation?: (pending: boolean) => void;
-  reviewAction?: (message: string, signal: AbortSignal) => Promise<void>;
+  reviewAction?: (message: string, signal: AbortSignal, event?: EventReview) => Promise<void>;
   pinFolder?: FolderPinFn;
   pinTimeoutMs?: number;
   /** Replaces `verifyFolder` where shared folders are not on this file system (Windows). */
@@ -1038,7 +1039,7 @@ export class HostPermissions {
     if (observation ? !this.observerPolicy.prompt : !this.desktopEnabled) throw new Error("Computer Use is paused or disabled.");
     return this.confirmTransaction(message, signal);
   }
-  async confirmTransaction(message: string, cancellation?: AbortSignal) {
+  async confirmTransaction(message: string, cancellation?: AbortSignal, event?: EventReview) {
     const timeout = AbortSignal.timeout(90_000);
     const signal = cancellation ? AbortSignal.any([timeout, cancellation]) : timeout;
     const review = this.options?.reviewAction ?? this.testConfirm;
@@ -1050,7 +1051,7 @@ export class HostPermissions {
     try {
       this.options?.onDesktopConfirmation?.(true);
       await this.invalidateDesktop();
-      await this.guardedReview(() => review(message, signal));
+      await this.guardedReview(() => review(message, signal, event));
     } finally {
       this.desktopConfirming = false;
       this.pendingDesktopConfirm = null;

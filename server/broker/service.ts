@@ -292,7 +292,7 @@ export class BrokerServer {
       },
       {
         onDesktopConfirmation: (pending) => this.geminiLive.setHostConfirming(pending),
-        reviewAction: (message, signal) => this.transactions.grants.reviewOnce(message, signal),
+        reviewAction: (message, signal, event) => this.transactions.grants.reviewOnce(message, signal, event),
         ...this.windowsFolders?.permissionHooks,
         ...(process.env.NODE_ENV === "test" ? { pinTimeoutMs: opts.hostPinTimeoutMs, ...(opts.hostPinFolder ? { pinFolder: opts.hostPinFolder } : {}) } : {}),
       },
@@ -618,7 +618,7 @@ export class BrokerServer {
       preparedId?: string;
       unattended: boolean;
       replyReview?: (target: unknown, text: string) => Promise<void>;
-      directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>) => Promise<void>;
+      directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>, account?: string) => Promise<void>;
     },
   ): Promise<unknown> {
     if (method.startsWith("connector.")) {

@@ -387,7 +387,7 @@ export class DirectAccounts {
   }
 
   async withAccount<T>(app: DirectAppId, params: Record<string, unknown>,
-    ctx: { preparedId?: string; authority?: string; directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>) => Promise<void> }, work: () => Promise<T>): Promise<T> {
+    ctx: { preparedId?: string; authority?: string; directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>, account?: string) => Promise<void> }, work: () => Promise<T>): Promise<T> {
     const check = () => {
       const account = this.directReadAll().find(a => a.app === app && a.id === params.accountId);
       if (app === "mac-calendar" && (!account || account.connectedAt !== params.connectedAt)) {
@@ -416,7 +416,8 @@ export class DirectAccounts {
       throw new Error("This account operation requires a matching direct connector authorization.");
     }
     if (!ctx.directReview) throw new Error("Missing broker review for this account operation.");
-    await ctx.directReview(effect, owner, { ...params, app, ...(!mail && !dropbox && owner !== undefined ? { headers: calendarHeaders(params) } : {}) });
+    await ctx.directReview(effect, owner, { ...params, app, ...(!mail && !dropbox && owner !== undefined ? { headers: calendarHeaders(params) } : {}) },
+      this.directListPublicAccounts(app).find(({ id }) => id === params.accountId)?.label);
     // Check before even refreshing a token. The same callback and enrollment
     // remain in force for discovery, authentication and every pending send.
     return withCredentialCheck(check, async () => {

@@ -1,87 +1,21 @@
 // The card for a calendar change: what the person reads, and that it is what the calendar is then sent.
 import assert from "node:assert/strict";
-import { after, it, type TestContext } from "node:test";
-import { MacCalendar } from "../server/broker/mac-calendar.ts";
+import { after, it } from "node:test";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
-import { buildCalDavCalendarTools, clearCalDavCaches } from "../server/connectors/direct/caldav.ts";
 import { occurrences } from "../server/connectors/direct/calendar-occurrences.ts";
-import { buildMacCalendarTools, clearMacCalendarCaches } from "../server/connectors/direct/mac-calendar.ts";
-import { upsertDirectSecretAsync } from "../server/connectors/direct/store.ts";
-import { eventTime } from "../server/connectors/event-card.ts";
-import type { ToolSpec } from "../server/core/tools.ts";
-import { RunSession } from "../server/engine/session.ts";
+import { eventTime } from "../shared/event-time.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { SUPPORTED_LOCALES } from "../shared/brand.ts";
-import type { ApprovalPart, Chat } from "../shared/types.ts";
+import type { ApprovalPart } from "../shared/types.ts";
 import { approvalPrompt } from "../src/features/voice/voiceApproval.ts";
 import { translate, uiCatalog } from "../src/locales/index.ts";
-import { startTestBroker } from "./helpers/broker-harness.ts";
-import { mockMacCalendarEnrollment } from "./helpers/mac-calendar.ts";
-import { waitsForApproval } from "./helpers/wait-for-approval.ts";
+import { asked, calendarWith, macCalendarWith, owner, plain } from "./helpers/calendar-changes.ts";
 
 const { TZ } = process.env;
 process.env.TZ = "Europe/Berlin";
 after(() => { if (TZ === undefined) delete process.env.TZ; else process.env.TZ = TZ; });
 
-const owner = "owner@example.test", base = "https://calendar.example.test/work/", conflict = new Response(null, { status: 412 });
-/** Languages put a narrow space before PM. */
-const plain = (text: string) => text.replace(/\s/g, " ");
 const lines = (card: ApprovalPart) => card.fields.map(({ label, value }) => `${label}: ${plain(value)}`);
-const chat = (id: string): Chat => ({ id, title: "Fixture", createdAt: 1, updatedAt: 1, projectId: null, model: null, running: false, waiting: null,
-  pinned: false, memoryPaused: true, preview: "", privateSources: [] });
-
-/** Runs a tool up to its card, answers that, and gives both back. */
-async function asked(tools: ToolSpec[], name: string, args: Record<string, unknown>, decision: "approve" | "deny" = "approve") {
-  const session = new RunSession(LOCAL_USER, chat("event-chat"), { provider: "test", id: "test", name: "Test" }, tools);
-  try {
-    const work = session.callTool(name, name, args, AbortSignal.timeout(5_000));
-    let card: ApprovalPart | undefined;
-    while (await waitsForApproval(session, work)) {
-      const pending = session.current.parts?.find((part): part is ApprovalPart => part.type === "approval" && part.status === "pending");
-      assert.ok(pending);
-      if (pending.kind !== "read") card = structuredClone(pending);
-      session.decide({ partId: pending.id, decision: pending.kind === "read" ? "approve" : decision });
-    }
-    return { card, result: await work };
-  } finally { session.stop(); }
-}
-
-/** The check on outgoing data is not what these cards are about. It takes some of the random event ids for private numbers. */
-const trust = (id: "caldav-calendar" | "mac-calendar") => { user(LOCAL_USER).connections.find(({ app }) => app === id)!.disclosurePolicy = "trust"; };
-
-/** One event on a CalDAV server, and what is written over it. */
-async function calendarWith(t: TestContext, ...properties: string[]) {
-  resetUser(LOCAL_USER);
-  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Fixture//EN", "BEGIN:VEVENT", "UID:fixture", "DTSTAMP:20360101T000000Z", ...properties, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
-  const written: string[] = [];
-  const answer = (href: string, props: string) => new Response('<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>' + href +
-    "</d:href><d:propstat><d:prop>" + props + "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>", { status: 207 });
-  const broker = startTestBroker({ providerFetch: async (_url, init) => {
-    if (init?.method === "PROPFIND") return answer("/work/", "<d:resourcetype><c:calendar/></d:resourcetype><d:displayname>Team</d:displayname>");
-    if (init?.method === "GET") return new Response(ics, { headers: { etag: '"v1"' } });
-    if (init?.method === "PUT") { written.push(String(init.body)); return new Response(null, { status: 204 }); }
-    if (init?.method !== "REPORT") return conflict;
-    // A server that lists every occurrence leaves the rule out, and gives a length in place of an end.
-    const listed = String(init.body).includes("<c:expand") ? ics.replace(/RRULE:.*\r\n/, "RECURRENCE-ID:20370122T130000Z\r\n") : ics;
-    return answer("/work/fixture.ics", '<d:getetag>"v1"</d:getetag><c:calendar-data><![CDATA[' + listed + "]]></c:calendar-data>");
-  } });
-  t.after(() => { clearCalDavCaches(); broker.close(); });
-  await upsertDirectSecretAsync(LOCAL_USER, { app: "caldav-calendar", email: owner, password: "fixture-secret", caldavUrl: base });
-  trust("caldav-calendar");
-  const tools = buildCalDavCalendarTools();
-  const days = { start: "2037-01-01T00:00:00Z", end: "2037-02-28T00:00:00Z" };
-  return { written, async change(name: "edit" | "delete" | "create", args: Record<string, unknown>, expand_recurring = false, decision?: "deny") {
-    const { result } = await asked(tools, "caldav_calendar_list_events", { ...days, expand_recurring });
-    const edit_id = /edit_id: ([\da-f-]+)/.exec(result.text)?.[1];
-    assert.ok(edit_id, result.text);
-    const which = { edit: { edit_id }, delete: { event_href: base + "fixture.ics" }, create: {} }[name];
-    const answered = await asked(tools, `caldav_calendar_${name}_event`, { ...which, ...args }, decision);
-    assert.ok(answered.card, answered.result.text);
-    if (!decision && name !== "delete") assert.equal(answered.result.isError, false, answered.result.text);
-    return answered.card;
-  } };
-}
-
 const thursday = ["SUMMARY:Design review", "DTSTART:20370122T130000Z", "DTEND:20370122T134500Z"];
 const monday = { start: "2037-01-26T13:00:00Z", end: "2037-01-26T13:45:00Z" };
 const without = (rows: string[]) => rows.filter(row => !/^(?:Action|Account|Calendar|Sensitive change|Privacy check): /.test(row));
@@ -200,24 +134,7 @@ it("names the guests and who may hear about a change", async t => {
 });
 
 it("shows Mac Calendar changes as the Mac saves them, in every language", async t => {
-  resetUser(LOCAL_USER);
-  const broker = startTestBroker();
-  t.after(() => { clearMacCalendarCaches(); broker.close(); });
-  t.mock.method(MacCalendar.prototype, "available", () => true);
-  const enroll = mockMacCalendarEnrollment(t, broker.client);
-  await enroll("Work");
-  trust("mac-calendar");
-  const event = { key: "b".repeat(64), version: "a".repeat(64), summary: "Design review", start: "2037-01-22T13:00:00Z", end: "2037-01-22T13:45:00Z", location: "Room 2", editable: true };
-  const sent: Record<string, unknown>[] = [];
-  t.mock.method(MacCalendar.prototype, "run", async (request: Record<string, unknown>) => request.op === "list" ? { events: [event] } : (sent.push(request), { ok: true }));
-  const tools = buildMacCalendarTools();
-  const change = async (name: string, args: Record<string, unknown>) => {
-    const { result } = await asked(tools, "mac_calendar_list_events", { start: "2037-01-01T00:00:00Z", end: "2037-02-28T00:00:00Z" });
-    const event_id = /event_id: ([\da-f-]+)/.exec(result.text)?.[1];
-    const { card, result: { isError, text } } = await asked(tools, `mac_calendar_${name}_event`, name === "create" ? args : { event_id, ...args });
-    assert.ok(card && !isError, text);
-    return card;
-  };
+  const { change, event, sent } = await macCalendarWith(t);
   const local = { start: "2037-01-26T14:00:00+01:00", end: "2037-01-26T14:45:00+01:00" };
   const card = await change("edit", local);
   assert.deepEqual(without(lines(card)), ["Event: Design review", "Old time: Thursday, January 22, 2037, 2:00 to 2:45 PM", "New time: Monday, January 26, 2037, 2:00 to 2:45 PM", "Place: Room 2"]);

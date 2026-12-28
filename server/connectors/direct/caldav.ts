@@ -18,8 +18,9 @@ import { isPlainEmail, schedulingAudience, type SchedulingAudience } from "./cal
 export { isPlainEmail } from "./calendar-effect.ts";
 import type { ToolSpec } from "../../core/tools.ts";
 import { user } from "../../store/db.ts";
-import { buildEventCard, type EventTimes } from "../event-card.ts";
-import { written } from "./calendar-occurrences.ts";
+import type { EventTimes } from "../../../shared/event-time.ts";
+import { buildEventCard } from "../event-card.ts";
+import { eventTimes } from "./calendar-occurrences.ts";
 import { sourceForAccount } from "../access.ts";
 import {
   assertICloudEventUrl,
@@ -152,10 +153,9 @@ function componentEvents(components: ICAL.Component[], href: string, calendarNam
       return value.toString() + (tzid && !value.isDate && !value.toString().endsWith("Z") ? ` (${tzid})` : "");
     };
     const recurrence = [...component.getAllProperties("rrule"), ...component.getAllProperties("rdate")];
-    const zone = component.getFirstProperty("dtstart")?.getParameter("tzid"), endZone = component.getFirstProperty("dtend")?.getParameter("tzid") ?? zone;
     return {
       uid: event.uid, href, calendarName, summary: event.summary || "(untitled event)", start: date("dtstart") ?? "",
-      times: event.startDate instanceof ICAL.Time ? { start: written(event.startDate, zone), end: written(event.endDate, endZone), ...(typeof zone === "string" ? { zone } : {}) } : { start: "" },
+      times: eventTimes(component),
       end: date("dtend"), allDay: Boolean(event.startDate?.isDate), location: event.location, description: event.description,
       recurrence: recurrence.map(p => p.getValues().map(String).join(",")).join(";") || undefined, occurrence: date("recurrence-id"),
       attendees: event.attendees.map(attendee => {

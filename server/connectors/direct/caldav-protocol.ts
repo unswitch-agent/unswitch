@@ -100,7 +100,7 @@ export type CalendarRequest = ReturnType<typeof calendarRequest>;
 
 /** RFC 4918 §9.1 responses can carry both successful and failed properties.
  * Never associate an event or its version with a different response. */
-export function davResponses(secret: DirectAccountSecret, xml: string): XmlNode[] {
+export function davResponses(secret: Pick<DirectAccountSecret, "app">, xml: string): XmlNode[] {
   const root = parseDavXml(xml);
   if (secret.app === "icloud-calendar") return findAllTags(root, "response");
   const multi = directChildTag(root, "multistatus");

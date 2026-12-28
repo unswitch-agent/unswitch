@@ -1,4 +1,5 @@
 import type { AccountChange, AccountChanges } from "./account-changes.ts";
+import type { EventReview } from "./event-review.ts";
 import type { AppId, HealthProvider } from "./types/connections.ts";
 
 /** Internal receipt for synchronizing the matching policy after a signed broker decision. */
@@ -22,6 +23,8 @@ export interface DispatchPermission {
   reach?: "everywhere" | "schedules" | "pages";
   /** A one-use broker action. Category contains the complete, inspected preview. */
   onceOnly?: true;
+  /** What a one-use calendar change does, as the broker worked it out. Category still has the exact request. */
+  event?: EventReview;
   /** The account changes that Always allow saves, on a review that offers it, or that a saved row covers. */
   changes?: { app: AppId; list: AccountChange[] };
   /** The action waiting for this answer. Shown on the card only, never saved with a site permission. */
@@ -34,6 +37,9 @@ export interface DispatchPermission {
   /** Presentation only. Never persisted or used to authorize access. */
   chatId?: string;
 }
+/** A signed answer repeats the whole card. One about an event has the event's file, so it can be long. */
+export const isPermissionAnswer = (method: string, pathname: string) => method.toUpperCase() === "POST" && pathname === "/api/permissions/dispatch";
+export const MAX_PERMISSION_ANSWER_BYTES = 256 * 1024;
 export type DispatchChoice = "once" | "always" | "deny";
 export interface DispatchPermissions {
   pending: DispatchPermission | null;
