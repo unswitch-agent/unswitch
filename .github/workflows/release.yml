@@ -302,17 +302,32 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22.24.0'
+      # A failed or unclear lookup leaves `reused` unset, and the archive is then built.
+      - name: Reuse the latest release's CUDA archive when nothing in it changed
+        id: cuda-reuse
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          delay=5
+          for i in 1 2 3; do
+            if node scripts/reuse-cuda-archive.mjs "$RUNNER_TEMP/unswitch-cuda-linux-x64.tar.gz"; then exit 0; fi
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
+      # A tag reads only its own caches and those of main. Run this workflow on main to build a changed archive ahead of a release.
       - name: Restore CUDA local-llm archive cache
         id: cuda-cache
+        if: steps.cuda-reuse.outputs.reused != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/unswitch-cuda-linux-x64.tar.gz
           key: local-llm-cuda-v1-${{ hashFiles('server/local-llm/CMakeLists.txt', 'packaging/linux/build-cuda-runner.sh', 'shared/cuda-runner.mjs') }}
       - name: Build CUDA local-llm archive on cache miss
-        if: steps.cuda-cache.outputs.cache-hit != 'true'
+        if: steps.cuda-reuse.outputs.reused != 'true' && steps.cuda-cache.outputs.cache-hit != 'true'
         run: bash packaging/linux/build-cuda-runner.sh "$RUNNER_TEMP/unswitch-cuda-linux-x64.tar.gz"
       - name: Save CUDA local-llm archive cache
-        if: steps.cuda-cache.outputs.cache-hit != 'true'
+        if: steps.cuda-reuse.outputs.reused != 'true' && steps.cuda-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

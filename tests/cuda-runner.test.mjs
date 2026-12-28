@@ -5,7 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
 import { nvidiaCard } from "../cli/cuda-runner.mjs";
+import { CUDA_INPUTS } from "../scripts/reuse-cuda-archive.mjs";
 import { CUDA_FILES } from "../shared/cuda-runner.mjs";
 import { signedCheckout, signManifest } from "./helpers/release-signing.mjs";
 
@@ -159,6 +161,71 @@ describe("local models on an NVIDIA card", { skip: windows }, () => {
     assert.equal(await add(stageDir), "skipped", "a release without the archive");
     assert.deepEqual(downloads, []);
     assert.deepEqual(left(stageDir), []);
+  });
+
+  it("a release takes over the last archive only when it was made from the same files", async (t) => {
+    const dir = fixture(t);
+    const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args], { cwd, stdio: "pipe" });
+    const { root } = signedCheckout(dir);
+    for (const file of CUDA_INPUTS) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.copyFileSync(file, path.join(root, file));
+    }
+    const commit = () => {
+      git(root, "add", "-A", "-f");
+      git(root, "commit", "-q", "-m", "fixture");
+    };
+    git(root, "init", "-q");
+    commit();
+    git(root, "tag", "v0.2.0");
+
+    const archive = Buffer.from("the archive of v0.2.0");
+    const asset = { file: "unswitch-cuda-linux-x64.tar.gz", sha256: createHash("sha256").update(archive).digest("hex") };
+    let checkouts = 0;
+    /** Runs the script as the release workflow does: in a checkout that has only the commit it releases. */
+    const reuse = async ({ assets = { "cuda-linux-x64": asset }, served = archive, sign = signManifest } = {}) => {
+      const work = path.join(dir, `work-${++checkouts}`);
+      git(dir, "clone", "-q", "--depth=1", pathToFileURL(root).href, work);
+      const { reuseCudaArchive } = await import(pathToFileURL(path.join(work, "scripts/reuse-cuda-archive.mjs")).href);
+      const manifest = JSON.stringify({ repository: "unswitch-agent/unswitch", version: "0.2.0", tag: "v0.2.0", assets });
+      const files = {
+        "latest/download/release-manifest.json": manifest,
+        "latest/download/release-manifest.json.sig": sign(manifest),
+        [`download/v0.2.0/${asset.file}`]: served,
+      };
+      const asked = [];
+      const target = path.join(work, "archive.tar.gz");
+      const result = await reuseCudaArchive(target, {
+        cwd: work,
+        async fetchImpl(url) {
+          asked.push(String(url).split("/releases/")[1]);
+          return new Response(files[asked.at(-1)]);
+        },
+      }).catch((error) => ({ error: error.message }));
+      return { ...result, downloaded: asked.includes(`download/v0.2.0/${asset.file}`), kept: fs.existsSync(target) && fs.readFileSync(target, "utf8") };
+    };
+
+    fs.writeFileSync(path.join(root, "README.md"), "Something else changed.\n");
+    commit();
+    assert.deepEqual(await reuse(), { tag: "v0.2.0", downloaded: true, kept: "the archive of v0.2.0" });
+    assert.deepEqual(await reuse({ assets: {} }), { reason: "v0.2.0 has no CUDA archive", downloaded: false, kept: false });
+
+    const altered = await reuse({ served: Buffer.from("another archive") });
+    assert.match(altered.error, /SHA-256 verification failed/);
+    assert.equal(altered.kept, false);
+    const unsigned = await reuse({ sign: () => Buffer.alloc(384) });
+    assert.match(unsigned.error, /signature/);
+    assert.deepEqual([unsigned.downloaded, unsigned.kept], [false, false]);
+
+    for (const file of CUDA_INPUTS) {
+      const before = fs.readFileSync(path.join(root, file));
+      fs.appendFileSync(path.join(root, file), "\n");
+      commit();
+      assert.deepEqual(await reuse(), { reason: `${file} changed since v0.2.0`, downloaded: false, kept: false });
+      fs.writeFileSync(path.join(root, file), before);
+      commit();
+    }
+    assert.equal((await reuse()).tag, "v0.2.0", "a change that was taken back does not matter");
   });
 
   it("both installers add it to the verified release before they switch to it", () => {
