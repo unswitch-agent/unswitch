@@ -28,7 +28,11 @@ const Hub = lazyImport(() => import("./Hub"), (m) => m.Hub);
 const DockPage = lazyImport(() => import("@/features/canvas/DockPage"), (m) => m.DockPage);
 const SettingsPage = lazyImport(() => import("@/features/settings/SettingsPage"), (m) => m.SettingsPage);
 const CommandPalette = lazyImport(() => import("./CommandPalette"), (m) => m.CommandPalette);
+const PageApp = lazyImport(() => import("@/features/pin/PageApp"), (m) => m.PageApp);
 const VoiceMode = lazyImport(() => import("@/features/voice/VoiceMode"), (m) => m.VoiceMode);
+
+/** On every screen but the one that waits for the server, where loading it would fail and reload the page. */
+const pageApp = <OverlayErrorBoundary><Suspense fallback={null}><PageApp /></Suspense></OverlayErrorBoundary>;
 
 /** Keeps theme, theme color, text size, HTML lang, and document title synchronized with settings. */
 function useAppearance() {
@@ -244,13 +248,14 @@ export function App() {
     };
   }, []);
 
-  if (status === "locked") return <Splash locked pairingError={pairingError} />;
+  if (status === "locked") return <><Splash locked pairingError={pairingError} />{pageApp}</>;
   if (!hasData) return <Splash offline={status === "offline"} />;
 
   const routeResetKey = `${location.pathname}${location.search}`;
 
   return (
     <>
+      {pageApp}
       <ErrorBoundary resetKey={routeResetKey}>
         <Routes>
           <Route path="/setup" element={<Suspense fallback={<PageFallback />}><Setup /></Suspense>} />

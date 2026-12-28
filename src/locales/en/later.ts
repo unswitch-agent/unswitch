@@ -2304,6 +2304,7 @@ export const later = {
   "pin.how.safari": "In the menu bar, choose File > Add to Dock, then Add.",
   "pin.how.ios": "Press Share in your browser, then Add to Home Screen. Leave Open as Web App on.",
   "pin.how.android": "Open your browser's menu, then choose Install or Add to Home screen.",
+  "pin.old.android": "If it says the app is already installed, uninstall the old Unswitch app and try again. Removing only its icon is not enough.",
   "pin.how.chrome": "Open the Chrome menu (⋮), then choose Cast, save, and share > Install page as app.",
   "pin.how.edge": "Open the Edge menu (…), then choose More tools > Apps > Install this site as an app.",
   "pin.how.firefox": "At the end of the address bar, press the button that adds this page to the taskbar.",

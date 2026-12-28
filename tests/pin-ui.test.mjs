@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { act } from "react";
 import { ApiError } from "../src/lib/api.ts";
-import { $, api, app, main, named, open, openStart, press, until, visit, wait, window } from "./helpers/app-ui.mjs";
+import { $, api, app, builtIn, main, named, open, openStart, press, until, visit, wait, window } from "./helpers/app-ui.mjs";
 
 const APPLE = "AppleWebKit/605.1.15 (KHTML, like Gecko)", CHROMIUM = "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 const CHROME = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${CHROMIUM}`, IPHONE = `Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) ${APPLE} Version/26.1 Mobile/15E148 Safari/604.1`;
+const ANDROID = `Mozilla/5.0 (Linux; Android 16; Pixel 10) ${CHROMIUM.replace("Safari", "Mobile Safari")}`;
 const SAFARI = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${APPLE} Version/26.1 Safari/605.1.15`;
 const FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0";
 const TILE = { id: "tile_0123456789abcdef", title: "Garden costs", content: { type: "list", items: [] }, createdAt: 0, updatedAt: 0, updatedBy: "person", revision: 1 };
@@ -15,6 +16,11 @@ const dialog = () => $('[role="dialog"]');
 const steps = () => [...document.querySelectorAll(".pin-steps li")].map(step => step.textContent);
 const links = () => ["manifest", "apple-touch-icon"].map(rel => $(`link[rel="${rel}"]`)?.getAttribute("href") ?? null);
 const bar = () => $(".pinned-bar");
+/** What the browser would install from the page as it is: its address, name and picture. */
+const appOfPage = () => {
+  const [manifest, picture] = links(), url = manifest && new URL(manifest, "http://localhost");
+  return url && [url.pathname.replace("manifest.webmanifest", ""), url.searchParams.get("name"), picture];
+};
 let copied;
 
 function onDevice(t, userAgent, { asks = false, address = "http://localhost/" } = {}) {
@@ -59,7 +65,8 @@ describe("pinning a tab", () => {
     await press("Done");
     await until(() => !dialog(), "the steps are closed");
     assert.equal(window.location.pathname + window.location.search, "/calendar?day=2");
-    assert.deepEqual(links(), [null, null]);
+    assert.deepEqual(appOfPage(), ["/app/calendar/", "Calendar", "/app-icons/calendar-full.png"], "the page still says which app it is");
+    assert.equal(document.querySelectorAll('link[rel="manifest"]').length, 1);
   });
 
   it("gives the browser's own steps when it is not asked, or the person says no", async t => {
@@ -104,6 +111,18 @@ describe("pinning a tab", () => {
     assert.equal(copied, "https://my-mac.tail1234.ts.net/#k=0");
   });
 
+  it("says on Android what to do about an old app that is in the way", async t => {
+    onDevice(t, ANDROID, { asks: true, address: "https://my-mac.tail1234.ts.net/calendar" });
+    await open(t, { path: "/calendar", pinning: "tile_calendar" });
+    await until(dialog, "the steps are open");
+    await act(async () => wait(1_600));
+    assert.equal(steps().length, 2);
+    assert.match(steps()[0], /Add to Home screen/);
+    assert.match(steps()[1], /already installed, uninstall the old Unswitch app/);
+    await offer("accepted");
+    assert.deepEqual(steps(), ["Install Calendar"], "nothing is in the way when the browser offers it");
+  });
+
   it("sends Safari's app on the computer itself to the computer's own dialog", async t => {
     onDevice(t, SAFARI);
     await openStart(t);
@@ -144,6 +163,49 @@ describe("pinning a tab", () => {
     await open(t, { path: `/tile/${TILE.id}`, tiles: [...app.getState().tiles, TILE], pinning: TILE.id });
     await until(dialog, "the steps are open");
     assert.equal(links()[0], `/app/${TILE.id}/manifest.webmanifest?name=Garden+costs&icon=list`);
+  });
+});
+
+describe("a page the browser's own menu pins", () => {
+  const START = ["/app/start/", "Unswitch", "/app-icons/start-full.png"];
+  const is = async (expected, what) => {
+    await until(() => JSON.stringify(appOfPage()) === JSON.stringify(expected), `${what} says that it is ${expected[1]}, not ${JSON.stringify(appOfPage())}`);
+    assert.equal(document.querySelectorAll('link[rel="manifest"]').length, 1, "browsers read only the first");
+  };
+
+  for (const [path, ...expected] of [
+    ["/calendar", "/app/calendar/", "Calendar", "/app-icons/calendar-full.png"],
+    ["/inbox", "/app/inbox/", "Inbox", "/app-icons/inbox-full.png"],
+    ["/files", "/app/files/", "Files", "/app-icons/files-full.png"],
+    [`/tile/${TILE.id}`, `/app/${TILE.id}/`, "Garden costs", "/app-icons/list-full.png"],
+    ["/start", ...START],
+    ["/chat/c1", ...START],
+    ["/settings", ...START],
+  ]) it(`is ${expected[1]} at ${path.replace(TILE.id, "…")}`, async t => {
+    await open(t, { path, tiles: [...builtIn, TILE] });
+    await is(expected, path);
+  });
+
+  it("changes with the page that is open", async t => {
+    await open(t, { path: "/calendar" });
+    await is(["/app/calendar/", "Calendar", "/app-icons/calendar-full.png"], "the first page");
+    await act(async () => $('.menu-row a[href="/files"]').click());
+    await is(["/app/files/", "Files", "/app-icons/files-full.png"], "the next one");
+  });
+
+  it("is all of Unswitch before this device is signed in", async t => {
+    await open(t, { status: "locked" });
+    await is(START, "the locked screen");
+  });
+
+  it("keeps the browser's offer off the page until someone presses the pin", async t => {
+    onDevice(t, ANDROID, { asks: true });
+    await open(t, { path: "/calendar" });
+    await until(appOfPage, "the page says which app it is");
+    const event = new window.Event("beforeinstallprompt", { cancelable: true });
+    window.dispatchEvent(event);
+    assert.ok(event.defaultPrevented);
+    assert.ok(!dialog());
   });
 });
 

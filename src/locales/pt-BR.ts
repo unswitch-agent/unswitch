@@ -3041,6 +3041,7 @@ export const ptBR = {
   "pin.how.safari": "Na barra de menus, escolha Arquivo > Adicionar ao Dock e depois Adicionar.",
   "pin.how.ios": "Toque em Compartilhar no navegador e depois em Adicionar à Tela de Início. Deixe ativada a opção de abrir como app web.",
   "pin.how.android": "Abra o menu do navegador e escolha Instalar ou Adicionar à tela inicial.",
+  "pin.old.android": "Se aparecer que o app já está instalado, desinstale o app Unswitch antigo e tente de novo. Remover só o ícone não basta.",
   "pin.how.chrome": "Abra o menu do Chrome (⋮) e escolha Transmitir, salvar e compartilhar > Instalar página como app.",
   "pin.how.edge": "Abra o menu do Edge (…) e escolha Mais ferramentas > Aplicativos > Instalar este site como um aplicativo.",
   "pin.how.firefox": "No fim da barra de endereço, clique no botão que adiciona esta página à barra de tarefas.",

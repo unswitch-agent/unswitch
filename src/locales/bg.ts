@@ -3041,6 +3041,7 @@ export const bg = {
   "pin.how.safari": "В лентата с менюта изберете File > Add to Dock (Файл > Добавяне в Dock) и потвърдете.",
   "pin.how.ios": "Натиснете Share (Споделяне) в браузъра, после Add to Home Screen. Оставете Open as Web App включено.",
   "pin.how.android": "Отворете менюто на браузъра и изберете инсталиране или добавяне към началния екран.",
+  "pin.old.android": "Ако пише, че приложението вече е инсталирано, деинсталирайте старото Unswitch и опитайте пак. Махането на иконата не стига.",
   "pin.how.chrome": "Отворете менюто на Chrome (⋮) и изберете Cast, save, and share > Install page as app.",
   "pin.how.edge": "Отворете менюто на Edge (…) и изберете More tools > Apps > Install this site as an app.",
   "pin.how.firefox": "В края на адресната лента натиснете бутона, който добавя страницата към лентата на задачите.",

@@ -69,7 +69,10 @@ function OnePin({ app }: { app: PinApp }) {
   const steps: ReactNode[] = [];
   if (ready) steps.push(<Button key="install" data-hands="" variant="primary" onClick={() => void press()}>{t("pin.install", { name })}</Button>);
   else if (isAppWindow()) steps.push(<>{t("pin.how.window", { name })}<LinkButton className="mt-2 w-fit" size="sm" href={pinHome(pin)} target="_blank" rel="noopener">{t("pin.openTab")}</LinkButton></>);
-  else if (how) steps.push(t(how));
+  else if (how) {
+    steps.push(t(how));
+    if (device.system === "android") steps.push(t("pin.old.android"));
+  }
   else steps.push(<>{t("pin.how.none")}<CopyRow text={`${window.location.origin}${pinBase(pin)}/`} /></>);
   if (keep && (ready || how)) steps.push(t(keep));
   if (signsInAgain(device)) steps.push(isOnHost() ? t("pin.signIn.mac", { button: t("splash.pairThisBrowser") }) : <>{t("pin.signIn.phone")}<SignInLink /></>);

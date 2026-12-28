@@ -46,6 +46,15 @@ export function useInstall(app: PinApp | null) {
   return { ready: !!offer, waiting: waiting && !offer, install };
 }
 
+/** Chrome on Android would otherwise put its offer on top of the page by itself, again for each one. */
+export function useHeldOffer() {
+  useEffect(() => {
+    const hold = (event: Event) => event.preventDefault();
+    window.addEventListener("beforeinstallprompt", hold);
+    return () => window.removeEventListener("beforeinstallprompt", hold);
+  }, []);
+}
+
 /** The address bar shows the address of the app while the dialog is open, because that is what every browser pins. */
 export function useAppAddress(pin: string) {
   useEffect(() => {
@@ -53,12 +62,17 @@ export function useAppAddress(pin: string) {
     window.history.replaceState(window.history.state, "", home);
     return () => { if (window.location.pathname === home) window.history.replaceState(window.history.state, "", pathname + search); };
   }, [pin]);
-  // Chrome moves this very page into the new app's window. There it starts over, as the view that was pinned.
+  useNewWindow(pin);
+}
+
+/** Chrome moves this very page into the new app's window. There it starts over as the view that was pinned, on `page` if there is one. */
+export function useNewWindow(pin: string | null, page = "/") {
   useEffect(() => {
+    if (pin === null) return;
     const alone = window.matchMedia("(display-mode: standalone)");
     if (alone.matches) return;
-    const moved = () => { if (alone.matches) window.location.replace(`${pinBase(pin)}/`); };
+    const moved = () => { if (alone.matches) window.location.replace(pinBase(pin) + page); };
     alone.addEventListener("change", moved);
     return () => alone.removeEventListener("change", moved);
-  }, [pin]);
+  }, [pin, page]);
 }
