@@ -17,6 +17,7 @@ import type { LinuxWindowOpacityController } from "../linux-window-opacity.ts";
 import { isMacAppAdHocSigned, openMacWindow } from "../mac-ui.ts";
 import type { BrokerSpawner } from "../spawner.ts";
 import type { WinHostBridge } from "../win-host-bridge.ts";
+import type { WindowsFolders } from "../windows-folders.ts";
 
 export interface DesktopRpcDeps {
   dataDir: string;
@@ -24,6 +25,7 @@ export interface DesktopRpcDeps {
   desktopAuthority: DesktopAuthority;
   spawner: BrokerSpawner;
   winHostBridge?: WinHostBridge;
+  windowsFolders?: WindowsFolders;
   linuxWindowOpacity?: LinuxWindowOpacityController;
   effectiveCapabilities: () => ReturnType<HostPermissions["capabilities"]["valueOf"]>;
 }
@@ -283,7 +285,11 @@ export async function dispatchDesktopAndPermissionsRpc(
         result: (await import("../../connectors/direct/icloud-drive-probe.ts")).probeICloudDrive(),
       };
     case "folders.browse": {
-      const root = browseRoot(typeof params.path === "string" ? params.path : undefined);
+      const asked = typeof params.path === "string" ? params.path : undefined;
+      if (deps.windowsFolders?.holds(asked)) {
+        return { handled: true, result: await deps.windowsFolders.browse(asked, root => deps.hostPermissions.allowBrowse(root)) };
+      }
+      const root = browseRoot(asked);
       await deps.hostPermissions.allowBrowse(root);
       if (browseRoot(root) !== root) throw new Error("The selected folder moved.");
       return { handled: true, result: browse(root) };
@@ -294,7 +300,7 @@ export async function dispatchDesktopAndPermissionsRpc(
       return { handled: true, result: await deps.hostPermissions.driveAccess(mode) };
     }
     case "folders.verify":
-      return { handled: true, result: verifyFolder(String(params.path ?? "")) };
+      return { handled: true, result: await (deps.windowsFolders?.verify ?? verifyFolder)(String(params.path ?? "")) };
     case "sandbox.fileStatus":
       return { handled: true, result: deps.spawner.verifyFileSandbox() };
     default:

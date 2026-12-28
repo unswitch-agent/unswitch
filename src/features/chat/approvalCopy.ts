@@ -5,6 +5,7 @@ import type { MessageKey } from "@/lib/i18n";
 import { webApprovalWords } from "@/lib/webApproval";
 import { deriveRememberOffer, isLookupDisclosurePlugin, type PLUGIN_READ_POLICIES, type PluginReadTarget, type ReadPolicyPlugin, type RememberOffer } from "@shared/consent-registry";
 import { APP_IDS, type AppId, type ApprovalPart, type Connection, type ScheduleApproval, type SourceId } from "@shared/types";
+import { shownPath } from "@shared/windows-paths";
 import { approvalSpec, isBrowserModelSwitch } from "../voice/voiceApproval";
 
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
@@ -108,7 +109,7 @@ export function rememberLabel(
     case "health-read-auto":
       return t(offer.target.scheduled ? "health.readPolicy.rememberScheduled" : "health.readPolicy.remember", { name: offer.target.label });
     case "folder-write":
-      return t(offer.scheduled ? "folders.rememberScheduled" : "folders.remember", { path: offer.path });
+      return t(offer.scheduled ? "folders.rememberScheduled" : "folders.remember", { path: shownPath(offer.path) });
     case "sensitive":
       return t("sensitive.remember", { account: part.account || name });
     case "model-disclosure":

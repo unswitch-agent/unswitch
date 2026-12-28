@@ -3,7 +3,8 @@
 //
 // Security properties:
 // - Rides exclusively over the inherited anonymous stdin/stdout pipes between `Launcher.cs` and
-//   the outside Vault Broker (zero TCP ports, zero firewall prompts, zero `/mnt/c` or WSL interop).
+//   the outside Vault Broker (zero TCP ports, zero firewall prompts, zero mounted drives or WSL interop).
+//   The launcher attaches only the folders the person shares (`windows-folders.ts`).
 // - The sandboxed runtime runs with `stdin: "ignore"` and never sees `launcherSecret`, and the
 //   broker prefixes runtime output with `[runtime] `, so an untrusted runtime cannot spoof or
 //   intercept bridge frames.
@@ -38,6 +39,22 @@ export interface WinHostEventFrame {
   seq: number;
   body: string;
   mac: string;
+}
+
+export interface WinFolderListing {
+  path: string;
+  home: string;
+  folders: string[];
+  places: { name: string; path: string }[];
+  unreadable: boolean;
+  /** Windows, programs, app data or the whole home folder, wherever Windows keeps them. */
+  protected: boolean;
+}
+
+export interface WinFolder {
+  path: string;
+  volume: string;
+  id: string;
 }
 
 export interface WinObservationActivity {
@@ -477,6 +494,33 @@ export class WinHostBridge {
   async confirm(message: string, title: string, timeoutMs = 95_000): Promise<boolean> {
     const res = await this.call("confirm", { message, title, timeoutMs }, { timeoutMs: timeoutMs + 5_000 });
     return res.confirmed === true;
+  }
+
+  /** Folder names on the Windows side. Without a path, the person's home folder. */
+  async listFolders(path: string): Promise<WinFolderListing> {
+    const res = await this.call("list_folders", { path }, { timeoutMs: 15_000 });
+    const text = (value: unknown) => typeof value === "string" ? value : "";
+    return {
+      path: text(res.path),
+      home: text(res.home),
+      folders: Array.isArray(res.folders) ? res.folders.map(text).filter(Boolean) : [],
+      places: Array.isArray(res.places) ? res.places.map(place => ({ name: text(place?.name), path: text(place?.path) })) : [],
+      unreadable: res.unreadable === true,
+      protected: res.protected === true,
+    };
+  }
+
+  /** The real location and identity of a folder that may be shared. With `attach`, the runtime's Linux system can open it too. */
+  async openFolder(path: string, attach: boolean): Promise<WinFolder> {
+    const { path: real, volume, id } = await this.call("open_folder", { path, attach }, { timeoutMs: 25_000 });
+    if (typeof real !== "string" || typeof volume !== "string" || !volume || typeof id !== "string" || !id) {
+      throw new Error("Windows did not identify this folder. Restart Unswitch and try again.");
+    }
+    return { path: real, volume, id };
+  }
+
+  async detachFolders(paths: string[]): Promise<void> {
+    await this.call("detach_folders", { paths }, { timeoutMs: 25_000 });
   }
 
   async locateAgentDesktop(overridePath?: string): Promise<string | null> {

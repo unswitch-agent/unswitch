@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import type { NotesProvider, NotesWorkspace } from "@shared/types";
+import { shownPath } from "@shared/windows-paths";
 import { Brain, Check, FolderOpen, NotebookPen, TriangleAlert } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
@@ -218,7 +219,7 @@ export function NotesPreference() {
                     : <StatusPill tone="ok">{t("notes.pref.vaultReady")}</StatusPill>)}
                 </div>
                 <p className="mt-0.5 font-mono text-xs text-ink-3 [overflow-wrap:anywhere]">
-                  {obsidianPath}
+                  {shownPath(obsidianPath)}
                 </p>
               </div>
               {checkedVault?.vaultIssue && (

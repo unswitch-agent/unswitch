@@ -12,6 +12,10 @@ public static class BridgeHarness
             WindowsRecoveryChecks.Run();
             return 0;
         }
+        if (args.Length == 4 && args[0] == "--answer")
+        {
+            return WindowsConfirmChecks.Run(new IntPtr(long.Parse(args[1])), args[2], args[3]);
+        }
         if (args.Length < 2) return 2;
         // Without a byte order mark: .NET would also send it to every program the launcher starts, ahead of the text to type.
         Console.InputEncoding = new System.Text.UTF8Encoding(false);

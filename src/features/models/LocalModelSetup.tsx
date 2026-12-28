@@ -19,7 +19,7 @@ function acceleratorName(hw: LocalLlmStatus["hardware"], t: ReturnType<typeof us
   if (hw.accelerator === "metal") return hw.gpuName ? `Metal · ${hw.gpuName}` : "Apple Metal";
   if (hw.accelerator === "cuda") return hw.gpuName ? `CUDA · ${hw.gpuName}` : "NVIDIA CUDA";
   if (hw.accelerator === "vulkan") return hw.gpuName ? `Vulkan · ${hw.gpuName}` : "Vulkan GPU";
-  return t("models.local.cpuOnly");
+  return hw.unusedGpuName ? t("models.local.gpuUnused", { name: hw.unusedGpuName }) : t("models.local.cpuOnly");
 }
 
 function fitBadge(fit: LocalLlmModelStatus["fit"], t: ReturnType<typeof useT>) {
@@ -190,7 +190,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
           </div>
           <div className="rounded-xl bg-surface px-3 py-2">
             <dt className="text-[0.75rem] text-ink-3">{t("models.local.hwGpu")}</dt>
-            <dd className="mt-0.5 truncate font-medium text-ink">
+            <dd className="mt-0.5 font-medium text-ink [overflow-wrap:anywhere]">
               {acceleratorName(hw, t)}
               {hw.vramBytes && !hw.unifiedMemory ? ` (${formatBytes(hw.vramBytes)} VRAM)` : ""}
             </dd>

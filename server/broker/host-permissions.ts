@@ -1,4 +1,5 @@
 import { brandCopy } from "../../shared/brand.ts";
+import { toWindowsPath } from "../../shared/windows-paths.ts";
 import { commitPermissionChange, recoverHostChange } from "../security/permission-change.ts";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -153,7 +154,11 @@ function failClosedRestricted(previous: Permissions, next?: Permissions): Permis
 
 const empty = (): Permissions => ({ folders: [], desktop: false });
 const run = promisify(execFile);
-const displayPath = (value: string) => JSON.stringify(showInvisible(value));
+// A Windows name cannot hold a quote, and JSON would double every backslash.
+const displayPath = (value: string) => {
+  const windowsPath = toWindowsPath(value);
+  return windowsPath ? `"${showInvisible(windowsPath)}"` : JSON.stringify(showInvisible(value));
+};
 const CANCEL_COOLDOWN_MS = 15_000;
 
 function verifyPin(saved: StoredGrant, current: FolderPin) {
@@ -512,7 +517,7 @@ function pin(folder: string): FolderPin {
   return folderPin(st, dataVolume);
 }
 
-async function defaultPinAsync(folder: string): Promise<FolderPin> {
+export async function defaultPinAsync(folder: string): Promise<FolderPin> {
   const volume = await bootDataVolume();
   let resolved: string;
   try {
@@ -577,6 +582,10 @@ export interface HostPermissionsOptions {
   reviewAction?: (message: string, signal: AbortSignal) => Promise<void>;
   pinFolder?: FolderPinFn;
   pinTimeoutMs?: number;
+  /** Replaces `verifyFolder` where shared folders are not on this file system (Windows). */
+  verifyFolder?: (input: string) => Promise<string>;
+  /** Runs after every change with the folders that are still shared. */
+  onFoldersChanged?: (shared: string[]) => Promise<void>;
 }
 
 /** The supervisor alone can access this file. No grants are imported from runtime state. */
@@ -909,9 +918,17 @@ export class HostPermissions {
       }
       this.policySavePending = false;
     } finally {
+      await this.foldersChanged();
       this.changing = false;
       this.pendingChange = null;
       done();
+    }
+  }
+  private async foldersChanged() {
+    try {
+      await this.options?.onFoldersChanged?.(this.state.folders.map(g => g.path));
+    } catch {
+      // The change itself stands. The next one tries again, and no worker can open a folder that is not shared.
     }
   }
   /** Non-prompting fail-closed revocation used when the Fast-Forward plugin is removed. */
@@ -975,7 +992,7 @@ export class HostPermissions {
     await this.checkFoldersAsync([{ path, mode }]);
   }
   async setFolder(input: string, mode: Grant["mode"] | null, source: StoredGrant["source"] = "shared") {
-    const folder = mode ? verifyFolder(input) : input;
+    const folder = mode ? await (this.options?.verifyFolder ?? verifyFolder)(input) : input;
     await this.change(async () => {
       const existing = this.state.folders.find(g => g.path === folder && g.source === source);
       const folders = this.state.folders.filter(g => g !== existing);
@@ -984,6 +1001,10 @@ export class HostPermissions {
         if (folders.length >= 128) throw new Error("Remove a shared folder before adding another.");
         if (mode === "write" && folders.some(g => !g.inactive && g.mode === "read" && inside(g.path, folder))) throw new Error("This folder is inside a read-only shared folder.");
         if (mode === "read" && folders.some(g => !g.inactive && g.mode === "write" && inside(folder, g.path))) throw new Error("A writable shared folder is already inside this folder. Remove or change it to read-only first.");
+        // Windows opens a folder under any casing of its name, and the worker's sandbox protects an inner folder under one.
+        if (toWindowsPath(folder) && folders.some(g => !g.inactive && g.mode !== mode && (inside(g.path, folder) || inside(folder, g.path)))) {
+          throw new Error("On Windows, a shared folder and one inside it need the same access. Remove the other one first.");
+        }
         if (!existing || existing.inactive || !matchesPin(existing, before) || existing.mode !== mode) {
           await this.requestConfirmation(`Allow ${brandCopy().name} to ` + (mode === "write" ? "read and change" : "read") + " files in this folder?\n\n" + displayPath(folder));
         }
@@ -1168,6 +1189,7 @@ export class HostPermissions {
       // Fail closed in memory BEFORE disk persistence so a locked vault or I/O error never leaves grants active.
       this.persistRevocation(next, "all");
     } finally {
+      await this.foldersChanged();
       this.changing = false;
       this.pendingChange = null;
       done();

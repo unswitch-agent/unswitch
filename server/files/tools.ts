@@ -5,6 +5,7 @@ import path from "node:path";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { OFFICE_MIME, officeFormat } from "../../shared/office.ts";
 import type { Artifact, FolderGrant, SourceId } from "../../shared/types.ts";
+import { shownPath } from "../../shared/windows-paths.ts";
 import { attachmentText, matchesAttachmentType, ocrFallback, onlineOcrParameter, readPdfDocument, startAtParameter, validateAttachmentCopy } from "../documents/attachment.ts";
 import { MAX_PDF_EXTRACT_BYTES, pdfPaginationHint, textContinuationHint } from "../documents/pdf.ts";
 import { pdfFormTools } from "../tools/pdf-forms.ts";
@@ -530,7 +531,7 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
           title: adapter.cardTitles.edit,
           fields: [
             { label: "File", value: path.basename(stat.path) },
-            { label: "In", value: path.dirname(stat.path) },
+            { label: "In", value: shownPath(path.dirname(stat.path)) },
             { label: "Changes", value: `${edits.length} ${edits.length === 1 ? "edit" : "edits"}` },
           ],
           ...formatCardPreview(stat.editReview ?? diff),
@@ -610,7 +611,7 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
           title: exists ? adapter.cardTitles.replace : adapter.cardTitles.create,
           fields: [
             { label: "File", value: path.basename(stat.path) },
-            { label: "In", value: path.dirname(stat.path) },
+            { label: "In", value: shownPath(path.dirname(stat.path)) },
             { label: "Size", value: formatBytes(Buffer.byteLength(content, "utf8")) },
           ],
           ...formatCardPreview(content),
@@ -675,7 +676,7 @@ const SAVE_ARTIFACT_TOOL: ToolSpec = {
           title: t("files.new"),
           fields: [
             { label: t("files.file"), value: file.title },
-            { label: t("label.destination"), value: target.path },
+            { label: t("label.destination"), value: shownPath(target.path) },
             { label: t("files.size"), value: formatBytes(file.file!.bytes) },
           ],
           details: file.id,

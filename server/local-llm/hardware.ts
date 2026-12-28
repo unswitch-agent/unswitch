@@ -107,11 +107,12 @@ export async function listRunnerDevices(binary: string, dataDir: string): Promis
 /**
  * The profile without its graphics card, unless the runner lists a device with memory of its own, for example
  * `  CUDA0: NVIDIA GeForce RTX 4090 (24564 MiB, 24210 MiB free)`. A math library is listed with 0 MiB.
+ * The card's name is kept, so a person can see that it was found and is not in use.
  */
 export function hardwareForRunner(found: HardwareProfile, listed: string): HardwareProfile {
   if (/^\s+\w+: .*\([1-9]\d* MiB, \d+ MiB free\)\s*$/m.test(listed)) return found;
-  const { gpuName: _name, vramBytes: _memory, ...rest } = found;
-  return { ...rest, accelerator: "cpu" };
+  const { gpuName, vramBytes: _memory, ...rest } = found;
+  return { ...rest, accelerator: "cpu", ...(gpuName ? { unusedGpuName: gpuName } : {}) };
 }
 
 interface StaticHardwareProbe {
@@ -162,7 +163,8 @@ async function runStaticHardwareProbe(): Promise<StaticHardwareProbe> {
     }
     if (arch === "arm64" && !gpuName) gpuName = cpuModel;
   } else if (platform === "linux") {
-    const smiPath = ["/usr/bin/nvidia-smi", "/usr/local/cuda/bin/nvidia-smi"].find((p) => fs.existsSync(p));
+    // On Windows, WSL puts the Windows driver's own tool in the last location.
+    const smiPath = ["/usr/bin/nvidia-smi", "/usr/local/cuda/bin/nvidia-smi", "/usr/lib/wsl/lib/nvidia-smi"].find((p) => fs.existsSync(p));
     if (smiPath) {
       try {
         const { stdout } = await exec(smiPath, ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"], {

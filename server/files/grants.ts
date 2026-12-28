@@ -6,6 +6,7 @@ import type { ApprovalRequest } from "../core/tools.ts";
 import { expand } from "./picker.ts";
 import path from "node:path";
 import type { FolderGrant, ScheduledFolderPolicy } from "../../shared/types.ts";
+import { toWindowsPath } from "../../shared/windows-paths.ts";
 import { listDirectSecrets } from "../connectors/direct/store.ts";
 import { emit, newId, user, type UserState } from "../store/db.ts";
 import { bestGrant, inGitFolder, inside, insideFolded, isAlwaysDenied, isSecretFile, realTarget, unshareable } from "./paths.ts";
@@ -113,7 +114,7 @@ export function resolveShared(
   opts?: { scheduled?: boolean },
 ): { grant: EffectiveFolderGrant; path: string } {
   if (typeof input !== "string" || !input.trim()) throw new Error("A file or folder path is needed.");
-  const target = realTarget(expand(input));
+  let target = realTarget(expand(input));
   const scheduled = opts?.scheduled === true;
   // The most specific folder decides: a folder shared for reading or disabled for schedules inside one shared for changes stays restricted.
   const raw = bestGrant(state.folders, target);
@@ -125,6 +126,10 @@ export function resolveShared(
   const grant = effectiveFolderGrant(raw, scheduled);
   if (!grant) {
     throw new Error(`${raw.name} is turned off for scheduled tasks.`);
+  }
+  if (toWindowsPath(target)) {
+    // Windows ignores case, but the helper sees the shared folder only under the exact name it was shared with.
+    target = path.join(raw.path, ...target.split("/").slice(raw.path.split("/").length));
   }
   assertAccessibleHostPath(target);
   const icloudErr = icloudPolicyError(state, target, need);

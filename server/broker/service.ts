@@ -58,6 +58,7 @@ import { checkForAppUpdate } from "./update-check.ts";
 import { BrokerWebPolicyOwner } from "./web-policy-owner.ts";
 import { LinuxWindowOpacityController } from "./linux-window-opacity.ts";
 import type { WinHostBridge } from "./win-host-bridge.ts";
+import { WindowsFolders } from "./windows-folders.ts";
 
 
 // Vault Broker & Sandbox Supervisor RPC server (runs outside OS sandbox; owns vault & sibling spawns).
@@ -135,6 +136,7 @@ export class BrokerServer {
   private readonly lanProxyConfigOverride?: () => TailscaleProxyConfig | null;
   private readonly spawnPolicy: Partial<SpawnPolicyContext>;
   private readonly winHostBridge?: WinHostBridge;
+  private readonly windowsFolders?: WindowsFolders;
   private readonly linuxWindowOpacity: LinuxWindowOpacityController;
   private readonly webPolicy: BrokerWebPolicyOwner;
   private readonly signedActions: BrokerSignedActionGate;
@@ -180,6 +182,7 @@ export class BrokerServer {
     this.tailscale = opts.tailscale;
     this.lanProxyConfigOverride = opts.lanProxyConfig;
     this.winHostBridge = opts.winHostBridge;
+    this.windowsFolders = opts.winHostBridge && new WindowsFolders(opts.winHostBridge);
     this.linuxWindowOpacity = new LinuxWindowOpacityController();
     if (this.winHostBridge && !opts.confirmHostPermission) {
       const bridge = this.winHostBridge;
@@ -290,7 +293,8 @@ export class BrokerServer {
       {
         onDesktopConfirmation: (pending) => this.geminiLive.setHostConfirming(pending),
         reviewAction: (message, signal) => this.transactions.grants.reviewOnce(message, signal),
-        ...(process.env.NODE_ENV === "test" ? { pinFolder: opts.hostPinFolder, pinTimeoutMs: opts.hostPinTimeoutMs } : {}),
+        ...this.windowsFolders?.permissionHooks,
+        ...(process.env.NODE_ENV === "test" ? { pinTimeoutMs: opts.hostPinTimeoutMs, ...(opts.hostPinFolder ? { pinFolder: opts.hostPinFolder } : {}) } : {}),
       },
     );
     this.geminiLive = new GeminiLiveManager({
@@ -637,6 +641,7 @@ export class BrokerServer {
       desktopAuthority: this.desktopAuthority,
       spawner: this.spawner,
       winHostBridge: this.winHostBridge,
+      windowsFolders: this.windowsFolders,
       linuxWindowOpacity: this.linuxWindowOpacity,
       effectiveCapabilities: () => this.effectiveCapabilities(),
     });

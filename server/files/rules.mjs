@@ -11,6 +11,9 @@ import { wasmDecideHostWrite, wasmIsAutoRunOrScript, wasmIsSecretFile } from "..
 /** macOS APFS/HFS+ and Windows NTFS are case-insensitive by default. */
 export const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
 
+/** Windows folders attached to the Linux runtime (`shared/windows-paths.ts`) ignore case as they do on Windows. */
+const ignoresCase = (p) => CASE_INSENSITIVE_FS || /^\/windows\/[a-z](?:\/|$)/.test(String(p));
+
 /** Zero-width, bidi override, and control characters that can spoof filenames on APFS/NTFS. */
 export const INVISIBLE_OR_BIDI_RE = /[\p{Cc}\p{Default_Ignorable_Code_Point}]/gu;
 
@@ -26,7 +29,7 @@ export function hasUnsafePathChars(p) {
  */
 export const slashes = (p) => (process.platform === "win32" ? String(p).replace(/\\/g, "/") : String(p));
 
-export function norm(p, caseInsensitive = CASE_INSENSITIVE_FS) {
+export function norm(p, caseInsensitive = ignoresCase(p)) {
   const cleaned = slashes(String(p).normalize("NFC").replace(INVISIBLE_OR_BIDI_RE, ""));
   return caseInsensitive ? cleaned.toLowerCase() : cleaned;
 }
@@ -53,7 +56,7 @@ export function foldedSegments(p) {
  * True when `target` is `root` or somewhere inside it. Both must already be resolved. Strict:
  * folding more here could make a different folder on disk look as if it were inside a shared one.
  */
-export function inside(root, target, caseInsensitive = CASE_INSENSITIVE_FS) {
+export function inside(root, target, caseInsensitive = ignoresCase(root)) {
   const r = norm(root, caseInsensitive);
   const t = norm(target, caseInsensitive);
   const prefix = r.endsWith("/") ? r : `${r}/`;
@@ -296,7 +299,7 @@ export function relativeInside(root, target) {
 }
 
 /** The most specific shared folder containing the target. */
-export function bestGrant(grants, target, caseInsensitive = CASE_INSENSITIVE_FS) {
+export function bestGrant(grants, target, caseInsensitive = ignoresCase(target)) {
   let best;
   for (const g of grants) if (inside(g.path, target, caseInsensitive) && (!best || g.path.length > best.path.length)) best = g;
   return best;

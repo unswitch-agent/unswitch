@@ -2,13 +2,25 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { FolderListing } from "../../shared/types.ts";
+import { fromWindowsPath } from "../../shared/windows-paths.ts";
 import { hasUnsafePathChars, inGitFolder, isAlwaysDenied, isSecretFile, realTarget, unshareable } from "./paths.ts";
 
 export function expand(input: string): string {
   const trimmed = input.trim();
   if (trimmed === "~") return os.homedir();
   if (trimmed.startsWith("~/")) return path.join(os.homedir(), trimmed.slice(2));
+  // On Windows the app runs in Linux, and people and models still write `C:\Users\...`.
+  const attached = process.platform === "win32" ? null : fromWindowsPath(trimmed);
+  if (attached) return attached;
   return path.resolve(trimmed);
+}
+
+/** Refuses a location by its path alone, without looking at the disk. */
+export function assertShareable(location: string): void {
+  if (hasUnsafePathChars(location)) throw new Error("That folder path contains unsupported control or invisible characters.");
+  if (isAlwaysDenied(location) || isSecretFile(location) || inGitFolder(location)) throw new Error("That location cannot be shared.");
+  const refusal = unshareable(location);
+  if (refusal) throw new Error(refusal);
 }
 
 export function verifyFolder(input: string): string {
@@ -16,18 +28,9 @@ export function verifyFolder(input: string): string {
   if (hasUnsafePathChars(input)) throw new Error("That folder path contains unsupported control or invisible characters.");
   const expanded = expand(input);
   // Check lexical policy BEFORE touching the filesystem so denied/private paths never become an existence or symlink oracle.
-  if (isAlwaysDenied(expanded) || isSecretFile(expanded) || inGitFolder(expanded)) {
-    throw new Error("That location cannot be shared.");
-  }
-  const lexicalRefusal = unshareable(expanded);
-  if (lexicalRefusal) throw new Error(lexicalRefusal);
+  assertShareable(expanded);
   const resolved = realTarget(expanded);
-  if (hasUnsafePathChars(resolved)) throw new Error("That folder path contains unsupported control or invisible characters.");
-  if (isAlwaysDenied(resolved) || isSecretFile(resolved) || inGitFolder(resolved)) {
-    throw new Error("That location cannot be shared.");
-  }
-  const refusal = unshareable(resolved);
-  if (refusal) throw new Error(refusal);
+  assertShareable(resolved);
   let stat: fs.Stats;
   try {
     stat = fs.statSync(resolved);

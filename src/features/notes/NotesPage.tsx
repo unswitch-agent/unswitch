@@ -15,6 +15,7 @@ import { useT } from "@/lib/i18n";
 import { useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
 import type { NoteTreeNode, NotesWorkspace } from "@shared/types";
+import { shownPath } from "@shared/windows-paths";
 import {
   Check,
   ChevronLeft,
@@ -455,7 +456,7 @@ export function NotesPage() {
         <div className="m-auto max-w-md text-center">
           <h1 className="font-display text-xl text-ink">{t(permission ? "notes.vaultPermission" : "notes.vaultUnavailable")}</h1>
           <p className="my-3 text-sm text-ink-2">{t(vaultIssueHints[workspace.vaultIssue])}</p>
-          <p className="mb-4 font-mono text-xs text-ink-3 [overflow-wrap:anywhere]">{workspace.rootPath}</p>
+          <p className="mb-4 font-mono text-xs text-ink-3 [overflow-wrap:anywhere]">{shownPath(workspace.rootPath)}</p>
           <Link className="inline-flex min-h-11 items-center font-medium text-accent hover:underline" to="/settings?section=notes">{t("notes.settingsLink")}</Link>
         </div>
       </section>
@@ -549,8 +550,8 @@ export function NotesPage() {
                 {t("common.change")}
               </Link>
             </div>
-            <p className="mt-1 truncate font-mono text-[0.75rem] text-ink-3" title={workspace.rootPath}>
-              {workspace.rootPath}
+            <p className="mt-1 truncate font-mono text-[0.75rem] text-ink-3" title={shownPath(workspace.rootPath)}>
+              {shownPath(workspace.rootPath)}
             </p>
           </footer>
         )}

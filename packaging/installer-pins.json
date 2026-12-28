@@ -1,11 +1,11 @@
 {
   "published": {
-    "version": "0.1.23",
-    "install.sh": "85b8e5af8b2734dab0be70dcdd66d46a9f7ad1fa079878355833627d370d9035",
+    "version": "0.1.24",
+    "install.sh": "7de36e6d7b9c108985e40df42f31c660375a85aee3fe5e7fe0797a9914bb02e9",
     "install.ps1": "488f86c69fcba924ca8e68436b84759bdfc8669796dc16a15fb43ef90de18b6f"
   },
   "source": {
     "install.sh": "7de36e6d7b9c108985e40df42f31c660375a85aee3fe5e7fe0797a9914bb02e9",
-    "install.ps1": "488f86c69fcba924ca8e68436b84759bdfc8669796dc16a15fb43ef90de18b6f"
+    "install.ps1": "75aeb79bbca38e4cfce3181e0e86057645ba32e5419187a8ff8b480f7bf32ec3"
   }
 }

@@ -1715,7 +1715,7 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     const onCard = "Available devices:\n  CUDA0: NVIDIA GeForce RTX 4090 (24564 MiB, 24210 MiB free)\n";
     assert.deepEqual(hardwareForRunner(card, onCard), card);
     for (const listed of ["", "Available devices:\n", "Available devices:\n  (none)\n", "Available devices:\n  BLAS: OpenBLAS (0 MiB, 0 MiB free)\n"]) {
-      assert.deepEqual(hardwareForRunner(card, listed), { ...profile, platform: "linux", arch: "x64", accelerator: "cpu" }, listed);
+      assert.deepEqual(hardwareForRunner(card, listed), { ...profile, platform: "linux", arch: "x64", accelerator: "cpu", unusedGpuName: "NVIDIA GeForce RTX 4090" }, listed);
     }
     assert.equal(assessLocalHardwareRecommendation(hardwareForRunner(card, "")).tier, "cpu-only");
   });

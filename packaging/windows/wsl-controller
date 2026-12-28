@@ -12,8 +12,8 @@ test "$(stat -c %u "$verifier")" = 0 || fail 1 "bundle verifier is not owned by 
 test ! -w "$verifier" || fail 1 "bundle verifier is writable"
 test -x "$base/gondolind" || fail 1 "gondolind is missing or not executable"
 test -r "$base/release.json" || fail 1 "release.json is missing or not readable"
-if grep -Eq ' - drvfs |aname=drvfs' /proc/self/mountinfo; then
-    grep -E ' - drvfs |aname=drvfs' /proc/self/mountinfo >&2 || true
+# The launcher attaches the folders a person shares below /windows/<drive>/. Refuse whole drives and every other place.
+if grep -E ' - drvfs |aname=drvfs' /proc/self/mountinfo | grep -Ev '^([^ ]+ ){4}/windows/[a-z]/[^ ]' >&2; then
     fail 78 "drvfs mount present"
 fi
 # Verify per-distro WSL isolation rather than VM-global kernel/init artifacts

@@ -1,4 +1,4 @@
-// Host-side WinForms permission confirmation dialog (always topmost, taskbar-visible, Cancel default).
+// Host-side WinForms permission confirmation dialog (in front of Unswitch, always topmost, taskbar-visible, Cancel default).
 using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -11,6 +11,59 @@ namespace UnswitchLauncher
     {
         private sealed partial class WinHostBridgeHandler
         {
+            private sealed class DialogOwner : IWin32Window
+            {
+                public DialogOwner(IntPtr handle) { Handle = handle; }
+                public IntPtr Handle { get; private set; }
+            }
+
+            /// <summary>
+            /// Shows a question where the person is looking. The launcher works in the background, so Windows may refuse to
+            /// bring its windows forward and only flash the taskbar. Two things get past that: the Unswitch window owns the
+            /// question, and Windows always keeps a window above its owner; and the question borrows the input state of the
+            /// window in use, which may move windows to the front.
+            /// </summary>
+            private DialogResult ShowInFront(Form form)
+            {
+                IntPtr browser = FindUnswitchBrowserWindow();
+                // Windows hides what a minimized window owns.
+                bool owned = browser != IntPtr.Zero && !IsIconic(browser);
+                form.StartPosition = FormStartPosition.Manual;
+                form.Load += delegate
+                {
+                    Rectangle area = (owned ? Screen.FromHandle(browser) : Screen.FromPoint(Cursor.Position)).WorkingArea;
+                    form.Location = new Point(area.Left + Math.Max(0, (area.Width - form.Width) / 2), area.Top + Math.Max(0, (area.Height - form.Height) / 2));
+                };
+                form.Shown += delegate
+                {
+                    uint ignored;
+                    uint own = GetCurrentThreadId();
+                    uint inUse = GetWindowThreadProcessId(GetForegroundWindow(), out ignored);
+                    bool attached = inUse != 0 && inUse != own && AttachThreadInput(own, inUse, true);
+                    try
+                    {
+                        SetWindowPos(form.Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                        BringWindowToTop(form.Handle);
+                        SetForegroundWindow(form.Handle);
+                        form.Activate();
+                    }
+                    finally
+                    {
+                        if (attached) AttachThreadInput(own, inUse, false);
+                    }
+                    FLASHWINFO fw = new FLASHWINFO();
+                    fw.cbSize = (uint)Marshal.SizeOf(typeof(FLASHWINFO));
+                    fw.hwnd = form.Handle;
+                    fw.dwFlags = FLASHW_ALL | FLASHW_TIMERNOFG;
+                    fw.uCount = 5;
+                    fw.dwTimeout = 0;
+                    FlashWindowEx(ref fw);
+                };
+                // Closing the Unswitch window also closes its question, unanswered.
+                form.HandleDestroyed += delegate { if (!form.RecreatingHandle && form.DialogResult == DialogResult.None) form.DialogResult = DialogResult.Cancel; };
+                return owned ? form.ShowDialog(new DialogOwner(browser)) : form.ShowDialog();
+            }
+
             private bool ShowConfirmDialog(string message, string title, int timeoutMs)
             {
                 bool result = false;
@@ -33,7 +86,6 @@ namespace UnswitchLauncher
                             form.TopMost = true;
                             form.AutoScaleMode = AutoScaleMode.Font;
                             form.Font = SystemFonts.MessageBoxFont;
-                            form.StartPosition = FormStartPosition.Manual;
                             form.BackColor = SystemColors.Window;
                             form.Icon = dialogIcon ?? SystemIcons.Shield;
 
@@ -125,29 +177,7 @@ namespace UnswitchLauncher
                             form.CancelButton = cancelButton;
                             form.AcceptButton = null;
 
-                            form.Load += delegate
-                            {
-                                Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
-                                int x = wa.Left + Math.Max(0, (wa.Width - form.Width) / 2);
-                                int y = wa.Top + Math.Max(0, (wa.Height - form.Height) / 2);
-                                form.Location = new Point(x, y);
-                            };
-
-                            form.Shown += delegate
-                            {
-                                SetWindowPos(form.Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                                form.BringToFront();
-                                form.Activate();
-                                SetForegroundWindow(form.Handle);
-                                FLASHWINFO fw = new FLASHWINFO();
-                                fw.cbSize = (uint)Marshal.SizeOf(typeof(FLASHWINFO));
-                                fw.hwnd = form.Handle;
-                                fw.dwFlags = FLASHW_ALL | FLASHW_TIMERNOFG;
-                                fw.uCount = 5;
-                                fw.dwTimeout = 0;
-                                FlashWindowEx(ref fw);
-                                cancelButton.Focus();
-                            };
+                            form.ActiveControl = cancelButton;
 
                             timeoutTimer.Interval = timeoutMs;
                             timeoutTimer.Tick += delegate
@@ -159,7 +189,7 @@ namespace UnswitchLauncher
                             };
                             timeoutTimer.Start();
 
-                            DialogResult r = form.ShowDialog();
+                            DialogResult r = ShowInFront(form);
                             result = (r == DialogResult.OK);
                         }
                     }

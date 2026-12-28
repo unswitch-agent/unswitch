@@ -129,9 +129,14 @@ describe("LocalModelSetup hardware recommendations UI", () => {
     // 3. 16 GB CPU-only (pt-BR): 4B is first with both "Melhor para este dispositivo" and "Ajustado"
     const itemsCpu = await renderScenario(makeHw(16, "cpu"), "pt-BR", 375);
     assert.equal(itemsCpu[0]?.getAttribute("data-model-id"), "qwen3.5-4b");
-    assert.match(document.body.textContent ?? "", /Sem GPU — Qwen 3\.5 4B \(Q4_K_M\) é a opção local mais prática/);
+    assert.match(document.body.textContent ?? "", /rodam no processador\. Qwen 3\.5 4B \(Q4_K_M\) é a opção mais prática/);
+    assert.match(document.body.textContent ?? "", /Somente CPU/);
     assert.ok((itemsCpu[0].textContent ?? "").includes("Melhor para este dispositivo"));
     assert.ok((itemsCpu[0].textContent ?? "").includes("Ajustado"));
+
+    // A card the runner cannot use is still named, so nobody thinks it was missed.
+    await renderScenario({ ...makeHw(24, "cpu"), unusedGpuName: "NVIDIA GeForce RTX 4070 Laptop GPU" }, "en", 375);
+    assert.match(document.body.textContent ?? "", /NVIDIA GeForce RTX 4070 Laptop GPU \(not used for local models yet\)/);
 
     // 4. 4 GB RAM (EN): shows unsupported warning and disables all download buttons
     const items4 = await renderScenario(makeHw(4, "metal"), "en", 375);

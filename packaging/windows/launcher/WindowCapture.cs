@@ -88,26 +88,33 @@ namespace UnswitchLauncher
                 return IsUnswitchTitle(sb.ToString(), ownPorts);
             }
 
+            /// <summary>The frontmost window that shows Unswitch, or zero.</summary>
+            private IntPtr FindUnswitchBrowserWindow()
+            {
+                uint currentPid = (uint)Process.GetCurrentProcess().Id;
+                int[] portsSnapshot;
+                lock (obsLock)
+                {
+                    portsSnapshot = (int[])obsOwnPorts.Clone();
+                }
+                IntPtr found = IntPtr.Zero;
+                EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+                {
+                    uint pid;
+                    GetWindowThreadProcessId(hWnd, out pid);
+                    if (pid == currentPid) return true;
+                    if (!IsVerifiedUnswitchBrowserWindow(hWnd, currentPid, portsSnapshot)) return true;
+                    found = hWnd;
+                    return false;
+                }, IntPtr.Zero);
+                return found;
+            }
+
             private void FocusUnswitchBrowserWindow()
             {
                 try
                 {
-                    uint currentPid = (uint)Process.GetCurrentProcess().Id;
-                    int[] portsSnapshot;
-                    lock (obsLock)
-                    {
-                        portsSnapshot = (int[])obsOwnPorts.Clone();
-                    }
-                    IntPtr found = IntPtr.Zero;
-                    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
-                    {
-                        uint pid;
-                        GetWindowThreadProcessId(hWnd, out pid);
-                        if (pid == currentPid) return true;
-                        if (!IsVerifiedUnswitchBrowserWindow(hWnd, currentPid, portsSnapshot)) return true;
-                        found = hWnd;
-                        return false;
-                    }, IntPtr.Zero);
+                    IntPtr found = FindUnswitchBrowserWindow();
                     if (found != IntPtr.Zero)
                     {
                         if (IsIconic(found)) ShowWindow(found, 9);

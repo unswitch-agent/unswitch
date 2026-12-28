@@ -87,6 +87,8 @@ export interface HardwareProfile {
   freeDiskBytes: number;
   accelerator: HardwareAccelerator;
   gpuName?: string;
+  /** A graphics card this computer has and the runner cannot use. */
+  unusedGpuName?: string;
   vramBytes?: number;
   unifiedMemory: boolean;
 }
@@ -199,7 +201,7 @@ export function assessLocalModelFit(
     estimatedMemoryBytes,
     reason:
       hw.accelerator === "cpu"
-        ? "No GPU acceleration detected — runs on CPU (slower token generation)."
+        ? "Runs on the processor, so answers are slower."
         : exceedsDiscreteVram
           ? "Exceeds GPU VRAM — partially offloads to system RAM (slower)."
           : "Fits with a smaller memory margin — close heavy apps for best speed.",

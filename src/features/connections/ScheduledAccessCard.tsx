@@ -6,6 +6,7 @@ import { displayOtherAppName } from "@shared/format";
 import { BUILT_IN_SCHEDULE_IDS, isScheduledCapabilityLocked, PLUGIN_CAPABILITY_META } from "@shared/capabilities";
 import { scheduledConnectorEnabled, scheduledPermission, type ScheduledPermission, type ScheduledReadChoice } from "@shared/scheduled-connectors";
 import { BUILT_IN_CONNECTOR_IDS, type FolderGrant, type HealthProvider, type ScheduledFolderPolicy, type Settings } from "@shared/types";
+import { shownPath } from "@shared/windows-paths";
 import { Card, Modal, SectionTitle, Select, Switch, Tip } from "@/design/ui";
 import { api, type HealthProviderPolicyStatus, type OpenBudgetReads } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -215,8 +216,8 @@ function ScheduledFolderSetting({ folder }: { folder: FolderGrant }) {
             </label>
             <span className="text-xs text-ink-3">{attendedLabel}</span>
           </div>
-          <p className="mt-0.5 break-all font-mono text-xs text-ink-3" title={folder.path}>
-            <bdi>{folder.path}</bdi>
+          <p className="mt-0.5 break-all font-mono text-xs text-ink-3" title={shownPath(folder.path)}>
+            <bdi>{shownPath(folder.path)}</bdi>
           </p>
         </div>
         {!folder.requiresReauthorization && (

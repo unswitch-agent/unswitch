@@ -4,6 +4,7 @@ import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import { scheduledConnectorEnabled } from "@shared/scheduled-connectors";
 import type { FolderGrant, FolderListing } from "@shared/types";
+import { shownPath } from "@shared/windows-paths";
 import { ChevronRight, CornerLeftUp, FolderClosed, FolderPlus, RefreshCw, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmOnComputer } from "./ConfirmOnComputer";
@@ -27,7 +28,8 @@ export function folderPermissionPatch(mode: FolderPermissionMode): Pick<FolderGr
   return { mode: mode === "read" ? "read" : "write", writePolicy: mode === "never" ? "never" : "ask" };
 }
 
-function PathText({ path, className }: { path: string; className?: string }) {
+function PathText({ path: folder, className }: { path: string; className?: string }) {
+  const path = shownPath(folder);
   return (
     <span className={cn("block break-all font-mono text-xs text-ink-3", className)} title={path}>
       <bdi>{path}</bdi>

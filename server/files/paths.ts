@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BRAND, brandCopy, envName } from "../../shared/brand.ts";
+import { toWindowsPath } from "../../shared/windows-paths.ts";
 import { DATA_DIR } from "../store/data-dir.ts";
 import { VAULT_ALL_FILES, VAULT_DIR_NAME } from "../store/vault-paths.ts";
 import {
@@ -184,6 +185,37 @@ const SYSTEM_TREES = [
   "C:\\ProgramData",
 ];
 
+/** Folders at the top of a Windows drive that hold Windows itself, installed programs or their data. */
+const WINDOWS_SYSTEM = new Set([
+  "windows", "windows.old", "program files", "program files (x86)", "programdata", "recovery", "perflogs", "boot", "efi",
+  "msocache", "system volume information", "documents and settings", "config.msi",
+]);
+
+/**
+ * The same limits for a folder on the Windows side, by name alone. The Windows launcher also refuses the places
+ * Windows reports as its own, wherever they are (`WindowsFolders.cs`).
+ */
+function unshareableWindows(windowsPath: string): string | null {
+  const [top, person, ...rest] = foldedSegments(windowsPath.slice(3).replaceAll("\\", "/"));
+  if (top === undefined) return "The whole disk cannot be shared. Choose a folder inside it.";
+  if (WINDOWS_SYSTEM.has(top) || top.startsWith("$")) return "System folders cannot be shared. Choose one of your own folders.";
+  if (top !== "users") return null;
+  if (person === undefined) return "System folders cannot be shared. Choose one of your own folders.";
+  if (rest[0] === undefined) return "Your whole home folder cannot be shared. Choose a folder inside it, such as Documents.";
+  if (rest[0].startsWith(".") || ["appdata", "bin", "applications"].includes(rest[0]) || (rest[0] === "go" && rest[1] === "bin")) {
+    return SETTINGS_FOLDER;
+  }
+  return null;
+}
+
+/** Tool settings, Git storage and runnable bundles, wherever they are. */
+function holdsToolSettings(resolved: string): boolean {
+  return foldedSegments(resolved).some((s) => AUTO_RUN_DIRS.has(s) || s === ".github" || s === ".git" || s.endsWith(".git") || BUNDLE_DIR.test(s));
+}
+
+const SETTINGS_FOLDER = "That folder holds settings or installed programs that other software runs, so it cannot be shared. Choose a folder with your own documents or projects.";
+const TOOL_SETTINGS_FOLDER = "That folder holds tool configuration, repository metadata, or runnable bundles, so it cannot be shared.";
+
 /**
  * Why a folder may not be shared, or null when it may. The home folder as a whole, OS system
  * trees, `~/AppData`, `~/Applications`, `~/bin`, `~/go/bin`, hidden home folders, and `~/Library`
@@ -192,7 +224,9 @@ const SYSTEM_TREES = [
  */
 export function unshareable(resolved: string): string | null {
   if (hasUnsafePathChars(resolved)) return "That folder path contains unsupported control or invisible characters.";
-  if (resolved === path.parse(resolved).root) return "The whole disk cannot be shared. Choose a folder inside it.";
+  if (resolved === path.parse(resolved).root || resolved === "/windows") return "The whole disk cannot be shared. Choose a folder inside it.";
+  const windowsPath = toWindowsPath(resolved);
+  if (windowsPath) return unshareableWindows(windowsPath) ?? (holdsToolSettings(resolved) ? TOOL_SETTINGS_FOLDER : null);
   const home = realTarget(os.homedir());
   if (inside(resolved, home) && inside(home, resolved)) {
     return "Your whole home folder cannot be shared. Choose a folder inside it, such as Documents.";
@@ -224,7 +258,7 @@ export function unshareable(resolved: string): string | null {
       insideFolded(path.join(home, "Applications"), resolved) ||
       (insideFolded(path.join(home, "AppData"), resolved) && !insideFolded(tmp, resolved))
     ) {
-      return "That folder holds settings or installed programs that other software runs, so it cannot be shared. Choose a folder with your own documents or projects.";
+      return SETTINGS_FOLDER;
     }
   }
   // ~/Library holds Keychains, Mail, Safari, and LaunchAgents; allow only CloudStorage (Google Drive / OneDrive)
@@ -238,11 +272,7 @@ export function unshareable(resolved: string): string | null {
   if (isAlwaysDenied(resolved)) {
     return "That folder holds keys, sign-in data or the app itself, and cannot be shared.";
   }
-  const segs = foldedSegments(resolved);
-  if (segs.some((s) => AUTO_RUN_DIRS.has(s) || s === ".github" || s === ".git" || s.endsWith(".git") || BUNDLE_DIR.test(s))) {
-    return "That folder holds tool configuration, repository metadata, or runnable bundles, so it cannot be shared.";
-  }
-  return null;
+  return holdsToolSettings(resolved) ? TOOL_SETTINGS_FOLDER : null;
 }
 
 /** Screens external Notes roots (accessed exclusively through the broker-started confined file worker) so no vault can enclose app code, Node, or private state. */

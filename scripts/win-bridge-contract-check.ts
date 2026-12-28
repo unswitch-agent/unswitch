@@ -222,7 +222,7 @@ export function checkWinBridgeContract(rootDir: string): WinBridgeContractViolat
   }
 
   // 6. Native Windows overlay must stay non-activating, click-through, and capture-excluded,
-  //    and FocusUnswitchBrowserWindow must ignore Unswitch.exe's own PID without ASFW_ANY.
+  //    and finding and focusing the Unswitch window must ignore Unswitch.exe's own PID without ASFW_ANY.
   if (!cs.includes("0x08000000") || !cs.includes("0x00000020") || !cs.includes("WDA_EXCLUDEFROMCAPTURE")) {
     violations.push({
       rule: "win-bridge-contract",
@@ -230,7 +230,7 @@ export function checkWinBridgeContract(rootDir: string): WinBridgeContractViolat
       message: "Windows launcher native overlay must apply WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, and WDA_EXCLUDEFROMCAPTURE.",
     });
   }
-  const focusIdx = cs.indexOf("void FocusUnswitchBrowserWindow()");
+  const focusIdx = cs.indexOf("IntPtr FindUnswitchBrowserWindow()");
   const focusSlice = focusIdx >= 0 ? cs.slice(focusIdx, focusIdx + 1400) : "";
   if (!focusSlice.includes("pid == currentPid") || focusSlice.includes("AllowSetForegroundWindow")) {
     violations.push({

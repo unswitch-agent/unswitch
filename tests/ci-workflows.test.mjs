@@ -582,6 +582,9 @@ test("WSL runs a complete synthetic Pi turn on PRs and releases and fails on ear
   assert.ok(step && !step.if && step["timeout-minutes"] > 0);
   const verify = jobs.wsl.steps.findIndex(item => item.run === "node scripts/ci-wsl.mjs verify");
   assert.ok(verify >= 0 && jobs.wsl.steps.indexOf(step) > verify);
+  // Only this job has both Windows and its WSL, so only here can a Windows folder really be shared.
+  const folders = jobs.wsl.steps.find(item => item.run?.endsWith("scripts/smoke-wsl-folders.mjs"));
+  assert.ok(folders && !folders.if && folders["timeout-minutes"] > 0);
   const worker = lines => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();

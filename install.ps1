@@ -1424,6 +1424,19 @@ try {
         }
     }
 
+    # The app archive has no native programs. Without this one, local AI models and
+    # the private-data check cannot run. Releases before it was published lack it.
+    $helpersArchive = $null
+    if ($installMode -eq 'archive') {
+        $helpersKey = "helpers-linux-$arch"
+        if ($releaseMeta.Manifest.assets.$helpersKey) {
+            $helpersArchive = Get-VerifiedWslAsset $releaseMeta $ReleaseBase $scratch $helpersKey '==> Downloading {file} (local AI model programs)'
+            Test-SafeTarArchive $helpersArchive
+        } else {
+            Write-Warning 'This release has no local AI model programs for Windows. Local models will be unavailable.'
+        }
+    }
+
     # Stop only this installation's tray after verifying downloads. The same
     # executable also hosts offline storage commands which must not be killed.
     $launcherPath = Join-Path $binDir 'Unswitch.exe'
@@ -1520,8 +1533,7 @@ install -d -m 0755 -o root -g root /opt/unswitch/licenses /usr/local/libexec
         throw
     }
 
-    # Windows stages the app archive without the Linux helpers archive.
-    # Build the file sandbox against the verified Node distribution inside WSL.
+    # npm builds the file sandbox against the verified Node distribution inside WSL.
     $filterTools = @'
 set -eu
 export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
@@ -1533,6 +1545,24 @@ if [ ! -x /usr/bin/cc ] || [ ! -s /usr/include/linux/seccomp.h ] || [ ! -s /usr/
 fi
 '@
     Invoke-WslScript -User 'root' -Script $filterTools -ErrorMessage 'Could not prepare the Linux file sandbox compiler'
+
+    # A release brings its local AI model programs already built. Source needs a compiler for them.
+    if ($installMode -ne 'archive') {
+        $modelTools = @'
+set -eu
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+export DEBIAN_FRONTEND=noninteractive
+if [ ! -x /usr/bin/cmake ] || [ ! -x /usr/bin/make ] || [ ! -x /usr/bin/c++ ]; then
+  apt-get -o Acquire::Retries=1 update
+  apt-get install -y --no-install-recommends --no-remove cmake make g++
+fi
+'@
+        try {
+            Invoke-WslScript -User 'root' -Script $modelTools -ErrorMessage 'Could not prepare the compiler for local AI models'
+        } catch {
+            Write-Warning 'Local AI models and the private-data check need cmake, make and g++. Run setup again to add them.'
+        }
+    }
 
     # Upgrade an older managed image or a source bootstrap. Keep ordinary
     # startup available offline. Sensitive tools refuse to run without FUSE.
@@ -1579,6 +1609,10 @@ fi
 if [ -d src ]; then
   /usr/bin/npm run build
 fi
+for helper in reviewer local-llm; do
+  # Each takes minutes to compile, and the app works without them.
+  if [ -x /usr/bin/cmake ]; then /usr/bin/npm run "build:$helper" || echo "Warning: could not build $helper. Continuing without it." >&2; fi
+done
 if [ -f package-lock.json ]; then
   # Reinstall instead of `npm prune`: npm 10 prunes the native @napi-rs/canvas package that renders PDFs.
   ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --omit=dev --prefer-offline --no-audit --no-fund
@@ -1647,11 +1681,13 @@ installMode="${2:-archive}"
 base="/opt/unswitch/app"
 check_storage separate
 mkdir -p "$base/releases"
+helpers="$base/helpers.staging"
 stage="$(mktemp -d "$base/releases/${relVer}.staging.XXXXXX")"
 final="$base/releases/$relVer"
-trap 'rm -rf "$stage"' EXIT
+trap 'rm -rf "$stage" "$helpers"' EXIT
 mkdir -p "$stage"
 tar -xzf - -C "$stage"
+if [ -d "$helpers" ]; then cp -a "$helpers/." "$stage/server/"; fi
 check_storage reader "$stage"
 cd "$stage"
 # A released app uses the root-owned guest. Never publish a user-writable replacement.
@@ -1664,6 +1700,11 @@ fi
 if [ "$installMode" = "local-repo" ] && [ -f package-lock.json ] && [ -d src ]; then
   ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --prefer-offline --no-audit --no-fund
   /usr/bin/npm run build
+  for helper in reviewer local-llm; do
+    # Each takes minutes to compile, and the app works without them.
+    if [ -x /usr/bin/cmake ]; then /usr/bin/npm run "build:$helper" || echo "Warning: could not build $helper. Continuing without it." >&2; fi
+  done
+  rm -rf server/disclosure/build/cmake server/local-llm/build/cmake
   # Reinstall instead of `npm prune`: npm 10 prunes the native @napi-rs/canvas package that renders PDFs.
   ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --omit=dev --prefer-offline --no-audit --no-fund
 elif [ -f package-lock.json ]; then
@@ -1721,6 +1762,21 @@ mv "$stage" "$publish"
         }
         Write-Host "==> Installing and building Unswitch v$relVer inside WSL 2"
         try {
+            $stageHelpers = @'
+set -eu
+helpers=/opt/unswitch/app/helpers.staging
+rm -rf "$helpers"
+[ "$1" = "yes" ] || exit 0
+mkdir -m 0700 "$helpers"
+tar -xzf - -C "$helpers"
+test -x "$helpers/disclosure/build/disclosure-reviewer"
+test -x "$helpers/local-llm/build/llama-server"
+'@
+            if ($helpersArchive) {
+                Invoke-WslScript -User 'unswitch' -Script $stageHelpers -ScriptArgs @('yes') -StdinFile $helpersArchive -ErrorMessage 'Failed unpacking the local AI model programs inside WSL 2'
+            } else {
+                Invoke-WslScript -User 'unswitch' -Script $stageHelpers -ScriptArgs @('no') -ErrorMessage 'Failed clearing old local AI model programs inside WSL 2'
+            }
             Invoke-WslScript -User 'unswitch' -Script ($storageGuard + "`n" + $installShellScript) -ScriptArgs @($relVer, $installMode) -StdinFile $appArchive -ErrorMessage 'Failed installing Unswitch inside WSL 2'
         } catch {
             if ($swappedPrebuiltGuest) { Restore-WslPrebuiltGuestRollback }

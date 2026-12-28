@@ -346,6 +346,10 @@ namespace UnswitchLauncher
             private static extern bool BringWindowToTop(IntPtr hWnd);
 
             [DllImport("user32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool fAttach);
+
+            [DllImport("user32.dll")]
             private static extern short GetKeyState(int nVirtKey);
 
             [DllImport("user32.dll")]
@@ -532,6 +536,19 @@ namespace UnswitchLauncher
                         bool confirmed = ShowConfirmDialog(msg ?? "", string.IsNullOrEmpty(title) ? "Unswitch permissions" : title, timeoutMs);
                         log("confirm completed: " + (confirmed ? "allowed" : "declined"));
                         SendReply(id, true, new Dictionary<string, object> { { "confirmed", confirmed } });
+                    }
+                    else if (op == "list_folders")
+                    {
+                        SendReply(id, true, ListFolders(args));
+                    }
+                    else if (op == "open_folder")
+                    {
+                        SendReply(id, true, OpenHostFolder(args));
+                    }
+                    else if (op == "detach_folders")
+                    {
+                        DetachFolders(args);
+                        SendReply(id, true, null);
                     }
                     else if (op == "agent_desktop_locate")
                     {

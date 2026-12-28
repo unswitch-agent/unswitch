@@ -115,7 +115,7 @@ namespace UnswitchLauncher
                         if (disposed || DateTime.UtcNow > deadline) form.DialogResult = DialogResult.Cancel;
                     };
                     timer.Start();
-                    return form.ShowDialog() == DialogResult.OK ? form.Confirmed : null;
+                    return ShowInFront(form) == DialogResult.OK ? form.Confirmed : null;
                 }
             }
         }

@@ -415,6 +415,9 @@ jobs:
       - name: Run an isolated Pi turn with encrypted WSL storage
         timeout-minutes: 6
         run: node scripts/smoke-wsl-worker.mjs
+      - name: Share a Windows folder with the packaged runtime
+        timeout-minutes: 4
+        run: node --experimental-transform-types scripts/smoke-wsl-folders.mjs
       - if: inputs.release
         run: npm ci --no-audit --no-fund
         env:
