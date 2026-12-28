@@ -39,6 +39,7 @@ import {
   originalFiles,
   validateMailHeaderValue,
   validateMessageId,
+  withPreviews,
 } from "./direct-mail-transport.ts";
 import { MAIL_TOO_LARGE, parseReadUids } from "../connectors/direct/mail-rules.ts";
 import type { DirectAccountSecret } from "../connectors/direct/store.ts";
@@ -535,7 +536,11 @@ export class DirectAccounts {
         return out;
       }
       if (op === "placement") return await mailPlacement(client, args.action, args.destination_folder);
-      if (op === "search") return await searchMessages(client, args);
+      const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
+      if (op === "search") {
+        const rows = await searchMessages(client, args);
+        return Array.isArray(args.previews_except) ? await withPreviews(client, folder, rows, args.previews_except) : rows;
+      }
       if (op === "draft") {
         const toList = parseSafeRecipients(args.to, "to", true);
         const ccList = args.cc ? parseSafeRecipients(args.cc, "cc", false) : [];
@@ -548,7 +553,6 @@ export class DirectAccounts {
         return { folder: placement.folder };
       }
       if (op === "read" || op === "readBatch" || op === "attachment") {
-        const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
         const lock = await client.getMailboxLock(folder, { readOnly: true });
         try {
           await authorizeProviderSend();

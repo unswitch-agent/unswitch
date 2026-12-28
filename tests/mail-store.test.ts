@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { it, type TestContext } from "node:test";
 import { ImapFlow } from "imapflow";
-import { buildImapOptions } from "../server/broker/direct-mail-transport.ts";
+import { buildImapOptions, withPreviews } from "../server/broker/direct-mail-transport.ts";
 import { searchMessages } from "../server/connectors/direct/imap-operations.ts";
 import { findMail, followInLists, forgetMail, keepInbox, keepList, keepOnly, keepText, mailBox } from "../server/pages/mail-store.ts";
 import { DATA_DIR, LOCAL_USER, resetUser, user } from "../server/store/db.ts";
@@ -111,22 +111,31 @@ it("keeps what was used last, and no more than fits", t => {
   assert.deepEqual([...mailBox(state, one).lists.keys()].at(0), "Folder 4");
 });
 
+/** What a message is made of, as the server says it, and what each part holds. */
+interface Letter { made: string; parts: Record<string, string | Buffer> }
 /** A mail server on this computer with `count` messages. It answers a search on one line, as many do. */
-async function mailServer(t: TestContext, count: number) {
+async function mailServer(t: TestContext, count: number, letters: readonly Letter[] = [], refuses?: RegExp) {
   const first = 1_200_000, asked: string[] = [];
   const row = (seq: number) => `* ${seq} FETCH (UID ${first + seq} FLAGS (${seq % 2 ? "" : "\\Seen"}) INTERNALDATE "25-Dec-2026 09:30:00 +0000" ` +
     `ENVELOPE ("Fri, 25 Dec 2026 09:30:00 +0000" "Mail ${seq}" (("Ana" NIL "ana" "example.test")) NIL NIL (("Me" NIL "me" "example.test")) NIL NIL NIL "<${seq}@example.test>"))\r\n`;
+  const said = (seq: number, items: string): Buffer => {
+    const { made, parts } = letters[seq - 1] ?? { made: "NIL", parts: {} }, part = /BODY\.PEEK\[([\d.]+)\]<0\.(\d+)>/.exec(items);
+    if (!part) return Buffer.from(items.includes("BODYSTRUCTURE") ? `* ${seq} FETCH (UID ${first + seq} BODYSTRUCTURE ${made})\r\n` : row(seq));
+    const bytes = Buffer.from(parts[part[1]!] ?? "").subarray(0, Number(part[2]));
+    return Buffer.concat([Buffer.from(`* ${seq} FETCH (UID ${first + seq} BODY[${part[1]}]<0> {${bytes.length}}\r\n`), bytes, Buffer.from(")\r\n")]);
+  };
   const server = createServer(socket => {
     socket.on("error", () => {}).write("* OK [CAPABILITY IMAP4rev1] Ready\r\n");
     createInterface(socket).on("line", line => {
       const [tag, command = "", ...rest] = line.split(" "), what = command === "UID" ? "UID " + rest.shift() : command;
       if (/SEARCH|FETCH/.test(what)) asked.push(`${what} ${rest.join(" ")}`);
+      if (refuses?.test(line)) { socket.write(`${tag} NO Not here\r\n`); return; }
       if (what === "CAPABILITY") socket.write("* CAPABILITY IMAP4rev1\r\n");
       else if (what === "SELECT" || what === "EXAMINE") socket.write(`* ${count} EXISTS\r\n* 0 RECENT\r\n* FLAGS (\\Seen)\r\n* OK [UIDVALIDITY 7] Ok\r\n* OK [UIDNEXT ${first + count + 1}] Ok\r\n`);
       else if (what === "UID SEARCH") socket.write("* SEARCH " + Array.from({ length: count }, (_, index) => first + index + 1).join(" ") + "\r\n");
       else if (what.endsWith("FETCH")) for (const range of rest[0]!.split(",")) {
         const [from = 0, to = from] = range.split(":").map(end => end === "*" ? count : Number(end) - (what === "FETCH" ? 0 : first));
-        for (let seq = from; seq <= to; seq++) socket.write(row(seq));
+        for (let seq = from; seq <= to; seq++) socket.write(said(seq, rest.slice(1).join(" ")));
       }
       else if (what === "LOGOUT") socket.write("* BYE Bye\r\n");
       socket.write(`${tag} OK Done\r\n`);
@@ -159,6 +168,47 @@ it("lists a short or empty folder", async t => {
   assert.deepEqual((await searchMessages(few.client, { folder: "INBOX", limit: 50 })).map(({ uid }) => uid), [1_200_003, 1_200_002, 1_200_001]);
   assert.deepEqual(await searchMessages(none.client, { folder: "INBOX", limit: 50 }), []);
   assert.deepEqual(none.asked, []);
+});
+
+it("reads how each message starts and counts its files, without marking it as read", async t => {
+  const part = (kind: string, encoding: string, size: number, charset = "utf-8") => `("TEXT" "${kind}" ("CHARSET" "${charset}") NIL NIL "${encoding}" ${size} 5 NIL NIL NIL NIL)`;
+  const file = (type: string, name: string, id: string, shown: string) => `(${type} ("NAME" "${name}") ${id} NIL "BASE64" 900 NIL ("${shown}" ("FILENAME" "${name}")) NIL NIL)`;
+  const both = `(${part("PLAIN", "QUOTED-PRINTABLE", 60)}${part("HTML", "BASE64", 90)} "ALTERNATIVE" ("BOUNDARY" "b") NIL NIL NIL)`;
+  const page = `<html><head><style>${".a{color:red}".repeat(400)}</style></head><body><p hidden>unseen</p><p>Só HTML &amp; mais</p>`;
+  const { client, asked } = await mailServer(t, 7, [
+    { made: `(${both}${file('"APPLICATION" "PDF"', "menu.pdf", "NIL", "ATTACHMENT")}${file('"IMAGE" "PNG"', "logo.png", '"<logo@example.test>"', "INLINE")} "MIXED" ("BOUNDARY" "a") NIL NIL NIL)`, parts: { "1.1": "Caf=C3=A9 at=\r\n eight? =E2=82=AC5", "1.2": "" } },
+    { made: part("HTML", "BASE64", 9_000), parts: { 1: Buffer.from(page).toString("base64").replace(/.{76}/g, "$&\r\n") } },
+    // The limit falls in the middle of a character.
+    { made: part("PLAIN", "8BIT", 9_000), parts: { 1: "x" + "é".repeat(3_000) } },
+    { made: part("PLAIN", "7BIT", 30, "windows-1252"), parts: { 1: Buffer.from([0x80, 0x35, 0x20, 0xe9]) } },
+    // Some mail has a text that is empty, and some has none.
+    { made: `(${part("PLAIN", "7BIT", 0)}${part("HTML", "7BIT", 90)} "ALTERNATIVE" ("BOUNDARY" "b") NIL NIL NIL)`, parts: { 2: "<p>Instead</p><a hr" } },
+    { made: file('"IMAGE" "PNG"', "photo.png", "NIL", "ATTACHMENT"), parts: {} },
+    { made: `(${part("PLAIN", "7BIT", 9).repeat(300)} "MIXED" ("BOUNDARY" "a") NIL NIL NIL)`, parts: { 1: "Too much" } },
+  ]);
+  const rows = await searchMessages(client, { folder: "INBOX", limit: 50 });
+  asked.length = 0;
+  const known = rows.find(({ subject }) => subject === "Mail 4")!;
+  const starts = (list: Awaited<ReturnType<typeof withPreviews>>) => list.map(({ subject, preview, files }) => [subject, preview, files]);
+  const found = await withPreviews(client, "INBOX", rows, []);
+  assert.deepEqual(starts(found), [
+    ["Mail 7", undefined, undefined], ["Mail 6", undefined, 1], ["Mail 5", "Instead", 0], ["Mail 4", "€5 é", 0], ["Mail 3", "x" + "é".repeat(999), 0], ["Mail 2", "Só HTML & mais", 0], ["Mail 1", "Café at eight? €5", 1]]);
+  assert.ok(asked.every(line => !/BODY\[|RFC822(?!\.SIZE)/.test(line)), "nothing is read in a way that marks it as read");
+  assert.equal(asked.length, 5, "one request for what they are made of, and one for each place a text is in");
+  asked.length = 0;
+  assert.deepEqual(await withPreviews(client, "INBOX", rows, rows.map(({ uid }) => `7.${uid}`)), rows);
+  assert.deepEqual(asked, [], "what is known is not read again");
+  assert.deepEqual(starts(await withPreviews(client, "INBOX", [known], ["7.1", `6.${known.uid}`])), [["Mail 4", "€5 é", 0]]);
+  await assert.rejects(withPreviews(client, "INBOX", rows.map(row => ({ ...row, uidValidity: "6" })), []), /Mailbox changed/);
+});
+
+it("lists the messages of a server that won't say how they start", async t => {
+  const letters = [{ made: '("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 5 1 NIL NIL NIL NIL)', parts: { 1: "Hello" } }];
+  for (const [refuses, files] of [[/BODYSTRUCTURE/, undefined], [/BODY\.PEEK/, 0]] as const) {
+    const { client } = await mailServer(t, 1, letters, refuses);
+    const rows = await searchMessages(client, { folder: "INBOX", limit: 50 });
+    assert.deepEqual((await withPreviews(client, "INBOX", rows, [])).map(({ subject, preview, files }) => [subject, preview, files]), [["Mail 1", undefined, files]]);
+  }
 });
 
 it("asks a mail server for every word", async () => {

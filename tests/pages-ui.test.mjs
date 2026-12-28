@@ -851,6 +851,36 @@ describe("the Inbox page", () => {
     assert.deepEqual(change.mock.calls.map(({ arguments: [asked] }) => [asked.do, asked.refs.length]), [["archive", 1], ["trash", 1], ["trash", 2]], "a key typed in the search is only typing");
   });
 
+  it("keeps the order and the previews the person chose, and goes on in that order after a change", async t => {
+    const change = t.mock.method(pageApi, "changeMail", async () => ({ ok: true }));
+    const rows = [at("order-1", "Cy", "Tea", { preview: "At four, by the lake." }), at("order-2", "Ana", "Dinner", { starred: true, files: 2 }), at("order-3", "Bo", "Lunch")];
+    const shown = () => all("#main [data-message]").map(node => node.dataset.message);
+    const look = () => window.localStorage.getItem("unswitch-tile-view:tile_inbox");
+    await t.test("chosen", async t => {
+      await mailbox(t, rows);
+      await until(() => main().includes("Tea"), "the list is shown");
+      assert.match(main(), /At four, by the lake\./);
+      await press("Sort by: Newest first");
+      const picker = $('[role="dialog"]');
+      assert.deepEqual(all("button", picker).map(node => node.textContent), ["Newest first", "Oldest first", "Sender", "Subject", "Starred first", "With files first", "Off", "Short", "Long"], "nothing here is unread");
+      await press("Off", picker);
+      assert.doesNotMatch(main(), /At four/);
+      await press("Sender", picker);
+      assert.deepEqual([shown(), look()], [["order-2", "order-3", "order-1"], "sender off"]);
+    });
+    await t.test("the next time", async t => {
+      // Storage is emptied before each part.
+      window.localStorage.setItem("unswitch-tile-view:tile_inbox", "sender off");
+      await mailbox(t, rows);
+      await until(() => main().includes("Tea"), "the list is shown");
+      assert.deepEqual(shown(), ["order-2", "order-3", "order-1"]);
+      const first = $('#main [data-message="order-2"]');
+      await act(async () => { first.focus(); first.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true })); });
+      await until(() => document.activeElement?.dataset.message === "order-3", "the next one on screen has the keyboard");
+      assert.equal(change.mock.callCount(), 1);
+    });
+  });
+
   it("leaves out the ticked messages that can't be deleted, and says why", async t => {
     const change = t.mock.method(pageApi, "changeMail", async () => ({ ok: true }));
     const both = connections({ "imap-mail": "ready", gmail: "ready" }).map(conn => conn.app === "gmail" ? { ...conn, access: "read" } : conn);

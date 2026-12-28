@@ -1,4 +1,5 @@
 // Gmail and Outlook messages for the Inbox page: folders, a list without the messages' text, or the text of one.
+import type { InboxMessage } from "@unswitch/cards/tiles";
 import type { FolderRole, MailApp, MailFolder } from "../../shared/pages.ts";
 import { record } from "../connectors/composio/batch-result.ts";
 import { gmailParts } from "../connectors/composio/payload.ts";
@@ -7,7 +8,7 @@ import type { MailText } from "./mail-store.ts";
 
 type HostedMailApp = Extract<MailApp, "gmail" | "outlook">;
 /** One message as its account lists it. `sender` and `to` may be a name, an address, or both. */
-export interface MailRow { ref: string; sender: string; subject: string; at?: string; unread?: boolean; preview?: string; to?: string }
+export interface MailRow extends Pick<InboxMessage, "at" | "files" | "preview" | "starred" | "unread"> { ref: string; sender: string; subject: string; to?: string }
 
 const incomplete = () => new Error("The mailbox did not answer completely.");
 const moment = (value: unknown) => {
@@ -30,13 +31,13 @@ async function gmail(read: HostedRead, limit: number, { folder, messageId, query
   if (!rows) throw incomplete();
   return rows.flatMap((row): MailRow[] => {
     const ref = text(row.messageId) || text(row.id);
-    const labels: unknown = row.labelIds;
+    const labels: unknown = row.labelIds, files = list(row, "attachmentList")?.length;
     return ref ? [{ ref, sender: text(row.sender), to: text(row.to), subject: text(row.subject), at: moment(row.messageTimestamp ?? row.internalDate),
-      ...(Array.isArray(labels) ? { unread: labels.includes("UNREAD") } : {}), preview: text(record(row.preview)?.body) || text(row.snippet) }] : [];
+      ...(Array.isArray(labels) ? { unread: labels.includes("UNREAD"), starred: labels.includes("STARRED") } : {}), ...(files ? { files } : {}), preview: text(record(row.preview)?.body) || text(row.snippet) }] : [];
   });
 }
 
-const OUTLOOK_FIELDS = ["id", "subject", "from", "receivedDateTime", "isRead", "isDraft", "bodyPreview"];
+const OUTLOOK_FIELDS = ["id", "subject", "from", "receivedDateTime", "isRead", "isDraft", "bodyPreview", "hasAttachments", "flag"];
 async function outlook(read: HostedRead, limit: number, { folder, query, messageId }: MailWish): Promise<MailRow[]> {
   // Outlook searches without an order, so the page sorts what comes back.
   const [data = {}] = await read([messageId ? { slug: "OUTLOOK_LIST_MESSAGES", args: { user_id: "me", folder: "allfolders", filter: `internetMessageId eq '${messageId.replaceAll("'", "''")}'`, top: limit, select: [...OUTLOOK_FIELDS, "toRecipients"] } }
@@ -48,7 +49,8 @@ async function outlook(read: HostedRead, limit: number, { folder, query, message
   return rows.flatMap((row): MailRow[] => {
     const ref = text(row.id);
     return !ref || row.isDraft === true ? [] : [{ ref, sender: person(row.from), to: people(row, "toRecipients"), subject: text(row.subject), at: moment(row.receivedDateTime),
-      ...(typeof row.isRead === "boolean" ? { unread: !row.isRead } : {}), preview: text(row.bodyPreview) }];
+      ...(typeof row.isRead === "boolean" ? { unread: !row.isRead } : {}), starred: record(row.flag)?.flagStatus === "flagged",
+      ...(row.hasAttachments === true ? { files: true } : {}), preview: text(row.bodyPreview) }];
   });
 }
 

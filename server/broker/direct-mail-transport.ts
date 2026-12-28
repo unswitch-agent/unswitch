@@ -10,15 +10,17 @@ import { normalizeRecipientEmail, parseSafeRecipients, type Mailbox } from "../.
 import { downloadName } from "../../shared/connector-files.ts";
 import { isMicrosoftMail } from "../../shared/direct-servers.ts";
 import { isRecord } from "../../shared/record.ts";
-import { assertMailboxGeneration, formatAddressList } from "../connectors/direct/imap-operations.ts";
+import { assertMailboxGeneration, formatAddressList, type searchMessages } from "../connectors/direct/imap-operations.ts";
 import {
   type DirectMailAppId,
   MAIL_PROFILES,
   MAIL_TOO_LARGE,
+  mailMark,
   resolveMailEndpoints,
   validateMailHeaderValue,
 } from "../connectors/direct/mail-rules.ts";
 import type { DirectAccountSecret } from "../connectors/direct/store.ts";
+import { htmlText } from "../html-text.ts";
 
 export { type DirectMailAppId, isDirectMailApp, normalizeImapError, validateMailHeaderValue, validateMessageId } from "../connectors/direct/mail-rules.ts";
 
@@ -112,17 +114,19 @@ function partIdentifier(part: MessageStructureObject) {
   return part.part || "1";
 }
 
+interface TextPart { part: string; type: "text/plain" | "text/html"; charset?: string; encoding?: string; size?: number }
+
 /** Single MIME-tree walk shared by message listing and attachment download (`F178`). */
 function walkMimeStructure(root: MessageStructureObject): {
   attachments: { part: string; filename?: string; contentType: string; size?: number; raw: MessageStructureObject }[];
   /** Pictures without a file name that the text shows. They are not listed as files. */
   pictures: { part: string; contentType: string; raw: MessageStructureObject }[];
-  bodyParts: { part: string; type: "text/plain" | "text/html"; charset?: string }[];
+  bodyParts: TextPart[];
 } {
   const stack: MessageStructureObject[] = [root];
   const attachments: { part: string; filename?: string; contentType: string; size?: number; raw: MessageStructureObject }[] = [];
   const pictures: { part: string; contentType: string; raw: MessageStructureObject }[] = [];
-  const bodyParts: { part: string; type: "text/plain" | "text/html"; charset?: string }[] = [];
+  const bodyParts: TextPart[] = [];
   let visited = 0;
   while (stack.length) {
     const item = stack.pop()!;
@@ -146,7 +150,7 @@ function walkMimeStructure(root: MessageStructureObject): {
       }
       continue;
     }
-    if (isTextBody) bodyParts.push({ part: partIdentifier(item), type, charset: item.parameters?.charset });
+    if (isTextBody) bodyParts.push({ part: partIdentifier(item), type, charset: item.parameters?.charset, encoding: item.encoding, size: item.size });
     else if (type.startsWith("image/") && item.id) pictures.push({ part: partIdentifier(item), contentType: item.type, raw: item });
   }
   return { attachments, pictures, bodyParts };
@@ -316,6 +320,70 @@ export async function readMailBodies(client: ImapFlow, uids: readonly number[], 
     }
   }
   return results;
+}
+
+/** Enough for a few lines. Text that comes only as HTML starts with its styles, so more of it is read. */
+const FIRST_BYTES = { "text/plain": 2_048, "text/html": 24_576 } as const;
+const MAX_FIRST_WORDS = 1_000;
+
+/** The start of a part, as far as it was read. Its last character or tag may be cut in two. */
+function firstWords(bytes: Buffer, { encoding, type, charset }: TextPart): string {
+  const way = encoding?.toLowerCase(), written = bytes.toString("latin1");
+  const raw = way === "base64" ? Buffer.from(written.replace(/[^a-z0-9+/]/gi, ""), "base64")
+    : way === "quoted-printable" ? Buffer.from(written.replace(/=[ \t]*\r?\n|=[0-9a-f]?$/gi, "").replace(/=([0-9a-f]{2})/gi, (_all, code: string) => String.fromCharCode(parseInt(code, 16))), "latin1")
+    : bytes;
+  const text = decodeBodyBuffer(raw, charset).replace(/\uFFFD+$/, "");
+  return (type === "text/html" ? htmlText(text.replace(/<[^<>]*$/, "")).text : text).slice(0, MAX_FIRST_WORDS);
+}
+
+/** The server answered, and won't do this. The connection still works. */
+const isRefusal = (error: unknown) => isRecord(error) && (error["responseStatus"] === "NO" || error["responseStatus"] === "BAD");
+
+type FoundMail = Awaited<ReturnType<typeof searchMessages>>[number];
+/** `files` counts what the reader lists as files. */
+export type ListedMail = FoundMail & { preview?: string; files?: number };
+
+/**
+ * The first words of messages that were just listed, and how many files each has, over the same connection. Nothing is
+ * marked as read. `known`: the ones the page has this of already, as `mailMark` writes them. A server that refuses this
+ * has still listed the messages, so they come without it.
+ */
+export async function withPreviews(client: ImapFlow, folder: string, rows: readonly FoundMail[], known: readonly unknown[]): Promise<ListedMail[]> {
+  const uids = rows.filter(row => !known.includes(mailMark(row))).map(({ uid }) => uid);
+  if (!uids.length) return [...rows];
+  const found = new Map<number, { preview?: string; files?: number }>(), parts = new Map<number, TextPart>();
+  // Most messages keep their text in the same place, so a few requests read all of them.
+  const places = new Map<string, { key: string; maxLength: number; uids: number[] }>();
+  const lock = await client.getMailboxLock(folder, { readOnly: true });
+  try {
+    assertMailboxGeneration(client, rows[0]?.uidValidity);
+    await authorizeProviderSend();
+    for await (const { uid, bodyStructure } of client.fetch(uids, { uid: true, bodyStructure: true }, { uid: true })) {
+      if (!bodyStructure) continue;
+      try {
+        const { attachments, bodyParts } = walkMimeStructure(bodyStructure);
+        // A picture inside the text is not one of the files.
+        found.set(uid, { files: attachments.filter(({ contentType, raw }) => !raw.id || raw.disposition?.toLowerCase() === "attachment" || !/^image\//i.test(contentType)).length });
+        const part = bodyParts.find(({ type, size }) => type === "text/plain" && size !== 0) ?? bodyParts.find(({ type }) => type === "text/html");
+        if (!part) continue;
+        parts.set(uid, part);
+        const place = `${part.part} ${part.type}`, same = places.get(place);
+        if (same) same.uids.push(uid); else places.set(place, { key: part.part, maxLength: FIRST_BYTES[part.type], uids: [uid] });
+      } catch {
+        // A message with far too many parts can't be read either. It is listed without a preview, and the others keep theirs.
+      }
+    }
+    for (const { key, maxLength, uids } of places.values()) {
+      await authorizeProviderSend();
+      for await (const { uid, bodyParts } of client.fetch(uids, { uid: true, bodyParts: [{ key, start: 0, maxLength }] }, { uid: true })) {
+        const part = parts.get(uid), bytes = bodyParts?.get(key);
+        if (part && bytes) found.set(uid, { ...found.get(uid), preview: firstWords(bytes, part) });
+      }
+    }
+  } catch (error) {
+    if (!isRefusal(error)) throw error;
+  } finally { lock.release(); }
+  return rows.map(row => ({ ...row, ...found.get(row.uid) }));
 }
 
 /** Builds a standards-compliant RFC 5322 message via Nodemailer's stream transport (no raw header concatenation). */

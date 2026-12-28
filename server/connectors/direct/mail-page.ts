@@ -4,10 +4,10 @@ import { isDeepStrictEqual } from "node:util";
 import type { MailPlace } from "../../../shared/page-changes.ts";
 import { getBrokerClient } from "../../broker/client.ts";
 import { mailEffect, type DirectAuthorization } from "../../broker/direct-effect.ts";
-import type { downloadMailPart, ReadMailBatchEntry, ReadMailBodyResult } from "../../broker/direct-mail-transport.ts";
+import type { downloadMailPart, ListedMail, ReadMailBatchEntry, ReadMailBodyResult } from "../../broker/direct-mail-transport.ts";
 import type { MailRequest } from "../../broker/page-changes.ts";
-import type { MailPlacement, searchMessages } from "./imap-operations.ts";
-import type { DirectMailAppId } from "./mail-rules.ts";
+import type { MailPlacement } from "./imap-operations.ts";
+import { type DirectMailAppId, mailMark } from "./mail-rules.ts";
 import { explainMailError } from "./mail.ts";
 import type { DirectAccountSecret } from "./store.ts";
 
@@ -32,9 +32,12 @@ const once = <T>(app: DirectMailAppId, account: DirectAccountSecret, op: string,
   request<T>(app, { app, accountId: account.id, connectedAt: account.connectedAt, op, args });
 const at = ({ folder, uid, uidValidity }: Place) => ({ folder, uid, uid_validity: uidValidity });
 
-/** The newest messages of a folder, or the newest that hold every one of these words, or the one with this ID. */
-export const newestMail = (app: DirectMailAppId, account: DirectAccountSecret, limit: number, folder = "INBOX", { words, messageId }: { words?: string[]; messageId?: string } = {}) =>
-  once<Awaited<ReturnType<typeof searchMessages>>>(app, account, "search", { folder, limit, ...(words ? { words } : {}), ...(messageId ? { message_id: messageId } : {}) });
+/**
+ * The newest messages of a folder, or the newest that hold every one of these words, or the one with this ID. Each comes
+ * with its first words, except the ones the page `knows` those of.
+ */
+export const newestMail = (app: DirectMailAppId, account: DirectAccountSecret, limit: number, folder: string, knows: Parameters<typeof mailMark>[0][], { words, messageId }: { words?: string[]; messageId?: string } = {}) =>
+  once<ListedMail[]>(app, account, "search", { folder, limit, ...(words ? { words } : {}), ...(messageId ? { message_id: messageId } : {}), previews_except: knows.map(mailMark) });
 
 export const oneMessage = (app: DirectMailAppId, account: DirectAccountSecret, place: Place) =>
   once<ReadMailBodyResult>(app, account, "read", at(place));

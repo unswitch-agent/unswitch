@@ -14,7 +14,7 @@ import { user, type UserState } from "../store/db.ts";
 import { hostedReader } from "./hosted.ts";
 import { hostedFolders, hostedMail, hostedMessage, type MailRow, type MailWish } from "./hosted-mail.ts";
 import { mailHtml } from "./mail-html.ts";
-import { findByMessageId, findMail, keepFolders, keepList, keepText, mailBox, type MailText } from "./mail-store.ts";
+import { findByMessageId, findMail, keepFolders, keepList, keepText, knownRows, mailBox, type MailText } from "./mail-store.ts";
 import { lookEvery, Pace } from "./pace.ts";
 import { PageError } from "./page-error.ts";
 import { type Look, lookAt, pageRefresher } from "./refresh.ts";
@@ -47,16 +47,25 @@ function ownAddress(state: UserState, account: PageAccount): string | undefined 
 }
 
 async function newest(userId: string, { account, signal, run }: Look, { folder, query, messageId }: MailWish = {}): Promise<MailRow[]> {
-  const { app } = account;
+  const { app } = account, path = folder ?? "INBOX";
   if (!isMailApp(app)) throw new Error("This account has no mail.");
   if (app === "gmail" || app === "outlook") return run(() => hostedMail(app, hostedReader(userId, account.accountId, signal), MAX_PAGE_MESSAGES, { folder, query, messageId }));
-  const { authorize, read } = newestMail(app, secretOf(app, account), MAX_PAGE_MESSAGES, folder, { words: query?.split(" ").slice(0, 8), messageId });
-  return (await run(read, authorize)).map(({ uid, uidValidity, from, to, subject, receivedAt, unread }) => ({
-    ref: mailRef({ folder: folder ?? "INBOX", uid, uidValidity }), unread, ...(receivedAt ? { at: new Date(receivedAt).toISOString() } : {}), to,
-    // The assistant's tools name what is missing in English. The page says it in the person's language.
-    sender: from === "(unknown sender)" ? "" : from, subject: subject === "(no subject)" ? "" : subject,
-  }));
+  // What a message says never changes, so its first words are read once.
+  const known = knownRows(user(userId), account);
+  const places = [...known.keys()].flatMap(ref => { const place = readMailRef(app, ref); return place && "uid" in place && place.folder === path ? [place] : []; });
+  const { authorize, read } = newestMail(app, secretOf(app, account), MAX_PAGE_MESSAGES, path, places, { words: query?.split(" ").slice(0, 8), messageId });
+  return (await run(read, authorize)).map(({ uid, uidValidity, from, to, subject, receivedAt, unread, flagged, preview, files }) => {
+    const ref = mailRef({ folder: path, uid, uidValidity }), before = known.get(ref);
+    return {
+      ref, unread, starred: flagged, ...(receivedAt ? { at: new Date(receivedAt).toISOString() } : {}), to, preview: preview ?? before?.preview, files: files ?? before?.files,
+      // The assistant's tools name what is missing in English. The page says it in the person's language.
+      sender: from === "(unknown sender)" ? "" : from, subject: subject === "(no subject)" ? "" : subject,
+    };
+  });
 }
+
+/** A link says little in so few words, and one can sign its reader in. Lines and padding that newsletters start with say nothing. */
+const firstWords = (value: string) => clean(value.replace(/[<([]?\bhttps?:\/\/[^\s<>()[\]]*[>)\]]?/gi, " ").replace(/\u034F/g, "").replace(/([-_=*~#.·•])\1{3,}/g, " "), 300);
 
 /** Rows for the window. `ref` says where a message is, so it can be opened. */
 function listed(userId: string, source: PageAccount, rows: readonly MailRow[], inbox = false): PageMessage[] {
@@ -64,12 +73,13 @@ function listed(userId: string, source: PageAccount, rows: readonly MailRow[], i
   const own = inbox ? undefined : ownAddress(state, account)?.toLowerCase();
   return rows.slice(0, MAX_PAGE_MESSAGES).map((row): PageMessage => {
     const id = createHash("sha256").update(JSON.stringify([account, row.ref])).digest("hex").slice(0, 24);
-    const { from, address } = sender(row.sender), preview = clean(row.preview ?? "", 300);
+    const { from, address } = sender(row.sender), preview = firstWords(row.preview ?? "");
     // In Sent and Drafts every sender is the person. Whom they wrote to says more.
     const to = own && address?.toLowerCase() === own && row.to ? clean(sender(/^[^<]*<[^<>]+>/.exec(row.to)?.[0] ?? row.to.split(",")[0] ?? "").from, 120) : "";
     return {
       id, ref: row.ref, from: to ? t("pages.toPerson", { name: to }) : from || t("pages.noSender"), subject: clean(row.subject, 300) || t("pages.noSubject"),
-      ...(address ? { address } : {}), ...(row.at ? { at: row.at } : {}), ...(row.unread ? { unread: true } : {}), ...(preview ? { preview } : {}),
+      ...(address ? { address } : {}), ...(row.at ? { at: row.at } : {}), ...(row.unread ? { unread: true } : {}), ...(row.starred ? { starred: true } : {}),
+      ...(row.files ? { files: row.files } : {}), ...(preview ? { preview } : {}),
     };
   });
 }

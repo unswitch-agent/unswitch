@@ -244,12 +244,13 @@ export function PageAccounts({ page }: { page: AccountPage }) {
   </>;
 }
 
-export function AddAccountButton({ page }: { page: AccountPage }) {
+/** The Inbox has no room for a button of its own beside its accounts, and they open the same list. */
+export function AddCalendarButton() {
   const t = useT();
   const [open, setOpen] = useState(false);
   return <>
-    <HeadButton icon={<Plus className="size-4" aria-hidden />} onClick={() => setOpen(true)}>{t(`pages.${page}.add`)}</HeadButton>
-    {open && <AccountsDialog page={page} onClose={() => setOpen(false)} />}
+    <HeadButton icon={<Plus className="size-4" aria-hidden />} onClick={() => setOpen(true)}>{t("pages.calendar.add")}</HeadButton>
+    {open && <AccountsDialog page="calendar" onClose={() => setOpen(false)} />}
   </>;
 }
 

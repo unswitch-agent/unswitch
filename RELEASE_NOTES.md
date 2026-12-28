@@ -1,5 +1,9 @@
 # Release Notes
 
+## Unreleased
+
+- **More mail in view.** The Inbox shows each message on one line, with its first words, star and files, under headings such as **Today** and **Last week**. Sort it by date, sender, subject, unread, starred or files, and choose how much of each message shows. Tick a heading to choose everything under it. The list has the whole page until you open a message, which then stands beside it.
+
 ## v0.1.25
 
 - **Pin a page as its own app.** Calendar, Inbox, Tasks, Notes or any other page can have its own icon in the Dock, taskbar or Home Screen. Press the pin beside the tabs, or on the page's row in the menu, and follow the steps for your browser. The new window always opens on that page. All of Unswitch works in it, with a way back at the top. A new app on an iPhone can now sign in with a pasted link.

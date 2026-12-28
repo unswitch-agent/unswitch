@@ -60,7 +60,7 @@ export function FolderMenu({ accounts, folders, place, onPlace }: { accounts: re
   const pick = (account: PageAccount, folder: MailFolder) => onPlace(folder.role === "inbox" && !several ? undefined : { account, folder });
   return (
     <Menu onOpenChange={open => { if (open) folders.look(accounts.map(item => item.known), true); }} contentClassName="w-72"
-      trigger={<Button className="min-h-11 max-w-56" icon={<Folder className="size-4 shrink-0" aria-hidden />}><span className="sr-only">{t("mail.folders")}: </span><bdi className="truncate">{place ? folderName(place.folder, t) : inbox}</bdi><ChevronDown className="size-4 shrink-0" aria-hidden /></Button>}>
+      trigger={<Button className="mail-folders min-h-11 max-w-56" icon={<Folder className="size-4 shrink-0" aria-hidden />}><span className="sr-only">{t("mail.folders")}: </span><bdi className="truncate">{place ? folderName(place.folder, t) : inbox}</bdi><ChevronDown className="size-4 shrink-0" aria-hidden /></Button>}>
       {several && <><MenuItem icon={<Inbox className="size-4 shrink-0" aria-hidden />} checked={!place} onSelect={() => onPlace(undefined)}>{inbox}</MenuItem><MenuSeparator /></>}
       {accounts.map(({ known, name }): ReactNode => {
         const here = place && accountKey(place.account) === accountKey(known);

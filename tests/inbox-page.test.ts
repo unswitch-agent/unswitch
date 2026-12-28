@@ -99,7 +99,7 @@ it("shows a mailbox after one signed click, without a model, a chat or a schedul
     { ref: '["INBOX",2,"7"]', from: "Ana Sousa", address: "ana@example.test", subject: "Dinner 2", at: "2026-12-24T08:02:00.000Z", unread: true },
     { ref: '["INBOX",1,"7"]', from: "Ana Sousa", address: "ana@example.test", subject: "Dinner 1", at: "2026-12-24T08:01:00.000Z" },
   ]);
-  assert.deepEqual(f.asked, [{ op: "search", account: f.first.accountId, args: { folder: "INBOX", limit: 50 } }], "one list, and not the other mailbox");
+  assert.deepEqual(f.asked, [{ op: "search", account: f.first.accountId, args: { folder: "INBOX", limit: 50, previews_except: [] } }], "one list, and not the other mailbox");
   assert.deepEqual((await f.saved()).map(({ reach, category, purpose }) => [reach, category, purpose]), [["pages", "Mail", "Read"]]);
   assert.deepEqual([f.cards, user(LOCAL_USER).schedules, user(LOCAL_USER).chats.length, model.mock.callCount()], [[], [], 0, 0]);
   assert.doesNotMatch(JSON.stringify(page), /msg_fixture/i, "the window gets where a message is and nothing else about the mailbox");
@@ -316,11 +316,12 @@ it("searches every account, or the folder that is open", { timeout: 20_000 }, as
   const { found } = await search({ query: "  anna\n invoice " });
   assert.deepEqual(found.map(({ accountId, messages, problem }) => [accountId === f.first.accountId, messages.map(item => item.subject), problem]), [[true, ["Dinner 3", "Dinner 2", "Dinner 1"], undefined], [false, [], true]]);
   const searches = () => f.asked.filter(item => item.op === "search" && item.account === f.first.accountId).map(item => item.args);
-  assert.deepEqual(searches(), ["INBOX", "Archive", "Old/Sent"].map(folder => ({ folder, limit: 50, words: ["anna", "invoice"] })));
+  const known = ["7.2", "7.1"];
+  assert.deepEqual(searches(), ["INBOX", "Archive", "Old/Sent"].map(folder => ({ folder, limit: 50, words: ["anna", "invoice"], previews_except: folder === "INBOX" ? known : [] })));
   assert.equal((await f.open(found[0]!.messages[0]!.id)).status, 200, "a result opens like any other message");
   f.asked.length = 0;
   await search({ query: "anna", account: f.first, folder: "Work" });
-  assert.deepEqual(searches(), [{ folder: "Work", limit: 50, words: ["anna"] }]);
+  assert.deepEqual(searches(), [{ folder: "Work", limit: 50, words: ["anna"], previews_except: [] }]);
   assert.equal((await search({ query: " " })).status, 400);
   assert.equal((await search({ query: "anna", account: f.first })).status, 404);
 });
@@ -339,13 +340,34 @@ it("finds the email a task links to: the one it has read, or else wherever the a
   const { found } = await linked(id);
   assert.deepEqual(found.map(({ messages }) => messages.map(item => item.subject)), [["Dinner 2"], []]);
   const looks = f.asked.filter(item => item.op === "search" && item.account === f.first.accountId).map(item => item.args);
-  assert.deepEqual(looks, ["INBOX", "Archive"].map(folder => ({ folder, limit: 50, message_id: id })));
+  assert.deepEqual(looks, ["INBOX", "Archive"].map(folder => ({ folder, limit: 50, message_id: id, previews_except: folder === "INBOX" ? ["7.2", "7.1"] : [] })));
   assert.equal((await f.open(found[0]!.messages[0]!.id)).message.messageId, id);
   f.asked.length = 0;
   assert.deepEqual((await linked(id)).found.map(({ accountId, messages }) => [accountId, messages.length]), [[f.first.accountId, 1]]);
   assert.deepEqual(f.asked, [], "its text was read, so no account is asked again");
   for (const bad of [undefined, "", "a@example.test", "<a b@example.test>", "<a@example.test>\r\nX", 5]) assert.equal((await linked(bad)).status, 400);
   assert.deepEqual(f.asked, []);
+});
+
+it("shows how a message starts, its star and its files, and asks for the words of each one only once", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  f.answers(() => [
+    row(2, { flagged: true, files: 2, preview: "[https://news.example.com/a?token=" + "a1B2".repeat(9) + "]\n\u034F \u200C\n==========\nTen small   museums (https://news.example.com/b) worth a detour" }),
+    row(1, { files: 0, preview: "https://news.example.com/only" })]);
+  const shown = (page: { messages: PageMessage[] } | undefined) => page?.messages.map(({ subject, starred, files, preview }) => [subject, starred, files, preview]);
+  const first = [["Dinner 2", true, 2, "Ten small museums worth a detour"], ["Dinner 1", undefined, undefined, undefined]];
+  assert.deepEqual(shown((await f.show([f.first])).page.sources[0]), first, "a link says little, and can sign its reader in");
+  // The next look brings what is new and leaves out what is known. A star can change at any time.
+  f.answers(() => [row(3, { files: 1, preview: "See you there" }), row(2), row(1, { flagged: true })]);
+  await f.send("pages/inbox/refresh", "POST", { force: true });
+  assert.deepEqual(f.asked.at(-1)?.args, { folder: "INBOX", limit: 50, previews_except: ["7.2", "7.1"] });
+  assert.deepEqual(shown(shownPages(user(LOCAL_USER)).inbox.sources[0]), [["Dinner 3", undefined, 1, "See you there"], ["Dinner 2", undefined, 2, "Ten small museums worth a detour"], ["Dinner 1", true, undefined, undefined]]);
+  // Numbers start again when a server builds its mailbox anew, so the same number is then another message.
+  f.answers(() => [row(2, { uidValidity: "8", preview: "Something else" })]);
+  await f.send("pages/inbox/refresh", "POST", { force: true });
+  assert.deepEqual(shown(shownPages(user(LOCAL_USER)).inbox.sources[0]), [["Dinner 2", undefined, undefined, "Something else"]]);
+  await f.send("pages/inbox/refresh", "POST", { force: true });
+  assert.deepEqual(f.asked.at(-1)?.args, { folder: "INBOX", limit: 50, previews_except: ["8.2"] });
 });
 
 it("does not let a sender pass for someone else, and names what is missing", { timeout: 20_000 }, async t => {
@@ -360,14 +382,15 @@ it("reads Gmail and Outlook through the connection the person already has", asyn
   const calls: { slug: string; args: Record<string, unknown> }[] = [];
   const reader = (...answers: Record<string, unknown>[]): HostedRead => async list => { calls.push(...list); return answers; };
   assert.deepEqual(await hostedMail("gmail", reader({ messages: [
-    { messageId: "msg_fixture_0001", sender: "Ana <ana@example.test>", subject: "Hello", messageTimestamp: "2026-12-24T08:00:00Z", labelIds: ["INBOX", "UNREAD"], preview: { body: "See you" } },
-    { messageId: "msg_fixture_0002", sender: "Rui <rui@example.test>", subject: "Bye", labelIds: ["INBOX"] }, { subject: "no id" }] }), 50), [
-    { ref: "msg_fixture_0001", sender: "Ana <ana@example.test>", to: "", subject: "Hello", at: "2026-12-24T08:00:00.000Z", unread: true, preview: "See you" },
-    { ref: "msg_fixture_0002", sender: "Rui <rui@example.test>", to: "", subject: "Bye", at: undefined, unread: false, preview: "" }]);
+    { messageId: "msg_fixture_0001", sender: "Ana <ana@example.test>", subject: "Hello", messageTimestamp: "2026-12-24T08:00:00Z", labelIds: ["INBOX", "UNREAD", "STARRED"], attachmentList: [{ filename: "menu.pdf" }, { filename: "map.png" }], preview: { body: "See you" } },
+    { messageId: "msg_fixture_0002", sender: "Rui <rui@example.test>", subject: "Bye", labelIds: ["INBOX"], attachmentList: [] }, { subject: "no id" }] }), 50), [
+    { ref: "msg_fixture_0001", sender: "Ana <ana@example.test>", to: "", subject: "Hello", at: "2026-12-24T08:00:00.000Z", unread: true, starred: true, files: 2, preview: "See you" },
+    { ref: "msg_fixture_0002", sender: "Rui <rui@example.test>", to: "", subject: "Bye", at: undefined, unread: false, starred: false, preview: "" }]);
   assert.deepEqual(await hostedMail("outlook", reader({ value: [
-    { id: "msg_fixture_0003", from: { emailAddress: { name: "Ana", address: "ana@example.test" } }, subject: "Hello", receivedDateTime: "2026-12-24T08:00:00Z", isRead: false, bodyPreview: "See you" },
-    { id: "msg_fixture_0004", isDraft: true }] }), 50), [
-    { ref: "msg_fixture_0003", sender: "Ana <ana@example.test>", to: "", subject: "Hello", at: "2026-12-24T08:00:00.000Z", unread: true, preview: "See you" }]);
+    { id: "msg_fixture_0003", from: { emailAddress: { name: "Ana", address: "ana@example.test" } }, subject: "Hello", receivedDateTime: "2026-12-24T08:00:00Z", isRead: false, bodyPreview: "See you", hasAttachments: true, flag: { flagStatus: "flagged" } },
+    { id: "msg_fixture_0004", isDraft: true }, { id: "msg_fixture_0005", isRead: true, hasAttachments: false, flag: { flagStatus: "notFlagged" } }] }), 50), [
+    { ref: "msg_fixture_0003", sender: "Ana <ana@example.test>", to: "", subject: "Hello", at: "2026-12-24T08:00:00.000Z", unread: true, starred: true, files: true, preview: "See you" },
+    { ref: "msg_fixture_0005", sender: "", to: "", subject: "", at: undefined, unread: false, starred: false, preview: "" }]);
   const encoded = (value: string) => Buffer.from(value).toString("base64url");
   assert.deepEqual(await hostedMessage("gmail", reader({ messageText: "stub", payload: { mimeType: "multipart/mixed", headers: [{ name: "To", value: "me@example.test" }, { name: "Message-ID", value: "<msg_fixture_0001@example.test>" }, { name: "Reply-To", value: "desk@example.test" }], parts: [
     { mimeType: "text/plain", body: { data: encoded("Plain") } }, { mimeType: "text/html", body: { data: encoded("<p>Rich</p>") } }, { mimeType: "application/pdf", filename: "menu.pdf", body: { attachmentId: "a" } }] } }), "msg_fixture_0001"),

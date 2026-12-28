@@ -22,6 +22,7 @@ import { MailEditor } from "./MailEditor";
 import { accountKey, FolderMenu, folderName, type Folders, type MailPlace, MoveMenu, useFolders } from "./MailFolders";
 import { type Found, foundRows, MailSearch, matching, type Row } from "./MailSearch";
 import { MessageText } from "./MessageText";
+import { PageAccounts } from "./PageSources";
 import { readMessage } from "./openMessages";
 import { changeProblem, pageApi } from "./pageApi";
 import { lookAtPage, type ShownAccount, usePageAccounts } from "./pageAccounts";
@@ -101,11 +102,11 @@ const Making = ({ message }: { message: PageMessage }) => <Suspense fallback={<M
 /** Whether the person lets the app change things in this account at all. Turning a connection off, or to reading only, counts here too. */
 const changeable = ({ conn, account, source }: ShownAccount) => conn.state === "ready" && conn.access !== "read" && account.status === "active" && source?.problem === undefined;
 
-interface InboxProps { content: TileContentMap["inbox"]; focus: PageFocus; onFocus: SetFocus }
+interface InboxProps { content: TileContentMap["inbox"]; view?: string; onView: (view: string) => void; focus: PageFocus; onFocus: SetFocus }
 /** Starts afresh when a task or an event asks for its email. */
 export const InboxTile = (props: InboxProps) => <Mailboxes key={useAskedTurn()} {...props} />;
 
-function Mailboxes({ content, focus, onFocus }: InboxProps) {
+function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
   const app = useT(), t = usePageT();
   const accounts = usePageAccounts("inbox").filter(item => item.source);
   const sources = useInbox();
@@ -245,16 +246,19 @@ function Mailboxes({ content, focus, onFocus }: InboxProps) {
     useApp.getState().toast(problem ?? t("mail.undone", { count: changes.flatMap(item => item.refs).length }), problem ? "bad" : "ok");
     again();
   };
+  /** The rows as they are on screen, in the order the person chose. */
+  const drawn = () => [...root.current?.querySelectorAll<HTMLElement>("[data-message]") ?? []];
   const change: Change = (action, list, to) => {
     const { toast } = useApp.getState();
     const gone = action !== "read" && action !== "unread";
-    // The next message takes the place of what leaves, so the keyboard doesn't fall back to the top.
-    const last = messages.findIndex(message => message.id === list.at(-1)?.message.id);
-    const next = gone ? [...messages.slice(last + 1), ...messages.slice(0, last).toReversed()].find(message => !list.some(row => row.message.id === message.id)) : undefined;
+    // The next message on screen takes the place of what leaves, so the keyboard doesn't fall back to the top.
+    const leaves = new Set<string | undefined>(list.map(row => row.message.id)), order = drawn().map(button => button.dataset["message"]);
+    const last = order.findLastIndex(id => leaves.has(id));
+    const next = gone ? [...order.slice(last + 1), ...order.slice(0, Math.max(0, last)).toReversed()].find(id => !leaves.has(id)) : undefined;
     const changes = byAccount(list).map(([account, refs]): MailChange => ({ account, do: action, refs, ...(to ? { to: to.ref } : {}), ...(gone && place && account.app === "gmail" ? { from: place.folder.ref } : {}) }));
     follow(changes);
     onFocus({ chosen: [], ...(gone && list.some(row => row.message.id === focus.picked) ? { picked: undefined } : {}) });
-    if (next) requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-message="${CSS.escape(next.id)}"]`)?.focus({ preventScroll: true }));
+    if (next) requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-message="${CSS.escape(next)}"]`)?.focus({ preventScroll: true }));
     const here = sameSession();
     void Promise.all(changes.map(changeMail)).then(done => {
       if (!here()) return;
@@ -275,7 +279,6 @@ function Mailboxes({ content, focus, onFocus }: InboxProps) {
 
   // By voice: the rows that are drawn, in their order, and what can be done with the open message or the ones with a tick.
   const locale = useLocale();
-  const drawn = () => [...root.current?.querySelectorAll<HTMLElement>("[data-message]") ?? []];
   const named = () => drawn().flatMap(button => {
     const message = rows.get(button.dataset["message"] ?? "")?.message;
     return message ? [{ words: [message.from, message.subject, message.address, message.at && new Date(message.at).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })], open: () => button.click() }] : [];
@@ -333,6 +336,7 @@ function Mailboxes({ content, focus, onFocus }: InboxProps) {
     </div>
     <FolderMenu accounts={accounts} folders={folders} place={place} onPlace={go} />
     {place && <IconButton size="lg" label={t("mail.folderRefresh")} disabled={checking} onClick={() => void read(place)}><RefreshCw className={checking ? "size-5 animate-spin motion-reduce:animate-none" : "size-5"} /></IconButton>}
+    <div className="mail-accounts"><PageAccounts page="inbox" /></div>
   </>;
   /** Delete works as it does in any mail: on the ones with a tick, or else on the one the keyboard is on. */
   const keys = (event: KeyboardEvent<HTMLElement>) => {
@@ -350,7 +354,7 @@ function Mailboxes({ content, focus, onFocus }: InboxProps) {
   return (
     <div ref={root} onKeyDown={keys}>
       {place && listing?.problem && <Notice tone="warn" className="mb-3 max-w-3xl" action={<Button size="sm" loading={checking} onClick={() => void read(place)}>{app("common.tryAgain")}</Button>}>{t(listing.messages.length ? "mail.folderOld" : "mail.folderFailed", { folder: name ?? "" })}</Notice>}
-      <Steady key={place ? `${accountKey(place.account)} ${place.folder.ref}` : "inbox"} within={root} rows="[data-message]"><TileView content={{ type: "inbox", messages: [...messages] }} tools={tools}
+      <Steady key={place ? `${accountKey(place.account)} ${place.folder.ref}` : "inbox"} within={root} rows="[data-message]"><TileView content={{ type: "inbox", messages: [...messages] }} view={view} onView={onView} tools={tools}
         empty={query.trim() || place ? nothing || "" : undefined}
         open={linked?.id} chosen={chosen} onChosen={anyChange ? ids => onFocus({ chosen: ids }) : undefined} onPick={picked => onFocus({ picked })}
         chosenActions={anyChange ? <div><div role="group" aria-label={t("mail.actionsChosen")} className="mail-acts"><Actions look="words" rows={ticked} allows={allows} folder={place?.folder} folders={folders} onChange={change} /></div>{limits(ticked)}</div> : undefined}

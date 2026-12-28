@@ -143,6 +143,9 @@ export function validateMessageId(raw: unknown): string | undefined {
 
 export const MAX_MAIL_READ_BATCH = 10;
 
+/** Names one message of a folder. A server that numbers its messages anew changes the first half. */
+export const mailMark = ({ uid, uidValidity }: { uid: number; uidValidity: string }) => `${uidValidity}.${uid}`;
+
 /** Parses and deduplicates single (`uid`) or batched (`uids`) positive IMAP message UIDs. */
 export function parseReadUids(args: Record<string, unknown>): number[] {
   if (args.uids !== undefined && !Array.isArray(args.uids)) {

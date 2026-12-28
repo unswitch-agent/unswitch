@@ -149,7 +149,7 @@ The app reads the person's own calendars, mail and to-do note itself. No model, 
 | --- | --- |
 | **Nothing connected** | What to connect, best choice first. Connecting happens on the page. There are no sample rows, because they look like the person's own. |
 | **An account connected, not shown here yet** | That account with **Show here**, and **Show all** when there are several. There is no new sign-in. |
-| **Accounts shown here** | Their events or messages, how many accounts there are and that they are up to date, and **Add calendar** or **Add inbox** for more |
+| **Accounts shown here** | Their events or messages, how many accounts there are and that they are up to date. That line opens the accounts, and Calendar has **Add calendar** too |
 | **One that failed** | The others as usual, and a line that names the one that failed with what to do about it. A failure is never shown as an empty day or mailbox. |
 
 The same offer appears right after connecting an account, and as a switch in the connection's details.
@@ -171,7 +171,7 @@ Someone who already connected Google or Outlook through Composio keeps that conn
 - **The vault decides what a page can do.** [A fixed list](../../server/broker/page-reads.ts) names the apps and read operations for each page. A page can't call a model or raise a question, and it changes something only [when the person presses the button for it](#changing-something).
 - **A replaced account starts again.** The choice belongs to one sign-in. Signing out, disconnecting or removing the account deletes the choice and the events.
 - **Events are kept in the encrypted profile**, for the last month and the next three, up to 300 for each account. A restored profile doesn't bring them back. The full notes, who takes part and the link to the meeting are read when the event is opened, and that answer is not kept.
-- **Mail is kept sealed, and only while it is listed.** The newest 50 messages of each account, its folders and the folders that were opened are in one encrypted file for each account, with the text of messages in those lists. The text of the newest 20 is read ahead for accounts with a direct connection, and otherwise when a message is opened. Neither marks it as read. The file goes away with the account, and is in no backup or export.
+- **Mail is kept sealed, and only while it is listed.** The newest 50 messages of each account, its folders and the folders that were opened are in one encrypted file for each account, with the text of messages in those lists. For accounts with a direct connection, the first few kilobytes of each new message are read once for the list, and the text of the newest 20 is read ahead. Otherwise the text is read when a message is opened. None of this marks it as read. The file goes away with the account, and is in no backup or export.
 - **Search** looks in what is listed while the person types, and in the account itself after Enter.
 - **How a message looks.** A message with formatting keeps it, in a frame that can't run scripts or load anything. Pictures come through the app, only after **Show pictures**.
 - **It reads while someone looks.** See [Staying up to date](#staying-up-to-date).

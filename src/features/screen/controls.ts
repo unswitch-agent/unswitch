@@ -131,12 +131,12 @@ type Key = MessageKey | PageKey;
 export const HARMLESS: ReadonlySet<string> = new Set<Key>([
   "common.close", "learn.close", "common.back", "browser.navigation.back", "common.open", "tile.words.open", "voice.approval.openWord", "event.open", "common.view",
   "nav.openMenu", "nav.closeMenu", "nav.hideMenu", "nav.keepMenu", "nav.skipToContent",
-  "tile.words.choose", "tile.words.chooseAll", "tile.words.stopChoosing", "tile.words.chooseDay", "tile.words.previous", "tile.words.next", "tile.words.nextWeek",
+  "tile.words.choose", "tile.words.chooseAll", "tile.words.chooseGroup", "tile.words.stopChoosing", "tile.words.chooseDay", "tile.words.previous", "tile.words.next", "tile.words.nextWeek",
   "tile.words.today", "tile.type.today", "nav.today", "tile.words.day", "tile.repeat.day", "tile.words.week", "tile.words.month", "tile.words.days", "tile.words.list", "tile.type.list",
   "tile.words.board", "tile.words.back", "tile.words.details", "tile.words.dayOf",
   "mail.write", "mail.reply", "chat.placeholderReply", "mail.replyAll", "mail.forward", "browser.navigation.forward", "mail.folderRefresh", "mail.searchAll", "mail.searchFolder", "mail.searchClear",
   "write.addCopy", "write.underline", "notes.fmtBold", "notes.fmtItalic", "notes.fmtLink", "notes.fmtList", "notes.fmtOrderedList", "notes.fmtQuote", "notes.fmtH1", "notes.fmtH2", "notes.fmtH3",
-  "event.new", "start.edit", "start.add", "start.showAll", "tabs.edit", "pin.action", "pages.inbox.add", "pages.inbox.manage", "pages.calendar.add", "pages.calendar.manage",
+  "event.new", "start.edit", "start.add", "start.showAll", "tabs.edit", "pin.action", "pages.inbox.manage", "pages.calendar.add", "pages.calendar.manage",
   "notes.newNote", "notes.newNoteTitle", "notes.backToList", "memory.addAction", "memory.addModal.title", "schedules.newTask", "schedules.createModalTitle",
   "projects.new", "nav.newProject", "chatMenu.newProjectOption", "projects.backToProjects", "today.newGoal", "today.listen", "canvas.back", "chat.backToChat",
   "chat.activity.showPanel", "chat.activity.hidePanel", "chat.activity.showMore", "chat.activity.showLess",
@@ -144,7 +144,7 @@ export const HARMLESS: ReadonlySet<string> = new Set<Key>([
   "settings.model.manage", "files.pdfNextPage", "files.pdfPrevPage", "artifact.nextSlide", "artifact.prevSlide", "artifact.closePreview", "voice.visual.next", "voice.visual.prev",
 ]);
 /** Groups of choices that only change what is shown. */
-export const VIEWS: ReadonlySet<string> = new Set<Key>(["tile.words.show", "tile.words.showAs", "tile.words.calendarView", "skills.statusAria", "skills.categoriesAria", "files.location"]);
+export const VIEWS: ReadonlySet<string> = new Set<Key>(["tile.words.show", "tile.words.showAs", "tile.words.sort", "tile.words.preview", "tile.words.calendarView", "skills.statusAria", "skills.categoriesAria", "files.location"]);
 
 /** An approval, a permission or a secret. scripts/permission-ui-check.ts makes sure that everything that edits one is marked. */
 const HANDS = "[data-hands], [data-consent-control], [data-pending-review]";

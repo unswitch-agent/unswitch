@@ -24,7 +24,7 @@ interface MailBox {
   texts: Map<string, MailText>;
 }
 /** Raised when what is kept changes shape. An older copy is then read from the account again. */
-const VERSION = 1;
+const VERSION = 2;
 const MAX_LISTS = 8, MAX_TEXTS = 5_000_000, MAX_TEXT = 600_000, SOON = 2_000;
 /** Not the name of any folder. */
 const SEARCH = "\0search";
@@ -129,6 +129,9 @@ export function keepOnly(state: UserState, accounts: readonly PageAccount[]) {
 }
 /** For a profile that is about to be erased. */
 export const forgetMail = (userId: string) => keepOnly(user(userId), []);
+
+/** The rows of an account that are known already, by where each message is. */
+export const knownRows = (state: UserState, account: PageAccount) => new Map(rowsOf(mailBox(state, account)).map(message => [message.ref, message]));
 
 /** A message by the ID its sender gave it, when its text was read before. */
 export function findByMessageId(state: UserState, messageId: string): { account: PageAccount; message: PageMessage } | undefined {

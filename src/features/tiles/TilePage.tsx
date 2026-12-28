@@ -14,7 +14,7 @@ import { CalendarTile } from "@/features/pages/CalendarTile";
 import { aboutPage, NOTHING, type PageFocus, type SetFocus } from "@/features/pages/focus";
 import { InboxTile } from "@/features/pages/InboxTile";
 import { placeOf, tickInNote, useLiveTile, useTasksCurrent } from "@/features/pages/livePages";
-import { AddAccountButton, PageAccounts, PageStart, PageTop } from "@/features/pages/PageSources";
+import { AddCalendarButton, PageAccounts, PageStart, PageTop } from "@/features/pages/PageSources";
 import { TaskDialog } from "@/features/pages/TaskDialog";
 import { useTaskDays } from "@/features/pages/taskDays";
 import { AddTask, TasksNote, TasksNotice, useOwnTasks } from "@/features/pages/TasksNote";
@@ -120,7 +120,7 @@ function Shown({ tile, content, now, focus, onFocus }: { tile: SavedTile; conten
   return (
     <AppTiles now={now}>
       <span ref={mark} hidden />
-      {tile.id === "tile_inbox" && content.type === "inbox" ? <InboxTile content={content} focus={focus} onFocus={onFocus} />
+      {tile.id === "tile_inbox" && content.type === "inbox" ? <InboxTile content={content} view={view} onView={setView} focus={focus} onFocus={onFocus} />
         : tile.id === "tile_calendar" && content.type === "calendar" ? <CalendarTile content={content} view={view} onView={setView} onFocus={onFocus} />
           : <TileView content={content} view={view} onView={setView} onStatus={(id, status) => void tick(id, status)}
             onPick={picked => onFocus({ picked })} onOpen={content.type === "tasks" ? setTask : undefined}
@@ -206,10 +206,10 @@ function OneTile({ id }: { id: TileId }) {
     setAsking(false);
   };
   return (
-    <Page title={name} wide named={!isBuiltInTile(id)} brief description={page ? <PageAccounts page={page} /> : tasks ? <TasksNote /> : <Upkeep tile={tile} onOpen={() => setDetails(true)} />}
+    <Page title={name} wide named={!isBuiltInTile(id)} brief description={page === "inbox" ? undefined : page ? <PageAccounts page={page} /> : tasks ? <TasksNote /> : <Upkeep tile={tile} onOpen={() => setDetails(true)} />}
       actions={<>
         <AddToStart tile={tile} />
-        {page && !empty && <AddAccountButton page={page} />}
+        {page === "calendar" && !empty && <AddCalendarButton />}
         {!page && tile.instructions && <HeadButton icon={<RefreshCw className="size-4" aria-hidden />} loading={busy} disabled={busy || progress.state === "waiting"} onClick={() => void update()}>{t("tile.updateNow")}</HeadButton>}
         {!isBuiltInTile(id) && <IconButton label={t("tile.options")} onClick={() => setDetails(true)}><SlidersHorizontal className="size-5" /></IconButton>}
       </>}

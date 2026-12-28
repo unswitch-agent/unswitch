@@ -19,14 +19,17 @@ const placeOf = ({ at, group }: Control) => { const row = at.closest("li, tr, ar
 /** The controls that go by this name. A button that is drawn comes before one that only shows under the pointer. */
 function named(what: string, within: string | undefined, sure: boolean, fits: (control: Control) => boolean): Control[] {
   let pool = controls().filter(fits);
+  const around = (control: Control) => control.at.parentElement?.closest(ROWS);
   if (within) {
     // Piece by piece, because a name and the time next to it are two words. Many controls share one section, which is read once.
     const texts = new Map<Element, string>();
     const textOf = (row: Element) => { const text = texts.get(row) ?? textIn(row).slice(0, 400); texts.set(row, text); return text; };
-    const rows = pool.map(control => { const row = control.at.parentElement?.closest(ROWS); return { control, words: [control.group?.text, row ? textOf(row) : undefined] }; });
+    const rows = pool.map(control => { const row = around(control); return { control, words: [control.group?.text, row ? textOf(row) : undefined] }; });
     pool = matching(within, rows).map(({ control }) => control);
   }
-  const found = matching(what, pool.map(control => ({ control, words: [control.own?.text, ...control.words] })), sure).map(({ control }) => control);
+  const called = matching(what, pool.map(control => ({ control, words: [control.own?.text, ...control.words] })), sure).map(({ control }) => control);
+  // A row is meant before the group of rows it is in, which has the same words.
+  const found = within ? called.filter(control => !called.some(other => { const row = around(control), inner = around(other); return row && inner && row !== inner && row.contains(inner); })) : called;
   const drawn = found.filter(({ at }) => seen(at)), best = drawn.length ? drawn : found;
   const [first] = best;
   const same = first?.at instanceof HTMLAnchorElement && best.every(({ at }) => at instanceof HTMLAnchorElement && first.at instanceof HTMLAnchorElement && at.href === first.at.href);
