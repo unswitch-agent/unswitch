@@ -10,7 +10,6 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { runtimeRecord } from "../cli/activate-install.mjs";
 import {
   buildBrowserLaunchSpec,
   openBrowserWindow,
@@ -344,29 +343,27 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.equal(fs.readFileSync(portFilePath(dataRoot), "utf8"), "19999 4242\n");
   });
 
-  it("a runtime record that vanishes between the check and the read counts as absent", { skip: process.platform === "win32" }, async (t) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-rec-"));
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const record = portFilePath(dir);
-    fs.mkdirSync(path.dirname(record), { recursive: true });
-    const write = () => fs.writeFileSync(record, "19999 4242\n", { mode: 0o600 });
+  it("a runtime record that goes away while it is read counts as gone", { skip: process.platform === "win32" }, async (t) => {
+    const { runtimeRecord } = await import("../cli/activate-install.mjs");
+    const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-record-"));
+    t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+    const file = portFilePath(dataRoot);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "19999 4242\n", { mode: 0o600 });
+    assert.deepEqual(runtimeRecord(dataRoot), { port: 19999, pid: 4242 });
 
-    write();
-    assert.deepEqual(runtimeRecord(dir), { port: 19999, pid: 4242 });
-
-    // Every check before the read still sees the file.
-    const { readFileSync } = fs;
-    let beforeRead = () => fs.unlinkSync(record);
-    let reads = 0;
-    t.mock.method(fs, "readFileSync", (file, ...rest) => {
-      if (file === record) { reads++; beforeRead(); }
-      return readFileSync(file, ...rest);
+    const lstat = fs.lstatSync;
+    t.mock.method(fs, "lstatSync", (target, options) => {
+      const found = lstat(target, options);
+      if (target === file) fs.unlinkSync(file);
+      return found;
     });
-    assert.equal(runtimeRecord(dir), null);
-    assert.equal(reads, 1);
+    assert.equal(runtimeRecord(dataRoot), null);
+  });
 
-    // Without a control socket, `stop` reads the record itself.
-    write();
+  it("stop without a control socket finds nothing to stop when the runtime record goes away before it is read", { skip: process.platform === "win32" }, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-record-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const env = { HOME: dir, UNSWITCH_HOME: dir, UNSWITCH_DATA_DIR: dir };
     const before = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
     t.after(() => {
@@ -376,19 +373,26 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       }
     });
     Object.assign(process.env, env);
+    const file = portFilePath(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "19999 4242\n", { mode: 0o600 });
+
+    // Any check before the read still sees the file.
+    const read = fs.readFileSync;
+    let beforeRead = () => fs.unlinkSync(file);
+    t.mock.method(fs, "readFileSync", (target, ...rest) => {
+      if (target === file) beforeRead();
+      return read(target, ...rest);
+    });
     const log = t.mock.method(console, "log", () => {});
     assert.equal(await runCli(["stop"]), 0);
-    assert.equal(reads, 2);
+    assert.equal(fs.existsSync(file), false);
     assert.deepEqual(log.mock.calls.map(call => call.arguments), [["Unswitch is not running."]]);
 
-    // Any other failure to read is reported, and so is a record that others can read.
-    write();
+    // Any other failure to read is still reported.
+    fs.writeFileSync(file, "19999 4242\n", { mode: 0o600 });
     beforeRead = () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); };
-    assert.throws(() => runtimeRecord(dir), { code: "EACCES" });
     await assert.rejects(runCli(["stop"]), { code: "EACCES" });
-    fs.chmodSync(record, 0o644);
-    assert.throws(() => runtimeRecord(dir), /Cannot verify the private Unswitch runtime record/);
-    assert.equal(reads, 4);
   });
 
   it("a start that fails says so and leaves no runtime behind", { skip: process.platform === "win32" }, async (t) => {

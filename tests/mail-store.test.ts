@@ -111,6 +111,23 @@ it("keeps what was used last, and no more than fits", t => {
   assert.deepEqual([...mailBox(state, one).lists.keys()].at(0), "Folder 4");
 });
 
+it("keeps the last few searches, which follow a change and take no folder's place", t => {
+  const one = account("one"), { state, restart, written } = profile(t, [one]);
+  const found = (uid: number) => findMail(state, "id" + uid)?.message.subject;
+  for (let index = 0; index < 8; index++) keepList(state, one, "Folder " + index, { messages: [] });
+  for (const uid of [1, 2, 3, 4, 5]) { keepList(state, one, null, { messages: [message(uid)] }); keepText(state, one, message(uid).ref, text("Text " + uid)); }
+  assert.deepEqual([1, 2, 5].map(found), [undefined, "Private dinner 2", "Private dinner 5"]);
+  assert.deepEqual([...mailBox(state, one).texts.keys()], [2, 3, 4, 5].map(uid => message(uid).ref), "a text goes with the last list its message was in");
+  assert.equal(mailBox(state, one).lists.size, 8);
+  followInLists(state, { account: one, do: "trash", refs: [message(3).ref] });
+  assert.deepEqual([2, 3].map(found), ["Private dinner 2", undefined]);
+  written();
+  assert.equal(findMail(restart(), "id5"), undefined, "a search is for one visit");
+  keepList(state, one, null, { messages: [message(6)] });
+  keepInbox(state, { ...one, messages: [], problem: "permission" });
+  assert.equal(found(6), undefined);
+});
+
 /** What a message is made of, as the server says it, and what each part holds. */
 interface Letter { made: string; parts: Record<string, string | Buffer> }
 /** A mail server on this computer with `count` messages. It answers a search on one line, as many do. */

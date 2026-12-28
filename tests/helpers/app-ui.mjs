@@ -1,4 +1,4 @@
-// The real app in a pretend browser, with its settings saved by the real route. Everything else it asks the server for is missing.
+// The real app in a pretend browser, with its settings and setup progress saved by the real routes. Everything else it asks the server for is missing.
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { after, before } from "node:test";
@@ -49,7 +49,7 @@ before(async () => {
   routes = new Hono().route("/api", (await import("../../server/routes/settings.ts")).settingsRoutes);
   globalThis.fetch = async (url, init = {}) => {
     const { pathname } = new URL(url, "http://localhost");
-    return pathname === "/api/settings" ? routes.request(pathname, { method: init.method, headers: { "content-type": "application/json" }, body: init.body }) : Response.json({ error: "Not part of this test" }, { status: 404 });
+    return ["/api/settings", "/api/setup"].includes(pathname) ? routes.request(pathname, { method: init.method, headers: { "content-type": "application/json" }, body: init.body }) : Response.json({ error: "Not part of this test" }, { status: 404 });
   };
   ({ Tooltip } = await import("radix-ui"));
   ({ MemoryRouter } = await import("react-router"));

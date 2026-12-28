@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { en } from "../src/locales/en.ts";
 import { translate } from "../src/locales/index.ts";
+
+// Styles are the browser's business.
+registerHooks({ load: (url, context, next) => url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context) });
 
 async function waitFor(predicate, timeoutMs = 1500) {
   const start = Date.now();

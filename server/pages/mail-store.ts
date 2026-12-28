@@ -19,26 +19,26 @@ type InboxList = Omit<InboxSource, keyof PageAccount>;
 interface MailBox {
   inbox?: InboxList;
   folders?: MailFolder[];
-  /** By folder. What a search found has a place of its own. */
+  /** By folder. */
   lists: Map<string, FolderPage>;
+  /** What the last searches found, the newest last. Two windows can each show another one, and so can one whose answers cross. */
+  searches: readonly FolderPage[];
   texts: Map<string, MailText>;
 }
 /** Raised when what is kept changes shape. An older copy is then read from the account again. */
 const VERSION = 2;
-const MAX_LISTS = 8, MAX_TEXTS = 5_000_000, MAX_TEXT = 600_000, SOON = 2_000;
-/** Not the name of any folder. */
-const SEARCH = "\0search";
+const MAX_LISTS = 8, MAX_SEARCHES = 4, MAX_TEXTS = 5_000_000, MAX_TEXT = 600_000, SOON = 2_000;
 
 const boxes = new WeakMap<UserState, Map<string, MailBox>>();
 const keyOf = (account: PageAccount) => JSON.stringify(accountOnly(account));
 const length = ({ plain, html }: MailText) => plain.length + html.length;
-const rowsOf = (box: MailBox, lists: Iterable<FolderPage> = box.lists.values()) => [box.inbox, ...lists].flatMap(list => list?.messages ?? []);
+const rowsOf = (box: MailBox, searches = box.searches) => [box.inbox, ...box.lists.values(), ...searches].flatMap(list => list?.messages ?? []);
 
 function restored(value: unknown): MailBox {
   // Written by this app and sealed, so only its age is in question.
-  if (!isRecord(value) || value.version !== VERSION) return { lists: new Map(), texts: new Map() };
+  if (!isRecord(value) || value.version !== VERSION) return { lists: new Map(), searches: [], texts: new Map() };
   const { inbox, folders, lists, texts } = value as Pick<MailBox, "inbox" | "folders"> & { lists: [string, FolderPage][]; texts: [string, MailText][] };
-  return { inbox, folders, lists: new Map(lists), texts: new Map(texts) };
+  return { inbox, folders, lists: new Map(lists), searches: [], texts: new Map(texts) };
 }
 
 export function mailBox(state: UserState, account: PageAccount): Readonly<MailBox> {
@@ -51,9 +51,8 @@ export function mailBox(state: UserState, account: PageAccount): Readonly<MailBo
 
 function write(key: string, box: MailBox) {
   // What a search found is for this visit only.
-  const lists = [...box.lists].filter(([name]) => name !== SEARCH);
-  const listed = new Set(rowsOf(box, lists.map(([, list]) => list)).map(message => message.ref));
-  saveMailCache(DATA_DIR, key, { version: VERSION, inbox: box.inbox, folders: box.folders, lists, texts: [...box.texts].filter(([ref]) => listed.has(ref)) });
+  const listed = new Set(rowsOf(box, []).map(message => message.ref));
+  saveMailCache(DATA_DIR, key, { version: VERSION, inbox: box.inbox, folders: box.folders, lists: [...box.lists], texts: [...box.texts].filter(([ref]) => listed.has(ref)) });
 }
 
 const waiting = new Map<string, NodeJS.Timeout>();
@@ -84,6 +83,7 @@ export function keepInbox(state: UserState, { messages, checkedAt, problem, part
     if (checkedAt) return;
     box.folders = undefined;
     box.lists.clear();
+    box.searches = [];
   });
 }
 /** The inbox was read and nothing in it is new. The moment goes into the file with the next change. */
@@ -97,22 +97,26 @@ export function foldersChanged(state: UserState, account: PageAccount) {
   for (const [name, list] of lists) lists.set(name, { ...list, checkedAt: 0 });
 }
 export const keepFolders = (state: UserState, account: PageAccount, folders: MailFolder[]) => keepMail(state, account, box => { box.folders = folders; });
-/** The one that was used last goes to the end, so it is the last to be dropped. */
+/** The one that was used last goes to the end, so it is the last to be dropped. Without a folder it is what a search found. */
 export function keepList(state: UserState, account: PageAccount, folder: string | null, page: FolderPage) {
-  const name = folder ?? SEARCH;
-  keepMail(state, account, box => { box.lists.delete(name); box.lists.set(name, page); });
+  keepMail(state, account, box => {
+    if (folder === null) { box.searches = [...box.searches, page].slice(-MAX_SEARCHES); return; }
+    box.lists.delete(folder);
+    box.lists.set(folder, page);
+  });
 }
 export function keepText(state: UserState, account: PageAccount, ref: string, text: MailText) {
   if (length(text) <= MAX_TEXT) keepMail(state, account, box => { box.texts.delete(ref); box.texts.set(ref, text); });
 }
 
-/** Lists of other folders follow a change too. The folder something went to is read again when it is opened. */
+/** Lists of other folders and searches follow a change too. The folder something went to is read again when it is opened. */
 export function followInLists(state: UserState, change: MailChange) {
   const stays = change.do === "read" || change.do === "unread";
+  // A search looked in no folder in particular, so it has no name here.
+  const after = ({ messages }: FolderPage, name = "") => changesFolder(change, name) ? afterChange(messages, change) : messages;
   keepMail(state, change.account, box => {
-    for (const [name, list] of box.lists) {
-      box.lists.set(name, { ...list, messages: changesFolder(change, name) ? afterChange(list.messages, change) : list.messages, ...(stays ? {} : { checkedAt: 0 }) });
-    }
+    for (const [name, list] of box.lists) box.lists.set(name, { ...list, messages: after(list, name), ...(stays ? {} : { checkedAt: 0 }) });
+    box.searches = box.searches.map(found => ({ ...found, messages: after(found) }));
   });
 }
 

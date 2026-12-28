@@ -51,7 +51,7 @@ import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachm
 import { ConversationCache, dockDraftKey, dockDraftKeys, withoutOldest } from "./conversationCache";
 import type { ScreenSight } from "@shared/screen";
 import { askedHere, dockFocus, useDockHere } from "./dock-link";
-import { connectEvents, disconnectEvents, inBootstrap, inChat, readWithEvents, withEvents } from "./events";
+import { connectEvents, disconnectEvents, inBootstrap, inChat, readWithEvents, retryDelay, withEvents } from "./events";
 import { bindLocaleSource, t } from "./i18n";
 import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS } from "./storage";
 import { type ActivityFocus, createFreshSensitiveState } from "./storeDefaults";
@@ -255,6 +255,27 @@ export const useApp = create<State>((set, get) => {
       try { cleanup(); } catch { /* Best-effort plugin cleanup */ }
     }
   }
+  const onScreen = (chatId: string) => shownChats.has(chatId) || chatId === get().voiceFor;
+  /** Reads open chats again in place. Bounded, so it never saturates the broker's per-cookie challenge window (`F134`). */
+  async function readAgain(chatIds: string[], stop: () => boolean): Promise<void> {
+    let cursor = 0;
+    await Promise.all(Array.from({ length: Math.min(4, chatIds.length) }, async () => {
+      while (cursor < chatIds.length && !stop()) await get().loadChat(chatIds[cursor++], AbortSignal.timeout(RELOAD_MS));
+    }));
+  }
+  let retrying = false;
+  /** Goes on reading the chats on screen that may show something old. Any other one is read when it is opened. */
+  async function retryStale(): Promise<void> {
+    if (retrying) return;
+    retrying = true;
+    for (let tries = 0; ; tries++) {
+      await new Promise((resolve) => window.setTimeout(resolve, retryDelay(tries)));
+      const left = [...cache.stale.keys()].filter(onScreen);
+      if (!left.length) break;
+      await readAgain(left, () => get().status === "locked");
+    }
+    retrying = false;
+  }
   let resyncs = 0;
   /** Resolves to false when it has to be tried again. */
   async function resync(): Promise<boolean> {
@@ -280,19 +301,9 @@ export const useApp = create<State>((set, get) => {
       });
       // What is on screen is read again in place, so nobody loses the line they are reading. Any other
       // chat is read when it is opened next.
-      const { loaded: opened, voiceFor } = get();
-      const loaded = Object.keys(opened).filter((id) => shownChats.has(id) || id === voiceFor);
+      const loaded = Object.keys(get().loaded).filter(onScreen);
       set({ loaded: Object.fromEntries(loaded.map((id) => [id, true])), dockRevisions: {} });
-      // Bound chat reload concurrency so resync never saturates the broker's per-cookie challenge window (`F134`).
-      let cursor = 0;
-      const workers = Array.from({ length: Math.min(4, loaded.length) }, async () => {
-        while (cursor < loaded.length) {
-          const id = loaded[cursor++];
-          if (outdated()) return;
-          await get().loadChat(id, AbortSignal.timeout(RELOAD_MS));
-        }
-      });
-      await Promise.all(workers);
+      await readAgain(loaded, outdated);
       // A dock may have been deleted while no event could say so.
       if (dockDraftKeys(get()).length) await get().listDocks().catch(() => undefined);
       return true;
@@ -556,11 +567,14 @@ export const useApp = create<State>((set, get) => {
     },
 
     loadChat: async (chatId, refresh) => {
-      if (!refresh && get().loaded[chatId]) return true;
-      const valid = cache.guard(chatId);
+      const stale = cache.stale.has(chatId);
+      if (!refresh && get().loaded[chatId] && !stale) return true;
+      const { valid, overtaken, show, fail } = cache.read(chatId);
       try {
         const [answer, events] = await readWithEvents(() => api.getChat(chatId, refresh));
         if (!valid() || get().status === "locked") return false;
+        if (overtaken()) return true;
+        show();
         const read = withEvents({ ...get(), chats: [answer.chat], messages: { [chatId]: answer.messages } }, events.filter(inChat(chatId)));
         const [chat] = read.chats;
         set((s) => ({
@@ -577,8 +591,14 @@ export const useApp = create<State>((set, get) => {
         return true;
       } catch (err) {
         if (!valid() || get().status === "locked") return false;
+        if (overtaken()) return true;
         if (err instanceof ApiError && err.status === 404) { get().removeChat(chatId); return false; }
-        get().toast(err instanceof Error ? err.message : t("errors.openChatFailed"), "bad");
+        // Said once. After that it is tried again quietly, unless the person asks for the chat.
+        if (!refresh || !stale) get().toast(err instanceof Error ? err.message : t("errors.openChatFailed"), "bad");
+        if (get().loaded[chatId]) {
+          fail();
+          void retryStale();
+        }
         return true;
       }
     },

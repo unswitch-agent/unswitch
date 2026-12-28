@@ -384,7 +384,9 @@ let activeSource: EventSource | null = null;
 let pageLifecycle: AbortController | undefined;
 let reconnectTimer: number | null = null;
 let connectAttempt = 0;
-const MAX_RESYNC_MS = 30_000;
+const MAX_RETRY_MS = 30_000;
+/** How long to wait before something that failed is tried again. */
+export const retryDelay = (tries: number) => Math.min(MAX_RETRY_MS, 1000 * 2 ** tries);
 
 function clearReconnectTimer(): void {
   if (reconnectTimer !== null) {
@@ -520,7 +522,7 @@ function openStream(opts: EventOptions, ticket: string, attempt: number): void {
     if (await opts.onResync() !== false) return;
     window.setTimeout(() => {
       if (!closed && activeSource === source && attempt === connectAttempt && opts.get().status !== "locked") void sync(tries + 1);
-    }, Math.min(MAX_RESYNC_MS, 1000 * 2 ** tries));
+    }, retryDelay(tries));
   };
 
   source.onmessage = (e) => {

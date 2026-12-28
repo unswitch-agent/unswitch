@@ -1,3 +1,4 @@
+import "./setup.css";
 import { ResetWarnings } from "@/features/settings/ResetWarnings";
 import { starterPrompt } from "./starterJobs";
 import { StarterJobStep } from "./StarterJobStep";
@@ -29,6 +30,7 @@ import { useApp } from "@/lib/store";
 /** Optional guided steps after connecting a model. Every step can be skipped. */
 const GUIDE: { id: SetupStep; labelKey: MessageKey }[] = [
   { id: "personality", labelKey: "setup.step.personality" },
+  { id: "start", labelKey: "setup.step.start" },
   { id: "memory", labelKey: "setup.step.memory" },
   { id: "notes", labelKey: "setup.step.notes" },
   { id: "email", labelKey: "setup.step.email" },
@@ -247,6 +249,56 @@ function StyleStep() {
           />
         </Field>
       </div>
+    </div>
+  );
+}
+
+/** What Unswitch can open on, and how many parts its small picture has (see setup.css). */
+const FIRST_SCREENS = [
+  { id: "tiles", title: "setup.start.tiles", desc: "setup.start.tilesDesc", parts: 8 },
+  { id: "chat", title: "setup.start.chat", desc: "setup.start.chatDesc", parts: 3 },
+] as const;
+
+/** Saved as "Open on Start" and "Live tiles" in Settings. Nothing is saved until the person picks the other one, so going past it changes nothing. */
+function StartStep() {
+  const t = useT();
+  const start = useApp((s) => s.settings.start !== false);
+  return (
+    <div className="animate-rise">
+      <Heading title={t("setup.start.title")}>{t("setup.start.lead")}</Heading>
+
+      <RadioGroup.Root
+        value={start ? "tiles" : "chat"}
+        onValueChange={(id) => {
+          const on = id === "tiles";
+          void useApp.getState().patchSettings({ start: on, tilesTurn: on });
+        }}
+        aria-label={t("setup.start.title")}
+        className="mt-7 grid gap-2.5 sm:grid-cols-2"
+      >
+        {FIRST_SCREENS.map(({ id, title, desc, parts }) => (
+          <RadioGroup.Item
+            key={id}
+            value={id}
+            aria-labelledby={`first-${id}`}
+            aria-describedby={`first-${id}-desc`}
+            className="first-screen group rounded-2xl border-2 border-transparent bg-surface p-4 text-left transition-colors hover:border-line-strong data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft"
+          >
+            <span className="first-picture" data-first={id} aria-hidden>
+              {Array.from({ length: parts }, (_, i) => <i key={i} />)}
+            </span>
+            <span className="min-w-0">
+              <span className="flex items-center justify-between gap-3">
+                <span id={`first-${id}`} className="font-semibold text-ink">{t(title)}</span>
+                <span className="grid size-5 shrink-0 place-items-center rounded-full border border-line-strong text-accent-ink group-data-[state=checked]:border-accent group-data-[state=checked]:bg-accent">
+                  <Check className="size-3 opacity-0 group-data-[state=checked]:opacity-100" strokeWidth={3.5} aria-hidden />
+                </span>
+              </span>
+              <span id={`first-${id}-desc`} className="mt-1 block text-[0.875rem] text-ink-2">{t(desc)}</span>
+            </span>
+          </RadioGroup.Item>
+        ))}
+      </RadioGroup.Root>
     </div>
   );
 }
@@ -507,6 +559,7 @@ export function Setup() {
           )}
 
           {current?.id === "personality" && <><StyleStep /><VoicePreloadBar /></>}
+          {current?.id === "start" && <StartStep />}
           {current?.id === "memory" && <><MemoryStep /><Card className="mt-4"><DisclosureModel /></Card></>}
           {current?.id === "notes" && <NotesStep />}
           {current?.id === "email" && (

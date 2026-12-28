@@ -8,7 +8,7 @@ for (const key of ["window", "document", "localStorage", "AbortController"]) {
   Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
 }
 const { useApp, createFreshSensitiveState, attempt, showChat } = await import("../src/lib/store.ts");
-const { api } = await import("../src/lib/api.ts");
+const { api, ApiError } = await import("../src/lib/api.ts");
 const { toAttachment } = await import("../src/lib/attachments.ts");
 const { applyServerEvent, connectEvents, disconnectEvents, receiveServerEvent } = await import("../src/lib/events.ts");
 const { readDrafts } = await import("../src/lib/storage.ts");
@@ -365,6 +365,112 @@ it("a reconnect reads the chat on screen again in place and leaves the others fo
   assert.equal(app().loaded[other.id], undefined);
   assert.equal(await app().loadChat(other.id), true);
   assert.equal(app().messages[other.id][0].text, "new");
+});
+
+it("a chat on screen that could not be read again after a reconnect is read until that works", async t => {
+  const { source, read } = await connected(t, async () => ({ ...boot(), chats: [chat, other] }));
+  const other = { ...chat, id: "chat_fine" };
+  const calls = [];
+  let down = true;
+  t.mock.method(api, "getChat", async id => {
+    calls.push(id);
+    if (down && id === chat.id) throw new TypeError("Failed to fetch");
+    return { chat: { ...chat, id }, messages: [reply(id, "new")] };
+  });
+  for (const id of [chat.id, other.id]) t.after(showChat(id));
+  set({ chats: [chat, other], toasts: [], loaded: { [chat.id]: true, [other.id]: true }, messages: { [chat.id]: [reply(chat.id, "old")], [other.id]: [reply(other.id, "old")] } });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(window, "setTimeout", (...args) => setTimeout(...args));
+  const tick = async ms => { t.mock.timers.tick(ms); for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const before = read.mock.callCount();
+  source.onopen();
+  await tick(0);
+  assert.deepEqual([shownText(chat.id), shownText(other.id), app().loaded[chat.id]], ["old", "new", true], "what was there stays in view");
+  assert.equal(app().toasts.length, 1);
+  await tick(1000);
+  await tick(2000);
+  assert.deepEqual(calls, [chat.id, other.id, chat.id, chat.id], "only the one that failed, and the wait grows");
+  assert.equal(app().toasts.length, 1, "and nobody is told again and again");
+  down = false;
+  await tick(4000);
+  assert.equal(shownText(chat.id), "new");
+  await tick(60_000);
+  assert.equal(calls.length, 5);
+  assert.equal(read.mock.callCount() - before, 1, "the rest of the app is not read again for it");
+
+  down = true;
+  source.onopen();
+  await tick(0);
+  app().clearSensitiveState();
+  calls.length = 0;
+  await tick(60_000);
+  assert.deepEqual(calls, [], "nothing is read after a lock");
+});
+
+it("a chat that was left before it could be read again is read when it is opened", async t => {
+  const get = t.mock.method(api, "getChat", async () => { throw new TypeError("Failed to fetch"); });
+  set({ loaded: { [chat.id]: true }, messages: { [chat.id]: [reply(chat.id, "old")] } });
+  app().setDraft(chat.id, "typed text");
+  assert.equal(await app().loadChat(chat.id, new AbortController().signal), true);
+  assert.equal(shownText(chat.id), "old");
+  get.mock.mockImplementation(async () => ({ chat, messages: [reply(chat.id, "new")] }));
+  assert.equal(await app().loadChat(chat.id), true);
+  assert.equal(shownText(chat.id), "new");
+  assert.equal(app().drafts[chat.id], "typed text");
+  await app().loadChat(chat.id);
+  assert.equal(get.mock.callCount(), 2, "and only once");
+});
+
+it("the answer that was asked for last stays, whichever comes first", async t => {
+  const answers = [];
+  t.mock.method(api, "getChat", () => { const answer = Promise.withResolvers(); answers.push(answer); return answer.promise; });
+  const { signal } = new AbortController();
+  const ask = () => { answers.length = 0; return [app().loadChat(chat.id, signal), app().loadChat(chat.id, signal)]; };
+  const says = text => ({ chat, messages: [reply(chat.id, text)] });
+  set({ loaded: { [chat.id]: true } });
+
+  let [first, second] = ask();
+  answers[0].resolve(says("older"));
+  await first;
+  assert.equal(shownText(chat.id), "older");
+  answers[1].resolve(says("newer"));
+  await second;
+  assert.equal(shownText(chat.id), "newer");
+
+  for (const late of [answer => answer.resolve(says("older")), answer => answer.reject(new TypeError("Failed to fetch")), answer => answer.reject(new ApiError("Gone", 404))]) {
+    [first, second] = ask();
+    answers[1].resolve(says("newest"));
+    await second;
+    set({ toasts: [] });
+    late(answers[0]);
+    assert.equal(await first, true);
+    assert.deepEqual([shownText(chat.id), app().toasts.length], ["newest", 0]);
+  }
+
+  // The later one failed, so the earlier answer is shown and the chat is still read again.
+  [first, second] = ask();
+  answers[1].reject(new TypeError("Failed to fetch"));
+  await second;
+  answers[0].resolve(says("older"));
+  await first;
+  assert.equal(shownText(chat.id), "older");
+  answers.length = 0;
+  const opened = app().loadChat(chat.id);
+  assert.equal(answers.length, 1);
+  answers[0].resolve(says("current"));
+  await opened;
+  assert.equal(shownText(chat.id), "current");
+
+  // An import can bring a chat with the same ID back.
+  [first, second] = ask();
+  app().removeChat(chat.id);
+  set({ chats: [chat] });
+  const [, late] = answers, again = app().loadChat(chat.id);
+  answers.at(-1).resolve(says("imported"));
+  await again;
+  late.resolve(says("before the import"));
+  assert.equal(await second, false);
+  assert.equal(shownText(chat.id), "imported");
 });
 
 it("a long session forgets the oldest chats it no longer shows, and reads them again when they are opened", async t => {

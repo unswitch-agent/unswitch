@@ -7,7 +7,7 @@ import { DISCLOSURE_POLICIES, type DisclosurePolicy, type VoiceTtsProvider, type
 
 export { DISCLOSURE_POLICIES, type DisclosurePolicy };
 
-export type SetupStep = "model" | "personality" | "memory" | "notes" | "email" | "calendar" | "cloud" | "folders" | "done";
+export type SetupStep = "model" | "personality" | "start" | "memory" | "notes" | "email" | "calendar" | "cloud" | "folders" | "done";
 
 export const SETUP_STARTER_JOB_IDS = [
   "catch-up-email",

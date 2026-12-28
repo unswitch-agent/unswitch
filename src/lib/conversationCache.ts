@@ -49,6 +49,10 @@ export function withoutOldest({ loaded, messages }: Pick<ConversationState, "loa
 export class ConversationCache {
   private readonly active = new Map<string, object>();
   private readonly privateDrafts = new Set<string>();
+  private reads = 0;
+  /** The read whose answer each chat shows, and the last one that failed since. */
+  private readonly shown = new Map<string, number>();
+  private readonly failed = new Map<string, number>();
 
   guard(key: string): () => boolean {
     const token = this.active.get(key) ?? {};
@@ -56,9 +60,28 @@ export class ConversationCache {
     return () => this.active.get(key) === token;
   }
 
+  /** One read of a chat. A later one can be answered first, and then this one has nothing to add. */
+  read(key: string) {
+    const valid = this.guard(key), order = ++this.reads;
+    return {
+      valid,
+      overtaken: () => order < (this.shown.get(key) ?? 0),
+      show: () => {
+        this.shown.set(key, order);
+        if (order > (this.failed.get(key) ?? 0)) this.failed.delete(key);
+      },
+      fail: () => { this.failed.set(key, Math.max(order, this.failed.get(key) ?? 0)); },
+    };
+  }
+
+  /** Chats that may show something old, because the last read of them failed. */
+  get stale(): ReadonlyMap<string, number> { return this.failed; }
+
   reset() {
     clearLiveTranscripts();
     this.active.clear();
+    this.shown.clear();
+    this.failed.clear();
     this.privateDrafts.clear();
   }
 
@@ -80,6 +103,8 @@ export class ConversationCache {
       clearLiveTranscripts(key);
       this.privateDrafts.delete(key);
       this.active.delete(key);
+      this.shown.delete(key);
+      this.failed.delete(key);
     }
     void editDrafts(keys);
     return {
