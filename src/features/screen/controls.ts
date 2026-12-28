@@ -36,7 +36,8 @@ function pieces(at: Element): string[] {
   const found: string[] = [];
   const walk = (node: Node) => {
     if (node instanceof Element && (node.getAttribute("aria-hidden") === "true" || node.matches("style, script, option"))) return;
-    if (node.nodeType === Node.TEXT_NODE) { const text = tidy(node.textContent); if (text) found.push(text); }
+    // A name in parts, such as one with a bold word, is said in one piece.
+    if (node.nodeType === Node.TEXT_NODE || node instanceof Element && node.matches("bdi")) { const text = tidy(node.textContent); if (text) found.push(text); }
     else for (const child of node.childNodes) walk(child);
   };
   walk(at);

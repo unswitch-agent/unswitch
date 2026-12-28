@@ -4,6 +4,7 @@ import type { TaskStatus } from "@unswitch/cards/tiles";
 import { linkedMail, mailLink } from "../../shared/mail-link.ts";
 import type { PageTask } from "../../shared/pages.ts";
 import { isRecord } from "../../shared/record.ts";
+import { looksOf, rewrite, wordsBetween, wordsOf, type Written, writtenWords } from "./note-words.ts";
 
 const ROW = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+\[)([ xX/])(\]\s+)(\S.*?)(\s*)$/;
 const DUE = /\s*(?:📅\s*|\bdue:?\s*)(\d{4}-\d{2}-\d{2})\b/iu;
@@ -12,7 +13,7 @@ const FINISHED = /\s*✅\s*\d{4}-\d{2}-\d{2}\b/u;
 /** The email a task was made from, as a link that other apps can open. */
 const MAIL = /\s*\[[^\]]*\]\(message:[^)\s]*\)/i;
 const MARKS = { todo: " ", doing: "/", done: "x" } as const satisfies Record<TaskStatus, string>;
-const MAX_TASKS = 300;
+const MAX_TASKS = 300, MAX_TITLE = 300;
 
 /** `shared`: another task has the same words. */
 type Row = { line: number; id: string; shared: boolean; mark: string; text: string; group?: string };
@@ -79,14 +80,25 @@ export function readAsTasks(content: string): string {
 
 const statusOf = (mark: string): TaskStatus => mark === " " ? "todo" : mark === "/" ? "doing" : "done";
 
+const dueOf = (text: string) => {
+  const due = DUE.exec(text)?.[1];
+  return due && !Number.isNaN(Date.parse(due)) ? due : undefined;
+};
+/** The words of a task as the page shows them: without its dates, its email and the marks of Markdown. */
+function titleOf(text: string): Written[] {
+  let runs = writtenWords(text);
+  const cut = (found: RegExpExecArray | null) => { if (found) runs = [...wordsBetween(runs, 0, found.index), ...wordsBetween(runs, found.index + found[0].length, Infinity)]; };
+  if (dueOf(text)) cut(DUE.exec(wordsOf(runs)));
+  cut(FINISHED.exec(wordsOf(runs)));
+  const all = wordsOf(runs), start = all.length - all.trimStart().length;
+  return wordsBetween(runs, start, start + all.replace(/[\s,;–—-]+$/, "").slice(start, start + MAX_TITLE).trimEnd().length);
+}
+
 export function noteTasks(content: string): PageTask[] {
   return rows(content.split("\n")).slice(0, MAX_TASKS).map(({ id, mark, text, group }) => {
-    const due = DUE.exec(text)?.[1];
-    const real = due && !Number.isNaN(Date.parse(due)) ? due : undefined;
-    // Markdown marks are for the note. The page shows plain words.
-    const title = (real ? text.replace(DUE, "") : text).replace(FINISHED, "").replace(MAIL, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|`|~~)(.+?)\1/g, "$2").replace(/[\s,;–—-]+$/, "").trim().slice(0, 300);
+    const due = dueOf(text), words = titleOf(text), title = wordsOf(words), runs = looksOf(words);
     const mail = linkedMail(MAIL.exec(text)?.[0]);
-    return { id, title: title || text.slice(0, 300), status: statusOf(mark), ...(real ? { due: real } : {}), ...(mail ? { mail } : {}), ...(group ? { group: group.slice(0, 120) } : {}) };
+    return { id, title: title || text.slice(0, MAX_TITLE), ...(runs ? { runs } : {}), status: statusOf(mark), ...(due ? { due } : {}), ...(mail ? { mail } : {}), ...(group ? { group: group.slice(0, 120) } : {}) };
   });
 }
 
@@ -113,14 +125,19 @@ export function addTask(content: string, { title, due, mail }: NewTask): string 
   return lines.join("\n");
 }
 
+/** The words of a task with another title, without its day. What it looks like, its links and its email stay when the page would show just these words. */
+function retitle(text: string, title: string): string {
+  const next = rewrite(text, titleOf(text), title);
+  return next !== undefined && wordsOf(titleOf(next)) === title ? next.replace(DUE, "") : title + (MAIL.exec(text)?.[0] ?? "");
+}
+
 /** Changes the words or the date of one task. New words give it a new ID, which is returned with the note. */
 export function editTask(content: string, id: string, { title, due }: { title?: string; due?: string | null }): { content: string; id: string } | undefined {
   const lines = content.split("\n");
   const row = rows(lines).find(item => item.id === id);
   if (!row) return;
   const written = DUE.exec(row.text);
-  const mail = MAIL.exec(row.text)?.[0] ?? "";
-  const words = title === undefined ? oneLine(row.text.replace(DUE, "")) : oneLine(title) + mail, day = due === undefined ? written?.[1] : due;
+  const words = oneLine(title === undefined ? row.text.replace(DUE, "") : retitle(row.text, oneLine(title))), day = due === undefined ? written?.[1] : due;
   // The date keeps the form the note already uses.
   const next = words + (day ? ` ${written?.[0].trim().slice(0, -10) ?? "📅 "}${day}` : "");
   lines[row.line] = (lines[row.line] ?? "").replace(ROW, (_all, before: string, mark: string, after: string, _text: string, end: string) => before + mark + after + next + end);

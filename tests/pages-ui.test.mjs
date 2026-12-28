@@ -1096,6 +1096,20 @@ describe("the Tasks page", () => {
     await open(t, { path: "/tasks", tasksPage: null, ...state });
   };
 
+  it("shows words as they look in the note, and names the task in one piece", async t => {
+    const { said } = await import("../src/features/screen/controls.ts");
+    const runs = [{ text: "Call " }, { text: "May", bold: true }, { text: "a" }, { text: " today", italic: true, color: "#c00" }];
+    await tasks(t, note([{ ...row("a", "Call Maya today"), runs }, row("b", "Send *it*")]));
+    await until(() => box("Call Maya today"), "the tasks are read");
+    for (const view of ["List", "Board", "Days"]) {
+      await press(view);
+      const [call, send] = ["Call", "Send"].map(word => all(".uc-task-text").find(node => node.textContent.startsWith(word)));
+      assert.deepEqual([call.querySelector("strong").textContent, call.querySelector("em").textContent, call.querySelector(".uc-dyed").style.getPropertyValue("--uc-dye")], ["May", " today", "#c00"], view);
+      assert.equal(said(call), "Call Maya today");
+      assert.equal(send.querySelector("bdi").innerHTML, "Send *it*");
+    }
+  });
+
   it("moves tasks that wait on the page into the note", async t => {
     const waiting = builtIn.map(tile => tile.id === "tile_tasks" ? { ...tile, content: { type: "tasks", items: [row("x", "call maya"), row("y", "Send the slides")] } } : tile);
     const move = t.mock.method(pageApi, "moveTasks", async () => { app.setState({ tiles: builtIn }); return note([row("b", "Send the slides"), row("a", "Call Maya")]); });

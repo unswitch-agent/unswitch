@@ -61,7 +61,7 @@ The user's tasks live in one Markdown note in their Notes or Obsidian vault. The
 | Part | Write | Notes |
 |---|---|---|
 | Status | `[ ]` to do, `[/]` in progress, `[x]` done | One space inside an open box. Nothing else counts as a task. |
-| Words | One line, starting with a verb, up to 300 characters | No bold or strikethrough. The page shows plain words. |
+| Words | One line, starting with a verb, up to 300 characters | The page shows **bold**, *italic*, underlined, struck, highlighted, colored and `code` words as the note does. Keep what the user formatted, and write new tasks plain. |
 | Due date | `📅 YYYY-MM-DD` at the end | `due: YYYY-MM-DD` works too. Keep whichever the note uses. Never write "Friday" or "31/12". |
 | Group | A `##` heading above the tasks | The `#` heading is the title of the note, not a group. |
 | Finished on | `✅ YYYY-MM-DD` | Optional. Leave the task where it is. |

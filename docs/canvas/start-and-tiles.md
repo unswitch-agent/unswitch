@@ -236,7 +236,7 @@ Tasks are the lines with a checkbox in the to-do note, wherever notes are kept: 
 
 **Every task can have a day.** **Days** starts with the tasks that have none yet, beside a column for each of the next seven days. Drag a task to its day, or press the day on it to choose one. That works in the list and on the board too. Each column takes a new task for its day, and **Add a task** has a day to choose. The page says what it changed and offers **Undo**. In the note, only the date on that line changes.
 
-A line is a task when it starts with `- [ ]`, `- [/]` or `- [x]`. `📅 2026-12-24` or `due: 2026-12-24` is its due date, and a `##` heading is its group. The built-in **Tasks and to-do lists** skill teaches the assistant this form, and offers to rewrite a list that has none. The page follows changes made in Obsidian or another app within a few seconds.
+A line is a task when it starts with `- [ ]`, `- [/]` or `- [x]`. `📅 2026-12-24` or `due: 2026-12-24` is its due date, and a `##` heading is its group. Bold, italic, underlined, struck, highlighted, colored and `code` words look the same on the page, and a color is made light or dark enough to read. Tiles on Start show plain words. A title changed on the page keeps the look and the links of the words that stay. The built-in **Tasks and to-do lists** skill teaches the assistant this form, and offers to rewrite a list that has none. The page follows changes made in Obsidian or another app within a few seconds.
 
 ### Where the code is
 

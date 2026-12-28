@@ -145,6 +145,33 @@ it("still reads the dates the skill taught before, and counts what it can't read
   assert.match(readAsTasks("- [ ] One\n- [x] Two\n"), /: 2 tasks, 0 with a due date\. /);
 });
 
+it("shows a task the way its words look in the note", () => {
+  const seen = (text: string) => { const [task] = noteTasks(`- [ ] ${text}\n`); return [task?.title, task?.runs]; };
+  assert.deepEqual(seen("**[Shop] Order** the chairs *(before `noon`)* 📅 2026-12-28"), ["[Shop] Order the chairs (before noon)",
+    [{ text: "[Shop] Order", bold: true }, { text: " the chairs " }, { text: "(before ", italic: true }, { text: "noon", italic: true, code: true }, { text: ")", italic: true }]]);
+  assert.deepEqual(seen("<u>Call</u> <span style=\"background-color: #eee; color: #C00\">Ana</span> <font color=\"green\">**now**</font> ==or later== ~~today~~"), ["Call Ana now or later today",
+    [{ text: "Call", underline: true }, { text: " " }, { text: "Ana", color: "#C00" }, { text: " " }, { text: "now", color: "green", bold: true }, { text: " " }, { text: "or later", mark: true }, { text: " " }, { text: "today", strike: true }]]);
+  assert.deepEqual(seen("*Pay* the rent **due: 2026-12-28** ✅ 2026-12-27"), ["Pay the rent", [{ text: "Pay", italic: true }, { text: " the rent" }]]);
+  // What only looks like a mark is part of the words.
+  for (const words of ["1. Buy 2 * 3 boxes", "# 4", "> 5 people", "[Shop] order", "snake_case_name", "Write to <Ana>", "a == b == c", "---x", "[^1]: note"]) assert.deepEqual(seen(words), [words, undefined], words);
+  assert.deepEqual(seen("Fish &amp; chips \\*fresh\\* from [the *new* place](https://example.com) ![map](map.png)"), ["Fish & chips *fresh* from the new place map", [{ text: "Fish & chips *fresh* from the " }, { text: "new", italic: true }, { text: " place map" }]]);
+  // Only a color is taken from a style, and nothing that could load or hide something.
+  for (const style of ["color: url(https://example.com/x)", "color: var(--x)", "background: red", "color: red}*{display:none"]) assert.equal(seen(`<span style="${style}">Call</span>`)[1], undefined, style);
+  assert.deepEqual(seen(`**${"long ".repeat(100).trim()}**`), ["long ".repeat(60).trim(), [{ text: "long ".repeat(60).trim(), bold: true }]]);
+});
+
+it("keeps the look, the links and the email of a task that gets other words", () => {
+  const to = (line: string, title: string, due?: string | null) => { const note = `- [ ] ${line}\n`; return editTask(note, noteTasks(note)[0]!.id, { title, ...(due === undefined ? {} : { due }) })!.content; };
+  const line = "**[Shop] Order** [chairs](https://example.com) *(two)* [✉](message://%3Ca@example.test%3E) 📅 2026-12-28";
+  assert.equal(to(line, "[Shop] Order chairs (three)"), `- [ ] ${line.replace("two", "three")}\n`);
+  assert.equal(to(line, "[Shop] Order red chairs (two)", null), `- [ ] ${line.replace("Order** ", "Order** red ").replace(" 📅 2026-12-28", "")}\n`);
+  assert.equal(to("Order chairs, due 2026-12-28", "Order chairs today"), "- [ ] Order chairs today, due 2026-12-28\n");
+  // Words across several looks, or with marks of their own, are written as they were typed.
+  assert.equal(to(line, "Buy a sofa"), "- [ ] Buy a sofa [✉](message://%3Ca@example.test%3E) 📅 2026-12-28\n");
+  assert.equal(to("**Order** chairs", "Order *red* chairs"), "- [ ] Order *red* chairs\n");
+  assert.equal(to("Order chairs 📅 2026-12-28", "Order chairs due 2026-12-30"), "- [ ] Order chairs due 2026-12-30 📅 2026-12-28\n", "a day in the new words counts first");
+});
+
 it("reads the link to an email only when it names one", () => {
   assert.equal(linkedMail(`From: Ana\n${mailLink("<a@example.test>")}\nmore`), "<a@example.test>");
   assert.equal(linkedMail("message:%3Ca@example.test%3E"), "<a@example.test>", "as Mail writes it");
