@@ -1,5 +1,7 @@
 // The card for a calendar change: what the person reads, and that it is what the calendar is then sent.
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 import { after, it, type TestContext } from "node:test";
 import { MacCalendar } from "../server/broker/mac-calendar.ts";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
@@ -46,7 +48,7 @@ async function asked(tools: ToolSpec[], name: string, args: Record<string, unkno
   } finally { session.stop(); }
 }
 
-/** The check on outgoing data is not what these cards are about. It takes some of the random event ids for private numbers. */
+/** The check on outgoing data is not what these cards are about. It has its own test below. */
 const trust = (id: "caldav-calendar" | "mac-calendar") => { user(LOCAL_USER).connections.find(({ app }) => app === id)!.disclosurePolicy = "trust"; };
 
 /** One event on a CalDAV server, and what is written over it. */
@@ -199,25 +201,29 @@ it("names the guests and who may hear about a change", async t => {
   }
 });
 
-it("shows Mac Calendar changes as the Mac saves them, in every language", async t => {
+/** One event in a calendar on the Mac, and what the Mac is asked to change. */
+async function macCalendarWith(t: TestContext, title = "Design review") {
   resetUser(LOCAL_USER);
   const broker = startTestBroker();
   t.after(() => { clearMacCalendarCaches(); broker.close(); });
   t.mock.method(MacCalendar.prototype, "available", () => true);
-  const enroll = mockMacCalendarEnrollment(t, broker.client);
-  await enroll("Work");
-  trust("mac-calendar");
-  const event = { key: "b".repeat(64), version: "a".repeat(64), summary: "Design review", start: "2037-01-22T13:00:00Z", end: "2037-01-22T13:45:00Z", location: "Room 2", editable: true };
+  await mockMacCalendarEnrollment(t, broker.client)("Work");
+  const event = { key: "b".repeat(64), version: "a".repeat(64), summary: title, start: "2037-01-22T13:00:00Z", end: "2037-01-22T13:45:00Z", location: "Room 2", editable: true };
   const sent: Record<string, unknown>[] = [];
   t.mock.method(MacCalendar.prototype, "run", async (request: Record<string, unknown>) => request.op === "list" ? { events: [event] } : (sent.push(request), { ok: true }));
   const tools = buildMacCalendarTools();
-  const change = async (name: string, args: Record<string, unknown>) => {
+  return { event, sent, tools, async change(name: string, args: Record<string, unknown>) {
     const { result } = await asked(tools, "mac_calendar_list_events", { start: "2037-01-01T00:00:00Z", end: "2037-02-28T00:00:00Z" });
     const event_id = /event_id: ([\da-f-]+)/.exec(result.text)?.[1];
     const { card, result: { isError, text } } = await asked(tools, `mac_calendar_${name}_event`, name === "create" ? args : { event_id, ...args });
     assert.ok(card && !isError, text);
-    return card;
-  };
+    return { ...card, event_id };
+  } };
+}
+
+it("shows Mac Calendar changes as the Mac saves them, in every language", async t => {
+  const { event, sent, change } = await macCalendarWith(t);
+  trust("mac-calendar");
   const local = { start: "2037-01-26T14:00:00+01:00", end: "2037-01-26T14:45:00+01:00" };
   const card = await change("edit", local);
   assert.deepEqual(without(lines(card)), ["Event: Design review", "Old time: Thursday, January 22, 2037, 2:00 to 2:45 PM", "New time: Monday, January 26, 2037, 2:00 to 2:45 PM", "Place: Room 2"]);
@@ -238,6 +244,24 @@ it("shows Mac Calendar changes as the Mac saves them, in every language", async 
     assert.ok(rows[1]?.startsWith(was), rows[1]);
     assert.equal(rows[2], now);
   }
+});
+
+it("does not take the random id of an event for a private number", async t => {
+  const { randomUUID } = crypto;
+  const { mock } = t.mock.method(crypto, "randomUUID", () => "41738105" + randomUUID().slice(8));
+  syncBuiltinESMExports();
+  t.after(() => { mock.restore(); syncBuiltinESMExports(); });
+  const { event, tools, change } = await macCalendarWith(t, "Call 55501234");
+  const checked = (card: ApprovalPart) => card.fields.find(({ label }) => label === "Privacy check")?.value ?? "";
+  const moved = await change("edit", monday);
+  assert.match(moved.event_id!, /^41738105-/);
+  assert.match(checked(moved), /^Unverified/);
+  assert.equal(moved.actionScopes?.[0]?.target, event.key);
+  assert.equal(checked(await change("delete", {})), "");
+  // What the change itself says is still checked, and so is an id that belongs to no event.
+  assert.match(checked(await change("edit", { location: "Room 55501234" })), /^Sensitive data/);
+  const edit = tools.find(({ name }) => name === "mac_calendar_edit_event")!;
+  assert.deepEqual(edit.disclosurePayload?.({ event_id: "55501234", ...monday }, { userId: LOCAL_USER, chatId: "event-chat", chatTitle: "Fixture", projectId: null, memoryAllowed: false }), { event_id: "55501234", ...monday });
 });
 
 it("shows when an event for Google Calendar through Composio is, unless its arguments leave that open", async () => {
