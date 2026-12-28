@@ -42,6 +42,7 @@ import {
   parseCliArgs,
   removeMacAppIcons,
   resetMacPrivacyPermissions,
+  runCli,
   verifyRuntimePidOwner,
 } from "../cli/unswitch.mjs";
 import {
@@ -358,6 +359,40 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       return found;
     });
     assert.equal(runtimeRecord(dataRoot), null);
+  });
+
+  it("stop without a control socket finds nothing to stop when the runtime record goes away before it is read", { skip: process.platform === "win32" }, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-record-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const env = { HOME: dir, UNSWITCH_HOME: dir, UNSWITCH_DATA_DIR: dir };
+    const before = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+    t.after(() => {
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    Object.assign(process.env, env);
+    const file = portFilePath(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "19999 4242\n", { mode: 0o600 });
+
+    // Any check before the read still sees the file.
+    const read = fs.readFileSync;
+    let beforeRead = () => fs.unlinkSync(file);
+    t.mock.method(fs, "readFileSync", (target, ...rest) => {
+      if (target === file) beforeRead();
+      return read(target, ...rest);
+    });
+    const log = t.mock.method(console, "log", () => {});
+    assert.equal(await runCli(["stop"]), 0);
+    assert.equal(fs.existsSync(file), false);
+    assert.deepEqual(log.mock.calls.map(call => call.arguments), [["Unswitch is not running."]]);
+
+    // Any other failure to read is still reported.
+    fs.writeFileSync(file, "19999 4242\n", { mode: 0o600 });
+    beforeRead = () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); };
+    await assert.rejects(runCli(["stop"]), { code: "EACCES" });
   });
 
   it("a start that fails says so and leaves no runtime behind", { skip: process.platform === "win32" }, async (t) => {

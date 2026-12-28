@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runningReleaseProblem, runtimeRecord } from "./activate-install.mjs";
+import { readIfPresent, runningReleaseProblem, runtimeRecord } from "./activate-install.mjs";
 import { readBrowserPreference, writeBrowserPreference } from "./browser.mjs";
 import {
   binDir,
@@ -444,8 +444,9 @@ export async function runCli(argv = process.argv.slice(2)) {
         return 0;
       }
       const pFile = portFilePath(dataRoot);
-      if (fs.existsSync(pFile)) {
-        const [, pidStr] = fs.readFileSync(pFile, "utf8").trim().split(/\s+/);
+      const record = readIfPresent(pFile);
+      if (record !== null) {
+        const [, pidStr] = record.trim().split(/\s+/);
         const pid = Number(pidStr);
         const ownership = verifyRuntimePidOwner(pid);
         if (ownership.owned) {

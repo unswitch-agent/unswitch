@@ -8,19 +8,22 @@ import { fileURLToPath } from "node:url";
 import { brokerPrivateDir, controlSocketPath, dataDir, installHome, portFilePath } from "./paths.mjs";
 import { sendControlCommand } from "./supervisor.mjs";
 
+/** The text of `file`, or null when there is none. A runtime that stops deletes its record, also between a check and the read. */
+export function readIfPresent(file) {
+  try { return fs.readFileSync(file, "utf8"); }
+  catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
 function readRecord(file) {
   const st = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!st) return null;
   if (!st.isFile() || st.uid !== process.getuid() || (st.mode & 0o077) || st.size > 4096) {
     throw new Error("Cannot verify the private Unswitch runtime record.");
   }
-  try {
-    return fs.readFileSync(file, "utf8").trim();
-  } catch (err) {
-    // A runtime that is stopping can remove its record right after the check above.
-    if (err.code === "ENOENT") return null;
-    throw err;
-  }
+  return readIfPresent(file)?.trim() ?? null;
 }
 
 export function runtimeRecord(data) {
