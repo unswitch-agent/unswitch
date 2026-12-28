@@ -75,6 +75,7 @@ examples:
   - Can you arrange my Start page for me, and how do I undo it?
   - How should I write my to-do list so that Tasks shows it?
   - How do I give a task a day, or stop the tiles on Start from turning?
+  - How do I open Unswitch on a new chat instead of tiles?
   - Does the assistant see the message, event or task I have open?
   - Where did the sidebar go, and how do I keep the menu open?
   - How do I add another Composio app under Other apps?
@@ -126,7 +127,7 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 
 ## Start, tabs and tiles
 
-- Unswitch opens on **Start** (*Início*): what is waiting for the user, their tiles, and a box to ask for something. **New chat** still opens a new chat. To open on a new chat instead, turn off **Settings → Appearance → Open on Start** (*Aparência → Abrir no Início*). Tiles and tabs are kept.
+- Unswitch opens on **Start** (*Início*): what is waiting for the user, their tiles, and a box to ask for something. **New chat** still opens a new chat. To open on a new chat instead, turn off **Settings → Appearance → Open on Start** (*Aparência → Abrir no Início*). Tiles and tabs are kept. Setup asks this too, under **What should open first?** (*O que deve abrir primeiro?*). Unswitch works without tiles: Calendar, Inbox, Tasks and every other page stay in the menu.
 - **How Unswitch looks:** **Settings → Appearance → Theme** (*Aparência → Tema*) offers **Flat** (*Plano*, the default), **Flat 3D** (*Plano 3D*), **Daylight** (*Luz do dia*) and **After dark** (*Noite*). A theme covers every page, menu, dialog and side panel. If a 3D theme is slow on a device, choose Flat.
 - **Tabs** (*Abas*) across the top lead to pages such as Today, **Calendar** (*Calendário*), **Tasks** (*Tarefas*), Projects and **Inbox** (*Caixa de entrada*). Swipe, drag, or use the arrow keys. **Edit tabs** (*Editar abas*, the **+** at the top right) adds, removes and reorders them. Start is always first. The menu keeps every place, whatever the tabs are.
 - **Pin a page as its own app:** the pin at the top right (**Pin Calendar as an app**, *Fixar Calendário como app*, bg *Закачване на Календар като приложение*) gives the open tab an icon and window in the Dock, taskbar or Home Screen. A page that is not a tab, such as Notes or Files, has the pin on its row in the menu. The search (`Cmd/Ctrl + K`) has it for every page. Chrome and Edge install it with one button. For Safari and iPhone the window shows the steps, and so it does on Android when Chrome doesn't offer the button. Firefox can do it only on Windows, so elsewhere copy the address into Chrome or Edge.

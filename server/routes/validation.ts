@@ -79,6 +79,7 @@ export function plainError(err: unknown, fallback = "That did not work. Try agai
 export const SETUP_STEPS: readonly SetupStep[] = [
   "model",
   "personality",
+  "start",
   "memory",
   "notes",
   "email",
