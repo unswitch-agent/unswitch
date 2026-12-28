@@ -1,4 +1,3 @@
-import "./surfaces.css";
 import "./scene.css";
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";

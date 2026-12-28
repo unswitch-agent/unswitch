@@ -8,4 +8,5 @@ try {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   document.documentElement.dataset.color = localStorage.getItem(prefix + "color") || "blue";
   document.documentElement.dataset.text = localStorage.getItem(prefix + "text") || "default";
+  document.documentElement.dataset.ground = localStorage.getItem(prefix + "ground") || "deep";
 } catch (e) {}

@@ -37,10 +37,11 @@ describe("Start", () => {
     const said = () => app.getState().toasts.filter(({ text }) => text.includes("uses Flat")).length;
     await open(t, { path: "/settings", settings: { startTheme: "daylight" } });
     await until(() => said() === 1, "the message is shown");
-    assert.ok(!$("[data-wall]") && !$(".scene") && !$("[data-light]"));
+    assert.ok($("[data-wall=flat]") && !$(".scene") && !$("[data-light]"));
+    assert.equal(document.documentElement.dataset.ground, "deep", "Flat has its own background, not the wall of Daylight");
     await press("Unswitch, Start");
     await until(() => $(".start-tile.uc-tile-live"), "Start is open");
-    assert.ok(!$("[data-stage]") && !$("[data-wall]") && $(".start-foot textarea"));
+    assert.ok(!$("[data-stage]") && $("[data-wall=flat]") && $(".start-foot textarea"));
     assert.deepEqual(tiles(), starter);
     assert.equal(said(), 1);
   });

@@ -376,7 +376,7 @@ it("finds the email a task links to: the one it has read, or else wherever the a
 it("shows how a message starts, its star and its files, and asks for the words of each one only once", { timeout: 20_000 }, async t => {
   const f = await fixture(t);
   f.answers(() => [
-    row(2, { flagged: true, files: 2, preview: "[https://news.example.com/a?token=" + "a1B2".repeat(9) + "]\n\u034F \u200C\n==========\nTen small   museums (https://news.example.com/b) worth a detour" }),
+    row(2, { flagged: true, files: 2, preview: "<!--[if !mso]><!-->[https://news.example.com/a?token=" + "a1B2".repeat(9) + "]\n\u034F \u200C\n==========\nTen small   museums (https://news.example.com/b) worth<!--<![endif]--> a detour <!--[if ms" }),
     row(1, { files: 0, preview: "https://news.example.com/only" })]);
   const shown = (page: { messages: PageMessage[] } | undefined) => page?.messages.map(({ subject, starred, files, preview }) => [subject, starred, files, preview]);
   const first = [["Dinner 2", true, 2, "Ten small museums worth a detour"], ["Dinner 1", undefined, undefined, undefined]];

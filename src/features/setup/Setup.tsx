@@ -591,7 +591,7 @@ export function Setup() {
         </main>
 
         {phase === "guide" && (
-          <footer className="safe-b sticky bottom-0 -mx-5 flex flex-wrap items-center justify-end gap-2 bg-bg px-5 pt-3 [--safe-b:0.75rem] sm:-mx-8 sm:px-8">
+          <footer className="setup-foot safe-b sticky bottom-0 -mx-5 flex flex-wrap items-center justify-end gap-2 px-5 pt-3 [--safe-b:0.75rem] sm:-mx-8 sm:px-8">
             <Button variant="ghost" icon={<ArrowLeft className="size-4" />} onClick={() => go(-1)}>
               {t("common.back")}
             </Button>

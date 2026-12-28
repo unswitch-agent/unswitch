@@ -660,7 +660,7 @@ export function Shell() {
   }, [navigate, voiceOpen]);
 
   return (
-    <div className="canvas flex h-[calc(100dvh-var(--voice-bar,0px))] overflow-clip" data-docked={docked || undefined} data-menu={navOpen || undefined}>
+    <div className="canvas flex h-[calc(100dvh-var(--voice-bar,0px))] overflow-clip" data-wall={theme ?? "flat"} data-docked={docked || undefined} data-menu={navOpen || undefined}>
       <ErrorBoundary compact resetKey="keep-current"><Suspense fallback={null}><KeepCurrent /></Suspense></ErrorBoundary>
       <a href="#main" className="skip-link sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-sm focus:text-surface">
         {t("nav.skipToContent")}

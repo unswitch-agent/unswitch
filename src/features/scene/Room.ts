@@ -176,7 +176,7 @@ export class Room extends Wall {
       const direct = clamp((n[0] * sun.from[0] + n[1] * sun.from[1] + n[2] * sun.from[2]) / sun.from[2], 0, 1.7);
       return each(color, (v, i) => v * (sun.sky[i]! * sky + sun.color[i]! * direct));
     }
-    if (look.n === 3) return each(color, (v, i) => mix(v * 0.98, v * 0.34 + this.dress().shapes[0][i]! * 0.06, smooth(0.03, 0.75, side)));
+    if (look.n === 3) return each(color, (v, i) => mix(v * 0.98, v * 0.34 + this.dress().neon[0][i]! * 0.06, smooth(0.03, 0.75, side)));
     return each(color, v => mix(v, v * (0.62 - 0.34 * n[1]) + Math.max(-n[1], 0) * 0.1 * (0.2 + v), smooth(0.02, 0.8, side)));
   }
 
