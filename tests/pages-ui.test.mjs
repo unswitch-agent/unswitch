@@ -337,6 +337,82 @@ describe("the Calendar page", () => {
       assert.deepEqual(files(change).map(([file, version]) => [file, version]), [["mine.ics", "1"], ["mine.ics", "1"], ["mine.ics", "4"]]);
     });
 
+    /** A calendar that syncs: `current` is what it has, and it refuses a change that names any other version. */
+    const syncing = (t, current) => {
+      const calendar = { current, refused: 0 };
+      calendar.change = t.mock.method(pageApi, "changeEvent", async ({ ref, only, event: { title, start, end } }) => {
+        if (ref.version !== calendar.current.ref.version) { calendar.refused++; throw new ApiError("This changed in the meantime.", 404); }
+        const now = { title, start, end }, version = String(Number(ref.version) + 1);
+        calendar.current = { ...calendar.current, ...Object.fromEntries(only.map(name => [name, now[name]])), id: `mine ${start}`, ref: { ...ref, version } };
+        return shows(calendar.current).calendar;
+      });
+      /** The account took the event over from this device, which gives it a new version. The page isn't told. */
+      calendar.synced = (more = {}) => { const { ref } = calendar.current; calendar.current = { ...calendar.current, ...more, ref: { ...ref, version: String(Number(ref.version) + 1) } }; };
+      return calendar;
+    };
+    const looks = calendar => { api.refreshPage.mock.mockImplementation(async () => shows(calendar.current).calendar); };
+
+    it("moves it again after its calendar gave it a new version by itself", async t => {
+      const mine = syncing(t, focus("mine", 0, "1"));
+      await start(t, mine.current);
+      looks(mine);
+      await drag("12:00");
+      await until(() => toast(), "it is saved");
+      mine.synced();
+      await drag("12:15");
+      await until(() => app.getState().toasts.length === 2, "it is saved again");
+      assert.match(toast().text, /^Moved to .*12:30/);
+      assert.deepEqual([mine.refused, mine.current.start, at()], [1, time(30), ["12:30"]]);
+      mine.synced();
+      await act(async () => toast().undo.run());
+      await until(() => at().join() === "12:15" && mine.current.start === time(15), "taking it back works the same way");
+      assert.equal(mine.refused, 2);
+    });
+
+    it("doesn't move it again when someone else changed what it says", async t => {
+      const mine = syncing(t, focus("mine", 0, "1"));
+      await start(t, mine.current);
+      looks(mine);
+      await drag("12:00");
+      await until(() => toast(), "it is saved");
+      mine.synced({ start: time(300), end: time(360) });
+      await drag("12:15");
+      await until(() => app.getState().toasts.length === 2, "both are over");
+      assert.match(toast().text, /changed or moved in the meantime/);
+      await until(() => at().join() === "5:00", "it stands where the calendar has it");
+      assert.deepEqual([mine.refused, mine.change.mock.callCount()], [1, 2]);
+    });
+
+    it("gives up when its calendar never takes it", async t => {
+      const change = t.mock.method(pageApi, "changeEvent", async () => { throw new ApiError("This changed in the meantime.", 404); });
+      await start(t, focus("mine", 0, "1"));
+      await drag("12:00");
+      await until(() => toast(), "it says so");
+      assert.match(toast().text, /changed or moved in the meantime/);
+      assert.equal(change.mock.callCount(), 3);
+      assert.deepEqual(at(), ["12:00"]);
+    });
+
+    it("saves its details after a new version, except for what the page can't compare", async t => {
+      const mine = syncing(t, focus("mine", 0, "1"));
+      await start(t, mine.current);
+      looks(mine);
+      await twice(button("Focus"));
+      await until(dialog, "its details are open");
+      mine.synced();
+      await type(labelled("Title", dialog()), "Focus time");
+      await press("Save", dialog());
+      await until(() => !dialog(), "it is saved");
+      assert.deepEqual([mine.current.title, mine.refused], ["Focus time", 1]);
+      await twice(button("Focus time"));
+      await until(dialog, "its details are open");
+      mine.synced();
+      await type(labelled("Notes", dialog()), "Bring the plan");
+      await press("Save", dialog());
+      await until(() => /changed or moved in the meantime/.test(dialog().textContent), "the person looks first");
+      assert.equal(mine.refused, 2);
+    });
+
     it("leaves an event alone that someone moved while another move was on its way", async t => {
       let answer;
       const change = t.mock.method(pageApi, "changeEvent", () => new Promise(resolve => { answer = resolve; }));

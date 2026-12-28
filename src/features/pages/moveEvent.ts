@@ -3,7 +3,7 @@
 import type { NewTime } from "@unswitch/cards/tiles/react";
 import { create } from "zustand";
 import type { EventField } from "@shared/page-changes";
-import { type CalendarSource, type EventRef, type PageAccount, type PageEvent, samePageAccount } from "@shared/pages";
+import { type CalendarPage, type CalendarSource, type EventRef, type PageAccount, type PageEvent, samePageAccount } from "@shared/pages";
 import { ApiError } from "@/lib/api";
 import { registerLogoutCleanup, sameSession, useApp } from "@/lib/store";
 import { lookAtPage, setPage } from "./pageAccounts";
@@ -39,6 +39,33 @@ export function latestRef(seen: EventRef, event: PageEvent, account: PageAccount
   return own?.was.has(versionOf(seen)) && now && versionOf(now) === versionOf(own.ref) ? own.ref : seen;
 }
 
+/** Nothing that the page shows of an event is different. */
+function looksSame(a: PageEvent, b: PageEvent) {
+  const words = ({ title, untitled, place, notes, repeats, guests }: PageEvent) => JSON.stringify([title, untitled, place, notes, repeats, guests]);
+  return sameTime(a.start, b.start) && sameTime(a.end, b.end) && words(a) === words(b);
+}
+
+/** How often a change goes out again. A look that was already on its way can still have the old version, so once isn't enough. */
+const AGAIN = 2;
+/**
+ * Sends a change of an event the person saw. A calendar that syncs gives an event a new version by itself, often a moment after
+ * a change, and refuses the one this page knows. Then the page looks again, and the change goes out under the new version as long
+ * as the event still looks the same. Anything else about it that is different is for the person to see first.
+ */
+export async function sendChange(seen: PageEvent, account: PageAccount, first: EventRef, here: () => boolean, send: (ref: EventRef) => Promise<CalendarPage>): Promise<{ page: CalendarPage; ref: EventRef }> {
+  for (let ref = first, left = AGAIN; ; left--) {
+    try {
+      return { page: await send(ref), ref };
+    } catch (err) {
+      if (!left || !here() || !(err instanceof ApiError) || err.status !== 404) throw err;
+      await lookAtPage("calendar", { force: true }).catch(() => { throw err; });
+      const now = here() ? inCalendar(seen, account) : undefined;
+      if (!now?.ref || !looksSame(now, seen)) throw err;
+      ref = now.ref;
+    }
+  }
+}
+
 /** The calendars with every event where the person put it, although its account doesn't know yet. */
 export function useMovedEvents(): readonly CalendarSource[] {
   const sources = useApp(s => s.pages.calendar.sources), { waiting } = useMoves();
@@ -52,17 +79,18 @@ export function useMovedEvents(): readonly CalendarSource[] {
 /** Where the event was, and whether it is certain that it can go back there. Nothing once the window was locked. */
 async function save({ event, account, to }: Move, here: () => boolean): Promise<{ before: NewTime; certain: boolean } | undefined> {
   if (!here()) return;
-  const there = inCalendar(event, account), ref = event.ref && latestRef(event.ref, event, account);
+  const there = inCalendar(event, account), known = event.ref && latestRef(event.ref, event, account);
   // What someone else changed meanwhile is for the person to see first.
-  if (!there?.ref || !ref || versionOf(there.ref) !== versionOf(ref)) throw new ApiError("This event changed or moved.", 404);
+  if (!there?.ref || !event.ref || !known || versionOf(there.ref) !== versionOf(known) && !looksSame(there, event)) throw new ApiError("This event changed or moved.", 404);
   const only: EventField[] = [...(sameTime(there.start, to.start) ? [] : ["start" as const]), ...(sameTime(there.end, to.end) ? [] : ["end" as const])];
   const { untitled, title, place: where, notes } = there, name = nameOf(there);
-  const page = await pageApi.changeEvent({ account, do: "edit", ref, only, event: { title: untitled ? "" : title, ...to, ...(where ? { place: where } : {}), ...(notes ? { notes } : {}) } });
+  const { page, ref } = await sendChange(there, account, there.ref, here, ref =>
+    pageApi.changeEvent({ account, do: "edit", ref, only, event: { title: untitled ? "" : title, ...to, ...(where ? { place: where } : {}), ...(notes ? { notes } : {}) } }));
   if (!here()) return;
   setPage("calendar", page);
   const after = inCalendar(event, account), next = after && sameTime(after.start, to.start) && (!to.end || sameTime(after.end, to.end)) ? after.ref : undefined;
-  const own = ownMoves.get(name), was = own && versionOf(own.ref) === versionOf(ref) ? own.was : [];
-  if (after && next) ownMoves.set(name, { was: new Set([...was, versionOf(ref)]), ref: next, at: timeOf(after) });
+  const own = ownMoves.get(name), was = own && versionOf(own.ref) === versionOf(there.ref) ? own.was : [];
+  if (after && next) ownMoves.set(name, { was: new Set([...was, ...[event.ref, there.ref, ref].map(versionOf)]), ref: next, at: timeOf(after) });
   else ownMoves.delete(name);
   return { before: timeOf(there), certain: !!next };
 }

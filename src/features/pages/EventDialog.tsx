@@ -4,8 +4,8 @@ import type { NewTime } from "@unswitch/cards/tiles/react";
 import { CalendarDays, ExternalLink, MapPin, Repeat as Repeats, Trash2 } from "lucide-react";
 import { type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { linkedMail } from "@shared/mail-link";
-import { EVENT_FIELDS, type EventChange, type EventField, type EventFields, isWholeDay, MAX_NOTES, MAX_OPEN_NOTES, type Reach } from "@shared/page-changes";
-import { type CalendarSource, type EventRef, type Guests, type PageAccount, type PageEvent, samePageAccount, type Which } from "@shared/pages";
+import { EVENT_FIELDS, type EventField, type EventFields, isWholeDay, MAX_NOTES, MAX_OPEN_NOTES, type Reach } from "@shared/page-changes";
+import { type CalendarPage, type CalendarSource, type EventRef, type Guests, type PageAccount, type PageEvent, samePageAccount, type Which } from "@shared/pages";
 import { type Repeat, sameRepeat, settable } from "@shared/repeat";
 import type { ScreenRepeat } from "@shared/screen";
 import { Button, buttonClass, Checkbox, Field, Modal, Notice, Segmented, Select, TextArea, TextInput } from "@/design/ui";
@@ -19,7 +19,7 @@ import { changeProblem, pageApi } from "./pageApi";
 import { newTimeOf } from "./calendarVoice";
 import { EventLinks, EventRest } from "./EventRest";
 import { deleteEvents } from "./heldEvents";
-import { latestRef } from "./moveEvent";
+import { latestRef, sendChange } from "./moveEvent";
 import { OpenMail } from "./OpenMail";
 import { beginning, dayFor, RepeatField, ruleOn, simpleRule, wrongIn } from "./RepeatField";
 import { useRepeatWords } from "./repeatWords";
@@ -145,11 +145,11 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
   const reach: Reach = { ...(which ? { which } : {}), ...(event?.guests ? { guests: event.guests } : {}) };
   const canDelete = can.includes("delete") || which === "one" && can.includes("edit");
 
-  const carryOut = async (work: EventChange, done: string) => {
+  const carryOut = async (work: (here: () => boolean) => Promise<CalendarPage>, done: string) => {
     setBusy(true);
     const here = sameSession();
     try {
-      const page = await pageApi.changeEvent(work);
+      const page = await work(here);
       if (!here()) return;
       setPage("calendar", page);
       useApp.getState().toast(done, "ok");
@@ -174,9 +174,13 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
       ...(form.place || only.includes("place") ? { place: form.place.trim() } : {}), ...(form.notes && fullNotes || only.includes("notes") ? { notes: form.notes } : {}),
       ...(event ? newRule : rule) ? { repeat: rule && { ...rule, ...(whole ? {} : { zone: Intl.DateTimeFormat().resolvedOptions().timeZone }), ...(which === "all" ? { first: begins } : {}) } } : {},
     };
-    if (event?.ref) return carryOut({ account: place.account, do: "edit", ref: latestRef(event.ref, event, place.account), event: fields, only, ...reach }, t(which === "all" ? "event.savedAll" : "event.saved"));
+    if (event?.ref) {
+      const known = latestRef(event.ref, event, place.account), edit = (ref: EventRef) => pageApi.changeEvent({ account: place.account, do: "edit", ref, event: fields, only, ...reach });
+      // The page can't tell whether someone else changed the notes or the rule, so these never go over another version.
+      return carryOut(async here => only.includes("notes") || only.includes("repeat") ? edit(known) : (await sendChange(event, place.account, known, here, edit)).page, t(which === "all" ? "event.savedAll" : "event.saved"));
+    }
     localStorage.setItem(LAST_PLACE, place.calendar ?? place.account.accountId);
-    return carryOut({ account: place.account, do: "create", ...(place.calendar ? { calendar: place.calendar } : {}), event: fields }, t("event.added"));
+    return carryOut(() => pageApi.changeEvent({ account: place.account, do: "create", ...(place.calendar ? { calendar: place.calendar } : {}), event: fields }), t("event.added"));
   };
   const remove = () => {
     if (!event?.ref || !place) return;
