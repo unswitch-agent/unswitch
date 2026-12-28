@@ -297,6 +297,11 @@ function ensureLoaded(): void {
   if (scrubbedOnLoad) save();
 }
 
+/** A task whose project is gone waits until someone chooses where it runs. */
+export function pauseWithoutProject(task: ScheduledTask): void {
+  Object.assign(task, { projectId: null, enabled: false, nextRunAt: null, needsProjectSelection: true, updatedAt: Date.now() });
+}
+
 /** Chats of a profile saved by an earlier release are in state.enc itself, and the next save gives them their files. */
 function loadChatFiles(): void {
   if (db.version !== CHATS_VERSION) {
@@ -579,8 +584,19 @@ function migrate(state: UserState): void {
   if (missingConnectors.size) state.checkRetainedConnectors = [...missingConnectors];
   else delete state.checkRetainedConnectors;
   for (const conn of state.connections) refreshAccountLabels(conn, state.settings.locale);
-  const chatProjects = new Map(state.chats.map(chat => [chat.id, chat.projectId]));
   const projectIds = new Set(state.projects.map(project => project.id));
+  // Up to v0.1.25 a deletion that failed halfway could leave these behind, and no list shows a chat whose project is gone.
+  for (const chat of state.chats) {
+    if (!chat.projectId || projectIds.has(chat.projectId)) continue;
+    Object.assign(chat, { projectId: null, pinned: false });
+    scrubbedOnLoad = true;
+  }
+  for (const task of state.schedules) {
+    if (!task.projectId || projectIds.has(task.projectId)) continue;
+    pauseWithoutProject(task);
+    scrubbedOnLoad = true;
+  }
+  const chatProjects = new Map(state.chats.map(chat => [chat.id, chat.projectId]));
   for (const artifact of state.artifacts) {
     const project = chatProjects.has(artifact.chatId) ? chatProjects.get(artifact.chatId) : artifact.projectId;
     artifact.projectId = project && projectIds.has(project) ? project : null;

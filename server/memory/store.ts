@@ -50,14 +50,18 @@ export interface RelationInput {
   to: string;
 }
 
-function publish(userId: string, state: UserState): void {
+function announce(userId: string, state: UserState): void {
   emit(userId, { type: "memories", memories: state.memories, graph: state.graph, suggestions: state.memorySuggestions });
+}
+
+function publish(userId: string, state: UserState): void {
+  announce(userId, state);
   save();
   notesChanged(userId);
 }
 
 function publishSuggestions(userId: string, state: UserState): void {
-  emit(userId, { type: "memories", memories: state.memories, graph: state.graph, suggestions: state.memorySuggestions });
+  announce(userId, state);
   save();
 }
 
@@ -539,23 +543,23 @@ export function dismissMemorySuggestions(userId: string, ids: readonly string[])
   return removed;
 }
 
+/** The caller saves. */
 export function removeProjectMemorySuggestions(userId: string, projectId: string): void {
   const state = user(userId);
   const before = state.memorySuggestions.length;
   state.memorySuggestions = state.memorySuggestions.filter((s) => s.projectId !== projectId);
-  if (state.memorySuggestions.length !== before) {
-    emit(userId, { type: "memories", memories: state.memories, graph: state.graph, suggestions: state.memorySuggestions });
-  }
+  if (state.memorySuggestions.length !== before) announce(userId, state);
 }
 
 export function forgetMemory(userId: string, memoryId: string): boolean {
   const removed = forgetMemories(userId, new Set([memoryId]));
+  if (removed) save();
   // The chat tool and Settings both acknowledge deletion only after the scrubbed history is durable.
   flushIfDirty();
   return removed;
 }
 
-/** Remove a project's notes in one pass over chat history and the knowledge map. */
+/** Remove a project's notes in one pass over chat history and the knowledge map. The caller saves. */
 export function forgetProjectMemories(userId: string, projectId: string): void {
   const ids = user(userId).memories.filter(note => note.projectId === projectId).map(note => note.id);
   if (ids.length) forgetMemories(userId, new Set(ids));
@@ -595,7 +599,8 @@ function forgetMemories(userId: string, ids: ReadonlySet<string>): boolean {
     }
   }
   prune(state);
-  publish(userId, state);
+  announce(userId, state);
+  notesChanged(userId);
   return true;
 }
 

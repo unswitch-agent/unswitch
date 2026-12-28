@@ -8,7 +8,7 @@ import { forgetTodayProject } from "../today/store.ts";
 import { deleteProjectDocks } from "../docks/store.ts";
 import { stopRun } from "../engine/run.ts";
 import { forgetProjectMemories, removeProjectMemorySuggestions } from "../memory/store.ts";
-import { emit, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
+import { emit, LOCAL_USER, newId, pauseWithoutProject, save, touchChat, user } from "../store/db.ts";
 import { parseJsonObject, personalityFields } from "./validation.ts";
 
 const uid = LOCAL_USER;
@@ -64,29 +64,24 @@ projectRoutes.delete("/projects/:id", (c) => {
   const id = c.req.param("id");
   const chats = state.chats.filter(chat => chat.projectId === id);
   for (const chat of chats) stopRun(chat.id);
-  try {
-    for (const artifact of state.artifacts.filter(a => a.projectId === id)) removeArtifact(uid, artifact);
-    if (finishRemoval().length) throw new Error("A file is still there.");
-  } catch {
-    return c.json({ error: "Could not remove all project files. Try again." }, 500);
-  }
+  // Each of these saves by itself, so they come first, while the project and all that is in it are still there.
   deleteProjectDocks(uid, id);
   forgetTodayProject(uid, id);
   purgeProjectLearning(uid, id);
-  state.projects = state.projects.filter((p) => p.id !== id);
-  for (const chat of chats) touchChat(uid, chat, { projectId: null, pinned: false });
-  forgetProjectMemories(uid, id);
-  removeProjectMemorySuggestions(uid, id);
-  for (const schedule of state.schedules) {
-    if (schedule.projectId === id) {
-      schedule.projectId = null;
-      schedule.enabled = false;
-      schedule.nextRunAt = null;
-      schedule.needsProjectSelection = true;
-      schedule.updatedAt = Date.now();
-    }
+  try {
+    for (const artifact of state.artifacts.filter(a => a.projectId === id)) removeArtifact(uid, artifact);
+    // Nothing from here on may save. The profile must never hold a part of this, such as chats of a project that is gone.
+    state.projects = state.projects.filter((p) => p.id !== id);
+    for (const chat of chats) touchChat(uid, chat, { projectId: null, pinned: false }, { deferSave: true });
+    forgetProjectMemories(uid, id);
+    removeProjectMemorySuggestions(uid, id);
+    for (const task of state.schedules) if (task.projectId === id) pauseWithoutProject(task);
+    // Saves all of it at once, and only then deletes the files.
+    if (finishRemoval().length) throw new Error("A file is still there.");
+  } catch {
+    // The window still shows the project, and deleting it again finishes this.
+    return c.json({ error: "Could not remove all project files. Try again." }, 500);
   }
-  flush();
   emit(uid, { type: "projects", projects: state.projects });
   emit(uid, { type: "schedules", schedules: state.schedules });
   return c.json({ ok: true });

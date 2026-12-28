@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Deleting a project is one step.** A full disk can no longer leave its chats out of every list. Chats and scheduled tasks that an earlier version left behind this way come back: the chats under **Conversations**, the tasks paused until you choose where they run.
 - **More mail in view.** The Inbox shows each message on one line, with its first words, star and files, under headings such as **Today** and **Last week**. Sort it by date, sender, subject, unread, starred or files, and choose how much of each message shows. Tick a heading to choose everything under it. The list has the whole page until you open a message, which then stands beside it.
 
 ## v0.1.25
