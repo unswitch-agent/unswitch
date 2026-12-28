@@ -80,7 +80,7 @@ async function fetchChecked(url, fetchImpl, allowLoopbackForTest = false, signal
   throw new Error("Too many redirects while fetching release asset.");
 }
 
-async function downloadCheckedToFile(url, destPath, fetchImpl, allowLoopbackForTest = false, idleTimeoutMs = DOWNLOAD_IDLE_TIMEOUT_MS) {
+export async function downloadCheckedToFile(url, destPath, fetchImpl, allowLoopbackForTest = false, idleTimeoutMs = DOWNLOAD_IDLE_TIMEOUT_MS) {
   const controller = new AbortController();
   let timer = null;
   const resetIdle = () => {

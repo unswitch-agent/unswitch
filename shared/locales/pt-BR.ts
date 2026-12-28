@@ -1,4 +1,5 @@
 import { ptBR as connectors } from "./connectors/pt-BR.ts";
+import { mail } from "./mail/pt-BR.ts";
 import { ptBR as plugins } from "./plugins/pt-BR.ts";
 import { ptBR as today } from "./today/pt-BR.ts";
 import type { Message } from "../i18n.ts";
@@ -98,7 +99,7 @@ export const labels = {
 } satisfies Record<keyof typeof englishLabels, string>;
 
 // Keep the larger server-only translations out of bundles that only use labels.
-export const ptBR = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connectors, plugins, {
+export const ptBR = /* @__PURE__ */ Object.assign({ ...labels, ...today, ...mail }, connectors, plugins, {
   "approval.signIn": "Entre no Composio antes de selecionar {alwaysTrust}.",
   "approval.standing": "Permissões permanentes de ação exigem {askFirst}.",
   "approval.voiceCheck": "Escolha {askFirst} ou {alwaysTrust} para a verificação de dados sensíveis.",

@@ -1,10 +1,11 @@
 // What the person does with mail on the Inbox page: mark, archive, delete, move and send. The vault lets each of these
 // through once, because the person's click named it. See server/broker/page-changes.ts.
-import { afterChange, changesInbox, mailRef, type MailChange, type OutgoingMail } from "../../shared/page-changes.ts";
+import { afterChange, changesInbox, type MailAnswer, mailRef, type MailChange, type OutgoingFile, type OutgoingMail } from "../../shared/page-changes.ts";
 import { isMailApp, type PageAccount } from "../../shared/pages.ts";
 import type { MailPlacement, MovedMail } from "../connectors/direct/imap-operations.ts";
 import { placementOf, plannedMail } from "../connectors/direct/mail-page.ts";
-import { hostedFilePlan, hostedMailCalls, hostedSendCall, mailRequests, sendRequest } from "../broker/page-changes.ts";
+import type { Submitted } from "../broker/mail-submission.ts";
+import { hostedFilePlan, hostedMailCalls, hostedSendCall, type MailRequest, mailRequests, sendRequest } from "../broker/page-changes.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import { user } from "../store/db.ts";
 import { hostedChange, hostedFiles } from "./hosted.ts";
@@ -54,18 +55,22 @@ export async function changeMail(userId: string, change: MailChange): Promise<{ 
   return { ok: true, ...(undo.length ? { undo } : {}), revision: revisionOf(user(userId), "inbox") };
 }
 
-type Receipt = { failure: "recipients" | "unconfirmed" } | { visible: Record<"accepted" | "rejected" | "unconfirmed", string[]>; blind: Record<"accepted" | "rejected" | "unconfirmed", number> };
-
 /** Files take a while on a slow line. */
 const FILES_TIMEOUT = 10 * 60_000;
+const timeFor = ({ files, forwards }: OutgoingMail) => files?.length || forwards ? FILES_TIMEOUT : undefined;
 
-interface Sent { ok: true; missed?: string[]; missedBlind?: number }
+/** The request with what is in its files. The vault counts and hashes that, and compares it with what the person signed. */
+function withContents(plan: MailRequest, files: readonly OutgoingFile[], contents: readonly Buffer[]): MailRequest {
+  if (!files.length) return plan;
+  const attachments = files.map(({ name, type, sha256 }, index) => ({ filename: name, contentType: type, contentBase64: contents[index]?.toString("base64"), sha256 }));
+  return { ...plan, args: { ...plan.args, attachments } };
+}
 
-/** Sends once. `missed` names the addresses that did not take it, when others did. Of the blind copies it only says how many. */
-export async function sendMail(userId: string, mail: OutgoingMail): Promise<Sent> {
+/** Sends once, and says why when it did not go out. */
+export async function sendMail(userId: string, mail: OutgoingMail): Promise<MailAnswer> {
   const { account, files = [] } = mail, app = mailApp(account);
   const contents = outgoing(files);
-  const answer = await changeAt(inboxShelf, userId, account, async ({ signal, send }): Promise<Sent> => {
+  const answer = await changeAt(inboxShelf, userId, account, async ({ signal, send }): Promise<MailAnswer> => {
     if (app === "gmail" || app === "outlook") {
       if (mail.forwards) throw new PageError(400, "Files can't be forwarded from this account here.");
       const call = hostedSendCall(mail), connectedAt = connected(user(userId), account).account?.connectedAt;
@@ -74,19 +79,32 @@ export async function sendMail(userId: string, mail: OutgoingMail): Promise<Sent
       else await send(() => hostedFiles(userId, { ...hostedFilePlan(mail), connectedAt }, call.slug, contents, signal));
       return { ok: true };
     }
-    const plan = sendRequest(mail);
-    // The vault counts and hashes what it is given here, and compares that with what the person signed.
-    if (files.length) plan.args.attachments = files.map(({ name, type, sha256 }, index) => ({ filename: name, contentType: type, contentBase64: contents[index]?.toString("base64"), sha256 }));
-    const { authorize, read } = plannedMail<Receipt>(app, plan);
+    const { authorize, read } = plannedMail<Submitted>(app, withContents(sendRequest(mail), files, contents));
     const receipt = await send(read, authorize);
-    if ("failure" in receipt) throw receipt.failure === "recipients" ? new PageError(400, "The mail server did not accept these addresses.") : new Error("Delivery was not confirmed.");
+    if ("failure" in receipt) return { ok: false, ...receipt };
+    if ("found" in receipt) return { ok: true };
     const { visible, blind } = receipt;
-    if (!visible.accepted.length && !blind.accepted) throw new Error("Delivery was not confirmed.");
+    if (!visible.accepted.length && !blind.accepted) return { ok: false, failure: "unconfirmed" };
     const missed = [...visible.rejected, ...visible.unconfirmed], missedBlind = blind.rejected + blind.unconfirmed;
     return { ok: true, ...(missed.length ? { missed } : {}), ...(missedBlind ? { missedBlind } : {}) };
-  }, files.length || mail.forwards ? FILES_TIMEOUT : undefined);
-  forgetOutgoing(files);
+  }, timeFor(mail));
+  // One that did not go out can still be sent again or kept.
+  if (answer.ok) forgetOutgoing(files);
   return answer;
+}
+
+/** Keeps a message in the account's own folder for drafts, with its files. */
+export async function keepDraft(userId: string, mail: OutgoingMail): Promise<{ ok: true }> {
+  const { account, files = [] } = mail, app = mailApp(account);
+  if (app === "gmail" || app === "outlook") throw new PageError(400, "This account can't take a draft from here.");
+  const contents = outgoing(files);
+  await changeAt(inboxShelf, userId, account, async ({ look, send }) => {
+    const place = placementOf(app, secretOf(app, account), "draft"), placement = await look(place.read, place.authorize);
+    const { authorize, read } = plannedMail(app, withContents(sendRequest(mail, "draft"), files, contents), placement);
+    await send(read, authorize);
+  }, timeFor(mail));
+  forgetOutgoing(files);
+  return { ok: true };
 }
 
 /** What the pictures of one message may take together. Once that is reached, no more are asked for. */

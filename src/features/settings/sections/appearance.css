@@ -11,6 +11,7 @@
 .look-picture i:nth-child(3) { --tile: var(--paper, var(--surface)); }
 .look-picture i:nth-child(4) { --tile: var(--tint, var(--tile-tint)); }
 .look-picture i:nth-child(5) { --tile: var(--paper, var(--surface)); }
+.look-picture:is([data-look="flat"], [data-look="flat-3d"]) { --wall: var(--ground-fill); --tint: color-mix(in oklab, var(--tile-tint) 55%, var(--surface)); }
 .look-picture[data-look="flat-3d"] { --sides: 0 2px 0 color-mix(in oklab, var(--tile), #000 34%); --shadow: 0 6px 6px rgb(10 25 60 / 0.26); }
 @media (width >= 40rem) { .look-choice { width: 8.5rem; } }
 .look-picture[data-look="daylight"] { --wall: linear-gradient(112deg, #cfc6bb 12%, #f6ead8 12.5% 40%, #d5ccc1 40.5% 46%, #f8eddc 46.5% 78%, #cfc6bb 78.5%); --paper: #fff8ec; --tint: #dbe3ee; --sides: 1px 2px 0 color-mix(in oklab, var(--tile), #000 26%); --shadow: 5px 6px 2px rgb(74 58 44 / 0.42); }

@@ -485,7 +485,7 @@ export function MemoryChip({ part }: { part: MemoryPart }) {
 
 // ---------- When a reply fails or needs approval ----------
 
-function ErrorNavButton({ to, label, variant = "secondary", onClick }: { to: string; label: string; variant?: "primary" | "secondary"; onClick?: () => void }) {
+export function ErrorNavButton({ to, label, variant = "secondary", onClick }: { to: string; label: string; variant?: "primary" | "secondary"; onClick?: () => void }) {
   const inRouter = useInRouterContext();
   const className = buttonClass({ variant, size: "sm" });
   return inRouter ? (

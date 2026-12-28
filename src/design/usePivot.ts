@@ -4,9 +4,8 @@ const clamp = (value: number, low: number, high: number) => Math.min(high, Math.
 const mix = (from: number, to: number, share: number) => from + (to - from) * share;
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** How small the names of the other tabs are, and how much of their color stays. */
+/** How small the names of the other tabs are. */
 const REST = 0.42;
-const FADE = 0.7;
 const SETTLE_MS = 140;
 const END_FADE = 32;
 /** Empty parts of a page. Anywhere else a mouse selects text or drags a tile. */
@@ -15,7 +14,6 @@ const EMPTY = ".pivot-head, .page, .page-scroll, .page-hold, .page-view, .page-h
 interface PivotMotion {
   strip: RefObject<HTMLElement | null>;
   pages: RefObject<HTMLDivElement | null>;
-  shapes: RefObject<HTMLDivElement | null>;
   /** Tabs that are at least partly on screen. */
   seen: readonly number[];
   /** The open page has had time to load, so the ones beside it can get ready. */
@@ -24,7 +22,7 @@ interface PivotMotion {
 
 /**
  * Moves the tabs. The pages scroll sideways on their own, so touch, trackpad and keyboard all work without a script.
- * This only follows that scroll: names grow and shrink, tiles and the shapes behind them move at their own speeds.
+ * This only follows that scroll: names grow and shrink, and tiles move at their own speed.
  */
 export function usePivot({ index, count, layout, held = false, onSettle }: {
   index: number;
@@ -36,7 +34,6 @@ export function usePivot({ index, count, layout, held = false, onSettle }: {
 }): PivotMotion {
   const strip = useRef<HTMLElement>(null);
   const pages = useRef<HTMLDivElement>(null);
-  const shapes = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState<readonly number[]>([index]);
   const place = useRef({ index, widths: [] as number[], focused: -1, opened: false });
   const settle = useRef(onSettle);
@@ -74,7 +71,7 @@ export function usePivot({ index, count, layout, held = false, onSettle }: {
       const spot = spots[i];
       if (!spot) return;
       name.style.transform = `translate3d(${(spot.left - shift).toFixed(1)}px, 0, 0) scale(${spot.scale.toFixed(4)})`;
-      name.style.opacity = mix(FADE, 1, spot.near).toFixed(3);
+      name.style.setProperty("--near", spot.near.toFixed(3));
     });
     for (const [i, page] of [...box.children].entries()) {
       if (held || !(page instanceof HTMLElement) || Math.abs(i - at) >= 1.2) continue;
@@ -83,9 +80,6 @@ export function usePivot({ index, count, layout, held = false, onSettle }: {
         const depth = Number(part.dataset.depth) || 0;
         part.style.translate = off ? `${(off > 0 ? off * depth : off * (0.2 - depth)).toFixed(1)}px` : "";
       }
-    }
-    for (const shape of shapes.current?.children ?? []) {
-      if (shape instanceof HTMLElement) shape.style.transform = calm ? "" : `translate3d(${(-at * width * (Number(shape.dataset.speed) || 0)).toFixed(1)}px, 0, 0)`;
     }
     const next = [...new Set([Math.floor(at + 0.004), Math.ceil(at - 0.004)])];
     setSeen(was => was.length === next.length && next.every(i => was.includes(i)) ? was : next);
@@ -202,5 +196,5 @@ export function usePivot({ index, count, layout, held = false, onSettle }: {
 
   // Tiles that arrive after the page is in place start from where the scroll is now.
   useLayoutEffect(draw, [draw, seen, settled]);
-  return { strip, pages, shapes, seen, settled };
+  return { strip, pages, seen, settled };
 }

@@ -1,9 +1,11 @@
 // English for what the first screen can show. It is part of the startup script, so keep it to that: the build fails when
 // startup code uses a text from later.ts, and names it.
 import { labels as runtime } from "../../../shared/locales/en.ts";
+import { mail } from "../../../shared/locales/mail/en.ts";
 import { voice } from "../../../shared/locales/voice/en.ts";
 
 export const startup = {
+  ...mail,
   ...voice,
   // Today
   "nav.today": "Today",

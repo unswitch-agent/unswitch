@@ -50,13 +50,21 @@ test("mail egress separates IMAP reads and mutations while pinning each operatio
     ["draft", "write"], ["update", "write"], ["delete", "delete"], ["send", "send"],
   ] as const) {
     const args = op === "update" ? { action: "mark_read" } : { to: "recipient@example.test", subject: "Sample", body: "Fixture" };
-    const run = () => withProviderDispatch(() => {}, undefined, () =>
-      client.call("direct.mailOp", { app: mail.app, accountId: id, connectedAt, op, args }), () => effect);
+    const answers: unknown[] = [];
+    const run = async () => {
+      const answer = await withProviderDispatch(() => {}, undefined, () =>
+        client.call("direct.mailOp", { app: mail.app, accountId: id, connectedAt, op, args }), () => effect);
+      answers.push(answer);
+      // A send that got nowhere says so in its answer.
+      if (op === "send") throw new Error("not sent");
+    };
     const host = effect === "send" ? mail.smtpHost : mail.imapHost;
     const port = effect === "send" ? 587 : 993;
     const access = effect === "read" ? "read" : "write";
     await check("https://" + host, access, run);
     await check("https://" + host + ":" + port, access, run);
+    const blocked = { failure: "stopped" }, unreachable = { failure: "connection" };
+    assert.deepEqual(answers, op === "send" ? [unreachable, blocked, unreachable, blocked] : []);
   }
   await assert.rejects(mailConnection(dataDir, mail.app, mail.smtpHost, 587, undefined,
     { protocol: "imap", operation: "draft" }, mail), /Unexpected mail endpoint/);

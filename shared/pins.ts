@@ -50,7 +50,7 @@ export function pinManifest(url: URL): Record<string, unknown> | undefined {
   const home = `${pinBase(pin)}/`;
   const picture = { sizes: "512x512", type: "image/png" };
   return {
-    id: home, name, short_name: name, start_url: home, scope: home, display: "standalone", background_color: "#f4f7ff",
+    id: home, name, short_name: name, start_url: home, scope: home, display: "standalone", background_color: "#164189",
     icons: [{ src: pinIconPath(icon), purpose: "any", ...picture }, { src: pinIconPath(icon, "full"), purpose: "maskable", ...picture }],
     // Opening it again shows the window that is there. Loading that window anew could lose what is being written in it.
     launch_handler: { client_mode: ["focus-existing", "auto"] },

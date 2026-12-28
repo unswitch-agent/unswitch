@@ -56,8 +56,6 @@ export const ptBR = {
   "connector.mail.allAccepted": "O servidor aceitou a mensagem para todos os destinatários",
   "connector.mail.bcc": "Cco",
   "connector.mail.checkRecipients": "Confira os destinatários antes de tentar novamente. Não reenvie a quem já foi aceito.",
-  "connector.mail.noneAccepted": "O servidor recusou todos os destinatários.",
-  "connector.mail.notConfirmed": "O envio não foi confirmado. Confira o estado dos destinatários antes de tentar novamente.",
   "connector.mail.partial": "O servidor não confirmou todos os destinatários",
   "connector.mail.rejected": "Recusados",
   "connector.mail.unconfirmed": "Sem confirmação",

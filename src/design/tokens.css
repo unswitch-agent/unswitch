@@ -3,6 +3,7 @@
 @import "@unswitch/cards/styles/tiles.css" layer(components);
 @import "./tile.css" layer(components);
 @import "./colors.css";
+@import "./ground.css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
@@ -13,7 +14,8 @@
    Every text/background pair meets WCAG AA.
    The other theme colors someone can choose are in colors.css.
 
-   Every page is one flat canvas (--bg) with paper tiles on it (--surface).
+   In Flat and Flat 3D every page is one deep gradient (--ground) with paper
+   tiles on it (--surface), and in the other themes it is a wall (--bg).
    Corners are crisp: 4px on what lies on the page and 8px on what floats above
    it, such as menus, dialogs and the message box. Only those have a shadow.
 ------------------------------------------------------------------- */
@@ -53,10 +55,9 @@
   --tile-hot: #c2381f;
   --tile-deep: #10213c;
   --tile-tint: #c8d8f3;
-  /* The page is lit from above, and the light is gone where the message box begins. */
-  --light: color-mix(in oklab, #fff 85%, var(--bg));
-  --shape: #e2eaf7;
-  --shape-2: #dce6f6;
+  /* What every page lies on in Flat and Flat 3D, from one corner to the other. ground.css draws it. */
+  --ground: #164189;
+  --ground-2: #132f5c;
   --ease: cubic-bezier(0.16, 0.84, 0.24, 1);
 }
 
@@ -88,9 +89,8 @@
   --scrim: rgba(3, 8, 18, 0.62);
   --tile-deep: #1d2b49;
   --tile-tint: #14305f;
-  --light: color-mix(in oklab, var(--tile-accent) 24%, var(--bg));
-  --shape: #0f1829;
-  --shape-2: #131f36;
+  --ground: #0f203e;
+  --ground-2: #0c1424;
   color-scheme: dark;
 }
 
@@ -220,7 +220,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--ring, var(--accent));
     outline-offset: 2px;
   }
 

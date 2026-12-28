@@ -99,7 +99,7 @@ export function Hub() {
   const close = () => void (overStart(location.state) ? navigate(-1) : navigate("/start", { replace: true }));
   const stage = theme ? {
     covered: !!open, above: setAbove,
-    behind: <ErrorBoundary compact resetKey={theme}><Suspense fallback={<div className="pivot-shapes" />}>
+    behind: <ErrorBoundary compact resetKey={theme}><Suspense fallback={null}>
       <Scene theme={theme} onRoom={setRoom} above={above} open={open ? { path: location.pathname, label: placeOf(here)?.name ?? "", page: <HubPage name={here} location={location} />, onClose: close } : null} />
     </Suspense></ErrorBoundary>,
   } : undefined;

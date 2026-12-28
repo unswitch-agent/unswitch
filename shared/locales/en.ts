@@ -1,4 +1,5 @@
 import { en as connectors } from "./connectors/en.ts";
+import { mail } from "./mail/en.ts";
 import { en as plugins } from "./plugins/en.ts";
 import { en as today } from "./today/en.ts";
 
@@ -96,7 +97,7 @@ export const labels = {
 } as const;
 
 // Keep the larger server-only translations out of bundles that only use labels.
-export const en = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connectors, plugins, {
+export const en = /* @__PURE__ */ Object.assign({ ...labels, ...today, ...mail }, connectors, plugins, {
   "approval.signIn": "Sign in to Composio first before setting {alwaysTrust}.",
   "approval.standing": "Standing action permissions require {askFirst}.",
   "approval.voiceCheck": "Choose {askFirst} or {alwaysTrust} for sensitive data checks.",

@@ -8,6 +8,7 @@ const DRAFT_KEY = storageKey("drafts");
 const THEME_KEY = storageKey("theme");
 const COLOR_KEY = storageKey("color");
 const TEXT_KEY = storageKey("text");
+const GROUND_KEY = storageKey("ground");
 const LOCALE_KEY = storageKey("locale");
 const NAV_DOCKED_KEY = storageKey("nav.docked");
 const NAV_PROJECTS_KEY = storageKey("nav.projects");
@@ -19,7 +20,7 @@ const CONNECT_PENDING_KEY = storageKey("connectPending");
 export const REQUEST_KEY_STORAGE = storageKey("requestKey");
 
 /** public/theme.js reads these before the first paint, when encrypted browser data is still closed. */
-const LOOK_KEYS: ReadonlySet<string> = new Set([THEME_KEY, COLOR_KEY, TEXT_KEY]);
+const LOOK_KEYS: ReadonlySet<string> = new Set([THEME_KEY, COLOR_KEY, TEXT_KEY, GROUND_KEY]);
 const PRESERVED_ON_RESET = new Set([...LOOK_KEYS, LOCALE_KEY]);
 const PRESERVED_AFTER_BOOTSTRAP = new Set([...PRESERVED_ON_RESET, REQUEST_KEY_STORAGE]);
 const PRESERVED_ON_UI_RECOVERY = new Set([...PRESERVED_AFTER_BOOTSTRAP, INSTALL_KEY, DRAFT_KEY]);
@@ -161,11 +162,12 @@ export function writeString(key: string, value: string): void {
 }
 
 /** Keeps how the app looks as plain text, so the next start doesn't flash the default look. */
-export function keepLook(look: { theme: string; color: string; text: string }): void {
+export function keepLook(look: { theme: string; color: string; text: string; ground: string }): void {
   try {
     localStorage.setItem(THEME_KEY, look.theme);
     localStorage.setItem(COLOR_KEY, look.color);
     localStorage.setItem(TEXT_KEY, look.text);
+    localStorage.setItem(GROUND_KEY, look.ground);
   } catch { /* Private browsing: the next start begins with the default look. */ }
 }
 
@@ -175,6 +177,7 @@ export const STORAGE_KEYS = {
   theme: THEME_KEY,
   color: COLOR_KEY,
   text: TEXT_KEY,
+  ground: GROUND_KEY,
   locale: LOCALE_KEY,
   navDocked: NAV_DOCKED_KEY,
   navProjects: NAV_PROJECTS_KEY,

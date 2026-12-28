@@ -2,11 +2,11 @@ import { isPermissionRefusal } from "../../broker/protocol.ts";
 import { localRefusal } from "../../models/local-refusals.ts";
 import { translator } from "../../../shared/messages.ts";
 import { directAttachmentReader } from "./read-attachments.ts";
-import type { submitMail } from "../../broker/direct-accounts.ts";
+import type { Submitted } from "../../broker/mail-submission.ts";
 import type { ReadMailBatchEntry, ReadMailBodyResult, downloadMailPart } from "../../broker/direct-mail-transport.ts";
 import { formatRecipients } from "../../../shared/mail-address.ts";
 import { type MailPlacement, type searchMessages } from "./imap-operations.ts";
-import { mailContent, messageIdentity, placementQuery, sendFileIds, submissionContent } from "./mail-authorization.ts";
+import { messageIdentity, placementQuery, sendFileIds, submissionContent } from "./mail-authorization.ts";
 import {
   type DirectMailAppId,
   MAIL_PROFILES,
@@ -33,9 +33,11 @@ import { createHash } from "node:crypto";
 import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../../shared/connector-files.ts";
 import { formatBytes } from "../../../shared/format.ts";
+import { canKeepDraft, canRetry, type SendFailure, sendReasonKey, sendStatusKey } from "../../../shared/mail-send.ts";
+import { isRecord } from "../../../shared/record.ts";
 import { recipientSendScopes } from "../../../shared/sensitive-changes.ts";
 import { getBrokerClient } from "../../broker/client.ts";
-import type { ToolContext, ToolSpec } from "../../core/tools.ts";
+import type { ToolContext, ToolOutcome, ToolSpec } from "../../core/tools.ts";
 import { resolveEmailAttachments, storeChatFile } from "../../store/chat-files.ts";
 import { emit, save, user } from "../../store/db.ts";
 import { buildSingleActionCard, folderAudienceField } from "../review-card.ts";
@@ -53,6 +55,7 @@ import {
   touchDirectUsed,
 } from "./store.ts";
 
+const MAX_SHOWN_SUBJECT = 120;
 const MAX_OUTBOUND_MAIL_BYTES = MAX_STANDARD_BODY_BYTES;
 
 export function explainMailError(app: DirectMailAppId, err: unknown, verifying = false): Error {
@@ -120,6 +123,22 @@ export async function verifyDirectMailAccount(app: DirectMailAppId, secret: Dire
   }
 }
 
+/**
+ * What the chat gets when a message did not clearly go out. The reason goes to the assistant and on a card, with the ways
+ * out as buttons. Sending again by itself could send it twice, so the assistant leaves that to the person.
+ */
+function notSent({ failure, code }: SendFailure, { app, account, subject, locale }: { app: DirectMailAppId; account: DirectAccountSecret; subject: string; locale: string }): ToolOutcome {
+  const t = translator(locale), status = t(sendStatusKey(failure));
+  const ways = [...(canRetry(failure) ? [`“${t("mail.send.retry")}”`] : []), ...(canKeepDraft(failure) ? [`“${t("mail.send.keepDraft")}”`] : [`“${t("mail.send.connections")}”`])];
+  return {
+    isError: true,
+    summary: status,
+    text: [`${status}. ${t(sendReasonKey(app, failure))}`, ...(code ? [t("mail.send.code", { code })] : []),
+      `A card next to your reply offers ${ways.join(" and ")}. Say in one or two sentences what happened and what the person can do. Do not send it again or save a draft unless they ask.`].join("\n"),
+    unsent: { app, account: secretDisplayLabel(account), ...(subject.trim() ? { subject: subject.trim().slice(0, MAX_SHOWN_SUBJECT) } : {}), problem: failure, ...(code ? { code } : {}) },
+  };
+}
+
 /** Builds the complete ToolSpec list for one connected direct mail app. */
 export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
   const profile = MAIL_PROFILES[app];
@@ -154,7 +173,8 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
     if (conn?.state !== "ready" || conn.access === "read") return identity;
     const placement = await brokerMailOp<MailPlacement>(app, account, "placement", query);
     if (!placement?.folder || !["share", "delete"].includes(placement.kind)) throw new Error("Could not verify the destination folder.");
-    return JSON.stringify({ identity, placement });
+    const files = operation === "draft" ? fileIdentities(resolveSendAttachments(args, ctx)) : [];
+    return JSON.stringify({ identity, placement, ...(files.length ? { files } : {}) });
   }
   const reviewedPlacement = (ctx: ToolContext): MailPlacement | undefined =>
     ctx.reviewedTarget ? JSON.parse(ctx.reviewedTarget)?.placement : undefined;
@@ -162,7 +182,8 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
   function placementCard(ctx: ToolContext, options: Parameters<typeof buildSingleActionCard>[0]) {
     const placement = reviewedPlacement(ctx);
     const locale = user(ctx.userId).settings.locale;
-    const card = buildSingleActionCard(placement ? { ...options, args: { ...options.args, destination_folder: placement.folder } } : options, locale);
+    const into = placement && { destination_folder: placement.folder };
+    const card = buildSingleActionCard({ ...options, args: { ...options.args, ...into }, ...(isRecord(options.details) ? { details: { ...options.details, ...into } } : {}) }, locale);
     if (placement) card.fields.push(folderAudienceField(placement.folder, locale));
     return card;
   }
@@ -179,17 +200,50 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
     return files;
   }
 
+  const fileIdentities = (files: ReturnType<typeof resolveSendAttachments>) =>
+    files.map(f => ({ file_id: f.id, name: f.name, mimetype: f.mimetype, bytes: f.bytes, sha256: f.sha256 }));
+
   function sendAttachmentTarget(args: Record<string, unknown>, ctx: ToolContext) {
     const [account] = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true });
-    const files = resolveSendAttachments(args, ctx).map(f => ({
-      file_id: f.id,
-      name: f.name,
-      mimetype: f.mimetype,
-      bytes: f.bytes,
-      sha256: f.sha256,
-    }));
-    return JSON.stringify([account.id, account.connectedAt, files]);
+    return JSON.stringify([account.id, account.connectedAt, fileIdentities(resolveSendAttachments(args, ctx))]);
   }
+
+  /** What leaves with a message, for the check on its content. The chosen account stays here. */
+  function outgoingPayload({ account: _localSelector, ...payload }: Record<string, unknown>, ctx: ToolContext) {
+    try {
+      const files = resolveSendAttachments(payload, ctx);
+      if (!files.length) return payload;
+      return {
+        ...payload,
+        attachments: files.map(f => ({ name: f.name, mimetype: f.mimetype, source: f.source, ...(f.inspectableText ? { content: f.inspectableText } : {}) })),
+      };
+    } catch {
+      return payload; // The review refuses these files by itself, and says why.
+    }
+  }
+
+  /** A message as its card shows it. The details also hold what can be read of each file. */
+  function reviewedMessage(message: ReturnType<typeof submissionContent>, files: ReturnType<typeof resolveSendAttachments>) {
+    const { to, cc, bcc, in_reply_to: inReplyTo, subject, body } = message;
+    const shown = (withText: boolean) => ({
+      to: formatRecipients(to),
+      ...(cc.length ? { cc: formatRecipients(cc) } : {}),
+      ...(bcc.length ? { bcc: formatRecipients(bcc) } : {}),
+      ...(inReplyTo ? { in_reply_to: inReplyTo } : {}),
+      subject,
+      body,
+      ...(files.length ? { attachments: fileIdentities(files).map((file, index) => ({ ...file, source: files[index]?.sourceLabel,
+        ...(withText && files[index]?.inspectableText ? { content: files[index].inspectableText } : {}) })) } : {}),
+    });
+    return { args: shown(false), details: shown(true) };
+  }
+
+  /** The files as they were reviewed. One that has changed since then stays here. */
+  const attachable = (files: ReturnType<typeof resolveSendAttachments>, again: string) => files.map(f => {
+    const data = f.readBytes();
+    if (data.length !== f.bytes || createHash("sha256").update(data).digest("hex") !== f.sha256) throw new Error(`The attachment changed. ${again}`);
+    return { filename: f.name, contentType: f.mimetype, contentBase64: data.toString("base64"), sha256: f.sha256 };
+  });
 
   return [
     {
@@ -461,24 +515,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
       }),
       running: (a) => `Sending email via ${profile.name}${a.to ? ` to ${String(a.to).slice(0, 40)}` : ""}`,
       sources: (args) => directSources(app, args.account, "single"),
-      disclosurePayload: (args, ctx) => {
-        const { account: _localSelector, ...payload } = args;
-        try {
-          const files = resolveSendAttachments(args, ctx);
-          if (!files.length) return payload;
-          return {
-            ...payload,
-            attachments: files.map(f => ({
-              name: f.name,
-              mimetype: f.mimetype,
-              source: f.source,
-              ...(f.inspectableText ? { content: f.inspectableText } : {}),
-            })),
-          };
-        } catch {
-          return payload;
-        }
-      },
+      disclosurePayload: outgoingPayload,
       review: (args, ctx) => {
         let acct: DirectAccountSecret;
         let message: ReturnType<typeof submissionContent>;
@@ -490,57 +527,19 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         } catch (err) {
           return { outcome: "refuse", reason: err instanceof Error ? err.message : "Invalid email parameters." };
         }
-        const { to: toList, cc: ccList, bcc: bccList, subject, in_reply_to: inReplyTo, body } = message;
-        const scopes = recipientSendScopes([toList, ccList, bccList]);
+        const scopes = recipientSendScopes([message.to, message.cc, message.bcc]);
         return reviewDirectAction(
           ctx.userId,
           app,
           "send",
-          () => {
-            const summaryArgs = {
-              to: formatRecipients(toList),
-              ...(ccList.length ? { cc: formatRecipients(ccList) } : {}),
-              ...(bccList.length ? { bcc: formatRecipients(bccList) } : {}),
-              ...(inReplyTo ? { in_reply_to: inReplyTo } : {}),
-              subject,
-              body,
-              ...(files.length
-                ? {
-                    attachments: files.map(f => ({
-                      file_id: f.id,
-                      name: f.name,
-                      mimetype: f.mimetype,
-                      bytes: f.bytes,
-                      sha256: f.sha256,
-                      source: f.sourceLabel,
-                    })),
-                  }
-                : {}),
-            };
-            const fullDetails = files.length
-              ? {
-                  ...summaryArgs,
-                  attachments: files.map(f => ({
-                    file_id: f.id,
-                    name: f.name,
-                    mimetype: f.mimetype,
-                    bytes: f.bytes,
-                    sha256: f.sha256,
-                    source: f.sourceLabel,
-                    ...(f.inspectableText ? { content: f.inspectableText } : {}),
-                  })),
-                }
-              : summaryArgs;
-            return buildSingleActionCard({
-              kind: "send",
-              app,
-              targetName: profile.name,
-              actionLabel: files.length ? "Send email with attachment" : "Send email",
-              account: accountHint(args),
-              args: summaryArgs,
-              details: fullDetails,
-            }, user(ctx.userId).settings.locale);
-          },
+          () => buildSingleActionCard({
+            kind: "send",
+            app,
+            targetName: profile.name,
+            actionLabel: files.length ? "Send email with attachment" : "Send email",
+            account: accountHint(args),
+            ...reviewedMessage(message, files),
+          }, user(ctx.userId).settings.locale),
           {
             ...ctx,
             sendsContent: true,
@@ -555,35 +554,21 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         const message = submissionContent(args);
         if (Buffer.byteLength(message.body, "utf8") > MAX_OUTBOUND_MAIL_BYTES) throw new Error("Email body exceeds the 2 MiB limit.");
         const files = resolveSendAttachments(args, ctx);
-        const currentTarget = JSON.stringify([
-          acct.id,
-          acct.connectedAt,
-          files.map(f => ({ file_id: f.id, name: f.name, mimetype: f.mimetype, bytes: f.bytes, sha256: f.sha256 })),
-        ]);
+        const currentTarget = JSON.stringify([acct.id, acct.connectedAt, fileIdentities(files)]);
         if (ctx.reviewedTarget !== undefined && currentTarget !== ctx.reviewedTarget) {
           throw new Error("The email account or attachment changed. Review the send again.");
         }
-        const attachments = files.map(f => {
-          const data = f.readBytes();
-          if (data.length !== f.bytes || createHash("sha256").update(data).digest("hex") !== f.sha256) {
-            throw new Error("The attachment changed. Review the send again.");
-          }
-          return {
-            filename: f.name,
-            contentType: f.mimetype,
-            contentBase64: data.toString("base64"),
-            sha256: f.sha256,
-          };
-        });
-        const info = await brokerMailOp<Awaited<ReturnType<typeof submitMail>>>(app, acct, "send", {
+        const attachments = attachable(files, "Review the send again.");
+        const info = await brokerMailOp<Submitted>(app, acct, "send", {
           ...message,
           ...(ctx.deliveryEffectId ? { deliveryEffectId: ctx.deliveryEffectId } : {}),
           ...(attachments.length ? { attachments } : {}),
         });
-        const t = translator(user(ctx.userId).settings.locale);
-        if ("failure" in info) {
-          if (info.failure === "recipients") throw new Error(t("connector.mail.noneAccepted"));
-          throw new Error(t("connector.mail.notConfirmed"));
+        const locale = user(ctx.userId).settings.locale, t = translator(locale);
+        if ("failure" in info) return notSent(info, { app, account: acct, subject: message.subject, locale });
+        if ("found" in info) {
+          touchDirectUsed(ctx.userId, app);
+          return { text: `${t("mail.send.found")}\nMessage-ID: ${info.found}`, summary: t("mail.send.found"), confirmedAction: true };
         }
         touchDirectUsed(ctx.userId, app);
         const partial = info.visible.rejected.length + info.visible.unconfirmed.length + info.blind.rejected + info.blind.unconfirmed > 0;
@@ -607,22 +592,29 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
       label: `Save ${profile.name} draft`,
       app,
       live: true,
-      description: `Save a draft email into the Drafts folder of ${profile.name}.`,
+      description: `Save a draft email into the Drafts folder of ${profile.name}, with files from this chat if any.`,
       parameters: obj({
         to: str({ description: "Recipient email address(es), comma-separated." }),
         subject: str({ description: "Email subject line." }),
         body: str({ description: "Plain text body of the draft." }),
         cc: opt(str({ description: "Optional CC email address(es)." })),
+        bcc: opt(str({ description: "Optional BCC email address(es)." })),
+        in_reply_to: opt(str({ description: "Optional Message-ID header when the draft answers an existing thread." })),
+        file_id: opt(str({ description: "Optional file_id of a file in this chat to keep with the draft." })),
+        additional_file_ids: opt(arr(str({ description: "Optional additional file_ids from this chat (up to 10 total, 20 MiB max)." }))),
         account: accountParam,
       }),
       running: () => `Saving draft in ${profile.name}`,
       sources: (args) => directSources(app, args.account, "single"),
+      disclosurePayload: outgoingPayload,
       review: (args, ctx) => {
         let acct: DirectAccountSecret;
-        let message: ReturnType<typeof mailContent>;
+        let message: ReturnType<typeof submissionContent>;
+        let files: ReturnType<typeof resolveSendAttachments>;
         try {
           acct = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true })[0];
-          message = mailContent(args);
+          message = submissionContent(args);
+          files = resolveSendAttachments(args, ctx);
         } catch (err) {
           return { outcome: "refuse", reason: err instanceof Error ? err.message : "Invalid draft parameters." };
         }
@@ -635,28 +627,28 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
               kind: "write",
               app,
               targetName: profile.name,
-              actionLabel: "Save draft",
+              actionLabel: files.length ? "Save draft with attachment" : "Save draft",
               account: accountHint(args),
-              args: {
-                to: formatRecipients(message.to),
-                ...(message.cc.length ? { cc: formatRecipients(message.cc) } : {}),
-                subject: message.subject,
-                body: message.body,
-              },
+              ...reviewedMessage(message, files),
             }),
-          { ...ctx, sendsContent: true, sensitive: [{ effect: "folderDraft", target: reviewedPlacement(ctx)?.folder ?? null }], accountId: acct.id },
+          // A saved choice for drafts was made for words. The vault holds files to the same rule.
+          { ...ctx, sendsContent: true, opaqueContent: files.some(f => f.opaque), forceAsk: files.length > 0,
+            sensitive: [{ effect: "folderDraft", target: reviewedPlacement(ctx)?.folder ?? null }], accountId: acct.id },
         );
       },
       run: async (args, ctx) => {
         const acct = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true })[0];
-        const message = mailContent(args);
+        const message = submissionContent(args);
         if (Buffer.byteLength(message.body, "utf8") > MAX_OUTBOUND_MAIL_BYTES) throw new Error("Draft body exceeds the 2 MiB limit.");
-        const { folder: draftsPath } = await brokerMailOp<{ folder: string }>(app, acct, "draft", { ...message, reviewedPlacement: reviewedPlacement(ctx) });
+        const attachments = attachable(resolveSendAttachments(args, ctx), "Review the draft again.");
+        const { folder: draftsPath } = await brokerMailOp<{ folder: string }>(app, acct, "draft", {
+          ...message, ...(attachments.length ? { attachments } : {}), reviewedPlacement: reviewedPlacement(ctx),
+        });
 
         touchDirectUsed(ctx.userId, app);
         return {
           privateEvidence: secretDisplayLabel(acct) + " " + draftsPath,
-          text: wrapUntrusted("mail", `Saved draft in ${secretDisplayLabel(acct)} (${draftsPath}) addressed to ${formatRecipients(message.to)} with subject "${message.subject}".`, profile.name),
+          text: wrapUntrusted("mail", `Saved draft in ${secretDisplayLabel(acct)} (${draftsPath}) addressed to ${formatRecipients(message.to)} with subject "${message.subject}"${attachments.length ? ` and ${attachments.length} attached file(s)` : ""}.`, profile.name),
           summary: `Saved draft in ${profile.name}`,
         };
       },

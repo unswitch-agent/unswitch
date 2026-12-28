@@ -1,5 +1,5 @@
 name: Build or restore Gondolin guest and native CI bundles
-description: Restores cached Gondolin, disclosure reviewer, QEMU (macOS), and WSL2 rootfs (Linux) bundles with bounded retries and immediate per-artifact cache saves.
+description: Restores cached Gondolin, disclosure reviewer, QEMU (macOS), and WSL2 rootfs and local model program (Linux) bundles with bounded retries and immediate per-artifact cache saves.
 
 runs:
   using: composite
@@ -45,6 +45,16 @@ runs:
         path: packaging/windows/build
         key: gondolin-wsl2-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}-${{ hashFiles('packaging/windows/build-wsl-runtime.sh', 'packaging/windows/wsl-runtime.Dockerfile', 'packaging/windows/wsl-controller', 'packaging/windows/unswitch-wsl-start', 'packaging/toolchain-pins.json', 'server/guest/verify-bundle.mjs', 'LICENSE', 'packaging/mac/licenses/GPL-2.0.txt', 'packaging/mac/licenses/GPL-3.0.txt', 'packaging/mac/licenses/LGPL-3.0.txt', 'packaging/guest/THIRD_PARTY_NOTICES.txt') }}
 
+    # Only releases use this program. They read the caches of main and no other branch's, so only main builds it.
+    # The macOS packaging job in ci.yml does the same for the Mac one.
+    - name: Restore Linux local-llm server cache
+      id: local-llm-cache
+      if: runner.os == 'Linux' && github.ref == 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/local-llm.tgz
+        key: local-llm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/local-llm/CMakeLists.txt') }}
+
     - name: Install npm dependencies for guest build
       if: steps.guest-cache.outputs.cache-hit != 'true'
       shell: bash
@@ -77,7 +87,7 @@ runs:
         done
 
     - name: Install Linux build tools
-      if: runner.os == 'Linux' && (steps.reviewer-cache.outputs.cache-hit != 'true' || steps.guest-cache.outputs.cache-hit != 'true')
+      if: runner.os == 'Linux' && (steps.reviewer-cache.outputs.cache-hit != 'true' || steps.guest-cache.outputs.cache-hit != 'true' || (github.ref == 'refs/heads/main' && steps.local-llm-cache.outputs.cache-hit != 'true'))
       shell: bash
       run: |
         set -euo pipefail
@@ -228,3 +238,27 @@ runs:
         name: gondolin-WSL2
         path: packaging/windows/build/*
         compression-level: 0
+
+    - name: Build and archive the Linux local-llm server
+      if: runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.local-llm-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        delay=5
+        for i in 1 2 3; do
+          if npm run build:local-llm; then break; fi
+          if [ "$i" -eq 3 ]; then exit 1; fi
+          echo "build:local-llm failed (attempt $i/3), cleaning and retrying in ${delay}s..." >&2
+          rm -rf server/local-llm/build
+          sleep "$delay"
+          delay=$((delay * 2))
+        done
+        tar -czf "$RUNNER_TEMP/local-llm.tgz" -C server/local-llm/build llama-server llama.cpp-LICENSE
+
+    - name: Save Linux local-llm server cache
+      if: runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.local-llm-cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/local-llm.tgz
+        key: local-llm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/local-llm/CMakeLists.txt') }}

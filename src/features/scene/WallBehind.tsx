@@ -1,4 +1,3 @@
-import "./surfaces.css";
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import { useT } from "@/lib/i18n";
 import { forgetLight, placeLight, theLight } from "./light";
@@ -14,15 +13,15 @@ export function WallBehind({ theme, view }: { theme: SceneTheme; view: RefObject
   const words = useRef(t);
   useLayoutEffect(() => { words.current = t; });
   useLayoutEffect(() => {
-    const at = behind.current, app = at?.parentElement, page = view.current;
-    if (!at || !app || !page) return;
+    const at = behind.current, page = view.current;
+    if (!at || !page) return;
     const light = theLight();
     if (!light) { reportScene(words.current("start.themeOff")); return; }
     const remove = placeLight(light, at), wall = Wall.behind(light, page, theme), look = LOOKS[theme], [x, y] = fallOf(look);
     const { dataset, style } = document.documentElement, set = { "--fall-x": x.toFixed(2), "--fall-y": y.toFixed(2), "--fall-shade": String(look.shade) };
     for (const [name, value] of Object.entries(set)) style.setProperty(name, value);
     // Dialogs and menus are drawn outside the app, so they learn of the light from the document.
-    dataset.light = app.dataset.wall = theme;
+    dataset.light = theme;
     let here = true;
     if (theme === "daylight") void windowLight().then(url => { if (here && url) style.setProperty("--window-light", `url(${url})`); });
     const lost = (event: Event) => { event.preventDefault(); forgetLight(); reportScene(words.current("start.themeStopped")); };
@@ -31,7 +30,6 @@ export function WallBehind({ theme, view }: { theme: SceneTheme; view: RefObject
       here = false;
       light.canvas.removeEventListener("webglcontextlost", lost);
       delete dataset.light;
-      delete app.dataset.wall;
       for (const name of [...Object.keys(set), "--window-light"]) style.removeProperty(name);
       wall.dispose();
       remove();

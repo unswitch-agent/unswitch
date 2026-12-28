@@ -64,8 +64,8 @@ async function newest(userId: string, { account, signal, run }: Look, { folder, 
   });
 }
 
-/** A link says little in so few words, and one can sign its reader in. Lines and padding that newsletters start with say nothing. */
-const firstWords = (value: string) => clean(value.replace(/[<([]?\bhttps?:\/\/[^\s<>()[\]]*[>)\]]?/gi, " ").replace(/\u034F/g, "").replace(/([-_=*~#.·•])\1{3,}/g, " "), 300);
+/** A link says little in so few words, and one can sign its reader in. Lines, padding and notes to mail programs that newsletters start with say nothing. */
+const firstWords = (value: string) => clean(value.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/[<([]?\bhttps?:\/\/[^\s<>()[\]]*[>)\]]?/gi, " ").replace(/\u034F/g, "").replace(/([-_=*~#.·•])\1{3,}/g, " "), 300);
 
 /** Rows for the window. `ref` says where a message is, so it can be opened. */
 function listed(userId: string, source: PageAccount, rows: readonly MailRow[], inbox = false): PageMessage[] {

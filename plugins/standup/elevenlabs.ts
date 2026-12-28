@@ -3,13 +3,13 @@
 import { writeAudioFile } from "../../server/store/audio.ts";
 import {
   DEFAULT_ELEVENLABS_VOICE,
-  ELEVENLABS_DIALOGUE_MODEL,
   ELEVENLABS_VOICES,
   getAvailableElevenLabsVoices,
   isValidElevenLabsVoiceId,
 } from "../../server/voice/elevenlabs.ts";
-import { mp3Seconds, recordingBudget, speak } from "../../server/voice/elevenlabs-recording.ts";
-import { batchDialogueInputs, DEFAULT_STANDUP_VOICE_ID, prepareStandupScript } from "./script.ts";
+import { batchDialogueInputs, recordDialogue } from "../../server/voice/elevenlabs-dialogue.ts";
+import { mp3Seconds } from "../../server/voice/elevenlabs-recording.ts";
+import { DEFAULT_STANDUP_VOICE_ID, ELEVENLABS_MAX_BATCH_CHARS, prepareStandupScript } from "./script.ts";
 import type { StandupRecording } from "./types.ts";
 
 const FALLBACK_COMEDIAN_VOICE_ID =
@@ -37,13 +37,9 @@ export async function recordStandupWithElevenLabs(
   { voiceId, signal }: { voiceId?: string; signal?: AbortSignal } = {},
 ): Promise<{ recording: StandupRecording; lines: string[] }> {
   const prepared = prepareStandupScript(rawScript, await resolveStandupVoice(voiceId, signal));
-  const request = { signal, timeoutMs: 240_000, stopped: "The standup recording was stopped.", context: "standup" as const };
-  const withinBudget = recordingBudget("standup comedy act");
-  const parts: Buffer[] = [];
-  for (const inputs of batchDialogueInputs(prepared.inputs)) {
-    parts.push(withinBudget(await speak("/text-to-dialogue", { inputs, model_id: ELEVENLABS_DIALOGUE_MODEL }, request)));
-  }
-  const audio = Buffer.concat(parts);
+  const audio = await recordDialogue(batchDialogueInputs(prepared.inputs, ELEVENLABS_MAX_BATCH_CHARS), {
+    signal, timeoutMs: 240_000, stopped: "The standup recording was stopped.", context: "standup", what: "standup comedy act",
+  });
   return {
     recording: { file: writeAudioFile(id, "mp3", audio), seconds: Math.max(1, mp3Seconds(audio.length)), bytes: audio.length, format: "mp3" },
     lines: prepared.lines,

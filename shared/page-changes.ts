@@ -1,6 +1,7 @@
 // What a person can change on the Inbox and Calendar pages. The window signs one of these, the app carries it out, and the
 // vault lets through exactly that change. See server/broker/page-changes.ts.
 import { downloadName, MAX_EMAIL_ATTACHMENT_BYTES } from "./connector-files.ts";
+import type { SendFailure } from "./mail-send.ts";
 import { isRecord } from "./record.ts";
 import { dayIn, type EventRepeat, readRepeat, runsThrough } from "./repeat.ts";
 import { type EventRef, type Guests, isCalendarApp, isMailApp, MAIL_ACTIONS, type MailAction, type PageAccount, type PageMessage, type Which } from "./pages.ts";
@@ -34,6 +35,11 @@ export interface OutgoingMail {
   /** The message whose attached files go along. */
   forwards?: string;
 }
+
+/** `missed` names the addresses that did not take it, when others did. Of the blind copies it only says how many. */
+export type MailAnswer = { ok: true; missed?: string[]; missedBlind?: number } | { ok: false } & SendFailure;
+/** A draft goes to the account the same way as a sent message. Accounts through Composio can't take one from here yet. */
+export const keepsDrafts = (app: string) => isMailApp(app) && app !== "gmail" && app !== "outlook";
 
 export const EVENT_FIELDS = ["title", "start", "end", "place", "notes", "repeat"] as const;
 export type EventField = (typeof EVENT_FIELDS)[number];

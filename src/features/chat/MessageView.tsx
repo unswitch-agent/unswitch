@@ -19,6 +19,7 @@ import { PendingPermission } from "./DispatchPermissions";
 import { CompletedActivityPill, WorkingTrigger } from "./AgentActivityTrigger";
 import { DeferredMarkdown } from "./DeferredMarkdown";
 import { ApprovalCard, ArtifactCard, ConnectCard, ErrorNote, LinkCard, MemoryChip, ScheduleApprovalNote } from "./Parts";
+import { UnsentCard } from "./UnsentCard";
 
 function UserMessage({ message }: { message: ChatMessage }) {
   const t = useT();
@@ -146,6 +147,8 @@ export function AssistantMessage({ message, inVoice = false, permission }: { mes
             return <MemoryChip key={part.id} part={part} />;
           case "link":
             return <LinkCard key={part.id} part={part} />;
+          case "unsent":
+            return <UnsentCard key={part.id} part={part} chatId={message.chatId} messageId={message.id} />;
           default:
             return null;
         }

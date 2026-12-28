@@ -15,12 +15,10 @@ import { podcastPlugin } from "../plugins/podcast/server.ts";
 import { podcastVoice } from "../plugins/podcast/settings.ts";
 import { STANDUP_MANIFEST, standupInstructions } from "../plugins/standup/manifest.ts";
 import {
-  batchDialogueInputs,
   chunkStandupDialogueInputs,
   DEFAULT_STANDUP_VOICE_ID,
   ELEVENLABS_MAX_CHARS_PER_INPUT,
   prependStandupFastSpeakerTag,
-  splitOversizedText,
   STANDUP_FAST_SPEAKER_TAG,
 } from "../plugins/standup/script.ts";
 import { standupPlugin } from "../plugins/standup/server.ts";
@@ -43,6 +41,7 @@ import {
   hasElevenLabsKeyCached,
   saveElevenLabsKey,
 } from "../server/voice/elevenlabs.ts";
+import { batchDialogueInputs, splitOversizedText } from "../server/voice/elevenlabs-dialogue.ts";
 import { voiceRoutes } from "../server/voice/index.ts";
 import { SCHEDULE_DEFAULTS } from "../shared/scheduled-connectors.ts";
 import type { ApprovalPart, Chat } from "../shared/types.ts";
