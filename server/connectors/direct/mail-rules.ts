@@ -176,15 +176,20 @@ const mailUnavailable = "Could not verify both mail servers. Check the IMAP and 
 const mailUnconfirmed = "The mail operation could not be confirmed. Check the original mailbox before retrying.";
 export const MAIL_TOO_LARGE = "The attached files are larger than 20 MB together.";
 
+/** The mail libraries mark a refused sign-in on the error. Its message only says "Command failed". */
+export function isSignInRefused(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (
+    ("authenticationFailed" in error && error.authenticationFailed === true) ||
+    ("code" in error && error.code === "EAUTH")
+  );
+}
+
 export function normalizeImapError(error: unknown, verifying = false): Error {
   if (isPermissionRefusal(error) || error instanceof Error && error.message === MAIL_TOO_LARGE) return error;
   if (isRenewalProblem("Microsoft mail", error) ||
       error instanceof Error && error.message === "The mail connection changed. Select the account again.") return new Error(error.message);
-  const auth = error && typeof error === "object" && (
-    ("authenticationFailed" in error && error.authenticationFailed === true) ||
-    ("code" in error && error.code === "EAUTH") ||
-    (error instanceof Error && (error.message === mailRejected || error.message === "Mail authentication failed."))
-  );
+  const auth = isSignInRefused(error) ||
+    error instanceof Error && (error.message === mailRejected || error.message === "Mail authentication failed.");
   if (auth) return new Error(mailRejected);
   return new Error(verifying ? mailUnavailable : mailUnconfirmed);
 }

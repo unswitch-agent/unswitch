@@ -156,8 +156,9 @@ function signTbsCertificate(tbs: Buffer, signingKey: KeyObject): string {
   return derToPem("CERTIFICATE", derSeq(tbs, ECDSA_SHA256_ALG, derBitString(signature, 0)));
 }
 
-/** Generates an ephemeral test-only ECDSA P-256 CA for offline TLS verification in unit tests. */
-export function createTestTlsCa(commonName = "Unswitch Test Tailscale CA"): TestTlsCa {
+/** Generates an ephemeral test-only ECDSA P-256 CA for offline TLS verification in unit tests.
+ * With `server`, a server can also present it as its own certificate, as Proton Mail Bridge does. */
+export function createTestTlsCa(commonName = "Unswitch Test Tailscale CA", { server = false } = {}): TestTlsCa {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const now = Date.now();
   const ski = computeSubjectKeyId(publicKey);
@@ -166,7 +167,7 @@ export function createTestTlsCa(commonName = "Unswitch Test Tailscale CA"): Test
     3,
     derSeq(
       derExtension("2.5.29.19", true, derSeq(derBool(true), derInt(0))),
-      derExtension("2.5.29.15", true, derNamedBitString(Buffer.from([0x06]))),
+      derExtension("2.5.29.15", true, derNamedBitString(Buffer.from([server ? 0x86 : 0x06]))),
       derExtension("2.5.29.14", false, derOctetString(ski)),
       derExtension("2.5.29.35", false, derSeq(derContextImplicit(0, ski))),
     ),

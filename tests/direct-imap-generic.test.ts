@@ -297,3 +297,94 @@ test("pinned relay verifies IMAP, SMTP over TLS and STARTTLS with SASL credentia
   const bearer = `user=${userEmail}\x01auth=Bearer ${accessToken}\x01\x01`;
   assert.deepEqual(seen, [`IMAP ${plain}`, `IMAP ${plain}`, `SMTP ${plain}`, `IMAP ${bearer}`, `SMTP ${bearer}`, `SMTP ${plain}`]);
 });
+
+test("a wrong Proton Mail Bridge password is told apart from a Bridge that can't be reached", {
+  timeout: 25_000, skip: detectProcessSandboxEngine() === "none" && "Requires Seatbelt or bubblewrap",
+}, async t => {
+  resetUser(LOCAL_USER);
+  const broker = startTestBroker({ dataDir });
+  t.after(async () => { await clearAllDirectSecretsAsync(); broker.close(); });
+  await clearAllDirectSecretsAsync();
+  // Bridge signs its own certificate, and the person picks that file.
+  const bridge = createTestTlsCa("127.0.0.1", { server: true });
+  const secureContext = tls.createSecureContext({ cert: bridge.caCertPem, key: bridge.caKeyPem });
+  let refuse = true;
+  const server = net.createServer(socket => {
+    socket.write("* OK [CAPABILITY IMAP4rev1 STARTTLS] Ready\r\n");
+    onLine(socket, line => {
+      const [tag, command] = line.split(" ");
+      if (command !== "STARTTLS") { socket.write(`${tag} OK Done\r\n`); return; }
+      socket.removeAllListeners("data");
+      socket.write(`${tag} OK Begin TLS\r\n`);
+      const secure = new tls.TLSSocket(socket, { isServer: true, secureContext });
+      onLine(secure, request => {
+        const [id, name] = request.split(" ");
+        if (name === "CAPABILITY") secure.write(`* CAPABILITY IMAP4rev1 SASL-IR AUTH=PLAIN\r\n${id} OK Done\r\n`);
+        else if (name !== "AUTHENTICATE") secure.write(`${id} OK Done\r\n`);
+        else if (refuse) secure.write(`${id} NO [AUTHENTICATIONFAILED] Wrong ${password}\r\n`);
+        else secure.destroy();
+      });
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const connect = () => connectDirectAccount(LOCAL_USER, "proton-mail", {
+    email: userEmail, password, bridgeCertificate: bridge.caCertPem, imapPort: address.port, smtpPort: address.port,
+  });
+  await assert.rejects(connect(), (error: Error) => {
+    assert.match(error.message, /^Proton Mail Bridge rejected the sign-in\./);
+    assert.doesNotMatch(error.message, /fixture/, "what the server wrote stays out of the message");
+    return true;
+  });
+  // A connection that is lost during the sign-in says nothing about the password.
+  refuse = false;
+  await assert.rejects(connect(), /^Error: Could not connect to Proton Mail Bridge/);
+  assert.equal(listDirectSecrets("proton-mail").length, 0);
+});
+
+test("a refused iCloud or Yahoo password asks for an app password", {
+  timeout: 25_000, skip: detectProcessSandboxEngine() === "none" && "Requires Seatbelt or bubblewrap",
+}, async t => {
+  resetUser(LOCAL_USER);
+  const broker = startTestBroker({ dataDir });
+  t.after(async () => { await clearAllDirectSecretsAsync(); broker.close(); });
+  await clearAllDirectSecretsAsync();
+  const ca = createTestTlsCa();
+  const cert = issueTestDnsCert(ca, ["imap.mail.me.com", "imap.mail.yahoo.com"]);
+  const roots = tls.getCACertificates();
+  tls.setDefaultCACertificates([ca.caCertPem]);
+  const previous = _setProviderPolicyForTest(() => {});
+  t.after(() => { tls.setDefaultCACertificates(roots); _setProviderPolicyForTest(previous); });
+  const server = tls.createServer({ cert: cert.certPem, key: cert.keyPem }, socket => {
+    socket.write("* OK [CAPABILITY IMAP4rev1 SASL-IR AUTH=PLAIN] Ready\r\n");
+    onLine(socket, line => {
+      const [tag, command] = line.split(" ");
+      socket.write(command === "AUTHENTICATE" ? `${tag} NO [AUTHENTICATIONFAILED] Wrong ${password}\r\n` : `${tag} OK Done\r\n`);
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  mockDns(t, () => ["93.184.216.34"]);
+  const open = net.createConnection;
+  t.mock.method(net, "createConnection", (dest: net.TcpNetConnectOpts) => {
+    assert.equal(dest.port, 993);
+    return open({ host: "127.0.0.1", port: address.port });
+  });
+  for (const [mailApp, expected] of [
+    ["icloud-mail", /^iCloud Mail rejected the sign-in\. .*App-Specific Password/],
+    ["yahoo-mail", /^Yahoo Mail rejected the sign-in\. .*App Password/],
+  ] as const) {
+    await assert.rejects(connectDirectAccount(LOCAL_USER, mailApp, { email: userEmail, password }), (error: Error) => {
+      assert.match(error.message, expected);
+      assert.doesNotMatch(error.message, /fixture/, "what the server wrote stays out of the message");
+      return true;
+    });
+    assert.equal(listDirectSecrets(mailApp).length, 0);
+  }
+});
