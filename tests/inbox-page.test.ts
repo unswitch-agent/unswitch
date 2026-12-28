@@ -326,6 +326,30 @@ it("searches every account, or the folder that is open", { timeout: 20_000 }, as
   assert.equal((await search({ query: "anna", account: f.first })).status, 404);
 });
 
+it("still opens what an earlier search found, whichever answer came last", { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+  f.allow();
+  await f.show([f.first]);
+  const held = new Map<string, () => void>(), uids: Record<string, number> = { slow: 11, quick: 12 };
+  f.answers(op => {
+    if (op === "listFolders") return [{ path: "INBOX" }];
+    if (op === "read") return body();
+    const { words: [word = ""] = [] } = f.asked.at(-1)!.args as { words?: string[] }, found = [row(uids[word] ?? Number(word))];
+    return word === "slow" ? new Promise(resolve => { held.set(word, () => resolve(found)); }) : found;
+  });
+  const search = async (query: string) => (await (await f.send("pages/inbox/search", "POST", { query })).json() as { found: MailFound[] }).found[0]!.messages[0]!.id;
+  const slow = search("slow");
+  while (!held.has("slow")) await new Promise(resolve => setImmediate(resolve));
+  const quick = await search("quick");
+  held.get("slow")!();
+  for (const id of [quick, await slow]) assert.equal((await f.open(id)).status, 200);
+  // Another window goes on looking. What it finds takes the place of the oldest search in the end.
+  for (const uid of [21, 22, 23]) await search(String(uid));
+  assert.deepEqual([(await f.open(quick)).status, (await f.open(await slow)).status], [404, 200]);
+  await f.show([f.first], false);
+  assert.equal((await f.open(await slow)).status, 404, "nothing opens once the account is hidden");
+});
+
 it("finds the email a task links to: the one it has read, or else wherever the accounts keep it", { timeout: 20_000 }, async t => {
   const f = await fixture(t);
   await f.show([f.first, f.second]);
