@@ -246,7 +246,6 @@ function ensureLoaded(): void {
   // Work that was running when the runtime last stopped cannot be resumed; mark it clearly instead.
   for (const state of Object.values(db.users)) {
     migrate(state);
-    watchChats(state);
     // Screenshots an earlier version wrote into the state file: dropped here, and gone from the
     // file itself at the next save.
     const liveChats = new Set(state.chats.map(chat => chat.id));
@@ -293,6 +292,8 @@ function ensureLoaded(): void {
         }
       }
     }
+    // Only now, or what looked at every chat above would count as using it. The first save compares them all in any case.
+    watchChats(state);
   }
   if (scrubbedOnLoad) save();
 }

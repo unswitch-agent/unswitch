@@ -214,6 +214,27 @@ test("a restrictive copy still finds its chats until it is retired", t => {
   assert.equal(textOf("chat_a"), "hello from chat_a|during false|during true");
 });
 
+test("a start repairs chats without making later saves compare them", t => {
+  const ids = ["chat_a", "chat_b", "chat_c"];
+  setup(t, ids).messages.chat_b![0]!.status = "streaming";
+  flush();
+  _reloadFromDiskForTest();
+  const state = user();
+  const compared = () => {
+    const seen: string[] = [];
+    saveChats(LOCAL_USER, state, id => { seen.push(id); return { messages: state.messages[id], transcripts: state.transcripts[id], disclosureEvidence: state.disclosureEvidence?.[id] }; });
+    return seen;
+  };
+  flush();
+  assert.match(readChatFile(DATA_DIR, "chat_b", listed().chat_b!).bytes.toString(), /"status":"stopped"/, "the first save writes what the start repaired");
+  assert.deepEqual(compared(), [], "nobody has used a chat yet");
+  state.messages.chat_c!.push(says("chat_c_2", "one more"));
+  assert.deepEqual(compared(), ["chat_c"]);
+  flush();
+  _reloadFromDiskForTest();
+  assert.equal(textOf("chat_c"), "hello from chat_c|one more");
+});
+
 test("a missing, damaged or swapped file stops the start and removes nothing", t => {
   setup(t, ["chat_a", "chat_b"]);
   const { chat_a, chat_b } = listed() as { chat_a: string; chat_b: string };
