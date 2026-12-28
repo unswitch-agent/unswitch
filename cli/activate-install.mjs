@@ -14,7 +14,13 @@ function readRecord(file) {
   if (!st.isFile() || st.uid !== process.getuid() || (st.mode & 0o077) || st.size > 4096) {
     throw new Error("Cannot verify the private Unswitch runtime record.");
   }
-  return fs.readFileSync(file, "utf8").trim();
+  try {
+    return fs.readFileSync(file, "utf8").trim();
+  } catch (err) {
+    // A runtime that is stopping can remove its record right after the check above.
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
 }
 
 export function runtimeRecord(data) {

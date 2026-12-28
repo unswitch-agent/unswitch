@@ -342,6 +342,24 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.equal(fs.readFileSync(portFilePath(dataRoot), "utf8"), "19999 4242\n");
   });
 
+  it("a runtime record that goes away while it is read counts as gone", { skip: process.platform === "win32" }, async (t) => {
+    const { runtimeRecord } = await import("../cli/activate-install.mjs");
+    const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-record-"));
+    t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+    const file = portFilePath(dataRoot);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "19999 4242\n", { mode: 0o600 });
+    assert.deepEqual(runtimeRecord(dataRoot), { port: 19999, pid: 4242 });
+
+    const lstat = fs.lstatSync;
+    t.mock.method(fs, "lstatSync", (target, options) => {
+      const found = lstat(target, options);
+      if (target === file) fs.unlinkSync(file);
+      return found;
+    });
+    assert.equal(runtimeRecord(dataRoot), null);
+  });
+
   it("a start that fails says so and leaves no runtime behind", { skip: process.platform === "win32" }, async (t) => {
     const { dir, dataRoot, children, start } = fixtureSupervisor(t, file => writeFixtureRuntime(file));
     await assert.rejects(start({ socketPath: path.join(dir, "missing", "control.sock") }));
