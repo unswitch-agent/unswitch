@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **More mail in view.** The Inbox shows each message on one line, with its first words, star and files, under headings such as **Today** and **Last week**. Sort it by date, sender, subject, unread, starred or files, and choose how much of each message shows. Tick a heading to choose everything under it. The list has the whole page until you open a message, which then stands beside it.
+- **Less disk space.** Installing or updating now removes old versions of Unswitch and keeps the current and the previous one. Until now every version stayed on the disk. The first time, this may take a few minutes. If you update with `unswitch update`, it starts with the update after this one.
 
 ## v0.1.25
 

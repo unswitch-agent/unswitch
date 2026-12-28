@@ -1325,6 +1325,7 @@ try {
         $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
         & $tarExe `
             --exclude=.git `
+            --exclude=.claude `
             --exclude=node_modules `
             --exclude=.cache `
             --exclude=.data `
@@ -1350,6 +1351,8 @@ try {
             --exclude=server/files/build `
             --exclude=server/disclosure/build `
             --exclude=server/local-llm/build `
+            --exclude=rust/target `
+            '--exclude=^marketing' `
             -czf $appArchive -C $localRepoPath .
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $appArchive)) {
             throw 'Failed to pack archive from local repository.'
@@ -1729,6 +1732,7 @@ mv "$stage" "$publish"
   const link = process.argv[2];
   const relVer = process.argv[3];
   const installMode = process.argv[4];
+  const previous = fs.existsSync(link) ? fs.realpathSync(link) : "";
   const tmp = link + ".tmp." + process.pid;
   try { fs.rmSync(tmp, { force: true }); } catch {}
   fs.symlinkSync(target, tmp, "dir");
@@ -1736,9 +1740,16 @@ mv "$stage" "$publish"
   if (fs.realpathSync(link) !== fs.realpathSync(target)) throw new Error("symlink check failed");
   const meta = { version: relVer, installedAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z") };
   if (installMode === "local-repo") meta.source = "local-repo";
+  if (previous.startsWith("/opt/unswitch/app/releases/")) meta.previous = previous.slice("/opt/unswitch/app/releases/".length);
   fs.writeFileSync("/opt/unswitch/app/release.json", JSON.stringify(meta) + "\n");
 ' "$publish" "$base/current" "$relVer" "$installMode"
-# Keep a previous same-version installation available for recovery.
+# Keep the previous installation available for recovery, also one of the same version, and remove older ones.
+/usr/bin/node --input-type=module -e '
+  import { execFileSync } from "node:child_process";
+  const { pruneReleases } = await import(process.argv[1]);
+  // Releases up to 0.1.25 have no such step.
+  pruneReleases?.(execFileSync, "/opt/unswitch/app");
+' "$publish/cli/release-install.mjs" || echo "Warning: could not remove old versions of Unswitch." >&2
 '@
         $swappedPrebuiltGuest = $false
         if ($installMode -eq 'archive' -and -not $needWslImport) {

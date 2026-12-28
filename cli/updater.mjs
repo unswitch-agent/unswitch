@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseManifest } from "../shared/release-signature.mjs";
 import { CUDA_ASSET, nvidiaCard, stageCudaRunner } from "./cuda-runner.mjs";
-import { assertSeparateInstall, requireStorageReader, updateSourceCheckout, releaseAssets, publishRelease } from "./release-install.mjs";
+import { assertSeparateInstall, requireStorageReader, updateSourceCheckout, releaseAssets, publishRelease, pruneReleases } from "./release-install.mjs";
 import { verifyQemuBundle } from "../server/guest/verify-qemu.mjs";
 import {
   DEFAULT_MANIFEST_URL,
@@ -381,6 +381,7 @@ export async function performUpdate({
     const { publishedDir, previousRelease } = publishRelease(installRoot, check.latestVersion, stageDir, stagedQemuDir);
 
     if (!skipIconRefresh && !isManagedWslRuntime) refreshInstalledIcon(publishedDir, installRoot, platform);
+    pruneReleases(childProcess.execFileSync, installRoot);
 
     return {
       ok: true,

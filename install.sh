@@ -1654,7 +1654,9 @@ export function publishRelease(installRoot, version, stageDir, stagedQemuDir, so
   const qemu = path.join(root, "runtime", "qemu");
   const backup = path.join(root, "runtime", ".qemu.backup." + process.pid);
   const meta = path.join(root, ".release." + process.pid);
-  const record = { version, installedAt: new Date().toISOString(), ...(source ? { source } : {}) };
+  // Lets pruneReleases keep this version to fall back to.
+  const previous = previousRelease && path.dirname(previousRelease) === path.join(root, "releases") ? path.basename(previousRelease) : null;
+  const record = { version, installedAt: new Date().toISOString(), ...(source ? { source } : {}), ...(previous ? { previous } : {}) };
   let moved = false;
   let replaced = false;
   let installed = false;
@@ -1691,6 +1693,60 @@ export function publishRelease(installRoot, version, stageDir, stagedQemuDir, so
   if (replaced) fs.rmSync(backup, { recursive: true, force: true });
   return { publishedDir, previousRelease };
 }
+
+/** The folders that running processes work in. A broker and its file workers keep using the release they started from. */
+function processFolders(exec) {
+  if (process.platform === "linux") {
+    return fs.readdirSync("/proc").filter(name => /^\d+$/.test(name)).flatMap(pid => {
+      try { return [fs.readlinkSync("/proc/" + pid + "/cwd")]; } catch { return []; }
+    });
+  }
+  const list = exec("/usr/sbin/lsof", ["-w", "-nP", "-a", "-u", String(process.getuid()), "-d", "cwd", "-Fn"],
+    { encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+  return list.split("\n").filter(line => line.startsWith("n/")).map(line => line.slice(1));
+}
+
+/**
+ * Deletes old releases, which take gigabytes each, and what interrupted installs left more than a day ago. Keeps the
+ * installed release, the one before it and any that a process still uses. Never fails an installation that succeeded.
+ */
+export function pruneReleases(exec, installRoot) {
+  const removed = [];
+  try {
+    assertSeparateInstall(installRoot);
+    const root = fs.realpathSync(installRoot);
+    const releases = path.join(root, "releases");
+    const current = fs.realpathSync(path.join(root, "current"));
+    const { previous } = JSON.parse(fs.readFileSync(path.join(root, "release.json"), "utf8"));
+    // Without a previous release on record, nothing tells which one to fall back to.
+    if (path.dirname(current) !== releases || typeof previous !== "string") return removed;
+    const yesterday = Date.now() - 24 * 60 * 60_000;
+    const old = fs.readdirSync(releases).filter(name => {
+      const entry = fs.lstatSync(path.join(releases, name));
+      if (!entry.isDirectory() || name === path.basename(current) || name === previous) return false;
+      if (/^(?:\.download-|.+\.staging\.)[A-Za-z0-9]+$/.test(name)) return entry.mtimeMs < yesterday;
+      return isValidReleaseVersion(name.replace(/\.r\d+\.\d+$/, ""));
+    });
+    if (!old.length) return removed;
+    const used = processFolders(exec);
+    const unused = old.filter(name => {
+      const dir = path.join(releases, name);
+      return !used.some(folder => folder === dir || folder.startsWith(dir + path.sep));
+    });
+    if (unused.length) console.log("==> Removing old versions of Unswitch (" + unused.length + ")");
+    for (const name of unused) {
+      try {
+        fs.rmSync(path.join(releases, name), { recursive: true, force: true });
+        removed.push(name);
+      } catch (error) {
+        console.warn("Warning: could not remove Unswitch " + name + ". " + error.message);
+      }
+    }
+  } catch (error) {
+    console.warn("Warning: could not look for old versions of Unswitch. " + error.message);
+  }
+  return removed;
+}
 JS
 # END generated verification helpers
 
@@ -1718,6 +1774,7 @@ switch (action) {
     console.log(version.trim().replace(/^v/, ""));
     break;
   }
+  case "prune": pruneReleases(execFileSync, args[0]); break;
   case "link": assertSeparateInstall(args[0]); requireStorageReader(args[1]); swapCurrentSymlink(...args); break;
   default: throw new Error("Invalid release operation.");
 }
@@ -1743,6 +1800,13 @@ publish_staged_release() {
   fi
   "$NODE_BIN" "$RELEASE_HELPER" publish "$UNSWITCH_HOME" "$1" "$2" "$qemu_dir" "${4:-}"
   STAGE_DIR=""
+}
+
+# Copy a folder to a new path. On a Mac the copy shares its disk space with the original, which Node cannot do there.
+copy_dir() {
+  if [ "$PLAT" = darwin ] && cp -cR "$1" "$2" 2>/dev/null; then return 0; fi
+  rm -rf "$2"
+  cp -R "$1" "$2"
 }
 
 build_mac_calendar() {
@@ -1781,16 +1845,19 @@ if [ -n "$LOCAL_REPO" ]; then
       throw new Error("Install root (--dir) cannot be inside --local-repo.");
     }
     const excludedNames = new Set([
-      ".git", "node_modules", ".cache", ".data", ".data-dev", "data", "release", "coverage", ".DS_Store",
+      ".git", ".claude", "node_modules", ".cache", ".data", ".data-dev", "data", "release", "coverage", ".DS_Store",
     ]);
     const excludedRel = new Set([
       "packaging/mac/build",
       "packaging/windows/build",
       "packaging/qemu/build",
       "server/guest/build",
+      "server/guest/build-browser",
       "server/disclosure/build",
       "server/local-llm/build",
       "server/calendar/build",
+      "rust/target",
+      "marketing",
     ]);
     function isExcluded(name, relPosix) {
       if (excludedNames.has(name) || excludedRel.has(relPosix)) return true;
@@ -1826,6 +1893,11 @@ if [ -n "$LOCAL_REPO" ]; then
     copyTree(srcRoot, dstRoot, "");
 JS
 
+  # A browser guest built in the checkout. The app uses it until it has one of its own.
+  if [ -d "$LOCAL_REPO/server/guest/build-browser" ]; then
+    copy_dir "$LOCAL_REPO/server/guest/build-browser" "$STAGE_DIR/server/guest/build-browser"
+  fi
+
   # Selectively reuse verified prebuilt guest/QEMU/helper artifacts from the local checkout
   # (or from the currently installed release if its guest source hashes still match)
   GUEST_READY=0
@@ -1836,7 +1908,7 @@ JS
     [ -d "$candidate_guest" ] || continue
     mkdir -p "$STAGE_DIR/server/guest/build"
     rm -rf "$STAGED_GUEST_DIR"
-    cp -R "$candidate_guest" "$STAGED_GUEST_DIR"
+    copy_dir "$candidate_guest" "$STAGED_GUEST_DIR"
     if [ -f "$STAGE_DIR/server/guest/verify-bundle.mjs" ]; then
       if "$NODE_BIN" "$STAGE_DIR/server/guest/verify-bundle.mjs" "$STAGED_GUEST_DIR" >/dev/null 2>&1; then
         GUEST_READY=1
@@ -2198,6 +2270,8 @@ if [ -f "$UNSWITCH_HOME/current/cli/activate-install.mjs" ]; then
 else
   echo "Installed an older release without restart verification. If Unswitch is running, use 'unswitch restart'." >&2
 fi
+# Only now, since a version that could not start must leave the earlier ones alone.
+"$NODE_BIN" "$RELEASE_HELPER" prune "$UNSWITCH_HOME"
 
 if [ "$NO_ICON" -eq 0 ]; then
   if [ "$PLAT" = "darwin" ]; then

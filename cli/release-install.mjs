@@ -183,7 +183,9 @@ export function publishRelease(installRoot, version, stageDir, stagedQemuDir, so
   const qemu = path.join(root, "runtime", "qemu");
   const backup = path.join(root, "runtime", ".qemu.backup." + process.pid);
   const meta = path.join(root, ".release." + process.pid);
-  const record = { version, installedAt: new Date().toISOString(), ...(source ? { source } : {}) };
+  // Lets pruneReleases keep this version to fall back to.
+  const previous = previousRelease && path.dirname(previousRelease) === path.join(root, "releases") ? path.basename(previousRelease) : null;
+  const record = { version, installedAt: new Date().toISOString(), ...(source ? { source } : {}), ...(previous ? { previous } : {}) };
   let moved = false;
   let replaced = false;
   let installed = false;
@@ -219,4 +221,58 @@ export function publishRelease(installRoot, version, stageDir, stagedQemuDir, so
   }
   if (replaced) fs.rmSync(backup, { recursive: true, force: true });
   return { publishedDir, previousRelease };
+}
+
+/** The folders that running processes work in. A broker and its file workers keep using the release they started from. */
+function processFolders(exec) {
+  if (process.platform === "linux") {
+    return fs.readdirSync("/proc").filter(name => /^\d+$/.test(name)).flatMap(pid => {
+      try { return [fs.readlinkSync("/proc/" + pid + "/cwd")]; } catch { return []; }
+    });
+  }
+  const list = exec("/usr/sbin/lsof", ["-w", "-nP", "-a", "-u", String(process.getuid()), "-d", "cwd", "-Fn"],
+    { encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+  return list.split("\n").filter(line => line.startsWith("n/")).map(line => line.slice(1));
+}
+
+/**
+ * Deletes old releases, which take gigabytes each, and what interrupted installs left more than a day ago. Keeps the
+ * installed release, the one before it and any that a process still uses. Never fails an installation that succeeded.
+ */
+export function pruneReleases(exec, installRoot) {
+  const removed = [];
+  try {
+    assertSeparateInstall(installRoot);
+    const root = fs.realpathSync(installRoot);
+    const releases = path.join(root, "releases");
+    const current = fs.realpathSync(path.join(root, "current"));
+    const { previous } = JSON.parse(fs.readFileSync(path.join(root, "release.json"), "utf8"));
+    // Without a previous release on record, nothing tells which one to fall back to.
+    if (path.dirname(current) !== releases || typeof previous !== "string") return removed;
+    const yesterday = Date.now() - 24 * 60 * 60_000;
+    const old = fs.readdirSync(releases).filter(name => {
+      const entry = fs.lstatSync(path.join(releases, name));
+      if (!entry.isDirectory() || name === path.basename(current) || name === previous) return false;
+      if (/^(?:\.download-|.+\.staging\.)[A-Za-z0-9]+$/.test(name)) return entry.mtimeMs < yesterday;
+      return isValidReleaseVersion(name.replace(/\.r\d+\.\d+$/, ""));
+    });
+    if (!old.length) return removed;
+    const used = processFolders(exec);
+    const unused = old.filter(name => {
+      const dir = path.join(releases, name);
+      return !used.some(folder => folder === dir || folder.startsWith(dir + path.sep));
+    });
+    if (unused.length) console.log("==> Removing old versions of Unswitch (" + unused.length + ")");
+    for (const name of unused) {
+      try {
+        fs.rmSync(path.join(releases, name), { recursive: true, force: true });
+        removed.push(name);
+      } catch (error) {
+        console.warn("Warning: could not remove Unswitch " + name + ". " + error.message);
+      }
+    }
+  } catch (error) {
+    console.warn("Warning: could not look for old versions of Unswitch. " + error.message);
+  }
+  return removed;
 }

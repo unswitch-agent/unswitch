@@ -968,6 +968,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.match(installPs1, /function Clear-WslPrebuiltGuestRollback/);
     assert.match(installPs1, /Test-SafeTarArchive \$guestArchive/);
     assert.match(installPs1, /--sealed \/opt\/unswitch\/guest\.staging/);
+    for (const left of ["--exclude=.claude `", "--exclude=rust/target `", "'--exclude=^marketing' `"]) assert.ok(installPs1.includes(left), left);
     assert.match(installPs1, /verify-bundle\.mjs" \/opt\/unswitch\/guest\.staging/);
     assert.match(installPs1, /chown -R root:root \/opt\/unswitch\/guest\.staging/);
     assert.match(installPs1, /guestStatus -eq 20/);
@@ -1037,6 +1038,10 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       fs.copyFileSync(path.join(REPO_ROOT, "public/logo-symbol.png"), path.join(localRepo, "public/logo-symbol.png"));
       fs.writeFileSync(path.join(localRepo, `server/guest/build/${plat}-${arch}/release.json`), JSON.stringify({ version: "0.3.0" }));
 
+      const browserGuest = `server/guest/build-browser/${plat}-${arch}/image/rootfs.ext4`;
+      fs.mkdirSync(path.dirname(path.join(localRepo, browserGuest)), { recursive: true });
+      fs.writeFileSync(path.join(localRepo, browserGuest), "browser guest");
+
       const revBin = path.join(localRepo, "server/disclosure/build/disclosure-reviewer");
       const llmBin = path.join(localRepo, "server/local-llm/build/llama-server");
       fs.writeFileSync(revBin, "#!/bin/sh\nexit 0\n");
@@ -1086,6 +1091,12 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       fs.writeFileSync(path.join(localRepo, ".data-dev/state.json"), "{}\n");
       fs.writeFileSync(path.join(localRepo, ".env"), "UNSWITCH_TEST=secret\n");
       fs.writeFileSync(path.join(localRepo, "node_modules/ignored.txt"), "skip");
+      // Other checkouts and build output, which can take tens of gigabytes
+      const bulky = [".claude/worktrees/other/server/guest/build", "marketing/film", "rust/target/debug"];
+      for (const rel of bulky) {
+        fs.mkdirSync(path.join(localRepo, rel), { recursive: true });
+        fs.writeFileSync(path.join(localRepo, rel, "large.bin"), "skip");
+      }
 
       const shEnv = {
         HOME: homeDir,
@@ -1119,6 +1130,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       assert.equal(fs.readFileSync(path.join(curLink, "dist/index.html"), "utf8"), "<html>v1</html>\n");
       assert.equal(fs.existsSync(path.join(curLink, ".env.example")), true);
       assert.equal(fs.existsSync(path.join(curLink, `server/guest/build/${plat}-${arch}/release.json`)), true);
+      assert.equal(fs.readFileSync(path.join(curLink, browserGuest), "utf8"), "browser guest");
       assert.equal(fs.existsSync(path.join(curLink, "server/disclosure/build/disclosure-reviewer")), true);
       assert.equal(fs.existsSync(path.join(curLink, "server/disclosure/build/llama.cpp-LICENSE")), true);
       assert.equal(fs.existsSync(path.join(curLink, "server/local-llm/build/llama-server")), true);
@@ -1134,6 +1146,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       assert.equal(fs.existsSync(path.join(curLink, "node_modules/ignored.txt")), false);
       assert.equal(fs.existsSync(path.join(curLink, "server/disclosure/build/cmake")), false);
       assert.equal(fs.existsSync(path.join(curLink, "server/local-llm/build/cmake")), false);
+      for (const rel of bulky) assert.equal(fs.existsSync(path.join(curLink, rel)), false, rel + " must not be installed");
 
       const cliShim = path.join(homeDir, ".local/bin/unswitch");
       const cliEnv = { ...shEnv, UNSWITCH_HOME: instRoot };
@@ -1189,6 +1202,11 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       assert.notEqual(await running(), firstPid, "the old broker and its file workers must be replaced");
       assert.throws(() => process.kill(firstPid, 0), { code: "ESRCH" });
       assert.match(statusText(), /Installed build verified, file worker ready/);
+      assert.deepEqual(
+        fs.readdirSync(path.join(instRoot, "releases")).sort(),
+        [firstRelease, fs.realpathSync(curLink)].map(dir => path.basename(dir)).sort(),
+        "only the current and the previous version stay",
+      );
 
       // A successful launcher handshake alone cannot prove this release and worker are ready.
       writeFixtureRuntime(path.join(localRepo, "server/boot.mjs"), { reportReady: false });

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import childProcess, { execFileSync } from "node:child_process";
+import childProcess, { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { assertSeparateInstall, requireStorageReader, updateSourceCheckout, publishRelease, releaseAssets } from "../cli/release-install.mjs";
+import { assertSeparateInstall, requireStorageReader, updateSourceCheckout, publishRelease, pruneReleases, releaseAssets } from "../cli/release-install.mjs";
 import { signedCheckout, signManifest } from "./helpers/release-signing.mjs";
 import { requirePublicInstallers, syncInstallers } from "../scripts/sync-installers.mjs";
 
@@ -341,6 +342,60 @@ test("failed metadata publication restores both the active app and QEMU", t => {
   assert.equal(fs.existsSync(oldApp), true);
   assert.equal(fs.realpathSync(current), publishedDir);
   assert.equal(fs.readFileSync(path.join(qemu, "version"), "utf8"), "new");
+});
+
+test("old releases are removed, except the previous one and any still in use", { skip: process.platform === "win32" }, async t => {
+  const root = fixture(t);
+  isolateStorageEnv(t);
+  const releases = path.join(root, "releases");
+  const add = name => {
+    const dir = path.join(releases, name);
+    fs.mkdirSync(path.join(dir, "server"), { recursive: true });
+    return dir;
+  };
+  const publish = version => {
+    const stage = path.join(root, "staged");
+    fs.mkdirSync(stage);
+    return path.basename(publishRelease(root, version, stage).publishedDir);
+  };
+  const names = () => fs.readdirSync(releases).sort();
+
+  add("0.1.0");
+  add("0.1.0.r1798437497670.33122");
+  const running = add("0.1.1");
+  const interrupted = add("0.2.0.staging.aB3dE6");
+  const installing = add("0.2.0.staging.Zy9xW8");
+  add("my-notes");
+  const outside = path.join(root, "outside");
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(releases, "0.0.9"));
+  const longAgo = new Date(Date.now() - 48 * 60 * 60_000);
+  fs.utimesSync(interrupted, longAgo, longAgo);
+
+  // The first release on record has no previous one, so nothing tells which to keep.
+  assert.equal(publish("0.2.0"), "0.2.0");
+  const before = names();
+  assert.deepEqual(pruneReleases(execFileSync, root), []);
+  assert.deepEqual(names(), before);
+
+  const current = publish("0.2.0");
+  assert.match(current, /^0\.2\.0\.r\d+\.\d+$/);
+  const child = spawn(process.execPath, ["-e", "process.stdin.resume(); console.log('ready')"], {
+    cwd: path.join(running, "server"), stdio: ["pipe", "pipe", "ignore"],
+  });
+  const exited = once(child, "exit");
+  try {
+    await once(child.stdout, "data");
+    // Without the list of running processes nothing is removed. Linux reads it from /proc.
+    if (process.platform === "darwin") assert.deepEqual(pruneReleases(() => { throw new Error("no process list"); }, root), []);
+    assert.deepEqual(pruneReleases(execFileSync, root).sort(), ["0.1.0", "0.1.0.r1798437497670.33122", path.basename(interrupted)]);
+  } finally {
+    child.stdin.end();
+    await exited;
+  }
+  assert.deepEqual(names(), ["0.0.9", "0.1.1", "0.2.0", current, path.basename(installing), "my-notes"].sort());
+  assert.equal(fs.existsSync(outside), true);
+  assert.deepEqual(pruneReleases(execFileSync, root), ["0.1.1"]);
 });
 
 test("versioned source checkout selects the exact tag over a same-named branch", t => {
