@@ -10,6 +10,7 @@ import { jsonDetails } from "../../../shared/review-json.ts";
 import { asRecord } from "../../../shared/record.ts";
 import { listArgsFor } from "./tool-response.ts";
 import { toolkitPermissionScopes, validToolkit } from "./toolkits.ts";
+import { runningLabel, TOOL_LABELS } from "./running-label.ts";
 import { sensitiveLabel } from "../../../shared/sensitive-changes.ts";
 import { changeAllowedWithoutReview, sameStandingGrant, standingGrant } from "../../../shared/standing-grants.ts";
 // Composio Connect connector: exposes a curated subset of Composio's hosted MCP tools wrapped
@@ -20,7 +21,7 @@ import { changeAllowedWithoutReview, sameStandingGrant, standingGrant } from "..
 
 import { brandCopy } from "../../../shared/brand.ts";
 import { displayOtherAppName } from "../../../shared/format.ts";
-import type { ActionKind, AppId } from "../../../shared/types.ts";
+import type { ActionKind } from "../../../shared/types.ts";
 import { registerToolProvider, type AccountRead, type ConnectorTransfer, type Review, type ToolContext, type ToolSpec } from "../../core/tools.ts";
 import { registerSignInFlow } from "../../engine/signin.ts";
 import { askFirstNote, runConnections } from "../../schedules/connectors.ts";
@@ -28,6 +29,7 @@ import { user } from "../../store/db.ts";
 import { wrapUntrusted } from "../../security/untrusted-text.ts";
 import { appForSlug, ensureOtherAppsRegistered, judge, otherAppId, classifyAction, TOOLKIT, trustForSlug, VERIFIED_SEARCH_READS, type Judged, type JudgeOptions, type PlannedCall, sourceForSlug } from "../access.ts";
 import { changeNeedsReadReview, accountScopeLabel, otherAppChatGrantKey } from "../read-policy.ts";
+import { hostedEvent } from "../event-card.ts";
 import { BODY_CHARS, buildReadDisclosure, buildSingleActionCard, criticalFieldsFor, fieldsFor, cut, humanise, showInvisible } from "../review-card.ts";
 import { catalogEffect, effectiveAccountScope, hasAlternateAccount, isSameAccountMetadataOp, publishedReadControl, publicCalendarAudience, needsAccountRead, unsupportedDelivery } from "./operations.ts";
 import { hostedObservations } from "./watch-observations.ts";
@@ -390,7 +392,9 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
       }
       return { outcome: "ask", request: readCard };
     }
-    const card = buildSingleActionCard({ ...fields, kind: only.kind }, locale);
+    const event = hostedEvent(only.slug, only.args, locale);
+    const card = buildSingleActionCard({ ...fields, args: event.rest, kind: only.kind }, locale);
+    card.fields.unshift(...event.rows);
     if (only.sensitive?.scopes.length) card.actionScopes = only.sensitive.scopes;
     card.fields.push(...publicCalendarAudience(only.slug, only.args, locale));
     card.fields.push(...sensitiveFields(only));
@@ -478,11 +482,13 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
         ...asking.flatMap((c, i) => {
           const acct = accountScopeLabel(resolveAccountLabel(userId, c.app, c.account), effectiveAccountScope(c.app, c.args));
           const step = asking.length > 1 ? t("connector.batch.step", { step: i + 1 }) : "";
+          const event = hostedEvent(c.slug, c.args, locale);
           return [
             { label: acct ? `${c.appName} (${acct})` : c.appName, value: `${step}${humanise(c.slug)}` },
+            ...event.rows.map(f => ({ ...f, label: `${step}${f.label}` })),
             ...sensitiveFields(c),
             ...publicCalendarAudience(c.slug, c.args, locale),
-            ...(c.kind === "send" || c.kind === "share" || c.kind === "delete" ? fieldsFor(c.args, true, locale).fields : criticalFieldsFor(c.args, locale)).map((f) => ({ label: `${step}${f.label}`, value: f.value })),
+            ...(c.kind === "send" || c.kind === "share" || c.kind === "delete" ? fieldsFor(event.rest, true, locale).fields : criticalFieldsFor(event.rest, locale)).map((f) => ({ label: `${step}${f.label}`, value: f.value })),
           ];
         }),
         ...(reads ? [{ label: t("connector.batch.also"), value: t("connector.batch.reads", { count: reads }) }] : []),
@@ -509,37 +515,6 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
 }
 
 // ---------- Tool specs exposed to the assistant ----------
-
-const LABEL: Record<string, string> = {
-  COMPOSIO_SEARCH_TOOLS: "Find the right tools",
-  COMPOSIO_GET_TOOL_SCHEMAS: "Check how to use them",
-  COMPOSIO_MULTI_EXECUTE_TOOL: "Work in your apps",
-  COMPOSIO_MANAGE_CONNECTIONS: "Check your connected apps",
-  COMPOSIO_WAIT_FOR_CONNECTIONS: "Wait for the connection",
-};
-
-function runningLabel(userId: string, name: string, args: Record<string, unknown>, appNames: Map<AppId, string>): string {
-  if (name === "COMPOSIO_MULTI_EXECUTE_TOOL") {
-    let calls: PlannedCall[] = [];
-    try {
-      calls = plannedCalls(args);
-    } catch {
-      // Only a label; malformed calls are refused by reviewFor.
-    }
-    if (!calls.length) return "Working in your apps";
-    const first = calls[0];
-    const app = appForSlug(first.slug, user(userId).knownComposioToolkits);
-    const where = app ? appNames.get(app) : undefined;
-    const acct = resolveAccountLabel(userId, app, first.account);
-    const action = humanise(where ? first.slug.split("_").slice(first.slug.toUpperCase().startsWith("ONE_DRIVE") ? 2 : 1).join("_") : first.slug);
-    const prefix = where ? `${where}${acct ? ` (${acct})` : ""}: ` : "";
-    return `${prefix}${action}${calls.length > 1 ? ` and ${calls.length - 1} more` : ""}`;
-  }
-  if (name === "COMPOSIO_SEARCH_TOOLS") return "Finding the right tools";
-  if (name === "COMPOSIO_GET_TOOL_SCHEMAS") return "Checking how to use them";
-  if (name === "COMPOSIO_MANAGE_CONNECTIONS") return "Checking your connected apps";
-  return "Waiting for you to finish connecting";
-}
 
 export async function connectToolSpecs(userId: string): Promise<ToolSpec[]> {
   if (!connectSignedIn()) return [];
@@ -605,7 +580,7 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
     app: "composio",
     scheduledConnector: "composio",
     scheduledScopes: args => scopesFor(tool.name, args),
-    label: LABEL[tool.name] ?? humanise(tool.name),
+    label: TOOL_LABELS[tool.name] ?? humanise(tool.name),
     description: tool.name === "COMPOSIO_MANAGE_CONNECTIONS"
       ? "Check toolkit connections by slug. If every requested app is missing, offer the user a sign-in link. Use toolkits such as googlecalendar or googlemeet."
       : tool.name === "COMPOSIO_SEARCH_TOOLS"

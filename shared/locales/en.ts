@@ -63,6 +63,7 @@ export const labels = {
   "connector.sensitive.shareEdit": "Give any specified recipients edit access to a file or folder, including its contents",
   "connector.sensitive.shareRead": "Give any specified recipients read access to a file or folder, including its contents",
   "connector.sensitive.stopSharing": "Remove links to a file or folder, or people’s access to it",
+  "connector.sensitive.thisEvent": "only this event",
   "connector.sensitive.trashMail": "Move messages to Trash, where folder readers can see them",
 } as const;
 

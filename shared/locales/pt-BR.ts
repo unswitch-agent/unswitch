@@ -65,6 +65,7 @@ export const labels = {
   "connector.sensitive.shareEdit": "Conceder a quaisquer destinatários indicados acesso de edição a um arquivo ou pasta, incluindo o conteúdo",
   "connector.sensitive.shareRead": "Conceder a quaisquer destinatários indicados acesso de leitura a um arquivo ou pasta, incluindo o conteúdo",
   "connector.sensitive.stopSharing": "Remover os links de um arquivo ou pasta, ou o acesso de pessoas a eles",
+  "connector.sensitive.thisEvent": "somente este evento",
   "connector.sensitive.trashMail": "Mover mensagens para a lixeira, onde os leitores da pasta podem vê-las",
 } satisfies Record<keyof typeof englishLabels, string>;
 

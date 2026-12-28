@@ -359,7 +359,7 @@ it("reviews an iCloud occurrence and applies its edit only while its listed ETag
     await setImmediate();
     const card = session.current.parts?.find(p => p.type === "approval" && p.status === "pending");
     assert.ok(card && card.type === "approval");
-    assert.match(JSON.stringify(card), /occurrence/i);
+    assert.match(JSON.stringify(card.fields), /only this event, not a whole series/i);
     assert.match(card.details!, /alice@example.test/);
     session.decide({ partId: card.id, decision: "approve" });
     const outcome = await edit;

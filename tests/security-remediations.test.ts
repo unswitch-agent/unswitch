@@ -1253,7 +1253,7 @@ describe("security architecture & policy hardening", () => {
     );
     if (calReview.outcome === "ask") {
       assert.ok(
-        calReview.request.fields.some((f) => /all day/i.test(f.label) && /yes/i.test(f.value)),
+        calReview.request.fields.some((f) => /all day/i.test(f.value)),
         "all_day must be visible in icloud_calendar_create_event review card",
       );
     }

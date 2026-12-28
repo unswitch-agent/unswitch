@@ -22,7 +22,8 @@ export interface Occurrence {
 const MAX_STEPS = 20_000;
 const pad = (value: number) => String(value).padStart(2, "0");
 
-function written(time: ICAL.Time, tzid: unknown): string {
+/** A time from a calendar file, the way an occurrence has it. */
+export function written(time: ICAL.Time, tzid: unknown): string {
   const day = `${String(time.year).padStart(4, "0")}-${pad(time.month)}-${pad(time.day)}`;
   if (time.isDate) return day;
   const { zone } = time;

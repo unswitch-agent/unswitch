@@ -206,6 +206,7 @@ const reviewLabels = new Set(SUPPORTED_LOCALES.flatMap(({ code }) => {
     t("connector.review.note"), t("connector.review.more"), t("connector.review.audience"),
     t("connector.review.sensitive"), t("connector.review.destination"), t("connector.mcp.reference"),
     t("connector.batch.also"), t("connector.batch.allowed"), t("connector.batch.unverified"),
+    t("connector.calendar.event"), t("connector.calendar.when"),
   ].map(label => label.toLowerCase());
 }));
 

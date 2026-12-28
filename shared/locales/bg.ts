@@ -65,6 +65,7 @@ export const labels = {
   "connector.sensitive.shareEdit": "Разрешаване на всички посочени получатели да редактират файл или папка, включително съдържанието ѝ",
   "connector.sensitive.shareRead": "Разрешаване на всички посочени получатели да четат файл или папка, включително съдържанието ѝ",
   "connector.sensitive.stopSharing": "Премахване на връзки към файл или папка или на достъпа на хора до тях",
+  "connector.sensitive.thisEvent": "само това събитие",
   "connector.sensitive.trashMail": "Преместване на съобщения в кошчето, където хората с достъп до папката могат да ги виждат",
 } satisfies Record<keyof typeof englishLabels, string>;
 
