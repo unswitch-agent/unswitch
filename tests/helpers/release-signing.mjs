@@ -15,7 +15,7 @@ export function signManifest(bytes) {
 export function signedCheckout(root) {
   const copy = path.join(root, "checkout");
   for (const file of [
-    "scripts/sync-installers.mjs", "cli/release-install.mjs", "cli/updater.mjs",
+    "scripts/sync-installers.mjs", "cli/release-install.mjs", "cli/updater.mjs", "cli/cuda-runner.mjs", "shared/cuda-runner.mjs",
     "shared/node-support.mjs", "shared/release-signature.mjs", "shared/release-policy.mjs", "shared/tar-safety.mjs", "shared/paths.mjs",
     "server/guest/verify-qemu.mjs", "server/guest/build-inputs.mjs",
     "packaging/toolchain-pins.json", "packaging/mac/node-pin.json", "packaging/windows/common.ps1",

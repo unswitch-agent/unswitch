@@ -1019,9 +1019,11 @@ esac
     assert.equal(macGpu.gpuName, "Apple M3 Pro");
     assert.equal(macGpu.metal, true);
 
-    const cudaGpu = parseNvidiaSmiCsv("NVIDIA GeForce RTX 4070, 12282\n");
-    assert.equal(cudaGpu.gpuName, "NVIDIA GeForce RTX 4070");
-    assert.equal(cudaGpu.vramBytes, 12282 * 1024 * 1024);
+    assert.deepEqual(parseNvidiaSmiCsv("8.9, 580.65.06, NVIDIA GeForce RTX 4070\n"), { name: "NVIDIA GeForce RTX 4070", reason: "setup" });
+    assert.deepEqual(parseNvidiaSmiCsv("8.9, 572.16, NVIDIA GeForce RTX 4070\n"), { name: "NVIDIA GeForce RTX 4070", reason: "old" });
+    assert.deepEqual(parseNvidiaSmiCsv("6.1, 581.10, NVIDIA GeForce GTX 1080\r\n8.6, 581.10, NVIDIA GeForce RTX 3060\r\n"),
+      { name: "NVIDIA GeForce RTX 3060", reason: "setup" }, "a second card that can be used comes first");
+    assert.equal(parseNvidiaSmiCsv("\n"), undefined);
 
     const winGpu = parseWinGpuJson(JSON.stringify([{ Name: "AMD Radeon RX 7800 XT", AdapterRAM: 17179869184 }]));
     assert.equal(winGpu.gpuName, "AMD Radeon RX 7800 XT");

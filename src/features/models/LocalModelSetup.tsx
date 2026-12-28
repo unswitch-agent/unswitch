@@ -5,6 +5,7 @@ import {
   type LocalLlmModelStatus,
   type LocalLlmStatus,
   orderLocalModelsForHardware,
+  type UnusedGpuReason,
 } from "@shared/local-llm";
 import type { ModelInfo } from "@shared/types";
 import { CircleAlert, CircleCheck, Cpu, Download, HardDrive, Loader2, RefreshCw, ShieldCheck, Trash2, X } from "lucide-react";
@@ -19,8 +20,15 @@ function acceleratorName(hw: LocalLlmStatus["hardware"], t: ReturnType<typeof us
   if (hw.accelerator === "metal") return hw.gpuName ? `Metal · ${hw.gpuName}` : "Apple Metal";
   if (hw.accelerator === "cuda") return hw.gpuName ? `CUDA · ${hw.gpuName}` : "NVIDIA CUDA";
   if (hw.accelerator === "vulkan") return hw.gpuName ? `Vulkan · ${hw.gpuName}` : "Vulkan GPU";
-  return hw.unusedGpuName ? t("models.local.gpuUnused", { name: hw.unusedGpuName }) : t("models.local.cpuOnly");
+  return hw.unusedGpu ? t("models.local.gpuUnused", { name: hw.unusedGpu.name }) : t("models.local.cpuOnly");
 }
+
+const unusedGpuMessage: Record<UnusedGpuReason, "models.local.gpuSetup" | "models.local.gpuOld" | "models.local.gpuFailed" | "models.local.gpuUnsupported"> = {
+  setup: "models.local.gpuSetup",
+  old: "models.local.gpuOld",
+  failed: "models.local.gpuFailed",
+  unsupported: "models.local.gpuUnsupported",
+};
 
 function fitBadge(fit: LocalLlmModelStatus["fit"], t: ReturnType<typeof useT>) {
   switch (fit.compatibility) {
@@ -203,6 +211,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
             </dd>
           </div>
         </dl>
+        {hw.unusedGpu && <p className="mt-2.5 text-xs leading-relaxed text-ink-2">{t(unusedGpuMessage[hw.unusedGpu.reason])}</p>}
         {guidance.tier !== "unsupported" && recommendedEntry && (
           <p className="mt-2.5 flex items-start gap-2 rounded-xl bg-accent-soft/60 px-3 py-2 text-xs leading-relaxed text-ink">
             <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden />

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseManifest } from "../shared/release-signature.mjs";
+import { CUDA_ASSET, nvidiaCard, stageCudaRunner } from "./cuda-runner.mjs";
 import { assertSeparateInstall, requireStorageReader, updateSourceCheckout, releaseAssets, publishRelease } from "./release-install.mjs";
 import { verifyQemuBundle } from "../server/guest/verify-qemu.mjs";
 import {
@@ -153,6 +154,59 @@ async function fetchManifest({
   return check;
 }
 
+/**
+ * Adds the local model program for NVIDIA cards to a staged release, on a computer with a card that can use it.
+ * Models run on the processor without it, so a problem here is reported and never stops the installation.
+ */
+export async function addCudaRunner({
+  stageDir,
+  installRoot,
+  manifestBaseUrl,
+  version,
+  release,
+  fetchImpl = globalThis.fetch,
+  allowLoopbackForTest = false,
+  platform = process.platform,
+  arch = process.arch,
+  nvidiaTools,
+}) {
+  if (platform !== "linux" || arch !== "x64" || process.env.UNSWITCH_SKIP_GPU === "1") return "skipped";
+  const card = nvidiaCard(nvidiaTools);
+  if (card === "none") return "skipped";
+  if (card === "old") {
+    console.log("==> Local models will run on the processor. The graphics card needs a GTX 16, RTX 20 or newer model and NVIDIA driver 580 or newer.");
+    return "skipped";
+  }
+  try {
+    const base = manifestBaseUrl.replace(/\/$/, "");
+    const { manifest, sumsText } = release ?? await fetchRelease(base, version, { fetchImpl, allowLoopbackForTest });
+    const [asset] = releaseAssets(manifest, sumsText, platform, arch, false, [CUDA_ASSET]);
+    if (!asset) return "skipped";
+    const result = await stageCudaRunner({
+      stageDir,
+      installRoot,
+      sha256: asset.sha256,
+      download: async (file) => {
+        console.log(`==> Downloading ${asset.file} for your NVIDIA graphics card (about 570 MB). This can take several minutes.`);
+        await downloadCheckedToFile(`${base}/${asset.file}`, file, fetchImpl, allowLoopbackForTest);
+        verifyFileSha256(file, asset.sha256);
+      },
+    });
+    console.log("==> Local models can use your NVIDIA graphics card.");
+    return result;
+  } catch (err) {
+    console.warn(`Warning: could not add NVIDIA graphics card support, so local models will run on the processor. Run setup again to retry. ${err instanceof Error ? err.message : err}`);
+    return "failed";
+  }
+}
+
+async function fetchRelease(base, version, options) {
+  const { manifest } = await fetchManifest({ ...options, requestedVersion: version, manifestUrl: `${base}/release-manifest.json` });
+  const sums = await fetchChecked(`${base}/SHA256SUMS.txt`, options.fetchImpl, options.allowLoopbackForTest);
+  if (!sums.ok) throw new Error(`Failed to fetch SHA256SUMS.txt (HTTP ${sums.status})`);
+  return { manifest, sumsText: await sums.text() };
+}
+
 function listAndExtractTar(archivePath, destDir) {
   assertSafeTarArchive(archivePath);
   fs.mkdirSync(destDir, { recursive: true, mode: 0o755 });
@@ -187,6 +241,7 @@ export async function performUpdate({
   skipNpmInstall = false,
   skipIconRefresh = false,
   managedWsl,
+  nvidiaTools,
   onBeforePublish,
 } = {}) {
   if (!installRoot) throw new Error("installRoot is required.");
@@ -315,6 +370,11 @@ export async function performUpdate({
         stdio: "inherit",
       });
     }
+
+    await addCudaRunner({
+      stageDir, installRoot, manifestBaseUrl: assetBase, release: { manifest: check.manifest, sumsText },
+      fetchImpl, allowLoopbackForTest, platform, arch, nvidiaTools,
+    });
 
     if (onBeforePublish) await onBeforePublish();
 

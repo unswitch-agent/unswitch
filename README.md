@@ -126,6 +126,8 @@ Windows automatically refreshes the managed WSL guest from the signed release ar
 
 When you reinstall while Unswitch is running, the installer restarts it in the background and verifies the new build and file worker. This also applies when the version number stays the same. A stopped app stays stopped. On macOS and Linux, `unswitch status` shows whether the running build matches the installed one.
 
+On Linux and Windows, setup adds about 570 MB for local models when it finds a supported NVIDIA graphics card (GTX 16, RTX 20 or newer, driver 580 or newer). To skip it on Linux, set `UNSWITCH_SKIP_GPU=1` for the install command. On Windows, run `$env:UNSWITCH_SKIP_GPU = '1'` first.
+
 To install directly from a local clone on your machine:
 - **macOS & Linux** (prebuilt releases cover `darwin-arm64`, `linux-x64`, and Windows `wsl-x64`; pass `--from-source` on `darwin-x64` or `linux-arm64`): `sh ./install.sh --local-repo /path/to/unswitch`
 - **Windows (PowerShell):** `.\install.ps1 -LocalRepo C:\path\to\unswitch`
@@ -162,7 +164,7 @@ npm run build
 npm start
 ```
 
-- **Optional native builds from source:** Run `npm run build:local-llm` to enable local offline chat models (`llama-server`) and `npm run build:reviewer` to enable the optional **Local privacy check** (`Settings → Privacy and security`).
+- **Optional native builds from source:** Run `npm run build:local-llm` to enable local offline chat models (`llama-server`), then `npm run build:local-llm:cuda` on Linux with the CUDA 13.5 toolkit to also use an NVIDIA graphics card, and `npm run build:reviewer` to enable the optional **Local privacy check** (`Settings → Privacy and security`).
 - **Pairing:** On startup, open the printed `http://localhost:8787/#k=…` link in your browser once to pair your browser session (see [SECURITY.md](SECURITY.md)).
 - **Development mode:** `npm run dev` serves the UI on `http://127.0.0.1:5173` and the runtime on `http://127.0.0.1:8787`.
 - **Checks & tests:** `npm run check`, `npm test`, and `npm run build`.
@@ -172,7 +174,7 @@ npm start
 
 | Capability | How it works |
 |---|---|
-| **AI Models** | Connect **OpenRouter** (Zero Data Retention routing by default), **ChatGPT**, **Claude** (API key or local Claude Code CLI), **Google Gemini**, **Mistral** (Studio API key), or **Local offline models** (`llama-server` with hardware fit guidance). |
+| **AI Models** | Connect **OpenRouter** (Zero Data Retention routing by default), **ChatGPT**, **Claude** (API key or local Claude Code CLI), **Google Gemini**, **Mistral** (Studio API key), or **Local offline models** (`llama-server` with hardware fit guidance, on Apple Metal, an NVIDIA card with CUDA 13, or the processor). |
 | **Connected Apps** | Search Connections by app, account or purpose. Connect Gmail, Outlook, Google Calendar/Docs/Sheets/Slides/Drive, OneDrive, Slack, Notion, [Google Meet, Microsoft Teams and Zoom](docs/connecting-apps.md#meetings-and-teams-chats) or **Other apps** through Composio. Connect **iCloud Mail/Calendar/Drive**, **Proton Mail Bridge** and **Yahoo Mail** directly from this computer. |
 | **[Direct mail and calendars](docs/connecting-apps.md#direct-mail-and-calendars)** | Add multiple mailboxes under **IMAP / SMTP**. Gmail and Outlook settings fill in automatically. Under **CalDAV → Calendar provider**, choose Google Calendar, Outlook, iCloud, Fastmail, Yahoo, Nextcloud or another server. Unswitch fills in known calendar paths. Google sign-in depends on the build. Outlook needs a DavMail site. Other servers can use automatic discovery by hostname. |
 | **[Mac Calendar](docs/connecting-apps.md#mac-calendar)** | On supported Macs, connect calendars already in Apple Calendar, including Google and Outlook. Confirm each calendar on the Mac. List events and create, edit or delete individual personal events. macOS manages sign-in. |

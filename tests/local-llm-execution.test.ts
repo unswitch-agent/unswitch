@@ -23,9 +23,13 @@ import { buildSystemPrompt, buildTurnContext } from "../server/engine/prompt.ts"
 import { ToolCatalog } from "../server/engine/tool-catalog.ts";
 import { RunSession, type SystemPromptSection } from "../server/engine/session.ts";
 import { FILE_TOOLS } from "../server/files/tools.ts";
-import { buildLlamaServerArgs, LocalLlmService, resolveLocalContextSize, resolveLocalIdleUnloadMs } from "../server/local-llm/service.ts";
+import {
+  LocalLlmRequestError, LocalLlmService, type LocalLlmTestServerFactory, resolveLocalContextSize,
+  resolveLocalIdleUnloadMs,
+} from "../server/local-llm/service.ts";
 import { buildLocalOpenAiPayload, extractLocalLlmErrorDiagnostics } from "../server/local-llm/openai-payload.ts";
-import { hardwareForRunner, inspectLocalHardware, listRunnerDevices } from "../server/local-llm/hardware.ts";
+import { buildLlamaServerArgs } from "../server/local-llm/server-args.ts";
+import { hardwareWithCard, hardwareWithoutCard, inspectLocalHardware, largestCard, listCudaDevices, locateCudaRunner } from "../server/local-llm/hardware.ts";
 import { streamLocalCompletionOverSocket } from "../server/local-llm/sse-stream.ts";
 import { captureWeightsIdentity, verifyWeightsUnchanged } from "../server/models/weights-lock.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
@@ -42,6 +46,7 @@ import {
   recommendedLocalModelId,
   type HardwareProfile,
 } from "../shared/local-llm.ts";
+import { CUDA_FILES } from "../shared/cuda-runner.mjs";
 import type { Chat, ModelInfo } from "../shared/types.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
@@ -1672,7 +1677,7 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "pipe"] });
     t.after(() => child.kill("SIGKILL"));
     const server: NonNullable<LocalLlmService["active"]> = {
-      spec: LOCAL_LLM_CATALOG[0]!, weightsPath: "", weightsIdentity: { dev: 0, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0, uid: 0 },
+      spec: LOCAL_LLM_CATALOG[0]!, hardware: { ...makeHw(32, "cuda"), gpuDevice: "CUDA0" }, weightsPath: "", weightsIdentity: { dev: 0, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0, uid: 0 },
       socketPath: path.join(socketDir, "s.sock"), socketDir, child, stderrTail: [], exited: false,
       idleTimer: setTimeout(() => undefined, 0), idleUnloadMs: 60_000,
     };
@@ -1682,6 +1687,7 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     await once(child, "exit");
     assert.equal(service["active"], null);
     assert.match(server.exitError?.message ?? "", /SIGKILL/);
+    assert.equal(await service["card"]["asked"]?.card, null, "after a crash on the graphics card, the next start uses the processor");
     assert.equal(fs.existsSync(socketDir), false);
   });
 
@@ -1709,22 +1715,131 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     assert.equal(service["active"], null);
   });
 
-  it("counts a graphics card only when the runner can use it", () => {
-    const { gpuName: _name, ...profile } = makeHw(64);
-    const card: HardwareProfile = { ...profile, platform: "linux", arch: "x64", accelerator: "cuda", gpuName: "NVIDIA GeForce RTX 4090", vramBytes: 24 * GiB };
-    const onCard = "Available devices:\n  CUDA0: NVIDIA GeForce RTX 4090 (24564 MiB, 24210 MiB free)\n";
-    assert.deepEqual(hardwareForRunner(card, onCard), card);
-    for (const listed of ["", "Available devices:\n", "Available devices:\n  (none)\n", "Available devices:\n  BLAS: OpenBLAS (0 MiB, 0 MiB free)\n"]) {
-      assert.deepEqual(hardwareForRunner(card, listed), { ...profile, platform: "linux", arch: "x64", accelerator: "cpu", unusedGpuName: "NVIDIA GeForce RTX 4090" }, listed);
-    }
-    assert.equal(assessLocalHardwareRecommendation(hardwareForRunner(card, "")).tier, "cpu-only");
-  });
+  describe("on an NVIDIA card", () => {
+    const { gpuName: _name, ...computer } = makeHw(64);
+    const found: HardwareProfile = {
+      ...computer, platform: "linux", arch: "x64", accelerator: "cpu", unifiedMemory: false,
+      unusedGpu: { name: "NVIDIA GeForce RTX 4090", reason: "setup" },
+    };
+    const card = { gpuDevice: "CUDA1", gpuName: "NVIDIA GeForce RTX 4090", vramBytes: 24_564 * 1024 ** 2 };
+    const onCard = hardwareWithCard(found, card);
+    const spec = LOCAL_LLM_CATALOG[0]!;
 
-  it("asks the runner for its devices without a model", { skip: process.platform === "win32" }, async (t) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-devices-"));
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    // Stands in for the runner: it runs in the same sandbox, and answers with what it was asked.
-    assert.equal(await listRunnerDevices("/bin/echo", dir), "--list-devices\n");
+    function serviceWith(t: TestContext, testServer: LocalLlmTestServerFactory) {
+      const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-card-")));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      const service = new LocalLlmService(dir, () => assert.fail("unexpected download"), undefined, { testServer });
+      t.after(() => service.shutdown());
+      return service;
+    }
+
+    it("uses the card with the most memory that the program lists", () => {
+      const listed = [
+        "Available devices:",
+        "  CUDA0: NVIDIA GeForce GTX 1660 (6144 MiB, 5500 MiB free)",
+        "  CUDA1: NVIDIA GeForce RTX 4090 (24564 MiB, 24210 MiB free)",
+        "  BLAS: OpenBLAS (0 MiB, 0 MiB free)", "",
+      ].join("\n");
+      assert.deepEqual(largestCard(listed), card);
+      for (const none of ["", "Available devices:\n", "Available devices:\n  (none)\n", "  BLAS: OpenBLAS (0 MiB, 0 MiB free)\n"]) {
+        assert.equal(largestCard(none), null, none);
+      }
+      assert.equal(onCard.accelerator, "cuda");
+      assert.equal(onCard.unusedGpu, undefined);
+      assert.notEqual(assessLocalHardwareRecommendation(onCard).tier, "cpu-only");
+    });
+
+    it("counts a card that did not start as unused, and says why", () => {
+      const without: HardwareProfile = { ...found, unusedGpu: { name: "NVIDIA GeForce RTX 4090", reason: "failed" } };
+      assert.deepEqual(hardwareWithoutCard(onCard), without);
+      assert.deepEqual(hardwareWithoutCard(found), without);
+      const old: HardwareProfile = { ...found, unusedGpu: { name: "NVIDIA GeForce GTX 1080", reason: "old" } };
+      assert.deepEqual(hardwareWithoutCard(old), old);
+      assert.equal(assessLocalHardwareRecommendation(without).tier, "cpu-only");
+    });
+
+    it("tells the program which card to use, and lets it leave out what does not fit", () => {
+      const args = buildLlamaServerArgs(spec, "/weights.gguf", "/tmp/s.sock", onCard);
+      assert.equal(args[args.indexOf("--device") + 1], "CUDA1");
+      assert.equal(args[args.indexOf("-ngl") + 1], "auto");
+      const processor = buildLlamaServerArgs(spec, "/weights.gguf", "/tmp/s.sock", hardwareWithoutCard(onCard));
+      assert.equal(processor.includes("--device"), false);
+      assert.equal(processor[processor.indexOf("-ngl") + 1], "0");
+    });
+
+    it("finds the program only when it is complete and nobody else can change it", { skip: process.platform === "win32" }, (t) => {
+      const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-cuda-")));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      assert.equal(locateCudaRunner(path.join(dir, "missing")), null);
+      for (const name of CUDA_FILES) fs.writeFileSync(path.join(dir, name), "", { mode: name === "llama-server" ? 0o755 : 0o644 });
+      assert.equal(locateCudaRunner(dir), path.join(dir, "llama-server"));
+      const library = path.join(dir, "libcublas.so.13");
+      fs.chmodSync(library, 0o666);
+      assert.equal(locateCudaRunner(dir), null);
+      fs.rmSync(library);
+      assert.equal(locateCudaRunner(dir), null);
+    });
+
+    it("asks the program for its devices without a model", { skip: process.platform === "win32" }, async (t) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-devices-"));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      // Stands in for the program: it runs in the same sandbox, and answers with what it was asked.
+      assert.equal(await listCudaDevices("/bin/echo", dir), "--list-devices\n");
+    });
+
+    it("runs the model on the processor when the card does not start, and leaves the card alone for a while", async (t) => {
+      const mock = await startUnixMockLlmServer(t, () => assert.fail("unexpected request"));
+      const tried: HardwareProfile[] = [];
+      const service = serviceWith(t, async (_spec, hardware) => {
+        tried.push(hardware);
+        if (hardware.gpuDevice) throw new Error("CUDA error: out of memory");
+        return mock.handle;
+      });
+      const server = await service["ensureRunning"](spec, onCard, new AbortController().signal);
+      assert.deepEqual(tried.map((hardware) => hardware.accelerator), ["cuda", "cpu"]);
+      assert.equal(server.hardware.accelerator, "cpu");
+      assert.equal(service["active"], server);
+      const paused = service["card"]["asked"]!;
+      assert.equal(await paused.card, null);
+      assert.ok(paused.askAgainAt > Date.now() + 5 * 60_000 && paused.askAgainAt < Date.now() + 15 * 60_000);
+      // The next message uses the running server, whatever the computer's profile is by then.
+      assert.equal(await service["ensureRunning"](spec, onCard, new AbortController().signal), server);
+      assert.equal(tried.length, 2);
+    });
+
+    it("does not blame the card for a missing model or a cancelled start", async (t) => {
+      const cancelled = new AbortController();
+      for (const [signal, fail] of [
+        [new AbortController().signal, () => new LocalLlmRequestError("missing", { errorType: "weights_unavailable", reasonCategory: "local_unavailable" })],
+        [cancelled.signal, () => { cancelled.abort(); return new Error("cancelled"); }],
+      ] as const) {
+        let tries = 0;
+        const service = serviceWith(t, async () => { tries++; throw fail(); });
+        await assert.rejects(service["ensureRunning"](spec, onCard, signal));
+        assert.equal(tries, 1);
+        assert.equal(service["card"]["asked"], undefined);
+      }
+    });
+
+    it("waits longer for a model that is being copied to the card", { skip: process.platform === "win32" }, async (t) => {
+      const dir = fs.realpathSync(fs.mkdtempSync("/tmp/usw-local-load-"));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      let asked = 0;
+      const health = http.createServer((_req, res) => { res.writeHead(++asked % 5 ? 503 : 200).end(); });
+      const socketPath = path.join(dir, "s.sock");
+      await new Promise<void>((resolve) => health.listen(socketPath, resolve));
+      t.after(() => health.close());
+      const service = serviceWith(t, () => assert.fail("unexpected start"));
+      let now = Date.now();
+      t.mock.method(Date, "now", () => (now += 30_000));
+      const wait = (hardware: HardwareProfile) => service["waitHealthy"](
+        { hardware, socketPath, exited: false, stderrTail: [] } as unknown as Parameters<LocalLlmService["waitHealthy"]>[0],
+        new AbortController().signal,
+      );
+      await wait(onCard);
+      assert.equal(asked, 5);
+      await assert.rejects(wait(found), /Timed out/);
+    });
   });
 
   it("pads reasoning budget message, preserves visible headroom, keeps intra-turn thinking, supports continue_final_message, parses cached_tokens, enforces stall timeout, and preempts low-priority calls", async (t) => {

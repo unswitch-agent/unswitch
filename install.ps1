@@ -1678,6 +1678,7 @@ check_storage reader "$src"
 set -eu
 relVer="$1"
 installMode="${2:-archive}"
+gpuBase="${3:-}"
 base="/opt/unswitch/app"
 check_storage separate
 mkdir -p "$base/releases"
@@ -1709,6 +1710,11 @@ if [ "$installMode" = "local-repo" ] && [ -f package-lock.json ] && [ -d src ]; 
   ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --omit=dev --prefer-offline --no-audit --no-fund
 elif [ -f package-lock.json ]; then
   ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --omit=dev --no-audit --no-fund
+fi
+# Local models can use an NVIDIA card with this. Releases before it was published have no such step.
+if [ -n "$gpuBase" ] && [ -f cli/add-cuda-runner.mjs ]; then
+  /usr/bin/node cli/add-cuda-runner.mjs "$stage" "$base" "$gpuBase" "v$relVer" ||
+    echo "Warning: could not check for an NVIDIA graphics card. Local models will run on the processor." >&2
 fi
 if [ -e "$final" ]; then
   publish="$base/releases/${relVer}.r$(date -u +%s).$$"
@@ -1761,6 +1767,7 @@ mv "$stage" "$publish"
             }
         }
         Write-Host "==> Installing and building Unswitch v$relVer inside WSL 2"
+        $gpuBase = if ($installMode -eq 'archive' -and $env:UNSWITCH_SKIP_GPU -ne '1') { $ReleaseBase } else { '' }
         try {
             $stageHelpers = @'
 set -eu
@@ -1777,7 +1784,7 @@ test -x "$helpers/local-llm/build/llama-server"
             } else {
                 Invoke-WslScript -User 'unswitch' -Script $stageHelpers -ScriptArgs @('no') -ErrorMessage 'Failed clearing old local AI model programs inside WSL 2'
             }
-            Invoke-WslScript -User 'unswitch' -Script ($storageGuard + "`n" + $installShellScript) -ScriptArgs @($relVer, $installMode) -StdinFile $appArchive -ErrorMessage 'Failed installing Unswitch inside WSL 2'
+            Invoke-WslScript -User 'unswitch' -Script ($storageGuard + "`n" + $installShellScript) -ScriptArgs @($relVer, $installMode, $gpuBase) -StdinFile $appArchive -ErrorMessage 'Failed installing Unswitch inside WSL 2'
         } catch {
             if ($swappedPrebuiltGuest) { Restore-WslPrebuiltGuestRollback }
             throw

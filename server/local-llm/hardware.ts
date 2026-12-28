@@ -4,12 +4,18 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { CUDA_LIBRARIES, NVIDIA_SMI_PATHS, runsCuda } from "../../shared/cuda-runner.mjs";
 import type { HardwareProfile } from "../../shared/local-llm.ts";
 import { wrapLocalLlmCommand } from "../security/process-sandbox.ts";
-import { verifyPackagedBinary } from "../security/sealed-binary.ts";
+import { resolveTrustedExecutable, trustedBinaryFile, verifyPackagedBinary } from "../security/sealed-binary.ts";
+import { scrubLogMessage } from "../store/private.ts";
 
 const exec = promisify(execFile);
+
+/** How long the processor is used after the card did not start. */
+const CARD_RETRY_MS = 10 * 60_000;
 
 /** Pure parser for macOS `system_profiler SPDisplaysDataType -json` output. */
 export function parseMacDisplaysJson(raw: string): { gpuName?: string; vramBytes?: number; metal?: boolean } {
@@ -41,15 +47,28 @@ export function parseMacDisplaysJson(raw: string): { gpuName?: string; vramBytes
   return {};
 }
 
-/** Pure parser for `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits`. */
-export function parseNvidiaSmiCsv(raw: string): { gpuName?: string; vramBytes?: number } {
-  const firstLine = raw.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
-  if (!firstLine) return {};
-  const parts = firstLine.split(",").map((s) => s.trim());
-  const gpuName = parts[0] || undefined;
-  const mib = parts[1] ? Number(parts[1]) : NaN;
-  const vramBytes = Number.isFinite(mib) && mib > 0 ? Math.round(mib * 1024 * 1024) : undefined;
-  return { gpuName, vramBytes };
+type UnusedGpu = NonNullable<HardwareProfile["unusedGpu"]>;
+
+/** Pure parser for `nvidia-smi --query-gpu=compute_cap,driver_version,name --format=csv,noheader`. Prefers a card that can be used. */
+export function parseNvidiaSmiCsv(raw: string): UnusedGpu | undefined {
+  const cards = raw.split(/\r?\n/).filter((line) => line.trim()).map((line): UnusedGpu => {
+    const [capability = "", driver = "", ...name] = line.split(",").map((part) => part.trim());
+    return { name: name.join(", "), reason: runsCuda(capability, driver) ? "setup" : "old" };
+  });
+  return cards.find((card) => card.reason === "setup") ?? cards[0];
+}
+
+/** The NVIDIA card this computer has, according to the driver's own tool. */
+async function nvidiaCard(tool: string, env?: NodeJS.ProcessEnv): Promise<UnusedGpu | undefined> {
+  const ask = async (fields: string) =>
+    (await exec(tool, [`--query-gpu=${fields}`, "--format=csv,noheader"], { env, timeout: 5000 })).stdout;
+  try {
+    return parseNvidiaSmiCsv(await ask("compute_cap,driver_version,name"));
+  } catch {
+    // An old driver does not know the first field.
+    const name = await ask("name").then((out) => out.trim().split(/\r?\n/)[0], () => "");
+    return name ? { name, reason: "old" } : undefined;
+  }
 }
 
 /** Pure parser for `Win32_VideoController` JSON array/object output. */
@@ -90,35 +109,93 @@ export function freeDiskSpaceBytes(targetDir: string): number {
   }
 }
 
-/** Asks the runner, confined as it is when it runs a model, which devices it can use. */
-export async function listRunnerDevices(binary: string, dataDir: string): Promise<string> {
+/** The program for NVIDIA cards, which setup adds on Linux and in WSL when it finds one. */
+export function locateCudaRunner(dir = fileURLToPath(new URL("./build/cuda", import.meta.url))): string | null {
+  try {
+    if (!CUDA_LIBRARIES.every((name) => trustedBinaryFile(path.join(dir, name)))) return null;
+  } catch {
+    return null;
+  }
+  return resolveTrustedExecutable([path.join(dir, "llama-server")], { allowedBasenames: new Set(["llama-server"]) });
+}
+
+/** Runs the program for NVIDIA cards, confined as it is when it runs a model, and returns the devices it lists. */
+export async function listCudaDevices(binary: string, dataDir: string): Promise<string> {
   const verified = await verifyPackagedBinary(binary, "local-llm.sha256", "com.unswitch.local-llm");
   if (!verified) throw new Error("Local LLM binary verification failed.");
+  if (!fs.existsSync("/dev/dxg") && !fs.existsSync("/dev/nvidia-uvm")) {
+    // A program that uses CUDA first after a restart has the driver create this device. A confined one cannot.
+    await exec("/usr/bin/nvidia-modprobe", ["-c=0", "-u"], { env: { PATH: "/usr/bin:/bin" }, timeout: 10_000 }).catch(() => undefined);
+  }
   const socketDir = fs.mkdtempSync(path.join(os.tmpdir(), "usw-llm-"));
   try {
-    const { command, args, env } = wrapLocalLlmCommand(verified, ["--list-devices"], {}, { socketDir, dataDir });
-    const { stdout } = await exec(command, args, { cwd: socketDir, env, timeout: 15_000 });
+    const { command, args, env } = wrapLocalLlmCommand(verified, ["--list-devices"], {}, { socketDir, dataDir, card: true });
+    const { stdout, stderr } = await exec(command, args, { cwd: socketDir, env, timeout: 30_000 });
+    // The program ends well without a card, and only its messages say what CUDA reported.
+    if (!largestCard(stdout)) console.warn("[local-llm] the graphics card program found no card:", scrubLogMessage(stderr.trim().slice(-600)));
     return stdout;
   } finally {
     fs.rmSync(socketDir, { recursive: true, force: true });
   }
 }
 
-/**
- * The profile without its graphics card, unless the runner lists a device with memory of its own, for example
- * `  CUDA0: NVIDIA GeForce RTX 4090 (24564 MiB, 24210 MiB free)`. A math library is listed with 0 MiB.
- * The card's name is kept, so a person can see that it was found and is not in use.
- */
-export function hardwareForRunner(found: HardwareProfile, listed: string): HardwareProfile {
-  if (/^\s+\w+: .*\([1-9]\d* MiB, \d+ MiB free\)\s*$/m.test(listed)) return found;
-  const { gpuName, vramBytes: _memory, ...rest } = found;
-  return { ...rest, accelerator: "cpu", ...(gpuName ? { unusedGpuName: gpuName } : {}) };
+type LocalCard = Required<Pick<HardwareProfile, "gpuDevice" | "gpuName" | "vramBytes">>;
+
+/** The card with the most memory in a listing like `  CUDA0: NVIDIA GeForce RTX 4090 (24564 MiB, 24210 MiB free)`. */
+export function largestCard(listed: string): LocalCard | null {
+  let largest: LocalCard | null = null;
+  for (const [, gpuDevice = "", gpuName = "", mib] of listed.matchAll(/^\s+(CUDA\d+): (.+) \((\d+) MiB, \d+ MiB free\)\s*$/gm)) {
+    const vramBytes = Number(mib) * 1024 * 1024;
+    if (vramBytes > (largest?.vramBytes ?? 0)) largest = { gpuDevice, gpuName, vramBytes };
+  }
+  return largest;
+}
+
+/** This computer with local models on the card. */
+export function hardwareWithCard({ unusedGpu: _unused, ...found }: HardwareProfile, card: LocalCard): HardwareProfile {
+  return { ...found, accelerator: "cuda", ...card };
+}
+
+/** This computer with local models on the processor, because the card did not start. */
+export function hardwareWithoutCard({ gpuDevice: _device, gpuName, vramBytes: _memory, ...found }: HardwareProfile): HardwareProfile {
+  const name = gpuName ?? found.unusedGpu?.name;
+  const reason = found.unusedGpu?.reason === "old" ? "old" : "failed";
+  return { ...found, accelerator: "cpu", ...(name ? { unusedGpu: { name, reason } } : {}) };
+}
+
+/** The NVIDIA card as local models can use it, on Linux and in WSL. */
+export class NvidiaCard {
+  private asked?: { card: Promise<LocalCard | null>; askAgainAt: number };
+
+  constructor(private readonly dataDir: string) {}
+
+  /** The profile with the card when the program for it lists one, else as it was found. */
+  async addTo(found: HardwareProfile): Promise<HardwareProfile> {
+    const program = process.platform === "linux" ? locateCudaRunner() : null;
+    if (!program) return found;
+    if (!this.asked || Date.now() >= this.asked.askAgainAt) {
+      const asked = { askAgainAt: Infinity, card: listCudaDevices(program, this.dataDir).then(largestCard).catch((err) => {
+        console.warn("[local-llm] could not ask the graphics card program for its devices:", scrubLogMessage(err));
+        return null;
+      }) };
+      this.asked = asked;
+      void asked.card.then((card) => { if (!card) asked.askAgainAt = Date.now() + CARD_RETRY_MS; });
+    }
+    const card = await this.asked.card;
+    return card ? hardwareWithCard(found, card) : hardwareWithoutCard(found);
+  }
+
+  /** Leaves the card alone for a while, after it did not start or stopped. */
+  pause(): void {
+    this.asked = { card: Promise.resolve(null), askAgainAt: Date.now() + CARD_RETRY_MS };
+  }
 }
 
 interface StaticHardwareProbe {
   cpuModel: string;
   accelerator: HardwareProfile["accelerator"];
   gpuName?: string;
+  unusedGpu?: UnusedGpu;
   discreteVramBytes?: number;
   unifiedMemory: boolean;
 }
@@ -133,6 +210,7 @@ async function runStaticHardwareProbe(): Promise<StaticHardwareProbe> {
 
   let accelerator: HardwareProfile["accelerator"] = "cpu";
   let gpuName: string | undefined;
+  let unusedGpu: UnusedGpu | undefined;
   let discreteVramBytes: number | undefined;
   let unifiedMemory = false;
 
@@ -163,23 +241,11 @@ async function runStaticHardwareProbe(): Promise<StaticHardwareProbe> {
     }
     if (arch === "arm64" && !gpuName) gpuName = cpuModel;
   } else if (platform === "linux") {
-    // On Windows, WSL puts the Windows driver's own tool in the last location.
-    const smiPath = ["/usr/bin/nvidia-smi", "/usr/local/cuda/bin/nvidia-smi", "/usr/lib/wsl/lib/nvidia-smi"].find((p) => fs.existsSync(p));
-    if (smiPath) {
-      try {
-        const { stdout } = await exec(smiPath, ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"], {
-          env: { PATH: "/usr/bin:/bin" },
-          timeout: 2000,
-        });
-        const parsed = parseNvidiaSmiCsv(stdout);
-        if (parsed.gpuName) {
-          accelerator = "cuda";
-          gpuName = parsed.gpuName;
-          discreteVramBytes = parsed.vramBytes;
-        }
-      } catch { /* Fall through to Vulkan/CPU. */ }
-    }
-    if (accelerator === "cpu") {
+    // A card counts as unused until the program for it has listed it. See `NvidiaCard`.
+    const smiPath = NVIDIA_SMI_PATHS.find((p) => fs.existsSync(p));
+    if (smiPath) unusedGpu = await nvidiaCard(smiPath, { PATH: "/usr/bin:/bin" });
+    if (unusedGpu && arch !== "x64") unusedGpu.reason = "unsupported";
+    if (!unusedGpu) {
       const vulkanPath = ["/usr/bin/vulkaninfo", "/usr/local/bin/vulkaninfo"].find((p) => fs.existsSync(p));
       if (vulkanPath) {
         try {
@@ -187,11 +253,8 @@ async function runStaticHardwareProbe(): Promise<StaticHardwareProbe> {
             env: { PATH: "/usr/bin:/bin" },
             timeout: 2000,
           });
-          const match = /deviceName\s*=\s*(.+)/i.exec(stdout);
-          if (match?.[1]?.trim()) {
-            accelerator = "vulkan";
-            gpuName = match[1].trim();
-          }
+          const name = /deviceName\s*=\s*(.+)/i.exec(stdout)?.[1]?.trim();
+          if (name) unusedGpu = { name, reason: "unsupported" };
         } catch { /* Fall through to CPU. */ }
       }
     }
@@ -202,20 +265,8 @@ async function runStaticHardwareProbe(): Promise<StaticHardwareProbe> {
       path.join(winRoot, "System32", "nvidia-smi.exe"),
       path.join(programFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe"),
     ].find((p) => fs.existsSync(p));
-    if (smiPath) {
-      try {
-        const { stdout } = await exec(smiPath, ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"], {
-          timeout: 2000,
-        });
-        const parsed = parseNvidiaSmiCsv(stdout);
-        if (parsed.gpuName) {
-          accelerator = "cuda";
-          gpuName = parsed.gpuName;
-          discreteVramBytes = parsed.vramBytes;
-        }
-      } catch { /* Fall through to WMI/CPU. */ }
-    }
-    if (accelerator === "cpu") {
+    if (smiPath) unusedGpu = await nvidiaCard(smiPath);
+    if (!unusedGpu) {
       const psPath = path.join(winRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
       if (fs.existsSync(psPath)) {
         try {
@@ -224,21 +275,20 @@ async function runStaticHardwareProbe(): Promise<StaticHardwareProbe> {
             ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Json"],
             { timeout: 2500 },
           );
-          const parsed = parseWinGpuJson(stdout);
-          if (parsed.gpuName && !/microsoft basic/i.test(parsed.gpuName)) {
-            accelerator = "vulkan";
-            gpuName = parsed.gpuName;
-            discreteVramBytes = parsed.vramBytes;
-          }
+          const { gpuName: name } = parseWinGpuJson(stdout);
+          if (name && !/microsoft basic/i.test(name)) unusedGpu = { name, reason: "unsupported" };
         } catch { /* Fall through to CPU. */ }
       }
     }
+    // Local models run in WSL, never in Windows itself.
+    if (unusedGpu) unusedGpu.reason = "unsupported";
   }
 
   return {
     cpuModel,
     accelerator,
     ...(gpuName ? { gpuName } : {}),
+    ...(unusedGpu ? { unusedGpu } : {}),
     ...(discreteVramBytes ? { discreteVramBytes } : {}),
     unifiedMemory,
   };
@@ -269,6 +319,7 @@ export async function inspectLocalHardware(cacheDir: string): Promise<HardwarePr
     freeDiskBytes,
     accelerator: probe.accelerator,
     ...(probe.gpuName ? { gpuName: probe.gpuName } : {}),
+    ...(probe.unusedGpu ? { unusedGpu: probe.unusedGpu } : {}),
     ...(vramBytes ? { vramBytes } : {}),
     unifiedMemory: probe.unifiedMemory,
   };

@@ -274,6 +274,27 @@ describe("Harness 4: Sandbox wrapper registry, rule order, guest bwrap parity, l
     assert.equal(runtimeBwrap.includes("--share-net"), false, "runtime bwrap must NOT pass --share-net");
   });
 
+  it("gives a graphics card only to the local model program made for it", () => {
+    const opts = { env: { LANG: "C" }, weightsReal: "/models/m.gguf", socketDirReal: "/tmp/usw-llm-1" };
+    const binds = (args: string[], flag: string) => args.flatMap((arg, i) => (arg === flag ? [`${args[i + 1]} ${args[i + 2]}`] : []));
+    const setenv = (args: string[]) => Object.fromEntries(args.flatMap((arg, i) => (arg === "--setenv" ? [[args[i + 1], args[i + 2]]] : [])));
+
+    const ordinary = sandbox.buildLocalLlmBwrapArgs("/app/build/llama-server", ["-m", "/models/m.gguf"], opts);
+    assert.deepEqual(binds(ordinary, "--dev-bind"), []);
+    assert.deepEqual(ordinary.slice(ordinary.lastIndexOf("--")), ["--", "/llama-server", "-m", "/models/m.gguf"]);
+    assert.equal(setenv(ordinary).LD_LIBRARY_PATH, undefined);
+
+    for (const cardDevices of [["/dev/dxg"], ["/dev/nvidia0", "/dev/nvidia1", "/dev/nvidiactl", "/dev/nvidia-uvm"]]) {
+      const card = sandbox.buildLocalLlmBwrapArgs("/app/build/cuda/llama-server", ["--list-devices"], { ...opts, cardDevices });
+      assert.deepEqual(binds(card, "--dev-bind"), cardDevices.map((device) => `${device} ${device}`));
+      assert.ok(binds(card, "--ro-bind").includes("/app/build/cuda /cuda"));
+      assert.deepEqual(binds(card, "--bind"), ["/tmp/usw-llm-1 /tmp/usw-llm-1"], "only the socket folder can be written to");
+      assert.deepEqual(card.slice(card.lastIndexOf("--")), ["--", "/cuda/llama-server", "--list-devices"]);
+      assert.equal(setenv(card).LD_LIBRARY_PATH, "/cuda:/usr/lib/wsl/lib");
+      assert.ok(card.includes("--unshare-all") && card.includes("--clearenv") && !card.includes("--share-net"));
+    }
+  });
+
   it("F248/F18: buildGuestBwrapArgs enforces namespaces, ro-binds, monitor-only /dev/kvm, stripped env, and matches wsl-controller parity", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "unswitch-f248-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));

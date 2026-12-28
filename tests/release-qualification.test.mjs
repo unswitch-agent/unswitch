@@ -8,6 +8,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { guestCacheKey } from "../scripts/guest-cache-key.mjs";
 import { BUILD_SOURCE_INPUTS } from "../server/guest/build-inputs.mjs";
+import { CUDA_LIBRARIES } from "../shared/cuda-runner.mjs";
 import { supportsNode } from "../shared/node-support.mjs";
 
 const read = file => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
@@ -115,7 +116,7 @@ test("publication requires same-ref CI, verified helper components and installer
   assert.deepEqual(permissions, { contents: "read" });
   assert.equal(jobs.qualify.uses, "./.github/workflows/ci.yml");
   assert.equal(jobs.qualify.with.release, "${{ startsWith(github.ref, 'refs/tags/v') }}");
-  assert.deepEqual(jobs.publish.needs, ["build-app", "build-platform", "qualify"]);
+  assert.deepEqual(jobs.publish.needs, ["build-app", "build-platform", "build-cuda", "qualify"]);
   assert.equal(jobs.publish.if, "startsWith(github.ref, 'refs/tags/v') && needs.qualify.result == 'success'");
   assert.equal(jobs.publish.permissions.contents, "write");
   const steps = jobs.publish.steps;
@@ -143,6 +144,14 @@ test("publication requires same-ref CI, verified helper components and installer
     assert.equal(args[args.indexOf("--component") + 1], component);
     assert.equal(args[args.indexOf("--prefix") + 1], '"$RUNNER_TEMP/helpers/' + project + '/build"');
   }
+  const cuda = jobs["build-cuda"];
+  assert.equal(cuda["runs-on"], "ubuntu-24.04");
+  assert.equal(cuda.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).with.name, "release-cuda-linux-x64");
+  const cudaBuild = read("packaging/linux/build-cuda-runner.sh");
+  assert.match(cudaBuild, /^IMAGE="nvidia\/cuda@sha256:[a-f0-9]{64}"$/m);
+  // The libraries carry their major version in their names, so the toolkit cannot move on without them.
+  const [, major] = /find_package\(CUDAToolkit (\d+)\./.exec(read("server/local-llm/CMakeLists.txt"));
+  for (const library of CUDA_LIBRARIES) assert.ok(library.endsWith(".so." + major), library);
   const archiveStep = builds.find(step => step.run?.includes("packaging/mac/build-helpers.sh"));
   assert.ok(archiveStep, "release.yml must precompile macOS Swift helpers via packaging/mac/build-helpers.sh");
   assert.match(archiveStep.run, /helper_dirs\+=\(calendar\/build mac-helpers\/build\)/);

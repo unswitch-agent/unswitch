@@ -85,7 +85,7 @@ describe("LocalModelSetup hardware recommendations UI", () => {
       window.innerWidth = width;
       await act(async () => {
         useApp.setState((s) => ({ settings: { ...s.settings, locale, defaultModel: null } }));
-        root.render(el(LocalModelSetup, { key: `${locale}-${width}-${hw.totalRamBytes}-${hw.accelerator}`, onDone: () => {} }));
+        root.render(el(LocalModelSetup, { key: `${locale}-${width}-${hw.totalRamBytes}-${hw.accelerator}-${hw.unusedGpu?.reason}`, onDone: () => {} }));
         await Promise.resolve();
         await Promise.resolve();
       });
@@ -135,8 +135,24 @@ describe("LocalModelSetup hardware recommendations UI", () => {
     assert.ok((itemsCpu[0].textContent ?? "").includes("Ajustado"));
 
     // A card the runner cannot use is still named, so nobody thinks it was missed.
-    await renderScenario({ ...makeHw(24, "cpu"), unusedGpuName: "NVIDIA GeForce RTX 4070 Laptop GPU" }, "en", 375);
-    assert.match(document.body.textContent ?? "", /NVIDIA GeForce RTX 4070 Laptop GPU \(not used for local models yet\)/);
+    const name = "NVIDIA GeForce RTX 4070 Laptop GPU";
+    for (const [reason, locale, message] of [
+      ["setup", "en", /\(not used\).*run Unswitch setup again/],
+      ["old", "en", /\(not used\).*need a GTX 16, RTX 20 or newer card and NVIDIA driver 580/],
+      ["failed", "en", /\(not used\).*did not start, so local models use the processor/],
+      ["unsupported", "en", /\(not used\).*cannot use this graphics card yet/],
+      ["setup", "pt-BR", /\(não usada\).*execute a instalação do Unswitch novamente/],
+      ["failed", "bg", /\(не се използва\).*не стартира, затова локалните модели използват процесора/],
+    ]) {
+      await renderScenario({ ...makeHw(24, "cpu"), unusedGpu: { name, reason } }, locale, 375);
+      const shown = document.body.textContent ?? "";
+      assert.ok(shown.includes(name), reason);
+      assert.match(shown, message);
+    }
+    // In use, it is named with its memory, and nothing explains it away.
+    await renderScenario({ ...makeHw(32, "cuda"), gpuName: name, gpuDevice: "CUDA0", vramBytes: 8 * GiB }, "en", 375);
+    assert.match(document.body.textContent ?? "", /CUDA · NVIDIA GeForce RTX 4070 Laptop GPU \(8\.0 GB VRAM\)/);
+    assert.doesNotMatch(document.body.textContent ?? "", /not used|graphics card/);
 
     // 4. 4 GB RAM (EN): shows unsupported warning and disables all download buttons
     const items4 = await renderScenario(makeHw(4, "metal"), "en", 375);

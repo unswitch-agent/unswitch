@@ -26,12 +26,13 @@ import { envName } from "../../shared/brand.ts";
 import { resolveTrustedExecutable, verifyPackagedBinary } from "../security/sealed-binary.ts";
 import { spawnWrapped, wrapLocalLlmCommand } from "../security/process-sandbox.ts";
 import { scrubLogMessage, brokerDirectory } from "../store/private.ts";
-import { hardwareForRunner, inspectLocalHardware, listRunnerDevices } from "./hardware.ts";
+import { hardwareWithoutCard, inspectLocalHardware, locateCudaRunner, NvidiaCard } from "./hardware.ts";
 import {
   buildLocalOpenAiPayload,
   LocalLlmRequestError,
   resolveLocalContextSize,
 } from "./openai-payload.ts";
+import { buildLlamaServerArgs } from "./server-args.ts";
 import {
   completeLocalStreamWithError,
   createInitialAssistantMessage,
@@ -43,11 +44,12 @@ export {
   resolveLocalContextSize,
 };
 
-const GiB = 1024 ** 3;
 const DEFAULT_IDLE_UNLOAD_MS = 15 * 60_000;
 const EXTENDED_IDLE_UNLOAD_MS = 30 * 60_000;
 const HEALTH_POLL_MS = 35;
 const HEALTH_TIMEOUT_MS = 90_000;
+/** The whole model is copied into the card's memory first, which can take minutes from a slow disk. */
+const CARD_LOADING_TIMEOUT_MS = 5 * 60_000;
 
 /** Uses a longer idle timeout when the machine has generous RAM headroom for the loaded model. */
 export function resolveLocalIdleUnloadMs(spec: LocalLlmSpec, hardware: HardwareProfile): number {
@@ -77,6 +79,8 @@ export interface LocalLlmServiceOptions {
 
 interface ActiveServer {
   spec: LocalLlmSpec;
+  /** What this server runs on. It stays the same when the computer's profile changes. */
+  hardware: HardwareProfile;
   weightsPath: string;
   weightsIdentity: WeightsIdentity;
   socketPath: string;
@@ -134,49 +138,6 @@ function cacheDirectory(dir: string): string {
   return dir;
 }
 
-/** Builds CLI flags for `llama-server` with safe context sizing, tuned GPU batching, KV quantization, and prompt cache reuse. */
-export function buildLlamaServerArgs(
-  spec: LocalLlmSpec,
-  weightsPath: string,
-  socketPath: string,
-  hardware: HardwareProfile,
-): string[] {
-  const ctxSize = resolveLocalContextSize(spec, hardware);
-  const gpuLayers = hardware.accelerator === "cpu" ? "0" : "99";
-  const kvFlags = hardware.accelerator !== "cpu"
-    ? ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]
-    : ["-fa", "auto"];
-  const batchFlags = hardware.accelerator !== "cpu"
-    ? [
-        "-b",
-        "2048",
-        "-ub",
-        String(
-          (hardware.unifiedMemory ? hardware.totalRamBytes >= 16 * GiB : (hardware.vramBytes ?? 0) >= 12 * GiB)
-            ? 2048
-            : 1024,
-        ),
-      ]
-    : [];
-  const cacheRamMiB = hardware.totalRamBytes <= 12 * GiB
-    ? 512
-    : hardware.totalRamBytes < 32 * GiB
-      ? 1024
-      : 2048;
-  return [
-    "-m", weightsPath,
-    "--host", socketPath,
-    "-c", String(ctxSize),
-    "-ngl", gpuLayers,
-    "-np", "1",
-    ...kvFlags,
-    ...batchFlags,
-    "--cache-ram", String(cacheRamMiB),
-    "--jinja",
-    "--no-webui",
-  ];
-}
-
 export class LocalLlmService {
   private readonly cacheDir: string;
   private readonly downloading = new Map<string, { controller: AbortController; loadedBytes: number; done: Promise<void> }>();
@@ -184,7 +145,7 @@ export class LocalLlmService {
   private readonly errors = new Map<string, string>();
   private active: ActiveServer | null = null;
   private startPromise: Promise<ActiveServer> | null = null;
-  private runnerDevices?: { binary: string; listed: Promise<string> };
+  private readonly card: NvidiaCard;
   private readonly highQueue: Array<() => void> = [];
   private readonly lowQueue: Array<() => void> = [];
   private queueRunning = false;
@@ -227,6 +188,7 @@ export class LocalLlmService {
       throw new Error("LocalLlmService testServer option is available only when NODE_ENV is test.");
     }
     this.testServer = opts?.testServer;
+    this.card = new NvidiaCard(dataDir);
     const privateRoot = cacheDirectory(path.join(dataDir, "broker-private"));
     this.cacheDir = cacheDirectory(path.join(privateRoot, "local-models"));
   }
@@ -236,19 +198,8 @@ export class LocalLlmService {
     return path.join(repo, spec.filename);
   }
 
-  /** This computer as the runner can use it. A runner built without support for the graphics card works on the processor. */
   private async hardware(): Promise<HardwareProfile> {
-    const found = await inspectLocalHardware(this.cacheDir);
-    // On a Mac the runner is always built with Metal.
-    if (found.accelerator === "cpu" || found.accelerator === "metal") return found;
-    const { path: binary } = locateLocalLlmBinary();
-    if (binary && this.runnerDevices?.binary !== binary) {
-      this.runnerDevices = { binary, listed: listRunnerDevices(binary, this.dataDir).catch((err) => {
-        console.warn("[local-llm] could not ask the runner for its devices:", scrubLogMessage(err));
-        return "";
-      }) };
-    }
-    return hardwareForRunner(found, binary ? await this.runnerDevices!.listed : "");
+    return this.card.addTo(await inspectLocalHardware(this.cacheDir));
   }
 
   async status(): Promise<LocalLlmStatus> {
@@ -472,7 +423,9 @@ export class LocalLlmService {
       }
       clearTimeout(server.idleTimer);
       removeSocketDir(server);
-      if (this.active === server) this.active = null;
+      if (this.active !== server) return;
+      this.active = null;
+      if (server.hardware.gpuDevice) this.card.pause();
     });
   }
 
@@ -519,7 +472,8 @@ export class LocalLlmService {
   }
 
   private async waitHealthy(server: ActiveServer, signal: AbortSignal): Promise<void> {
-    const deadline = Date.now() + HEALTH_TIMEOUT_MS;
+    const started = Date.now();
+    let deadline = started + HEALTH_TIMEOUT_MS;
     while (Date.now() < deadline) {
       signal.throwIfAborted();
       if (server.exited) {
@@ -528,19 +482,20 @@ export class LocalLlmService {
         console.warn("[local-llm] server exited during startup:", scrubLogMessage(detail));
         throw new LocalLlmRequestError(detail, { errorType: "server_exited", reasonCategory: "local_unavailable" });
       }
-      const ok = await new Promise<boolean>((resolve) => {
+      const answer = await new Promise<number | undefined>((resolve) => {
         const req = http.request(
           { socketPath: server.socketPath, path: "/health", method: "GET", timeout: 1_500 },
           (res) => {
             res.resume();
-            resolve(res.statusCode === 200);
+            resolve(res.statusCode);
           },
         );
-        req.on("timeout", () => { req.destroy(); resolve(false); });
-        req.on("error", () => resolve(false));
+        req.on("timeout", () => { req.destroy(); resolve(undefined); });
+        req.on("error", () => resolve(undefined));
         req.end();
       });
-      if (ok) return;
+      if (answer === 200) return;
+      if (answer === 503 && server.hardware.gpuDevice) deadline = started + CARD_LOADING_TIMEOUT_MS;
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           signal.removeEventListener("abort", onAbort);
@@ -583,108 +538,14 @@ export class LocalLlmService {
 
     const startWork = (async (): Promise<ActiveServer> => {
       if (this.active) await this.stopActiveServer();
-      const idleUnloadMs = resolveLocalIdleUnloadMs(spec, hardware);
-
-      if (this.testServer) {
-        let handle: LocalLlmTestServerHandle;
-        try {
-          handle = await this.testServer(spec, hardware, signal);
-        } catch (err) {
-          if (signal.aborted || err instanceof LocalLlmRequestError) throw err;
-          const msg = err instanceof Error ? err.message : String(err);
-          console.warn("[local-llm] server startup failed:", scrubLogMessage(msg));
-          throw new LocalLlmRequestError(msg, { errorType: "server_exited", reasonCategory: "local_unavailable" });
-        }
-        const dummyTimer = setTimeout(() => undefined, idleUnloadMs);
-        clearTimeout(dummyTimer);
-        const server: ActiveServer = {
-          spec,
-          weightsPath: "",
-          weightsIdentity: { dev: 0, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0, uid: 0 },
-          socketPath: handle.socketPath,
-          stderrTail: handle.stderrTail ?? [],
-          exited: Boolean(handle.exited),
-          idleTimer: dummyTimer,
-          idleUnloadMs,
-          testHandle: handle,
-        };
-        this.active = server;
-        this.touchIdle(server);
-        return server;
-      }
-
-      const binary = locateLocalLlmBinary();
-      if (!binary.path) {
-        console.warn(`[local-llm] inference binary unavailable (model=${spec.id})`);
-        throw new LocalLlmRequestError(binary.hint ?? "The local LLM binary is unavailable.", {
-          errorType: "binary_unavailable",
-          reasonCategory: "local_unavailable",
-        });
-      }
-
-      const { weightsPath, weightsIdentity } = await this.ensureVerifiedWeights(spec, signal);
-
-      if (process.platform === "win32") {
-        throw new LocalLlmRequestError("Local LLM sandboxed execution currently requires macOS or Linux.", {
-          errorType: "local_sandbox_unsupported",
-          reasonCategory: "local_unavailable",
-        });
-      }
-
-      // Short private directory in /tmp keeps POSIX `sun_path` well below macOS's 104-byte limit.
-      const socketDir = fs.mkdtempSync("/tmp/usw-llm-");
-      fs.chmodSync(socketDir, 0o700);
-      const socketPath = path.join(socketDir, "s.sock");
-
-      const cmdArgs = buildLlamaServerArgs(spec, weightsPath, socketPath, hardware);
-
-      let wrapped;
       try {
-        const verifiedBinary = await verifyPackagedBinary(binary.path, "local-llm.sha256", "com.unswitch.local-llm");
-        if (!verifiedBinary) throw new Error("Local LLM binary verification failed.");
-        wrapped = wrapLocalLlmCommand(verifiedBinary, cmdArgs, {}, {
-          weightsPath,
-          socketDir,
-          dataDir: this.dataDir,
-        });
+        return await this.startServer(spec, hardware, signal);
       } catch (err) {
-        fs.rmSync(socketDir, { recursive: true, force: true });
-        if (err instanceof LocalLlmRequestError) throw err;
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[local-llm] binary verification/sandbox failed (model=${spec.id}):`, scrubLogMessage(msg));
-        throw new LocalLlmRequestError(msg, { errorType: "binary_verification_failed", reasonCategory: "local_unavailable" });
-      }
-
-      const child = spawnWrapped(wrapped, {
-        cwd: socketDir,
-        stdio: ["ignore", "ignore", "pipe"],
-      });
-
-      const server: ActiveServer = {
-        spec,
-        weightsPath,
-        weightsIdentity,
-        socketPath,
-        socketDir,
-        child,
-        stderrTail: [],
-        exited: false,
-        idleTimer: setTimeout(() => undefined, idleUnloadMs),
-        idleUnloadMs,
-      };
-      clearTimeout(server.idleTimer);
-
-      this.followRunner(server, child);
-
-      try {
-        await this.waitHealthy(server, signal);
-        signal.throwIfAborted();
-        this.active = server;
-        this.touchIdle(server);
-        return server;
-      } catch (err) {
-        await this.stopProcess(server);
-        throw err;
+        const weightsMissing = err instanceof LocalLlmRequestError && err.diagnostics.errorType === "weights_unavailable";
+        if (!hardware.gpuDevice || signal.aborted || weightsMissing) throw err;
+        console.warn(`[local-llm] the graphics card did not start, using the processor (model=${spec.id}):`, scrubLogMessage(err));
+        this.card.pause();
+        return this.startServer(spec, hardwareWithoutCard(hardware), signal);
       }
     })();
 
@@ -693,6 +554,115 @@ export class LocalLlmService {
       return await startWork;
     } finally {
       if (this.startPromise === startWork) this.startPromise = null;
+    }
+  }
+
+  private async startServer(spec: LocalLlmSpec, hardware: HardwareProfile, signal: AbortSignal): Promise<ActiveServer> {
+    const idleUnloadMs = resolveLocalIdleUnloadMs(spec, hardware);
+
+    if (this.testServer) {
+      let handle: LocalLlmTestServerHandle;
+      try {
+        handle = await this.testServer(spec, hardware, signal);
+      } catch (err) {
+        if (signal.aborted || err instanceof LocalLlmRequestError) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn("[local-llm] server startup failed:", scrubLogMessage(msg));
+        throw new LocalLlmRequestError(msg, { errorType: "server_exited", reasonCategory: "local_unavailable" });
+      }
+      const dummyTimer = setTimeout(() => undefined, idleUnloadMs);
+      clearTimeout(dummyTimer);
+      const server: ActiveServer = {
+        spec,
+        hardware,
+        weightsPath: "",
+        weightsIdentity: { dev: 0, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0, uid: 0 },
+        socketPath: handle.socketPath,
+        stderrTail: handle.stderrTail ?? [],
+        exited: Boolean(handle.exited),
+        idleTimer: dummyTimer,
+        idleUnloadMs,
+        testHandle: handle,
+      };
+      this.active = server;
+      this.touchIdle(server);
+      return server;
+    }
+
+    const binary = hardware.gpuDevice ? { path: locateCudaRunner() } : locateLocalLlmBinary();
+    if (!binary.path) {
+      console.warn(`[local-llm] inference binary unavailable (model=${spec.id})`);
+      throw new LocalLlmRequestError(binary.hint ?? "The local LLM binary is unavailable.", {
+        errorType: "binary_unavailable",
+        reasonCategory: "local_unavailable",
+      });
+    }
+
+    const { weightsPath, weightsIdentity } = await this.ensureVerifiedWeights(spec, signal);
+
+    if (process.platform === "win32") {
+      throw new LocalLlmRequestError("Local LLM sandboxed execution currently requires macOS or Linux.", {
+        errorType: "local_sandbox_unsupported",
+        reasonCategory: "local_unavailable",
+      });
+    }
+
+    // Short private directory in /tmp keeps POSIX `sun_path` well below macOS's 104-byte limit.
+    const socketDir = fs.mkdtempSync("/tmp/usw-llm-");
+    fs.chmodSync(socketDir, 0o700);
+    const socketPath = path.join(socketDir, "s.sock");
+
+    const cmdArgs = buildLlamaServerArgs(spec, weightsPath, socketPath, hardware);
+
+    let wrapped;
+    try {
+      const verifiedBinary = await verifyPackagedBinary(binary.path, "local-llm.sha256", "com.unswitch.local-llm");
+      if (!verifiedBinary) throw new Error("Local LLM binary verification failed.");
+      wrapped = wrapLocalLlmCommand(verifiedBinary, cmdArgs, {}, {
+        weightsPath,
+        socketDir,
+        dataDir: this.dataDir,
+        card: Boolean(hardware.gpuDevice),
+      });
+    } catch (err) {
+      fs.rmSync(socketDir, { recursive: true, force: true });
+      if (err instanceof LocalLlmRequestError) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[local-llm] binary verification/sandbox failed (model=${spec.id}):`, scrubLogMessage(msg));
+      throw new LocalLlmRequestError(msg, { errorType: "binary_verification_failed", reasonCategory: "local_unavailable" });
+    }
+
+    const child = spawnWrapped(wrapped, {
+      cwd: socketDir,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+
+    const server: ActiveServer = {
+      spec,
+      hardware,
+      weightsPath,
+      weightsIdentity,
+      socketPath,
+      socketDir,
+      child,
+      stderrTail: [],
+      exited: false,
+      idleTimer: setTimeout(() => undefined, idleUnloadMs),
+      idleUnloadMs,
+    };
+    clearTimeout(server.idleTimer);
+
+    this.followRunner(server, child);
+
+    try {
+      await this.waitHealthy(server, signal);
+      signal.throwIfAborted();
+      this.active = server;
+      this.touchIdle(server);
+      return server;
+    } catch (err) {
+      await this.stopProcess(server);
+      throw err;
     }
   }
 
@@ -748,11 +718,10 @@ export class LocalLlmService {
             reasonCategory: "local_unavailable",
           });
         }
-        const hardware = await this.hardware();
-        const server = await this.ensureRunning(spec, hardware, runSignal);
+        const server = await this.ensureRunning(spec, await this.hardware(), runSignal);
         this.touchIdle(server);
 
-        const ctxSize = resolveLocalContextSize(spec, hardware);
+        const ctxSize = resolveLocalContextSize(spec, server.hardware);
         const built = buildLocalOpenAiPayload(spec, context, options, true, ctxSize);
         if (built.compacted) {
           console.warn(

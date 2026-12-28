@@ -1477,11 +1477,11 @@ import path from "node:path";
 import { defaultDataDirForBrand } from "./paths.mjs";
 
 /** Select only assets named and hashed in the authenticated manifest. */
-export function releaseAssets(manifest, sumsText, platform, arch, managedWsl) {
+export function releaseAssets(manifest, sumsText, platform, arch, managedWsl, keys = platformReleaseAssets(platform, arch)) {
   const { tag } = manifest;
   const checksums = parseSha256Sums(sumsText);
   const assets = [];
-  for (const key of platformReleaseAssets(platform, arch)) {
+  for (const key of keys) {
     if (managedWsl && key.startsWith("guest-")) continue;
     const entry = manifest.assets?.[key];
     if (!entry) {
@@ -1887,6 +1887,10 @@ JS
       [ -f "$src_helper_dir/llama.cpp-LICENSE" ] && cp -p "$src_helper_dir/llama.cpp-LICENSE" "$dst_helper_dir/llama.cpp-LICENSE"
     fi
   done
+  if [ -x "$LOCAL_REPO/server/local-llm/build/cuda/llama-server" ]; then
+    mkdir -p "$STAGE_DIR/server/local-llm/build"
+    cp -R "$LOCAL_REPO/server/local-llm/build/cuda" "$STAGE_DIR/server/local-llm/build/cuda"
+  fi
 
   if [ -f "$STAGE_DIR/package-lock.json" ]; then
     SCRIPT_FLAGS="$("$NODE_BIN" -e '
@@ -2082,6 +2086,12 @@ else
 
   if [ -d "$QEMU_STAGE/qemu" ] && [ -f "$STAGE_DIR/server/guest/verify-qemu.mjs" ] && [ -f "$STAGE_DIR/packaging/qemu/build.sh" ]; then
     verify_qemu_staged "$STAGE_DIR/server/guest/verify-qemu.mjs" "$QEMU_STAGE/qemu" "$STAGE_DIR/packaging/qemu"
+  fi
+
+  # Local models can use an NVIDIA card with this. Releases before it was published have no such step.
+  if [ "$PLAT" = "linux" ] && [ -f "$STAGE_DIR/cli/add-cuda-runner.mjs" ]; then
+    "$NODE_BIN" "$STAGE_DIR/cli/add-cuda-runner.mjs" "$STAGE_DIR" "$UNSWITCH_HOME" "$RELEASE_BASE" "v$REL_VERSION" ||
+      echo "Warning: could not check for an NVIDIA graphics card. Local models will run on the processor." >&2
   fi
 
   publish_staged_release "$REL_VERSION" "$STAGE_DIR" "$QEMU_STAGE"

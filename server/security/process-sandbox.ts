@@ -1309,15 +1309,51 @@ export function wrapDisclosureReviewerCommand(binary: string, weights: string): 
   return withoutEngine("disclosure-reviewer", "The disclosure reviewer");
 }
 
+/** The devices an NVIDIA card is used through: one in WSL, otherwise the driver's for control, memory and each card. */
+function nvidiaDevices(): string[] {
+  if (fs.existsSync("/dev/dxg")) return ["/dev/dxg"];
+  return fs.readdirSync("/dev").filter((name) => /^nvidia(?:ctl|-uvm|\d+)$/.test(name)).map((name) => `/dev/${name}`);
+}
+
+/**
+ * Bubblewrap arguments for `llama-server`. Only the program for NVIDIA cards gets `cardDevices`, and with them its own
+ * folder, which holds NVIDIA's libraries. The ordinary program reaches no graphics device.
+ */
+export function buildLocalLlmBwrapArgs(
+  binReal: string,
+  cmdArgs: string[],
+  opts: { env: Record<string, string>; weightsReal?: string; socketDirReal: string; cardDevices?: string[] },
+): string[] {
+  const { weightsReal, socketDirReal, cardDevices } = opts;
+  // Nothing survives in the sandbox, so code compiled for the card is not worth keeping.
+  const env = cardDevices ? { ...opts.env, LD_LIBRARY_PATH: "/cuda:/usr/lib/wsl/lib", CUDA_CACHE_DISABLE: "1" } : opts.env;
+  const program = cardDevices ? `/cuda/${path.basename(binReal)}` : "/llama-server";
+  const args = bwrapBaseArgs({ env, chdir: socketDirReal });
+  // Debian finds NVIDIA's driver library through /etc/alternatives, a folder of links.
+  for (const dir of ["/usr/lib", "/lib", "/lib64", "/usr/lib64", "/etc/ld.so.cache", ...(cardDevices ? ["/etc/alternatives"] : [])]) {
+    if (fs.existsSync(dir)) args.push("--ro-bind", dir, dir);
+  }
+  for (const device of cardDevices ?? []) args.push("--dev-bind", device, device);
+  args.push(
+    ...(cardDevices ? ["--ro-bind", path.dirname(binReal), "/cuda"] : ["--ro-bind", binReal, program]),
+    ...(weightsReal ? ["--ro-bind", weightsReal, weightsReal] : []),
+    "--bind", socketDirReal, socketDirReal,
+    "--remount-ro", "/",
+    "--", program, ...cmdArgs,
+  );
+  return args;
+}
+
 /**
  * Confines the bundled local `llama-server` inference daemon with zero external network egress,
  * read-only model weights + executable, and a private Unix domain socket under `socketDir` on POSIX.
+ * `card` is for the Linux program that uses an NVIDIA card. It is the only one that reaches the card.
  */
 export function wrapLocalLlmCommand(
   binary: string,
   cmdArgs: string[],
   env: Record<string, string>,
-  opts: { weightsPath?: string; socketDir: string; dataDir?: string },
+  opts: { weightsPath?: string; socketDir: string; dataDir?: string; card?: boolean },
 ): WrappedSpawn {
   const allowedEnvKeys = ["CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "VK_ICD_FILENAMES", "GGML_METAL_PATH_RESOURCES", "XDG_CACHE_HOME"];
   const safeEnv: Record<string, string> = { LANG: "C" };
@@ -1355,22 +1391,10 @@ export function wrapLocalLlmCommand(
     return { command: SANDBOX_EXEC, args: ["-p", profile, binReal, ...cmdArgs], engine, env: safeEnv, profile };
   }
   if (engine === "linux-bwrap") {
-    const bwrap = findBwrap() ?? "/usr/bin/bwrap";
-    const args = bwrapBaseArgs({ env: safeEnv, chdir: socketDirReal });
-    for (const dir of ["/usr/lib", "/lib", "/lib64", "/usr/lib64", "/etc/ld.so.cache"]) {
-      if (fs.existsSync(dir)) args.push("--ro-bind", dir, dir);
-    }
-    for (const dev of ["/dev/dri", "/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia0"]) {
-      if (fs.existsSync(dev)) args.push("--dev-bind", dev, dev);
-    }
-    args.push(
-      "--ro-bind", binReal, "/llama-server",
-      ...(weightsReal ? ["--ro-bind", weightsReal, weightsReal] : []),
-      "--bind", socketDirReal, socketDirReal,
-      "--remount-ro", "/",
-      "--", "/llama-server", ...cmdArgs,
-    );
-    return { command: bwrap, args, env: safeEnv, engine };
+    const args = buildLocalLlmBwrapArgs(binReal, cmdArgs, {
+      env: safeEnv, weightsReal, socketDirReal, cardDevices: opts.card ? nvidiaDevices() : undefined,
+    });
+    return { command: findBwrap() ?? "/usr/bin/bwrap", args, env: safeEnv, engine };
   }
   return withoutEngine("local-llm", "Local LLM inference");
 }

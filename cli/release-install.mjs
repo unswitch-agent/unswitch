@@ -6,11 +6,11 @@ import { defaultDataDirForBrand } from "../shared/paths.mjs";
 import { isValidReleaseVersion, parseSha256Sums, platformReleaseAssets } from "../shared/release-policy.mjs";
 
 /** Select only assets named and hashed in the authenticated manifest. */
-export function releaseAssets(manifest, sumsText, platform, arch, managedWsl) {
+export function releaseAssets(manifest, sumsText, platform, arch, managedWsl, keys = platformReleaseAssets(platform, arch)) {
   const { tag } = manifest;
   const checksums = parseSha256Sums(sumsText);
   const assets = [];
-  for (const key of platformReleaseAssets(platform, arch)) {
+  for (const key of keys) {
     if (managedWsl && key.startsWith("guest-")) continue;
     const entry = manifest.assets?.[key];
     if (!entry) {

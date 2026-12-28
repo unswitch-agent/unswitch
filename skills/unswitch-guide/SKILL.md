@@ -392,8 +392,12 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
   - Windows asks you to confirm in a separate **Unswitch** window in front of the browser. If you do not see it, choose the Unswitch icon in the taskbar. The question closes unanswered after 90 seconds.
   - A folder and one inside it need the same access. A folder with a comma or semicolon in its path must be renamed first.
   - If only Linux folders appear, install the latest version of Unswitch and restart it.
-- **Unswitch does not use the graphics card on Windows or Linux**
-  - Local chat models and the local privacy check run on the processor there. **Settings → Model** shows an NVIDIA card it finds as not used yet. On a Mac, local models use the graphics processor.
+- **Local models do not use the graphics card on Windows or Linux**
+  - Local chat models can use an NVIDIA card: a GTX 16, RTX 20 or newer with NVIDIA driver 580 or newer, on a 64-bit Intel or AMD computer. AMD and Intel graphics cards are not used. On a Mac, local models use the graphics processor.
+  - **Settings → Model** shows the card under **Graphics / Accelerator** and says why it is not used.
+  - Setup downloads about 570 MB for the card when it finds one. If the card or its driver is new, or the screen asks for it, run Unswitch setup again. An update from an older version may also need this once.
+  - If the card does not start, local models use the processor. Unswitch tries the card again after 10 minutes. Restarting the computer after a driver update can help.
+  - The local privacy check always runs on the processor on Windows and Linux.
 - **Cannot read or save a local file on the computer (including PDFs):**
   - *Why:* Unswitch reads PDFs attached in chat, downloaded into a chat, or stored in shared folders and **iCloud Drive** inside an offline sandboxed document worker (up to 20 MiB per PDF). On pages without selectable text, offline English and Portuguese OCR can read up to four scanned pages per call. Check numbers and names against the original. For host folders, Unswitch can only open folders you explicitly share, and **Read only** folders cannot be modified; scripts, executables, and dotfiles cannot be written on the host.
   - *How to fix:* For host folders, open **Settings → Privacy and security → Folders on this computer** to share a folder or switch its mode between **Read only**, **Ask me before each change**, and **Allow changes without asking**. Ask for an unlocked copy of a password-protected PDF. If a scan remains unclear after the OCR steps above, ask for a clearer copy.

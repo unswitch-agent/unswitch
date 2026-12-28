@@ -18,6 +18,7 @@ Unswitch is licensed under the [MIT License](LICENSE). Packaged releases and sou
 ## Local AI, Speech, Documents, Skills & UI Libraries
 
 - **llama.cpp** (MIT) — used by the offline disclosure reviewer (`server/disclosure/`) and optional local chat runtime (`server/local-llm/`); see https://github.com/ggml-org/llama.cpp
+- **NVIDIA CUDA Runtime and cuBLAS 13** (`libcudart`, `libcublas`, `libcublasLt`; proprietary, NVIDIA CUDA Toolkit End User License Agreement, Attachment A) — redistributed unmodified in the separate `unswitch-cuda-linux-x64.tar.gz` archive, which setup downloads only for a supported NVIDIA graphics card. They are used only by Unswitch's local chat runtime. The agreement is in the archive as `NVIDIA-EULA.txt`; see https://docs.nvidia.com/cuda/eula/
 - **Qwen3.5-4B-GGUF** (Apache-2.0, downloaded on demand when enabled) — https://huggingface.co/unsloth/Qwen3.5-4B-GGUF
 - **Qwen3-8B-GGUF** (Apache-2.0, downloaded on demand when enabled) — https://huggingface.co/unsloth/Qwen3-8B-GGUF
 - **Qwen3-30B-A3B-GGUF** (Apache-2.0, downloaded on demand when enabled) — https://huggingface.co/unsloth/Qwen3-30B-A3B-GGUF

@@ -77,6 +77,12 @@ export const LOCAL_LLM_CATALOG: readonly LocalLlmSpec[] = [
 
 export type HardwareAccelerator = "metal" | "cuda" | "vulkan" | "cpu";
 
+/**
+ * Why a card is not used: the program for it is not installed (`setup`), the card or its driver is too old (`old`),
+ * it did not start (`failed`), or no program for it exists (`unsupported`).
+ */
+export type UnusedGpuReason = "setup" | "old" | "failed" | "unsupported";
+
 export interface HardwareProfile {
   platform: NodeJS.Platform;
   arch: string;
@@ -87,8 +93,10 @@ export interface HardwareProfile {
   freeDiskBytes: number;
   accelerator: HardwareAccelerator;
   gpuName?: string;
-  /** A graphics card this computer has and the runner cannot use. */
-  unusedGpuName?: string;
+  /** The runner's own name for the card it uses, when it has to be told which one. */
+  gpuDevice?: string;
+  /** A graphics card this computer has and local models do not use. */
+  unusedGpu?: { name: string; reason: UnusedGpuReason };
   vramBytes?: number;
   unifiedMemory: boolean;
 }

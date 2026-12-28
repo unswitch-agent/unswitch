@@ -74,6 +74,7 @@
     "check:policy-kernel": "cargo test --manifest-path rust/Cargo.toml --locked --offline && node scripts/build-policy-kernel.mjs --check && node scripts/check-decision-tables.mjs --check",
     "verify:policy-kernel": "node scripts/verify-policy-kernel.mjs",
     "build:local-llm": "cmake -S server/local-llm -B server/local-llm/build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build server/local-llm/build/cmake --config Release --target llama-server --parallel 4 && cmake --install server/local-llm/build/cmake --prefix server/local-llm/build --component local-llm --config Release",
+    "build:local-llm:cuda": "cmake -S server/local-llm -B server/local-llm/build/cmake-cuda -DCMAKE_BUILD_TYPE=Release -DUNSWITCH_LOCAL_LLM_CUDA=ON && cmake --build server/local-llm/build/cmake-cuda --target llama-server --parallel 4 && cmake --install server/local-llm/build/cmake-cuda --prefix server/local-llm/build/cuda --component local-llm --strip",
     "build:guest": "node packaging/guest/build.mjs",
     "build:browser-guest": "node packaging/browser-guest/build.mjs"
   },
