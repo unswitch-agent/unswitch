@@ -17,6 +17,17 @@ const card = {
     { does: "deleteOne", unchecked: true, lines: [{ name: "when", times }, { name: "cancellation", count: 3 }] },
   ] },
 };
+/** A request to Composio can hold several operations, for more than one account. */
+const hosted = {
+  id: "hosted", provider: "Unswitch", purpose: "Review", category: 'Composio · change or unverified operation\n\n{"calls":[]}', onceOnly: true,
+  event: { clock: "Europe/Berlin", events: [
+    { does: "invite", account: "owner@example.test", lines: [{ name: "event", text: "Kickoff" }, { name: "when", times }, { name: "guests", text: "ana@example.test" }, { name: "calendar", text: "Team (team@group.calendar.example)" },
+      { name: "also", text: 'visibility: "private"' }, { name: "also", text: "guestsCanModify: true" }] },
+    { does: "editAny", unchecked: true, lines: [{ name: "calendar", text: "primary" }, { name: "also", text: 'event_id: "abc123"' }] },
+    { does: "other", operation: "GMAIL_SEND_EMAIL", lines: [{ name: "also", text: 'subject: "Kickoff"' }] },
+    { does: "other", operation: "GMAIL_LIST_LABELS", lines: [] },
+  ] },
+};
 const words = {
   en: ["Thursday, January 22, 2037, 2:00 to 2:45 PM (first of the series)", "Monday, January 26, 2037, 2:00 to 2:45 PM (first of the series)", "Left empty", "3 people"],
   "pt-BR": ["quinta-feira, 22 de janeiro de 2037, das 14:00 às 14:45 (primeiro da série)", "segunda-feira, 26 de janeiro de 2037, das 14:00 às 14:45 (primeiro da série)", "Fica em branco", "3 pessoas"],
@@ -78,6 +89,15 @@ test("the vault's card says what happens to an event in the person's language, o
     presses++;
     await act(async () => button(say("web.permissions.once")).click());
     assert.deepEqual(answers.at(-1), [{ ...card, id: locale }, "once"]);
+    await act(async () => useApp.setState({ pendingPermission: structuredClone({ ...hosted, id: "hosted-" + locale }) }));
+    const other = say("dispatch.event.other"), also = say("dispatch.event.also"), account = labels["connector.review.account"];
+    assert.ok(other.includes("{name}") && new Set([other, also, say("dispatch.event.editAny")]).size === 3);
+    assert.deepEqual([...document.querySelectorAll("h3")].map(text), [calendar("invite"), say("dispatch.event.editAny"), other.replace("{name}", "GMAIL_SEND_EMAIL"), other.replace("{name}", "GMAIL_LIST_LABELS")]);
+    assert.deepEqual([...document.querySelectorAll("dl")].map(list => [...list.querySelectorAll("dt")].map(name => [text(name), text(name.nextElementSibling)])), [
+      [[calendar("event"), "Kickoff"], [calendar("when"), was.replace(/ \([^)]*\)$/, "")], [calendar("guests"), "ana@example.test"], [calendar("calendar"), "Team (team@group.calendar.example)"],
+        [also, 'visibility: "private" guestsCanModify: true'], [account, "owner@example.test"]],
+      [[calendar("calendar"), "primary"], [also, 'event_id: "abc123"']], [[also, 'subject: "Kickoff"']], [],
+    ]);
   }
   assert.equal(answers.length, 3);
 });

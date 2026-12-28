@@ -21,6 +21,7 @@ import type { AccountChanges } from "../../shared/account-changes.ts";
 import { directChange } from "./change-grants.ts";
 import type { EventReview } from "../../shared/event-review.ts";
 import { EventReviews, isCalendar } from "./event-review.ts";
+import { READ_CHARS } from "./hosted-event-review.ts";
 import { BrokerGrants, type PermissionUI } from "./grants.ts";
 import { PreparedConnectorRequests } from "./connector-requests.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
@@ -62,7 +63,7 @@ export function checkAttachment(content: Buffer, vault?: EncryptedVaultStore) {
 const LISTED_CHARS = 48_000;
 
 /** Show all significant fields or stop. Escape control characters even on a foreground terminal. */
-export function transactionPreview(operation: string, data: unknown, limit = 3000) {
+export function transactionPreview(operation: string, data: unknown, limit = READ_CHARS) {
   checkApplicationData(data);
   const visible = showInvisible(JSON.stringify(data)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
     ch => "⟨U+" + ch.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0") + "⟩");
@@ -323,7 +324,8 @@ export class TransactionReview {
 
   /** Explicit read exceptions only. A mixed batch is reviewed as one operation. */
   async connector(method: string, params: Record<string, unknown>, signal: AbortSignal, unattended: boolean, expires: number) {
-    const approve = (label: string, data: unknown, changes?: AccountChanges[]) => this.review(label, data, signal, unattended, expires, changes);
+    const approve = (label: string, data: unknown, changes?: AccountChanges[], describe?: () => EventReview | undefined) =>
+      this.review(label, data, signal, unattended, expires, changes, describe);
     switch (method) {
       case "direct.mailOp":
       case "direct.caldavOp":
@@ -366,7 +368,8 @@ export class TransactionReview {
           const current = this.composioEnrollment();
           if (await this.clicked(() => this.pages.hosted(calls))) return current();
           const changes = this.grants.changes.hosted(calls.filter(call => !isRead(call)));
-          const covered = await approve("Composio · change or unverified operation", { session: params.args.session_id, calls }, changes);
+          const covered = await approve("Composio · change or unverified operation", { session: params.args.session_id, calls }, changes,
+            () => this.events.describeHosted(calls, composioGrantIdentity(this.vault)));
           // Skipping the review of the whole batch must not also skip its reads.
           if (covered) await permitReads(reads);
           current();

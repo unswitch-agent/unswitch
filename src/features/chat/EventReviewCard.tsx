@@ -43,7 +43,10 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const inFile = (line: EventLine) => line.name === "adds" || line.name === "removes";
+/** What has no line of its own, the way the calendar file or the request has it. */
+const LISTED = ["removes", "adds", "also"] as const;
+type Listed = typeof LISTED[number];
+const isListed = (name: EventLine["name"]): name is Listed => LISTED.some(one => one === name);
 
 function Changes({ event, clock, account }: { event: ReviewedEvent; clock: string; account: string | undefined }) {
   const t = useT(), locale = useLocale(), labels = labelsForLocale(locale);
@@ -53,16 +56,21 @@ function Changes({ event, clock, account }: { event: ReviewedEvent; clock: strin
     const when = eventTime(line.times, locale, undefined, clock);
     return line.first ? interpolate(labels["connector.calendar.first"], { when }) : when;
   };
+  const title = () => {
+    const { does, operation: name = "" } = event;
+    if (does === "other") return t("dispatch.event.other", { name });
+    return does === "deleteOne" || does === "editAny" ? t(`dispatch.event.${does}`) : labels[`connector.calendar.${does}`];
+  };
   const value = (text: string, code = false) => text.length > LONG_CHARS || code
     ? <span tabIndex={0} className={cn("block max-h-64 overflow-y-auto rounded-xl bg-sunken px-3 py-2", code && "font-mono text-xs leading-relaxed text-ink-2")}><bdi>{text}</bdi></span>
     : <bdi>{text}</bdi>;
   return (
     <div className="@container border-line not-first:mt-3 not-first:border-t not-first:pt-3">
-      <h3 className="font-medium">{event.does === "deleteOne" ? t("dispatch.event.deleteOne") : labels[`connector.calendar.${event.does}`]}</h3>
+      <h3 className="font-medium [overflow-wrap:anywhere]">{title()}</h3>
       {event.unchecked && <p className="mt-1 text-warn">{t("dispatch.event.unchecked")}</p>}
       <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 @md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] @md:gap-y-1.5">
-        {event.lines.map((line, i) => inFile(line) ? null : <Row key={i} label={labels[`connector.calendar.${line.name as Exclude<typeof line.name, "adds" | "removes">}`]}>{value(words(line))}</Row>)}
-        {(["removes", "adds"] as const).map(name => {
+        {event.lines.map((line, i) => isListed(line.name) ? null : <Row key={i} label={labels[`connector.calendar.${line.name}`]}>{value(words(line))}</Row>)}
+        {LISTED.map(name => {
           const items = event.lines.flatMap(line => line.name === name ? [line.text] : []);
           return items.length > 0 && <Row key={name} label={t(`dispatch.event.${name}`)}>{value(items.join("\n"), true)}</Row>;
         })}
@@ -74,7 +82,7 @@ function Changes({ event, clock, account }: { event: ReviewedEvent; clock: strin
 
 export function EventReviewCard({ event, request }: { event: EventReview; request: string }) {
   return <>
-    <div>{event.events.map((one, i) => <Changes key={i} event={one} clock={event.clock} account={i === event.events.length - 1 ? event.account : undefined} />)}</div>
+    <div>{event.events.map((one, i) => <Changes key={i} event={one} clock={event.clock} account={one.account ?? (i === event.events.length - 1 ? event.account : undefined)} />)}</div>
     <ShowEverything text={request} />
   </>;
 }

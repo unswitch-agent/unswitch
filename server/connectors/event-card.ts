@@ -66,22 +66,22 @@ export function buildEventCard({ event, changes = {}, notified = {}, series, ...
 const HOSTED_TIMES = ["start_datetime", "end_datetime", "start_date", "end_date", "timezone", "event_duration_hour", "event_duration_minutes"];
 /** The name and time of an event that Google Calendar creates through Composio, and the arguments these lines don't cover. */
 export function hostedEvent(slug: string, args: Record<string, unknown>, locale: string): { rows: Row[]; rest: Record<string, unknown> } {
-  const times = slug === "GOOGLECALENDAR_CREATE_EVENT" && typeof args.summary === "string" ? hostedTimes(args) : undefined;
-  if (!times) return { rows: [], rest: args };
+  const found = slug === "GOOGLECALENDAR_CREATE_EVENT" && typeof args.summary === "string" ? hostedTimes(args) : undefined;
+  if (!found) return { rows: [], rest: args };
   const series = Array.isArray(args.recurrence) && args.recurrence.length > 0;
   return {
-    rows: [...row(locale, "connector.calendar.event", String(args.summary)), ...row(locale, "connector.calendar.when", when(times, series, locale))],
+    rows: [...row(locale, "connector.calendar.event", String(args.summary)), ...row(locale, "connector.calendar.when", when(found.times, series, locale))],
     rest: Object.fromEntries(Object.entries(args).filter(([key]) => key !== "summary" && !HOSTED_TIMES.includes(key))),
   };
 }
 
-/** Nothing unless the arguments leave no doubt. Then the card shows them as they are. */
-function hostedTimes(args: Record<string, unknown>): EventTimes | undefined {
-  const given = HOSTED_TIMES.filter(key => args[key] !== undefined && args[key] !== null && args[key] !== "");
-  const only = (...keys: string[]) => given.every(key => keys.includes(key));
+/** When that event is, and the arguments that say so. Nothing unless they leave no doubt. Then the card shows them as they are. */
+export function hostedTimes(args: Record<string, unknown>): { times: EventTimes; from: readonly string[] } | undefined {
+  const from = HOSTED_TIMES.filter(key => args[key] !== undefined && args[key] !== null && args[key] !== "");
+  const only = (...keys: string[]) => from.every(key => keys.includes(key));
   const { start_date, end_date, timezone } = args;
   if (typeof start_date === "string") {
-    return only("start_date", "end_date") && moment(start_date)?.day && typeof end_date === "string" && moment(end_date)?.day ? { start: start_date, end: end_date } : undefined;
+    return only("start_date", "end_date") && moment(start_date)?.day && typeof end_date === "string" && moment(end_date)?.day ? { times: { start: start_date, end: end_date }, from } : undefined;
   }
   const instant = (value: unknown) => {
     const read = typeof value === "string" ? moment(value) : undefined;
@@ -93,11 +93,11 @@ function hostedTimes(args: Record<string, unknown>): EventTimes | undefined {
   if (!start) return;
   if (args.end_datetime !== undefined) {
     const end = instant(args.end_datetime);
-    return end && only("start_datetime", "end_datetime", "timezone") ? { start, end } : undefined;
+    return end && only("start_datetime", "end_datetime", "timezone") ? { times: { start, end }, from } : undefined;
   }
   const { event_duration_hour: hours = 0, event_duration_minutes: minutes = 0 } = args;
   if (typeof hours !== "number" || typeof minutes !== "number" || !only("start_datetime", "timezone", "event_duration_hour", "event_duration_minutes")) return;
   const length = hours * 60 + minutes;
   // Without a length, Google Calendar decides on one.
-  return length > 0 ? { start, end: new Date(Date.parse(start) + length * 60_000).toISOString() } : undefined;
+  return length > 0 ? { times: { start, end: new Date(Date.parse(start) + length * 60_000).toISOString() }, from } : undefined;
 }

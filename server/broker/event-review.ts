@@ -11,6 +11,8 @@ import { schedulingAudience } from "../connectors/direct/calendar-effect.ts";
 import { eventTimes, occurrences, written } from "../connectors/direct/calendar-occurrences.ts";
 import { macEvents, type MacEvent } from "../connectors/direct/mac-calendar-protocol.ts";
 import { showInvisible } from "../connectors/review-card.ts";
+import type { PlannedCall } from "../connectors/access.ts";
+import { hostedEvents, HostedNames } from "./hosted-event-review.ts";
 import { digest } from "./read-scopes.ts";
 
 type Row = Record<string, unknown>;
@@ -190,6 +192,9 @@ function fileReview(request: Row, before: string | undefined, owner: string, cal
 const visible = (line: EventLine): EventLine => "text" in line ? { ...line, text: showInvisible(line.text) }
   : "times" in line && line.times.zone !== undefined ? { ...line, times: { ...line.times, zone: showInvisible(line.times.zone).slice(0, 100) } } : line;
 
+const shown = (events: ReviewedEvent[]): EventReview => ({ clock: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+  events: events.map(event => ({ ...event, ...(event.account === undefined ? {} : { account: showInvisible(event.account) }), lines: event.lines.map(visible) })) });
+
 const CALENDARS = ["mac-calendar", "icloud-calendar", "caldav-calendar"];
 export const isCalendar = ({ app }: Row) => CALENDARS.includes(String(app));
 
@@ -199,8 +204,10 @@ const KEPT = 8 * 1024 * 1024;
 /** What the calendars answered while this process ran. It stays in memory. */
 export class EventReviews {
   private answers = new Map<string, { request: Row; body: string }>();
+  /** For Google Calendar through Composio, which gives the version of an event no place in a request. */
+  readonly names = new HostedNames();
 
-  clear() { this.answers.clear(); }
+  clear() { this.answers.clear(); this.names.clear(); }
 
   /** Called with the answer to a read that was allowed, and with the request as it was sent. */
   seen(request: Row, answer: unknown) {
@@ -266,8 +273,17 @@ export class EventReviews {
         const folder = new URL(".", String(change.url)).href;
         events = fileReview(change, this.file(change), owner, this.listed(change, "PROPFIND", folder, "displayname", () => true) ?? (header(change, "if-none-match") === "*" ? folder : undefined));
       }
-      const clock = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-      return { ...(account === undefined ? {} : { account: showInvisible(account) }), clock, events: events.map(event => ({ ...event, lines: event.lines.map(visible) })) };
+      return { ...(account === undefined ? {} : { account: showInvisible(account) }), ...shown(events) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The same for a request to Composio, which can hold several operations. `signIn`: the one that will send it. */
+  describeHosted(calls: readonly PlannedCall[], signIn: string | undefined): EventReview | undefined {
+    try {
+      const events = hostedEvents(calls, (...ids) => signIn === undefined ? undefined : this.names.get(signIn, ...ids));
+      return events && shown(events);
     } catch {
       return undefined;
     }

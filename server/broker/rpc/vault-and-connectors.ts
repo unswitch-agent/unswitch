@@ -23,6 +23,7 @@ import type { HostPermissions } from "../host-permissions.ts";
 import { type BrokerHttpMcpPool, mcpServerId } from "../http-mcp.ts";
 import { ALLOWED_VAULT_FLAGS } from "../protocol.ts";
 import { GARMIN_SECRET_ID, type ProviderProxies } from "../provider-proxies.ts";
+import { composioGrantIdentity } from "../read-scopes.ts";
 import type { BrokerWebPolicyOwner } from "../web-policy-owner.ts";
 import type { BrokerSignedActionGate } from "./signed-actions.ts";
 
@@ -250,9 +251,11 @@ export async function dispatchVaultAndConnectorsRpc(
     case "composio.readAttachment":
       return { handled: true, result: await deps.composio.readAttachment(params, ctx.abort.signal) };
     case "composio.callTool": {
-      const name = String(params.name ?? "");
+      const name = String(params.name ?? ""), args = (params.args as Record<string, unknown>) ?? {}, { names } = deps.transactions.events;
+      if (name === "COMPOSIO_MANAGE_CONNECTIONS") names.clear();
       try {
-        const result = await deps.composio.composioCallTool(name, (params.args as Record<string, unknown>) ?? {}, ctx.abort.signal);
+        const result = await deps.composio.composioCallTool(name, args, ctx.abort.signal);
+        names.seen(composioGrantIdentity(deps.vault), name, args, result.structured);
         return { handled: true, result };
       } finally {
         // The provider can change a default account even if its response is lost.

@@ -10,6 +10,8 @@ import type { ToolSpec } from "../../server/core/tools.ts";
 import { RunSession } from "../../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../../server/store/db.ts";
 import type { DispatchPermission } from "../../shared/dispatch-permissions.ts";
+import type { EventLine, EventReview } from "../../shared/event-review.ts";
+import { eventTime } from "../../shared/event-time.ts";
 import type { ApprovalPart, Chat } from "../../shared/types.ts";
 import { startTestBroker } from "./broker-harness.ts";
 import { mockMacCalendarEnrollment } from "./mac-calendar.ts";
@@ -19,8 +21,20 @@ export const owner = "owner@example.test", base = "https://calendar.example.test
 const conflict = new Response(null, { status: 412 });
 /** Languages put a narrow space before PM. */
 export const plain = (text: string) => text.replace(/\s/g, " ");
+const line = (item: EventLine, clock: string) => item.name + ": " + ("text" in item ? item.text : "count" in item ? item.count
+  : (item.first ? "first, " : "") + plain(eventTime(item.times, "en", undefined, clock)));
+/** Every event on the card: what happens to it, then its lines. */
+export const told = (event: EventReview | undefined) => event?.events.map(one => [one.does + (one.unchecked ? ", unchecked" : ""), ...one.lines.map(item => line(item, event.clock))]);
+/** The one card that came since the last time, and the request it showed. */
+export function shown(cards: DispatchPermission[]) {
+  const [card] = cards.splice(0);
+  assert.ok(card?.onceOnly && card.event, JSON.stringify(card));
+  assert.equal(cards.length, 0);
+  return { event: card.event, lines: told(card.event), exact: card.category };
+}
+
 /** Says yes to the vault's own cards. A change is approved just once. */
-const answerCards = (cards: DispatchPermission[]) => async (card: DispatchPermission) => {
+export const answerCards = (cards: DispatchPermission[]) => async (card: DispatchPermission) => {
   if (!card.onceOnly) return "always" as const;
   cards.push(structuredClone(card));
   return "once" as const;

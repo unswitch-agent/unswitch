@@ -11,29 +11,15 @@ import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
 import { upsertDirectSecretAsync } from "../server/connectors/direct/store.ts";
 import { LOCAL_USER, resetUser } from "../server/store/db.ts";
 import type { DispatchPermission, DispatchPermissions } from "../shared/dispatch-permissions.ts";
-import type { EventLine, EventReview } from "../shared/event-review.ts";
-import { eventTime } from "../shared/event-time.ts";
 import type { ConnectedAccount } from "../shared/types.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
-import { base, calendarWith, macCalendarWith, owner, plain } from "./helpers/calendar-changes.ts";
+import { base, calendarWith, macCalendarWith, owner, shown, told } from "./helpers/calendar-changes.ts";
 import { mockMacCalendarEnrollment } from "./helpers/mac-calendar.ts";
 import { pairTestBrowser } from "./helpers/signed-request.ts";
 
 const { TZ } = process.env;
 process.env.TZ = "Europe/Berlin";
 after(() => { if (TZ === undefined) delete process.env.TZ; else process.env.TZ = TZ; });
-
-const line = (item: EventLine, clock: string) => item.name + ": " + ("text" in item ? item.text : "count" in item ? item.count
-  : (item.first ? "first, " : "") + plain(eventTime(item.times, "en", undefined, clock)));
-/** Every event on the card: what happens to it, then its lines. */
-const told = (event: EventReview | undefined) => event?.events.map(one => [one.does + (one.unchecked ? ", unchecked" : ""), ...one.lines.map(item => line(item, event.clock))]);
-/** The one card that came since the last time, and the request it showed. */
-function shown(cards: DispatchPermission[]) {
-  const [card] = cards.splice(0);
-  assert.ok(card?.onceOnly && card.event, JSON.stringify(card));
-  assert.equal(cards.length, 0);
-  return { event: card.event, lines: told(card.event), exact: card.category };
-}
 
 const thursday = ["SUMMARY:Design review", "DTSTART:20370122T130000Z", "DTEND:20370122T134500Z"];
 const monday = { start: "2037-01-26T13:00:00Z", end: "2037-01-26T13:45:00Z" };
