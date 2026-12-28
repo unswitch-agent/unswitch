@@ -59,9 +59,19 @@ namespace UnswitchLauncher
                     fw.dwTimeout = 0;
                     FlashWindowEx(ref fw);
                 };
-                // Closing the Unswitch window also closes its question, unanswered.
-                form.HandleDestroyed += delegate { if (!form.RecreatingHandle && form.DialogResult == DialogResult.None) form.DialogResult = DialogResult.Cancel; };
-                return owned ? form.ShowDialog(new DialogOwner(browser)) : form.ShowDialog();
+                using (System.Windows.Forms.Timer browserTimer = new System.Windows.Forms.Timer { Interval = 500 })
+                {
+                    // Closing the Unswitch window also closes its question, unanswered. Windows does not do this between programs.
+                    browserTimer.Tick += delegate
+                    {
+                        if (IsWindow(browser)) return;
+                        browserTimer.Stop();
+                        form.DialogResult = DialogResult.Cancel;
+                        form.Close();
+                    };
+                    if (browser != IntPtr.Zero) browserTimer.Start();
+                    return owned ? form.ShowDialog(new DialogOwner(browser)) : form.ShowDialog();
+                }
             }
 
             private bool ShowConfirmDialog(string message, string title, int timeoutMs)
