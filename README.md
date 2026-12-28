@@ -124,7 +124,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 
 Windows automatically refreshes the managed WSL guest from the signed release archive when needed. Use the verified Windows installer with `-FromSource -Version $tag` only if no prebuilt guest archive exists for your architecture. Source builds require a local toolchain.
 
-Release v0.1.25 has no Windows ARM64 prebuilt image. On Snapdragon devices, its default installer reports a missing `wsl-arm64` asset. To build from source, add `-FromSource` to the `& $file -Version $tag` command above.
+Release v0.1.25 has no Windows ARM64 prebuilt image. On Snapdragon devices, its default installer reports a missing `wsl-arm64` asset, and its source build can fail to start the guest. The ARM64 fixes require a new release.
 
 When you reinstall while Unswitch is running, the installer restarts it in the background and verifies the new build and file worker. This also applies when the version number stays the same. A stopped app stays stopped. On macOS and Linux, `unswitch status` shows whether the running build matches the installed one.
 

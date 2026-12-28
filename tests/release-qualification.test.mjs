@@ -55,6 +55,18 @@ test("installer, WSL rootfs, package engines and all CI builders agree on suppor
   assert.match(read("packaging/windows/build-wsl-runtime.sh"), /toolchain-pins\.json[\s\S]*sha256sum --check -[\s\S]*docker build/);
 });
 
+test("Windows WSL images and upgrades include the virtio network firmware", () => {
+  const dockerfile = read("packaging/windows/wsl-runtime.Dockerfile");
+  assert.match(dockerfile, /apt-get install -y --no-install-recommends "\$QEMU_PKG" ipxe-qemu/);
+  assert.match(dockerfile, /for pkg in qemu-system-common "\$QEMU_PKG" ipxe-qemu/);
+  const builder = read("packaging/windows/build-wsl-runtime.sh");
+  assert.match(builder, /test -s \/usr\/lib\/ipxe\/qemu\/efi-virtio\.rom/);
+  assert.match(builder, /for pkg in qemu-system-common \$qemu_pkg ipxe-qemu/);
+  const installer = read("install.ps1");
+  assert.match(installer, /apt-get install -y --no-install-recommends "\$qemu_pkg" ipxe-qemu/);
+  assert.match(installer, /if \[ ! -s \/usr\/lib\/ipxe\/qemu\/efi-virtio\.rom \]; then[\s\S]*apt-get install -y --no-install-recommends --no-remove ipxe-qemu[\s\S]*test -s \/usr\/lib\/ipxe\/qemu\/efi-virtio\.rom/);
+});
+
 test("guest caches expire when only toolchain pins change", t => {
   const root = mkdtempSync(join(tmpdir(), "guest-cache-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
