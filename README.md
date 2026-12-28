@@ -75,8 +75,8 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```sh
 (
   set -eu
-  tag=v0.1.25
-  expected_sh=7de36e6d7b9c108985e40df42f31c660375a85aee3fe5e7fe0797a9914bb02e9
+  tag=v0.1.26
+  expected_sh=d5dac7dc68c9077e20c5f72fe968b22c360e4027e5afaace1cc152efb5639c2a
   dir=$(mktemp -d)
   trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
   curl --proto '=https' --proto-redir '=https' -fsSL -o "$dir/install.sh" "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.sh"
@@ -100,8 +100,8 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
-  $tag = 'v0.1.25'
-  $expectedPs1 = '488f86c69fcba924ca8e68436b84759bdfc8669796dc16a15fb43ef90de18b6f'
+  $tag = 'v0.1.26'
+  $expectedPs1 = '3efd18daef770cf975b7814ca69503d59276d2033160710c9249f6fa9dbf5560'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {
     Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.ps1" -OutFile $file
