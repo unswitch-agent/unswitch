@@ -21,7 +21,7 @@ export function browserImageCacheKey(root) {
   for (const file of [
     ...readdirSync(join(root, folder)).sort().map(name => folder + "/" + name),
     "scripts/install-browser-image.ts", "server/broker/browser-guest-installer.ts", "server/guest/browser-alpine-cache.ts",
-    "server/guest/browser-image-assembler.mjs", "shared/browser-guest-pins.json",
+    "server/guest/browser-image-assembler.mjs", "server/guest/offline-downloads.mjs", "shared/browser-guest-pins.json",
   ]) hash.update(file).update(readFileSync(join(root, file)));
   return hash.digest("hex");
 }

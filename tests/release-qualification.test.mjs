@@ -87,7 +87,7 @@ test("a saved browser image expires with everything that decides what it holds",
   // The assembler names the files it copies into the image.
   const copied = [...readFileSync("server/guest/browser-image-assembler.mjs", "utf8").matchAll(/repoRoot, "([^"]+\.(?:mjs|py))"/g)].map(match => match[1]);
   assert.ok(copied.length >= 5);
-  const own = [...copied, "server/guest/browser-image-assembler.mjs", "server/guest/browser-alpine-cache.ts", "server/broker/browser-guest-installer.ts",
+  const own = [...copied, "server/guest/browser-image-assembler.mjs", "server/guest/offline-downloads.mjs", "server/guest/browser-alpine-cache.ts", "server/broker/browser-guest-installer.ts",
     "scripts/install-browser-image.ts", "shared/browser-guest-pins.json"];
   for (const file of [...BUILD_SOURCE_INPUTS, "package-lock.json", pinFile, "scripts/prepare-guest-toolchains.sh", ...own]) {
     const target = join(root, file);
