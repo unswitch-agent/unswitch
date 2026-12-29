@@ -433,6 +433,39 @@ jobs:
         timeout-minutes: 8
         run: node --import tsx scripts/smoke-wsl-release.mjs
 
+  # GitHub's Macs cannot run a VM inside their own, so no other job starts the guest on one of its ARM machines. This one
+  # does so inside the image that Windows on ARM gets, because the runner itself has packages that the image could lack.
+  # A release starts the image it is about to publish. On main this job also fills the ARM64 caches that releases read.
+  wsl-arm:
+    name: Windows ARM64 runtime
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.24.0'
+      - name: Build or restore the image
+        if: ${{ !inputs.release }}
+        uses: ./.github/actions/build-guest
+        with:
+          upload: false
+      - name: Download the image of this release
+        if: inputs.release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-linux-arm64
+          path: packaging/windows/build
+      # WSL has no such limit. Here it would stop bubblewrap inside the container.
+      - name: Let programs without a profile create user namespaces on the disposable runner
+        run: |
+          if test -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Boot the packaged guest inside the image and use the policy channel
+        timeout-minutes: 8
+        run: node scripts/smoke-wsl-image.mjs packaging/windows/build
+
   # Two shards, not three: few macOS runners are available at once, and jobs that wait for one gain nothing.
   test-macos:
     if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || needs.earlier.outputs.defer_mac != 'true') && needs.earlier.outputs.macos_passed != 'true'
@@ -603,15 +636,16 @@ jobs:
   windows:
     if: always() && github.event_name != 'schedule'
     name: windows-latest
-    needs: [earlier, guest-linux, test-windows, wsl]
+    needs: [earlier, guest-linux, test-windows, wsl, wsl-arm]
     runs-on: ubuntu-latest
     steps:
-      - run: test "$BUILD" = success && test "$RUNTIME" = success && { test "$TESTS" = success || test "$TESTS/$PASSED" = skipped/true; }
+      - run: test "$BUILD" = success && test "$RUNTIME" = success && test "$ARM_RUNTIME" = success && { test "$TESTS" = success || test "$TESTS/$PASSED" = skipped/true; }
         env:
           BUILD: ${{ needs.guest-linux.result }}
           TESTS: ${{ needs.test-windows.result }}
           PASSED: ${{ needs.earlier.outputs.windows_passed }}
           RUNTIME: ${{ needs.wsl.result }}
+          ARM_RUNTIME: ${{ needs.wsl-arm.result }}
       - name: Write down which files passed
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !needs.earlier.outputs.tests
         env:
@@ -668,7 +702,7 @@ jobs:
   verdict:
     name: CI verdict
     if: always() && github.event_name != 'schedule'
-    needs: [earlier, secrets, static-analysis, approval-regressions, policy-verification, guest-linux, guest-macos, test-linux, test-windows, wsl, test-macos, package-macos, linux, windows, macos]
+    needs: [earlier, secrets, static-analysis, approval-regressions, policy-verification, guest-linux, guest-macos, test-linux, test-windows, wsl, wsl-arm, test-macos, package-macos, linux, windows, macos]
     runs-on: ubuntu-latest
     steps:
       - name: Require every CI and release check to have succeeded
@@ -679,7 +713,7 @@ jobs:
         run: |
           const jobs = JSON.parse(process.env.RESULTS);
           const required = ["earlier", "secrets", "static-analysis", "approval-regressions", "policy-verification", "guest-linux", "guest-macos",
-            "test-linux", "test-windows", "wsl", "test-macos", "package-macos", "linux", "windows", "macos"];
+            "test-linux", "test-windows", "wsl", "wsl-arm", "test-macos", "package-macos", "linux", "windows", "macos"];
           const mac = ["guest-macos", "test-macos", "package-macos", "policy-verification"];
           const found = jobs.earlier?.outputs ?? {};
           const maySkip = [

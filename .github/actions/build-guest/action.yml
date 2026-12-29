@@ -1,6 +1,11 @@
 name: Build or restore Gondolin guest and native CI bundles
 description: Restores cached Gondolin, disclosure reviewer, QEMU (macOS), and WSL2 rootfs and local model program (Linux) bundles with bounded retries and immediate per-artifact cache saves.
 
+inputs:
+  upload:
+    description: Whether to upload what was built for other jobs. The artifact names say nothing about the architecture, so only one Linux job of a run can.
+    default: 'true'
+
 runs:
   using: composite
   steps:
@@ -128,7 +133,7 @@ runs:
         key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
 
     - name: Upload offline disclosure reviewer artifact
-      if: github.event_name != 'schedule'
+      if: inputs.upload == 'true' && github.event_name != 'schedule'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: disclosure-reviewer-${{ runner.os }}
@@ -165,7 +170,7 @@ runs:
         key: gondolin-guest-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
 
     - name: Upload Gondolin guest bundle artifact
-      if: github.event_name != 'schedule'
+      if: inputs.upload == 'true' && github.event_name != 'schedule'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: gondolin-${{ runner.os }}
@@ -197,7 +202,7 @@ runs:
         key: qemu-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/qemu/**', 'packaging/mac/check-minos.sh') }}
 
     - name: Upload macOS QEMU bundle artifact
-      if: runner.os == 'macOS' && github.event_name != 'schedule'
+      if: runner.os == 'macOS' && inputs.upload == 'true' && github.event_name != 'schedule'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: qemu-macOS
@@ -232,7 +237,7 @@ runs:
         key: gondolin-wsl2-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}-${{ hashFiles('packaging/windows/build-wsl-runtime.sh', 'packaging/windows/wsl-runtime.Dockerfile', 'packaging/windows/wsl-controller', 'packaging/windows/unswitch-wsl-start', 'packaging/toolchain-pins.json', 'server/guest/verify-bundle.mjs', 'LICENSE', 'packaging/mac/licenses/GPL-2.0.txt', 'packaging/mac/licenses/GPL-3.0.txt', 'packaging/mac/licenses/LGPL-3.0.txt', 'packaging/guest/THIRD_PARTY_NOTICES.txt') }}
 
     - name: Upload Windows WSL2 runtime rootfs artifact
-      if: runner.os == 'Linux' && github.event_name != 'schedule'
+      if: runner.os == 'Linux' && inputs.upload == 'true' && github.event_name != 'schedule'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: gondolin-WSL2
