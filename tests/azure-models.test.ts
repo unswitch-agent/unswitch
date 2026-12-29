@@ -204,6 +204,7 @@ it("keeps the working account when a new key, address or deployment fails, and e
   const { broker, sent, verify } = await start(t, { "contoso-ai": ["chat"], "fabrikam-ai": ["chat"] });
   assert.equal((await verify({ key: KEY, modelId: GPT, azure: { resource: "contoso-ai", deployment: "chat" } })).result.ok, true);
   const saved = await broker.vault.read("azure");
+  const identity = broker.vault.credentialIdentity("azure");
 
   const wrongKey = await verify({ key: "test-wrong-key", modelId: GPT, azure: { resource: "contoso-ai", deployment: "chat" } });
   assert.match(wrongKey.result.problem, /did not accept that key/);
@@ -213,12 +214,14 @@ it("keeps the working account when a new key, address or deployment fails, and e
   assert.match(undeployed.result.problem, /no deployment with that name/);
   assert.equal(sent.length, 3, "a model without a deployment sends nothing");
   assert.deepEqual(await broker.vault.read("azure"), saved);
+  assert.equal(broker.vault.credentialIdentity("azure"), identity);
 
   // A key for another resource replaces the account, and names from the old one do not carry over.
   assert.equal((await verify({ key: OTHER_KEY, modelId: CLAUDE, azure: { resource: "fabrikam-ai", deployment: "chat" } })).result.ok, true);
   const next = await broker.vault.read("azure");
   assert.ok(next?.type === "api_key" && next.key === OTHER_KEY);
   assert.deepEqual(azureAccount(next.env), { resource: "fabrikam-ai", deployments: { [CLAUDE]: "chat" } });
+  assert.notEqual(broker.vault.credentialIdentity("azure"), identity, "a new key starts without the old key's saved permissions");
 });
 
 it("names the likely cause on Azure when the resource is missing or keys are turned off", () => {

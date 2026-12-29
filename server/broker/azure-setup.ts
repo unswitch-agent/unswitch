@@ -1,13 +1,13 @@
 // An Azure address is typed by the person, so only a request their paired browser signed may introduce one.
 // The runtime names a model and passes the key along. It never says where that key goes.
-import { createHash } from "node:crypto";
 import { type AzureAccount, type AzureSetup, readAzureSetup } from "../../shared/azure.ts";
 import { isRecord } from "../../shared/record.ts";
 import { azureAccount, azureSettings } from "../models/azure-models.ts";
+import { sameSecret } from "../security/same-secret.ts";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
 
 const LIFETIME_MS = 60_000;
-const fingerprint = (key: string | undefined) => key ? createHash("sha256").update(key).digest("hex") : undefined;
+const sameKey = (a: string | undefined, b: string | undefined) => a && b ? sameSecret(a, b) : !a && !b;
 
 export class AzureSetups {
   private approved?: { modelId: string; key?: string; setup: AzureSetup; valid: () => boolean };
@@ -18,10 +18,13 @@ export class AzureSetups {
   review(body: unknown, live: () => boolean): () => void {
     const setup = isRecord(body) ? body.azure === undefined ? {} : readAzureSetup(body.azure) : undefined;
     const modelId = isRecord(body) && typeof body.modelId === "string" ? body.modelId : "";
-    const key = fingerprint(isRecord(body) && typeof body.key === "string" ? body.key.trim() : undefined);
+    const key = isRecord(body) && typeof body.key === "string" ? body.key.trim() : undefined;
     return () => {
       const expires = Date.now() + LIFETIME_MS;
-      this.approved = setup && modelId ? { modelId, key, setup, valid: () => Date.now() < expires && live() } : undefined;
+      const approved = setup && modelId ? { modelId, key, setup, valid: () => Date.now() < expires && live() } : undefined;
+      this.approved = approved;
+      // A test that never starts must not leave the typed key in memory.
+      setTimeout(() => { if (this.approved === approved) this.approved = undefined; }, LIFETIME_MS).unref();
     };
   }
 
@@ -31,7 +34,7 @@ export class AzureSetups {
     this.approved = undefined;
     const saved = await this.vault.read("azure");
     const current = saved?.type === "api_key" ? azureAccount(saved.env) : undefined;
-    if (approved?.modelId !== modelId || approved.key !== fingerprint(key) || !approved.valid()) {
+    if (approved?.modelId !== modelId || !sameKey(approved.key, key) || !approved.valid()) {
       // A new key needs an address signed with it. Testing a saved model again changes nothing.
       return key ? undefined : current;
     }
