@@ -33,8 +33,10 @@ const replaceIn = (bytes: Buffer, name: string, find: string, replacement: strin
 const escapeXml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 const withFormula = (bytes: Buffer, formula: string) => replaceIn(bytes, SHEET, "<v>42", `<f>${escapeXml(formula)}</f><v>42`);
 
+const MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const BIBLIOGRAPHY = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
 const SOURCES = `<?xml version="1.0" encoding="UTF-8" standalone="no"?>\r\n<b:Sources SelectedStyle="\\APASixthEditionOfficeOnline.xsl" StyleName="APA" xmlns:b="${BIBLIOGRAPHY}"/>`;
+const withField = (letter: Buffer, field: string) => replaceIn(letter, "word/document.xml", "</w:body>", `<w:p><w:r>${field}</w:r></w:p></w:body>`);
 async function withCustomXml(letter: Buffer, item: string, target = "../customXml/item1.xml") {
   const linked = await replaceIn(letter, "word/_rels/document.xml.rels", "</Relationships>",
     `<Relationship Id="extra" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="${target}"/></Relationships>`);
@@ -53,10 +55,17 @@ test("ordinary Office files pass, with their formulas, names and web links", asy
     "SUM(B2:B9)", "IFERROR('Asset plan'!B2/Table1[[#This Row],[Total]],0)", 'A1&" | "&B1', "Table1[Total]+Sheet2!A1",
     'HYPERLINK("https://example.test/","Open")', "_xlfn.XLOOKUP(A1,Sheet2!A:A,Sheet2!B:B)", "SUM('Jan:Mar'!B2)", "MYIMAGE(1)",
   ]) assert.equal(officeFileProblem(await withFormula(book, formula), "xlsx"), null, formula);
-  assert.equal(officeFileProblem(await replaceIn(book, SHEET, "<v>42", '<f t="shared" si="0"/><v>42'), "xlsx"), null);
+  for (const xml of ['<f t="shared" si="0"/>', "<x14:formula1>\n<xm:f>Sheet1!$A$1</xm:f>\n</x14:formula1>"]) {
+    assert.equal(officeFileProblem(await replaceIn(book, SHEET, "<v>42", xml + "<v>42"), "xlsx"), null, xml);
+  }
   const link = await replaceIn(letter, "word/_rels/document.xml.rels", "</Relationships>",
     '<Relationship Id="extra" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" TargetMode="External" Target="https://example.test/"/></Relationships>');
   assert.equal(officeFileProblem(link, "docx"), null);
+  // A fraction in an equation has the same element name as an Excel formula.
+  const fraction = "<m:f><m:fPr><m:type/></m:fPr><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>";
+  assert.equal(officeFileProblem(await withField(letter, fraction), "docx"), null);
+  assert.equal(officeFileProblem(await replaceIn(book, SHEET, "<v>42", fraction + "<v>42"), "xlsx"), null);
+  assert.equal(officeFileProblem(await withField(letter, '<w:instrText xml:space="preserve"> PAGE </w:instrText>'), "docx"), null);
   assert.equal(officeFileProblem(await withCustomXml(letter, SOURCES), "docx"), null);
 });
 
@@ -85,7 +94,14 @@ test("a file that reaches outside, runs something or is incomplete is refused wi
     ["split by an instruction", await replaceIn(book, SHEET, "<v>42", "<f>WEB<?x?>SERVICE(A1)</f><v>42"), /cannot be checked/],
     ["hidden in CDATA", await replaceIn(book, SHEET, "<v>42", '<f><![CDATA["</f>"&WEBSERVICE(A1)]]></f><v>42'), /cannot be checked/],
     ["split by a comment", await replaceIn(book, SHEET, "<v>42", "<f>WEB<!-- x -->SERVICE(A1)</f><v>42"), /uses WEBSERVICE,/],
-    ["split by an element", await replaceIn(book, SHEET, "<v>42", "<f>WEB<x/>SERVICE(A1)</f><v>42"), /uses WEBSERVICE,/],
+    // Other markup in a formula could split a name, or hide a call after an inner element or a quoted `>`.
+    ...await Promise.all([
+      "<f>WEB<x/>SERVICE(A1)</f>", '<f>WEB<x a=">"/>SERVICE(A1)</f>',
+      "<f><f></f>WEBSERVICE(A1)</f>", "<f><f/>WEBSERVICE(A1)</f>", "<f>x<f>WEBSERVICE(A1)</f></f>",
+      `<\u00e9:f xmlns:\u00e9="${MAIN}">WEBSERVICE(A1)</\u00e9:f>`, '<x \u00e9:formula="WEBSERVICE(A1)"/>', "<a:b:f>WEBSERVICE(A1)</a:b:f>",
+    ].map(async xml => [xml, await replaceIn(book, SHEET, "<v>42", xml + "<v>42"), /cannot be checked/] as [string, Buffer, RegExp])),
+    ["parts in elements of their own", await replaceIn(book, SHEET, "<v>42", "<f><x>WEB</x><x>SERVICE(A1)</x></f><v>42"), /uses WEBSERVICE,/],
+    ["rule with an inner formula", await replaceIn(book, SHEET, "<v>42", "<x14:formula1><xm:f>CALL(A1)</xm:f></x14:formula1><v>42"), /uses CALL,/],
     ["another encoding", await replaceIn(book, SHEET, '<?xml version="1.0" ?>', '<?xml version="1.0" encoding="UTF-7"?>'), /cannot be checked/],
     ["validation rule", await replaceIn(book, SHEET, "<v>42", "<formula1>CALL(A1)</formula1><v>42"), /uses CALL,/],
     ["macro", await add("xl/vbaProject.bin"), /macros, controls or embedded objects/],
@@ -112,6 +128,15 @@ test("a file that reaches outside, runs something or is incomplete is refused wi
     ["encoded address", SOURCES.replace("\\APA", "&#92;&#92;example.test&#92;APA")],
     ["another part", SOURCES, "../customXml/other.xml"],
   ] as const) assert.match(officeFileProblem(await withCustomXml(letter, item, target), "docx") ?? "accepted", /custom XML data/, name);
+  const load = 'INCLUDETEXT "https://example.test/a"';
+  for (const [field, reason] of [
+    [`<w:instrText>${load}</w:instrText>`, /field that loads/],
+    [`<w:instrText a=">">${load}</w:instrText>`, /field that loads/],
+    [`<w:instrText>INCLUDE</w:instrText></w:r><w:r><w:instrText>TEXT "https://example.test/a"</w:instrText>`, /field that loads/],
+    ["<w:instrText><x>INCLUDE</x><x>TEXT</x></w:instrText>", /field that loads/],
+    [`<w:instrText><w:instrText></w:instrText>${load}</w:instrText>`, /cannot be checked/],
+    [`<\u00e9:instrText xmlns:\u00e9="urn:test">${load}</\u00e9:instrText>`, /cannot be checked/],
+  ] as const) assert.match(officeFileProblem(await withField(letter, field), "docx") ?? "accepted", reason, field);
 });
 
 // Checking each tag by searching the rest of the file again would take many minutes at this size.
