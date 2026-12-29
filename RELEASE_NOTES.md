@@ -2,6 +2,8 @@
 
 ## v0.1.27
 
+- **Edit Word, Excel and PowerPoint files in shared folders.** The assistant can now change an Office file of up to 2 MB and save it back to a folder that allows changes. Until now this ended in "Permission denied", whatever you had chosen for the folder. Every file is checked first. Ordinary formulas and web links stay. Files with macros, embedded files, links to other files or formulas that reach the web are not saved, and that includes presentations with editable charts. Replacing a file asks you in chat, even with **Allow changes without asking**.
+- **Why a file was not saved.** When code from the assistant can't change something in a shared folder, the assistant now gets the reason and can tell you, instead of sending you to check a setting that was already right.
 - **Calendar changes in plain words.** Before the assistant changes an event in Mac Calendar, iCloud or CalDAV, the card you approve now names the event, shows its old and new time, and gives every other change a line of its own. It used to show them as code. For Google Calendar, the cards for new events are just as clear. After **Allow just this once**, the second card says the same in place of the raw request. **Show everything** still has the exact request.
 - **Events with long notes can be changed.** In iCloud and CalDAV calendars, moving an event with a few thousand characters of notes no longer fails after you approve it.
 - **Always allow is there when it should be.** Some Mac Calendar changes were marked **Sensitive data** by mistake, because the event's random ID looked like a private number. They could not be allowed for good. Now they can.
