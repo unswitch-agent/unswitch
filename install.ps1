@@ -1488,7 +1488,7 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export DEBIAN_FRONTEND=noninteractive
 qemu_pkg="$1"
 apt-get update
-apt-get install -y --no-install-recommends "$qemu_pkg" qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps lz4 cpio e2fsprogs patch build-essential pkg-config
+apt-get install -y --no-install-recommends "$qemu_pkg" ipxe-qemu qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps lz4 cpio e2fsprogs patch build-essential pkg-config
 rm -rf /var/lib/apt/lists/*
 if ! id -u unswitch >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash unswitch
@@ -1521,6 +1521,18 @@ install -d -m 0755 -o root -g root /opt/unswitch/licenses /usr/local/libexec
                 Install-WslNode (Get-VerifiedNodeArchive $arch $scratch)
             }
         }
+
+        $firmwareTools = @'
+set -eu
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+export DEBIAN_FRONTEND=noninteractive
+if [ ! -s /usr/lib/ipxe/qemu/efi-virtio.rom ]; then
+  apt-get -o Acquire::Retries=1 update
+  apt-get install -y --no-install-recommends --no-remove ipxe-qemu
+fi
+test -s /usr/lib/ipxe/qemu/efi-virtio.rom
+'@
+        Invoke-WslScript -User 'root' -Script $firmwareTools -ErrorMessage 'Could not prepare QEMU network firmware'
 
         # Verify WSL distribution isolation & guest status
         Assert-WslGondolinReady 'Unswitch WSL 2 isolation readiness check failed'

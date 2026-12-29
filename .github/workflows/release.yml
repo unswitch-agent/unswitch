@@ -96,6 +96,9 @@ jobs:
           - os: ubuntu-24.04
             plat: linux
             arch: x64
+          - os: ubuntu-24.04-arm
+            plat: linux
+            arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -364,13 +367,13 @@ jobs:
           test -s install.ps1
           cmp install.sh "$GITHUB_WORKSPACE/install.sh"
           cmp install.ps1 "$GITHUB_WORKSPACE/install.ps1"
-          for part in "app-$GITHUB_REF_NAME" guest-{darwin-arm64,linux-x64} helpers-{darwin-arm64,linux-x64} qemu-darwin-arm64 wsl-x64 cuda-linux-x64; do
+          for part in "app-$GITHUB_REF_NAME" guest-{darwin-arm64,linux-x64,linux-arm64} helpers-{darwin-arm64,linux-x64,linux-arm64} qemu-darwin-arm64 wsl-{x64,arm64} cuda-linux-x64; do
             test -s "unswitch-$part.tar.gz"
           done
-          sha256sum --check unswitch-wsl-x64.tar.gz.sha256
-          rm unswitch-wsl-x64.tar.gz.sha256
+          sha256sum --check unswitch-wsl-{x64,arm64}.tar.gz.sha256
+          rm unswitch-wsl-{x64,arm64}.tar.gz.sha256
           sha256sum *.tar.gz > SHA256SUMS.txt
-          test "$(wc -l < SHA256SUMS.txt)" -eq 8
+          test "$(wc -l < SHA256SUMS.txt)" -eq 11
           node -e '
             const fs = require("node:fs");
             const repoSlug = process.env.REPO_SLUG;
