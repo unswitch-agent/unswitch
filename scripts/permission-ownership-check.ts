@@ -49,6 +49,8 @@ export const PERMISSION_OWNERS: Readonly<Record<string, Readonly<Record<string, 
   },
   // server/schedules/store.ts makes the one save of a ZIP import. Everything it brings in was turned off or paused before.
   UserState: {
+    // Replacing the list or a row in it changes every permission of a connection at once.
+    connections: ["server/connectors/connection-permissions.ts"],
     today: ["server/today/store.ts", "server/store/profile-restore.ts", "server/schedules/store.ts"],
     learning: ["server/learning/store.ts", "server/store/profile-restore.ts", "server/schedules/store.ts"],
     jobs: ["server/jobs/store.ts", "server/store/profile-restore.ts"],

@@ -124,6 +124,8 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 
 Windows automatically refreshes the managed WSL guest from the signed release archive when needed. Use the verified Windows installer with `-FromSource -Version $tag` only if no prebuilt guest archive exists for your architecture. Source builds require a local toolchain.
 
+Releases through v0.1.28 have no Windows ARM64 prebuilt image. On Snapdragon devices, their default installer reports a missing `wsl-arm64` asset, and their source build can fail to start the guest. The ARM64 fixes require a new release; see [building the Windows runtime from source](CONTRIBUTING.md#building-and-testing-the-agent-guest) to test them locally.
+
 When you reinstall while Unswitch is running, the installer restarts it in the background and verifies the new build and file worker. This also applies when the version number stays the same. A stopped app stays stopped. On macOS and Linux, `unswitch status` shows whether the running build matches the installed one.
 
 On Linux and Windows, setup adds about 570 MB for local models when it finds a supported NVIDIA graphics card (GTX 16, RTX 20 or newer, driver 580 or newer). To skip it on Linux, set `UNSWITCH_SKIP_GPU=1` for the install command. On Windows, run `$env:UNSWITCH_SKIP_GPU = '1'` first.

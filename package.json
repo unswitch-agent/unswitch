@@ -41,6 +41,7 @@
     "typecheck:strict-core": "tsc -p tsconfig.strict-core.json --noEmit",
     "lint": "oxlint --deny-warnings",
     "check:typography": "node --import tsx --import ./tests/setup-env.mjs --test tests/typography-ui.test.mjs",
+    "check:google-sign-in": "node --import tsx --import ./tests/setup-env.mjs --test tests/google-connection-flow.test.mjs",
     "check:today": "node --import tsx scripts/check-today-cards.mjs",
     "check:trust-model": "node --import tsx scripts/check-trust-model.ts",
     "check:trust": "npm run check:trust-model -- --integration",

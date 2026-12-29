@@ -330,6 +330,41 @@ test("a release grants CI every permission its jobs ask for", () => {
   }
 });
 
+test("releases build and require the complete ARM64 Windows runtime", { skip: process.platform === "win32" }, t => {
+  const release = workflow("release");
+  assert.ok(release.jobs["build-platform"].strategy.matrix.include.some(
+    item => item.os === "ubuntu-24.04-arm" && item.plat === "linux" && item.arch === "arm64",
+  ));
+  const step = release.jobs.publish.steps.find(item => item.name === "Generate release-manifest.json and SHA256SUMS.txt");
+  const root = fixture(t);
+  for (const name of ["install.sh", "install.ps1"]) cpSync(name, join(root, name));
+  const files = ["app-v1.2.3", "guest-darwin-arm64", "guest-linux-x64", "guest-linux-arm64",
+    "helpers-darwin-arm64", "helpers-linux-x64", "helpers-linux-arm64", "qemu-darwin-arm64",
+    "wsl-x64", "wsl-arm64", "cuda-linux-x64"].map(part => `unswitch-${part}.tar.gz`);
+  for (const file of files) writeFileSync(join(root, file), file);
+  for (const arch of ["x64", "arm64"]) {
+    const file = `unswitch-wsl-${arch}.tar.gz`;
+    writeFileSync(join(root, file + ".sha256"), createHash("sha256").update(file).digest("hex") + "  " + file + "\n");
+  }
+  const run = () => spawnSync("bash", ["-e", "-c", step.run], { cwd: root, encoding: "utf8",
+    env: { ...process.env, GITHUB_WORKSPACE: process.cwd(), GITHUB_REF_NAME: "v1.2.3", REPO_SLUG: "example/repo" } });
+  for (const file of ["unswitch-guest-linux-arm64.tar.gz", "unswitch-helpers-linux-arm64.tar.gz", "unswitch-wsl-arm64.tar.gz"]) {
+    rmSync(join(root, file));
+    assert.notEqual(run().status, 0, file);
+    writeFileSync(join(root, file), file);
+  }
+  writeFileSync(join(root, "unswitch-wsl-arm64.tar.gz"), "corrupt");
+  assert.notEqual(run().status, 0, "corrupt ARM64 WSL archive");
+  writeFileSync(join(root, "unswitch-wsl-arm64.tar.gz"), "unswitch-wsl-arm64.tar.gz");
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  const manifest = JSON.parse(readFileSync(join(root, "release-manifest.json"), "utf8"));
+  for (const key of ["guest-linux-arm64", "helpers-linux-arm64", "wsl-arm64"]) {
+    assert.equal(manifest.assets[key].file, `unswitch-${key}.tar.gz`);
+    assert.equal(manifest.assets[key].sha256, createHash("sha256").update(manifest.assets[key].file).digest("hex"));
+  }
+});
+
 test("the shards of each platform run every test file exactly once", () => {
   const all = readdirSync("tests").filter(name => /\.test\.(?:ts|mjs)$/.test(name)).sort();
   assert.ok(all.length > 300);
@@ -560,6 +595,10 @@ test("protected checks retain full platform coverage and independent retry bound
     assert.ok(commands(name).some(cmd => cmd.endsWith("scripts/smoke-guest.mjs")));
   }
   assert.ok(commands("static-analysis").includes("npm audit --audit-level=high"));
+  // Without this variable, both files leave their Chrome tests out and still pass.
+  for (const check of ["check:typography", "check:google-sign-in"]) {
+    assert.ok(commands("static-analysis").includes("UNSWITCH_TEST_CHROME=1 npm run " + check), check);
+  }
   assert.ok(commands("approval-regressions").includes("npm run check:authorization-mutations"));
   assert.ok(commands("package-macos").some(cmd => cmd.includes("codesign --verify")));
   assert.ok(jobs.wsl.steps.some(step => step.if === "inputs.release" && step.run?.endsWith("scripts/smoke-wsl-release.mjs")));

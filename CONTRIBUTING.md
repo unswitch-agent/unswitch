@@ -34,7 +34,7 @@ npm test              # Runs the full unit, integration, and OS-sandbox test sui
 npm run build         # Verifies the production Vite bundle
 ```
 
-Use `ui-heading`, `ui-label` and `ui-hint` from `src/design/tokens.css` for matching settings and permission text. Compact controls change spacing only. Use the shared type scale in rem so text follows the appearance setting. `npm run check:typography` runs as part of `npm run check`. CI also runs `UNSWITCH_TEST_CHROME=1 npm run check:typography` with Chrome installed to compare the rendered IMAP read and change options at both viewport widths and all three text sizes.
+Use `ui-heading`, `ui-label` and `ui-hint` from `src/design/tokens.css` for matching settings and permission text. Compact controls change spacing only. Use the shared type scale in rem so text follows the appearance setting. `npm run check:typography` runs as part of `npm run check`. CI also runs `UNSWITCH_TEST_CHROME=1 npm run check:typography` with Chrome installed to compare the rendered IMAP read and change options at both viewport widths and all three text sizes, and `UNSWITCH_TEST_CHROME=1 npm run check:google-sign-in` to follow a synthetic Google sign-in through its popup.
 
 Reuse the existing editor for each permission. A checked switch grants access. Use explicit choices for approval requirements. When adding a new permission, register its editor in `scripts/permission-ui-check.ts` and test the displayed state, saved rule and revocation. Both the static check and `check:permissions-ui` run in `npm run check`.
 
@@ -97,6 +97,12 @@ The Linux host needs bubblewrap with unprivileged user namespaces. On Ubuntu 24.
 The patches in `packaging/guest` give host VM sockets stable private locations and let an unprivileged guest user open the virtual mount, preserve ownership of staged file data, discard failed final writes and recheck cached reads and file attributes. Test these behaviors before changing the Gondolin revision or dropping a patch.
 
 On Windows, `install.ps1` manages a dedicated `Unswitch` WSL 2 distribution. Build its runtime archive on a Linux Docker builder with the matching guest bundle using `packaging/windows/build-wsl-runtime.sh`. For a local checkout, `install.ps1 -LocalRepo <path>` uses the prebuilt archive in `packaging/windows/build` when available. The user’s ordinary distro is independent. [WSL distribution import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)
+
+For Windows ARM64 (including Snapdragon), build the guest and WSL archive on a Linux ARM64 builder with an ARM64 Node.js binary. The scripts choose the architecture from `process.arch`. Both x64 and ARM64 images need `ipxe-qemu` for QEMU's virtio network firmware. The release workflow publishes both WSL architectures with their matching guest and helper archives. To test an ARM64 archive copied from the builder, run this in PowerShell:
+
+```powershell
+.\install.ps1 -LocalRepo C:\path\to\unswitch -WslRootfs C:\path\to\unswitch-wsl-arm64.tar.gz
+```
 
 Run file and process policy tests on a machine able to start a real OS-confined process. Run the guest and production smoke checks. Release acceptance also covers protected desktop and voice reviews on supported hosts. Give tests disposable app state and dummy credentials through test fixtures. Live subscription tests use a separately authorized account and the CLI’s own sign-in.
 

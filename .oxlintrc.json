@@ -28,8 +28,6 @@
     "dist/**",
     "node_modules/**",
     "build/**",
-    "packaging/**",
-    "public/**",
     "server/disclosure/build/**",
     "server/local-llm/build/**",
     "plugins/*/dist/**"
