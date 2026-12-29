@@ -1223,8 +1223,10 @@ export function buildGuestBwrapArgs(
   const args = bwrapBaseArgs({ tmpfsTmp: 67108864 });
   const binds = [
     "/usr/lib", "/usr/lib64", "/lib", "/lib64", "/etc/ld.so.cache", "/etc/localtime",
+    // Fedora's /usr/share/ipxe/qemu/efi-virtio.rom is a link into /usr/share/ipxe.efi. QEMU will not start a guest with
+    // a PCI network card (ARM64, or x64 without KVM) unless it can read that file.
     ...(monitor
-      ? ["/usr/share/qemu", "/usr/share/seabios", "/usr/share/ipxe", qemu, daemon, imageRoot]
+      ? ["/usr/share/qemu", "/usr/share/seabios", "/usr/share/ipxe", "/usr/share/ipxe.efi", qemu, daemon, imageRoot]
       : ["/usr/bin/openssl", node, bundle, ...(opts.imageDir ? [opts.imageDir] : []), ...(opts.controllerEntry ? [opts.controllerEntry] : [])]),
   ];
   for (const p of binds) {

@@ -203,13 +203,21 @@ describe("Round-6 architectural invariants & sandbox profiles", () => {
     }
 
     // Linux QEMU firmware dirs are gated behind monitor === true in buildGuestBwrapArgs (`F248`).
-    const exists = new Set(["/usr/share/qemu", "/usr/share/seabios", "/usr/share/ipxe", "/usr/bin/qemu", "/b/gondolind", "/b/image", "/usr/bin/node", "/b"]);
-    const monitorArgs = buildGuestBwrapArgs("/b", "/usr/bin/qemu", "/w", true, { nodePath: "/usr/bin/node", existingPaths: exists });
-    const controllerArgs = buildGuestBwrapArgs("/b", "/usr/bin/qemu", "/w", false, { nodePath: "/usr/bin/node", existingPaths: exists });
-    assert.ok(monitorArgs.includes("/usr/share/qemu") && monitorArgs.includes("/usr/share/seabios") && monitorArgs.includes("/usr/share/ipxe"));
-    assert.equal(controllerArgs.includes("/usr/share/qemu"), false);
-    assert.equal(controllerArgs.includes("/usr/share/seabios"), false);
-    assert.equal(controllerArgs.includes("/usr/share/ipxe"), false);
+    // Fedora keeps the network firmware in /usr/share/ipxe.efi and links to it from /usr/share/ipxe.
+    const firmware = ["/usr/share/qemu", "/usr/share/seabios", "/usr/share/ipxe", "/usr/share/ipxe.efi"];
+    const guestArgs = (monitor: boolean, present: string[]) => buildGuestBwrapArgs("/b", "/usr/bin/qemu", "/w", monitor, {
+      nodePath: "/usr/bin/node",
+      existingPaths: new Set([...present, "/usr/bin/qemu", "/b/gondolind", "/b/image", "/usr/bin/node", "/b"]),
+    });
+    const monitorArgs = guestArgs(true, firmware);
+    const controllerArgs = guestArgs(false, firmware);
+    for (const dir of firmware) {
+      const at = monitorArgs.indexOf(dir);
+      assert.deepEqual(monitorArgs.slice(at - 1, at + 2), ["--ro-bind", dir, dir], `the monitor must read ${dir}`);
+      assert.equal(controllerArgs.includes(dir), false, `the controller must not read ${dir}`);
+    }
+    // Other distributions have no such folder, and bubblewrap refuses to bind a path that does not exist.
+    assert.equal(guestArgs(true, firmware.slice(0, 3)).includes("/usr/share/ipxe.efi"), false);
     assert.equal(typeof wrapGuestCommand, "function");
   });
 });
