@@ -99,7 +99,7 @@ export function browserSessionChoice(value: unknown): BrowserSessionChoice | und
 }
 
 /** The broker has closed the session. A new browser_open starts a working one with the saved sign-ins. */
-export const BROWSER_TAB_CRASHED = "The page used too much memory and its tab crashed. The browser session was closed and unsent form entries were lost. Call browser_open to start again.";
+export const BROWSER_TAB_CRASHED = "The page's tab crashed, often because the page needs too much memory. The browser session was closed and unsent form entries were lost. Call browser_open to start again.";
 
 export type BrowserLoginInfo = { origin: string; username: string; id: string };
 export type BrowserFile = { name: string; mime: string; data: string };

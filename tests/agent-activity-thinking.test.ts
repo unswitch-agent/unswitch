@@ -4,6 +4,7 @@ import { LIVE_DELEGATE_DISPLAY_NAME, LIVE_DELEGATE_MODEL } from "../server/deskt
 import { RunSession } from "../server/engine/session.ts";
 import { sanitizeMessagesForChat } from "../server/store/data-transfer-sanitize.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
+import { BROWSER_TAB_CRASHED } from "../shared/browser-navigation.ts";
 import type { Chat, ThinkingPart } from "../shared/types.ts";
 
 function makeChat(id: string): Chat {
@@ -53,6 +54,16 @@ it("RunSession captures thinkingDelta, endThinking, tool timestamps, discardActi
 
   session.toolFinished("call-1", "test_tool", { text: "ok", isError: false, durationMs: 42 });
   assert.equal(typeof activityPart.completedAt, "number");
+
+  // The card shows a whole error of ordinary length, and marks where a longer one was cut.
+  const failed = (id: string, text: string) => {
+    session.toolStarted(id, "test_tool", {}, "Checking accounts");
+    session.toolFinished(id, "test_tool", { text, isError: true, durationMs: 1 });
+    const part = session.current.parts?.findLast(p => p.type === "activity");
+    return part?.type === "activity" ? part.summary : undefined;
+  };
+  assert.equal(failed("call-2", BROWSER_TAB_CRASHED), BROWSER_TAB_CRASHED);
+  assert.equal(failed("call-3", "word ".repeat(60)), "word ".repeat(43) + "word…");
 
   // discardActiveThinking removes an in-flight thinking block on retry.
   session.thinkingDelta("Temporary retry reasoning");

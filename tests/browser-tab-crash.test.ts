@@ -114,7 +114,7 @@ test("the panel is told when the browser stops, and its stream ends with the ses
   assert.ok(ended, "signing out closes the stream at once");
 });
 
-test("a heavy page keeps working, and a crashed tab closes cleanly and opens again", { timeout: 90_000 }, async t => {
+test("heavy pages keep working, and a crashed tab closes cleanly and opens again", { timeout: 90_000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-tab-crash-"));
   if (!getBrowserImageStatus(dir).ready) {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -126,7 +126,15 @@ test("a heavy page keeps working, and a crashed tab closes cleanly and opens aga
       const kept = [];
       const grow = mb => { for (let i = 0; i < mb; i++) kept.push(new Array(131072).fill(kept.length + 0.5)); used.textContent = "used " + kept.length; };
       const slowly = mb => { if (mb) { grow(50); setTimeout(slowly, 0, mb - 50); } };
-      </script><button type="button" onclick="slowly(1200)">Category</button><button type="button" onclick="grow(1e6)">Exhaust</button>`);
+      const draw = left => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 2400; canvas.height = 1600; canvas.style.width = "40px";
+        canvas.getContext("2d").fillRect(0, 0, 2400, 1600);
+        document.body.append(canvas);
+        used.textContent = "drawn " + (31 - left);
+        if (left > 1) setTimeout(draw, 50, left - 1);
+      };
+      </script><button type="button" onclick="draw(30)">Drawings</button><button type="button" onclick="slowly(1200)">Category</button><button type="button" onclick="grow(1e6)">Exhaust</button>`);
   });
   await new Promise<void>(resolve => web.listen(0, "127.0.0.1", resolve));
   const port = (web.address() as net.AddressInfo).port;
@@ -167,16 +175,24 @@ test("a heavy page keeps working, and a crashed tab closes cleanly and opens aga
     return run("browser_click", { ref });
   };
 
+  const shows = async (text: string) => {
+    let page = "";
+    for (let tries = 0; tries < 60 && !page.includes(text); tries++) {
+      if (tries) await setTimeout(500);
+      page = await run("browser_snapshot", { includeScreenshot: true });
+    }
+    assert.ok(page.includes(text), page);
+  };
+
+  await run("browser_open", { url: "https://portal.example.test/" });
+  // About 460 MB of graphics crashed the tab when /dev/shm held 256 MB, with 3 GB of memory free.
+  await click("Drawings");
+  await shows("drawn 30");
   await run("browser_open", { url: "https://portal.example.test/" });
   // This size crashed the tab in the earlier 2 GB VM.
   if (os.totalmem() >= 15 * 1024 ** 3) {
     await click("Category");
-    let page = "";
-    for (let tries = 0; tries < 60 && !page.includes("used 1200"); tries++) {
-      if (tries) await setTimeout(500);
-      page = await run("browser_snapshot");
-    }
-    assert.match(page, /used 1200/);
+    await shows("used 1200");
   }
   await assert.rejects(click("Exhaust"), { message: BROWSER_TAB_CRASHED });
   assert.equal(browserBridge.getSnapshotForChat(ctx.chatId), undefined);
