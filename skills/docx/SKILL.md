@@ -37,7 +37,8 @@ Choose the right path based on the task and Unswitch's sandboxed tools:
 |---|---|
 | **Create a clean new `.docx`** (reports, memos, letters, proposals, briefs) | Call `create_document` with `format: "docx"` and well-structured Markdown. If the user named a writable shared folder, save the returned `file_id` with `files_save_artifact`. |
 | **Read, extract, or audit an existing `.docx`** in a shared folder or attachment | Use `run_code` in the private Linux sandbox (Python `zipfile` + `xml.etree.ElementTree` / `defusedxml`, or `python-docx`). Shared folders appear under `/shared/<grant-id>`. |
-| **Build advanced custom OOXML** (complex page geometry, headers/footers, custom styles, TOC, or tracked changes) | Prototype/inspect in `run_code` (`docx` npm package or `python-docx`), keeping all packages passive (no VBA macros, no ActiveX, no external XML relationships). Remember direct host writes of `.docx` binaries are blocked—deliver standard new documents through `create_document` + `files_save_artifact`. |
+| **Build advanced custom OOXML** (complex page geometry, headers/footers, custom styles, TOC, or tracked changes) | Prototype/inspect in `run_code` (`docx` npm package or `python-docx`), keeping all packages passive (no VBA macros, no ActiveX, no external XML relationships). Deliver standard new documents through `create_document` + `files_save_artifact`. |
+| **Change an existing `.docx` in a shared folder** | Edit a copy in `/work` with `run_code`, check it, then copy it over the original `/shared/<grant-id>` path (up to 2 MB). Files with macros, embedded files, custom XML (other than Word's list of sources) or fields that load other files are refused. Report the reason in `refusedChanges`, and ask before removing anything from the user's file. |
 
 ## Creating High-Quality Word Documents with `create_document`
 

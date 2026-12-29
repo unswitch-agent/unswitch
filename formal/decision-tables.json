@@ -45,16 +45,17 @@
       }
     },
     "host_write": {
-      "sha256": "fa7ca687c90324cf028ddb764575defdc3a5203ba0d84bad4c74636a69d8a2d5",
+      "sha256": "0db9e218e85a44ee4c8d65cd6232d71e05cd6ab65456059ffac97b187a486476",
       "totalInputs": 2097152,
       "counts": {
-        "allow": 47760,
-        "ask": 80752,
+        "allow": 46920,
+        "ask": 78520,
         "refuse-read-only": 1048576,
         "refuse-sandbox-only": 851968,
         "refuse-office-tool-only": 12288,
         "refuse-non-empty-dir": 49152,
-        "refuse-unsafe-note": 6656
+        "refuse-unsafe-note": 6656,
+        "refuse-unsafe-office": 3072
       }
     },
     "card_consent": {

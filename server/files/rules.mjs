@@ -4,7 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { safeNoteContent } from "./binary-inspectors.mjs";
+import { officeFileProblem, safeNoteContent } from "./binary-inspectors.mjs";
 import { ANY_URI_SCHEME_RE, hasActiveHtmlTag, hasRemoteMarkdownImage, REMOTE_OR_DATA_URL_RE } from "./note-inspectors.mjs";
 import { wasmDecideHostWrite, wasmIsAutoRunOrScript, wasmIsSecretFile } from "../security/policy-kernel.mjs";
 
@@ -400,6 +400,9 @@ export const HOST_WRITE_TYPES = new Set("md txt csv tsv pdf docx xlsx pptx png j
 export const NOTE_FILE_TYPES = new Set("md txt canvas png jpg jpeg gif webp heic avif pdf docx xlsx pptx csv".split(" "));
 export const TEXT_MARKUP_TYPES = ["md", "txt", "csv"];
 export const OFFICE_BINARY_TYPES = new Set(["docx", "xlsx", "pptx", "pdf"]);
+/** The kinds code in the sandbox may save to a shared folder once `officeFileProblem` finds nothing wrong. */
+const WORKSPACE_OFFICE_TYPES = new Set(["docx", "xlsx", "pptx"]);
+const UNVERIFIED_OFFICE = "This Office file could not be checked, so it was not saved.";
 export const MAX_HOST_WRITE_BYTES = 2 * 1024 * 1024;
 // Only formats with a matching offline copy validator can be published from chat.
 export function artifactWriteLimit(ext) {
@@ -453,6 +456,7 @@ export function decideHostWrite({
   existingMode = 0,
   notesRoot,
   allowOfficeBinary = false,
+  inspectOffice = false,
   content,
   sourcePath,
   externalUntrustedRead = false,
@@ -464,14 +468,17 @@ export function decideHostWrite({
   // The kernel handles the path. Only content inspectors need the extension here.
   const ext = !directory && content !== undefined ? path.extname(foldName(path.basename(name))).slice(1) : "";
   const allowedNoteType = !directory && notes && NOTE_FILE_TYPES.has(ext);
+  // `ext` is empty without content, so an Office file nobody could look at stays refused.
+  const inspected = inspectOffice && operation === "write" && WORKSPACE_OFFICE_TYPES.has(ext);
+  const officeProblem = inspected ? officeFileProblem(Buffer.isBuffer(content) ? content : Buffer.from(content), ext) : null;
   const noteContentSafe =
-    allowedNoteType && content !== undefined ? safeNoteContent(ext, content, isSafeLocalNoteRef) : true;
+    allowedNoteType && content !== undefined && !officeProblem ? safeNoteContent(ext, content, isSafeLocalNoteRef) : true;
   let hasActiveOrRemoteMarkup = false;
   if (!notes && !directory && content !== undefined && TEXT_MARKUP_TYPES.includes(ext)) {
     const text = Buffer.isBuffer(content) ? content.toString("utf8") : String(content);
     hasActiveOrRemoteMarkup = hasRemoteMarkdownImage(text) || hasActiveHtmlTag(text);
   }
-  return wasmDecideHostWrite({
+  const decision = wasmDecideHostWrite({
     target,
     relative_name: name,
     is_win32: process.platform === "win32",
@@ -483,15 +490,19 @@ export function decideHostWrite({
     empty,
     existing_mode: existingMode,
     notes,
-    allow_office_binary: allowOfficeBinary,
+    allow_office_binary: allowOfficeBinary || inspected,
     source_path: sourcePath ?? null,
     external_untrusted_read: externalUntrustedRead,
     existing_target: existingTarget,
     inside_git_storage: insideGitStorage(target),
     has_content: content !== undefined,
-    note_content_safe: noteContentSafe,
+    note_content_safe: noteContentSafe && !officeProblem,
     has_active_or_remote_markup: hasActiveOrRemoteMarkup,
   });
+  if (officeProblem && decision.outcome === "refuse" && decision.reason === UNVERIFIED_OFFICE) {
+    return { ...decision, reason: officeProblem, retryable: true };
+  }
+  return decision;
 }
 
 /** Walks up from `startDir` to locate an enclosing Obsidian vault (containing a `.obsidian` directory). */

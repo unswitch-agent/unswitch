@@ -12,6 +12,7 @@ const PASSIVE_OOXML_EXTENSIONS = new Set([
 ]);
 
 function stripXmlCommentsAndCdata(text) {
+  if (!text.includes("<!--") && !text.includes("<![CDATA[")) return text;
   let out = "";
   let i = 0;
   while (i < text.length) {
@@ -219,8 +220,111 @@ export function passiveOfficeAttachment(bytes, ext) {
   return passiveOfficePackage(bytes, ext, { regions: [], parts: new Map(), types: new Map() });
 }
 
+// Excel functions that contact an address the workbook names, load code or start a program. The others
+// are for Google Sheets and LibreOffice, which open the same file.
+const REACHING_FUNCTIONS = "WEBSERVICE|IMAGE|RTD|DDE|CALL|REGISTER(?:\\.ID)?|SQL\\.REQUEST|EXEC|EVALUATE|IMPORT(?:DATA|FEED|HTML|RANGE|XML)";
+// Read as written, text in quotes included: a table column may hold a quote, so skipping strings could skip a call.
+const REACHING_CALL_RE = new RegExp(`(?:^|[^A-Z0-9_])(${REACHING_FUNCTIONS})\\s*\\(|_xleta\\.(${REACHING_FUNCTIONS})(?![A-Z0-9_])`, "i");
+// `[Book.xlsx]Sheet!A1`
+const OTHER_WORKBOOK_RE = /\[[^[\]"']*\][\w.\u0080-\uffff]*!/;
+// `'folder\[Book.xlsx]Sheet'!A1` and `'https://…/Book.xlsx'!Name`. A sheet name holds none of `[ ] \ /`.
+const QUOTED_PLACE_RE = /'([^'"]*)'!/g;
+// `program|'arguments'!item`, the form that starts another program.
+const PROGRAM_LINK_RE = /[\w')]\s*\|(?:\s*'[^']*'|[^'"|&]*)!/;
+// Office writes a UTF-8 declaration and no other processing instruction. One inside a formula, or a CDATA
+// block, could split a name or hide the text after it.
+const WORKSPACE_DECLARATION_RE = /^\uFEFF?<\?xml\s+version=["']1\.0["'](?:\s+encoding=["'](?:utf-?8|us-ascii|ascii)["'])?(?:\s+standalone=["'](?:yes|no)["'])?\s*\?>/i;
+const FORMULA_ELEMENT_RE = /<((?:[\w.-]+:)?(?:f|definedName|\w*formula\d*|fmla\w*))(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*(?<!\/)>([\s\S]*?)<\/\1\s*>/gi;
+const ATTRIBUTE_RE = /\s([\w.:-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g;
+const FORMULA_ATTRIBUTE_NAME_RE = /formula|^(?:.*:)?(?:fmla|(?:refersTo|val)$)/i;
+const WORKSPACE_TAG_RE = /<(\/?)([^\s<>/"'=?!]+)((?:\s+[^\s<>/"'=]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+/** Excel's own limit is 8,192 characters. */
+const MAX_FORMULA_CHARS = 16_384;
+
+/**
+ * Whether every tag is complete and closed in order. The searches after this rely on it: on text that never
+ * closes a tag they would scan the rest of the file again for each one, and a small file could stall the app.
+ */
+function completeMarkup(text) {
+  const open = [];
+  for (let at = text.indexOf("<"); at >= 0; at = text.indexOf("<", WORKSPACE_TAG_RE.lastIndex)) {
+    WORKSPACE_TAG_RE.lastIndex = at;
+    const tag = WORKSPACE_TAG_RE.exec(text);
+    if (!tag) return false;
+    const [, closing, name, attributes, empty] = tag;
+    if (closing ? attributes || empty || open.pop() !== name : !empty && open.push(name) > 256) return false;
+  }
+  return open.length === 0;
+}
+
+function formulaProblem(xml) {
+  const problem = (raw) => {
+    if (raw.length > MAX_FORMULA_CHARS) return "has a formula that is too long to check";
+    const formula = decodeXmlEntities(raw.replace(/<[^<>]*>/g, ""));
+    const call = REACHING_CALL_RE.exec(formula);
+    if (call) return `has a formula that uses ${(call[1] ?? call[2]).toUpperCase()}, which can reach the web or run code`;
+    if (OTHER_WORKBOOK_RE.test(formula) || [...formula.matchAll(QUOTED_PLACE_RE)].some(m => /[[\]\\]|\/\//.test(m[1]))) {
+      return "has a formula that reads another workbook";
+    }
+    return PROGRAM_LINK_RE.test(formula) ? "has a formula that can start another program" : null;
+  };
+  for (const m of xml.matchAll(FORMULA_ELEMENT_RE)) {
+    const found = problem(m[2]);
+    if (found) return found;
+  }
+  for (const m of xml.matchAll(ATTRIBUTE_RE)) {
+    const found = FORMULA_ATTRIBUTE_NAME_RE.test(m[1]) ? problem(m[2] ?? m[3]) : null;
+    if (found) return found;
+  }
+  return null;
+}
+
+// Word keeps a document's list of sources, usually empty, as custom XML. It is plain data, so it may stay.
+const BIBLIOGRAPHY_ITEM_RE = /^customxml\/item\d+\.xml$/;
+const BIBLIOGRAPHY_TARGET_RE = /^(?:\.\.)?\/customXml\/item\d+\.xml$/i;
+const BIBLIOGRAPHY_NS = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
+
+/** Whether a custom XML item is a bibliography whose style is a plain file name, never a place to load one from. */
+function plainBibliography(markup) {
+  const root = /^\s*<(?:([\w.-]+):)?Sources(?=[\s/>])([^<>]*)>/.exec(markup);
+  if (!root) return false;
+  const attributes = [...root[2].matchAll(ATTRIBUTE_RE)].map(m => [m[1], decodeXmlEntities(m[2] ?? m[3])]);
+  return attributes.some(([name, value]) => name === (root[1] ? "xmlns:" + root[1] : "xmlns") && value === BIBLIOGRAPHY_NS) &&
+    attributes.every(([name, value]) => !/(?:^|:)SelectedStyle$/i.test(name) || /^\\?[\w .()-]*$/.test(value));
+}
+
+function blockedPartReason(name) {
+  if (/vbaproject|activex/.test(name)) return ACTIVE_PARTS;
+  if (/\/embeddings\/|altchunk|afchunk/.test(name)) return "has other files embedded in it";
+  if (/\/externallinks\/|\/querytables\/|(^|\/)connections\.xml$/.test(name)) return OUTSIDE_LINKS;
+  return /\/customxml\/|\/webextensions\//.test(name) ? "holds custom XML data or an add-in" : undefined;
+}
+
+const ACTIVE_PARTS = "has macros, controls or embedded objects";
+const FIELD_LINKS = "has a field that loads another file or program";
+const OUTSIDE_LINKS = "links to another file or an outside data source";
+const OFFICE_NAMES = { docx: "Word", xlsx: "Excel", pptx: "PowerPoint" };
+// A busy workbook unpacks to several times its size. These limits still stop a small file that unpacks without end.
+const WORKSPACE_OFFICE_LIMITS = { part: 12 * 1024 * 1024, total: 24 * 1024 * 1024 };
+
+/**
+ * Why a Word, Excel or PowerPoint file made in the code sandbox may not be saved to a shared folder, or null
+ * when it may. Ordinary formulas and web links stay. The file must be complete, so an interrupted save cannot
+ * replace a good one. The text names only what was found, never anything written in the file.
+ */
+export function officeFileProblem(bytes, ext) {
+  if (!Object.hasOwn(OFFICE_NAMES, ext)) return "This kind of file cannot be checked, so it was not saved.";
+  let found;
+  const passive = Buffer.isBuffer(bytes) && passiveOfficePackage(bytes, ext, undefined, {
+    limits: WORKSPACE_OFFICE_LIMITS, formulas: ext === "xlsx", report: (reason) => { found ??= reason; },
+  });
+  if (passive) return null;
+  return `This ${OFFICE_NAMES[ext]} file was not saved because it ${found ?? `is not a complete .${ext} file`}. Tell the user before removing anything from their file.`;
+}
+
 // Inspect the ZIP directory and its matching local headers without extracting user files.
-function passiveOfficePackage(bytes, ext, attachment) {
+function passiveOfficePackage(bytes, ext, attachment, workspace) {
+  const refuse = (reason) => { workspace?.report(reason); return false; };
   const document = { docx: "word/document.xml", pptx: "ppt/presentation.xml", xlsx: "xl/workbook.xml" }[ext];
   if (!document || bytes.length < 22) return false;
   try {
@@ -243,8 +347,10 @@ function passiveOfficePackage(bytes, ext, attachment) {
       if (!nameBytes.equals(bytes.subarray(local + 30, local + 30 + length))) return false;
       const name = nameBytes.toString("utf8").toLowerCase();
       // PptxGenJS emits an empty embeddings directory even for plain text slides.
-      const emptyEmbeddings = attachment && ext === "pptx" && name === "ppt/embeddings/";
-      if (seen.has(name) || (!emptyEmbeddings && /[\\\x00-\x1f%:]|(^|\/)\.\.?(\/|$)|^\/|vbaproject|activex|\/embeddings\/|\/externallinks\/|\/querytables\/|\/customxml\/|\/webextensions\/|(^|\/)connections\.xml$|altchunk|afchunk/i.test(name))) return false;
+      const emptyEmbeddings = (attachment || workspace) && ext === "pptx" && name === "ppt/embeddings/";
+      if (seen.has(name) || (!emptyEmbeddings && /[\\\x00-\x1f%:]|(^|\/)\.\.?(\/|$)|^\/|vbaproject|activex|\/embeddings\/|\/externallinks\/|\/querytables\/|\/customxml\/|\/webextensions\/|(^|\/)connections\.xml$|altchunk|afchunk/i.test(name))) {
+        return refuse(blockedPartReason(name));
+      }
       seen.add(name);
       const data = local + 30 + length + bytes.readUInt16LE(local + 28);
       if (attachment && !attachmentEntry(bytes, offset, local, data, size, rawSize, flags, name, attachment.regions)) return false;
@@ -255,13 +361,15 @@ function passiveOfficePackage(bytes, ext, attachment) {
         continue;
       }
       const entryExt = name === "_rels/.rels" || name.endsWith("/.rels") ? "rels" : path.extname(name).slice(1);
-      if (!PASSIVE_OOXML_EXTENSIONS.has(entryExt)) return false;
+      if (!PASSIVE_OOXML_EXTENSIONS.has(entryExt)) {
+        return refuse(/printersettings/.test(name) ? "holds saved printer settings" : "holds a part that cannot be checked");
+      }
       if (data + size > start) return false;
       if (attachment || name === "[content_types].xml" || entryExt === "rels" || entryExt === "xml" || entryExt === "vml") {
         const isMetadata = name === "[content_types].xml" || entryExt === "rels";
-        const partCap = isMetadata ? 512 * 1024 : 2 * 1024 * 1024;
+        const partCap = isMetadata ? 512 * 1024 : workspace?.limits.part ?? 2 * 1024 * 1024;
         inflated += rawSize;
-        if (rawSize > partCap || inflated > 8 * 1024 * 1024) return false;
+        if (rawSize > partCap || inflated > (workspace?.limits.total ?? 8 * 1024 * 1024)) return refuse("is too large to check once unpacked");
         const compressed = bytes.subarray(data, data + size);
         let xml = compressed;
         if (method === 8) {
@@ -288,12 +396,21 @@ function passiveOfficePackage(bytes, ext, attachment) {
         if (!Buffer.from(text, "utf8").equals(xml)) return false;
         const stripped = stripXmlCommentsAndCdata(text);
         if (stripped === null) return false;
+        if (workspace && (text.includes("<![CDATA[") || !completeMarkup(stripped.replace(WORKSPACE_DECLARATION_RE, "")))) {
+          return refuse("holds a part that cannot be checked");
+        }
         if (attachment && (text.includes("<![CDATA[") || !attachmentMarkup(stripped, name, ext, attachment))) return false;
         const activeXmlKeywords = /<!DOCTYPE|<!ENTITY|macroenabled|vbaproject|activex|oleobject|attachedtemplate|macrosheet|webextension/i;
-        if (activeXmlKeywords.test(text) || activeXmlKeywords.test(stripped)) return false;
+        if (activeXmlKeywords.test(text) || activeXmlKeywords.test(stripped)) return refuse(ACTIVE_PARTS);
         if (isMetadata && /&#/.test(text)) return false;
         if (!isMetadata) {
-          if (/<(?:[a-z0-9_.-]+:)?(?:altChunk|webPr|externalBook|externalLink|oleObject|oleLink|control|activeX)(?=[\s/>])/i.test(stripped)) return false;
+          if (/<(?:[a-z0-9_.-]+:)?(?:altChunk|webPr|externalBook|externalLink|oleObject|oleLink|control|activeX)(?=[\s/>])/i.test(stripped)) return refuse("has controls, embedded objects or outside links");
+          if (workspace && name.startsWith("customxml/item") && !name.startsWith("customxml/itemprops") &&
+              !(BIBLIOGRAPHY_ITEM_RE.test(name) && plainBibliography(stripped.replace(WORKSPACE_DECLARATION_RE, "")))) {
+            return refuse("holds custom XML data or an add-in");
+          }
+          const formula = workspace?.formulas ? formulaProblem(stripped) : null;
+          if (formula) return refuse(formula);
           // Inspect concatenated Word field instructions (`instrText` and `fldSimple`) for DDE / remote include injection.
           // Check BOTH tight concatenation (split runs `DD`+`EAUTO`) and spaced concatenation after entity decoding.
           let instrTight = "";
@@ -304,9 +421,9 @@ function passiveOfficePackage(bytes, ext, attachment) {
             instrSpaced += " " + decodedPart;
           }
           const fieldDanger = /\b(?:DDEAUTO|DDE|INCLUDEPICTURE|INCLUDETEXT|LINK)\b/i;
-          if ((instrTight && fieldDanger.test(instrTight)) || (instrSpaced && fieldDanger.test(instrSpaced))) return false;
+          if ((instrTight && fieldDanger.test(instrTight)) || (instrSpaced && fieldDanger.test(instrSpaced))) return refuse(FIELD_LINKS);
           for (const m of stripped.matchAll(/<(?:[a-z0-9_.-]+:)?fldSimple(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
-            if (fieldDanger.test(decodeXmlEntities(m[0]))) return false;
+            if (fieldDanger.test(decodeXmlEntities(m[0]))) return refuse(FIELD_LINKS);
           }
         }
         if (entryExt === "rels") {
@@ -334,15 +451,17 @@ function passiveOfficePackage(bytes, ext, attachment) {
             const tagTargetModes = (tag.match(/\bTargetMode\b/gi) ?? []).length;
             checkedTargetModes += tagTargetModes;
             const relType = (attrs.get("type") ?? "").trim();
+            // The bibliography itself is checked above, whatever its place in the file.
+            if (workspace && /\/customXml$/i.test(relType) && !attrs.has("targetmode") && BIBLIOGRAPHY_TARGET_RE.test(attrs.get("target") ?? "")) continue;
             if (/\/(?:aFChunk|altChunk|attachedTemplate|oleObject|olePackage|vbaProject|wordVbaData|activeX|activeXControlBinary|externalLink|connections|queryTable|control|subDocument|frame|mailMergeSource|mailMergeHeaderSource|webextension|webextensiontaskpanes|package|customXml|xlMacrosheet|xlIntlMacrosheet|dialogsheet|slideUpdateUrl)$/i.test(relType)) {
-              return false;
+              return refuse(/\/customXml$/i.test(relType) ? "holds custom XML data or an add-in" : "has macros, embedded objects or outside links");
             }
             const targetMode = attrs.get("targetmode")?.trim();
             if (!targetMode || targetMode.toLowerCase() !== "external") continue;
             const relTarget = (attrs.get("target") ?? "").trim();
             const isHyperlink = /\/hyperlink$/i.test(relType);
             const safeScheme = /^(?:https?:|mailto:)/i.test(relTarget);
-            if (!isHyperlink || !safeScheme) return false;
+            if (!isHyperlink || !safeScheme) return refuse(OUTSIDE_LINKS);
           }
           if (checkedTargetModes !== totalTargetModes) return false;
         }

@@ -422,7 +422,7 @@ const ops = {
       if (stat.kind === "directory") throw new Error("Expected an ordinary file.");
       const bytes = Buffer.from(base64, "base64");
       if (bytes.length > MAX_WRITE_BYTES || bytes.toString("base64") !== base64) throw new Error("Invalid staged data.");
-      atomicWriteFile(src, bytes, stat.kind === "missing" ? 0o600 : stat.mode & 0o777, JSON.stringify({ path: src, exists: stat.kind !== "missing", mode: stat.mode, size: stat.size, identity: stat.stamp }));
+      atomicWriteFile(src, bytes, stat.kind === "missing" ? 0o600 : stat.mode & 0o777, JSON.stringify({ path: src, exists: stat.kind !== "missing", mode: stat.mode, size: stat.size, identity: stat.stamp }), { inspectOffice: true });
       return workspaceStat(src);
     }
     const directory = stat.kind === "directory";

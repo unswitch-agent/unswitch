@@ -146,12 +146,14 @@ export async function codeSession(
           finishedInvocation?.abort();
           const stdout = clipStream(frame.stdout);
           const stderr = clipStream(frame.stderr);
+          const refusedChanges = mount.refusedChanges();
           const serialized = JSON.stringify({
             stdout: stdout.value,
             stderr: stderr.value,
             exitCode: frame.code,
             signal: frame.signal,
             ...(stdout.truncated || stderr.truncated ? { truncated: true } : {}),
+            ...(refusedChanges.length ? { refusedChanges } : {}),
           });
           done.resolve({
             text: wrapUntrusted("code-workspace", serialized, "sandboxed code output"),
@@ -166,7 +168,7 @@ export async function codeSession(
     name: "run_code", scheduledConnector: "run_code", label: "Run sandboxed code", live: true,
     readsPrivateData: false,
     readsUntrustedExternal: true,
-    description: "Write and execute shell scripts, Python, Node or compiled native programs in a private Linux workspace. Files in /work persist for this turn. Shared folders appear under /shared/<grant-id> (call files_list without a path to get each folder's /shared/<grant-id> path). Use files_list and files_search to browse or find files—never recursively walk, glob, or scan /shared from run_code; open only the specific target files you need (large /shared scans are blocked). Changes under /shared use the user's file permissions. HTTP and HTTPS requests use the run's policy proxy.",
+    description: "Write and execute shell scripts, Python, Node or compiled native programs in a private Linux workspace. Files in /work persist for this turn. Shared folders appear under /shared/<grant-id> (call files_list without a path to get each folder's /shared/<grant-id> path). Use files_list and files_search to browse or find files—never recursively walk, glob, or scan /shared from run_code; open only the specific target files you need (large /shared scans are blocked). Changes under /shared use the user's file permissions. Word, Excel and PowerPoint files up to 2 MB can be saved there after a safety check: build the file in /work, then copy it to its /shared path. If Unswitch refuses a change, the script only sees a permission error; refusedChanges in the result gives the reason, so report that reason. HTTP and HTTPS requests use the run's policy proxy.",
     parameters: obj({ script: str({ description: "Shell script to execute in the private workspace." }) }),
     running: () => "Running code in the private workspace",
     run: async (args, _ctx, signal) => {

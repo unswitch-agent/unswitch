@@ -291,7 +291,8 @@
         "proof_host_write_unsafe_flags_always_refuse",
         "proof_host_write_untrusted_read_escalates_destructive",
         "proof_host_write_nonempty_dir_delete_refused",
-        "proof_host_write_office_binary_guarded"
+        "proof_host_write_office_binary_guarded",
+        "proof_host_write_unverified_office_never_saved"
       ],
       "differentialTests": [
         "tests/policy-kernel-differential.test.ts"

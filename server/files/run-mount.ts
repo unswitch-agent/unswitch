@@ -4,16 +4,17 @@ import { scheduledAccessSignal } from "../schedules/connectors.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 // Gondolin supplies virtual names and complete file contents. The controller resolves the
 // folder grant on *every* operation, owns staging, and binds each commit to the
-// reviewed filesystem identity. No host path or host error leaves this adapter.
+// reviewed filesystem identity. No host path or host error leaves this adapter. Code in the sandbox
+// sees an error number; the chat model also gets the reason a change was refused (`refusedChanges`).
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { obj } from "@earendil-works/pi-schema";
 import type { ToolSpec } from "../core/tools.ts";
 import type { RunSession } from "../engine/session.ts";
 import { canonicalFolderGrant, resolveShared, usableGrants } from "./grants.ts";
-import { decideHostWrite } from "./rules.mjs";
+import { decideHostWrite, MAX_HOST_WRITE_BYTES, OFFICE_BINARY_TYPES } from "./rules.mjs";
 import { sharedNotesRoot } from "./notes-roots.ts";
-import { MAX_HOST_WRITE_BYTES } from "./rules.mjs";
+import { formatBytes } from "../../shared/format.ts";
 import { fileRequest, sandboxAllowsFiles } from "./sandbox/index.ts";
 
 const LIMIT = MAX_HOST_WRITE_BYTES;
@@ -36,8 +37,14 @@ export interface RunMountBudget {
 
 type Change = "write" | "mkdir" | "rename" | "unlink" | "rmdir";
 interface Stat { kind: "file" | "directory" | "missing"; stamp: string; empty?: boolean; size: number; mode: number; notesRoot?: string }
-class FsError extends Error { constructor(readonly errno: number) { super("Virtual file operation failed."); } }
-function invalid(errno: number): never { throw new FsError(errno); }
+class FsError extends Error { constructor(readonly errno: number, readonly reason?: string) { super("Virtual file operation failed."); } }
+interface RefusedChange { path: string; reason: string }
+const MAX_REFUSED_CHANGES = 20;
+const CHANGES = new Set(["writeFile", "mkdir", "rename", "unlink", "rmdir"]);
+const UNAVAILABLE = "Shared folders cannot be used in this run.";
+const ACCESS_CHANGED = "Access to this folder changed while the code was running.";
+const NOT_SAVED = "The change could not be saved. The file may have changed. Read it again before retrying.";
+function invalid(errno: number, reason?: string): never { throw new FsError(errno, reason); }
 
 export class RunMount {
   // Gondolin can retry a failed close from release or teardown. Keep its decision
@@ -49,6 +56,7 @@ export class RunMount {
   private readonly maxReadDirsPerTurn: number;
   private readonly maxOpsPerTurn: number;
   private readonly maxEffectsPerTurn: number;
+  private refused = new Map<string, string>();
   private readDirsInInvocation = 0;
   private opsInInvocation = 0;
   private effectsInInvocation = 0;
@@ -65,7 +73,19 @@ export class RunMount {
     this.maxEffectsPerTurn = budget.maxEffectsPerTurn ?? DEFAULT_MAX_VFS_EFFECTS_PER_TURN;
   }
 
+  /** Changes refused since the script started, with the reason. The names come from the script. */
+  refusedChanges(): RefusedChange[] {
+    return [...this.refused].map(([name, reason]) => ({ path: `/shared${name}`.slice(0, 300), reason }));
+  }
+
+  private noteRefusal(frame: Record<string, unknown>, reason: string | undefined): void {
+    const { method, name, writable } = frame;
+    if (!reason || typeof name !== "string" || !(CHANGES.has(String(method)) || (method === "check" && writable === true))) return;
+    if (this.refused.has(name) || this.refused.size < MAX_REFUSED_CHANGES) this.refused.set(name, reason);
+  }
+
   beginInvocation(): void {
+    this.refused.clear();
     this.readDirsInInvocation = 0;
     this.opsInInvocation = 0;
     this.effectsInInvocation = 0;
@@ -109,8 +129,10 @@ export class RunMount {
     const root = this.session.state.folders.find(f => f.id === parts[0]);
     if (!root) return invalid(2);
     const absolute = path.join(root.path, ...parts.slice(1));
-    const result = resolveShared(this.session.state, absolute, access, { scheduled: this.session.ctx.scheduled });
-    if (result.path !== absolute) return invalid(13);
+    let result: ReturnType<typeof resolveShared>;
+    try { result = resolveShared(this.session.state, absolute, access, { scheduled: this.session.ctx.scheduled }); }
+    catch (err) { return invalid(13, err instanceof Error ? err.message : undefined); }
+    if (result.path !== absolute) return invalid(13, "Shared files cannot be changed through links or under another spelling of their name.");
     return result;
   }
 
@@ -123,12 +145,14 @@ export class RunMount {
   private async commit(op: Change, name: string, original: Stat, signal: AbortSignal, checkGrants: () => void, dest?: string, bytes?: Buffer) {
     const file = this.location(name, "write");
     const target = dest ? this.location(dest, "write") : undefined;
-    if (file.path === file.grant.path || (target && target.path === target.grant.path)) return invalid(13);
+    if (file.path === file.grant.path || (target && target.path === target.grant.path)) return invalid(13, "The shared folder itself cannot be changed.");
     const destination = dest ? await this.stat(dest) : undefined;
     if (destination && destination.kind !== "missing") return invalid(17);
     const base64 = bytes?.toString("base64");
     const preview = bytes?.toString("utf8");
     const printable = bytes !== undefined && preview !== undefined && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(preview) && Buffer.from(preview).equals(bytes);
+    // Encoded bytes tell the reviewer nothing. The card shows the size, and its details keep the whole file.
+    const office = bytes !== undefined && OFFICE_BINARY_TYPES.has(path.extname(file.path).slice(1).toLowerCase());
     const t = translator(this.session.state.settings.locale);
     const title = t(`files.${op}`);
     const snapshot = async () => {
@@ -148,6 +172,7 @@ export class RunMount {
           ...location, existingMode: original.mode,
           notesRoot: (idx === 0 ? original.notesRoot : destination?.notesRoot) ?? sharedNotesRoot(this.session.state),
           content: bytes,
+          inspectOffice: true,
           operation: op === "unlink" || op === "rmdir" ? "delete" : op,
           directory: op === "mkdir" || original.kind === "directory", empty: original.empty,
           ...(op === "rename" && idx === 1 ? { sourcePath: current.path } : {}),
@@ -157,13 +182,14 @@ export class RunMount {
         for (const decision of decisions) if (decision.outcome === "refuse") return decision;
         if (decisions.every(d => d.outcome === "allow")) return { outcome: "allow" };
         const rawBody = printable ? preview : base64;
-        const cut = Boolean(rawBody && rawBody.length > CARD_CHARS);
+        const cut = !office && Boolean(rawBody && rawBody.length > CARD_CHARS);
         const body = rawBody && cut ? `${rawBody.slice(0, CARD_CHARS)}\n… (${t("files.remaining", { count: rawBody.length - CARD_CHARS })})` : rawBody;
         return { outcome: "ask", request: {
           kind: op === "unlink" || op === "rmdir" ? "delete" : "write", app: "local-files", noAlways: true, oneTimeReason: "guest-host-write", title,
           fields: [{ label: t("files.path"), value: file.path }, ...(target ? [{ label: t("label.destination"), value: target.path }] : []),
+            ...(office ? [{ label: t("files.size"), value: formatBytes(bytes.length) }] : []),
             ...(bytes ? [{ label: "SHA-256", value: createHash("sha256").update(bytes).digest("hex") }] : [])],
-          body,
+          body: office ? undefined : body,
           partial: cut || undefined,
           ...jsonDetails({ operation: op, path: file.path, destination: target?.path,
             ...(bytes ? { encoding: printable ? "utf8" : "base64", content: rawBody } : {}) }),
@@ -186,13 +212,14 @@ export class RunMount {
       },
     };
     const result = await this.session.callAdapter(adapter, {}, signal);
-    if (result.isError) return invalid(13);
+    // Only the review's own words are passed on. An error while saving can name places on the computer.
+    if (result.isError) return invalid(13, result.localRefusal ? result.text : NOT_SAVED);
     return updated;
   }
 
   private async operation(frame: Record<string, unknown>, signal: AbortSignal) {
     signal.throwIfAborted();
-    if (!this.session.allowsScheduledConnector("local-files") || !sandboxAllowsFiles()) return invalid(13);
+    if (!this.session.allowsScheduledConnector("local-files") || !sandboxAllowsFiles()) return invalid(13, UNAVAILABLE);
     const { method, name, dest } = frame;
     if (typeof name !== "string" || typeof method !== "string") return invalid(22);
     if (method === "check" && name === "/") return;
@@ -200,7 +227,7 @@ export class RunMount {
     if (name === "/") {
       if (method === "stat") return { kind: "dir", size: 0, mode: 0o555 };
       if (method === "readDir") return usableGrants(this.session.state, "read", sched).map(f => ({ name: f.id, kind: "dir" }));
-      return invalid(13);
+      return invalid(13, "Changes belong inside one of the shared folders.");
     }
     // Any probe or operation targeting a shared folder leaks existence/permissions via errno or response,
     // so taint the turn before any check or error return can expose filesystem state.
@@ -227,7 +254,7 @@ export class RunMount {
       return entries.filter(f => f.kind === "file" || f.kind === "folder").map(f => ({ name: f.name, kind: f.kind === "folder" ? "dir" : "file" }));
     }
     // Bind the operation before its first asynchronous stat, including the other side of a move.
-    const mutating = ["writeFile", "mkdir", "rename", "unlink", "rmdir"].includes(method);
+    const mutating = CHANGES.has(method);
     const bindings = (mutating ? [name, ...(method === "rename" && typeof dest === "string" ? [dest] : [])] : []).map(key => {
       const { path, grant } = this.location(key, "write");
       const canonical = canonicalFolderGrant(grant);
@@ -239,7 +266,7 @@ export class RunMount {
       for (const bound of bindings) {
         const current = this.location(bound.key, "write");
         const canonical = canonicalFolderGrant(current.grant);
-        if (current.path !== bound.path || canonical !== bound.grant || permissionRevision(canonical) !== bound.revision) return invalid(13);
+        if (current.path !== bound.path || canonical !== bound.grant || permissionRevision(canonical) !== bound.revision) return invalid(13, ACCESS_CHANGED);
       }
     };
     const original = await this.stat(name);
@@ -293,15 +320,20 @@ export class RunMount {
     try {
       if (this.session.scheduled) signal = scheduledAccessSignal(this.session.state, { app: "local-files" }, undefined, signal);
       signal.throwIfAborted();
-      if (!this.session.allowsScheduledConnector("local-files") || !sandboxAllowsFiles()) return { errno: 13 };
+      if (!this.session.allowsScheduledConnector("local-files") || !sandboxAllowsFiles()) return invalid(13, UNAVAILABLE);
       const budgetError = this.consumeBudget(frame);
       if (budgetError) return { errno: 13, budgetExceeded: budgetError };
       const value = await this.operation(frame, signal);
       signal.throwIfAborted();
+      if (typeof frame.name === "string" && CHANGES.has(String(frame.method))) this.refused.delete(frame.name);
       if (["stat", "readDir", "readFile"].includes(String(frame.method))) {
         this.session.recordPromptSource("local-files", true, undefined, frame.method === "readFile");
       }
       return { value };
-    } catch (err) { return { errno: err instanceof FsError ? err.errno : 13 }; }
+    } catch (err) {
+      const known = err instanceof FsError;
+      if (!signal.aborted) this.noteRefusal(frame, known ? err.reason : NOT_SAVED);
+      return { errno: known ? err.errno : 13 };
+    }
   }
 }

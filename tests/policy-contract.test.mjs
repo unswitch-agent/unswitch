@@ -391,6 +391,6 @@ test("parseKaniOutput accepts complete passing runs and rejects failures, trunca
 
   const summary = verifyPolicyEvidence();
   assert.equal(summary.exportCount, 15);
-  assert.equal(summary.harnessCount, 42);
+  assert.equal(summary.harnessCount, 43);
   assert.equal(summary.mutationCount, 36);
 });
