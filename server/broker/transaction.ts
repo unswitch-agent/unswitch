@@ -22,6 +22,7 @@ import { directChange } from "./change-grants.ts";
 import type { EventReview } from "../../shared/event-review.ts";
 import { EventReviews, isCalendar } from "./event-review.ts";
 import { READ_CHARS } from "./hosted-event-review.ts";
+import { AzureSetups } from "./azure-setup.ts";
 import { BrokerGrants, type PermissionUI } from "./grants.ts";
 import { PreparedConnectorRequests } from "./connector-requests.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
@@ -97,8 +98,10 @@ function withoutFiles(params: Record<string, unknown>, vault: EncryptedVaultStor
 /** The broker owns the request throughout the prompt. No confirmation token goes back to the controller. */
 export class TransactionReview {
   readonly grants: BrokerGrants;
+  readonly azure: AzureSetups;
   constructor(private readonly host: Pick<HostPermissions, "confirmTransaction" | "revision">, private readonly vault: EncryptedVaultStore, ui: PermissionUI) {
     this.grants = new BrokerGrants(vault, host, ui);
+    this.azure = new AzureSetups(vault);
   }
 
   inspect(data: unknown) {

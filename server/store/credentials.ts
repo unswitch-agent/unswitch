@@ -303,7 +303,10 @@ export class EncryptedVaultStore implements CredentialStore {
       if (next !== undefined) {
         this.payload.credentials[providerId] = next;
         // Saved permissions belong to a sign-in. Renewing its token is the same sign-in, so it keeps the same identity.
-        const renewed = prev?.type === "oauth" && next.type === "oauth" && this.enrolling.getStore()?.id !== providerId;
+        // So does adding a deployment beside a saved key: the same key still goes to the same Azure resource.
+        const sameSignIn = (prev?.type === "oauth" && next.type === "oauth") ||
+          (prev?.type === "api_key" && next.type === "api_key" && Boolean(prev.env && next.env) && prev.key === next.key);
+        const renewed = sameSignIn && this.enrolling.getStore()?.id !== providerId;
         if (!renewed || !prevGen) (this.payload.generations ??= {})[providerId] = randomUUID();
         try {
           this.persist();
@@ -546,9 +549,9 @@ export class EncryptedVaultStore implements CredentialStore {
     return stored?.type === "api_key" && stored.key ? stored.key : undefined;
   }
 
-  /** Convenience helper for saving an API key or bearer token secret. */
-  async writeSecret(id: string, key: string): Promise<void> {
-    await this.modify(id, async () => ({ type: "api_key", key }));
+  /** Convenience helper for saving an API key or bearer token secret, with any settings that belong to it. */
+  async writeSecret(id: string, key: string, env?: Record<string, string>): Promise<void> {
+    await this.modify(id, async () => ({ type: "api_key", key, ...(env ? { env } : {}) }));
   }
 
   /** Synchronous read of a structured encrypted blob (such as OAuth client/token state). */

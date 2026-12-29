@@ -1,4 +1,5 @@
 import type { TileRefresh } from "@unswitch/cards/tiles";
+import type { AzureSetup } from "../../shared/azure.ts";
 import type { ScheduledReadChoice } from "../../shared/scheduled-connectors.ts";
 import type { DispatchChoice, DispatchPermission, DispatchPermissions } from "../../shared/dispatch-permissions.ts";
 import type { SensitiveChange } from "../../shared/sensitive-changes.ts";
@@ -517,7 +518,7 @@ export const api = {
   putPersonality: (p: Personality) => apiRequest<Personality>("PUT", "/personality", p),
 
   providers: () => apiRequest<ProviderInfo[]>("GET", "/providers"),
-  verify: (providerId: string, body: { key?: string; modelId?: string }) =>
+  verify: (providerId: string, body: { key?: string; modelId?: string; azure?: AzureSetup }) =>
     apiRequest<{ result: VerifyResult; providers: ProviderInfo[] }>("POST", `/providers/${encodeURIComponent(providerId)}/verify`, body),
   removeKey: (providerId: string) => apiRequest<{ providers: ProviderInfo[]; settings: Settings }>("DELETE", `/providers/${encodeURIComponent(providerId)}/key`),
   signInStart: (providerId: string) => apiRequest<SignInState>("POST", `/providers/${encodeURIComponent(providerId)}/signin`),

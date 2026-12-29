@@ -17,6 +17,7 @@ import {
   toOpenRouterFreePiModel,
   withOpenRouterZdrModel,
 } from "../../models/openrouter-models.ts";
+import { azureAccount, azureSettings } from "../../models/azure-models.ts";
 import { APP_IDENTITY, type createPiModels } from "../../models/pi-models.ts";
 import {
   createStreamDiagnosticsCollector,
@@ -31,7 +32,7 @@ import { askPerson, type PendingAnswers } from "../pending-answers.ts";
 import { checkApplicationData, type TransactionReview } from "../transaction.ts";
 import { authorizeProviderSend, withCredentialCheck } from "../provider-authority.ts";
 
-const LLM_PROVIDER_IDS = new Set(["anthropic", "openai", "google", "mistral", "openrouter", "local"]);
+const LLM_PROVIDER_IDS = new Set(["anthropic", "openai", "google", "mistral", "azure", "openrouter", "local"]);
 const LLM_OAUTH_PROVIDER_IDS = new Set(["openai", "openrouter"]);
 
 /**
@@ -190,12 +191,15 @@ export class BrokerLlmHandlers {
     const stored = await this.deps.vault.read(providerId);
     if (!stored || !check) return { ready: false };
     const auth = stored?.type === "oauth" || check.type === "oauth" ? "sign-in" : "key";
+    const azure = providerId === "azure" && stored.type === "api_key" ? azureAccount(stored.env) : undefined;
+    if (providerId === "azure" && !azure) return { ready: false };
     return {
       ready: true,
       auth,
       source: auth === "sign-in" ? "Signed in" : "Saved key",
       keyHint: auth === "key" ? this.deps.vault.hint(providerId) : undefined,
       oauthExpiresAt: stored?.type === "oauth" ? stored.expires : undefined,
+      azure,
     };
   }
 
@@ -319,6 +323,9 @@ export class BrokerLlmHandlers {
     const zdrOption = enforceZdr
       ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
       : {};
+    const testing = providerId === "azure" && Boolean(apiKeyOverride || probe);
+    const azure = testing ? await this.deps.transactions.azure.take(modelId, apiKeyOverride) : undefined;
+    if (testing && !azure) throw new Error("The Azure address was not confirmed. Enter it again and repeat the test.");
     const checkCredential = apiKeyOverride ? undefined : this.deps.vault.bindCredentialEnrollment(providerId);
     const run = async () => {
       if (apiKeyOverride && params.saveIfOk === true && (await this.deps.vault.read(providerId))?.type === "oauth") {
@@ -337,16 +344,20 @@ export class BrokerLlmHandlers {
         onProviderStreamEvent: streamDiag.onProviderStreamEvent,
         transport: "sse",
         ...(apiKeyOverride ? { apiKey: apiKeyOverride } : {}),
+        ...(azure ? { env: azureSettings(azure) } : {}),
         signal,
       });
       // A late refusal belongs to the credential that sent the request, never its replacement.
       if (reply.stopReason === "error") checkCredential?.();
       finalizeErroredReply("completion", providerId, model.id, reply, streamDiag);
-      if (apiKeyOverride && params.saveIfOk === true && reply.stopReason !== "error" && reply.stopReason !== "aborted") {
+      const answered = reply.stopReason !== "error" && reply.stopReason !== "aborted";
+      if (azure && probe && answered) await this.deps.transactions.azure.save(azure, modelId, undefined);
+      if (apiKeyOverride && params.saveIfOk === true && answered) {
         if ((await this.deps.vault.read(providerId))?.type === "oauth") {
           throw new Error("Remove the existing browser sign-in before saving an API key.");
         }
-        await this.deps.vault.writeSecret(providerId, apiKeyOverride);
+        if (azure) await this.deps.transactions.azure.save(azure, modelId, apiKeyOverride);
+        else await this.deps.vault.writeSecret(providerId, apiKeyOverride);
         this.deps.transactions.grants.revoke(providerId);
       }
       return reply;

@@ -300,7 +300,8 @@ export class BrokerSignedActionGate {
       const verification = /^\/api\/providers\/([\w-]+)\/verify$/.exec(pathname);
       if (verification) {
         const probe = grants.verification(verification[1]!, signedJson(), liveSession);
-        if (probe) deferredAction = () => { probe(); return {}; };
+        const azure = verification[1] === "azure" ? this.deps.transactions.azure.review(signedJson(), liveSession) : undefined;
+        if (probe || azure) deferredAction = () => { probe?.(); azure?.(); return {}; };
       } else if (chatSend) {
         const chatId = chatSend[1]!;
         const message = signedJson();

@@ -1,5 +1,7 @@
 // Model provider and sign-in types.
 
+import type { AzureAccount } from "../azure.ts";
+
 export type ThinkingEffort = "off" | "low" | "medium" | "high" | "max";
 
 export const THINKING_EFFORTS: readonly ThinkingEffort[] = ["off", "low", "medium", "high", "max"];
@@ -80,6 +82,8 @@ export interface ProviderInfo {
   keyUrl?: string;
   keyUrlLabel?: string;
   billingNote?: string;
+  /** The connected Azure resource and the deployment used for each model on it. */
+  azure?: AzureAccount;
   /** The model recommended for background tasks when "Faster model" is on. */
   fasterModel?: string;
   models: ModelInfo[];

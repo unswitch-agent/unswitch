@@ -15,6 +15,7 @@ import {
   type Models,
 } from "@earendil-works/pi-ai";
 import { THINKING_EFFORTS, type ModelInfo, type ProviderInfo, type ProviderRoute, type SignInState, type ThinkingEffort, type VerifyResult } from "../../shared/types.ts";
+import type { AzureAccount } from "../../shared/azure.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import { type CompleteOptions, registerModelProvider, type SignInPrompter } from "../core/providers.ts";
 import { explainVerifyFailure, friendlyRunError, sanitizeDiagnosticDetail } from "./errors.ts";
@@ -81,6 +82,13 @@ const CURATED: Record<string, Curated[]> = {
     { id: "mistral-medium-latest" },
     { id: "mistral-small-latest" },
     { id: "codestral-latest" },
+  ],
+  azure: [
+    { id: "gpt-6.1-sol" },
+    { id: "gpt-6.1-terra" },
+    { id: "claude-sonnet-5-5", note: "Fast and capable. A good everyday choice." },
+    { id: "claude-opus-5-5", note: "More thorough on complex, multi-step work." },
+    { id: "deepseek-v4-pro" },
   ],
   openrouter: [
     { id: "google/gemini-4-neon", note: "Frontier intelligence for fast, end-to-end tasks. Best all-around Gemini model." },
@@ -278,6 +286,21 @@ const PROVIDER_COPY: ProviderCopy[] = [
     keyUrl: "https://console.mistral.ai/api-keys",
     billingNote: "Mistral bills API usage according to your plan.",
   },
+  {
+    order: 6,
+    id: "azure",
+    name: "Azure AI Foundry",
+    product: "Microsoft",
+    tagline: "Use GPT, Claude and DeepSeek models deployed in your Azure account.",
+    routes: [route("api-key", "API key", "Send requests to your own Azure resource. Microsoft sign-in is not supported yet.", true)],
+    keyHelp: "Copy a key from your resource in the Azure or Foundry portal.",
+    keyUrl: "https://ai.azure.com",
+    keyUrlLabel: "Open Azure AI Foundry",
+    billingNote: "Microsoft bills usage to your Azure subscription.",
+    privacyNote: "Anthropic runs the Claude models in Azure AI Foundry, so it also processes what you send to them.",
+    privacyUrl: "https://platform.claude.com/docs/en/build-with-claude/claude-in-microsoft-foundry",
+    privacyUrlLabel: "Claude in Azure AI Foundry",
+  },
 ];
 
 /** Proxies `models.streamSimple` through the outside Vault Broker so the runtime never sees API keys or OAuth tokens. */
@@ -326,9 +349,10 @@ async function piProviderInfo(copy: ProviderCopy): Promise<ProviderInfo> {
   let source: string | undefined;
   let auth: ProviderInfo["auth"];
   let keyHint: string | undefined;
+  let azure: AzureAccount | undefined;
   const oauth = SIGN_IN_PROVIDERS.has(copy.id) ? models.getProvider(copy.id)?.auth.oauth : undefined;
   try {
-    const info = await getBrokerClient().call<{ ready: boolean; auth?: ProviderInfo["auth"]; source?: string; keyHint?: string }>("llm.checkAuth", {
+    const info = await getBrokerClient().call<{ ready: boolean; auth?: ProviderInfo["auth"]; source?: string; keyHint?: string; azure?: AzureAccount }>("llm.checkAuth", {
       providerId: copy.id,
     });
     if (info.ready) {
@@ -336,12 +360,17 @@ async function piProviderInfo(copy: ProviderCopy): Promise<ProviderInfo> {
       auth = info.auth;
       source = info.source;
       keyHint = info.keyHint;
+      azure = info.azure;
       if (auth === "sign-in" && signInAttention(copy.id)) status = "needs-setup";
     }
   } catch {
     status = "needs-setup";
   }
-  let available = curatedModels(copy.id);
+  // Azure only answers for models the person has deployed, so those are the ones to choose from.
+  const deployed = azure?.deployments;
+  let available = deployed
+    ? allPiModels(copy.id).filter(m => Object.hasOwn(deployed, m.id))
+    : curatedModels(copy.id);
   if (copy.id === "openrouter") {
     // Only recommend Helium when the broker's cached ZDR catalog confirms the route.
     const endpoints = status === "ready"
@@ -364,6 +393,7 @@ async function piProviderInfo(copy: ProviderCopy): Promise<ProviderInfo> {
     auth,
     signInLabel: oauth ? (oauth.loginLabel ?? `Sign in with ${copy.name}`) : undefined,
     keyHint,
+    azure,
     fasterModel: recommendedFasterModel(copy.id),
     models: available,
   };

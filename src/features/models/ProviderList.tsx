@@ -12,6 +12,7 @@ const SUBTITLE_KEY: Record<string, MessageKey> = {
   openai: "models.sub.openai",
   google: "models.sub.google",
   mistral: "models.sub.mistral",
+  azure: "models.sub.azure",
   openrouter: "models.sub.openrouter",
   local: "models.sub.local",
 };
@@ -19,15 +20,17 @@ const SUBTITLE_KEY: Record<string, MessageKey> = {
 export const providerTitle = (p: ProviderInfo) => TITLE[p.id] ?? p.name;
 
 function localizedProvider(p: ProviderInfo): ProviderInfo {
-  if (p.id !== "mistral") return p;
+  const id = p.id === "mistral" || p.id === "azure" ? p.id : undefined;
+  if (!id) return p;
   return {
     ...p,
-    tagline: t("models.sub.mistral"),
+    tagline: t(`models.sub.${id}`),
     routes: p.routes.map(r => r.kind === "api-key"
-      ? { ...r, label: t("models.methodApiKey"), detail: t("models.mistral.route") }
+      ? { ...r, label: t("models.methodApiKey"), detail: t(`models.${id}.route`) }
       : r),
-    keyHelp: t("models.mistral.keyHelp"),
-    billingNote: t("models.mistral.billing"),
+    keyHelp: t(`models.${id}.keyHelp`),
+    billingNote: t(`models.${id}.billing`),
+    ...(id === "azure" ? { privacyNote: t("models.azure.privacy"), privacyUrlLabel: t("models.azure.privacyLink"), keyUrlLabel: t("models.azure.open") } : {}),
   };
 }
 

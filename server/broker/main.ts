@@ -18,6 +18,7 @@ import { detectHostPlatform } from "../../shared/host-platform.ts";
 import type { ProcessIsolation } from "../../shared/types.ts";
 import { APP_ROOT, realTarget } from "../files/paths.ts";
 import { installProviderPolicy, isolatedFetch } from "../egress/dispatch.ts";
+import { azureRequestOrigin } from "../models/azure-models.ts";
 import { openTrustedUI } from "./trusted-ui.ts";
 import { openRuntimeListeners } from "./listeners.ts";
 import { TailscaleHttpsManager } from "./tailscale.ts";
@@ -62,7 +63,9 @@ export function installBrokerEgress(
 ): typeof fetch {
   const boundFetch = isolatedFetch(dataDir, {
     authorize: (url) => {
-      if (!SDK_PROVIDER_ORIGINS.has(url.origin)) throw new Error("Unknown model provider destination.");
+      // An Azure request may reach the person's own resource and nothing else. No other request may reach Azure.
+      const azure = azureRequestOrigin();
+      if (azure ? url.origin !== azure : !SDK_PROVIDER_ORIGINS.has(url.origin)) throw new Error("Unknown model provider destination.");
     },
     idleTimeoutMs: 120_000,
     timeoutMs: 15 * 60_000,

@@ -55,6 +55,23 @@ function safeDiagnosticParenthetical(diag: SafeStreamDiagnostics): string {
 
 type ErrorCard = NonNullable<ChatMessage["error"]>;
 
+/** On Azure these usually mean a mistyped name or a company rule, and neither is fixed by choosing another model. */
+function azureProblem(modelName: string, diag: SafeStreamDiagnostics): Pick<VerifyResult, "problem" | "hint"> | undefined {
+  if (diag.errorType === "dns_lookup_failed") {
+    return { problem: "That Azure resource was not found.", hint: "Check the resource name and your internet connection, then try again." };
+  }
+  if (diag.reasonCategory === "not_found") {
+    return { problem: `Azure has no deployment with that name for ${modelName}.`, hint: "Copy the deployment name from the Foundry portal. A new deployment can take a few minutes." };
+  }
+  if (diag.reasonCategory === "auth") {
+    return { problem: "Azure did not accept that key for this resource.", hint: "Check that the key and the address come from the same Azure resource." };
+  }
+  if (diag.reasonCategory === "permission") {
+    return { problem: `Azure denied access to ${modelName}.`, hint: "Your company may have turned off API keys or limited which networks can reach this resource." };
+  }
+  return undefined;
+}
+
 /** Unswitch stopped this request itself. The provider never saw it, so nothing here may blame the provider. */
 function refusedLocally(provider: string, kind: string | undefined, locale?: string): Pick<ErrorCard, "title" | "detail"> {
   const t = translator(locale);
@@ -182,6 +199,8 @@ export function explainVerifyFailure(
       hint: "Run the connection test again with the current settings.",
     };
   }
+  const azure = providerName === "Azure AI Foundry" ? azureProblem(modelName, merged) : undefined;
+  if (azure) return azure;
   if (signedIn && merged.reasonCategory === "auth") {
     return { problem: "Your sign-in has expired.", hint: `${providerName} is asking you to sign in again.` };
   }

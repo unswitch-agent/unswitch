@@ -793,6 +793,82 @@ test("Settings connects Mistral with a Studio key and the selected direct model"
   assert.equal(document.querySelector('input[type="password"]'), null);
 });
 
+test("Settings connects Azure with a resource, a key and a deployment, then adds another model with the saved key", async t => {
+  const { registerPiProviders } = await import("../server/engine/models.ts");
+  const { getModelProvider } = await import("../server/core/providers.ts");
+  registerPiProviders();
+  const adapter = getModelProvider("azure");
+  const azure = await adapter.listInfo();
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { Tooltip } = await import("radix-ui");
+  const { ProviderSetup } = await import("../src/features/models/ProviderSetup.tsx");
+  const { providerHasFullCatalog } = await import("../src/features/models/modelCatalog.ts");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.getState().clearSensitiveState();
+    window.close();
+  });
+  assert.equal(providerHasFullCatalog(azure), false, "pickers list only deployed models");
+  const all = adapter.allModels();
+  const sol = all.find(m => m.id === "gpt-6.1-sol");
+  const opus = all.find(m => m.id === "claude-opus-5-5");
+  const connected = { ...azure, status: "ready", auth: "key", keyHint: "••••1234", models: [sol], azure: { resource: "contoso-ai", deployments: { [sol.id]: "team-chat" } } };
+  let reply;
+  const verify = t.mock.method(api, "verify", async () => reply);
+  t.mock.method(api, "providerModels", async () => all);
+  const button = pattern => [...document.querySelectorAll("button")].find(b => pattern.test(b.textContent));
+  const field = label => document.getElementById([...document.querySelectorAll("label")].find(l => l.textContent === label)?.htmlFor);
+  const type = (label, text) => act(async () => setInputValue(window, field(label), text));
+  const sent = () => verify.mock.calls.at(-1).arguments;
+  const show = async (provider, size) => {
+    [window.innerWidth, window.innerHeight] = size;
+    await act(async () => root.render(null));
+    useApp.getState().clearSensitiveState();
+    useApp.setState(s => ({ status: "ready", providers: [provider], settings: { ...s.settings, locale: "en" } }));
+    await act(async () => root.render(el(Tooltip.Provider, {}, el(ProviderSetup, { providerId: "azure", onDone() {} }))));
+  };
+  for (const size of [[1280, 800], [360, 420]]) {
+    reply = { result: { ok: false, problem: "Azure has no deployment with that name for GPT-6.1 Sol." }, providers: [azure] };
+    await show(azure, size);
+    assert.match(document.body.textContent, /Anthropic runs the Claude models/);
+    assert.equal(button(/Sign in/), undefined);
+    await type("Azure AI Foundry API key", " fixture-azure-key ");
+    assert.equal(button(/Verify and use/).disabled, true, "a key needs an address");
+    await type("Azure resource", "https://contoso.example.com");
+    await act(async () => field("Azure resource").focus());
+    await act(async () => field("Azure resource").blur());
+    assert.match(document.body.textContent, /ends in azure\.com/);
+    assert.equal(button(/Verify and use/).disabled, true);
+    await type("Azure resource", "https://Contoso-AI.services.ai.azure.com/api/projects/first");
+    assert.equal(field("Deployment name").placeholder, "gpt-6.1-sol");
+    await type("Deployment name", "a=b");
+    assert.equal(button(/Verify and use/).disabled, true);
+    await type("Deployment name", "team-chat");
+    await act(async () => button(/Verify and use GPT-6\.1 Sol/).click());
+    assert.deepEqual(sent(), ["azure", { key: "fixture-azure-key", modelId: sol.id, azure: { resource: "contoso-ai", deployment: "team-chat" } }]);
+    assert.match(document.body.textContent, /no deployment with that name/);
+    await act(async () => button(/Claude Sonnet 5\.5/).click());
+    assert.equal(field("Deployment name").value, "", "a name belongs to one model");
+
+    await show(connected, size);
+    assert.match(document.body.textContent, /ending 1234 for contoso-ai/);
+    assert.equal(field("Azure resource"), null);
+    assert.equal(document.querySelectorAll('[role="radio"]').length, 1);
+    assert.equal(field("Deployment name").placeholder, "team-chat");
+    await act(async () => button(/Add another model/).click());
+    await act(async () => button(/Claude Opus 5\.5/).click());
+    reply = { result: { ok: false, problem: "Try later." }, providers: [connected] };
+    await act(async () => button(/Verify and use Claude Opus 5\.5/).click());
+    assert.deepEqual(sent(), ["azure", { key: undefined, modelId: opus.id, azure: { deployment: opus.id } }]);
+    await act(async () => button(/Use a different key/).click());
+    assert.equal(field("Azure resource").value, "contoso-ai");
+  }
+});
+
 test("an answer that arrives after the person left a provider's setup changes nothing there", async t => {
   const window = setupDom();
   const { createRoot } = await import("react-dom/client");
