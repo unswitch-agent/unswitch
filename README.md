@@ -4,6 +4,8 @@ Unswitch is an experimental, open-source, local-first personal assistant. It run
 
 [See a meeting demo](https://www.unswitch.com/?demo=meeting&utm_source=github&utm_medium=referral&utm_campaign=readme) · [Install](https://www.unswitch.com/?utm_source=github&utm_medium=referral&utm_campaign=readme#download) · [Get started](#quickstart) · [Watch demos](https://www.unswitch.com/) · [Security model](SECURITY.md)
 
+[Want to skip the reading and just watch a quick overview video?](https://youtu.be/pwYyAr3p7kI)
+
 > **Fictional example · 2 PM roadmap review**
 >
 > QA proposes moving the beta from March 2 to March 9. The audit is done. Launch is still planned for April 2.
