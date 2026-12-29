@@ -64,12 +64,15 @@ export interface HostWriteOptions {
   empty?: boolean;
   existingMode?: number;
   notesRoot?: string;
+  /** The caller already verified the file, as `files_save_artifact` does. */
   allowOfficeBinary?: boolean;
+  /** Accept a Word, Excel or PowerPoint file only if inspecting `content` finds nothing wrong. */
+  inspectOffice?: boolean;
   content?: string | Buffer;
   sourcePath?: string;
   externalUntrustedRead?: boolean;
   existingTarget?: boolean;
 }
-export type HostWriteDecision = { outcome: "refuse"; reason: string } | { outcome: "allow" } | { outcome: "ask" };
+export type HostWriteDecision = { outcome: "refuse"; reason: string; retryable?: boolean } | { outcome: "allow" } | { outcome: "ask" };
 export function decideHostWrite(options: HostWriteOptions): HostWriteDecision;
 export function findObsidianRoot(startDir: string): string | null;

@@ -509,6 +509,13 @@ fn sandbox_only() -> HostWriteDecision {
     }
 }
 
+/// `decideHostWrite` replaces this text with what the inspector found.
+fn unsafe_office() -> HostWriteDecision {
+    HostWriteDecision::Refuse {
+        reason: "This Office file could not be checked, so it was not saved.".to_string(),
+    }
+}
+
 fn office_tool_only() -> HostWriteDecision {
     HostWriteDecision::Refuse {
         reason: "Use files_save_artifact with a PDF or Office file from this chat.".to_string(),
@@ -533,6 +540,7 @@ pub enum HostWriteCoreOutcome {
     RefuseOfficeToolOnly,
     RefuseNonEmptyDir,
     RefuseUnsafeNote,
+    RefuseUnsafeOffice,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -584,8 +592,14 @@ pub fn decide_host_write_policy_core(f: &HostWriteFlags) -> HostWriteCoreOutcome
         if f.op == HostWriteOp::Rename && f.rename_changes_ext_to_office {
             return HostWriteCoreOutcome::RefuseOfficeToolOnly;
         }
-        if f.notes && f.has_content && !f.note_content_safe {
-            return HostWriteCoreOutcome::RefuseUnsafeNote;
+        if f.has_content && !f.note_content_safe {
+            if f.notes {
+                return HostWriteCoreOutcome::RefuseUnsafeNote;
+            }
+            // Outside Notes, the flag carries the result of inspecting an Office file.
+            if f.ext_is_office_binary {
+                return HostWriteCoreOutcome::RefuseUnsafeOffice;
+            }
         }
         if !f.notes && f.has_content && f.ext_is_text_markup && f.has_active_or_remote_markup {
             force_ask = true;
@@ -695,6 +709,7 @@ pub fn decide_host_write_core(input: &HostWriteInput) -> HostWriteDecision {
         HostWriteCoreOutcome::RefuseUnsafeNote => HostWriteDecision::Refuse {
             reason: "Notes can contain supported documents, images and plain text. Executable content is refused.".to_string(),
         },
+        HostWriteCoreOutcome::RefuseUnsafeOffice => unsafe_office(),
     }
 }
 
@@ -797,6 +812,11 @@ mod tests {
         assert_eq!(decide_host_write_policy_core(&HostWriteFlags { op: HostWriteOp::Write, ext_is_office_binary: true, ..base }), HostWriteCoreOutcome::RefuseOfficeToolOnly);
         assert_eq!(decide_host_write_policy_core(&HostWriteFlags { op: HostWriteOp::Write, ext_is_office_binary: true, allow_office_binary: true, ..base }), HostWriteCoreOutcome::Allow);
         assert_eq!(decide_host_write_policy_core(&HostWriteFlags { op: HostWriteOp::Rename, rename_changes_ext_to_office: true, ..base }), HostWriteCoreOutcome::RefuseOfficeToolOnly);
+        let office = HostWriteFlags { ext_is_office_binary: true, allow_office_binary: true, has_content: true, ..base };
+        assert_eq!(decide_host_write_policy_core(&office), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { note_content_safe: false, ..office }), HostWriteCoreOutcome::RefuseUnsafeOffice);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { note_content_safe: false, notes: true, ..office }), HostWriteCoreOutcome::RefuseUnsafeNote);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { note_content_safe: false, ext_is_office_binary: false, ..office }), HostWriteCoreOutcome::Allow);
         assert_eq!(decide_host_write_policy_core(&HostWriteFlags { notes: true, has_content: true, note_content_safe: false, ..base }), HostWriteCoreOutcome::RefuseUnsafeNote);
         assert_eq!(decide_host_write_policy_core(&HostWriteFlags { notes: true, has_content: true, note_content_safe: true, ..base }), HostWriteCoreOutcome::Allow);
         assert_eq!(decide_host_write_policy_core(&HostWriteFlags { notes: true, has_content: false, note_content_safe: false, ..base }), HostWriteCoreOutcome::Allow);

@@ -395,6 +395,9 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Excel calculations appear as text**
   - Use `create_spreadsheet` with `formulas` for live calculations and `formats` for percentages or dates. See the `xlsx` skill for examples. Formula strings in `rows` stay literal. The chat preview shows the expressions and Excel calculates them on open.
   - For a requested shared folder, save the new workbook with `files_save_artifact`. **Ask me before each change** supports this. Keep the current permissions and the requested Excel format.
+- **"Permission denied" when changing a file in a shared folder**
+  - *Why:* Code in the sandbox only sees "Permission denied". The real reason is in `refusedChanges` in the result. It can be a read-only folder, a protected file type, a declined review, or something found inside a Word, Excel or PowerPoint file.
+  - *How to fix:* Report that reason in plain words. If it is about the folder, open **Settings → Privacy and security → Folders on this computer**. If it is about the file's contents, changing folder permissions won't help. Ask before removing anything from the user's file.
 - **A shared folder stopped working after a restart**
   - Open **Settings → Privacy and security → Folders on this computer**. Find the folder by its full path and choose **Check access**. If Unswitch asks for confirmation, verify the path and permissions on the computer running Unswitch before confirming. This keeps the current chat and scheduled permissions.
   - If the folder moved or was replaced, or access is off, review the new location before removing the old entry and sharing the folder again.

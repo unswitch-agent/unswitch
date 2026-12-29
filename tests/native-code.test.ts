@@ -12,6 +12,7 @@ import JSZip from "jszip";
 import { BrokerServer } from "../server/broker/service.ts";
 import { BrokerClient, _setBrokerClientForTest } from "../server/broker/client.ts";
 import { probeSandbox, resetFileHelper } from "../server/files/sandbox/index.ts";
+import { renderOffice } from "../server/documents/renderer.mjs";
 import { codeSession } from "../server/engine/code-session.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER } from "../server/store/db.ts";
@@ -107,6 +108,8 @@ test("the Linux guest executes native programs and sends external effects throug
   const address = hostOnly.address();
   assert.ok(address && typeof address !== "string");
   try {
+    let lastRefused: { path: string; reason: string }[] = [];
+    const refusedChanges = () => lastRefused;
     const execute = async (script: string) => {
       const outcome = await session.callTool(crypto.randomUUID(), "run_code", { script });
       assert.equal(outcome.isError, false, outcome.text);
@@ -114,6 +117,7 @@ test("the Linux guest executes native programs and sends external effects throug
       assert.ok(unwrapped, "run_code output must be wrapped with wrapUntrusted");
       const result = JSON.parse(unwrapped[1]);
       assert.equal(result.exitCode, 0, result.stderr);
+      lastRefused = result.refusedChanges ?? [];
       return result.stdout as string;
     };
     assert.equal(await execute([
@@ -271,6 +275,31 @@ test("the Linux guest executes native programs and sends external effects throug
     await answer("approve");
     assert.equal(await removing, "");
     assert.equal(fs.existsSync(path.join(shared, "final.png")), false);
+    // Python rewrites a workbook in place, as openpyxl does. The original stays until a checked file replaces it.
+    const plan = path.join(shared, "plan.xlsx");
+    fs.writeFileSync(plan, await renderOffice({ kind: "spreadsheet", title: "Plan", columns: ["Item", "Total"], rows: [["Rent", "42"]] }, "xlsx"));
+    const rewrite = (formula: string) => execute([
+      "python3 - <<'PYTHON'",
+      "import zipfile",
+      "name = '" + virtual + "/plan.xlsx'",
+      "with zipfile.ZipFile(name) as book: parts = [(part, book.read(part)) for part in book.namelist()]",
+      "try:",
+      "    with zipfile.ZipFile(name, 'w', zipfile.ZIP_DEFLATED) as book:",
+      "        for part, data in parts: book.writestr(part, data.replace(b'<v>42', b'<f>" + formula + "</f><v>42'))",
+      "    print('saved')",
+      "except OSError as error: print(error.strerror)",
+      "PYTHON",
+    ].join("\n"));
+    const saving = rewrite("SUM(B2:B9)");
+    await answer("approve");
+    assert.equal(await saving, "saved\n");
+    assert.deepEqual(refusedChanges(), []);
+    const saved = fs.readFileSync(plan);
+    assert.match(await (await JSZip.loadAsync(saved)).file("xl/worksheets/sheet1.xml")!.async("string"), /<f>SUM\(B2:B9\)<\/f>/);
+    assert.equal(await rewrite("WEBSERVICE(A1)"), "Permission denied\n");
+    assert.deepEqual(refusedChanges().map(change => change.path), [virtual + "/plan.xlsx"]);
+    assert.match(refusedChanges()[0]?.reason ?? "", /uses WEBSERVICE/);
+    assert.deepEqual(fs.readFileSync(plan), saved);
     // Keep a descriptor open across a trusted review so the kernel page cache
     // cannot mask a revoked grant. The first byte has already been disclosed.
     const held = execute([
