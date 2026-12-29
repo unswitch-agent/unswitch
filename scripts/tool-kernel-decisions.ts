@@ -20,11 +20,11 @@ const DECISIONS = new Set([
   "wasmEvaluateDesktopCommit",
 ]);
 
-type SourceLocation = { file: string; line: number; column: number };
+export type SourceLocation = { file: string; line: number; column: number };
 type Reach = { decisions: Set<string>; dynamic: boolean };
 
 /** Finds where each function was written, through the loader's source maps. */
-function locateFunctions(fns: readonly unknown[]): SourceLocation[] {
+export function locateFunctions(fns: readonly unknown[]): SourceLocation[] {
   const session = new Session();
   session.connect();
   const urls = new Map<string, string>();
@@ -82,7 +82,7 @@ const isFunction = (node: ts.Node) => ts.isArrowFunction(node) || ts.isFunctionE
   ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node);
 
 /** Declarations that name a function without giving its body. */
-const INJECTED = new Set([ts.SyntaxKind.PropertySignature, ts.SyntaxKind.MethodSignature, ts.SyntaxKind.Parameter]);
+const INJECTED = new Set([ts.SyntaxKind.PropertySignature, ts.SyntaxKind.MethodSignature, ts.SyntaxKind.Parameter, ts.SyntaxKind.BindingElement]);
 
 const isCallee = (id: ts.Identifier) => {
   const callee = ts.isPropertyAccessExpression(id.parent) && id.parent.name === id ? id.parent : id;

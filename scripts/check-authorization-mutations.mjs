@@ -6,7 +6,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 
 const session = "server/engine/session.ts";
 const spendsCall = "const reviewed = this.callBindings.get(callId);\n    this.callBindings.delete(callId);";
@@ -29,6 +29,7 @@ const matrices = {
   context: "tests/context-compaction-and-caching.test.ts",
   coverage: "tests/connector-permission-coverage.test.ts",
   stop: "tests/scheduled-stop-law.test.ts",
+  page: "tests/page-changes.test.ts",
 };
 const everyStart = "a permission that covers a task covers it on every engine and however it was started";
 const oneModel = "one saved choice per model covers every purpose and kind of content, and no other model";
@@ -41,6 +42,8 @@ const deniedModel = "a denied model request in Today says so and can be tried ag
 const sharedText = "a shared-folder text file is read to its last line, with or without line breaks";
 const fasterModel = "background work runs only on the chat's model, the user's pick or the one model Settings recommends";
 const cardCovers = "Always allow on one model card covers every request to that model, signed in with key";
+const oneClick = "lets one click through once, to its own account, before its minute is over";
+// The scenario, its file, the code and the fault. Names after that say which check inside the scenario must fail, and that no other may.
 const mutations = [
   ["change", "scheduled runs and requests outside a chat never use a chat permission", "server/broker/grants.ts",
     "!request.chatId || request.unattended)) return false;", "false)) return false;"],
@@ -169,6 +172,13 @@ const mutations = [
     spendsCall, spendsCall.split("\n")[0]],
   ["lifecycle", "concurrent consumers cannot both deliver the reviewed action", session,
     spendsCall, spendsCall.split("\n")[0]],
+  // A click's minute is checked when a request matches it and again before sending. Each check hides a fault in the other
+  // from anything that only counts what was sent, or only counts cards.
+  ["page", oneClick, "server/broker/page-changes.ts",
+    "item.expires > now && item.live()", "item.expires >= now && item.live()", "a request at 60,000 ms", "approval cards"],
+  ["page", oneClick, "server/broker/grants.ts",
+    "revision !== this.host.revision || Date.now() >= expires", "revision !== this.host.revision || Date.now() > expires",
+    "matched at 59,999 ms and sent at 60,000 ms", "provider calls"],
 ];
 const registryFile = "formal/invariants.json";
 const registry = JSON.parse(readFileSync(new URL("../" + registryFile, import.meta.url), "utf8")).models;
@@ -179,8 +189,14 @@ export const APPROVAL_INPUTS = [...new Set([
   ...Object.values(matrices), ...registry.map(row => row.runtime).filter(Boolean), ...mutations.map(([, , file]) => file),
 ])];
 
+/** Whether one check failed and nothing else did, apart from the tests it is part of. TAP lists the inner ones first. */
+function failsOnly(lines, path) {
+  const failed = lines.flatMap(line => /^ *not ok \d+ - (.*)$/.exec(line)?.[1] ?? []);
+  return isDeepStrictEqual(failed, path.toReversed());
+}
+
 const execute = promisify(execFile);
-async function run(cwd, name, label, mutated) {
+async function run(cwd, name, label, mutated, designated = []) {
   const model = name === "lifecycle" ? "authorization_lifecycle" : name + "_authorization";
   const spec = registry.find(row => row.file === model + ".qnt");
   const runtime = matrices[name] ?? spec.runtime;
@@ -199,7 +215,7 @@ async function run(cwd, name, label, mutated) {
   const lines = result.stdout.split("\n");
   const status = mutated ? "not ok" : "ok";
   if (result.code !== Number(mutated) || !lines.some(line => line.startsWith(status + " ") && line.endsWith(" - " + title)) ||
-      (mutated && !result.stdout.includes("ERR_ASSERTION"))) {
+      (mutated && !result.stdout.includes("ERR_ASSERTION")) || (designated.length && !failsOnly(lines, [title, ...designated]))) {
     throw new Error("Unexpected result for " + title + (mutated ? " with a planted fault" : "") + "\n" + result.stdout + result.stderr);
   }
 }
@@ -220,7 +236,7 @@ async function worker({ files, queue, clean, failures }) {
       copyFileSync(fileFilter, join(cwd, fileFilter));
     }
     for (let next = queue.shift(); next; next = queue.shift()) {
-      const [name, label, file, from, to] = next;
+      const [name, label, file, from, to, ...designated] = next;
       const path = join(cwd, file);
       const original = readFileSync(path, "utf8");
       try {
@@ -230,7 +246,7 @@ async function worker({ files, queue, clean, failures }) {
         if (!clean.has(key)) clean.set(key, run(cwd, name, label, false));
         await clean.get(key);
         writeFileSync(path, original.replace(from, to));
-        await run(cwd, name, label, true);
+        await run(cwd, name, label, true, designated);
         console.log("Detected", name, label);
       } catch (error) {
         failures.push(label);

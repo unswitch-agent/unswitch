@@ -20,6 +20,7 @@ import type { CalendarPage, InboxPage, PageAccount, PageEvent, PageMessage } fro
 import { type MailChange, readMailChange } from "../shared/page-changes.ts";
 import { pageAccount } from "../shared/pages.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { deferred } from "./helpers/deferred.ts";
 import { mockMacCalendarEnrollment } from "./helpers/mac-calendar.ts";
 import { pairTestBrowser } from "./helpers/signed-request.ts";
 
@@ -64,7 +65,8 @@ async function mailbox(t: TestContext) {
   const who: PageAccount = { app: "imap-mail", accountId: account.id, connectedAt: account.connectedAt };
   const page = (await w.send("pages/inbox/accounts", { accounts: [who], show: true }, "PUT")).json as unknown as InboxPage;
   asked.length = 0;
-  const direct = (op: string, args: object) => withProviderDispatch(() => {}, undefined, () => getBrokerClient().call("direct.mailOp", { ...who, op, args }), () => op === "send" ? "send" : op === "delete" ? "delete" : "write");
+  const direct = (op: string, args: object, { from = who, check = () => {} }: { from?: PageAccount; check?: () => void | Promise<void> } = {}) =>
+    withProviderDispatch(check, undefined, () => getBrokerClient().call("direct.mailOp", { ...from, op, args }), () => op === "send" ? "send" : op === "delete" ? "delete" : "write");
   return { ...w, asked, who, rows: page.sources[0]?.messages ?? [], direct, answers: (next: typeof answer) => { answer = next; } };
 }
 const refs = (rows: readonly PageMessage[]) => rows.map(row => row.ref);
@@ -208,6 +210,71 @@ it("forgets a click after a minute", t => {
   changes.authorize("POST", "/api/pages/inbox/changes", { account, do: "read", refs: [JSON.stringify(["INBOX", 4, "7"])] }, () => true)?.();
   t.mock.timers.tick(60_001);
   assert.equal(changes.direct("write", { ...account, op: "update", args: { folder: "INBOX", uids: [4], uid_validity: "7", action: "mark_read" } }), undefined);
+});
+
+/** One click that marks a message as read, on a clock that only moves when a check says so. Every card is declined. */
+async function readClick(t: TestContext) {
+  t.mock.timers.enable({ apis: ["Date"], now: at });
+  const f = await mailbox(t);
+  const { pages } = f.broker.broker["transactions"], take = pages.direct.bind(pages);
+  let matched = false;
+  t.mock.method(pages, "direct", (...request: Parameters<typeof take>) => {
+    const expires = take(...request);
+    matched ||= expires !== undefined;
+    return expires;
+  });
+  const connect = (email: string) => f.broker.client.call<{ id: string; connectedAt: number }>("direct.upsertAccount",
+    { app: "imap-mail", imapHost: "in.example.test", smtpHost: "out.example.test", email, password: "fixture-password" });
+  const other = await connect("other@example.test");
+  const clicked = { folder: "INBOX", uids: [3], uid_validity: "7", action: "mark_read" };
+  const request = (over: object = {}, more?: Parameters<typeof f.direct>[2]) => f.direct("update", { ...clicked, ...over }, more).then(() => "sent", (error: Error) => error.message);
+  /** Stops the clicked request after it matched, right before it would be sent. `finish` lets it go on. */
+  const held = async () => {
+    const reached = deferred<true>(), resume = deferred();
+    let left = 2; // The vault asks once the click matches, and again as the last thing before it sends.
+    const answer = request({}, { check: () => { if (matched && !--left) { reached.resolve(true); return resume.promise; } } });
+    assert.equal(await Promise.race([reached.promise, answer]), true, "it matched and waits");
+    return { finish: () => { resume.resolve(); return answer; } };
+  };
+  const click = pages.authorize("POST", "/api/pages/inbox/changes", { account: f.who, do: "read", refs: [f.rows[0]!.ref] }, () => true);
+  assert.ok(click);
+  click();
+  return { ...f, request, held, wait: (ms: number) => t.mock.timers.tick(ms), replace: () => connect("reader@example.test"), other: { ...f.who, accountId: other.id, connectedAt: other.connectedAt } };
+}
+
+it("lets one click through once, to its own account, before its minute is over", { timeout: 60_000 }, async t => {
+  // Each count is a check of its own, so a planted fault shows which one notices it. See scripts/check-authorization-mutations.mjs.
+  const when = (name: string, [calls, cards]: [number, number], play: (f: Awaited<ReturnType<typeof readClick>>) => Promise<unknown>) => t.test(name, async t => {
+    const f = await readClick(t);
+    await play(f);
+    await t.test("provider calls", () => assert.equal(f.asked.length, calls));
+    await t.test("approval cards", () => assert.equal(f.cards.length, cards));
+  });
+  await when("a request at 59,999 ms", [1, 0], f => { f.wait(59_999); return f.request(); });
+  await when("a request at 60,000 ms", [0, 1], f => { f.wait(60_000); return f.request(); });
+  await when("matched at 59,999 ms and sent at 60,000 ms", [0, 0], async f => {
+    f.wait(59_999);
+    const first = await f.held();
+    f.wait(1);
+    await first.finish();
+  });
+  await when("two requests for the same click", [1, 1], async f => {
+    const first = await f.held();
+    await f.request();
+    assert.equal(await first.finish(), "sent", "the one that matched still goes out");
+  });
+  await when("another connected account", [0, 1], f => f.request({}, { from: f.other }));
+  await when("another message", [0, 1], f => f.request({ uids: [2] }));
+  await when("another action", [0, 1], f => f.request({ action: "mark_unread" }));
+  await when("the account replaced before matching", [0, 0], async f => {
+    await f.replace();
+    assert.match(await f.request(), /connection changed/);
+  });
+  await when("the account replaced between matching and sending", [0, 0], async f => {
+    const first = await f.held();
+    await f.replace();
+    assert.match(await first.finish(), /connection changed/);
+  });
 });
 
 it("never lends a click to a chat or a task", { timeout: 20_000 }, async t => {
