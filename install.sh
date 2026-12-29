@@ -310,6 +310,24 @@ has_cmd_in_dirs() {
   return 1
 }
 
+# Without efi-virtio.rom, QEMU refuses to start a guest that has a virtio PCI network card.
+# Its folder differs between distributions and their releases, so ask the QEMU that
+# Unswitch would start. If QEMU cannot say, do not report anything missing.
+has_qemu_net_firmware() {
+  firmware_qemu="$(command -v "$1" 2>/dev/null || true)"
+  for probe_dir in /usr/bin /usr/local/bin; do
+    if [ -x "$probe_dir/$1" ]; then firmware_qemu="$probe_dir/$1"; fi
+  done
+  firmware_dirs="$("$firmware_qemu" -L help 2>/dev/null </dev/null || true)"
+  [ -n "$firmware_dirs" ] || return 0
+  printf '%s\n' "$firmware_dirs" | (
+    while IFS= read -r firmware_dir; do
+      if [ -r "$firmware_dir/efi-virtio.rom" ]; then exit 0; fi
+    done
+    exit 1
+  )
+}
+
 has_e2fsprogs() {
   if ! has_cmd_in_dirs mke2fs /usr/sbin /sbin /opt/homebrew/opt/e2fsprogs/sbin /opt/homebrew/opt/e2fsprogs/bin /usr/local/opt/e2fsprogs/sbin /usr/local/opt/e2fsprogs/bin && \
      ! has_cmd_in_dirs mkfs.ext4 /usr/sbin /sbin /opt/homebrew/opt/e2fsprogs/sbin /opt/homebrew/opt/e2fsprogs/bin /usr/local/opt/e2fsprogs/sbin /usr/local/opt/e2fsprogs/bin; then
@@ -458,6 +476,7 @@ add_dep_pkgs() {
         append_unique_pkgs qemu-system-x86
       fi
       ;;
+    pacman:qemu-net-firmware) append_unique_pkgs qemu-common ;;
     pacman:secret-tool) append_unique_pkgs libsecret ;;
     pacman:python3) append_unique_pkgs python ;;
     pacman:zenity) append_unique_pkgs zenity ;;
@@ -477,11 +496,13 @@ add_dep_pkgs() {
     apt:bwrap) append_unique_pkgs bubblewrap ;;
     apt:qemu)
       if [ "$ARCH" = "arm64" ]; then
-        append_unique_pkgs qemu-system-arm
+        # Only a recommended package of qemu-system-arm, so it may be left out.
+        append_unique_pkgs qemu-system-arm ipxe-qemu
       else
         append_unique_pkgs qemu-system-x86
       fi
       ;;
+    apt:qemu-net-firmware) append_unique_pkgs ipxe-qemu ;;
     apt:secret-tool) append_unique_pkgs libsecret-tools ;;
     apt:python3) append_unique_pkgs python3 ;;
     apt:zenity) append_unique_pkgs zenity ;;
@@ -506,6 +527,7 @@ add_dep_pkgs() {
         append_unique_pkgs qemu-system-x86
       fi
       ;;
+    dnf:qemu-net-firmware) append_unique_pkgs ipxe-roms-qemu ;;
     dnf:secret-tool) append_unique_pkgs libsecret ;;
     dnf:python3) append_unique_pkgs python3 ;;
     dnf:zenity) append_unique_pkgs zenity ;;
@@ -526,11 +548,13 @@ add_dep_pkgs() {
     zypper:bwrap) append_unique_pkgs bubblewrap ;;
     zypper:qemu)
       if [ "$ARCH" = "arm64" ]; then
-        append_unique_pkgs qemu-arm
+        # Leap 15.6 only recommends the firmware. Newer releases provide it under this name too.
+        append_unique_pkgs qemu-arm qemu-ipxe
       else
         append_unique_pkgs qemu-x86
       fi
       ;;
+    zypper:qemu-net-firmware) append_unique_pkgs qemu-ipxe ;;
     zypper:secret-tool) append_unique_pkgs libsecret-tools ;;
     zypper:python3) append_unique_pkgs python3 ;;
     zypper:zenity) append_unique_pkgs zenity ;;
@@ -677,6 +701,7 @@ ensure_dependencies() {
 
   # 1. Linux runtime dependencies (recommended in all install modes)
   linux_qemu_bin=""
+  QEMU_NET_FIRMWARE_LABEL="QEMU network firmware (efi-virtio.rom)"
   if [ "$PLAT" = "linux" ]; then
     if ! command -v bwrap >/dev/null 2>&1; then
       RUNTIME_MISSING="$(join_label "$RUNTIME_MISSING" "bwrap")"
@@ -694,6 +719,9 @@ ensure_dependencies() {
     if ! has_cmd_in_dirs "$linux_qemu_bin" /usr/local/bin /usr/bin; then
       RUNTIME_MISSING="$(join_label "$RUNTIME_MISSING" "$linux_qemu_bin")"
       add_dep_pkgs qemu
+    elif [ "$ARCH" = "arm64" ] && ! has_qemu_net_firmware "$linux_qemu_bin"; then
+      RUNTIME_MISSING="$(join_label "$RUNTIME_MISSING" "$QEMU_NET_FIRMWARE_LABEL")"
+      add_dep_pkgs qemu-net-firmware
     fi
     # The desktop keyring helper calls libsecret with replacement disabled.
     # Headless installations use their operator-provided key directly.
@@ -933,7 +961,11 @@ ensure_dependencies() {
     if ! has_cmd_in_dirs gocryptfs /usr/bin || ! has_cmd_in_dirs fusermount3 /usr/bin; then
       STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "gocryptfs and fuse3 for private tools")"
     fi
-    has_cmd_in_dirs "$linux_qemu_bin" /usr/local/bin /usr/bin || STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "$linux_qemu_bin")"
+    if ! has_cmd_in_dirs "$linux_qemu_bin" /usr/local/bin /usr/bin; then
+      STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "$linux_qemu_bin")"
+    elif [ "$ARCH" = "arm64" ] && ! has_qemu_net_firmware "$linux_qemu_bin"; then
+      STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "$QEMU_NET_FIRMWARE_LABEL")"
+    fi
     if [ -n "$linux_desktop" ] && [ ! -x /usr/bin/python3 ]; then
       STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "python3")"
     fi

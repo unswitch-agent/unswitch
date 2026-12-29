@@ -1874,6 +1874,85 @@ sys.exit(rc)
     }
   });
 
+  it("install.sh installs and checks QEMU's network firmware on Linux ARM64 only", () => {
+    if (process.platform === "win32") return;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-qemu-firmware-"));
+    const source = fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8");
+    const functions = source.slice(source.indexOf("\naugment_tool_path() {"), source.indexOf("\ncheck_os_prereqs() {"));
+    assert.match(functions, /\nensure_dependencies\(\) \{/);
+    let runs = 0;
+    // Runs the script's own dependency check. `qemu` is what the stand-in prints for "-L help".
+    const check = ({ arch, manager = "apt-get", qemu, firmwareIn, install = false }) => {
+      const dir = path.join(tmp, String(runs++));
+      const bin = path.join(dir, "bin");
+      const log = path.join(dir, "packages.log");
+      const folders = ["share/qemu", "lib/ipxe/qemu"].map(name => path.join(dir, name));
+      for (const folder of [bin, ...folders]) fs.mkdirSync(folder, { recursive: true });
+      const stub = (name, body = "exit 0") => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      for (const name of ["bwrap", "gocryptfs", "fusermount3", "python3", "secret-tool", "zenity"]) stub(name);
+      stub("id", "echo 1000");
+      stub("sudo", 'exec "$@"');
+      stub(manager, `echo "${manager} $*" >> "${log}"\n: > "${folders[1]}/efi-virtio.rom"`);
+      if (qemu) {
+        const listed = qemu === "silent" ? "exit 1" : `printf '%s\\n' "${folders[0]}" "${folders[1]}"`;
+        stub(arch === "arm64" ? "qemu-system-aarch64" : "qemu-system-x86_64", `echo "$*" >> "${dir}/qemu.log"\n${listed}`);
+      }
+      if (firmwareIn !== undefined) fs.writeFileSync(path.join(folders[firmwareIn], "efi-virtio.rom"), "synthetic");
+      // Tools installed on the computer that runs this test must not change the result.
+      const isolated = functions.replaceAll("/usr/local/bin", bin).replaceAll("/usr/bin", bin);
+      const script = path.join(dir, "check.sh");
+      fs.writeFileSync(script, `set -eu
+PLAT=linux
+ARCH=${arch}
+SKIP_DEP_INSTALL=${install ? 0 : 1}
+AUTO_APPROVE_DEPS=${install ? 1 : 0}
+DEFERRED_ZIG_INSTALL=0
+${isolated}
+ensure_dependencies 0 0 0 "" 2>&1
+`);
+      const output = execFileSync("/bin/sh", [script], { env: { PATH: bin, HOME: dir }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      const read = name => fs.existsSync(name) ? fs.readFileSync(name, "utf8").trim().split("\n") : [];
+      return { output, packages: read(log), asked: read(path.join(dir, "qemu.log")) };
+    };
+    try {
+      // The folder differs between distributions, so any folder QEMU lists is good enough.
+      for (const firmwareIn of [0, 1]) {
+        const present = check({ arch: "arm64", qemu: "lists", firmwareIn });
+        assert.deepEqual(present, { output: "", packages: [], asked: ["-L help"] });
+      }
+      assert.equal(check({ arch: "arm64", qemu: "silent" }).output, "", "a QEMU that cannot list its folders is not a missing file");
+
+      const missing = check({ arch: "arm64", qemu: "lists" });
+      assert.match(missing.output, /Linux runtime tools: +QEMU network firmware \(efi-virtio\.rom\)\n/);
+      assert.match(missing.output, /sudo apt-get install -y ipxe-qemu\n/);
+      assert.match(missing.output, /still missing \(QEMU network firmware \(efi-virtio\.rom\)\)/);
+      assert.deepEqual(missing.packages, []);
+
+      const repaired = check({ arch: "arm64", qemu: "lists", install: true });
+      assert.deepEqual(repaired.packages, ["apt-get update", "apt-get install -y ipxe-qemu"]);
+      assert.doesNotMatch(repaired.output, /still missing/);
+
+      for (const [manager, firmware, qemu] of [
+        ["apt-get", "ipxe-qemu", "qemu-system-arm ipxe-qemu"],
+        ["dnf", "ipxe-roms-qemu", "qemu-system-aarch64"],
+        ["pacman", "qemu-common", "qemu-system-aarch64"],
+        ["zypper", "qemu-ipxe", "qemu-arm qemu-ipxe"],
+      ]) {
+        assert.ok(check({ arch: "arm64", manager, qemu: "lists", install: true }).packages.at(-1).endsWith(" " + firmware), manager);
+        const fresh = check({ arch: "arm64", manager, install: true });
+        assert.ok(fresh.packages.at(-1).endsWith(" " + qemu), manager);
+        assert.match(fresh.output, /Linux runtime tools: +qemu-system-aarch64\n/);
+      }
+
+      assert.deepEqual(check({ arch: "x64", qemu: "lists" }), { output: "", packages: [], asked: [] });
+      const freshX64 = check({ arch: "x64", install: true });
+      assert.deepEqual(freshX64.packages, ["apt-get update", "apt-get install -y qemu-system-x86"]);
+      assert.doesNotMatch(freshX64.output, /firmware/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("packaging/guest/build.mjs fails fast on missing/outdated tools and prefers verified cached Zig 0.17.0 over older PATH zig", () => {
     if (process.platform === "win32") return;
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-guest-preflight-"));
