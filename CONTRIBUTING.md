@@ -98,6 +98,12 @@ The patches in `packaging/guest` give host VM sockets stable private locations a
 
 On Windows, `install.ps1` manages a dedicated `Unswitch` WSL 2 distribution. Build its runtime archive on a Linux Docker builder with the matching guest bundle using `packaging/windows/build-wsl-runtime.sh`. For a local checkout, `install.ps1 -LocalRepo <path>` uses the prebuilt archive in `packaging/windows/build` when available. The user’s ordinary distro is independent. [WSL distribution import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)
 
+For Windows ARM64 (including Snapdragon), build the guest and WSL archive on a Linux ARM64 builder with an ARM64 Node.js binary. The scripts choose the architecture from `process.arch`. Both x64 and ARM64 images need `ipxe-qemu` for QEMU's virtio network firmware. The release workflow publishes both WSL architectures with their matching guest and helper archives. To test an ARM64 archive copied from the builder, run this in PowerShell:
+
+```powershell
+.\install.ps1 -LocalRepo C:\path\to\unswitch -WslRootfs C:\path\to\unswitch-wsl-arm64.tar.gz
+```
+
 Run file and process policy tests on a machine able to start a real OS-confined process. Run the guest and production smoke checks. Release acceptance also covers protected desktop and voice reviews on supported hosts. Give tests disposable app state and dummy credentials through test fixtures. Live subscription tests use a separately authorized account and the CLI’s own sign-in.
 
 ## Release qualification
