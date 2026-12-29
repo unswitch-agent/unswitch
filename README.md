@@ -69,14 +69,14 @@ Prebuilt installs and updates use public downloads. You don't need Git, the GitH
 The commands check the installer against its pinned SHA-256 digest before running it. The installer checks the release signature with its embedded public key, then verifies each archive. If a check fails, stop and retry from a trusted copy of these instructions.
 
 <details>
-<summary>macOS (Apple Silicon) and Linux (x64)</summary>
+<summary>macOS (Apple Silicon) and Linux (x64 and ARM64)</summary>
 
 <!-- BEGIN verified install.sh -->
 ```sh
 (
   set -eu
-  tag=v0.1.28
-  expected_sh=d5dac7dc68c9077e20c5f72fe968b22c360e4027e5afaace1cc152efb5639c2a
+  tag=v0.1.29
+  expected_sh=3cdb676468dfb0a3f64fe5ecebf7e85265ad020da54edb246ee5c4641bfd9f51
   dir=$(mktemp -d)
   trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
   curl --proto '=https' --proto-redir '=https' -fsSL -o "$dir/install.sh" "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.sh"
@@ -94,14 +94,14 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 </details>
 
 <details>
-<summary>Windows (PowerShell, x64, WSL 2)</summary>
+<summary>Windows (PowerShell, x64 and ARM64, WSL 2)</summary>
 
 <!-- BEGIN verified install.ps1 -->
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
-  $tag = 'v0.1.28'
-  $expectedPs1 = '3efd18daef770cf975b7814ca69503d59276d2033160710c9249f6fa9dbf5560'
+  $tag = 'v0.1.29'
+  $expectedPs1 = '23e848ec72cd6fce33e8a3acbe6ee31deb56fb88b879946de94b4da9aa0c4bd5'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {
     Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.ps1" -OutFile $file
@@ -124,7 +124,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 
 Windows automatically refreshes the managed WSL guest from the signed release archive when needed. Use the verified Windows installer with `-FromSource -Version $tag` only if no prebuilt guest archive exists for your architecture. Source builds require a local toolchain.
 
-Releases through v0.1.28 have no Windows ARM64 prebuilt image. On Snapdragon devices, their default installer reports a missing `wsl-arm64` asset, and their source build can fail to start the guest. The ARM64 fixes require a new release; see [building the Windows runtime from source](CONTRIBUTING.md#building-and-testing-the-agent-guest) to test them locally.
+Windows on ARM64, such as a PC with a Snapdragon processor, needs v0.1.29 or newer. Earlier releases have no prebuilt image for it, and their installer reports a missing `wsl-arm64` asset. Prebuilt files for Linux ARM64 also start with v0.1.29.
 
 When you reinstall while Unswitch is running, the installer restarts it in the background and verifies the new build and file worker. This also applies when the version number stays the same. A stopped app stays stopped. On macOS and Linux, `unswitch status` shows whether the running build matches the installed one.
 
@@ -133,7 +133,7 @@ On Linux and Windows, setup adds about 570 MB for local models when it finds a s
 You don't need Node.js to install Unswitch. On macOS and Linux, releases after v0.1.28 download the official build they pin (about 26 MB), check it and keep it in `~/.local/lib/unswitch/runtime/node`. They don't use or change a Node.js you already have, and updates replace theirs when a release pins another version. On Linux, setup needs `xz` to unpack it (`xz-utils` on Debian and Ubuntu).
 
 To install directly from a local clone on your machine:
-- **macOS & Linux** (prebuilt releases cover `darwin-arm64`, `linux-x64`, and Windows `wsl-x64`; pass `--from-source` on `darwin-x64` or `linux-arm64`): `sh ./install.sh --local-repo /path/to/unswitch`
+- **macOS & Linux** (prebuilt releases cover `darwin-arm64`, `linux-x64`, `linux-arm64`, and Windows `wsl-x64` and `wsl-arm64`; pass `--from-source` on `darwin-x64`): `sh ./install.sh --local-repo /path/to/unswitch`
 - **Windows (PowerShell):** `.\install.ps1 -LocalRepo C:\path\to\unswitch`
 
 The installed copy runs on the pinned Node.js too, also with `--from-source`.
