@@ -142,6 +142,7 @@ export function workerCompanionFiles(workerReal: string): string[] {
     path.join(dir, "rules.mjs"),
     path.join(dir, "note-inspectors.mjs"),
     path.join(dir, "binary-inspectors.mjs"),
+    path.join(dir, "office-markup.mjs"),
     path.join(dir, "target.mjs"),
     path.resolve(dir, "../workers/framing.mjs"),
     path.resolve(dir, "../security/policy-kernel.mjs"),

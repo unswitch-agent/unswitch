@@ -4,6 +4,10 @@
 import path from "node:path";
 import { crc32, inflateRawSync, inflateSync } from "node:zlib";
 import { hasActiveNoteSyntax, safeCanvasObject } from "./note-inspectors.mjs";
+import {
+  BIBLIOGRAPHY_ITEM_RE, BIBLIOGRAPHY_TARGET_RE, decodeXmlEntities, fieldProblem, formulaProblem, LOADING_FIELD_RE, plainBibliography,
+  WORKSPACE_DECLARATION_RE, workspaceMarkup,
+} from "./office-markup.mjs";
 
 const PASSIVE_OOXML_EXTENSIONS = new Set([
   "xml", "rels", "vml",
@@ -32,21 +36,6 @@ function stripXmlCommentsAndCdata(text) {
     out += text[i++];
   }
   return out;
-}
-
-function decodeXmlEntities(raw) {
-  return raw
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, h) => {
-      const cp = parseInt(h, 16);
-      if (!cp || cp > 0x10ffff) return "";
-      try { return String.fromCodePoint(cp); } catch { return ""; }
-    })
-    .replace(/&#([0-9]+);/g, (_m, d) => {
-      const cp = parseInt(d, 10);
-      if (!cp || cp > 0x10ffff) return "";
-      try { return String.fromCodePoint(cp); } catch { return ""; }
-    })
-    .replace(/&(amp|lt|gt|quot|apos);/gi, (_m, n) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" })[n.toLowerCase()] ?? "");
 }
 
 // Attachments come from outside the app. Require one unambiguous ZIP layout,
@@ -220,133 +209,6 @@ export function passiveOfficeAttachment(bytes, ext) {
   return passiveOfficePackage(bytes, ext, { regions: [], parts: new Map(), types: new Map() });
 }
 
-// Excel functions that contact an address the workbook names, load code or start a program. The others
-// are for Google Sheets and LibreOffice, which open the same file.
-const REACHING_FUNCTIONS = "WEBSERVICE|IMAGE|RTD|DDE|CALL|REGISTER(?:\\.ID)?|SQL\\.REQUEST|EXEC|EVALUATE|IMPORT(?:DATA|FEED|HTML|RANGE|XML)";
-// Read as written, text in quotes included: a table column may hold a quote, so skipping strings could skip a call.
-const REACHING_CALL_RE = new RegExp(`(?:^|[^A-Z0-9_])(${REACHING_FUNCTIONS})\\s*\\(|_xleta\\.(${REACHING_FUNCTIONS})(?![A-Z0-9_])`, "i");
-// `[Book.xlsx]Sheet!A1`
-const OTHER_WORKBOOK_RE = /\[[^[\]"']*\][\w.\u0080-\uffff]*!/;
-// `'folder\[Book.xlsx]Sheet'!A1` and `'https://…/Book.xlsx'!Name`. A sheet name holds none of `[ ] \ /`.
-const QUOTED_PLACE_RE = /'([^'"]*)'!/g;
-// `program|'arguments'!item`, the form that starts another program.
-const PROGRAM_LINK_RE = /[\w')]\s*\|(?:\s*'[^']*'|[^'"|&]*)!/;
-// Office writes a UTF-8 declaration and no other processing instruction. One inside a formula, or a CDATA
-// block, could split a name or hide the text after it.
-const WORKSPACE_DECLARATION_RE = /^\uFEFF?<\?xml\s+version=["']1\.0["'](?:\s+encoding=["'](?:utf-?8|us-ascii|ascii)["'])?(?:\s+standalone=["'](?:yes|no)["'])?\s*\?>/i;
-// Elements whose text is a formula or a field instruction.
-const CODE_ELEMENTS = { xlsx: /^(?:f|definedName|\w*formula\d*|fmla\w*)$/i, docx: /^(?:del)?instrText$/i };
-const ATTRIBUTE_RE = /\s([\w.:-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g;
-const FORMULA_ATTRIBUTE_NAME_RE = /formula|^(?:.*:)?(?:fmla|(?:refersTo|val)$)/i;
-// Office uses plain ASCII names. Any other could be a prefix that the searches after this do not know.
-const WORKSPACE_TAG_RE = /<(\/?)([a-z_][\w.-]*(?::[a-z_][\w.-]*)?)((?:\s+[a-z_][\w.-]*(?::[a-z_][\w.-]*)?\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/iy;
-/** Excel's own limit is 8,192 characters. */
-const MAX_FORMULA_CHARS = 16_384;
-
-/**
- * The texts in every Excel formula or Word field instruction, or null when the markup cannot be checked. Every
- * tag must be complete and closed in order: on text that never closes a tag, the searches after this would scan
- * the rest of the file again for each one, and a small file could stall the app.
- *
- * Such an element holds text, or elements such as `<x14:formula1><xm:f>` and the fractions of an equation. Text
- * beside an element is refused, because it could split a function's name or hide a call.
- */
-function workspaceMarkup(text, ext) {
-  const open = [], code = [];
-  let after = 0;
-  for (let at = text.indexOf("<"); at >= 0; at = text.indexOf("<", after)) {
-    WORKSPACE_TAG_RE.lastIndex = at;
-    const tag = WORKSPACE_TAG_RE.exec(text);
-    if (!tag) return null;
-    const [, closing, name, attributes, empty] = tag;
-    const parent = open.at(-1);
-    if (parent?.texts) {
-      const content = text.slice(after, at);
-      if (closing && !parent.inner) parent.texts.push(content);
-      else if (content.trim()) return null;
-      parent.inner = true;
-    }
-    after = WORKSPACE_TAG_RE.lastIndex;
-    if (closing) {
-      if (attributes || empty || open.pop()?.name !== name) return null;
-    } else if (!empty) {
-      let texts = parent?.texts;
-      if (!texts && CODE_ELEMENTS[ext]?.test(name.split(":").pop())) code.push(texts = []);
-      if (open.push({ name, texts, inner: false }) > 256) return null;
-    }
-  }
-  return open.length ? null : code;
-}
-
-const LOADING_FIELDS = ["DDEAUTO", "DDE", "INCLUDEPICTURE", "INCLUDETEXT", "LINK"];
-const LOADING_FIELD_RE = new RegExp(`\\b(?:${LOADING_FIELDS.join("|")})\\b`, "i");
-
-/**
- * Whether the texts of field instructions, in order, can spell a field that loads another file or program. Word
- * splits an instruction over runs. A tracked change, an empty field or an alternative may stand between the
- * parts and disappear later, so any text in between is skipped.
- */
-function spellsLoadingField(instructions) {
-  const texts = instructions.map(text => decodeXmlEntities(text).toUpperCase());
-  const wordAt = (text, index) => /\w/.test(text[index] ?? "");
-  return texts.some(text => LOADING_FIELD_RE.test(text)) || LOADING_FIELDS.some(field => {
-    const spelled = new Set();
-    for (const text of texts) {
-      if (!text) continue;
-      // Longest first, so that one text is not counted twice.
-      for (let length = field.length - 1; length > 0; length--) {
-        if (!spelled.has(length)) continue;
-        const rest = field.slice(length);
-        if (text.startsWith(rest) && !wordAt(text, rest.length)) return true;
-        if (rest.startsWith(text)) spelled.add(length + text.length);
-      }
-      for (let length = 1; length < field.length; length++) {
-        if (text.endsWith(field.slice(0, length)) && !wordAt(text, text.length - length - 1)) spelled.add(length);
-      }
-    }
-    return false;
-  });
-}
-
-function formulaProblem(xml, formulas) {
-  const problem = (raw) => {
-    if (raw.length > MAX_FORMULA_CHARS) return "has a formula that is too long to check";
-    const formula = decodeXmlEntities(raw);
-    const call = REACHING_CALL_RE.exec(formula);
-    if (call) return `has a formula that uses ${(call[1] ?? call[2]).toUpperCase()}, which can reach the web or run code`;
-    if (OTHER_WORKBOOK_RE.test(formula) || [...formula.matchAll(QUOTED_PLACE_RE)].some(m => /[[\]\\]|\/\//.test(m[1]))) {
-      return "has a formula that reads another workbook";
-    }
-    return PROGRAM_LINK_RE.test(formula) ? "has a formula that can start another program" : null;
-  };
-  for (const texts of formulas) {
-    // Elements may hold a formula each or parts of one.
-    for (const text of texts.length > 1 ? [...texts, texts.join("")] : texts) {
-      const found = problem(text);
-      if (found) return found;
-    }
-  }
-  for (const m of xml.matchAll(ATTRIBUTE_RE)) {
-    const found = FORMULA_ATTRIBUTE_NAME_RE.test(m[1]) ? problem(m[2] ?? m[3]) : null;
-    if (found) return found;
-  }
-  return null;
-}
-
-// Word keeps a document's list of sources, usually empty, as custom XML. It is plain data, so it may stay.
-const BIBLIOGRAPHY_ITEM_RE = /^customxml\/item\d+\.xml$/;
-const BIBLIOGRAPHY_TARGET_RE = /^(?:\.\.)?\/customXml\/item\d+\.xml$/i;
-const BIBLIOGRAPHY_NS = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
-
-/** Whether a custom XML item is a bibliography whose style is a plain file name, never a place to load one from. */
-function plainBibliography(markup) {
-  const root = /^\s*<(?:([\w.-]+):)?Sources(?=[\s/>])([^<>]*)>/.exec(markup);
-  if (!root) return false;
-  const attributes = [...root[2].matchAll(ATTRIBUTE_RE)].map(m => [m[1], decodeXmlEntities(m[2] ?? m[3])]);
-  return attributes.some(([name, value]) => name === (root[1] ? "xmlns:" + root[1] : "xmlns") && value === BIBLIOGRAPHY_NS) &&
-    attributes.every(([name, value]) => !/(?:^|:)SelectedStyle$/i.test(name) || /^\\?[\w .()-]*$/.test(value));
-}
-
 function blockedPartReason(name) {
   if (/vbaproject|activex/.test(name)) return ACTIVE_PARTS;
   if (/\/embeddings\/|altchunk|afchunk/.test(name)) return "has other files embedded in it";
@@ -355,7 +217,6 @@ function blockedPartReason(name) {
 }
 
 const ACTIVE_PARTS = "has macros, controls or embedded objects";
-const FIELD_LINKS = "has a field that loads another file or program";
 const OUTSIDE_LINKS = "links to another file or an outside data source";
 const OFFICE_NAMES = { docx: "Word", xlsx: "Excel", pptx: "PowerPoint" };
 // A busy workbook unpacks to several times its size. These limits still stop a small file that unpacks without end.
@@ -450,7 +311,8 @@ function passiveOfficePackage(bytes, ext, attachment, workspace) {
         if (!Buffer.from(text, "utf8").equals(xml)) return false;
         const stripped = stripXmlCommentsAndCdata(text);
         if (stripped === null) return false;
-        const code = workspace && !text.includes("<![CDATA[") ? workspaceMarkup(stripped.replace(WORKSPACE_DECLARATION_RE, ""), ext) : null;
+        const markup = stripped.replace(WORKSPACE_DECLARATION_RE, "");
+        const code = workspace && !text.includes("<![CDATA[") ? workspaceMarkup(markup, ext) : null;
         if (workspace && !code) return refuse("holds a part that cannot be checked");
         if (attachment && (text.includes("<![CDATA[") || !attachmentMarkup(stripped, name, ext, attachment))) return false;
         const activeXmlKeywords = /<!DOCTYPE|<!ENTITY|macroenabled|vbaproject|activex|oleobject|attachedtemplate|macrosheet|webextension/i;
@@ -459,24 +321,28 @@ function passiveOfficePackage(bytes, ext, attachment, workspace) {
         if (!isMetadata) {
           if (/<(?:[a-z0-9_.-]+:)?(?:altChunk|webPr|externalBook|externalLink|oleObject|oleLink|control|activeX)(?=[\s/>])/i.test(stripped)) return refuse("has controls, embedded objects or outside links");
           if (workspace && name.startsWith("customxml/item") && !name.startsWith("customxml/itemprops") &&
-              !(BIBLIOGRAPHY_ITEM_RE.test(name) && plainBibliography(stripped.replace(WORKSPACE_DECLARATION_RE, "")))) {
+              !(BIBLIOGRAPHY_ITEM_RE.test(name) && plainBibliography(markup))) {
             return refuse("holds custom XML data or an add-in");
           }
           const formula = workspace?.formulas ? formulaProblem(stripped, code) : null;
           if (formula) return refuse(formula);
-          if (workspace && ext === "docx" && spellsLoadingField(code.flat())) return refuse(FIELD_LINKS);
-          // Inspect concatenated Word field instructions (`instrText` and `fldSimple`) for DDE / remote include injection.
-          // Check BOTH tight concatenation (split runs `DD`+`EAUTO`) and spaced concatenation after entity decoding.
-          let instrTight = "";
-          let instrSpaced = "";
-          for (const m of stripped.matchAll(/<(?:[a-z0-9_.-]+:)?instrText(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/(?:[a-z0-9_.-]+:)?instrText>/gi)) {
-            const decodedPart = decodeXmlEntities(m[1]);
-            instrTight += decodedPart;
-            instrSpaced += " " + decodedPart;
-          }
-          if ((instrTight && LOADING_FIELD_RE.test(instrTight)) || (instrSpaced && LOADING_FIELD_RE.test(instrSpaced))) return refuse(FIELD_LINKS);
-          for (const m of stripped.matchAll(/<(?:[a-z0-9_.-]+:)?fldSimple(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
-            if (LOADING_FIELD_RE.test(decodeXmlEntities(m[0]))) return refuse(FIELD_LINKS);
+          if (workspace) {
+            const field = ext === "docx" ? fieldProblem(markup) : null;
+            if (field) return refuse(field);
+          } else {
+            // Inspect concatenated Word field instructions (`instrText` and `fldSimple`) for DDE / remote include injection.
+            // Check BOTH tight concatenation (split runs `DD`+`EAUTO`) and spaced concatenation after entity decoding.
+            let instrTight = "";
+            let instrSpaced = "";
+            for (const m of stripped.matchAll(/<(?:[a-z0-9_.-]+:)?instrText(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/(?:[a-z0-9_.-]+:)?instrText>/gi)) {
+              const decodedPart = decodeXmlEntities(m[1]);
+              instrTight += decodedPart;
+              instrSpaced += " " + decodedPart;
+            }
+            if ((instrTight && LOADING_FIELD_RE.test(instrTight)) || (instrSpaced && LOADING_FIELD_RE.test(instrSpaced))) return false;
+            for (const m of stripped.matchAll(/<(?:[a-z0-9_.-]+:)?fldSimple(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
+              if (LOADING_FIELD_RE.test(decodeXmlEntities(m[0]))) return false;
+            }
           }
         }
         if (entryExt === "rels") {

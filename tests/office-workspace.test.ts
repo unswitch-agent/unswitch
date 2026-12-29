@@ -37,6 +37,11 @@ const MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const BIBLIOGRAPHY = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
 const SOURCES = `<?xml version="1.0" encoding="UTF-8" standalone="no"?>\r\n<b:Sources SelectedStyle="\\APASixthEditionOfficeOnline.xsl" StyleName="APA" xmlns:b="${BIBLIOGRAPHY}"/>`;
 const withField = (letter: Buffer, field: string) => replaceIn(letter, "word/document.xml", "</w:body>", `<w:p><w:r>${field}</w:r></w:p></w:body>`);
+const mark = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+const run = (text: string) => `<w:r><w:instrText xml:space="preserve">${escapeXml(text)}</w:instrText></w:r>`;
+/** A field as Word writes it, with its instruction split over runs. */
+const wordField = (...parts: string[]) => mark("begin") + parts.map(part => part.startsWith("<") ? part : run(part)).join("") + mark("separate") + "<w:r><w:t>Link 1</w:t></w:r>" + mark("end");
+const withFields = (letter: Buffer, xml: string) => replaceIn(letter, "word/document.xml", "</w:body>", `<w:p>${xml}</w:p></w:body>`);
 async function withCustomXml(letter: Buffer, item: string, target = "../customXml/item1.xml") {
   const linked = await replaceIn(letter, "word/_rels/document.xml.rels", "</Relationships>",
     `<Relationship Id="extra" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="${target}"/></Relationships>`);
@@ -151,6 +156,40 @@ test("a file that reaches outside, runs something or is incomplete is refused wi
   ] as const) assert.match(officeFileProblem(await withField(letter, field), "docx") ?? "accepted", reason, field);
 });
 
+test("a Word field is judged by its name, not by the words in it", async () => {
+  const letter = await renderOffice({ kind: "document", title: "Letter", markdown: "Text" }, "docx") as Buffer;
+  const place = '"https://example.test/a.docx"';
+  for (const xml of [
+    wordField(' XE "Data link layer" '), wordField(' HYPERLINK "https://example.test/link/" '), wordField(" HYPER", 'LINK "https://example.test/', 'link" '),
+    wordField(' DATE \\@ "d', " ", "de", ' MMMM" '), wordField(' ADDIN ZOTERO_ITEM {"URL":"https://link.example.test/"} '),
+    wordField(" ADDIN", " ", 'ZOTERO_ITEM {"URL":"https://link.example.test/"} '),
+    wordField(' TOC \\o "1-3" \\h '), wordField(' IF ', wordField(" PAGE "), ' = 1 "link" "rd" '), wordField(" = ", wordField(" PAGE "), " + 1 "),
+    // Word also knows its fields by translated names.
+    wordField(" P\u00c1GINA "), wordField(' INHALT \\o "1-3" '),
+    '<w:fldSimple w:instr=" REF Link "><w:r><w:t>1</w:t></w:r></w:fldSimple>', '<w:fldSimple w:instr=" PAGE "/>',
+    // Data that a reference manager keeps in the first mark, and a text box inside a field's result.
+    '<w:r><w:fldChar w:fldCharType="begin"><w:fldData>TElOSw==</w:fldData></w:fldChar></w:r>' + run(' ADDIN EN.CITE "link" ') + mark("end"),
+    `${mark("begin")}${run(" PAGE ")}${mark("separate")}<w:r><mc:AlternateContent><mc:Choice><w:txbxContent>${wordField(' XE "link" ')}</w:txbxContent></mc:Choice></mc:AlternateContent></w:r>${mark("end")}`,
+    `<w:ins>${wordField(" PAGE ")}</w:ins>`,
+  ]) assert.equal(officeFileProblem(await withFields(letter, xml), "docx"), null, xml);
+  for (const [xml, reason] of [
+    ...["DDE", "DDEAUTO", "LINK", "INCLUDETEXT", "INCLUDEPICTURE", "INCLUDE", "IMPORT", "DATABASE", "RD", "includetext"].flatMap(name => [
+      [wordField(` ${name} ${place} `), /field that loads/], [wordField(name.slice(0, 1), name.slice(1), "<w:r><w:tab/></w:r>", "a"), /field that loads/],
+      [`<w:fldSimple w:instr="${name} a"/>`, /field that loads/], [wordField(" IF 1 = 1 ", wordField(` ${name} ${place} `)), /field that loads/],
+      [`<w:ins>${wordField(` ${name} ${place} `)}</w:ins>`, /field that loads/],
+    ] as const),
+    [wordField(` EINF\u00dcGENTEXT ${place} `), /may load/], [wordField(" EINF\u00dcGENTEXT ", wordField(" QUOTE a ")), /may load/],
+    // An inner field may supply the name or the rest of it.
+    [wordField(wordField(" QUOTE a "), " x "), /may load/], [wordField("INCLUDE", wordField(" QUOTE a ")), /loads/], [wordField("LI", wordField(" QUOTE a ")), /may load/],
+    // A field in a text box does not end the one around it.
+    [`${mark("begin")}${run("INCL")}<w:r><w:txbxContent>${wordField(" PAGE ")}</w:txbxContent></w:r>${run("UDETEXT a")}${mark("end")}`, /loads/],
+    // Without the tracked mark, what follows is part of the instruction.
+    [`${mark("begin")}${run(" ")}<w:del>${mark("separate")}</w:del><w:r><w:t>LINK a</w:t></w:r>${mark("end")}`, /field that loads/],
+    // Where a tracked change touches a field, the words in it still count.
+    [`${mark("begin")}<w:del>${run(" PAGE ")}</w:del>${run(" LINK a ")}${mark("end")}`, /field that loads/],
+  ] as const) assert.match(officeFileProblem(await withFields(letter, xml), "docx") ?? "accepted", reason, xml);
+});
+
 // Checking each tag by searching the rest of the file again would take many minutes at this size.
 test("a small file that unpacks to very many odd tags is settled in one pass", { timeout: 60_000 }, async () => {
   const book = await workbook();
@@ -166,7 +205,14 @@ test("a small file that unpacks to very many odd tags is settled in one pass", {
     const problem = officeFileProblem(await replaceIn(book, SHEET, "<v>42", xml + "<v>42"), "xlsx");
     if (reason) assert.match(problem ?? "accepted", reason, name); else assert.equal(problem, null, name);
   }
-  assert.equal(officeFileProblem(await withField(letter, fill("<w:instrText>D</w:instrText>")), "docx"), null);
+  for (const [name, xml, reason] of [
+    ["loose instructions", fill("<w:instrText>D</w:instrText>"), null], ["ordinary fields", fill(wordField(" PAGE ")), null],
+    ["one long name", mark("begin") + fill("<w:instrText>D</w:instrText>") + mark("end"), null], ["a late name", mark("begin") + fill("<w:instrText> </w:instrText>") + run("LINK a") + mark("end"), /loads/],
+    ["never ended", fill(mark("begin")), /cannot be checked|may load/],
+  ] as const) {
+    const problem = officeFileProblem(await withFields(letter, xml), "docx");
+    if (reason) assert.match(problem ?? "accepted", reason, name); else assert.equal(problem, null, name);
+  }
 });
 
 test("the write policy accepts only inspected Word, Excel and PowerPoint files", async () => {
