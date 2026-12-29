@@ -32,6 +32,7 @@ import {
   MACOS_GIT_DENY_RULE,
   applyBwrapShadows,
   bwrapBaseArgs,
+  probeRemediation,
   sandboxRemediation,
   withoutEngine,
   detectProcessSandboxEngine,
@@ -430,7 +431,9 @@ export function wrapEgressWorkerCommand(workerPath: string, opts: EgressWorkerSa
     const profile = buildEgressWorkerMacProfile(workerPath, opts);
     return {
       command: SANDBOX_EXEC,
-      args: ["-p", profile, nodeExec, "--disable-sigusr1", ...extraNodeArgs, workerPath],
+      // Homebrew's Node trusts the certificates in Homebrew's OpenSSL folder, which this profile keeps
+      // closed. Every Node carries its own list, so name that one and each build trusts the same.
+      args: ["-p", profile, nodeExec, "--disable-sigusr1", "--use-bundled-ca", ...extraNodeArgs, workerPath],
       env: { LANG: "C" },
       engine,
       profile,
@@ -1141,7 +1144,7 @@ export function verifyRuntimeSandbox(opts: RuntimeSandboxOptions = {}): SandboxV
     if (network !== "denied") throw new Error("The runtime could not verify outbound network isolation.");
     return { engine, verified: true, detail: `The runtime sandbox (${engine}) passed its protected file and network isolation checks.` };
   } catch (err) {
-    return { engine, verified: false, detail: `The ${engine} sandbox could not be checked: ${err instanceof Error ? err.message : String(err)}`, remediation: sandboxRemediation() };
+    return { engine, verified: false, detail: `The ${engine} sandbox could not be checked: ${err instanceof Error ? err.message : String(err)}`, remediation: probeRemediation(err) };
   } finally {
     fs.rmSync(canary, { force: true });
   }

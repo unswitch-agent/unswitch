@@ -470,7 +470,10 @@ export async function runSupervisor(opts = {}) {
 
   child.once("exit", (code, sig) => {
     if (!stopping) {
-      if (state === "starting" && code === 78) {
+      if (state === "starting" && code === 77) {
+        startProblem = "The process sandbox did not pass its check. Run unswitch doctor to see why.";
+        logger.note(startProblem);
+      } else if (state === "starting" && code === 78) {
         startProblem = "Storage locked. Unlock the key store or use unswitch storage recover.";
         logger.note(startProblem);
       } else if (state === "starting" && code === 79) {

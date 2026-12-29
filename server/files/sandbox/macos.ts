@@ -220,7 +220,7 @@ export function secretFileSeatbeltRules(): string[] {
 /**
  * What Node needs to read in order to start, when it is installed somewhere outside system libs
  * (such as Homebrew or a version manager under the home folder). Only program binaries/libs
- * are opened up, never user data or settings.
+ * are opened up, never user data or settings. The one exception is the OpenSSL file below.
  */
 export function nodeReads(): string[] {
   const nodeBin = realTarget(process.execPath);
@@ -231,7 +231,13 @@ export function nodeReads(): string[] {
     reads.push(path.join(installRoot, "lib", "node_modules", "npm"));
   }
   for (const prefix of ["/opt/homebrew", "/usr/local"]) {
-    if (nodeDir.startsWith(`${prefix}/`)) reads.push(`${prefix}/Cellar`, `${prefix}/opt`, `${prefix}/lib`);
+    if (!nodeDir.startsWith(`${prefix}/`)) continue;
+    reads.push(`${prefix}/Cellar`, `${prefix}/opt`, `${prefix}/lib`);
+    // Homebrew's Node uses Homebrew's OpenSSL. That does without its settings file when there is none,
+    // but ends Node when the file is there and may not be read. Open this file only: the folder around
+    // it also holds private keys.
+    const settings = realTarget(`${prefix}/etc/openssl@${process.versions.openssl.split(".")[0]}/openssl.cnf`);
+    if (settings.startsWith(`${prefix}/`) && fs.existsSync(settings)) reads.push(settings);
   }
   return [...new Set(reads)];
 }

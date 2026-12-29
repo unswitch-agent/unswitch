@@ -22,10 +22,18 @@ export function networkNamespaceVerdict(host: string, child: unknown): ProbeVerd
   return host === child ? "allowed" : "denied";
 }
 
-/** A probe reports its witnessed result on stdout and exits cleanly, even on expected denials. */
-export function probeOutput(child: { status: number | null; signal: string | null; error?: Error; stdout: string }): string {
-  if (child.error || child.signal !== null || child.status !== 0 || !child.stdout) {
-    throw new Error("The sandbox verification process did not complete.");
+/** A probe that ended early, with what it printed about that (one line, shortened). */
+export class ProbeFailure extends Error {
+  readonly printed: string;
+  constructor(stderr = "") {
+    const printed = stderr.replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, 400);
+    super("The sandbox verification process did not complete." + (printed && ` It printed: ${printed}`));
+    this.printed = printed;
   }
+}
+
+/** A probe reports its witnessed result on stdout and exits cleanly, even on expected denials. */
+export function probeOutput(child: { status: number | null; signal: string | null; error?: Error; stdout: string; stderr?: string }): string {
+  if (child.error || child.signal !== null || child.status !== 0 || !child.stdout) throw new ProbeFailure(child.stderr);
   return child.stdout;
 }

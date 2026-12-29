@@ -111,7 +111,8 @@ function checkIsolationOrRefuse(sandboxOptions: RuntimeSandboxOptions, onFail?: 
       `\n[isolation] ${name} did not start: its process sandbox is not working on this system.\n` +
         `  ${check.detail}` + (check.remediation ? `\n  ${check.remediation}` : ""),
     );
-    process.exit(1);
+    // The launchers do not see this text, only the code. They point to `unswitch doctor`, which shows it.
+    process.exit(77);
   }
   return { engine: check.engine, state: "enforced", detail: check.detail };
 }

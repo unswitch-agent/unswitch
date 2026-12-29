@@ -6,7 +6,8 @@
  *   npm run doctor
  */
 
-import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import "../server/env.ts";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
@@ -16,6 +17,7 @@ import { findBinary } from "../server/engine/claude-code/cli.ts";
 import { guestAvailable, guestBundlePath } from "../server/guest/launch.ts";
 import { verifyGuestBundle } from "../server/guest/verify-bundle.mjs";
 import { probeSandbox } from "../server/files/sandbox/index.ts";
+import { verifyRuntimeSandbox } from "../server/security/process-sandbox.ts";
 import { DATA_DIR } from "../server/store/db.ts";
 import { selectKeyringDriver } from "../server/store/keyring/index.ts";
 import { brandCopy, envName } from "../shared/brand.ts";
@@ -76,6 +78,16 @@ function checkKeyring(): { kind: "ok" | "fail"; detail: string } {
   };
 }
 
+/** The check the app makes before it starts, on an empty folder so it never touches the real data. */
+function checkRuntimeSandbox() {
+  const dataDir = mkdtempSync(join(realpathSync(tmpdir()), "unswitch-doctor-"));
+  try {
+    return verifyRuntimeSandbox({ dataDir });
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+
 async function main(): Promise<void> {
   registerBuiltInPlugins();
   console.log(`\n${brandCopy().name} Doctor (${process.platform} ${process.arch})\n`);
@@ -88,7 +100,8 @@ async function main(): Promise<void> {
   if (!node.ok) failures++;
 
   // 2. OS sandbox probe
-  const sandbox = await probeSandbox();
+  // Checked from here: the app asks its broker, and doctor runs without one.
+  const sandbox = await probeSandbox(undefined, { local: true });
   if (sandbox.level === "os") {
     console.log(`${badge("ok")} OS file sandbox active (${sandbox.engine})`);
   } else {
@@ -96,6 +109,16 @@ async function main(): Promise<void> {
     console.log(`${badge("fail")} OS file sandbox unavailable — runtime and local folder tools fail closed`);
     console.log(`       Detail: ${sandbox.detail}`);
     if (sandbox.remediation) console.log(`       Fix:    ${sandbox.remediation}`);
+  }
+
+  const runtime = checkRuntimeSandbox();
+  if (runtime.verified) {
+    console.log(`${badge("ok")} Process sandbox active (${runtime.engine})`);
+  } else {
+    failures++;
+    console.log(`${badge("fail")} Process sandbox unavailable, so ${brandCopy().name} does not start`);
+    console.log(`       Detail: ${runtime.detail}`);
+    if (runtime.remediation) console.log(`       Fix:    ${runtime.remediation}`);
   }
 
   if (guestAvailable()) {

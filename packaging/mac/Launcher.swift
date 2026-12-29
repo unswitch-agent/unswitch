@@ -1125,6 +1125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard child == pid, !quitting else { return }
         if state == .starting, status & 0x7f == 0 {
             switch (status >> 8) & 0xff {
+            case 77: log.note("The process sandbox did not pass its check. Run unswitch doctor to see why.")
             case 78: log.note("Storage locked. Unlock the key store or use unswitch storage recover.")
             case 79: log.note("This profile is from Unswitch 0.1.3 or earlier. Open it once with Unswitch 0.1.22, then update again.")
             default: break

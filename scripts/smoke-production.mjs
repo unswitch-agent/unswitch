@@ -146,7 +146,7 @@ async function runProduction(first) {
       if (child.exitCode !== null || child.signalCode) await closed;
       assert.equal(ready, false);
       assert.match(stderr, /did not start: its process sandbox is not working/);
-      assert.equal(child.exitCode, 1);
+      assert.equal(child.exitCode, 77);
       console.log("Unsupported native Windows startup refused.");
     } else {
       assert.ok(ready, stderr.replace(/#k=[^\s]+/g, "#k=[redacted]") || "Timed out waiting for the authenticated UI.");

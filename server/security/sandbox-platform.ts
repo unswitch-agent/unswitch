@@ -6,6 +6,7 @@ import { inside, insideFolded, realTarget } from "../files/paths.ts";
 import { ciExactRegex, ciSubpathRegex, nodeReads, quoteSeatbelt, SANDBOX_EXEC, SANDBOX_SIGNAL_RULES } from "../files/sandbox/macos.ts";
 import { findSandboxShadows } from "../files/sandbox/shadow.ts";
 import { VAULT_DIR_NAME, VAULT_PRIVATE_FILES } from "../store/vault-paths.ts";
+import { ProbeFailure } from "./sandbox-evidence.ts";
 import { resolveTrustedExecutable } from "./sealed-binary.ts";
 
 export { VAULT_PRIVATE_FILES };
@@ -312,6 +313,14 @@ export function sandboxRemediation(platform: NodeJS.Platform = process.platform)
   if (platform === "win32") return "A process sandbox for Windows is not available in this version.";
   if (platform === "darwin") return "macOS Seatbelt (/usr/bin/sandbox-exec) could not be used. It cannot be applied from inside another sandbox: start the app from a normal terminal or its own launcher.";
   return "This operating system has no supported process sandbox.";
+}
+
+/** What to do about a failed check. A Node that cannot start is not a sandbox that cannot be used. */
+export function probeRemediation(err: unknown): string {
+  const printed = err instanceof ProbeFailure ? err.printed : "";
+  // Both sandbox programs put their own name in front of what they print.
+  if (!printed || /^(sandbox-exec|bwrap): /.test(printed)) return sandboxRemediation();
+  return `Node.js ${process.version} (${process.execPath}) could not start inside the sandbox. Install Node.js from nodejs.org and put it first on your PATH. If you used the installer, run it again.`;
 }
 
 export function withoutEngine(role: string, what: string): never {

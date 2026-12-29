@@ -27,9 +27,9 @@ import { isMacCiWithoutHvf } from "./helpers/mac-hvf.ts";
 import { assertPinnedOrigin, PINNED_ORIGINS } from "../server/security/http-gateway.ts";
 import { BrokerServer } from "../server/broker/service.ts";
 import { realTarget } from "../server/files/paths.ts";
-import { ciExactRegex, ciRegexLiteral, quoteSeatbelt, MACOS_KEYCHAIN_MACH_SERVICES } from "../server/files/sandbox/macos.ts";
+import { ciExactRegex, ciRegexLiteral, nodeReads, quoteSeatbelt, MACOS_KEYCHAIN_MACH_SERVICES } from "../server/files/sandbox/macos.ts";
 import { ownNodeReadLines, hideBwrapOptions, SandboxUnavailableError, VAULT_PRIVATE_FILES } from "../server/security/sandbox-platform.ts";
-import { buildClaudeCodeBwrapArgs, buildClaudeCodeMacProfile, buildComputerUseBwrapArgs, buildComputerUseMacProfile, buildEgressWorkerBwrapArgs, buildEgressWorkerMacProfile, buildMlWorkerBwrapArgs, buildMlWorkerMacProfile, buildRuntimeBwrapArgs, buildRuntimeMacProfile, spawnWrapped, verifyRuntimeSandbox, wrapClaudeCodeCommand, wrapComputerUseCommand, wrapMlWorkerCommand, wrapRuntimeCommand } from "../server/security/process-sandbox.ts";
+import { buildClaudeCodeBwrapArgs, buildClaudeCodeMacProfile, buildComputerUseBwrapArgs, buildComputerUseMacProfile, buildEgressWorkerBwrapArgs, buildEgressWorkerMacProfile, buildMlWorkerBwrapArgs, buildMlWorkerMacProfile, buildRuntimeBwrapArgs, buildRuntimeMacProfile, spawnWrapped, verifyRuntimeSandbox, wrapClaudeCodeCommand, wrapComputerUseCommand, wrapEgressWorkerCommand, wrapMlWorkerCommand, wrapRuntimeCommand } from "../server/security/process-sandbox.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
 import { decodeWorkerFrame, encodeWorkerFrame } from "../server/workers/runtime.mjs";
 
@@ -621,6 +621,64 @@ test("the runtime sandbox is proven by starting it and seeing it block a read, n
     assert.equal(check.engine, process.platform === "linux" ? "linux-bwrap" : "macos-seatbelt");
     assert.deepEqual(fs.readdirSync(path.join(dir, "broker-private")), [], "the canary is removed afterwards");
 
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a Homebrew Node may read its OpenSSL settings file, and nothing else in that folder", (t) => {
+  const major = process.versions.openssl.split(".")[0];
+  const present = new Set<string>();
+  t.mock.method(fs, "existsSync", (p: fs.PathLike) => present.has(String(p)));
+  const previous = process.execPath;
+  t.after(() => { process.execPath = previous; });
+  for (const prefix of ["/opt/homebrew", "/usr/local"]) {
+    const etc = `${prefix}/etc/openssl@${major}`;
+    process.execPath = `${prefix}/Cellar/node/26.15.1/bin/node`;
+    assert.deepEqual(nodeReads().filter((p) => p.startsWith(`${prefix}/etc`)), [], "no file, nothing to open");
+    for (const name of ["openssl.cnf", "cert.pem", "private"]) present.add(`${etc}/${name}`);
+    assert.deepEqual(nodeReads().filter((p) => p.startsWith(`${prefix}/etc`)), [`${etc}/openssl.cnf`]);
+  }
+  process.execPath = "/Users/alice/.nvm/versions/node/v24.24.0/bin/node";
+  assert.deepEqual(nodeReads(), [process.execPath], "other builds do not use Homebrew's OpenSSL");
+});
+
+test("network workers on a Mac trust the certificates Node carries, whichever build it is", (t) => {
+  if (process.platform !== "darwin") return t.skip("Linux workers can read the system certificates.");
+  const wrapped = wrapEgressWorkerCommand(path.resolve("server/egress/http-worker.mjs"), { dataDir: "/tmp/unswitch-test-data" });
+  assert.ok(wrapped.args.includes("--use-bundled-ca"));
+});
+
+test("a real Homebrew Node starts inside the runtime sandbox", (t) => {
+  const brewed = ["/opt/homebrew", "/usr/local"]
+    .flatMap((prefix) => ["bin/node", "opt/node@26/bin/node", "opt/node@24/bin/node", "opt/node@22/bin/node"].map((p) => path.join(prefix, p)))
+    .find((p) => fs.existsSync(p) && fs.realpathSync(p).includes("/Cellar/"));
+  if (!brewed || !canRunLiveSeatbelt()) return t.skip("Requires macOS Seatbelt and a Node installed with Homebrew.");
+  const dir = realTarget(makeTempDir("homebrew"));
+  try {
+    const script = `import { verifyRuntimeSandbox } from ${JSON.stringify(path.resolve("server/security/process-sandbox.ts"))};
+      console.log(JSON.stringify(verifyRuntimeSandbox({ dataDir: ${JSON.stringify(dir)} })));`;
+    const child = spawnSync(brewed, ["--import", "tsx", "--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
+    assert.equal(child.status, 0, child.stderr);
+    const check = JSON.parse(child.stdout);
+    assert.equal(check.verified, true, check.detail);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a start without a working sandbox is refused with its own exit code", (t) => {
+  if (!canRunLiveSeatbelt()) return t.skip("Requires macOS Seatbelt.");
+  const dir = realTarget(makeTempDir("refused"));
+  try {
+    // Seatbelt cannot be applied from inside another sandbox, so the check fails for real.
+    const child = spawnSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", process.execPath, "--disable-sigusr1", "server/boot.mjs"], {
+      encoding: "utf8", timeout: 60_000, env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, UNSWITCH_DATA_DIR: path.join(dir, "data") },
+    });
+    assert.equal(child.status, 77, child.stderr);
+    assert.match(child.stderr, /did not start: its process sandbox is not working/);
+    assert.match(child.stderr, /sandbox_apply/, "what the sandbox printed");
+    assert.match(child.stderr, /cannot be applied from inside another sandbox/, "and what to do about it");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

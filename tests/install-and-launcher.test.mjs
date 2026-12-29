@@ -402,7 +402,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.equal(alive(children[0].pid), false);
     assert.equal(fs.existsSync(portFilePath(dataRoot)), false);
 
-    for (const [code, message] of [[78, /Storage locked/], [1, /stopped while it was starting/]]) {
+    for (const [code, message] of [[77, /process sandbox.*unswitch doctor/], [78, /Storage locked/], [1, /stopped while it was starting/]]) {
       const failing = fixtureSupervisor(t, file => fs.writeFileSync(file, `process.exit(${code});`));
       await assert.rejects(failing.start(), message);
     }

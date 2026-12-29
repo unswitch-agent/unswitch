@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 import { selfTest } from "../server/files/sandbox/self-test.ts";
-import { accessVerdict, networkNamespaceVerdict, probeOutput } from "../server/security/sandbox-evidence.ts";
+import { accessVerdict, networkNamespaceVerdict, ProbeFailure, probeOutput } from "../server/security/sandbox-evidence.ts";
+import { probeRemediation, sandboxRemediation } from "../server/security/sandbox-platform.ts";
 
 test("runtime verification requires a completed probe even when stdout looks like a denial", () => {
   const ok = { status: 0, signal: null, stdout: "EPERM" };
@@ -10,6 +11,28 @@ test("runtime verification requires a completed probe even when stdout looks lik
   for (const failure of [{ signal: "SIGTERM" }, { status: null }, { status: 1 }, { stdout: "" }, { error: new Error("ETIMEDOUT") }]) {
     assert.throws(() => probeOutput({ ...ok, ...failure }), /did not complete/);
   }
+});
+
+test("a failed check says what the program printed, and blames the sandbox only when it was the sandbox", () => {
+  const failure = (stderr?: string) => {
+    try {
+      probeOutput({ status: 1, signal: null, stdout: "", stderr });
+    } catch (err) {
+      return err as ProbeFailure;
+    }
+    return assert.fail("The probe should fail.");
+  };
+  const openssl = failure("/opt/node: OpenSSL configuration error:\nC0:error:80000001:calling fopen(/opt/openssl.cnf, rb)\n\u001b\n");
+  assert.equal(openssl.message, "The sandbox verification process did not complete. It printed: /opt/node: OpenSSL configuration error: C0:error:80000001:calling fopen(/opt/openssl.cnf, rb)");
+  assert.match(probeRemediation(openssl), /Node\.js v\d.* could not start inside the sandbox.*nodejs\.org/);
+  assert.equal(failure("x".repeat(5000)).printed.length, 400);
+
+  for (const err of [
+    failure("sandbox-exec: sandbox_apply: Operation not permitted\n"),
+    failure("bwrap: setting up uid map: Permission denied\n"),
+    failure(),
+    new Error("The runtime could read outside allowed roots."),
+  ]) assert.equal(probeRemediation(err), sandboxRemediation());
 });
 
 test("file, process and network probes recognize only the expected OS effects", () => {
