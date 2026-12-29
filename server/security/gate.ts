@@ -20,6 +20,7 @@ import { BRAND, brandCopy, REQUEST_KEY_HEADER } from "../../shared/brand.ts";
 export { REQUEST_KEY_HEADER };
 import { getBrokerClient } from "../broker/client.ts";
 import { isPageChange } from "../broker/page-changes.ts";
+import { isPermissionAnswer, MAX_PERMISSION_ANSWER_BYTES } from "../../shared/dispatch-permissions.ts";
 import { sameSecret } from "../broker/protocol.ts";
 import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { MAX_STANDARD_BODY_BYTES } from "./http-gateway.ts";
@@ -377,7 +378,7 @@ async function verifyBrowserRequest(c: Context) {
     (routeCommits && c.req.method !== "GET" && (c.req.method !== "DELETE" || pathname === "/api/connections/chat-reads")) ||
     (c.req.method === "PATCH" && /^\/api\/connections\/built-in\/web_(fetch|search)\/(policies|permissions)$/.test(pathname))
   ) {
-    const maxBytes = pathname.endsWith("/messages") || isPageChange(c.req.method, pathname) ? MAX_STANDARD_BODY_BYTES : isMcpEnroll || isTelebeeGroupWrite ? 65_536 : 16_384;
+    const maxBytes = pathname.endsWith("/messages") || isPageChange(c.req.method, pathname) ? MAX_STANDARD_BODY_BYTES : isPermissionAnswer(c.req.method, pathname) ? MAX_PERMISSION_ANSWER_BYTES : isMcpEnroll || isTelebeeGroupWrite ? 65_536 : 16_384;
     const bytes = c.req.raw.body ? await readBoundedStream(c.req.raw.body, maxBytes, { idleTimeoutMs: 5000, totalTimeoutMs: 10_000 }) : Buffer.alloc(0);
     if (!bytes || sha256Hex(bytes.toString("utf8")) !== digest) {
       authFailureCode.set(c, "body-invalid");

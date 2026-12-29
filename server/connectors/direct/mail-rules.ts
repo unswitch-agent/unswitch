@@ -176,7 +176,7 @@ export function parseReadUids(args: Record<string, unknown>): number[] {
 // messages. Return only fixed guidance to the caller, never remote text.
 const mailRejected = "The mail server rejected sign-in. Check your account and confirm IMAP and SMTP access are enabled.";
 const mailUnavailable = "Could not verify both mail servers. Check the IMAP and SMTP hosts, ports and TLS settings.";
-const mailUnconfirmed = "The mail operation could not be confirmed. Check the original mailbox before retrying.";
+export const mailUnconfirmed = "The mail operation could not be confirmed. Check the original mailbox before retrying.";
 export const MAIL_TOO_LARGE = "The attached files are larger than 20 MB together.";
 
 /** The mail libraries mark a refused sign-in on the error. Its message only says "Command failed". */

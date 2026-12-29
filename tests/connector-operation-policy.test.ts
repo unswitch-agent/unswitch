@@ -417,7 +417,7 @@ it("binds iCloud event writes to the reviewed collection and checks read permiss
   const card = await pending("write");
   assert.match(card.details!, /https:\/\/caldav\.icloud\.com\/cal\/personal\//);
   assert.match(card.account!, /me@example.test/);
-  assert.ok(card.fields.some(f => /all day/i.test(f.label)));
+  assert.ok(card.fields.some(f => f.label === "When" && f.value.endsWith(", all day")));
   answer(card, true);
   assert.equal((await first).isError, false);
   assert.equal(listCount, 2);

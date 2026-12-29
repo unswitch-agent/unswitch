@@ -113,10 +113,10 @@ function partIdentifier(part: MessageStructureObject) {
   return part.part || "1";
 }
 
-interface TextPart { part: string; type: "text/plain" | "text/html"; charset?: string; encoding?: string; size?: number }
+export interface TextPart { part: string; type: "text/plain" | "text/html"; charset?: string; encoding?: string; size?: number; flowed?: "yes" | "tight" }
 
 /** Single MIME-tree walk shared by message listing and attachment download (`F178`). */
-function walkMimeStructure(root: MessageStructureObject): {
+export function walkMimeStructure(root: MessageStructureObject): {
   attachments: { part: string; filename?: string; contentType: string; size?: number; raw: MessageStructureObject }[];
   /** Pictures without a file name that the text shows. They are not listed as files. */
   pictures: { part: string; contentType: string; raw: MessageStructureObject }[];
@@ -149,7 +149,8 @@ function walkMimeStructure(root: MessageStructureObject): {
       }
       continue;
     }
-    if (isTextBody) bodyParts.push({ part: partIdentifier(item), type, charset: item.parameters?.charset, encoding: item.encoding, size: item.size });
+    const flowed = item.parameters?.format?.toLowerCase() === "flowed" ? item.parameters.delsp?.toLowerCase() === "yes" ? "tight" : "yes" : undefined;
+    if (isTextBody) bodyParts.push({ part: partIdentifier(item), type, charset: item.parameters?.charset, encoding: item.encoding, size: item.size, ...(flowed ? { flowed } : {}) });
     else if (type.startsWith("image/") && item.id) pictures.push({ part: partIdentifier(item), contentType: item.type, raw: item });
   }
   return { attachments, pictures, bodyParts };
@@ -258,6 +259,10 @@ export async function originalFiles(client: ImapFlow, original: unknown): Promis
   } finally { lock.release(); }
 }
 
+/** Pictures the text can point at by their ID, whether or not they are listed as files too. */
+export const picturesIn = ({ attachments, pictures }: ReturnType<typeof walkMimeStructure>) =>
+  [...attachments, ...pictures].flatMap(({ part, contentType, raw }) => raw.id && /^image\//i.test(contentType) ? [{ part, cid: raw.id.replace(/^<|>$/g, "") }] : []);
+
 /** Fetches only bounded inline text and attachment metadata. Attachment bodies stay on the mail server. */
 export async function readMailBody(client: ImapFlow, uid: number, uidValidity: unknown) {
   assertMailboxGeneration(client, uidValidity);
@@ -267,13 +272,12 @@ export async function readMailBody(client: ImapFlow, uid: number, uidValidity: u
   const envelope = message.envelope;
   const walked = walkMimeStructure(message.bodyStructure);
   const attachments = walked.attachments.map(({ part, filename, contentType, size }) => ({ part, filename, contentType, size }));
-  // Pictures the text can point at by their ID, whether or not they are listed as files too.
-  const pictures = [...walked.attachments, ...walked.pictures].flatMap(({ part, contentType, raw }) => raw.id && /^image\//i.test(contentType) ? [{ part, cid: raw.id.replace(/^<|>$/g, "") }] : []);
+  const pictures = picturesIn(walked);
   let text = "", html = "", bytes = 0;
   for (const { part, type, charset } of walked.bodyParts) {
     const remaining = MAX_INLINE_MAIL_BYTES - bytes;
     await authorizeProviderSend();
-    const { content } = await client.download(String(uid), part, { uid: true, maxBytes: remaining + 1 });
+    const { meta, content } = await client.download(String(uid), part, { uid: true, maxBytes: remaining + 1 });
     if (!content) continue;
     const chunks: Buffer[] = [];
     for await (const chunk of content) {
@@ -282,7 +286,8 @@ export async function readMailBody(client: ImapFlow, uid: number, uidValidity: u
       if (bytes > MAX_INLINE_MAIL_BYTES) throw new Error("Message text exceeds the 2 MiB limit.");
       chunks.push(value);
     }
-    const value = decodeBodyBuffer(Buffer.concat(chunks), charset);
+    // The library turns a text into UTF-8 by itself and then says so. What it doesn't know comes as it was sent.
+    const value = decodeBodyBuffer(Buffer.concat(chunks), meta?.charset ?? charset);
     if (type === "text/plain") text += value; else html += value;
   }
   return {
@@ -325,18 +330,21 @@ export async function readMailBodies(client: ImapFlow, uids: readonly number[], 
 const FIRST_BYTES = { "text/plain": 2_048, "text/html": 24_576 } as const;
 const MAX_FIRST_WORDS = 1_000;
 
-/** The start of a part, as far as it was read. Its last character or tag may be cut in two. */
-function firstWords(bytes: Buffer, { encoding, type, charset }: TextPart): string {
+/** What a part says, as far as it was read. Its last character or tag may be cut in two. */
+export function partText(bytes: Buffer, { encoding, charset }: TextPart): string {
   const way = encoding?.toLowerCase(), written = bytes.toString("latin1");
   const raw = way === "base64" ? Buffer.from(written.replace(/[^a-z0-9+/]/gi, ""), "base64")
     : way === "quoted-printable" ? Buffer.from(written.replace(/=[ \t]*\r?\n|=[0-9a-f]?$/gi, "").replace(/=([0-9a-f]{2})/gi, (_all, code: string) => String.fromCharCode(parseInt(code, 16))), "latin1")
     : bytes;
-  const text = decodeBodyBuffer(raw, charset).replace(/\uFFFD+$/, "");
+  return decodeBodyBuffer(raw, charset).replace(/\uFFFD+$/, "");
+}
+function firstWords(bytes: Buffer, part: TextPart): string {
+  const { type } = part, text = partText(bytes, part);
   return (type === "text/html" ? htmlText(text.replace(/<[^<>]*$/, "")).text : text).slice(0, MAX_FIRST_WORDS);
 }
 
 /** The server answered, and won't do this. The connection still works. */
-const isRefusal = (error: unknown) => isRecord(error) && (error["responseStatus"] === "NO" || error["responseStatus"] === "BAD");
+export const isRefusal = (error: unknown) => isRecord(error) && (error["responseStatus"] === "NO" || error["responseStatus"] === "BAD");
 
 type FoundMail = Awaited<ReturnType<typeof searchMessages>>[number];
 /** `files` counts what the reader lists as files. */

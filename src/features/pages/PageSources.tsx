@@ -2,7 +2,7 @@ import { Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { CONNECTION_GROUPS } from "@shared/connection-requirements";
-import { type AccountPage, type Pages, type PageSource, pageTakes, sameCalendarTwice, sameMailboxTwice, samePageAccount } from "@shared/pages";
+import { type AccountPage, KEEP_EVERYTHING, type Pages, type PageSource, pageTakes, sameCalendarTwice, sameMailboxTwice, samePageAccount } from "@shared/pages";
 import type { Connection } from "@shared/types";
 import { AppIcon } from "@/design/icons";
 import { Button, buttonClass, Modal, Notice, StatusPill, Switch } from "@/design/ui";
@@ -13,7 +13,9 @@ import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { HeadButton } from "@/features/tiles/HeadButton";
 import { useMinute } from "@/features/tiles/useMinute";
+import { KeepMail, useKeptHere } from "./KeepMail";
 import { lookAtPage, type ShownAccount, showOnPage, useLastLook, usePageAccounts } from "./pageAccounts";
+import { usePageT } from "./usePageT";
 
 const GROUPS = { calendar: CONNECTION_GROUPS.calendar, inbox: CONNECTION_GROUPS.email };
 const WRAP = "h-auto! min-h-11 max-w-full py-2 whitespace-normal!";
@@ -149,6 +151,7 @@ function AccountsDialog({ page, onClose }: { page: AccountPage; onClose: () => v
           {accounts.map(item => (
             <AccountRow key={keyOf(item)} item={item}>
               <Switch checked={!!item.source} disabled={busy === keyOf(item) || !item.source && !usable(item)} onChange={on => void change(item, on)} label={t(`pages.${page}.showNamed`, { name: item.name })} />
+              {page === "inbox" && item.source && <KeepMail item={item} alone={accounts.filter(({ source }) => source).length === 1} />}
               {page === "calendar" && item.source?.partial && <p className="basis-full text-[0.875rem] text-ink-3">{t("pages.calendar.partial")}</p>}
             </AccountRow>
           ))}
@@ -241,6 +244,21 @@ export function PageAccounts({ page }: { page: AccountPage }) {
       <span className="min-w-0">{[t(`pages.${page}.count`, { count: sources.length }), read].filter(Boolean).join(" · ")}</span><SlidersHorizontal className="size-4 shrink-0" aria-hidden />
     </button>
     {open && <AccountsDialog page={page} onClose={() => setOpen(false)} />}
+  </>;
+}
+
+/** At the end of the inbox: how much more is here than the list, which is what a search finds without a connection. */
+export function KeptHere() {
+  const t = usePageT(), locale = useLocale(), kept = useKeptHere();
+  const [open, setOpen] = useState(false);
+  const count = kept.reduce((sum, item) => sum + item.count, 0);
+  if (!count) return null;
+  return <>
+    <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-3">
+      {t("mail.keep.here", { count, amount: count.toLocaleString(locale) })}
+      {kept.some(item => item.amount !== KEEP_EVERYTHING) && <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>{t("mail.keep.more")}</Button>}
+    </p>
+    {open && <AccountsDialog page="inbox" onClose={() => setOpen(false)} />}
   </>;
 }
 

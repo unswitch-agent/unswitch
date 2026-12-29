@@ -2,7 +2,7 @@
 import { plaster, windowAndLeaves } from "./pictures";
 import type { Picture } from "./pictures";
 import type { Rgb } from "./numbers";
-import { EYE, fragment, MAX, SHAPE_VERTEX, SLAB, SLAB_VERTEX, WALL, WALL_VERTEX } from "./shaders";
+import { EYE, fragment, MAX, SLAB, SLAB_VERTEX, WALL, WALL_VERTEX } from "./shaders";
 
 /** The numbers for one slab: where it is, its size, its color, and how it takes the light. */
 export const SLAB_NUMBERS = 28;
@@ -24,10 +24,10 @@ export interface Picturing {
   spots: Float32Array;
   depths: Float32Array;
   glows: Float32Array;
-  /** The three large shapes on the wall. */
-  shapes: Float32Array;
-  shapeSizes: Float32Array;
-  shapeColors: Float32Array;
+  /** The three large letters of After dark: the middle of each arc, its size and how long its legs are, then their colors and how thick they are. */
+  letters: Float32Array;
+  neon: Float32Array;
+  tube: number;
   eye: readonly [number, number];
   /** Where shadows fall, for each pixel of height. */
   fall: readonly [number, number];
@@ -86,13 +86,12 @@ function build(canvas: HTMLCanvasElement): Light | null {
     }
     return { program, at };
   };
-  const sets = new Map<number, { wall: Program; slab: Program; shape: Program }>();
+  const sets = new Map<number, { wall: Program; slab: Program }>();
   const setOf = (look: number) => {
     let set = sets.get(look);
     if (!set) sets.set(look, set = {
       wall: link(WALL_VERTEX, WALL, look, ["aQ"]),
       slab: link(SLAB_VERTEX, SLAB, look, ["aC", "aN", "aR", "aT", "iM0", "iM1", "iM2", "iM3", "iS", "iCol", "iE"]),
-      shape: link(SHAPE_VERTEX, SLAB, look, ["aP", "aNn", "aS"]),
     });
     return set;
   };
@@ -145,26 +144,6 @@ function build(canvas: HTMLCanvasElement): Light | null {
   buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
   point(0, 2, 2, 0);
 
-  const across = [[-1, 0, 0, 0, -1, 0, 0]], B = 3, uv: number[] = [], shapeOrder: number[] = [];
-  for (let i = 0; i <= 3; i++) { const a = i / 3 * Math.PI / 2; across.push([-1, B * (1 - Math.cos(a)), 1, B * (1 - Math.sin(a)), -Math.cos(a), Math.sin(a), 0]); }
-  for (let i = 3; i >= 0; i--) { const a = i / 3 * Math.PI / 2; across.push([1, -B * (1 - Math.cos(a)), 1, B * (1 - Math.sin(a)), Math.cos(a), Math.sin(a), 0]); }
-  across.push([1, 0, 0, 0, 1, 0, 0]);
-  const along = [-1, -1e-4, ...Array.from({ length: 41 }, (_, i) => i / 40), 1.0001, 2], m = across.length;
-  for (const s of along) for (const [w = 0, px = 0, z = 0, drop = 0, nx = 0, nz = 0] of across) uv.push(s, z, drop, nx, 0, nz, w, px);
-  for (let j = 0; j < along.length - 1; j++) for (let i = 0; i < m - 1; i++) { const a = j * m + i; shapeOrder.push(a, a + 1, a + m, a + 1, a + m + 1, a + m); }
-  for (const s of [-1, 2]) {
-    const c = uv.length / 8;
-    for (const [w, z] of [[-1, 0], [-1, 1], [1, 1], [1, 0]] as const) uv.push(s, z, 0, 0, 1, 0, w, 0);
-    shapeOrder.push(c, c + 1, c + 2, c, c + 2, c + 3);
-  }
-  const shape = gl.createVertexArray();
-  gl.bindVertexArray(shape);
-  buffer(new Float32Array(uv));
-  point(0, 3, 8, 0);
-  point(1, 3, 8, 3);
-  point(2, 2, 8, 6);
-  buffer(new Uint16Array(shapeOrder), gl.ELEMENT_ARRAY_BUFFER);
-
   const texture = (unit: number, { width, height, data }: Picture, wrap: number) => {
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
@@ -208,11 +187,11 @@ function build(canvas: HTMLCanvasElement): Light | null {
         gl.uniform4fv(at.uA ?? null, p.spots);
         gl.uniform4fv(at.uB ?? null, p.depths);
         gl.uniform3fv(at.uC ?? null, p.glows);
-        gl.uniform4fv(at.uU ?? null, p.shapes);
-        gl.uniform4fv(at.uK ?? null, p.shapeSizes);
-        gl.uniform3fv(at.uUc ?? null, p.shapeColors);
+        gl.uniform4fv(at.uU ?? null, p.letters);
+        gl.uniform3fv(at.uUc ?? null, p.neon);
+        gl.uniform1f(at.uTube ?? null, p.tube);
         gl.uniform2f(at.uD ?? null, ...p.fall);
-        gl.uniform2f(at.uView ?? null, W, H);
+        gl.uniform2f(at.uWhole ?? null, wide, high);
         gl.uniform1f(at.uTop ?? null, high + top0);
         gl.uniform1f(at.uSoft ?? null, p.soft);
         gl.uniform1f(at.uWall ?? null, p.wall);
@@ -239,7 +218,6 @@ function build(canvas: HTMLCanvasElement): Light | null {
       const some = (first: number, count: number, from = top0, to = top0 + high, fading = false, x = 0, w = canvas.width) => {
         if (count < 1 || to <= from) return;
         const at = choose(set.slab);
-        gl.uniform1i(at.uMeU ?? null, -1);
         gl.uniform1i(at.uFirst ?? null, first);
         gl.uniform1f(at.uFading ?? null, fading ? 1 : 0);
         gl.bindVertexArray(slabs);
@@ -259,18 +237,6 @@ function build(canvas: HTMLCanvasElement): Light | null {
       const x = Math.round(-left * ratio), w = Math.round(W * ratio);
       some(0, p.first);
       some(p.first, rest, start, end, false, x, w);
-      if (p.look !== 3) {
-        const at = choose(set.shape);
-        gl.uniform1f(at.uFading ?? null, 0);
-        gl.bindVertexArray(shape);
-        for (let i = 0; i < 3; i++) {
-          gl.uniform1i(at.uMeU ?? null, i);
-          gl.uniform4fv(at.uMe ?? null, p.shapes, i * 4, 4);
-          gl.uniform4fv(at.uMk ?? null, p.shapeSizes, i * 4, 4);
-          gl.uniform3fv(at.uMc ?? null, p.shapeColors, i * 3, 3);
-          gl.drawElements(gl.TRIANGLES, shapeOrder.length, gl.UNSIGNED_SHORT, 0);
-        }
-      }
       const at = choose(set.wall);
       gl.uniform2f(at.uSize ?? null, (wide / 2 + Math.abs(cx)) * 1.7, (high / 2 + Math.abs(cy)) * 1.7);
       gl.bindVertexArray(wall);

@@ -84,12 +84,13 @@ export function mailAuthorization(app: DirectMailAppId, tool: string, args: Args
   const used = new Set<string>();
   return (method, params) => {
     const account = accounts.find(a => a.id === params.accountId && a.connectedAt === params.connectedAt);
-    const { args: payload, ...envelope } = params;
-    if (method !== "direct.mailOp" || !account || !isRecord(payload)) throw mismatch();
+    // `kept`: the answer is on this computer already, and only the permission to use it is asked for.
+    const { args: payload, kept, ...envelope } = params;
+    if (method !== "direct.mailOp" || !account || !isRecord(payload) || kept !== undefined && (kept !== true || name !== "search" && name !== "read")) throw mismatch();
     const permit = (op: string, expected: Args) => {
       if (!isDeepStrictEqual(envelope, { app, accountId: account.id, connectedAt: account.connectedAt, op }) ||
           !isDeepStrictEqual(fields(payload), fields(expected))) throw mismatch();
-      const key = op === "attachment" ? JSON.stringify([account.id, expected.folder, expected.uid_validity, expected.uid, expected.part]) : account.id;
+      const key = op === "attachment" ? JSON.stringify([account.id, expected.folder, expected.uid_validity, expected.uid, expected.part]) : account.id + (kept ? " kept" : "");
       if (used.has(key)) throw mismatch();
       used.add(key);
       return mailEffect(op, expected);

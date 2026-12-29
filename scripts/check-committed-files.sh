@@ -130,7 +130,7 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   server/broker/linux-desktop.ts server/broker/linux-window-opacity.ts server/broker/win-host-bridge.ts \
   shared/host-platform.ts tests/cross-platform-computer-use.test.ts \
   shared/release-policy.mjs shared/release-policy.d.mts shared/release-signature.mjs shared/release-signature.d.mts \
-  server/files/note-inspectors.mjs server/files/binary-inspectors.mjs \
+  server/files/note-inspectors.mjs server/files/binary-inspectors.mjs server/files/office-markup.mjs \
   server/broker/web-policy-owner.ts \
   server/broker/rpc/desktop.ts server/broker/rpc/llm.ts \
   server/broker/rpc/signed-actions.ts server/broker/rpc/vault-and-connectors.ts \

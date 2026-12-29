@@ -6,6 +6,7 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { BRAND, brandCopy } from "../../shared/brand.ts";
 import { vaultOnlyAuthContext } from "../store/credentials.ts";
 import { APP_VERSION } from "../version.ts";
+import { buildAzureProvider } from "./azure-models.ts";
 import { buildGoogleProvider } from "./google-models.ts";
 import { buildOpenRouterProvider } from "./openrouter-models.ts";
 
@@ -24,6 +25,7 @@ export function createPiModels(credentials: NonNullable<Parameters<typeof create
   models.setProvider(openaiProvider());
   models.setProvider(buildGoogleProvider());
   models.setProvider(mistralProvider());
+  models.setProvider(buildAzureProvider());
   models.setProvider(buildOpenRouterProvider());
   return models;
 }

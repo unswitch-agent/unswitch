@@ -27,6 +27,7 @@ Only the publishing job needs cloud signing access. The workflow uses [direct Wo
 - Map the numeric repository ID to `attribute.repository_id`. Grant that principal set `roles/cloudkms.signer` on the one asymmetric signing key. Protect release tags and review changes to the publishing workflow, installer generator, signing policy and key pins.
 - Set repository variables `RELEASE_WIF_PROVIDER`, `RELEASE_KMS_PROJECT`, `RELEASE_KMS_LOCATION`, `RELEASE_KMS_KEYRING`, `RELEASE_KMS_KEY` and `RELEASE_KMS_VERSION`. Use the full provider resource name and a numeric key version. The algorithm is `RSA_SIGN_PKCS1_3072_SHA256`.
 - Require the **README installs a public release** check on `main`, so a release PR cannot merge before its release is public.
+- A release can take over the CUDA archive of the latest release. The workflow first checks that release's manifest signature with the pinned public key, and the archive against the digest in it. The archive's oldest attestation names the run that built it.
 - Keep GitHub build attestations available for independent audits. Verification by end users does not contact the GitHub attestation service.
 
 ## Release checklist

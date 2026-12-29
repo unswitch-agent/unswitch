@@ -1,3 +1,4 @@
+import { downloadMail, mailOverview } from "./mail-download.ts";
 import { isPermissionRefusal } from "./protocol.ts";
 import { authorizeProviderSend, providerAuthority, withCredentialCheck } from "./provider-authority.ts";
 import { directBinding, mailEffect } from "./direct-effect.ts";
@@ -375,7 +376,7 @@ export class DirectAccounts {
   }
 
   async withAccount<T>(app: DirectAppId, params: Record<string, unknown>,
-    ctx: { preparedId?: string; authority?: string; directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>) => Promise<void> }, work: () => Promise<T>): Promise<T> {
+    ctx: { preparedId?: string; authority?: string; directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>, account?: string) => Promise<void> }, work: () => Promise<T>): Promise<T> {
     const check = () => {
       const account = this.directReadAll().find(a => a.app === app && a.id === params.accountId);
       if (app === "mac-calendar" && (!account || account.connectedAt !== params.connectedAt)) {
@@ -404,7 +405,8 @@ export class DirectAccounts {
       throw new Error("This account operation requires a matching direct connector authorization.");
     }
     if (!ctx.directReview) throw new Error("Missing broker review for this account operation.");
-    await ctx.directReview(effect, owner, { ...params, app, ...(!mail && !dropbox && owner !== undefined ? { headers: calendarHeaders(params) } : {}) });
+    await ctx.directReview(effect, owner, { ...params, app, ...(!mail && !dropbox && owner !== undefined ? { headers: calendarHeaders(params) } : {}) },
+      this.directListPublicAccounts(app).find(({ id }) => id === params.accountId)?.label);
     // Check before even refreshing a token. The same callback and enrollment
     // remain in force for discovery, authentication and every pending send.
     return withCredentialCheck(check, async () => {
@@ -516,6 +518,8 @@ export class DirectAccounts {
     const args = (params.args as Record<string, unknown>) ?? {};
     const stored = this.directReadAll().find((s) => s.app === app && s.id === accountId);
     if (stored && stored.connectedAt !== params.connectedAt) throw new Error("The mail connection changed. Select the account again.");
+    // The app has the answer in its own encrypted copy. It passed the same checks as the read it stands for, and nothing goes out.
+    if (stored && params.kept === true && mailEffect(op, args) === "read") return true;
     const acct = stored && await this.transportAccount(stored, signal);
     if (!acct?.email || (!acct.password && !acct.accessToken)) throw new Error("Direct mail account credentials were not found.");
     // Whatever is asked for, a body that isn't text stops it before any connection.
@@ -559,6 +563,8 @@ export class DirectAccounts {
         return out;
       }
       if (op === "placement") return await mailPlacement(client, args.action, args.destination_folder);
+      if (op === "overview") return await mailOverview(client, args);
+      if (op === "download") return await downloadMail(client, args);
       const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
       if (op === "search") {
         const rows = await searchMessages(client, args);

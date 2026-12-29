@@ -295,7 +295,7 @@ function ProviderRow({
             </Button>
           )}
           <Button variant={ready ? "secondary" : "primary"} onClick={onConnect}>
-            {ready ? (onlyKeyAuth ? t("settings.model.changeKey") : t("settings.model.manage")) : t("connections.connect")}
+            {ready ? (onlyKeyAuth ? t(g.id === "azure" ? "settings.model.modelsAndKey" : "settings.model.changeKey") : t("settings.model.manage")) : t("connections.connect")}
           </Button>
         </div>
       </div>

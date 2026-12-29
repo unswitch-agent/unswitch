@@ -5,9 +5,10 @@ import { getBrokerClient } from "../../broker/client.ts";
 import type { DirectAuthorization } from "../../broker/direct-effect.ts";
 import type { ToolContext, ToolSpec } from "../../core/tools.ts";
 import { wrapUntrusted } from "../../security/untrusted-text.ts";
+import { isRecord } from "../../../shared/record.ts";
 import { user } from "../../store/db.ts";
 import { sourceForAccount } from "../access.ts";
-import { buildSingleActionCard } from "../review-card.ts";
+import { buildEventCard } from "../event-card.ts";
 import {
   directAccountReads, directChangeReads, directSources, resolveDirectAccounts, reviewDirectAction,
   secretDisplayLabel, touchDirectUsed, type DirectAccountSecret,
@@ -183,17 +184,30 @@ function change(op: Change): ToolSpec {
       : remove ? obj(event) : obj({ ...event, title: opt(str()), start: opt(date()), end: opt(date()), ...details }),
     sources: args => directSources(app, args.account, "single"),
     accountReads: (args, ctx) => directChangeReads(ctx.userId, app, tool, args),
+    ...(create ? {} : { disclosurePayload: (args: Args, ctx: ToolContext) => {
+      const { account: _account, event_id, ...changes } = args;
+      // The random id of a listed event stays here, and its digits can look like a private number. Any other text is checked.
+      try { selection(op, args, ctx); return changes; } catch { return { event_id, ...changes }; }
+    } }),
     targetIdentity: (args, ctx) => selection(op, args, ctx).target,
     running: () => action,
     review: (args, ctx) => {
       try {
-        const { account, label, event: original } = reviewed(op, args, ctx);
+        const { account, label, event: original, request: { mac } } = reviewed(op, args, ctx);
         const kind = remove ? "delete" : "write";
         const { account: _account, event_id: _id, ...changes } = args;
-        return reviewDirectAction(ctx.userId, app, kind, () => buildSingleActionCard({
-          app, kind, targetName: name, actionLabel: action, account: label,
-          args: original ? { event: original.summary, when: original.start, end: original.end, location: original.location,
-            ...(remove ? {} : { changes }) } : changes,
+        // The card says what the Mac is sent, with its times already read.
+        const sent = isRecord(mac.changes) ? mac.changes : mac;
+        const text = (key: string) => typeof sent[key] === "string" ? sent[key] : undefined;
+        const [start, end] = [text("start"), text("end")], more = { place: text("location"), notes: text("description") };
+        return reviewDirectAction(ctx.userId, app, kind, () => buildEventCard({
+          app, kind, targetName: name, account: label,
+          action: create ? "connector.calendar.create" : remove ? "connector.calendar.delete" : "connector.calendar.edit",
+          event: original ? { title: original.summary, times: original, place: original.location } : { title: text("title") ?? "", times: { start: start ?? "", end }, ...more },
+          // The Mac keeps the end when only the start changes.
+          ...(op === "edit" && original ? { changes: { title: text("title"), ...more, ...(start || end ? { times: { start: start ?? original.start, end: end ?? original.end } } : {}) } } : {}),
+          details: original ? { event: original.summary, when: original.start, end: original.end, location: original.location,
+            ...(remove ? {} : { changes }), key: original.key, version: original.version } : changes,
         }, user(ctx.userId).settings.locale), {
           ...ctx, accountId: account.id, sendsContent: !remove,
           sensitive: [{ effect: create ? "calendarPublish" : remove ? "calendarDelete" : "calendarUpdate",

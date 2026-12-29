@@ -28,10 +28,8 @@ export const bg = {
   "connector.batch.unconfirmed": "непотвърдено",
   "connector.batch.unverified": "Непроверена операция",
 
-  "connector.calendar.cancellation": "Може да получат известие за отмяна",
-  "connector.calendar.reply": "Може да получат отговор",
+  "connector.calendar.below": "Показани са изцяло по-долу",
   "connector.calendar.unknownAudience": "Не успях да потвърдя кой ще получи известията. Прегледайте промяната в iCloud Calendar.",
-  "connector.calendar.update": "Може да получат известие за промяна",
 
   "connector.health.allows": "Разрешава",
   "connector.health.asked": "Поискано сега",
@@ -170,7 +168,6 @@ export const bg = {
   "connector.refusal.useAttachments": "Използвайте инструмента за файлове в чата за Gmail, Google Диск или OneDrive, или прегледайте в приложението на доставчика.",
   "connector.refusal.useTool": "Използвайте {tool} с файлове от списъка на акаунта. Не отваряйте връзки и не инсталирайте пакети.",
 
-  "connector.review.account": "Акаунт",
   "connector.review.action": "Действие",
   "connector.review.allowCall": "Разрешавате ли това извикване към {app}?",
   "connector.review.audience": "Кой може да вижда това",

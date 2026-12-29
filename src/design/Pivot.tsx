@@ -42,7 +42,7 @@ export function Pivot({ title, label, tabs, current, replace, onSettle, actions,
   stage?: PivotStage;
 }) {
   const index = Math.max(0, tabs.findIndex(tab => tab.id === current));
-  const { strip, pages, shapes, seen, settled } = usePivot({
+  const { strip, pages, seen, settled } = usePivot({
     index, count: tabs.length, layout: tabs.map(tab => `${tab.id}\n${tab.label}`).join("\n"),
     held: !!stage,
     onSettle: next => { const tab = tabs[next]; if (tab) onSettle(tab); },
@@ -65,7 +65,7 @@ export function Pivot({ title, label, tabs, current, replace, onSettle, actions,
   };
   return (
     <div className="pivot-view" ref={view} data-stage={stage ? "" : undefined}>
-      {stage ? stage.behind : <div className="pivot-shapes" ref={shapes} aria-hidden><span data-speed="0.2" /><span data-speed="0.42" /></div>}
+      {stage?.behind}
       {title && <h1 className="pivot-title">{title}</h1>}
       <div className="pivot-head" inert={stage?.covered}>
         <nav className="pivot-names" aria-label={label} ref={strip} onKeyDown={step}>

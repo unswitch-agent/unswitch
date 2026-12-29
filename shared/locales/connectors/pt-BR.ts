@@ -28,10 +28,8 @@ export const ptBR = {
   "connector.batch.unconfirmed": "sem confirmação",
   "connector.batch.unverified": "Operação não verificada",
 
-  "connector.calendar.cancellation": "Quem pode receber um cancelamento",
-  "connector.calendar.reply": "Quem pode receber uma resposta",
+  "connector.calendar.below": "Na íntegra abaixo",
   "connector.calendar.unknownAudience": "Não foi possível confirmar quem pode receber uma notificação. Revise esta alteração no Calendário do iCloud.",
-  "connector.calendar.update": "Quem pode receber uma atualização",
 
   "connector.health.allows": "Permite",
   "connector.health.asked": "Pedido agora",
@@ -170,7 +168,6 @@ export const ptBR = {
   "connector.refusal.useAttachments": "Use a ferramenta de anexos da conversa para Gmail, Google Drive ou OneDrive, ou revise no aplicativo do provedor.",
   "connector.refusal.useTool": "Use {tool} com os arquivos listados pela conta. Não use links externos.",
 
-  "connector.review.account": "Conta",
   "connector.review.action": "Ação",
   "connector.review.allowCall": "Permitir esta chamada a {app}?",
   "connector.review.audience": "Quem poderá ver",

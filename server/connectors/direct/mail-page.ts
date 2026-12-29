@@ -4,7 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import type { MailPlace } from "../../../shared/page-changes.ts";
 import { getBrokerClient } from "../../broker/client.ts";
 import { mailEffect, type DirectAuthorization } from "../../broker/direct-effect.ts";
-import type { downloadMailPart, ListedMail, ReadMailBatchEntry, ReadMailBodyResult } from "../../broker/direct-mail-transport.ts";
+import type { downloadMailPart, ListedMail, ReadMailBodyResult } from "../../broker/direct-mail-transport.ts";
+import type { DownloadedMail, FolderOverview } from "../../broker/mail-download.ts";
 import type { MailRequest } from "../../broker/page-changes.ts";
 import type { MailPlacement } from "./imap-operations.ts";
 import { type DirectMailAppId, mailMark } from "./mail-rules.ts";
@@ -42,9 +43,13 @@ export const newestMail = (app: DirectMailAppId, account: DirectAccountSecret, l
 export const oneMessage = (app: DirectMailAppId, account: DirectAccountSecret, place: Place) =>
   once<ReadMailBodyResult>(app, account, "read", at(place));
 
-/** Several messages of one folder over a single connection. One that can't be read leaves the others alone. */
-export const someMessages = (app: DirectMailAppId, account: DirectAccountSecret, folder: string, uidValidity: string, uids: number[]) =>
-  once<ReadMailBatchEntry[]>(app, account, "readBatch", { folder, uids, uid_validity: uidValidity });
+/** Which messages the folders hold. `known`: how a folder was the last time, so one that is the same costs next to nothing. */
+export const mailOverview = (app: DirectMailAppId, account: DirectAccountSecret, folders: { folder: string; known?: string }[], limit: number) =>
+  once<FolderOverview[]>(app, account, "overview", { folders, limit });
+
+/** Many messages of one folder, to be kept on this computer. */
+export const mailDownload = (app: DirectMailAppId, account: DirectAccountSecret, folder: string, uidValidity: string, uids: number[]) =>
+  once<{ found: DownloadedMail[]; gone: number[] }>(app, account, "download", { folder, uid_validity: uidValidity, uids });
 
 export const oneFile = (app: DirectMailAppId, account: DirectAccountSecret, place: Place, part: string) =>
   once<Awaited<ReturnType<typeof downloadMailPart>>>(app, account, "attachment", { ...at(place), part });

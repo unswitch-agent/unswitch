@@ -63,7 +63,10 @@ export function sensitiveEffectLabel(effect: SensitiveChange, locale: string) {
 }
 export function sensitiveLabel(scope: SensitiveScope, locale: string) {
   const text = sensitiveEffectLabel(scope.effect, locale);
-  return scope.target === null ? text : text + " · " + scope.target;
+  if (scope.target === null) return text;
+  // The Mac names an event by a fingerprint, which nobody can read. The card's full request still shows it.
+  const event = (scope.effect === "calendarUpdate" || scope.effect === "calendarDelete") && /^[0-9a-f]{64}$/.test(scope.target);
+  return text + " · " + (event ? labelsForLocale(locale)["connector.sensitive.thisEvent"] : scope.target);
 }
 
 export function publishesSensitiveChange(scopes: readonly SensitiveScope[] | undefined) {

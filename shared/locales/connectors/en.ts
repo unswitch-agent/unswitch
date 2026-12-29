@@ -25,10 +25,8 @@ export const en = {
   "connector.batch.unconfirmed": "unconfirmed",
   "connector.batch.unverified": "Unverified operation",
 
-  "connector.calendar.cancellation": "May receive a cancellation",
-  "connector.calendar.reply": "May receive a reply",
+  "connector.calendar.below": "Shown in full below",
   "connector.calendar.unknownAudience": "The notification recipients could not be verified. Review this change in iCloud Calendar.",
-  "connector.calendar.update": "May receive an update",
 
   "connector.health.allows": "Allows",
   "connector.health.asked": "Asked for now",
@@ -167,7 +165,6 @@ export const en = {
   "connector.refusal.useAttachments": "Use the chat attachment tool for Gmail, Google Drive or OneDrive, or review the file in the provider app.",
   "connector.refusal.useTool": "Use {tool} with files listed by the account. Do not fetch links or install packages.",
 
-  "connector.review.account": "Account",
   "connector.review.action": "Action",
   "connector.review.allowCall": "Allow this call to {app}?",
   "connector.review.audience": "Who can see this",

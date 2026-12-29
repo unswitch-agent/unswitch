@@ -14,8 +14,10 @@ const SHARPEST = 2.5;
 const LATE = 21, FRAMES = 24;
 /** A page that moves this many pixels in a second is a blur. */
 const QUICK = 1400;
-/** The shapes follow a page less and less, so a long one never leaves the wall empty. */
-const FAR = 3000;
+/** The neon letters of After dark follow a page a little, and less and less, so a long one never leaves the wall empty. */
+const DRIFT = 0.08, FAR = 3000;
+/** Half as wide as their tubes are. */
+const TUBE = 5.5;
 
 /** The sun of Daylight, on a clear morning. */
 const HOUR = 8.6;
@@ -32,7 +34,8 @@ export const sun = (() => {
 /** Where shadows fall, for each pixel of height. */
 export const fallOf = ({ n }: Look): readonly [number, number] => n === 2 ? sun.fall : n === 1 ? [0, 0.42] : [0, 0.2];
 
-export interface Paints { tones: Record<Tone, Rgb>; page: Rgb; near: Rgb; far: Rgb; dusk: Rgb; shapes: [Rgb, Rgb, Rgb] }
+/** The wall goes from `near` to `far` in Flat 3D and is all `far` in the others. `neon` is for After dark. */
+export interface Paints { tones: Record<Tone, Rgb>; page: Rgb; near: Rgb; far: Rgb; dusk: Rgb; neon: [Rgb, Rgb, Rgb] }
 
 export class Wall {
   protected readonly look: Look;
@@ -55,7 +58,7 @@ export class Wall {
   private scroller: Element | null = null;
   protected readonly numbers = {
     slabs: new Float32Array(MAX * SLAB_NUMBERS), spots: new Float32Array(MAX * 4), depths: new Float32Array(MAX * 4), glows: new Float32Array(MAX * 3),
-    shapes: new Float32Array(12), shapeSizes: new Float32Array(12), shapeColors: new Float32Array(9),
+    letters: new Float32Array(12), neon: new Float32Array(9),
   };
 
   /** `view` is the page, whichever one is open. */
@@ -138,15 +141,15 @@ export class Wall {
   protected dress(): Paints {
     if (this.paints) return this.paints;
     const style = getComputedStyle(document.documentElement), read = (name: string) => readColor(style.getPropertyValue(name)), dark = document.documentElement.dataset.theme === "dark";
-    const tones = { accent: read(TONES.accent), deep: read(TONES.deep), tint: read(TONES.tint), paper: read(TONES.paper), hot: read(TONES.hot) };
-    const page = read("--bg"), { accent, tint } = tones, most = Math.max(...accent), { n } = this.look;
+    const { n } = this.look, deep = n === 1;
+    // The same paper and the same ground as in Flat (src/design/ground.css).
+    const tones = { accent: read(TONES.accent), deep: read(TONES.deep), tint: each(read(TONES.tint), v => deep && !dark ? 1 - (1 - v) * 0.55 : v), paper: read(deep && dark ? "--raised" : TONES.paper), hot: read(TONES.hot) };
+    const page = read(deep ? "--ground" : "--bg"), { accent } = tones, most = Math.max(...accent);
     this.paints = {
       tones, page, dusk: accent,
-      near: dark && n === 1 ? each(page, (v, i) => v * 0.8 + accent[i]! * 0.07) : each(page, v => mix(v, 1, 0.8)),
-      far: n === 2 ? each(page, v => v * 0.98) : n === 3 ? each(page, v => v * 0.55) : page,
-      shapes: n === 1 ? [read("--shape-2"), read("--shape"), read("--shape-2")]
-        : n === 2 ? [each(tint, (v, i) => mix(v, page[i]!, 0.3)), each(tint, (v, i) => mix(v, accent[i]!, 0.13)), [0.8, 0.81, 0.82]]
-        : [each(accent, v => v * 1.7 + 0.03), [1, 0.115, 0.04], each(accent, v => v * 1.4 + most * 0.12)],
+      near: page,
+      far: deep ? read("--ground-2") : each(page, v => v * (n === 2 ? 0.98 : 0.55)),
+      neon: [each(accent, v => v * 1.7 + 0.03), [1, 0.115, 0.04], each(accent, v => v * 1.4 + most * 0.12)],
     };
     return this.paints;
   }
@@ -217,17 +220,16 @@ export class Wall {
   /** Draws the wall with `count` slabs before it. The `first` ones are in front of the page, and never fade at its edges. */
   protected shine(count: number, first: number, edges: readonly [number, number, number, number]) {
     const { W, H, look, numbers, whole } = this, [left, top, wide, tallest] = whole, paints = this.dress(), wall = -look.thick - look.lift, k = clamp(Math.min(W / 1440, H / 860), 0.56, 1.25);
-    const drift = -FAR * (1 - Math.exp(-this.depth / FAR)) * look.drift, sway = -this.eyeX.x * 44;
-    // The legs of the first shape end under the names of the tabs.
-    const high = 158 * k - H / 2, low = Math.max(0.02 * H, high + 60), half = look.n === 3 ? [5.5, 5.5, 5.5] : [50 * k, 52 * k, 42 * k], tall = look.n === 1 ? 5 : look.n === 2 ? mix(20, 8, this.reading) : 0;
+    const drift = -FAR * (1 - Math.exp(-this.depth / FAR)) * DRIFT, sway = -this.eyeX.x * 44;
+    // The legs of the first letter end under the names of the tabs.
+    const high = 158 * k - H / 2, low = Math.max(0.02 * H, high + 60);
     for (const [i, [x, y, r, leg]] of ([[-0.4 * W, low, 150 * k, low - high - 24], [0.44 * W, 0.1 * H, 142 * k, 0.34 * H], [0.03 * W, 0.6 * H, 122 * k, 0.3 * H]] as const).entries()) {
-      numbers.shapes.set([x + sway * (i + 1) * 0.3, y + drift * (1 + i * 0.5), r, leg], i * 4);
-      numbers.shapeSizes.set([half[i]!, wall + tall, 0, 0], i * 4);
+      numbers.letters.set([x + sway * (i + 1) * 0.3, y + drift * (1 + i * 0.5), r, leg], i * 4);
     }
-    numbers.shapeColors.set(paints.shapes.flat());
+    numbers.neon.set(paints.neon.flat());
     const size = Math.max(wide, tallest * 1.6) * 1.12, x = left + (wide - W) / 2, y = top + (tallest - H) / 2;
     this.light.draw({
-      ...numbers, look: look.n, width: W, height: H, whole, count, first, eye: [this.eyeX.x, this.eyeY.x], fall: this.fall, soft: look.soft, wall, time: this.phase, dim: this.dim.x, reading: this.reading, rush: this.rush.x, bevel: look.bevel,
+      ...numbers, look: look.n, width: W, height: H, whole, count, first, eye: [this.eyeX.x, this.eyeY.x], fall: this.fall, soft: look.soft, tube: TUBE, wall, time: this.phase, dim: this.dim.x, reading: this.reading, rush: this.rush.x, bevel: look.bevel,
       sun: look.n === 1 ? paints.dusk : sun.color, sky: sun.sky, from: look.n === 2 ? sun.from : [0, -0.3, 0.954], near: paints.near, far: paints.far,
       window: [x - size / 2 + (wide < tallest ? size * 0.12 : 0) - sun.side * wide * 0.1, y - size / 3.2 + sun.up * tallest * 0.05 - tallest * 0.02, size, size / 1.6], edges,
     });

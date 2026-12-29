@@ -20,9 +20,9 @@ import { useEachLook } from "./livePages";
 import { answerDraft, answerTo, forwardDraft, type MailDraft } from "./mailDraft";
 import { MailEditor } from "./MailEditor";
 import { accountKey, FolderMenu, folderName, type Folders, type MailPlace, MoveMenu, useFolders } from "./MailFolders";
-import { type Found, foundRows, MailSearch, matching, type Row } from "./MailSearch";
+import { type Found, foundRows, MailSearch, matching, type Row, together } from "./MailSearch";
 import { MessageText } from "./MessageText";
-import { PageAccounts } from "./PageSources";
+import { KeptHere, PageAccounts } from "./PageSources";
 import { readMessage } from "./openMessages";
 import { changeProblem, pageApi } from "./pageApi";
 import { lookAtPage, type ShownAccount, usePageAccounts } from "./pageAccounts";
@@ -37,6 +37,8 @@ type Allows = (row: Row) => readonly MailAction[];
 interface Listing extends FolderPage { problem?: true }
 /** A folder that was read this recently is shown as it is. */
 const RECENT = 60_000;
+/** The pause after a letter before the mail on this computer is searched. */
+const PAUSE = 150;
 
 /** Rows as they are after a change. */
 const followed = (rows: readonly Row[], change: MailChange): Row[] => rows.flatMap(row => !samePageAccount(row.account, change.account) ? row : afterChange([row.message], change).map(message => ({ ...row, message })));
@@ -117,6 +119,8 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
   const linked = useAskedMail(subject => t("mail.results", { query: subject }), onFocus);
   const [query, setQuery] = useState(linked?.subject ?? "");
   const [found, setFound] = useState<Found | undefined>(() => linked && foundRows(linked.found, accounts));
+  /** What is kept on this computer and holds the words in the search field. */
+  const [near, setNear] = useState<{ query: string; rows: Row[] }>();
   const [writing, setWriting] = useState<{ draft: MailDraft; title: string; say?: DraftWords }>();
   const turn = useRef(0), search = useRef(0), root = useRef<HTMLDivElement>(null);
   /** What is on screen now, for an answer or an undo that comes later. */
@@ -126,8 +130,16 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
 
   const listed: readonly InboxMessage[] = place ? listing?.messages ?? [] : content.messages;
   const inOrder = (list: readonly Row[]): readonly InboxMessage[] => list.map(({ message, tag }) => tag ? { ...message, tag } : message);
-  let messages: readonly InboxMessage[] = found ? inOrder(found.rows) : matching(listed, query);
-  const rows = new Map<string, Row>(found ? found.rows.map(row => [row.message.id, row]) : place ? listing?.messages.map(message => [message.id, { account: place.account, message }]) : sources.flatMap(source => source.messages.map(message => [message.id, { account: accountOnly(source), message }] as const)));
+  /** By the ID of its row, whatever is searched for. */
+  const own = new Map<string, Row>(place ? listing?.messages.map(message => [message.id, { account: place.account, message }]) : sources.flatMap(source => source.messages.map(message => [message.id, { account: accountOnly(source), message }] as const)));
+  const rows = found ? new Map(found.rows.map(row => [row.message.id, row])) : new Map(own);
+  /** The list on screen with what else is on this computer. */
+  const allNear = (list: readonly InboxMessage[], more: readonly Row[]) => together(list.flatMap(({ id, tag }) => { const row = own.get(id); return row ? { ...row, ...(tag ? { tag } : {}) } : []; }), more);
+  const withNear = (list: readonly InboxMessage[], more: readonly Row[]) => inOrder(allNear(list, more));
+  const nearby = found || !query.trim() ? [] : near?.rows ?? [];
+  let messages: readonly InboxMessage[] = found ? inOrder(found.rows) : nearby.length ? withNear(matching(listed, query), nearby) : matching(listed, query);
+  const shown = messages.length;
+  for (const row of nearby) if (!rows.has(row.message.id)) rows.set(row.message.id, row);
   const open = rows.get(focus.picked ?? ""), left = reading.current;
   if (open) reading.current = { row: open, index: messages.findIndex(({ id }) => id === focus.picked) };
   else if (left && left.row.message.id === focus.picked && left.index >= 0) {
@@ -183,13 +195,26 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
     }, () => undefined);
   });
   const results = (words: string, list: readonly InboxMessage[]) => ({ name: t("mail.results", { query: words }), messages: list });
+  const followRows = (now: Row[], change: MailChange) => followed(now, change);
+  /** Without a connection too. When it fails, the accounts are still there to ask. */
+  const lookNear = (words: string, at?: MailPlace): Promise<Row[]> =>
+    askForMail(async () => foundRows((await pageApi.searchKept(words, at && { account: at.account, folder: at.folder.ref })).found, accounts).rows, followRows).catch(() => []);
   const type = (words: string) => {
-    const plain = words.trim();
-    search.current++;
+    const plain = words.trim(), mine = ++search.current;
     reading.current = undefined;
     here.current = { place, query: plain };
     setQuery(words);
     setFound(undefined);
+    // What was found for the first letters holds what the next ones find, so the list doesn't jump in between.
+    setNear(was => was && plain.startsWith(was.query) ? was : undefined);
+    if (plain) setTimeout(() => {
+      if (mine !== search.current) return;
+      void lookNear(plain, place).then(more => {
+        if (mine !== search.current) return;
+        setNear({ query: plain, rows: more });
+        onFocus({ folder: results(plain, withNear(matching(listed, plain), more)) });
+      });
+    }, PAUSE);
     // Ticks on rows that are now out of sight would be acted on by surprise.
     onFocus({ chosen: [], folder: plain ? results(plain, matching(listed, plain)) : place && { name: folderName(place.folder, t), messages: listing?.messages ?? [] } });
   };
@@ -197,10 +222,17 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
     const mine = ++search.current, at = here.current.place;
     reading.current = undefined;
     here.current = { place: at, query: words, looked: true };
-    setFound({ rows: [], busy: true, missed: [] });
-    onFocus({ chosen: [], folder: results(words, []) });
-    const asked = async () => foundRows((await pageApi.search(words, at && { account: at.account, folder: at.folder.ref })).found, accounts);
-    void askForMail(asked, (now, change) => ({ ...now, rows: followed(now.rows, change) })).catch((): Found => ({ rows: [], missed: [""] })).then(next => {
+    const onScreen = matching(listed, words), known = allNear(onScreen, near?.query === words ? near.rows : []);
+    setFound({ rows: known, busy: true, missed: [] });
+    onFocus({ chosen: [], folder: results(words, inOrder(known)) });
+    const kept = lookNear(words, at).then(rows => allNear(onScreen, rows));
+    void askForMail(() => kept, followRows).then(rows => { if (mine === search.current) setFound(was => was?.busy ? { ...was, rows } : was); });
+    // What is here is part of the answer, so a message that is deleted in the meantime doesn't come back with it.
+    const asked = async (): Promise<Found> => {
+      const answer = await pageApi.search(words, at && { account: at.account, folder: at.folder.ref }).then(({ found }) => foundRows(found, accounts), (): Found => ({ rows: [], missed: [""] }));
+      return { ...answer, rows: together(answer.rows, await kept) };
+    };
+    void askForMail(asked, (now, change) => ({ ...now, rows: followed(now.rows, change) })).then(next => {
       if (mine !== search.current) return;
       setFound(next);
       onFocus({ folder: results(words, inOrder(next.rows)) });
@@ -216,12 +248,14 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
     setChecking(false);
     setQuery("");
     setFound(undefined);
+    setNear(undefined);
     onFocus({ picked: undefined, chosen: [], folder: to && { name: folderName(to.folder, t), messages: [] } });
     if (to) void read(to, true);
   };
 
   /** The inbox follows by itself, see underway.ts. */
   const follow = (changes: readonly MailChange[]) => {
+    setNear(was => was && { ...was, rows: changes.reduce(followRows, was.rows) });
     if (found) {
       const next = changes.reduce(followed, found.rows);
       setFound({ ...found, rows: [...next] });
@@ -331,7 +365,7 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
   const name = place && folderName(place.folder, t);
   const tools = accounts.length > 0 && <>
     <div className="mail-top">
-      <MailSearch query={query} folder={!!place} found={found} onType={type} onLook={look} />
+      <MailSearch query={query} folder={!!place} found={found} near={nearby.length ? shown : 0} onType={type} onLook={look} />
       {senders.length > 0 && <Button variant="primary" className="h-11 px-3!" aria-label={t("mail.write")} title={t("mail.write")} onClick={() => writeNew()}><PenLine className="size-5" aria-hidden /></Button>}
     </div>
     <FolderMenu accounts={accounts} folders={folders} place={place} onPlace={go} />
@@ -375,6 +409,7 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
           );
         }} /></Steady>
       {place && !query.trim() && listing?.partial && <p className="mt-4 text-sm text-ink-3">{t("mail.folderPartial", { count: listing.messages.length })}</p>}
+      {!place && !query.trim() && <KeptHere />}
       {writing && <MailEditor key={writing.draft.key} {...writing} accounts={senders} onClose={() => setWriting(undefined)} />}
     </div>
   );

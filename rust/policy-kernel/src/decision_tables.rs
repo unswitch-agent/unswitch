@@ -715,6 +715,7 @@ pub const HOST_WRITE_OUTCOME_NAMES: &[&str] = &[
     "refuse-office-tool-only",
     "refuse-non-empty-dir",
     "refuse-unsafe-note",
+    "refuse-unsafe-office",
 ];
 
 fn host_write_outcome_index(out: HostWriteCoreOutcome) -> u8 {
@@ -726,6 +727,7 @@ fn host_write_outcome_index(out: HostWriteCoreOutcome) -> u8 {
         HostWriteCoreOutcome::RefuseOfficeToolOnly => 4,
         HostWriteCoreOutcome::RefuseNonEmptyDir => 5,
         HostWriteCoreOutcome::RefuseUnsafeNote => 6,
+        HostWriteCoreOutcome::RefuseUnsafeOffice => 7,
     }
 }
 

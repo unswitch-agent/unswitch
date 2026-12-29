@@ -1,5 +1,6 @@
 // Works out when the events in one calendar file take place, repeats and moved occurrences included.
 import ICAL from "ical.js";
+import type { EventTimes } from "../../../shared/event-time.ts";
 import { zonedInstant } from "./zoned-time.ts";
 
 export interface Occurrence {
@@ -22,7 +23,8 @@ export interface Occurrence {
 const MAX_STEPS = 20_000;
 const pad = (value: number) => String(value).padStart(2, "0");
 
-function written(time: ICAL.Time, tzid: unknown): string {
+/** A time from a calendar file, the way an occurrence has it. */
+export function written(time: ICAL.Time, tzid: unknown): string {
   const day = `${String(time.year).padStart(4, "0")}-${pad(time.month)}-${pad(time.day)}`;
   if (time.isDate) return day;
   const { zone } = time;
@@ -30,6 +32,14 @@ function written(time: ICAL.Time, tzid: unknown): string {
   const local = `${day}T${pad(time.hour)}:${pad(time.minute)}:${pad(time.second)}`;
   // Some servers name a zone without defining it.
   return (typeof tzid === "string" && zonedInstant(local, tzid)) || local;
+}
+
+/** When one event of a file is. The end is there even if the file only has a length. */
+export function eventTimes(component: ICAL.Component): EventTimes {
+  const { startDate, endDate } = new ICAL.Event(component);
+  if (!(startDate instanceof ICAL.Time)) return { start: "" };
+  const zone = component.getFirstProperty("dtstart")?.getParameter("tzid"), endZone = component.getFirstProperty("dtend")?.getParameter("tzid") ?? zone;
+  return { start: written(startDate, zone), end: written(endDate, endZone), ...(typeof zone === "string" ? { zone } : {}) };
 }
 
 const instant = (value: string) => Date.parse(value.length === 10 ? value + "T00:00:00Z" : value.endsWith("Z") ? value : value + "Z");

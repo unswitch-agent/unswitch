@@ -952,6 +952,9 @@ describe("Harness 3: VM-free guest protocol, scheduled guest eligibility, card c
     }
     assert.ok(card, "expected approval card to appear before wall-clock cap");
 
+    // The cap's own timer does not keep Node alive. The running app does, but here Node could stop first.
+    const keepAlive = setInterval(() => {}, 1_000);
+    t.after(() => clearInterval(keepAlive));
     await assert.rejects(() => runPromise, /15-minute wall-clock limit/i);
     assert.equal(fake.killed, true);
   });

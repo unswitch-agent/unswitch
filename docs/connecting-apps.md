@@ -121,9 +121,18 @@ Composio can't tell Unswitch whether a Google event changed since you saw it, so
 
 **Inbox.** You see the newest 50 messages of each account, each with its first words, star and files. Press a column's name or **Sort by** to order them by date, sender, subject, unread, starred or files, and choose there how much of each message shows. A message opens beside the list and keeps its formatting, opening it doesn't mark it as read, and pictures stay off until you choose **Show pictures**. **Folders** opens the account's other folders. Tick messages to mark, archive, move or delete several at once. On a touch screen, choose **Select** or rest a finger on a message, then tap the others. **Undo** takes back archiving, moving and deleting for a few seconds, on servers that say where a message went.
 
-**What is kept of your mail.** So that the page opens at once, Unswitch keeps these lists and the text of messages in them in an encrypted file on this computer. For accounts it connects to directly, it reads the first words of each new message for the list, and the text of the newest 20 ahead. Attachments aren't kept. A message that leaves the list leaves the file, and turning the account off here or disconnecting it deletes the file. It is never part of a backup or an export.
+**What is kept of your mail.** Unswitch keeps your newest messages with their text in encrypted files on this computer, so they open and can be searched without a connection. It downloads them in the background while a window is open. Attachments aren't kept. Choose how much under **Keep on this computer**, below each account in the list of accounts, or with **Keep more** at the end of the inbox: the newest 50, 500, 2,000 or 10,000 messages, or everything, up to 100,000.
 
-**Search mail** filters the list as you type. Press Enter to search the account itself.
+| Account | At first | What it covers |
+| --- | --- | --- |
+| Connected directly | The newest 2,000 | The inbox and your own folders, but not junk, trash or drafts |
+| Gmail and Outlook through Composio | The newest 50 | Only the list, with the text of messages you opened. If you choose more, every 10 messages take one request to Composio, which can count against your plan there. |
+
+A message you delete, or an account you turn off here or disconnect, leaves these files too. Mail that was deleted elsewhere leaves them at the next check, which for Gmail and Outlook through Composio is once a day, or up to once a week when much is kept. The files are never part of a backup or an export. Where Unswitch can't encrypt them, it keeps nothing.
+
+**Search mail** looks through the mail on this computer as you type: sender, subject and every word of the text. Press Enter to search the account itself, also for older messages.
+
+**In chats,** the assistant looks at this copy first when it searches or reads a directly connected mailbox, and goes online for whatever isn't in it. If the mail server can't be reached, it answers from the copy and says how old that is. The account's **Reads** setting applies to the copy as well. Gmail and Outlook through Composio are always read online there.
 
 **Writing.** Messages can have bold, italic and underlined text, links, lists and quotes. Attach up to 10 files with **Attach files**, by dropping them on the window or by pasting a picture: 20 MB in all, or 3 MB with Outlook through Composio. Forwarding takes the original's files along for accounts Unswitch connects to directly.
 
@@ -261,7 +270,7 @@ Custom HTTP MCP endpoints may include a private path or query. Unswitch keeps th
 
 Open **Settings → Privacy and security → Folders on this computer**, choose the folder, and pick what the assistant may do: **Read only** allows reading and listing; **Ask me before each change** is the default and shows each proposed change; **Allow changes without asking** covers the entire named folder. Change or revoke a folder anytime in that same section. A nested share keeps its own permission. If you change or replace a shared folder while its review is open, the assistant needs a fresh decision. Ordinary folders can be created and empty ones moved or deleted.
 
-Unswitch can change supported documents, images and media. Scripts, executables, build manifests, tool settings and agent instruction files stay in the private code workspace. Download JSON, HTML or SVG from chat when needed. Notes support Markdown and text, canvas, CSV, PDF, Office files and the supported image types. Active Obsidian commands are refused. [File types and scope](../SECURITY.md#3-local-folders-and-notes)
+Unswitch can change supported documents, images and media. Scripts, executables, build manifests, tool settings and agent instruction files stay in the private code workspace. Download JSON, HTML or SVG from chat when needed. The assistant can also update an existing Word, Excel or PowerPoint file of up to 2 MB. Each save is checked first, and files with macros, embedded files or outside links are refused with the reason. Replacing a file this way asks for your review in chat. Notes support Markdown and text, canvas, CSV, PDF, Office files and the supported image types. Active Obsidian commands are refused. [File types and scope](../SECURITY.md#3-local-folders-and-notes)
 
 ## Scheduled access
 

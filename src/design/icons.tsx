@@ -84,6 +84,7 @@ const PROVIDER: Record<string, { mark: string; hue: string }> = {
   openai: { mark: "O", hue: "#2a7a66" },
   google: { mark: "G", hue: "#1a73e8" },
   mistral: { mark: "M", hue: "#c04d0c" },
+  azure: { mark: "Az", hue: "#0f6cbd" },
   openrouter: { mark: "R", hue: "#4a55a8" },
   local: { mark: "L", hue: "#2a7a4c" },
 };
@@ -123,7 +124,7 @@ export function ArtifactIcon({ kind, size = "md" }: { kind: ArtifactKind; size?:
 export const artifactLabel = (kind: ArtifactKind, locale?: Locale) => t(ARTIFACT[kind].labelKey, undefined, locale);
 
 export function Logo({ className }: { className?: string }) {
-  return <img src={BRAND.logoPath} alt="" width={256} height={256} draggable={false} className={cn("size-8 select-none", className)} />;
+  return <img src={BRAND.logoPath} alt="" width={256} height={256} draggable={false} className={cn("logo size-8 select-none", className)} />;
 }
 
 export function Wordmark({ className, showExperimental = true }: { className?: string; showExperimental?: boolean }) {

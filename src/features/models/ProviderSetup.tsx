@@ -4,6 +4,7 @@ import { RadioGroup } from "radix-ui";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ProviderMark } from "@/design/icons";
 import { Button, cn, Field, IconButton, Notice, RadioCard, SecretInput, Segmented, Spinner, StatusPill, TextInput } from "@/design/ui";
+import { AzureAddressField, AzureDeploymentField, type AzureDraft, azureSetup } from "./AzureFields";
 import { filterCatalogModels, mergeProviderModels } from "./modelCatalog";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -35,6 +36,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
   const group = findProviderGroup(providers, providerId);
   const [method, setMethod] = useState<AuthMethod>(() => defaultMethod(group, providerId));
   const [key, setKey] = useState("");
+  const [azureDraft, setAzureDraft] = useState<AzureDraft>({ deployment: "" });
   const [replace, setReplace] = useState(false);
   const [modelId, setModelId] = useState("");
   const [allModels, setAllModels] = useState<ModelInfo[] | null>(null);
@@ -53,6 +55,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
 
   useEffect(() => {
     setKey("");
+    setAzureDraft({ deployment: "" });
     setReplace(false);
     setAllModels(null);
     setModelQuery("");
@@ -111,7 +114,18 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
     : liveFreeModels;
   const selectedId = modelId || provider.models.find((m) => m.recommended)?.id || provider.models[0]?.id || "";
   const chosen = choices.find((m) => m.id === selectedId) ?? provider.models[0];
-  const canVerify = Boolean(chosen) && (connected || (useKey && key.trim().length > 8)) && phase.name !== "verifying";
+  const isAzure = provider.id === "azure";
+  const azure = isAzure ? azureSetup(azureDraft, provider.azure, chosen?.id ?? "", useKey) : undefined;
+  const canVerify = Boolean(chosen) && (connected || (useKey && key.trim().length > 8)) && (!isAzure || Boolean(azure)) && phase.name !== "verifying";
+  const changeAzure = (draft: AzureDraft) => {
+    setAzureDraft(draft);
+    if (phase.name === "failed") setPhase({ name: "idle" });
+  };
+  const chooseModel = (id: string) => {
+    setModelId(id);
+    // A deployment name belongs to one model.
+    setAzureDraft((draft) => ({ ...draft, deployment: "" }));
+  };
 
   const renderFreeModelsSection = (items: ModelInfo[], showLoading: boolean, showSlug: boolean) => {
     if (!isOpenRouter || (items.length === 0 && !showLoading)) return null;
@@ -152,11 +166,12 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
     setPhase({ name: "verifying" });
     setShowDetail(false);
     try {
-      const { result, providers: nextProviders } = await api.verify(provider.id, { key: useKey ? key.trim() : undefined, modelId: chosen.id });
+      const { result, providers: nextProviders } = await api.verify(provider.id, { key: useKey ? key.trim() : undefined, modelId: chosen.id, ...(azure ? { azure } : {}) });
       useApp.getState().setProviders(nextProviders, result.ok && allModels ? { [provider.id]: allModels } : undefined);
       if (here !== visit.current) return;
       if (result.ok && result.model) {
         setKey("");
+        setAzureDraft({ deployment: "" });
         setReplace(false);
         setPhase({ name: "ready", model: result.model });
         finishing.current = window.setTimeout(() => onDone(result.model!), 650);
@@ -201,7 +216,10 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
       : provider.auth === "claude-code"
         ? t("models.signedInClaudeCode")
         : provider.keyHint
-          ? t("models.usingSavedKey", { hint: provider.keyHint.replace(/•/g, "") })
+          ? t(provider.azure ? "models.azure.usingSavedKey" : "models.usingSavedKey", {
+              hint: provider.keyHint.replace(/•/g, ""),
+              resource: provider.azure?.resource ?? "",
+            })
           : t("models.methodApiKey");
 
   const billingNote = group.billingNoteKey ? t(group.billingNoteKey) : provider.billingNote;
@@ -251,7 +269,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
         <Notice
           className="mt-4"
           icon={<ShieldCheck className="size-4" aria-hidden />}
-          title={group.id === "local" ? t("models.privacy.localTitle") : t("models.privacy.openrouterTitle")}
+          title={group.id === "local" ? t("models.privacy.localTitle") : t(isAzure ? "models.azure.privacyTitle" : "models.privacy.openrouterTitle")}
         >
           <p>{provider.id === "openrouter" ? t("models.privacy.openrouter") : group.id === "local" ? t("models.privacy.local") : group.privacyNote}</p>
           {(() => {
@@ -322,9 +340,9 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
 
           {connected && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ok-soft px-4 py-3">
-              <p className="flex items-center gap-2 text-sm font-medium text-ink">
-                <CircleCheck className="size-4 text-ok" aria-hidden />
-                {connectedText}
+              <p className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink">
+                <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden />
+                <span className="min-w-0 wrap-anywhere">{connectedText}</span>
               </p>
               <Button size="sm" variant="ghost" onClick={provider.auth === "key" ? () => setReplace(true) : forget}>
                 {provider.auth === "sign-in" || provider.auth === "claude-code" ? t("models.signOut") : t("models.useDifferentKey")}
@@ -333,6 +351,8 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
           )}
 
           {useSignIn && <SignInFlow id={provider.id} label={provider.signInLabel ?? t("models.signIn")} viaApp={viaApp} />}
+
+          {isAzure && useKey && <AzureAddressField draft={azureDraft} saved={provider.azure} onChange={changeAzure} />}
 
           {useKey && (
             <div className="space-y-2.5">
@@ -377,7 +397,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                     onClick={loadAll}
                     className="rounded-md text-[0.875rem] text-ink-3 underline decoration-line-strong underline-offset-4 hover:text-ink disabled:opacity-50"
                   >
-                    {loadingAll ? t("models.loadingAll") : t("models.showAllModels")}
+                    {loadingAll ? t("models.loadingAll") : t(isAzure && connected ? "models.azure.addModel" : "models.showAllModels")}
                   </button>
                 )}
               </div>
@@ -407,7 +427,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                   {filteredRegularChoices.length > 0 || filteredFreeChoices.length > 0 ? (
                     <RadioGroup.Root
                       value={selectedId}
-                      onValueChange={setModelId}
+                      onValueChange={chooseModel}
                       aria-label={t("models.modelLabel")}
                       className="grid max-h-72 gap-2 overflow-y-auto overscroll-contain pr-1"
                     >
@@ -435,7 +455,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                   )}
                 </div>
               ) : (
-                <RadioGroup.Root value={selectedId} onValueChange={setModelId} aria-label={t("models.modelLabel")} className="grid gap-2">
+                <RadioGroup.Root value={selectedId} onValueChange={chooseModel} aria-label={t("models.modelLabel")} className="grid gap-2">
                   {regularModels.map((m) => (
                     <RadioCard
                       key={m.id}
@@ -455,6 +475,10 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                 </RadioGroup.Root>
               )}
             </div>
+          )}
+
+          {isAzure && chosen && (connected || useKey) && (
+            <AzureDeploymentField draft={azureDraft} saved={provider.azure} modelId={chosen.id} onChange={changeAzure} onEnter={() => canVerify && void verify()} />
           )}
 
           {(connected || useKey) && (

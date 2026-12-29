@@ -18,7 +18,9 @@ import { isPlainEmail, schedulingAudience, type SchedulingAudience } from "./cal
 export { isPlainEmail } from "./calendar-effect.ts";
 import type { ToolSpec } from "../../core/tools.ts";
 import { user } from "../../store/db.ts";
-import { buildSingleActionCard } from "../review-card.ts";
+import type { EventTimes } from "../../../shared/event-time.ts";
+import { buildEventCard } from "../event-card.ts";
+import { eventTimes } from "./calendar-occurrences.ts";
 import { sourceForAccount } from "../access.ts";
 import {
   assertICloudEventUrl,
@@ -47,6 +49,8 @@ interface ListedEvent {
   href: string;
   summary: string;
   start: string;
+  times: EventTimes;
+  location?: string;
   calendarName: string;
   recurrence?: string;
   accountId: string;
@@ -78,7 +82,7 @@ function rememberListedEvent(chatId: string, event: CalDavEvent, account: Direct
   if (!etag || !event.uid || !event.start) { knownEvents.delete(key); return; }
   if (knownEvents.size >= MAX_KNOWN_EVENTS && !knownEvents.has(key)) knownEvents.delete(knownEvents.keys().next().value!);
   knownEvents.set(key, { href, accountId: account.id, connectedAt: account.connectedAt, etag, audience,
-    summary: event.summary, start: event.start, calendarName: event.calendarName, recurrence: event.recurrence });
+    summary: event.summary, start: event.start, times: event.times, location: event.location, calendarName: event.calendarName, recurrence: event.recurrence });
 }
 
 function listedEventAt(chatId: string, rawUrl: string, account: DirectAccountSecret): ListedEvent {
@@ -95,6 +99,8 @@ export interface CalDavEvent {
   summary: string;
   start: string;
   end?: string;
+  /** When it is, for a card. The end is there even if the file only has a length. */
+  times: EventTimes;
   allDay?: boolean;
   location?: string;
   description?: string;
@@ -149,6 +155,7 @@ function componentEvents(components: ICAL.Component[], href: string, calendarNam
     const recurrence = [...component.getAllProperties("rrule"), ...component.getAllProperties("rdate")];
     return {
       uid: event.uid, href, calendarName, summary: event.summary || "(untitled event)", start: date("dtstart") ?? "",
+      times: eventTimes(component),
       end: date("dtend"), allDay: Boolean(event.startDate?.isDate), location: event.location, description: event.description,
       recurrence: recurrence.map(p => p.getValues().map(String).join(",")).join(";") || undefined, occurrence: date("recurrence-id"),
       attendees: event.attendees.map(attendee => {
@@ -162,6 +169,23 @@ function componentEvents(components: ICAL.Component[], href: string, calendarNam
 
 function toCalDavUtcStamp(date: Date): string {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+}
+
+/** When a new event will be, read as `parseUserDate` does. */
+function requestedTimes(args: Record<string, unknown>): EventTimes {
+  const read = (value: unknown) => {
+    const text = String(value ?? "").trim(), at = Date.parse(text);
+    return args.all_day === true ? text.slice(0, 10) : Number.isNaN(at) ? text : new Date(at).toISOString();
+  };
+  return { start: read(args.start), end: read(args.end) };
+}
+
+/** When an edited event will be. With a new start alone it keeps its length, as in `editCalendarResource`. */
+function editedTimes(times: EventTimes, { start, end }: CalendarEdit): EventTimes | undefined {
+  if (!start) return end ? { ...times, end } : undefined;
+  if (end) return { start, end };
+  const until = Date.parse(start) + Date.parse(times.end ?? times.start) - Date.parse(times.start);
+  return { start, ...(Number.isFinite(until) ? { end: new Date(until).toISOString().slice(0, start.length === 10 ? 10 : undefined) } : {}) };
 }
 
 function parseUserDate(raw: string, allDay: boolean): string {
@@ -336,6 +360,8 @@ function reviewedCalendar(identity: string | undefined, account: DirectAccountSe
 
 export type CalendarApp = "icloud-calendar" | "caldav-calendar";
 
+const requestedText = (value: unknown) => typeof value === "string" ? value.trim() || undefined : undefined;
+
 function requestedAttendees(args: Record<string, unknown>) {
   return Array.isArray(args.attendees) ? args.attendees.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0) : [];
 }
@@ -345,12 +371,12 @@ export function createRequest(acct: DirectAccountSecret, calendar: string, args:
   const url = calendarUrl(acct, `${uid}.ics`, calendar.endsWith("/") ? calendar : `${calendar}/`);
   const body = buildVEventIcs({
     uid,
-    title: String(args.title ?? "").trim() || "Untitled event",
+    title: requestedText(args.title) ?? "Untitled event",
     start: String(args.start ?? ""),
     end: String(args.end ?? ""),
     allDay: args.all_day === true,
-    location: typeof args.location === "string" ? args.location.trim() || undefined : undefined,
-    description: typeof args.description === "string" ? args.description.trim() || undefined : undefined,
+    location: requestedText(args.location),
+    description: requestedText(args.description),
     attendees: requestedAttendees(args),
     organizerEmail: acct.email,
   }, stamp);
@@ -576,13 +602,15 @@ function buildCalendarTools(app: CalendarApp): ToolSpec[] {
         }
         const kind = attendees.length > 0 ? "invite" : "write";
         return reviewDirectAction(ctx.userId, app, kind, () =>
-          buildSingleActionCard({
+          buildEventCard({
             kind,
             app,
             targetName: appName,
-            actionLabel: attendees.length > 0 ? "Create event and invite attendees" : "Create calendar event",
+            action: attendees.length > 0 ? "connector.calendar.invite" : "connector.calendar.create",
             account: secretDisplayLabel(acct),
-            args: {
+            event: { title: requestedText(args.title) ?? "Untitled event", times: requestedTimes(args), calendar: cal.name, guests: attendees,
+              place: requestedText(args.location), notes: requestedText(args.description) },
+            details: {
               title: args.title,
               start: args.start,
               end: args.end,
@@ -643,10 +671,14 @@ function buildCalendarTools(app: CalendarApp): ToolSpec[] {
         if (target.audience.role === "unknown") return { outcome: "refuse", reason: unknownAudience(locale) };
         const notifications = notificationFields(target.audience, false, locale);
         const kind = Object.keys(notifications).length ? "invite" : "write";
-        return reviewDirectAction(ctx.userId, app, kind, () => ({
-          ...buildSingleActionCard({ app, kind, targetName: appName, actionLabel: event.expanded ? "Edit this occurrence" : event.recurrence ? "Edit the entire series" : "Edit event",
-            account: secretDisplayLabel(acct), args: { event: event.summary, when: event.start, calendar: event.calendarName, attendees: event.attendees, ...notifications, changes, version: target.etag } }, locale),
-        }), { ...ctx, sendsContent: true, sensitive: [{ effect: "calendarUpdate", target: event.href }], accountId: acct.id });
+        return reviewDirectAction(ctx.userId, app, kind, () => buildEventCard({
+          app, kind, targetName: appName, account: secretDisplayLabel(acct),
+          action: event.expanded ? "connector.calendar.editOne" : event.recurrence ? "connector.calendar.editAll" : "connector.calendar.edit",
+          event: { title: event.summary, times: event.times, place: event.location, calendar: event.calendarName, guests: event.attendees },
+          changes: { title: changes.title, times: editedTimes(event.times, changes), place: changes.location, notes: changes.description },
+          series: !event.expanded && !!event.recurrence, notified: notifications,
+          details: { event: event.summary, when: event.start, calendar: event.calendarName, attendees: event.attendees, ...notifications, changes, version: target.etag },
+        }, locale), { ...ctx, sendsContent: true, sensitive: [{ effect: "calendarUpdate", target: event.href }], accountId: acct.id });
       },
       run: async (args, ctx) => {
         const { acct, target, changes } = editRequest(args, ctx.chatId);
@@ -707,25 +739,26 @@ function buildCalendarTools(app: CalendarApp): ToolSpec[] {
         const locale = user(ctx.userId).settings.locale;
         if (event.audience.role === "unknown") return { outcome: "refuse", reason: unknownAudience(locale) };
         const notifications = notificationFields(event.audience, true, locale);
-        return reviewDirectAction(ctx.userId, app, "delete", () => ({
-          ...buildSingleActionCard({
-            kind: "delete",
-            app,
-            targetName: appName,
-            actionLabel: event.recurrence ? "Delete the entire recurring series" : "Delete calendar event",
-            account: secretDisplayLabel(acct),
-            // What the calendar itself said this event is, not what the request calls it.
-            args: {
-              event: event.summary || "(no title)",
-              when: event.start,
-              calendar: event.calendarName,
-              event_href: event.href,
-              version: event.etag,
-              ...notifications,
-              ...(event.recurrence ? { scope: "Entire recurring series", recurrence: event.recurrence } : {}),
-            },
-          }, locale),
-        }), { ...ctx, sensitive: [{ effect: "calendarDelete", target: event.href }], accountId: acct.id });
+        return reviewDirectAction(ctx.userId, app, "delete", () => buildEventCard({
+          kind: "delete",
+          app,
+          targetName: appName,
+          action: event.recurrence ? "connector.calendar.deleteAll" : "connector.calendar.delete",
+          account: secretDisplayLabel(acct),
+          // What the calendar itself said this event is, not what the request calls it.
+          event: { title: event.summary || "(no title)", times: event.times, place: event.location, calendar: event.calendarName },
+          series: !!event.recurrence,
+          notified: notifications,
+          details: {
+            event: event.summary || "(no title)",
+            when: event.start,
+            calendar: event.calendarName,
+            event_href: event.href,
+            version: event.etag,
+            ...notifications,
+            ...(event.recurrence ? { scope: "Entire recurring series", recurrence: event.recurrence } : {}),
+          },
+        }, locale), { ...ctx, sensitive: [{ effect: "calendarDelete", target: event.href }], accountId: acct.id });
       },
       run: async (args, ctx) => {
         const acct = changeAccount(args.account);

@@ -9,9 +9,10 @@ import { cn } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { isOnlineOcr } from "@shared/consent-registry";
 import type { ApprovalPart } from "@shared/types";
-import { ChevronRight, X } from "lucide-react";
-import { useId, useState } from "react";
+import { X } from "lucide-react";
+import { useState } from "react";
 import { ApprovalConsent } from "./ApprovalConsent";
+import { ShowEverything } from "./EventReviewCard";
 
 export interface VerifiedWebRequestSummary {
   query?: string;
@@ -86,9 +87,7 @@ export function ApprovalCardBody({
   onTogglePreview?: (id: string) => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(alwaysExpandDetails || part.partial === true || part.verifyDisplayedRequest === true);
   const [inspectedId, setInspectedId] = useState<string | null>(null);
-  const detailsId = useId();
   const verified = extractVerifiedWebRequest(part);
   const lockedOpen = alwaysExpandDetails || part.verifyDisplayedRequest === true;
   const padX = compact ? "" : "px-4";
@@ -293,7 +292,6 @@ export function ApprovalCardBody({
                 <h4 className="text-sm font-medium text-ink">{t("voice.approval.fullRequest")}</h4>
               )}
               <pre
-                id={detailsId}
                 tabIndex={0}
                 className={cn(
                   "mt-1.5 overflow-auto rounded-xl bg-sunken px-3.5 py-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-ink-2",
@@ -304,27 +302,7 @@ export function ApprovalCardBody({
               </pre>
             </>
           ) : (
-            <>
-              <button
-                type="button"
-                aria-expanded={open}
-                aria-controls={detailsId}
-                onClick={() => setOpen((v) => !v)}
-                className="-ml-1 inline-flex min-h-9 items-center gap-1 rounded-lg px-1 text-[0.875rem] font-medium text-ink-2 hover:text-ink"
-              >
-                <ChevronRight className={cn("size-4 transition-transform", open && "rotate-90")} aria-hidden />
-                {open ? t("parts.approval.hideFull") : t("parts.approval.showEverything")}
-              </button>
-              {open && (
-                <pre
-                  id={detailsId}
-                  tabIndex={0}
-                  className="mt-1.5 max-h-80 overflow-auto rounded-xl bg-sunken px-3.5 py-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-ink-2"
-                >
-                  {part.details}
-                </pre>
-              )}
-            </>
+            <ShowEverything text={part.details} startsOpen={part.partial === true} />
           )}
         </div>
       )}

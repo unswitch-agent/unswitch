@@ -200,7 +200,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
   };
 
   return (
-    <div data-decision-view className="chat-view flex h-full min-w-0 bg-bg">
+    <div data-decision-view className="flex h-full min-w-0">
       <div className="flex min-w-0 flex-1 flex-col">
         <header className={cn("flex shrink-0 items-center gap-1", docked ? "h-11 px-1" : "h-14 px-3")}>
           {!docked && <NavToggle />}

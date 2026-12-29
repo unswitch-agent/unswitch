@@ -1031,6 +1031,81 @@ describe("the Inbox page", () => {
     assert.ok(!main().includes("Nothing found"), "it doesn't claim there is nothing");
   });
 
+  it("finds what is on this computer while typing, and keeps it when an account can't be asked", async t => {
+    const kept = t.mock.method(pageApi, "searchKept", async query => ({ found: [{ ...known("imap-mail"), messages: "invoice".startsWith(query) ? [at("here-2", "Rui", "Invoice"), at("here-3", "Bo", "Your stay", { preview: "The invoice is attached." })] : [] }] }));
+    const search = t.mock.method(pageApi, "search", async () => ({ found: [{ ...known("imap-mail"), messages: [], problem: true }] }));
+    const change = t.mock.method(pageApi, "changeMail", async () => ({ ok: true }));
+    await mailbox(t, [at("here-1", "Ana", "Dinner"), at("here-2", "Rui", "Invoice")]);
+    await until(() => main().includes("Invoice"), "the inbox is shown");
+    const field = $('#main input[aria-label="Search mail"]'), shown = () => all("#main [data-message]").map(node => node.dataset.message).sort();
+    await type(field, "inv");
+    assert.deepEqual(shown(), ["here-2"], "the list on screen follows each letter");
+    await until(() => main().includes("Your stay"), "the rest comes a moment later");
+    assert.deepEqual(shown(), ["here-2", "here-3"], "a message in both is there once");
+    assert.ok(main().includes("2 found on this computer. Press Enter to look further back."));
+    assert.equal(here(".composer-about").textContent, "“inv”, 2 messages");
+    await type(field, "invoice");
+    assert.deepEqual(shown(), ["here-2", "here-3"], "nothing jumps while the next letters are looked up");
+    await until(() => kept.mock.calls.at(-1).arguments[0] === "invoice", "they are looked up too");
+    assert.equal(search.mock.callCount(), 0, "no account was asked");
+    await act(async () => field.form.requestSubmit());
+    await until(() => main().includes("Couldn’t search"), "the account doesn't answer");
+    assert.deepEqual([shown(), main().includes("2 messages found")], [["here-2", "here-3"], true], "what is here stays");
+    await openRow("Your stay");
+    await press("Delete", $("#main .uc-reader"));
+    assert.deepEqual([plain(change.mock.calls[0].arguments[0].refs), shown()], [[JSON.stringify(["INBOX", "here-3", "7"])], ["here-2"]]);
+    await type(field, "zebra");
+    await until(() => main().includes("Nothing on this computer matches"), "it says so");
+  });
+
+  it("keeps a message that is only in the list when its account can't be searched, unless it is deleted meanwhile", async t => {
+    let answer;
+    t.mock.method(pageApi, "searchKept", async () => ({ found: [{ ...known("gmail"), messages: [] }] }));
+    t.mock.method(pageApi, "search", () => new Promise(resolve => { answer = resolve; }));
+    t.mock.method(pageApi, "changeMail", async () => ({ ok: true }));
+    await inbox(t, { connections: connections({ gmail: "ready" }), pages: mail(box("gmail", [["Rui", "Invoice"], ["Bo", "Invoice again"], ["Ana", "Dinner"]].map(([from, subject], i) => post(`only-${i + 1}`, from, subject, { ref: `msg_fixture_000${i + 1}` })))) });
+    await until(() => main().includes("Dinner"), "the inbox is shown");
+    const field = $('#main input[aria-label="Search mail"]'), shown = () => all("#main [data-message]").map(node => node.dataset.message).sort();
+    await type(field, "invoice");
+    await act(async () => field.form.requestSubmit());
+    assert.deepEqual(shown(), ["only-1", "only-2"], "both stay while the account is asked");
+    const row = all("#main .uc-inbox-list li").find(node => node.textContent.includes("Invoice again"));
+    await act(async () => named("Delete", row).click());
+    assert.deepEqual(shown(), ["only-1"]);
+    await act(async () => answer({ found: [{ ...known("gmail"), messages: [], problem: true }] }));
+    await until(() => main().includes("Couldn’t search"), "the account doesn't answer");
+    assert.deepEqual([shown(), main().includes("1 message found")], [["only-1"], true]);
+  });
+
+  it("sets how much mail of an account is kept here, and says what more of it costs", async t => {
+    const gmail = { ...known("gmail"), amount: 50, count: 1, bytes: 0, done: true };
+    let now = [{ ...known("imap-mail"), amount: 2_000, count: 1_234, bytes: 40_000_000 }, gmail];
+    t.mock.method(pageApi, "kept", async () => ({ kept: now }));
+    const keep = t.mock.method(pageApi, "keep", async (account, amount) => { now = now.map(item => item.app === account.app ? { ...item, amount, count: 500, done: true } : item); return { kept: now }; });
+    await inbox(t, { connections: connections({ "imap-mail": "ready", gmail: "ready" }), pages: mail(box("imap-mail", [at("keep-1", "Ana", "Dinner")]), box("gmail", [post("keep-2", "Bo", "Lunch")])) });
+    await until(() => main().includes("1,235 messages are kept on this computer."), "the end of the inbox says how much is here");
+    await press("Keep more");
+    const parts = () => all('button[aria-expanded]', dialog()).filter(node => node.textContent.includes("Keep on this computer"));
+    await until(() => parts().length === 2, "each account has its own");
+    assert.match(parts()[0].textContent, /1,234 messages here, 38\.1 MB\. More are on their way while Unswitch is open\./);
+    await act(async () => parts()[1].click());
+    const options = () => all('[role="radio"]', dialog());
+    assert.deepEqual(options().map(node => [node.textContent, node.getAttribute("aria-checked")]), [
+      ["Newest 50Only the list is kept, with the text of messages you opened.", "true"], ["Newest 500About 15.3 MB", "false"], ["Newest 2,000About 61.0 MB", "false"], ["Newest 10,000About 305.2 MB", "false"], ["EverythingUp to 100,000 messages", "false"]]);
+    assert.match(dialog().textContent, /Every 10 messages take one request to Composio, which can count against your plan there\./);
+    assert.match(dialog().textContent, /Encrypted, without attachments\./);
+    await act(async () => options()[1].click());
+    assert.deepEqual(plain(keep.mock.calls.map(call => call.arguments)), [[known("gmail"), 500]]);
+    await until(() => options()[1].getAttribute("aria-checked") === "true", "the choice shows");
+    keep.mock.mockImplementation(async () => { throw new Error("offline"); });
+    await act(async () => options()[4].click());
+    await until(() => dialog().textContent.includes("This couldn’t be changed. Try again."), "a failure is said");
+    assert.equal(options()[1].getAttribute("aria-checked"), "true");
+    await act(async () => parts()[1].click());
+    await act(async () => parts()[0].click());
+    assert.ok(!dialog().textContent.includes("Composio"), "a direct account costs nothing");
+  });
+
   it("makes a task of an email, and leads from the task back to it", async t => {
     const mail = "<msg_fixture_0001@example.test>";
     t.mock.method(pageApi, "openMessage", async () => ({ text: "Shall we?", messageId: mail, links: [], files: [] }));

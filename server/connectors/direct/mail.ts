@@ -6,11 +6,13 @@ import type { Submitted } from "../../broker/mail-submission.ts";
 import type { ReadMailBatchEntry, ReadMailBodyResult, downloadMailPart } from "../../broker/direct-mail-transport.ts";
 import { formatRecipients } from "../../../shared/mail-address.ts";
 import { type MailPlacement, type searchMessages } from "./imap-operations.ts";
+import { readKeptMail, searchKeptMail } from "./kept-answers.ts";
 import { messageIdentity, placementQuery, sendFileIds, submissionContent } from "./mail-authorization.ts";
 import {
   type DirectMailAppId,
   MAIL_PROFILES,
   MAIL_TOO_LARGE,
+  mailUnconfirmed,
   MAX_MAIL_READ_BATCH,
   normalizeImapError,
   parseReadUids,
@@ -77,12 +79,15 @@ export function explainMailError(app: DirectMailAppId, err: unknown, verifying =
     // Return one uniform message for loopback socket/TLS/protocol errors so Bridge setup cannot act as a local port oracle.
     return new Error("Could not connect to Proton Mail Bridge on the configured local address. Make sure Proton Mail Bridge is running and check its IMAP/SMTP ports and TLS settings.");
   }
-  if (/econnrefused|ehostunreach|enotfound|etimedout|timeout/.test(lower)) {
+  if (/econnrefused|econnreset|ehostunreach|enetunreach|enetdown|enotfound|eai_again|etimedout|timeout/.test(lower)) {
     return new Error(`Could not reach ${MAIL_PROFILES[app].name}. Check your internet connection and try again.`);
   }
   const firstLine = raw.split("\n")[0].slice(0, 300).trim();
   return new Error(firstLine ? wrapUntrusted("mail-error", firstLine, MAIL_PROFILES[app].name) : `${MAIL_PROFILES[app].name} reported a problem.`);
 }
+
+/** The server was not reached, or broke off. Someone who said no, or a sign-in that ended, is something else. */
+const gaveNoAnswer = (err: unknown) => err instanceof Error && (err.message === mailUnconfirmed || /^Could not (?:reach|connect to) /.test(err.message));
 
 async function brokerMailOp<T>(
   app: DirectMailAppId,
@@ -90,6 +95,7 @@ async function brokerMailOp<T>(
   op: string,
   args: Record<string, unknown> = {},
   signal?: AbortSignal,
+  kept?: true,
 ): Promise<T> {
   try {
     return await getBrokerClient().call<T>("direct.mailOp", {
@@ -98,11 +104,21 @@ async function brokerMailOp<T>(
       connectedAt: secret.connectedAt,
       op,
       args,
+      ...(kept ? { kept } : {}),
     }, { signal });
   } catch (err) {
     throw explainMailError(app, err);
   }
 }
+
+/**
+ * The answer is on this computer. The vault still decides whether this chat may have it, just as if it came from the server.
+ * It is only asked once the answer is certain, because one approval covers one read.
+ */
+const mayUseKept = (app: DirectMailAppId, account: DirectAccountSecret, op: "search" | "read" | "readBatch", args: Record<string, unknown>, signal?: AbortSignal) =>
+  brokerMailOp<true>(app, account, op, args, signal, true);
+
+const ago = (at: number) => { const minutes = Math.round((Date.now() - at) / 60_000); return minutes < 1 ? "less than a minute ago" : minutes < 60 ? `${minutes} min ago` : `at ${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`; };
 
 /** The broker verifies IMAP and, for new IMAP/SMTP accounts, authenticated submission before saving. */
 export async function verifyDirectMailAccount(app: DirectMailAppId, secret: DirectAccountSecret): Promise<void> {
@@ -313,7 +329,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         }
         return reviewDirectAction(ctx.userId, app, null, undefined, { ...ctx, accountId, searchArgs: args });
       },
-      run: async (args, ctx) => {
+      run: async (args, ctx, signal) => {
         const accounts = resolveDirectAccounts(app, profile.name, args.account);
         const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
         let totalFound = 0;
@@ -322,8 +338,24 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         const sections: string[] = [];
         const accountEvidence: { source: string; text: string }[] = [];
 
+        const search = async (acct: DirectAccountSecret): Promise<{ items: Awaited<ReturnType<typeof searchMessages>>; note?: string }> => {
+          const kept = await searchKeptMail(ctx.userId, app, acct, args);
+          if (kept) {
+            await mayUseKept(app, acct, "search", args, signal);
+            return { items: kept.items, note: `From the encrypted copy on this computer, checked ${ago(kept.checkedAt)}.` };
+          }
+          try {
+            return { items: await brokerMailOp(app, acct, "search", args, signal) };
+          } catch (err) {
+            const old = gaveNoAnswer(err) && !signal?.aborted ? await searchKeptMail(ctx.userId, app, acct, args, true) : undefined;
+            if (!old) throw err;
+            await mayUseKept(app, acct, "search", args, signal);
+            return { items: old.items, note: `The mail server gave no answer. This is from the encrypted copy on this computer, last checked ${ago(old.checkedAt)}, so newer or older messages can be missing. Say so.` };
+          }
+        };
+
         for (const acct of accounts) {
-          const items = await brokerMailOp<Awaited<ReturnType<typeof searchMessages>>>(app, acct, "search", args);
+          const { items, note } = await search(acct);
           for (const item of items) citationKeys.push(item.uidValidity ? JSON.stringify([folder, item.uidValidity, item.uid]) : "");
           if (folder.toUpperCase() === "INBOX") {
             for (const item of items) {
@@ -343,7 +375,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
                 )
                 .join("\n")
             : "(no matching messages)";
-          const section = header + body;
+          const section = `${header}${note ? `${note}\n` : ""}${body}`;
           sections.push(section);
           accountEvidence.push({ source: sourceForAccount(app, acct.id), text: section });
         }
@@ -389,7 +421,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
           searchArgs: typeof args.folder === "string" && args.folder.trim() ? { folder: args.folder } : undefined,
         });
       },
-      run: async (args, ctx) => {
+      run: async (args, ctx, signal) => {
         const acct = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true })[0];
         const uids = parseReadUids(args);
         const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
@@ -414,16 +446,20 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
           ].join("\n");
         };
 
+        const kept = await readKeptMail(ctx.userId, app, acct, folder, uids, args.uid_validity);
         if (uids.length === 1) {
-          const uid = uids[0]!;
-          const parsed = await brokerMailOp<ReadMailBodyResult>(app, acct, "read", { folder, uid, uid_validity: args.uid_validity });
+          const uid = uids[0]!, wanted = { folder, uid, uid_validity: args.uid_validity }, [held] = kept ?? [];
+          if (held) await mayUseKept(app, acct, "read", wanted, signal);
+          const parsed = held?.message ?? await brokerMailOp<ReadMailBodyResult>(app, acct, "read", wanted, signal);
           const text = formatReadMessage(uid, parsed, 60_000, "[Message truncated at 60,000 characters.]");
           touchDirectUsed(ctx.userId, app);
           return { text: wrapUntrusted("mail", text, profile.name), summary: `Read message in ${profile.name}`,
             citationKeys: parsed.uidValidity ? [JSON.stringify([folder, parsed.uidValidity, uid])] : [] };
         }
 
-        const batch = await brokerMailOp<ReadMailBatchEntry[]>(app, acct, "readBatch", { folder, uids, uid_validity: args.uid_validity });
+        const wanted = { folder, uids, uid_validity: args.uid_validity };
+        if (kept) await mayUseKept(app, acct, "readBatch", wanted, signal);
+        const batch: ReadMailBatchEntry[] = kept ?? await brokerMailOp<ReadMailBatchEntry[]>(app, acct, "readBatch", wanted, signal);
         const citationKeys: string[] = [];
         let okCount = 0;
         const sections = batch.map((entry) => {

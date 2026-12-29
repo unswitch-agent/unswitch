@@ -1,76 +1,22 @@
 // The Inbox page reads mail by itself: no model, no chat and no schedule. These checks follow one signed click to the
 // vault and back, and make sure neither the permission nor the mail goes any further than the page.
 import assert from "node:assert/strict";
-import { it, type TestContext } from "node:test";
-import { Hono } from "hono";
+import { it } from "node:test";
 import { getBrokerClient, withChatDispatch, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
-import { DirectAccounts } from "../server/broker/direct-accounts.ts";
 import { PERSON_REQUIRED } from "../server/broker/protocol.ts";
 import { removeDirectAccountAsync } from "../server/connectors/direct/index.ts";
-import { syncDirectAccountsFromBroker, syncDirectConnections } from "../server/connectors/direct/store.ts";
 import type { HostedRead } from "../server/pages/hosted.ts";
 import { hostedMail, hostedMessage } from "../server/pages/hosted-mail.ts";
 import { refreshInbox } from "../server/pages/inbox.ts";
-import { noticeChange } from "../server/pages/noticed-changes.ts";
 import { forgetDisconnected, shownPages } from "../server/pages/shown-accounts.ts";
-import { pageRoutes } from "../server/routes/pages.ts";
-import { sessionRoutes } from "../server/routes/session.ts";
-import { PORT, sameOriginOnly, sessionOnly } from "../server/security/gate.ts";
-import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { LOCAL_USER, user } from "../server/store/db.ts";
 import { buildTileTools } from "../server/tiles/tools.ts";
-import { type FolderPage, type InboxPage, type InboxSource, type MailFound, type OpenMessage, type PageAccount, pageMessages, type PageMessage, sameMailboxTwice } from "../shared/pages.ts";
-import type { DispatchPermissions } from "../shared/dispatch-permissions.ts";
-import { startTestBroker } from "./helpers/broker-harness.ts";
-import { pairTestBrowser } from "./helpers/signed-request.ts";
-
-const at = Date.parse("2026-12-24T08:00:00Z");
-const row = (uid: number, over: object = {}) => ({ uid, uidValidity: "7", receivedAt: at + uid * 60_000, date: "", from: `Ana Sousa <ana@example.test>`, subject: "Dinner " + uid, unread: uid === 2, flagged: false, messageId: `<msg_fixture_000${uid}@example.test>`, ...over });
-const body = (over: object = {}) => ({ from: "", to: "reader@example.test", cc: "", subject: "", date: "", messageId: "", text: "Shall we meet at eight?", html: "", attachments: [], uidValidity: "7", ...over });
-
-async function fixture(t: TestContext) {
-  resetUser(LOCAL_USER);
-  const cards: string[] = [];
-  let verdict: "deny" | "once" = "deny";
-  const broker = startTestBroker({ reviewPermissionForTest: async p => { cards.push(p.category); return verdict; } });
-  t.after(() => { broker.close(); resetUser(LOCAL_USER); });
-  broker.client.onAnswer(noticeChange);
-  broker.broker["transactions"].grants.revoke();
-  const enroll = (email: string) => broker.client.call<{ id: string; connectedAt: number }>("direct.upsertAccount",
-    { app: "imap-mail", imapHost: "in.example.test", smtpHost: "out.example.test", email, password: "fixture-password" });
-  const first = await enroll("reader@example.test"), second = await enroll("other@example.test");
-  assert.ok(await syncDirectAccountsFromBroker());
-  syncDirectConnections(LOCAL_USER, "imap-mail");
-  const asked: { op: unknown; account: unknown; args: unknown }[] = [], ahead: { account: unknown; args: unknown }[] = [];
-  let answer: (op: string, account: string) => unknown = op => op === "read" ? body() : [row(2), row(1)];
-  t.mock.method(DirectAccounts.prototype, "directMailOp", async (params: Record<string, unknown>) => {
-    if (params.op === "readBatch") {
-      ahead.push({ account: params.accountId, args: params.args });
-      const { uids } = params.args as { uids: number[] };
-      return uids.map(uid => uid === 1 ? { uid, ok: false, error: "Message unavailable." } : { uid, ok: true, message: body({ text: "Read ahead " + uid }) });
-    }
-    asked.push({ op: params.op, account: params.accountId, args: params.args });
-    return answer(String(params.op), String(params.accountId));
-  });
-  const app = new Hono();
-  app.use("/api/*", sameOriginOnly);
-  app.use("/api/*", sessionOnly);
-  app.route("/api", sessionRoutes).route("/api", pageRoutes);
-  const browser = await pairTestBrowser(app, "http://127.0.0.1:" + PORT, broker.broker.mintPairingToken());
-  const send = (path: string, method = "GET", data?: object) => browser.request("/api/" + path, { method, ...(data ? { headers: { "content-type": "application/json" }, body: JSON.stringify(data) } : {}) });
-  const known = ({ id, connectedAt }: { id: string; connectedAt: number }): PageAccount => ({ app: "imap-mail", accountId: id, connectedAt });
-  const show = async (accounts: PageAccount[], on = true, page = "inbox") => {
-    const response = await send(`pages/${page}/accounts`, "PUT", { accounts, show: on });
-    return { status: response.status, page: await response.json() as InboxPage };
-  };
-  const open = async (id: string) => { const response = await send("pages/inbox/messages/" + id); return { status: response.status, message: await response.json() as OpenMessage }; };
-  const saved = async () => (await broker.client.call<DispatchPermissions>("permissions.list")).saved;
-  return { broker, cards, asked, ahead, first: known(first), second: known(second), send, show, open, saved, allow: () => { verdict = "once"; }, answers: (next: typeof answer) => { answer = next; } };
-}
+import { type FolderPage, type InboxSource, type MailFound, type PageAccount, pageMessages, type PageMessage, sameMailboxTwice } from "../shared/pages.ts";
+import { at, body, inboxFixture, row, until } from "./helpers/inbox-page.ts";
 
 it("blames the account only when its sign-in is refused, not for one message, folder or search", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   f.allow();
-  // The fixture never has the text of this one ahead of time.
   const id = (await f.show([f.first])).page.sources[0]!.messages[1]!.id;
   const failures = async () => {
     const looks = [`messages/${id}`, `messages/${id}/files/2`].map(path => f.send("pages/inbox/" + path));
@@ -90,7 +36,7 @@ it("blames the account only when its sign-in is refused, not for one message, fo
 });
 
 it("shows a mailbox after one signed click, without a model, a chat or a schedule", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   const model = t.mock.method(f.broker.broker["piModels"], "completeSimple", async () => ({}));
   const { status, page } = await f.show([f.first]);
   assert.equal(status, 200);
@@ -106,7 +52,7 @@ it("shows a mailbox after one signed click, without a model, a chat or a schedul
 });
 
 it("opens a message once, and hides nothing in it from the person", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   const { page } = await f.show([f.first]);
   const id = page.sources[0]?.messages[1]?.id ?? "";
   const token = "https://shop.example.com/confirm?token=" + "a1B2".repeat(12);
@@ -132,7 +78,7 @@ it("opens a message once, and hides nothing in it from the person", { timeout: 2
 });
 
 it("never lets the page write, send, look elsewhere or reach a model", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   await f.show([f.first]);
   const as = (task: string, op: string, account = f.first, args: object = {}) => withScheduledDispatch(task + "." + "a".repeat(64), true,
     () => withProviderDispatch(() => {}, undefined, () => getBrokerClient().call("direct.mailOp", { ...account, op, args }), () => op === "send" ? "send" : op === "update" ? "write" : "read", true));
@@ -157,7 +103,7 @@ it("never lets the page write, send, look elsewhere or reach a model", { timeout
 });
 
 it("saves which accounts to show in the profile, and never the mail itself", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   await f.show([f.first]);
   assert.equal(shownPages(user(LOCAL_USER)).inbox.sources[0]?.messages.length, 2);
   assert.deepEqual(user(LOCAL_USER).pages?.inbox, [f.first]);
@@ -172,7 +118,7 @@ it("saves which accounts to show in the profile, and never the mail itself", { t
 });
 
 it("forgets the mail with its permission or its account, and says why something is missing", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   await f.show([f.first, f.second]);
   f.answers((_op, account) => { if (account === f.first.accountId) throw new Error("Mail authentication failed."); return [row(3)]; });
   const sources = (await refreshInbox(LOCAL_USER, { force: true })).sources;
@@ -190,7 +136,7 @@ it("forgets the mail with its permission or its account, and says why something 
 });
 
 it("asks again after a minute, longer after each failure, or when told to", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   await f.show([f.first]);
   const looks = () => f.asked.length;
   assert.equal(looks(), 1);
@@ -209,33 +155,8 @@ it("asks again after a minute, longer after each failure, or when told to", { ti
   assert.deepEqual((await later(15)).sources.map(({ problem, messages }) => [problem, messages]), [[undefined, []]]);
 });
 
-const until = async (ready: () => boolean) => { for (let turn = 0; turn < 200 && !ready(); turn++) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(ready()); };
-
-it("reads the newest messages ahead when the page opens, and leaves them alone on Start", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
-  f.answers(() => Array.from({ length: 30 }, (_, index) => row(30 - index)));
-  const { page } = await f.show([f.first]);
-  await until(() => f.ahead.length === 2);
-  assert.deepEqual(f.ahead.map(item => (item.args as { uids: number[] }).uids), [[30, 29, 28, 27, 26, 25, 24, 23, 22, 21], [20, 19, 18, 17, 16, 15, 14, 13, 12, 11]]);
-  const looks = f.asked.length;
-  assert.match((await f.open(page.sources[0]!.messages[3]!.id)).message.text, /Read ahead 27/);
-  assert.equal(f.asked.length, looks, "no request for a message that was read ahead");
-  await f.send("pages/inbox/refresh", "POST", { force: true });
-  await until(() => f.asked.length === looks + 1);
-  assert.equal(f.ahead.length, 2, "what is known is not read again");
-  f.answers(() => [row(31), row(30)]);
-  await f.send("pages/inbox/refresh", "POST", { force: true, seen: "start" });
-  await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(f.ahead.length, 2);
-  // The text of the first one never comes. It is asked for once, and then waits for someone to open it.
-  f.answers(() => [row(1)]);
-  for (let turn = 0; turn < 3; turn++) await f.send("pages/inbox/refresh", "POST", { force: true });
-  await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(f.ahead.length, 3);
-});
-
 /** As the assistant does it, once the person said yes. */
-const assistant = (f: Awaited<ReturnType<typeof fixture>>, account: PageAccount, op: string, args: object, task?: string) => {
+const assistant = (f: Awaited<ReturnType<typeof inboxFixture>>, account: PageAccount, op: string, args: object, task?: string) => {
   f.allow();
   const work = () => withProviderDispatch(() => {}, undefined, () => getBrokerClient().call("direct.mailOp", { ...account, op, args }), () => op === "send" ? "send" : "write");
   return task ? withScheduledDispatch(task + "." + "a".repeat(64), false, work) : withChatDispatch("chat_fixture", work);
@@ -243,7 +164,7 @@ const assistant = (f: Awaited<ReturnType<typeof fixture>>, account: PageAccount,
 const subjects = () => shownPages(user(LOCAL_USER)).inbox.sources.map(({ messages }) => messages.map(message => message.subject));
 
 it("looks again in a moment when mail was changed here or by the assistant, and only at what is shown", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   const { page } = await f.show([f.first]);
   const searches = () => f.asked.filter(item => item.op === "search").map(item => item.account);
   const later = row(3);
@@ -263,7 +184,7 @@ it("looks again in a moment when mail was changed here or by the assistant, and 
 });
 
 it("does not bring back what was just archived, in the inbox or in a folder", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   const { page } = await f.show([f.first]);
   const folder = async (more: object) => { const response = await f.send("pages/inbox/folder", "POST", { account: f.first, folder: "Work", ...more }); return await response.json() as FolderPage; };
   f.answers(() => [row(2), row(1)]);
@@ -290,7 +211,7 @@ it("does not bring back what was just archived, in the inbox or in a folder", { 
 });
 
 it("opens a known folder at once and looks again behind it", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   await f.show([f.first]);
   const folder = async (kept: boolean) => await (await f.send("pages/inbox/folder", "POST", { account: f.first, folder: "Work", kept })).json() as FolderPage;
   const first = await folder(true);
@@ -303,7 +224,7 @@ it("opens a known folder at once and looks again behind it", { timeout: 20_000 }
 });
 
 it("searches every account, or the folder that is open", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   await f.show([f.first, f.second]);
   f.asked.length = 0;
   let searched = 0;
@@ -327,7 +248,7 @@ it("searches every account, or the folder that is open", { timeout: 20_000 }, as
 });
 
 it("still opens what an earlier search found, whichever answer came last", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   f.allow();
   await f.show([f.first]);
   const held = new Map<string, () => void>(), uids: Record<string, number> = { slow: 11, quick: 12 };
@@ -344,14 +265,14 @@ it("still opens what an earlier search found, whichever answer came last", { tim
   held.get("slow")!();
   for (const id of [quick, await slow]) assert.equal((await f.open(id)).status, 200);
   // Another window goes on looking. What it finds takes the place of the oldest search in the end.
-  for (const uid of [21, 22, 23]) await search(String(uid));
+  for (const uid of [21, 22, 23, 24, 25, 26, 27]) await search(String(uid));
   assert.deepEqual([(await f.open(quick)).status, (await f.open(await slow)).status], [404, 200]);
   await f.show([f.first], false);
   assert.equal((await f.open(await slow)).status, 404, "nothing opens once the account is hidden");
 });
 
 it("finds the email a task links to: the one it has read, or else wherever the accounts keep it", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   await f.show([f.first, f.second]);
   const linked = async (messageId: unknown) => { const response = await f.send("pages/inbox/linked", "POST", { messageId }); return { status: response.status, found: (await response.json() as { found?: MailFound[] }).found ?? [] }; };
   const id = "<msg_fixture_0002@example.test>";
@@ -374,9 +295,9 @@ it("finds the email a task links to: the one it has read, or else wherever the a
 });
 
 it("shows how a message starts, its star and its files, and asks for the words of each one only once", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   f.answers(() => [
-    row(2, { flagged: true, files: 2, preview: "[https://news.example.com/a?token=" + "a1B2".repeat(9) + "]\n\u034F \u200C\n==========\nTen small   museums (https://news.example.com/b) worth a detour" }),
+    row(2, { flagged: true, files: 2, preview: "<!--[if !mso]><!-->[https://news.example.com/a?token=" + "a1B2".repeat(9) + "]\n\u034F \u200C\n==========\nTen small   museums (https://news.example.com/b) worth<!--<![endif]--> a detour <!--[if ms" }),
     row(1, { files: 0, preview: "https://news.example.com/only" })]);
   const shown = (page: { messages: PageMessage[] } | undefined) => page?.messages.map(({ subject, starred, files, preview }) => [subject, starred, files, preview]);
   const first = [["Dinner 2", true, 2, "Ten small museums worth a detour"], ["Dinner 1", undefined, undefined, undefined]];
@@ -395,7 +316,7 @@ it("shows how a message starts, its star and its files, and asks for the words o
 });
 
 it("does not let a sender pass for someone else, and names what is missing", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   f.answers(() => [row(1, { from: `"billing@bank.example" <x@other.example.test>` }), row(2, { from: "(unknown sender)", subject: "(no subject)" }), row(3, { from: "Ana\u202E Sousa\n <ana@example.test>", subject: " A\u200B  long\tday " })]);
   const [source] = (await f.show([f.first])).page.sources;
   assert.deepEqual(source?.messages.map(({ from, address, subject }) => [from, address, subject]), [
@@ -436,7 +357,7 @@ it("reads Gmail and Outlook through the connection the person already has", asyn
 });
 
 it("keeps an Outlook choice for the inbox away from its calendar", { timeout: 20_000 }, async t => {
-  const f = await fixture(t);
+  const f = await inboxFixture(t);
   f.broker.vault.writeBlob("composio:oauth", { brokerEnrollment: "fixture" });
   t.after(() => f.broker.vault.writeBlob("composio:oauth", undefined));
   const sent: string[] = [];

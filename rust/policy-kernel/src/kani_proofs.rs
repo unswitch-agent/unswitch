@@ -372,6 +372,18 @@ fn proof_host_write_office_binary_guarded() {
     assert!(out != HostWriteCoreOutcome::Allow && out != HostWriteCoreOutcome::Ask);
 }
 
+#[kani::proof]
+fn proof_host_write_unverified_office_never_saved() {
+    let mut flags = kani_any_flags();
+    flags.directory = false;
+    flags.ext_is_office_binary = true;
+    flags.has_content = true;
+    flags.note_content_safe = false;
+
+    let out = decide_host_write_policy_core(&flags);
+    assert!(out != HostWriteCoreOutcome::Allow && out != HostWriteCoreOutcome::Ask);
+}
+
 fn kani_any_action_kind_non_opt() -> ActionKind {
     let idx: u8 = kani::any();
     kani::assume(idx < 5);

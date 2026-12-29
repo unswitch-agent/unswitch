@@ -8,6 +8,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { guestCacheKey } from "../scripts/guest-cache-key.mjs";
 import { BUILD_SOURCE_INPUTS } from "../server/guest/build-inputs.mjs";
+import { CUDA_INPUTS } from "../scripts/reuse-cuda-archive.mjs";
 import { CUDA_LIBRARIES } from "../shared/cuda-runner.mjs";
 import { supportsNode } from "../shared/node-support.mjs";
 
@@ -80,6 +81,20 @@ test("guest caches expire when only toolchain pins change", t => {
   writeFileSync(join(root, pinFile), JSON.stringify({ ...pins, rust: { version: "0.0.1" } }, null, 2) + "\n");
   assert.notEqual(initial, guestCacheKey(root));
   for (const workflow of [release, guest]) assert.match(workflow, /node scripts\/guest-cache-key\.mjs/);
+});
+
+test("main keeps the Linux model program that a release restores", () => {
+  // A cache is found only under the same key and path, and a tag finds only the caches of main besides its own.
+  const [restore, save] = ["restore", "save"].map(kind => parse(guest).runs.steps
+    .find(step => step.uses?.startsWith("actions/cache/" + kind + "@") && step.with.path.endsWith("/local-llm.tgz")));
+  const wanted = parse(release).jobs["build-platform"].steps.find(step => step.id === "local-llm-cache");
+  assert.deepEqual(restore.with, wanted.with);
+  assert.deepEqual(save.with, wanted.with);
+  const build = parse(guest).runs.steps.find(step => step.run?.includes("npm run build:local-llm"));
+  assert.match(build.run, /tar -czf "\$RUNNER_TEMP\/local-llm\.tgz" -C server\/local-llm\/build llama-server llama\.cpp-LICENSE$/m);
+  for (const step of [restore, build, save]) {
+    assert.ok(step.if.startsWith("runner.os == 'Linux' && github.ref == 'refs/heads/main'"), step.name);
+  }
 });
 
 test("nothing is published unless every policy check ran and passed", () => {
@@ -159,6 +174,24 @@ test("publication requires same-ref CI, verified helper components and installer
   const cuda = jobs["build-cuda"];
   assert.equal(cuda["runs-on"], "ubuntu-24.04");
   assert.equal(cuda.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).with.name, "release-cuda-linux-x64");
+  // Without a clear answer that the last archive can be reused, it is built.
+  const cudaStep = start => cuda.steps.find(step => step.name?.startsWith(start));
+  const reuse = cudaStep("Reuse the latest release's CUDA archive");
+  assert.ok(reuse["continue-on-error"] && reuse.run.includes("node scripts/reuse-cuda-archive.mjs"));
+  for (const [start, reused, hit, runs] of [
+    ["Restore", "true", undefined, false], ["Restore", undefined, undefined, true],
+    ["Build", "true", undefined, false], ["Build", undefined, "true", false], ["Build", undefined, undefined, true], ["Build", undefined, "false", true],
+    ["Save", "true", undefined, false], ["Save", undefined, "true", false], ["Save", undefined, undefined, true],
+  ]) {
+    const { if: condition } = cudaStep(start + " CUDA local-llm archive");
+    const steps = { [reuse.id]: { outputs: { reused } }, "cuda-cache": { outputs: { "cache-hit": hit } } };
+    assert.equal(runInNewContext(condition.replaceAll(/steps\.([\w-]+)\.outputs\.([\w-]+)/g, 'steps["$1"].outputs["$2"]'), { steps }), runs, [start, reused, hit].join());
+  }
+  // The cached archive and the reused one stand for the same files.
+  for (const start of ["Restore", "Save"]) {
+    const [, files] = /hashFiles\((.*)\)/.exec(cudaStep(start + " CUDA local-llm archive").with.key);
+    assert.deepEqual(files.split(", ").map(file => file.slice(1, -1)), CUDA_INPUTS);
+  }
   const cudaBuild = read("packaging/linux/build-cuda-runner.sh");
   assert.match(cudaBuild, /^IMAGE="nvidia\/cuda@sha256:[a-f0-9]{64}"$/m);
   // The libraries carry their major version in their names, so the toolkit cannot move on without them.
