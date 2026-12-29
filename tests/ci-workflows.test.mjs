@@ -560,6 +560,10 @@ test("protected checks retain full platform coverage and independent retry bound
     assert.ok(commands(name).some(cmd => cmd.endsWith("scripts/smoke-guest.mjs")));
   }
   assert.ok(commands("static-analysis").includes("npm audit --audit-level=high"));
+  // Without this variable, both files leave their Chrome tests out and still pass.
+  for (const check of ["check:typography", "check:google-sign-in"]) {
+    assert.ok(commands("static-analysis").includes("UNSWITCH_TEST_CHROME=1 npm run " + check), check);
+  }
   assert.ok(commands("approval-regressions").includes("npm run check:authorization-mutations"));
   assert.ok(commands("package-macos").some(cmd => cmd.includes("codesign --verify")));
   assert.ok(jobs.wsl.steps.some(step => step.if === "inputs.release" && step.run?.endsWith("scripts/smoke-wsl-release.mjs")));

@@ -22,6 +22,7 @@ test("only the registered owners can modify live permission fields", (t) => {
       resolvedFields.has("Memory.pinned") &&
       resolvedFields.has("Memory.always") &&
       resolvedFields.has("UserState.pluginSettings") &&
+      resolvedFields.has("UserState.connections") &&
       resolvedFields.has("CustomMcpServer.enabled"),
     "the compiler resolved live permission records",
   );

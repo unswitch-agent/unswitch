@@ -393,6 +393,32 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     );
   });
 
+  it("lets only the connection owner replace, add or remove saved connections", (t) => {
+    const header = 'import type { Connection, UserState } from "../store/db.ts";\ndeclare const commitPermission: (target: UserState, update: Partial<UserState>) => void;\n';
+    const writes = [
+      'export function all(state: UserState) { state.connections = state.connections.map(conn => ({ ...conn, access: "write" })); }',
+      'export function one(state: UserState, conn: Connection) { state.connections[0] = { ...conn, access: "write" }; }',
+      "export function add(state: UserState, conn: Connection) { state.connections.push(conn); }",
+      "export function remove(state: UserState) { state.connections.splice(0, 1); }",
+      "export function assign(state: UserState, connections: Connection[]) { Object.assign(state, { connections }); }",
+      "export function commit(state: UserState, connections: Connection[]) { commitPermission(state, { connections }); }",
+    ];
+    const reads = [
+      'export const writable = (state: UserState) => state.connections.filter(conn => conn.access === "write").map(conn => ({ ...conn }));',
+      "export const sorted = (state: UserState) => [...state.connections].sort((a, b) => a.app.localeCompare(b.app));",
+    ];
+    const dir = setupFixtureRepo({
+      "server/store/db.ts": "export interface Connection { app: string; access: string }\nexport interface UserState { connections: Connection[] }\n",
+      "server/routes/rogue.ts": header + [...writes, ...reads].join("\n"),
+      "server/connectors/connection-permissions.ts": header + writes.join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const found = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations
+      .filter((v) => v.rule === "permission-ownership" && v.message.includes("UserState.connections"));
+    assert.deepEqual([...new Set(found.map((v) => `${v.file}:${v.line}`))], writes.map((_, i) => `server/routes/rogue.ts:${i + 3}`));
+  });
+
   it("enforces no-unsafe-review-casts, decision via, approval UI single-source, no hardcoded plugin IDs, and retired ToolSpec.approval", (t) => {
     const dir = setupFixtureRepo({
       "shared/consent-registry.ts": 'export type RememberOffer = { kind: "standing" } | { kind: "sensitive" };\n',

@@ -114,6 +114,8 @@ jobs:
       - run: npm run check
       - name: Check rendered typography in Chrome
         run: UNSWITCH_TEST_CHROME=1 npm run check:typography
+      - name: Check the Google sign-in in Chrome
+        run: UNSWITCH_TEST_CHROME=1 npm run check:google-sign-in
       - name: Files the app starts from are committed
         run: sh scripts/check-committed-files.sh
       - name: Lint shell scripts

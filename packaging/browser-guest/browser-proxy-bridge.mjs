@@ -143,7 +143,7 @@ process.stdin.on("data", (chunk) => {
 function shutdown(code) {
   if (closed) return;
   closed = true;
-  for (const id of [...streams.keys()]) closeStream(id, false);
+  for (const id of streams.keys()) closeStream(id, false);
   server.close();
   process.exit(code);
 }
