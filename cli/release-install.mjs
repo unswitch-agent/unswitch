@@ -170,9 +170,43 @@ function swapCurrentSymlink(installRoot, targetReleaseDir) {
   fs.renameSync(tmpLink, linkPath);
 }
 
-/** Publish a compatible app + QEMU pair. Preserve the previous app on same-version retries.
+/**
+ * Moves the staged parts of the runtime (`qemu`, `node`) to runtime/<name>. What was there stays aside until `finish`
+ * deletes it, so `undo` can bring it back. Stage the parts on the filesystem of the installation.
+ */
+export function swapRuntime(installRoot, staged) {
+  const dir = path.join(installRoot, "runtime");
+  const moved = [];
+  const replaced = [];
+  const move = (from, to) => {
+    fs.renameSync(from, to);
+    moved.push([from, to]);
+  };
+  const undo = () => {
+    while (moved.length) fs.renameSync(...moved.pop().reverse());
+  };
+  try {
+    for (const [name, source] of Object.entries(staged)) {
+      if (!source) continue;
+      const target = path.join(dir, name);
+      const backup = path.join(dir, "." + name + ".backup." + process.pid);
+      fs.mkdirSync(dir, { recursive: true });
+      if (fs.lstatSync(target, { throwIfNoEntry: false })) {
+        move(target, backup);
+        replaced.push(backup);
+      }
+      move(source, target);
+    }
+  } catch (err) {
+    undo();
+    throw err;
+  }
+  return { undo, finish: () => replaced.forEach(old => fs.rmSync(old, { recursive: true, force: true })) };
+}
+
+/** Publish an app with the QEMU and Node.js it needs, all or nothing. Preserve the previous app on same-version retries.
  * Put the staging directory and metadata on the destination filesystem before switching. */
-export function publishRelease(installRoot, version, stageDir, stagedQemuDir, source) {
+export function publishRelease(installRoot, version, stageDir, stagedRuntime = {}, source) {
   assertSeparateInstall(installRoot);
   requireStorageReader(stageDir);
   const root = fs.realpathSync(installRoot);
@@ -180,29 +214,18 @@ export function publishRelease(installRoot, version, stageDir, stagedQemuDir, so
   const previousRelease = fs.existsSync(link) ? fs.realpathSync(link) : null;
   const finalDir = path.join(root, "releases", version);
   const publishedDir = fs.existsSync(finalDir) ? finalDir + ".r" + Date.now() + "." + process.pid : finalDir;
-  const qemu = path.join(root, "runtime", "qemu");
-  const backup = path.join(root, "runtime", ".qemu.backup." + process.pid);
   const meta = path.join(root, ".release." + process.pid);
   // Lets pruneReleases keep this version to fall back to.
   const previous = previousRelease && path.dirname(previousRelease) === path.join(root, "releases") ? path.basename(previousRelease) : null;
   const record = { version, installedAt: new Date().toISOString(), ...(source ? { source } : {}), ...(previous ? { previous } : {}) };
   let moved = false;
-  let replaced = false;
-  let installed = false;
+  let runtime = null;
   let linked = false;
   fs.writeFileSync(meta, JSON.stringify(record) + "\n", { mode: 0o644, flag: "wx" });
   try {
     fs.renameSync(stageDir, publishedDir);
     moved = true;
-    if (stagedQemuDir) {
-      fs.mkdirSync(path.dirname(qemu), { recursive: true });
-      if (fs.existsSync(qemu)) {
-        fs.renameSync(qemu, backup);
-        replaced = true;
-      }
-      fs.renameSync(stagedQemuDir, qemu);
-      installed = true;
-    }
+    runtime = swapRuntime(root, stagedRuntime);
     swapCurrentSymlink(root, publishedDir);
     linked = true;
     if (fs.realpathSync(link) !== publishedDir) throw new Error("Updated symlink verification failed.");
@@ -212,14 +235,13 @@ export function publishRelease(installRoot, version, stageDir, stagedQemuDir, so
       if (previousRelease) swapCurrentSymlink(root, previousRelease);
       else fs.unlinkSync(link);
     }
-    if (installed) fs.renameSync(qemu, stagedQemuDir);
-    if (replaced) fs.renameSync(backup, qemu);
+    runtime?.undo();
     if (moved) fs.renameSync(publishedDir, stageDir);
     throw err;
   } finally {
     fs.rmSync(meta, { force: true });
   }
-  if (replaced) fs.rmSync(backup, { recursive: true, force: true });
+  runtime.finish();
   return { publishedDir, previousRelease };
 }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { installNode, NODE_PINS } from "./helpers/pinned-node.mjs";
 import { signedCheckout, signManifest } from "./helpers/release-signing.mjs";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -56,16 +57,6 @@ import {
 import { assertSafeTarBuffer } from "../shared/tar-safety.mjs";
 
 const REPO_ROOT = process.cwd();
-
-// These synthetic installer releases must run offline even on an older developer runtime.
-function fixtureNode(bin) {
-  const { version } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "packaging/toolchain-pins.json"), "utf8")).node;
-  const node = "'" + process.execPath.replaceAll("'", "'\\''") + "'";
-  fs.writeFileSync(path.join(bin, "node"), `#!/bin/sh
-if [ "$1" = --version ]; then echo "v${version}"; exit 0; fi
-exec ${node} "$@"
-`, { mode: 0o755 });
-}
 
 // Minimal server with the same authenticated readiness handshake as the installed broker.
 function writeFixtureRuntime(file, { version = "0.3.0", filesReady = true, reportReady = true, exitMs = 0 } = {}) {
@@ -453,8 +444,10 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
 
     fs.mkdirSync(path.join(pkgSrc, "server/guest"), { recursive: true });
     fs.mkdirSync(path.join(pkgSrc, "packaging"));
-    const minimums = { [process.versions.node.split(".")[0]]: process.versions.node };
-    fs.writeFileSync(path.join(pkgSrc, "packaging/toolchain-pins.json"), JSON.stringify({ node: { minimums } }));
+    // This release pins the Node.js that runs the test, which the installation already has. Nothing downloads one.
+    const { node: version } = process.versions;
+    const minimums = { [version.split(".")[0]]: version };
+    fs.writeFileSync(path.join(pkgSrc, "packaging/toolchain-pins.json"), JSON.stringify({ node: { ...NODE_PINS, version, minimums } }));
     fs.writeFileSync(path.join(pkgSrc, "server/guest/verify-bundle.mjs"), `
       import assert from "node:assert/strict";
       const arg = process.argv[2];
@@ -527,6 +520,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     const prevDir = path.join(installRoot, "releases", "0.1.0");
     fs.mkdirSync(prevDir, { recursive: true });
     fs.symlinkSync(prevDir, path.join(installRoot, "current"));
+    installNode(installRoot, { version });
 
     // 1. Corrupt download fails closed before modifying `current`.
     corruptMode = true;
@@ -905,12 +899,8 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       const base1 = mkRel("0.1.0");
       const base2 = mkRel("0.2.0");
       const instRoot = path.join(shTmp, "home/.local/lib/unswitch");
-      fixtureNode(shTmp);
-      const shEnv = {
-        ...process.env,
-        HOME: path.join(shTmp, "home"),
-        PATH: `${shTmp}:${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
-      };
+      installNode(instRoot);
+      const shEnv = { ...process.env, HOME: path.join(shTmp, "home") };
       execFileSync("sh", [shell, "--no-icon", "--dir", instRoot, "--release-base", base1], { env: shEnv });
       assert.equal(fs.realpathSync(path.join(instRoot, "current")), fs.realpathSync(path.join(instRoot, "releases/0.1.0")));
       execFileSync("sh", [shell, "--no-icon", "--dir", instRoot, "--release-base", base2], { env: shEnv });
@@ -922,6 +912,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
 
       // Piped execution via stdin (matching curl ... | sh from GitHub) installs cleanly
       const pipedInstRoot = path.join(shTmp, "home-piped/.local/lib/unswitch");
+      installNode(pipedInstRoot);
       execFileSync("sh", ["-s", "--", "--no-icon", "--dir", pipedInstRoot, "--release-base", base1], {
         input: fs.readFileSync(shell, "utf8"),
         env: { ...shEnv, HOME: path.join(shTmp, "home-piped") },
@@ -1059,7 +1050,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       fs.mkdirSync(localRepo, { recursive: true });
       fs.mkdirSync(homeDir, { recursive: true });
       fs.mkdirSync(poisonBin, { recursive: true });
-      fixtureNode(poisonBin);
+      installNode(instRoot);
 
       const gitPoison = path.join(poisonBin, "git");
       fs.writeFileSync(gitPoison, "#!/bin/sh\necho 'git must not be called for --local-repo' >&2\nexit 99\n");
@@ -1153,7 +1144,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
 
       const shEnv = {
         HOME: homeDir,
-        PATH: `${poisonBin}:${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        PATH: `${poisonBin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
         UNSWITCH_DATA_DIR: profile,
         UNSWITCH_LOG_DIR: path.join(tmp, "logs"),
         UNSWITCH_SYSTEM_APPS_DIR: path.join(tmp, "apps"),
@@ -1500,20 +1491,10 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       fs.chmodSync(qemuBuildSh, 0o755);
 
       // Stub npm so we can verify npm is called ONLY when QEMU is ready, and never when QEMU build fails.
-      const testBin = path.join(tmp, "test-bin");
-      fs.mkdirSync(testBin, { recursive: true });
       const npmMarker = path.join(tmp, "npm-called");
-      const npmStub = path.join(testBin, "npm");
-      fs.writeFileSync(npmStub, `#!/bin/sh\necho "$@" >> ${JSON.stringify(npmMarker)}\nexit 0\n`);
-      fs.chmodSync(npmStub, 0o755);
-      fixtureNode(testBin);
+      installNode(instRoot, { npm: `echo "$@" >> ${JSON.stringify(npmMarker)}` });
 
-      const shEnv = {
-        ...process.env,
-        HOME: homeDir,
-        PATH: `${testBin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
-        UNSWITCH_SKIP_AGENT_DESKTOP: "1",
-      };
+      const shEnv = { ...process.env, HOME: homeDir, UNSWITCH_SKIP_AGENT_DESKTOP: "1" };
 
       // Case A: stale checkout QEMU falls back to valid installed runtime/qemu without rebuilding QEMU.
       execFileSync(
@@ -1592,7 +1573,6 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
           const resolved = findSystemTool(tool);
           if (resolved) fs.symlinkSync(resolved, path.join(binDir, tool));
         }
-        fixtureNode(binDir);
         writeStub(
           binDir,
           "uname",
@@ -1663,10 +1643,9 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
           `chmod 0755 "${archBin}/rustc"`,
         ].join("\n"),
       );
-      writeStub(archBin, "npm", `echo "npm $*" >> ${JSON.stringify(npmLog)}\nexit 0`);
-
       const archHome = path.join(tmp, "arch-home");
       const archInst = path.join(tmp, "arch-inst");
+      installNode(archInst, { npm: `echo "npm $*" >> ${JSON.stringify(npmLog)}` });
       const archZigRoot = path.join(tmp, "arch-zig");
       fs.mkdirSync(archHome, { recursive: true });
       const archEnv = {
@@ -1728,7 +1707,6 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
         writeStub(rustupBin, b, "exit 0");
       }
       writeStub(rustupBin, "zig", "echo 0.17.0");
-      writeStub(rustupBin, "npm", "exit 0");
       writeStub(rustupBin, "pacman", `echo "pacman $*" >> ${JSON.stringify(rustupPacmanLog)}\nexit 0`);
       writeStub(
         rustupBin,
@@ -1743,6 +1721,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       );
       const rustupHome = path.join(tmp, "rustup-home");
       const rustupInst = path.join(tmp, "rustup-inst");
+      installNode(rustupInst);
       fs.mkdirSync(rustupHome, { recursive: true });
       execFileSync(
         "/bin/sh",
@@ -1774,9 +1753,9 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
         ].join("\n"),
       );
       writeStub(aptBin, "zig", "echo 0.17.0");
-      writeStub(aptBin, "npm", "exit 0");
       const aptHome = path.join(tmp, "apt-home");
       const aptInst = path.join(tmp, "apt-inst");
+      installNode(aptInst);
       fs.mkdirSync(aptHome, { recursive: true });
       execFileSync(
         "/bin/sh",
@@ -1800,7 +1779,6 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
           writeStub(ptyBin, b, "exit 0");
         }
         writeStub(ptyBin, "zig", "echo 0.17.0");
-        writeStub(ptyBin, "npm", `echo "npm $*" >> ${JSON.stringify(ptyNpmLog)}\nexit 0`);
         writeStub(
           ptyBin,
           "pacman",
@@ -1814,6 +1792,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
         );
         const ptyHome = path.join(tmp, "pty-home");
         const ptyInst = path.join(tmp, "pty-inst");
+        installNode(ptyInst, { npm: `echo "npm $*" >> ${JSON.stringify(ptyNpmLog)}` });
         fs.mkdirSync(ptyHome, { recursive: true });
         const runInPty = (reply) => {
           const pyScript = `

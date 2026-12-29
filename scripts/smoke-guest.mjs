@@ -1,4 +1,5 @@
-// Run from a staged installation with its Node binary and --import tsx.
+// Run from a staged installation with its Node binary and --import tsx. To test a guest that something else starts,
+// such as a container, pass the command that starts it.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
@@ -12,7 +13,8 @@ const launcher = pathToFileURL(path.resolve("server/guest/launch.ts"));
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-smoke-"));
 // Standalone guest smoke runs outside the broker supervisor on a throwaway empty dir.
 process.env.NODE_ENV ||= "test";
-const child = process.platform === "win32"
+const [command, ...args] = process.argv.slice(2);
+const child = command ? spawn(command, args, { stdio: "pipe" }) : process.platform === "win32"
   ? spawn(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "wsl.exe"),
     ["-d", "Unswitch", "-u", "unswitch", "--exec", "/usr/local/libexec/unswitch-gondolin", "--run"], { stdio: "pipe" })
   : (await import(launcher.href)).launchGuest(data);

@@ -151,7 +151,7 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   cli/activate-install.mjs cli/release-install.mjs shared/node-support.mjs shared/node-support.d.mts \
   packaging/release-key.pub tests/helpers/release-signing.mjs \
   scripts/sync-installers.mjs scripts/guest-cache-key.mjs scripts/prepare-guest-toolchains.sh \
-  scripts/smoke-session.mjs scripts/smoke-wsl-release.mjs scripts/frontend-budget.ts \
+  scripts/smoke-session.mjs scripts/smoke-wsl-release.mjs scripts/smoke-wsl-image.mjs scripts/frontend-budget.ts \
   tests/restore-safety.test.ts tests/transcript-privacy.test.ts tests/sandbox-evidence.test.ts \
   tests/release-integrity.test.mjs tests/release-qualification.test.mjs tests/recovery-and-retention.test.ts
 

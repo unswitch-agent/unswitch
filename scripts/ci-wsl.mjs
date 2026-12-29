@@ -42,14 +42,19 @@ export function runBounded(exe, args, timeoutMs) {
   });
 }
 
-export async function importRuntime(temp, run) {
-  const archive = join(temp, "unswitch-guest", "unswitch-wsl-x64.tar.gz");
+/** The path of the WSL image for one architecture, after checking it against its digest. */
+export async function verifiedArchive(dir, arch) {
+  const archive = join(dir, `unswitch-wsl-${arch}.tar.gz`);
   const expected = readFileSync(archive + ".sha256", "utf8").trim().split(/\s+/)[0];
   assert.match(expected, /^[a-f0-9]{64}$/i);
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(archive)) hash.update(chunk);
   assert.equal(hash.digest("hex"), expected.toLowerCase(), "WSL archive digest mismatch");
+  return archive;
+}
 
+export async function importRuntime(temp, run) {
+  const archive = await verifiedArchive(join(temp, "unswitch-guest"), "x64");
   for (let attempt = 1; attempt <= 2; attempt++) {
     const dir = mkdtempSync(join(temp, "unswitch-wsl-"));
     console.log(`WSL import attempt ${attempt}/2 (90s deadline)`);

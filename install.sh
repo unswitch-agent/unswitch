@@ -11,22 +11,6 @@ PINNED_DARWIN_X64_NODE_SHA256="69056ebc84cffca68420333923a49f5add99040b42d3245d7
 PINNED_DARWIN_ARM64_NODE_SHA256="f9ae3f7a1f6b2824904a30a5c9bb0b9cd9ef0d8fbc1f1c9545adaa5bc8f071b8"
 PINNED_LINUX_X64_NODE_SHA256="d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
 PINNED_LINUX_ARM64_NODE_SHA256="2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152"
-node_is_supported() {
-  [ -x "$1" ] || return 1
-  node_version="$("$1" --version 2>/dev/null)" || return 1
-  "$1" -e '
-// This function is also embedded in the standalone Unix installer. Keep it dependency-free.
-function supportsNode(version, minimums) {
-  if (!/^v?\d+\.\d+\.\d+$/.test(version)) return false;
-  const [major, minor, patch] = version.replace(/^v/, "").split(".").map(Number);
-  const minimum = minimums[major];
-  if (!minimum || !/^\d+\.\d+\.\d+$/.test(minimum)) return false;
-  const [requiredMajor, requiredMinor, requiredPatch] = minimum.split(".").map(Number);
-  return major === requiredMajor && (minor > requiredMinor || (minor === requiredMinor && patch >= requiredPatch));
-}
-if (!supportsNode(process.argv[1], {"22":"22.24.0","24":"24.24.0","26":"26.15.0"})) process.exit(1);
-  ' "$node_version" 2>/dev/null
-}
 # END generated Node pins
 PINNED_AGENT_DESKTOP_VERSION="v1.4.0"
 PINNED_AD_SHA256_DARWIN_ARM64="39f611c44c6e1b3619356bc081f535030b3e096df7e8a39994eb9667417a6fb2"
@@ -225,26 +209,16 @@ fetch_file() {
   esac
 }
 
+# Everything installed here runs on the pinned official Node.js in runtime/node, also with --local-repo and
+# --from-source. A Node.js from the PATH can change underneath the app, for example with `brew upgrade`.
 ensure_node() {
-  existing_node="$(command -v node 2>/dev/null || true)"
-  if node_is_supported "$existing_node"; then
-    NODE_BIN="$existing_node"
+  installed_node="$UNSWITCH_HOME/runtime/node"
+  if [ ! -L "$installed_node" ] && [ -x "$installed_node/bin/npm" ] &&
+    [ "$("$installed_node/bin/node" -p 'process.versions.node' 2>/dev/null || true)" = "$PINNED_NODE_VERSION" ]; then
+    NODE_BIN="$installed_node/bin/node"
     return 0
   fi
 
-  bundled="$UNSWITCH_HOME/runtime/node/bin/node"
-  if node_is_supported "$bundled"; then
-    NODE_BIN="$bundled"
-    return 0
-  fi
-
-  node_plat="$PLAT"
-  node_tarball="node-v${PINNED_NODE_VERSION}-${node_plat}-${ARCH}.tar.xz"
-  node_url="https://nodejs.org/dist/v${PINNED_NODE_VERSION}/${node_tarball}"
-
-  echo "==> Downloading verified Node.js v${PINNED_NODE_VERSION} (${node_plat}-${ARCH})"
-  node_archive="$SCRATCH/$node_tarball"
-  fetch_file "$node_url" "$node_archive"
   case "$PLAT-$ARCH" in
     darwin-arm64) expected_node="$PINNED_DARWIN_ARM64_NODE_SHA256" ;;
     darwin-x64) expected_node="$PINNED_DARWIN_X64_NODE_SHA256" ;;
@@ -252,19 +226,27 @@ ensure_node() {
     linux-arm64) expected_node="$PINNED_LINUX_ARM64_NODE_SHA256" ;;
     *) echo "Unsupported Node.js platform $PLAT-$ARCH" >&2; exit 1 ;;
   esac
+  if [ "$PLAT" = linux ] && ! command -v xz >/dev/null 2>&1; then
+    echo "Install xz first, to unpack Node.js. The package is xz-utils on Debian and Ubuntu, and xz on Fedora and Arch." >&2
+    exit 1
+  fi
+  node_tarball="node-v${PINNED_NODE_VERSION}-${PLAT}-${ARCH}.tar.xz"
+  echo "==> Downloading verified Node.js v${PINNED_NODE_VERSION} (${PLAT}-${ARCH})"
+  node_archive="$SCRATCH/$node_tarball"
+  fetch_file "https://nodejs.org/dist/v${PINNED_NODE_VERSION}/${node_tarball}" "$node_archive"
   actual_node="$(sha256_file "$node_archive")"
   [ "$actual_node" = "$expected_node" ] || { echo "Node SHA-256 mismatch: expected $expected_node, got $actual_node" >&2; exit 1; }
 
-  mkdir -p "$UNSWITCH_HOME/runtime"
-  rm -rf "$UNSWITCH_HOME/runtime/node.staging"
-  mkdir -p "$UNSWITCH_HOME/runtime/node.staging"
-  tar -xJf "$node_archive" --strip-components=1 -C "$UNSWITCH_HOME/runtime/node.staging"
-  [ "$("$UNSWITCH_HOME/runtime/node.staging/bin/node" -p 'process.versions.node')" = "$PINNED_NODE_VERSION" ] || {
+  # It takes its place together with the app, so an install that fails leaves both as they were.
+  mkdir -p "$UNSWITCH_HOME/releases"
+  NODE_WORK="$(mktemp -d "$UNSWITCH_HOME/releases/.download-XXXXXX")"
+  NODE_STAGED="$NODE_WORK/node"
+  mkdir -m 0755 "$NODE_STAGED"
+  tar -xJf "$node_archive" --strip-components=1 -C "$NODE_STAGED"
+  NODE_BIN="$NODE_STAGED/bin/node"
+  [ "$("$NODE_BIN" -p 'process.versions.node')" = "$PINNED_NODE_VERSION" ] || {
     echo "Downloaded Node.js runtime failed its version check." >&2; exit 1;
   }
-  rm -rf "$UNSWITCH_HOME/runtime/node"
-  mv "$UNSWITCH_HOME/runtime/node.staging" "$UNSWITCH_HOME/runtime/node"
-  NODE_BIN="$UNSWITCH_HOME/runtime/node/bin/node"
 }
 
 augment_tool_path() {
@@ -994,9 +976,12 @@ check_os_prereqs() {
 
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/unswitch-install.XXXXXX")"
 STAGE_DIR=""
+NODE_WORK=""
+NODE_STAGED=""
 qemu_dir=""
 cleanup_install() {
   rm -rf "$SCRATCH"
+  if [ -n "$NODE_WORK" ]; then rm -rf "$NODE_WORK"; fi
   if [ -n "${qemu_dir:-}" ]; then rm -rf "$qemu_dir"; fi
   if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then
     rm -rf "$STAGE_DIR"
@@ -1012,10 +997,6 @@ check_os_prereqs
 
 NODE_DIR="$(dirname "$NODE_BIN")"
 NPM_BIN="$NODE_DIR/npm"
-if [ ! -x "$NPM_BIN" ]; then
-  NPM_BIN="$(command -v npm 2>/dev/null || true)"
-fi
-[ -n "$NPM_BIN" ] || { echo "npm is required alongside Node.js." >&2; exit 1; }
 
 RELEASE_HELPER="$SCRATCH/release-install.mjs"
 # BEGIN generated verification helpers (node scripts/sync-installers.mjs)
@@ -1673,9 +1654,43 @@ function swapCurrentSymlink(installRoot, targetReleaseDir) {
   fs.renameSync(tmpLink, linkPath);
 }
 
-/** Publish a compatible app + QEMU pair. Preserve the previous app on same-version retries.
+/**
+ * Moves the staged parts of the runtime (`qemu`, `node`) to runtime/<name>. What was there stays aside until `finish`
+ * deletes it, so `undo` can bring it back. Stage the parts on the filesystem of the installation.
+ */
+export function swapRuntime(installRoot, staged) {
+  const dir = path.join(installRoot, "runtime");
+  const moved = [];
+  const replaced = [];
+  const move = (from, to) => {
+    fs.renameSync(from, to);
+    moved.push([from, to]);
+  };
+  const undo = () => {
+    while (moved.length) fs.renameSync(...moved.pop().reverse());
+  };
+  try {
+    for (const [name, source] of Object.entries(staged)) {
+      if (!source) continue;
+      const target = path.join(dir, name);
+      const backup = path.join(dir, "." + name + ".backup." + process.pid);
+      fs.mkdirSync(dir, { recursive: true });
+      if (fs.lstatSync(target, { throwIfNoEntry: false })) {
+        move(target, backup);
+        replaced.push(backup);
+      }
+      move(source, target);
+    }
+  } catch (err) {
+    undo();
+    throw err;
+  }
+  return { undo, finish: () => replaced.forEach(old => fs.rmSync(old, { recursive: true, force: true })) };
+}
+
+/** Publish an app with the QEMU and Node.js it needs, all or nothing. Preserve the previous app on same-version retries.
  * Put the staging directory and metadata on the destination filesystem before switching. */
-export function publishRelease(installRoot, version, stageDir, stagedQemuDir, source) {
+export function publishRelease(installRoot, version, stageDir, stagedRuntime = {}, source) {
   assertSeparateInstall(installRoot);
   requireStorageReader(stageDir);
   const root = fs.realpathSync(installRoot);
@@ -1683,29 +1698,18 @@ export function publishRelease(installRoot, version, stageDir, stagedQemuDir, so
   const previousRelease = fs.existsSync(link) ? fs.realpathSync(link) : null;
   const finalDir = path.join(root, "releases", version);
   const publishedDir = fs.existsSync(finalDir) ? finalDir + ".r" + Date.now() + "." + process.pid : finalDir;
-  const qemu = path.join(root, "runtime", "qemu");
-  const backup = path.join(root, "runtime", ".qemu.backup." + process.pid);
   const meta = path.join(root, ".release." + process.pid);
   // Lets pruneReleases keep this version to fall back to.
   const previous = previousRelease && path.dirname(previousRelease) === path.join(root, "releases") ? path.basename(previousRelease) : null;
   const record = { version, installedAt: new Date().toISOString(), ...(source ? { source } : {}), ...(previous ? { previous } : {}) };
   let moved = false;
-  let replaced = false;
-  let installed = false;
+  let runtime = null;
   let linked = false;
   fs.writeFileSync(meta, JSON.stringify(record) + "\n", { mode: 0o644, flag: "wx" });
   try {
     fs.renameSync(stageDir, publishedDir);
     moved = true;
-    if (stagedQemuDir) {
-      fs.mkdirSync(path.dirname(qemu), { recursive: true });
-      if (fs.existsSync(qemu)) {
-        fs.renameSync(qemu, backup);
-        replaced = true;
-      }
-      fs.renameSync(stagedQemuDir, qemu);
-      installed = true;
-    }
+    runtime = swapRuntime(root, stagedRuntime);
     swapCurrentSymlink(root, publishedDir);
     linked = true;
     if (fs.realpathSync(link) !== publishedDir) throw new Error("Updated symlink verification failed.");
@@ -1715,14 +1719,13 @@ export function publishRelease(installRoot, version, stageDir, stagedQemuDir, so
       if (previousRelease) swapCurrentSymlink(root, previousRelease);
       else fs.unlinkSync(link);
     }
-    if (installed) fs.renameSync(qemu, stagedQemuDir);
-    if (replaced) fs.renameSync(backup, qemu);
+    runtime?.undo();
     if (moved) fs.renameSync(publishedDir, stageDir);
     throw err;
   } finally {
     fs.rmSync(meta, { force: true });
   }
-  if (replaced) fs.rmSync(backup, { recursive: true, force: true });
+  runtime.finish();
   return { publishedDir, previousRelease };
 }
 
@@ -1798,7 +1801,11 @@ switch (action) {
   case "tar": assertSafeTarArchive(args[0]); break;
   case "check-reader": requireStorageReader(args[0]); break;
   case "separate": assertSeparateInstall(args[0]); break;
-  case "publish": publishRelease(...args); break;
+  case "publish": {
+    const [root, version, stage, qemu, node, source] = args;
+    publishRelease(root, version, stage, { qemu, node }, source);
+    break;
+  }
   case "checkout": updateSourceCheckout(execFileSync, ...args); break;
   case "local-version": {
     const version = JSON.parse(fs.readFileSync(args[0], "utf8")).version;
@@ -1807,7 +1814,15 @@ switch (action) {
     break;
   }
   case "prune": pruneReleases(execFileSync, args[0]); break;
-  case "link": assertSeparateInstall(args[0]); requireStorageReader(args[1]); swapCurrentSymlink(...args); break;
+  case "link": {
+    const [root, checkout, node] = args;
+    assertSeparateInstall(root);
+    requireStorageReader(checkout);
+    const runtime = swapRuntime(root, { node });
+    try { swapCurrentSymlink(root, checkout); } catch (err) { runtime.undo(); throw err; }
+    runtime.finish();
+    break;
+  }
   default: throw new Error("Invalid release operation.");
 }
 JS
@@ -1830,7 +1845,7 @@ publish_staged_release() {
     mkdir -p "$UNSWITCH_HOME/runtime"
     mv "$3/qemu" "$qemu_dir"
   fi
-  "$NODE_BIN" "$RELEASE_HELPER" publish "$UNSWITCH_HOME" "$1" "$2" "$qemu_dir" "${4:-}"
+  "$NODE_BIN" "$RELEASE_HELPER" publish "$UNSWITCH_HOME" "$1" "$2" "$qemu_dir" "$NODE_STAGED" "${4:-}"
   STAGE_DIR=""
 }
 
@@ -2117,7 +2132,7 @@ elif [ "$FROM_SOURCE" -eq 1 ]; then
     fi
   )
   build_mac_calendar "$SRC_DIR"
-  "$NODE_BIN" "$RELEASE_HELPER" link "$UNSWITCH_HOME" "$SRC_DIR"
+  "$NODE_BIN" "$RELEASE_HELPER" link "$UNSWITCH_HOME" "$SRC_DIR" "$NODE_STAGED"
 else
   ensure_dependencies 0 0 0 ""
   if [ -z "$RELEASE_BASE" ]; then
@@ -2200,6 +2215,8 @@ else
 
   publish_staged_release "$REL_VERSION" "$STAGE_DIR" "$QEMU_STAGE"
 fi
+# In place now, also when it was staged until here.
+NODE_BIN="$UNSWITCH_HOME/runtime/node/bin/node"
 
 install_agent_desktop() {
   if [ "${UNSWITCH_SKIP_AGENT_DESKTOP:-0}" = "1" ]; then

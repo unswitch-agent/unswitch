@@ -26,21 +26,11 @@ function generateNodePins() {
   }
   const url = platform => `https://nodejs.org/dist/v${version}/${tarballs[platform].file}`;
   const mac = tarballs["darwin-arm64"];
-  const support = read("shared/node-support.mjs").replace(/^export /m, "").trimEnd();
-  if (support.includes("'")) throw new Error("The embedded Node.js check must be safe to single-quote");
   return {
     mac: JSON.stringify({ version, arch: "arm64", tarball: mac.file, url: url("darwin-arm64"), tarballSha256: mac.sha256 }, null, 2) + "\n",
     "install.sh": [
       `PINNED_NODE_VERSION="${version}"`,
       ...platforms.map(key => `PINNED_${key.toUpperCase().replace("-", "_")}_NODE_SHA256="${tarballs[key].sha256}"`),
-      `node_is_supported() {
-  [ -x "$1" ] || return 1
-  node_version="$("$1" --version 2>/dev/null)" || return 1
-  "$1" -e '
-${support}
-if (!supportsNode(process.argv[1], ${JSON.stringify(minimums)})) process.exit(1);
-  ' "$node_version" 2>/dev/null
-}`,
     ].join("\n"),
     "install.ps1": `$NODE_VERSION = '${version}'
 $NODE_LINUX_URLS = @{

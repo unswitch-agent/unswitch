@@ -4,6 +4,8 @@ Contributions are welcome — whether you are adding a new declarative skill, bu
 
 ## Prerequisites
 
+You need these to work on a clone. An installed Unswitch brings its own Node.js.
+
 - **Node.js LTS** at least 22.24.0, 24.24.0 or 26.15.0 on the corresponding major line
 - **npm** (bundled with Node)
 
@@ -108,9 +110,11 @@ Run file and process policy tests on a machine able to start a real OS-confined 
 
 ## Release qualification
 
-Update Node.js versions and official SHA-256 values in `packaging/toolchain-pins.json`, then run `node scripts/sync-installers.mjs` to regenerate installer pins and the macOS manifest. Keep package engine ranges and workflow versions in sync. Run `npm run check` and the full test suite before tagging. Tag the release branch and merge it into `main` only after the release is public, as the [release checklist](docs/release-signing.md#release-checklist) describes.
+Update Node.js versions and official SHA-256 values in `packaging/toolchain-pins.json`, then run `node scripts/sync-installers.mjs` to regenerate installer pins and the macOS manifest. Every install and update on macOS and Linux moves to the version pinned there. Keep package engine ranges and workflow versions in sync. Run `npm run check` and the full test suite before tagging. Tag the release branch and merge it into `main` only after the release is public, as the [release checklist](docs/release-signing.md#release-checklist) describes.
 
 The release workflow calls CI at the same revision and requires all prerequisite jobs to succeed. The Windows job pairs with the packaged app in its disposable managed WSL distro. When the repository variable `UNSWITCH_RELEASE_MACOS_RUNNER` is set to the label of an isolated, HVF-capable Apple Silicon runner dedicated to trusted release builds, tagged releases enforce a live macOS hypervisor boot (`UNSWITCH_CI_ALLOW_NO_HVF=0`); on GitHub's default virtualized `macos-latest` runner without HVF, bundle verification, Seatbelt, QEMU launch, packaging, and tests still run while live VM boots are covered on Linux and Windows WSL2. Keep release tags protected.
+
+GitHub's Macs cannot start the guest, so the **Windows ARM64 runtime** job is the one that does it on ARM. It starts the guest inside the image that Windows on ARM gets, on a Linux ARM64 runner, in a container that stands in for WSL 2. The runner has no KVM, so the VM is emulated. A tagged release tests the archive it is about to publish. The job does not cover `install.ps1` or WSL itself: after changing the installer or the image, also install it on a Windows ARM64 computer.
 
 Building the CUDA archive for NVIDIA cards takes almost an hour. A release therefore takes over the archive of the latest release, unless `server/local-llm/CMakeLists.txt`, `packaging/linux/build-cuda-runner.sh` or `shared/cuda-runner.mjs` changed since. Its digest then stays the same, so people keep the copy they have. To avoid the wait after changing one of these files, run the **Release Archives** workflow on `main` shortly before tagging. The release finds the new archive in the cache of `main`. If the build starts to use another file, add it to `CUDA_INPUTS` in `scripts/reuse-cuda-archive.mjs` and to the cache key in `release.yml`.
 

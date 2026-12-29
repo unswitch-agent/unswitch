@@ -58,6 +58,7 @@ const APPROVED_CHILD_PROCESS_FILES = new Set([
   "cli/activate-install.mjs",
   "cli/browser.mjs",
   "cli/cuda-runner.mjs",
+  "cli/node-runtime.mjs",
   "cli/supervisor.mjs",
   "cli/unswitch.mjs",
   "cli/updater.mjs",
