@@ -16,6 +16,7 @@ import zlib from "node:zlib";
 import sharp from "sharp";
 import { registerModelProvider, type ModelProviderAdapter, type TurnRequest } from "../server/core/providers.ts";
 import { readPdfDocument } from "../server/documents/attachment.ts";
+import { extractPdfTextFromBytes } from "../server/documents/pdf-extract.mjs";
 import { extractPdfText, MAX_PDF_EXTRACT_BYTES, prepareOcrImage } from "../server/documents/pdf.ts";
 import { renderOffice } from "../server/documents/render.ts";
 import { onRunCompleted, retry, sendMessage } from "../server/engine/run.ts";
@@ -28,6 +29,7 @@ import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { TOOLS } from "../server/tools/index.ts";
 import type { Chat, ModelInfo } from "../shared/types.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { documentTimeouts } from "./helpers/document-timeouts.ts";
 import { assemblePdf } from "./helpers/pdf.ts";
 
 /** Builds a 2-page PDF with FlateDecode streams and a /ToUnicode CMap (matching real bank/credit-card PDFs). */
@@ -289,6 +291,40 @@ describe("Sandboxed PDF reading (document-worker, chat attachments, read_chat_fi
     await assert.rejects(prepareOcrImage(pdf, 0));
     await assert.rejects(prepareOcrImage(pdf, 4));
     await assert.rejects(prepareOcrImage(buildEncryptedPdf(), 1));
+  });
+
+  it("keeps a scanned PDF readable when offline OCR is too slow for it", async t => {
+    const page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>";
+    const pdf = assemblePdf([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>", page, page,
+    ]);
+    // Every look at the clock takes 20 seconds: page 1 is returned, and page 2 is left for the next read.
+    let now = 0;
+    const clock = t.mock.method(performance, "now", () => now += 20_000);
+    const partial = await extractPdfTextFromBytes(pdf, { ocr: true });
+    clock.mock.restore();
+    assert.ok(partial.ok, JSON.stringify(partial));
+    assert.equal(partial.endPage, 1);
+    assert.equal(partial.truncated, true);
+    assert.deepEqual(partial.ocrPages, [{ page: 1, uncertain: true }]);
+
+    if (process.platform === "win32") return;
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+    const timers = documentTimeouts(t, 1);
+    const reviewed: number[] = [];
+    const online = await readPdfDocument("scan.pdf", pdf, {}, undefined, {
+      requested: false,
+      read: async ({ page }) => {
+        reviewed.push(page!);
+        return { text: "Primary 13 September" };
+      },
+    });
+    assert.equal(timers.left, 0);
+    assert.ok(online.ok && !online.noText, JSON.stringify(online));
+    assert.deepEqual(reviewed, [1, 2]);
+    assert.match(online.text, /Online OCR, page 2[\s\S]*Primary 13 September/);
   });
 
   it("automatically extracts attached PDFs on chat send, tracks PDF private tokens, and supports read_chat_file with strict chat isolation", async (t) => {

@@ -12,6 +12,8 @@ export const MAX_PDF_EXTRACT_CHARS = 250_000;
 export const MAX_PDF_PAGES_PER_CALL = 200;
 export const MAX_PDF_PREVIEW_PNG_BYTES = 3 * 1024 * 1024;
 const MAX_PDF_PREVIEW_PIXELS = 4_000_000;
+// No new scanned page starts after this, so the pages already read are returned before the worker is stopped at 25 seconds.
+const OCR_BUDGET_MS = 10_000;
 
 const require = createRequire(import.meta.url);
 const pdfjsRoot = path.dirname(require.resolve("pdfjs-dist/package.json"));
@@ -339,6 +341,7 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
     const startAt = Number.isSafeInteger(opts.startAt) && opts.startAt > 0 ? opts.startAt : 0;
     let hasAnyText = false;
     const ocrPages = [];
+    const ocrDeadline = performance.now() + OCR_BUDGET_MS;
 
     for (let pageNum = reqStart; pageNum <= reqEnd; pageNum++) {
       const page = await doc.getPage(pageNum);
@@ -348,8 +351,9 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
         const tc = await page.getTextContent({ includeMarkedContent: false });
         pageText = formatPageItems(tc.items);
         if (!pageText && opts.ocr) {
-          if (ocrPages.length >= 4) { truncated = true; break; }
-          try {
+          if (ocrPages.length >= 4 || (ocrPages.length && performance.now() > ocrDeadline)) { truncated = true; break; }
+          if (opts.ocr === "skip") uncertain = true;
+          else try {
             const { renderScannedPage, recognize } = await import("./recognize.mjs");
             const result = await recognize(await renderScannedPage(doc, page));
             pageText = result.text;

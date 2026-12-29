@@ -12,6 +12,7 @@ import { LOCAL_USER, messagesForStorage, resetUser, user } from "../server/store
 import { modelDisclosureRules, setModelDisclosureImages } from "../server/store/model-context.ts";
 import { TOOLS } from "../server/tools/index.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { documentTimeouts } from "./helpers/document-timeouts.ts";
 
 const model = { provider: "google", id: "gemini-4-neon" };
 const read = TOOLS.find(tool => tool.name === "read_chat_file")!;
@@ -132,6 +133,24 @@ it("empty OCR asks automatically and a denial blocks another attempt in the same
   assert.equal(card.previews, undefined);
   assert.equal(cards(session).length, 1);
   assert.equal(calls.length, 0);
+});
+
+it("an image too slow to read offline still reaches the visual check, asked for or not", { skip }, async t => {
+  const { run, calls, upload } = fixture(t);
+  const file = upload(await scan());
+  for (const online_ocr of [undefined, true]) {
+    const session = run();
+    const timers = documentTimeouts(t, 1);
+    const pending = session.callTool("slow", read.name, { file_id: file.id, online_ocr });
+    const card = await review(t, session);
+    assert.equal(timers.left, 0);
+    assert.ok(session.decide({ partId: card.id, decision: "approve", via: "click" }));
+    const result = await pending;
+    assert.equal(result.isError, false, result.text);
+    assert.match(result.text, /Online OCR[\s\S]*Primary 13 September/);
+    session.stop();
+  }
+  assert.equal(calls.length, 2);
 });
 
 it("the selected adapter's image capability controls automatic OCR, including for a newly registered provider", { skip }, async t => {

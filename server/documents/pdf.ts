@@ -1,7 +1,7 @@
 // Host-side PDF text extraction facade over the offline OS-confined document-worker.
 // Never parses untrusted PDF bytes in the main Node process.
 
-import { runDocumentWorker } from "./client.ts";
+import { DocumentTimeout, runDocumentWorker } from "./client.ts";
 
 export const MAX_PDF_EXTRACT_BYTES = 20 * 1024 * 1024;
 const MAX_OUTPUT_FRAME_BYTES = 2 * 1024 * 1024;
@@ -56,7 +56,8 @@ export interface PdfExtractOptions {
   endPage?: number;
   startAt?: number;
   maxChars?: number;
-  ocr?: boolean;
+  /** "skip" only lists the scanned pages, for when reading them offline takes too long. */
+  ocr?: boolean | "skip";
 }
 
 /** True when a file name or MIME type identifies a PDF document. */
@@ -133,7 +134,7 @@ export async function extractPdfText(
     return await runDocumentWorker<PdfExtractionResult>({
       payload: {
         op: "extract-pdf",
-        ocr: opts.ocr === true,
+        ocr: opts.ocr ?? false,
         base64: bytes.toString("base64"),
         ...(opts.startPage !== undefined ? { startPage: opts.startPage } : {}),
         ...(opts.endPage !== undefined ? { endPage: opts.endPage } : {}),
@@ -173,14 +174,18 @@ export async function extractPdfText(
     });
   } catch (err) {
     if (signal?.aborted) throw err;
-    return {
-      ok: false,
-      code: "extract-failed",
-      error: err instanceof Error ? err.message : "Could not extract text from this PDF file.",
-    };
+    if (!(err instanceof DocumentTimeout) || opts.ocr !== true) {
+      return {
+        ok: false,
+        code: "extract-failed",
+        error: err instanceof Error ? err.message : "Could not extract text from this PDF file.",
+      };
+    }
   } finally {
     active--;
   }
+  // Scanned pages took too long. Keep the pages with text, and leave the others for a visual check.
+  return extractPdfText(bytes, { ...opts, ocr: "skip" }, signal);
 }
 
 /** Renders one PDF page to a passive PNG image inside the offline OS-confined document-worker. */

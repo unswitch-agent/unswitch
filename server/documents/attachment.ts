@@ -4,7 +4,7 @@ import { isPermissionRefusal } from "../broker/protocol.ts";
 import type { ToolContext } from "../core/tools.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { DEFAULT_READ_CHARS } from "../core/read-budget.ts";
-import { runDocumentWorker } from "./client.ts";
+import { DocumentTimeout, runDocumentWorker } from "./client.ts";
 import { textWindow } from "./text-window.mjs";
 import { extractPdfText, hasPdfMagic, isPdfAttachment, pdfNextPosition, textContinuationHint, type PdfExtractOptions, type PdfExtractionResult } from "./pdf.ts";
 
@@ -153,11 +153,17 @@ export async function attachmentText(info: FileInfo, bytes: Buffer, range: PageR
   const result = await runDocumentWorker<{ text: string; uncertain: boolean }>({
     payload: { op: "read-file", format, base64: bytes.toString("base64"), startAt, maxChars },
     timeoutMs: 25_000, maxOutputBytes: 2 * 1024 * 1024, signal,
-    messages: { cancelled: failure, timedOut: failure, overflow: failure, invalidData: failure, startFailed: failure, stoppedEarly: failure },
+    messages: { cancelled: failure, timedOut: "This file took too long to read offline. The file itself may be fine.", overflow: failure,
+      invalidData: failure, startFailed: failure, stoppedEarly: failure },
     parseResponse: msg => msg.ok === true && typeof msg.text === "string" && msg.text.length <= Math.max(maxChars, 500) &&
         (msg.text.trim() || (format === "image" && msg.uncertain === true))
       ? { ok: true, value: { text: msg.text + more(typeof msg.next === "number" ? msg.next : undefined), uncertain: msg.uncertain === true } }
       : { ok: false, error: failure },
+  }).catch((error: unknown) => {
+    if (!(error instanceof DocumentTimeout)) throw error;
+    // Too slow is not unreadable. The visual check decodes the image itself, in the same confined worker.
+    if (format === "image" && fallback) return { text: "", uncertain: true };
+    throw new ReadFailure(error.message);
   });
   if (format === "image" && fallback) {
     if (!result.uncertain && !fallback.requested) return retryHint + "\n" + result.text;

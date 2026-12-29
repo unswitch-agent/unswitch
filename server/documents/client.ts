@@ -6,6 +6,9 @@ import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
 
 const STDIN_CHUNK_BYTES = 512 * 1024;
 
+/** The worker ran out of time. The file itself may be fine, so a caller can try another way to read it. */
+export class DocumentTimeout extends Error {}
+
 export interface DocumentWorkerRequestOptions<T> {
   payload: Record<string, unknown>;
   timeoutMs: number;
@@ -48,7 +51,7 @@ export async function runDocumentWorker<T>(opts: DocumentWorkerRequestOptions<T>
       };
       onAbort = () => done(() => reject(new Error(opts.messages.cancelled)));
       opts.signal?.addEventListener("abort", onAbort, { once: true });
-      timeout = setTimeout(() => done(() => reject(new Error(opts.messages.timedOut))), opts.timeoutMs);
+      timeout = setTimeout(() => done(() => reject(new DocumentTimeout(opts.messages.timedOut))), opts.timeoutMs);
 
       let stderr = "";
       if (opts.captureStderr) {

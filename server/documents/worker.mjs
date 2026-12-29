@@ -66,7 +66,7 @@ attachJsonLineReader(
             endPage: msg.endPage,
             startAt: msg.startAt,
             maxChars: msg.maxChars,
-            ocr: msg.ocr === true,
+            ocr: msg.ocr === true || msg.ocr === "skip" ? msg.ocr : false,
           });
           reply({ ok: true, result });
           return;

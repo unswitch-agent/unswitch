@@ -3,9 +3,11 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { gunzipSync } from "node:zlib";
-import makeCore from "tesseract.js-core/tesseract-core-lstm.js";
 
 const require = createRequire(import.meta.url);
+// The smallest module that uses SIMD. Only very old processors refuse it. Without
+// SIMD a detailed photo takes more than twice as long, enough to run out of time.
+const simdModule = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11);
 let core;
 
 // Tesseract scores the words it detected on a 0–100 scale. A single garbled
@@ -23,6 +25,9 @@ function uncertainText(api) {
 
 export async function recognize(bytes) {
   if (!core) {
+    const { default: makeCore } = WebAssembly.validate(simdModule)
+      ? await import("tesseract.js-core/tesseract-core-simd-lstm.js")
+      : await import("tesseract.js-core/tesseract-core-lstm.js");
     core = await makeCore({ TesseractProgress: () => {} });
     const training = {
       eng: require.resolve("@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz"),
