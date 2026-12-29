@@ -1,5 +1,12 @@
 # Release Notes
 
+## v0.1.27
+
+- **Calendar changes in plain words.** Before the assistant changes an event in Mac Calendar, iCloud or CalDAV, the card you approve now names the event, shows its old and new time, and gives every other change a line of its own. It used to show them as code. For Google Calendar, the cards for new events are just as clear. After **Allow just this once**, the second card says the same in place of the raw request. **Show everything** still has the exact request.
+- **Events with long notes can be changed.** In iCloud and CalDAV calendars, moving an event with a few thousand characters of notes no longer fails after you approve it.
+- **Always allow is there when it should be.** Some Mac Calendar changes were marked **Sensitive data** by mistake, because the event's random ID looked like a private number. They could not be allowed for good. Now they can.
+- **Smaller updates with an NVIDIA card.** The 570 MB download for local models is fetched again only when something in it has changed. If you already have it from v0.1.26, this update keeps it.
+
 ## v0.1.26
 
 - **A deeper, calmer background.** **Flat** and **Flat 3D** now lie on one gradient in your theme color, darker with **Dark**, and the large letters are gone. **Daylight** loses its letters too and keeps its light and shadows. **After dark** keeps its neon ones.
