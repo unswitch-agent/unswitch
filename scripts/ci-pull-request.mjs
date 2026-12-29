@@ -2,6 +2,7 @@
 // - The Mac jobs. Few macOS runners are available at once, and they rarely find what Linux and Windows do not. So a
 //   pull request runs them only when it changes something made for macOS or for the policy kernel.
 // - The approval regression check. It plants faults in approval code, so its result can only change with that code.
+// - The Hosted Browser session, when the change cannot affect one of its tests.
 // - Linux and Windows tests that the change cannot affect. scripts/affected-tests.mjs finds the others.
 // On a branch without a merge queue nothing is left out. An error here leaves the answers unset, and everything runs.
 import { execFileSync } from "node:child_process";
@@ -12,6 +13,7 @@ import { affectedTests, fileGraph, isTest } from "./affected-tests.mjs";
 import { APPROVAL_INPUTS } from "./check-authorization-mutations.mjs";
 import { githubApi } from "./ci-tested-tree.mjs";
 import { POLICY_PROOF_INPUTS } from "./policy-proof-key.mjs";
+import { REQUIRED_TESTS } from "./required-tests.mjs";
 
 /**
  * Files and folders that only the Mac jobs build or verify. Rules generated for the policy kernel are not listed
@@ -36,6 +38,9 @@ export const MAC_INPUTS = [
   "server/security/process-sandbox.ts",
   "server/store/keyring",
 ];
+/** What the Hosted Browser session job runs besides its tests. */
+export const BROWSER_INPUTS = ["scripts/check-required-tests.ts", "scripts/guest-cache-key.mjs", "scripts/install-browser-image.ts",
+  "scripts/required-tests.mjs", "scripts/run-required-checks.ts"];
 const NATIVE_SOURCE = /\.(?:swift|entitlements|plist|c|cc|cpp|h|hpp|m|mm)$|(?:^|\/)CMakeLists\.txt$/;
 
 // These name macOS, but the queue covers a new package version and no Mac job here reads the others.
@@ -80,10 +85,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         : `Leaving the ${name} to the merge queue: nothing here can change the result.`);
     }
     const graph = fileGraph();
-    const { tests, reason } = affectedTests(changedFiles("HEAD^1", "HEAD"), graph);
+    const changed = changedFiles("HEAD^1", "HEAD");
+    const { tests, reason } = affectedTests(changed, graph);
     if (tests) appendFileSync(GITHUB_OUTPUT, `tests=${tests.map(test => basename(test)).join(" ")}\n`);
     report(tests
       ? `Running ${tests.length} of ${[...graph.keys()].filter(isTest).length} test files on Linux and Windows. This change cannot affect the others, and the merge queue runs them all.`
       : `Running every test: ${reason}.`);
+    const browserTests = REQUIRED_TESTS.filter(test => test.job === "browser-linux").map(test => test.file);
+    if (tests && !browserTests.some(file => tests.includes(file)) && !BROWSER_INPUTS.some(file => changed.includes(file))) {
+      appendFileSync(GITHUB_OUTPUT, "defer_browser=true\n");
+      report("Leaving the Hosted Browser session to the merge queue: nothing here can change the result.");
+    }
   }
 }

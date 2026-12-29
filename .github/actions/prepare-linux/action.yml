@@ -1,0 +1,51 @@
+name: Prepare a Linux runner for guest VMs
+description: Installs the app's packages and the process sandbox, opens KVM, and unpacks the base guest that this run built.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '22.24.0'
+        cache: npm
+    - name: Install Linux sandbox dependencies on the disposable runner
+      shell: bash
+      run: |
+        set -euo pipefail
+        for f in /etc/apt/sources.list.d/*; do
+          if [ -f "$f" ] && grep -q 'packages\.microsoft\.com' "$f"; then sudo rm -f "$f"; fi
+        done
+        delay=5
+        for i in 1 2 3; do
+          if sudo apt-get update && sudo apt-get install -y bubblewrap qemu-system-x86 qemu-utils openssl e2fsprogs lz4; then break; fi
+          if [ "$i" -eq 3 ]; then exit 1; fi
+          echo "apt-get install failed (attempt $i/3), retrying in ${delay}s..." >&2
+          sleep "$delay"
+          delay=$((delay * 2))
+        done
+        if test -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns && test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1; then
+          sudo apparmor_parser -r <<'PROFILE'
+        abi <abi/4.0>,
+        include <tunables/global>
+        profile bwrap /usr/bin/bwrap flags=(unconfined) {
+          userns,
+        }
+        PROFILE
+        fi
+    # The runner has KVM, but its user cannot open it. The guest tests then emulate a whole CPU and take minutes.
+    - name: Let guest VMs use hardware virtualization
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --settle --name-match=kvm
+        if ! test -r /dev/kvm || ! test -w /dev/kvm; then echo "::warning::No access to /dev/kvm, so the guest tests will be slow."; fi
+    - shell: bash
+      run: npm ci --no-audit --no-fund
+      env:
+        ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: gondolin-Linux
+        path: ${{ runner.temp }}/unswitch-guest
+    - shell: bash
+      run: mkdir -p server/guest/build && tar -xzf "$RUNNER_TEMP/unswitch-guest/guest.tgz" -C server/guest/build

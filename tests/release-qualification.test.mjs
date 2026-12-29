@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { guestCacheKey } from "../scripts/guest-cache-key.mjs";
+import { browserImageCacheKey, guestCacheKey } from "../scripts/guest-cache-key.mjs";
 import { BUILD_SOURCE_INPUTS } from "../server/guest/build-inputs.mjs";
 import { CUDA_INPUTS } from "../scripts/reuse-cuda-archive.mjs";
 import { CUDA_LIBRARIES } from "../shared/cuda-runner.mjs";
@@ -79,6 +79,37 @@ test("guest caches expire when only toolchain pins change", t => {
   writeFileSync(join(root, pinFile), JSON.stringify({ ...pins, rust: { version: "0.0.1" } }, null, 2) + "\n");
   assert.notEqual(initial, guestCacheKey(root));
   for (const workflow of [release, guest]) assert.match(workflow, /node scripts\/guest-cache-key\.mjs/);
+});
+
+test("a saved browser image expires with everything that decides what it holds", t => {
+  const root = mkdtempSync(join(tmpdir(), "browser-cache-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The assembler names the files it copies into the image.
+  const copied = [...readFileSync("server/guest/browser-image-assembler.mjs", "utf8").matchAll(/repoRoot, "([^"]+\.(?:mjs|py))"/g)].map(match => match[1]);
+  assert.ok(copied.length >= 5);
+  const own = [...copied, "server/guest/browser-image-assembler.mjs", "server/guest/browser-alpine-cache.ts", "server/broker/browser-guest-installer.ts",
+    "scripts/install-browser-image.ts", "shared/browser-guest-pins.json"];
+  for (const file of [...BUILD_SOURCE_INPUTS, "package-lock.json", pinFile, "scripts/prepare-guest-toolchains.sh", ...own]) {
+    const target = join(root, file);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(file, target);
+  }
+  const initial = browserImageCacheKey(root), guest = guestCacheKey(root);
+  const changes = (file, text) => {
+    const before = readFileSync(join(root, file), "utf8");
+    writeFileSync(join(root, file), text(before));
+    assert.notEqual(browserImageCacheKey(root), initial, file);
+    writeFileSync(join(root, file), before);
+    assert.equal(browserImageCacheKey(root), initial, file);
+  };
+  for (const file of own) changes(file, text => text + "\n");
+  changes("packaging/guest/alpine-pins.json", text => text + "\n"); // The base guest.
+  changes("package-lock.json", text => {
+    const lock = JSON.parse(text);
+    lock.packages["node_modules/playwright-core"].integrity = "sha512-fixture";
+    return JSON.stringify(lock);
+  });
+  assert.equal(guestCacheKey(root), guest);
 });
 
 test("main keeps the Linux model program that a release restores", () => {

@@ -11,11 +11,12 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
 import { changedFiles, selectLanguages } from "../scripts/ci-codeql.mjs";
-import { MAC_INPUTS, approvalFiles, macFiles } from "../scripts/ci-pull-request.mjs";
+import { BROWSER_INPUTS, MAC_INPUTS, approvalFiles, macFiles } from "../scripts/ci-pull-request.mjs";
 import { APPROVAL_INPUTS } from "../scripts/check-authorization-mutations.mjs";
 import { fileFilterSetup, importRuntime, runBounded } from "../scripts/ci-wsl.mjs";
 import { passingRun } from "../scripts/ci-tested-tree.mjs";
 import { LONG_POLICY_CHECKS, POLICY_PROOF_INPUTS, policyProofKey } from "../scripts/policy-proof-key.mjs";
+import { REQUIRED_TESTS } from "../scripts/required-tests.mjs";
 import { shardFiles } from "../scripts/run-tests.mjs";
 import { importImage, launcherForContainer } from "../scripts/smoke-wsl-image.mjs";
 import { checkPiTurn } from "../scripts/smoke-wsl-worker.mjs";
@@ -102,9 +103,11 @@ test("jobs are left out only after a pass on the same files, or for the merge qu
   const sorted = names => names.toSorted();
   for (const event of ["pull_request", "merge_group", "push", "workflow_dispatch"]) {
     for (const value of [undefined, "", "false"]) {
-      assert.deepEqual(leftOut(event, { linux_passed: value, windows_passed: value, macos_passed: value, defer_mac: value }), [], event);
+      assert.deepEqual(leftOut(event, { linux_passed: value, windows_passed: value, macos_passed: value, defer_mac: value, defer_browser: value }), [], event);
     }
-    assert.deepEqual(leftOut(event, { linux_passed: "true" }), ["test-linux"]);
+    // On main the browser job still runs, because it fills the cache that pull requests and the queue read.
+    assert.deepEqual(leftOut(event, { linux_passed: "true" }), event === "merge_group" ? ["browser-linux", "test-linux"] : ["test-linux"], event);
+    assert.deepEqual(leftOut(event, { defer_browser: "true" }), event === "pull_request" ? ["browser-linux"] : [], event);
     assert.deepEqual(leftOut(event, { defer_approval_check: "true" }), event === "pull_request" ? ["approval-regressions"] : [], event);
     assert.deepEqual(leftOut(event, { windows_passed: "true" }), ["test-windows"]);
   }
@@ -113,10 +116,10 @@ test("jobs are left out only after a pass on the same files, or for the merge qu
   assert.deepEqual(leftOut("merge_group", { macos_passed: "true" }), sorted(MAC_JOBS));
   // On main the others still run, because they fill the caches that pull requests and the queue read.
   assert.deepEqual(leftOut("push", { macos_passed: "true" }), ["test-macos"]);
-  for (const name of ["test-linux", "test-windows", "approval-regressions", ...MAC_JOBS]) assert.ok([jobs[name].needs].flat().includes("earlier"), name);
+  for (const name of ["test-linux", "browser-linux", "test-windows", "approval-regressions", ...MAC_JOBS]) assert.ok([jobs[name].needs].flat().includes("earlier"), name);
   // The scheduled run refreshes these, so the job they wait for must run then too.
   assert.equal(jobs.earlier.if, undefined);
-  for (const name of ["guest-linux", "guest-macos", "wsl-arm", "policy-verification"]) assert.ok(!leftOut("schedule", {}).includes(name), name);
+  for (const name of ["guest-linux", "guest-macos", "wsl-arm", "browser-linux", "policy-verification"]) assert.ok(!leftOut("schedule", {}).includes(name), name);
 
   const step = id => jobs.earlier.steps.find(item => item.id === id);
   const looks = (event_name, ref, release) => evaluate(step("lookup").if, { github: { event_name, ref }, inputs: { release } });
@@ -132,14 +135,14 @@ test("jobs are left out only after a pass on the same files, or for the merge qu
   // Compares a pull request with the first parent of the merge commit under test.
   assert.equal(jobs.earlier.steps[0].with["fetch-depth"], 2);
   assert.deepEqual(jobs.earlier.outputs, { tree: "${{ steps.files.outputs.tree }}",
-    ...Object.fromEntries(["defer_mac", "defer_approval_check", "tests"].map(name => [name, "${{ steps.queue.outputs." + name + " }}"])),
+    ...Object.fromEntries(["defer_mac", "defer_approval_check", "defer_browser", "tests"].map(name => [name, "${{ steps.queue.outputs." + name + " }}"])),
     ...Object.fromEntries(["linux", "windows", "macos"].map(name => [name + "_passed", "${{ steps.lookup.outputs." + name + "_passed }}"])) });
 
   const [check] = jobs.verdict.steps;
   const verdict = (EVENT, outputs, skipped, result = "skipped") => spawnSync(process.execPath, ["-e", check.run], { env: { ...process.env, EVENT,
     RESULTS: JSON.stringify(Object.fromEntries(jobs.verdict.needs.map(name =>
       [name, { result: skipped.includes(name) ? result : "success", outputs: name === "earlier" ? outputs : {} }]))) } }).status;
-  for (const [event, outputs] of [["push", { linux_passed: "true" }], ["push", { windows_passed: "true" }], ["push", { macos_passed: "true" }],
+  for (const [event, outputs] of [["push", { linux_passed: "true" }], ["merge_group", { linux_passed: "true" }], ["pull_request", { defer_browser: "true" }], ["push", { windows_passed: "true" }], ["push", { macos_passed: "true" }],
     ["merge_group", { macos_passed: "true" }], ["pull_request", { defer_mac: "true" }], ["pull_request", { defer_approval_check: "true" }]]) {
     const skipped = leftOut(event, outputs);
     assert.equal(verdict(event, outputs, skipped), 0, event + JSON.stringify(outputs));
@@ -151,6 +154,7 @@ test("jobs are left out only after a pass on the same files, or for the merge qu
   for (const event of ["merge_group", "push"]) {
     assert.equal(verdict(event, { defer_mac: "true" }, MAC_JOBS), 1, event);
     assert.equal(verdict(event, { defer_approval_check: "true" }, ["approval-regressions"]), 1, event);
+    assert.equal(verdict(event, { defer_browser: "true" }, ["browser-linux"]), 1, event);
   }
 });
 
@@ -162,7 +166,7 @@ test("the protected platform checks fail unless their tests passed now or before
     return spawnSync("bash", ["-e", "-c", step.run], { env: { PATH: "/usr/bin:/bin", GITHUB_STEP_SUMMARY: summary,
       ...Object.fromEntries(Object.keys(step.env).map(key => [key, ""])), ...env } }).status;
   };
-  for (const [name, others] of [["linux", ["BUILD", "APPROVALS"]], ["windows", ["BUILD", "RUNTIME", "ARM_RUNTIME"]], ["macos", ["BUILD", "PACKAGE", "POLICY"]]]) {
+  for (const [name, others] of [["linux", ["BUILD", "APPROVALS", "BROWSER"]], ["windows", ["BUILD", "RUNTIME", "ARM_RUNTIME"]], ["macos", ["BUILD", "PACKAGE", "POLICY"]]]) {
     assert.equal(jobs[name].steps[0].env.PASSED, "${{ needs.earlier.outputs." + name + "_passed }}");
     const green = Object.fromEntries(others.map(key => [key, "success"]));
     assert.equal(check(name, { ...green, TESTS: "success" }), 0);
@@ -177,7 +181,12 @@ test("the protected platform checks fail unless their tests passed now or before
   }
   assert.equal(jobs.linux.steps[0].env.DEFERRED, "${{ needs.earlier.outputs.defer_approval_check }}");
   for (const [APPROVALS, DEFERRED, status] of [["skipped", "true", 0], ["skipped", "", 1], ["failure", "true", 1], ["cancelled", "true", 1]]) {
-    assert.equal(check("linux", { BUILD: "success", TESTS: "success", APPROVALS, DEFERRED }), status, APPROVALS + DEFERRED);
+    assert.equal(check("linux", { BUILD: "success", TESTS: "success", BROWSER: "success", APPROVALS, DEFERRED }), status, APPROVALS + DEFERRED);
+  }
+  assert.equal(jobs.linux.steps[0].env.BROWSER_DEFERRED, "${{ needs.earlier.outputs.defer_browser }}");
+  for (const [BROWSER, outputs, status] of [["skipped", { BROWSER_DEFERRED: "true" }, 0], ["skipped", { PASSED: "true" }, 0], ["skipped", { DEFERRED: "true" }, 1],
+    ["failure", { BROWSER_DEFERRED: "true", PASSED: "true" }, 1], ["cancelled", { BROWSER_DEFERRED: "true", PASSED: "true" }, 1]]) {
+    assert.equal(check("linux", { BUILD: "success", TESTS: "success", APPROVALS: "success", BROWSER, ...outputs }), status, BROWSER + JSON.stringify(outputs));
   }
   const skipped = { BUILD: "skipped", TESTS: "skipped", PACKAGE: "skipped", POLICY: "skipped" };
   assert.equal(jobs.macos.steps[0].env.DEFERRED, "${{ needs.earlier.outputs.defer_mac }}");
@@ -214,7 +223,7 @@ test("the merge queue runs every workflow that reports a protected check", () =>
   // Nobody is watching when the queue merges, so a check outside the protected ones must be part of one.
   assert.ok(jobs.macos.needs.includes("policy-verification"));
   for (const name of ["wsl", "wsl-arm"]) assert.ok(jobs.windows.needs.includes(name), name);
-  assert.ok(jobs.linux.needs.includes("approval-regressions"));
+  for (const name of ["approval-regressions", "browser-linux"]) assert.ok(jobs.linux.needs.includes(name), name);
 });
 
 test("only a pull request or queue run of this repository counts as an earlier pass", async () => {
@@ -295,7 +304,8 @@ test("the approval regression check runs for every file it plants a fault in or 
 
 test("a pull request leaves jobs to the queue only when its branch has one and the change cannot affect them", { skip: process.platform === "win32" }, async t => {
   const { root, git, commit } = repository(t);
-  commit({ "app.ts": "1\n", "server/engine/session.ts": "1\n", "tests/app.test.mjs": 'import "../app.ts";\n', "tests/other.test.mjs": 'import "../server/engine/session.ts";\n' });
+  commit({ "app.ts": "1\n", "browser.ts": "1\n", "server/engine/session.ts": "1\n", "tests/app.test.mjs": 'import "../app.ts";\n', "tests/other.test.mjs": 'import "../server/engine/session.ts";\n',
+    "tests/browser-launcher.test.ts": 'import "../browser.ts";\n', "tests/lists.test.mjs": 'import "../scripts/required-tests.mjs";\n', "scripts/required-tests.mjs": "1\n" });
   const main = git("rev-parse", "--abbrev-ref", "HEAD");
   const merge = files => {
     git("checkout", "-q", "-B", "change", main);
@@ -308,14 +318,19 @@ test("a pull request leaves jobs to the queue only when its branch has one and t
   const queue = [{ type: "deletion" }, { type: "merge_queue" }];
   assert.deepEqual(await decide(queue), [1, ""]); // Not a merge commit.
   merge({ "app.ts": "2\n" });
-  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ndefer_approval_check=true\ntests=app.test.mjs\n"]);
+  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ndefer_approval_check=true\ntests=app.test.mjs\ndefer_browser=true\n"]);
   assert.deepEqual(await decide([{ type: "deletion" }]), [0, ""]);
   assert.deepEqual(await decide(undefined), [1, ""]);
   merge({ "app.ts": "3\n", "packaging/mac/build.sh": "a\n" });
   assert.deepEqual(await decide(queue), [0, "defer_approval_check=true\n"]);
   merge({ "app.ts": "4\n", "server/engine/session.ts": "a\n" });
-  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ntests=app.test.mjs other.test.mjs\n"]);
+  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ntests=app.test.mjs other.test.mjs\ndefer_browser=true\n"]);
   assert.deepEqual(approvalFiles("HEAD^1", "HEAD", root), ["server/engine/session.ts"]);
+  // The browser session runs when one of its tests could change, or something that the job itself uses.
+  merge({ "browser.ts": "2\n" });
+  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ndefer_approval_check=true\ntests=browser-launcher.test.ts\n"]);
+  merge({ "scripts/required-tests.mjs": "2\n" });
+  assert.deepEqual(await decide(queue), [0, "defer_mac=true\ndefer_approval_check=true\ntests=lists.test.mjs\n"]);
   merge({ "docs/guide.md": "a\n" });
   assert.deepEqual(await decide(queue), [0, "defer_mac=true\ndefer_approval_check=true\n"]);
 });
@@ -573,7 +588,7 @@ test("protected checks retain full platform coverage and independent retry bound
   assert.equal(jobs.windows.name, "windows-latest");
   assert.equal(jobs.macos.name, "macos-latest");
   assert.equal(jobs.linux.name, "ubuntu-24.04");
-  assert.deepEqual(jobs.linux.needs, ["earlier", "guest-linux", "test-linux", "approval-regressions"]);
+  assert.deepEqual(jobs.linux.needs, ["earlier", "guest-linux", "test-linux", "browser-linux", "approval-regressions"]);
   assert.deepEqual(jobs.windows.needs, ["earlier", "guest-linux", "test-windows", "wsl", "wsl-arm"]);
   assert.deepEqual(jobs.macos.needs, ["earlier", ...MAC_JOBS]);
   assert.equal(jobs["test-windows"].needs, "earlier");
@@ -596,13 +611,75 @@ test("protected checks retain full platform coverage and independent retry bound
     assert.ok(commands(name).some(cmd => cmd.endsWith("scripts/smoke-guest.mjs")));
   }
   assert.ok(commands("static-analysis").includes("npm audit --audit-level=high"));
-  // Without this variable, both files leave their Chrome tests out and still pass.
-  for (const check of ["check:typography", "check:google-sign-in"]) {
-    assert.ok(commands("static-analysis").includes("UNSWITCH_TEST_CHROME=1 npm run " + check), check);
-  }
   assert.ok(commands("approval-regressions").includes("npm run check:authorization-mutations"));
   assert.ok(commands("package-macos").some(cmd => cmd.includes("codesign --verify")));
   assert.ok(jobs.wsl.steps.some(step => step.if === "inputs.release" && step.run?.endsWith("scripts/smoke-wsl-release.mjs")));
+});
+
+test("a test that can leave itself out is required in a job that has what it needs", () => {
+  const files = readdirSync("tests").filter(name => /\.test\.(?:ts|mjs)$/.test(name)).map(name => "tests/" + name);
+  const listed = job => REQUIRED_TESTS.filter(test => test.job === job).map(test => test.file).sort();
+  // A test that asks for Chrome or the browser image skips without it. A new one must join the list.
+  const asks = pattern => files.filter(file => file !== "tests/ci-workflows.test.mjs" && pattern.test(readFileSync(file, "utf8")));
+  assert.deepEqual(listed("browser-linux"), asks(/\bgetBrowserImageStatus\(/));
+  assert.deepEqual(listed("static-analysis"), asks(/process\.env\.UNSWITCH_TEST_CHROME\b/));
+  assert.equal(new Set(REQUIRED_TESTS.map(test => test.name)).size, REQUIRED_TESTS.length);
+  for (const { file, name } of REQUIRED_TESTS) assert.ok(readFileSync(file, "utf8").includes(JSON.stringify(name)), name);
+
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  assert.equal(scripts["check:required"], "node --import tsx scripts/check-required-tests.ts");
+  for (const [job, command] of [["browser-linux", "npm run check:required -- browser-linux"], ["static-analysis", "UNSWITCH_TEST_CHROME=1 npm run check:required -- static-analysis"]]) {
+    const step = jobs[job].steps.find(item => item.run === command);
+    assert.ok(step && !step.if && !step["continue-on-error"], job);
+  }
+  assert.deepEqual([...new Set(REQUIRED_TESTS.map(test => test.job))].sort(), ["browser-linux", "static-analysis"]);
+});
+
+test("the browser session job tests an image that its files build, and only main saves one, after it passed", { skip: process.platform === "win32" }, t => {
+  const { steps } = jobs["browser-linux"];
+  const at = find => steps.findIndex(find);
+  const restore = steps[at(step => step.uses?.startsWith("actions/cache/restore@"))], save = steps.at(-1);
+  const build = at(step => step.run?.includes("npm run build:browser-image")), run = at(step => step.run === "npm run check:required -- browser-linux");
+  assert.ok(steps.indexOf(restore) < build && build < run && run < steps.length - 1);
+  assert.match(steps.find(step => step.id === "key").run, /\$\(node scripts\/guest-cache-key\.mjs browser\)/);
+  // The newest image under the same files. Each run that builds one saves it under a name of its own.
+  assert.equal(restore.with["restore-keys"], "${{ steps.key.outputs.image }}");
+  assert.equal(restore.with.key, restore.with["restore-keys"] + "${{ github.run_id }}");
+  assert.match(save.uses, /^actions\/cache\/save@/);
+  assert.deepEqual(save.with, { path: restore.with.path, key: restore.with.key });
+
+  const happens = (step, event_name, ref, found = "") => evaluate(step.if.replaceAll("cache-matched-key", "found"),
+    { github: { event_name, ref }, steps: { image: { outputs: { found } } } });
+  const main = "refs/heads/main", queue = "refs/heads/gh-readonly-queue/main/pr-1-abc";
+  // Alpine updates Chromium, so the scheduled run looks for no saved image and builds a new one.
+  assert.equal(happens(restore, "schedule", main), false);
+  for (const event of ["pull_request", "merge_group", "push", "workflow_dispatch"]) assert.equal(happens(restore, event, main), true, event);
+  for (const [found, built] of [["", true], ["browser-image-v1-a-1", false]]) {
+    assert.equal(happens(steps[build], "push", main, found), built);
+    assert.equal(happens(save, "push", main, found), built);
+    for (const [event, ref] of [["pull_request", "refs/pull/1/merge"], ["merge_group", queue], ["push", "refs/tags/v1.0.0"]]) assert.equal(happens(save, event, ref, found), false, ref);
+  }
+
+  // Three tries, because the packages come from the internet. The step fails when none works.
+  const root = fixture(t);
+  const tries = worksAt => {
+    writeFileSync(join(root, "count"), "");
+    const script = `npm() { printf x >> count; test "$(wc -c < count)" -ge ${worksAt}; }; sleep() { :; }\n${steps[build].run}`;
+    const { status } = spawnSync("bash", ["-e", "-c", script], { cwd: root, encoding: "utf8" });
+    return [status, readFileSync(join(root, "count"), "utf8").length];
+  };
+  assert.deepEqual(tries(1), [0, 1]);
+  assert.deepEqual(tries(3), [0, 3]);
+  assert.deepEqual(tries(4), [1, 3]);
+
+  // The jobs that start guest VMs share one setup, and the scheduled run needs the guest from this artifact.
+  const { runs } = parse(readFileSync(".github/actions/prepare-linux/action.yml", "utf8"));
+  for (const job of ["test-linux", "browser-linux"]) assert.equal(jobs[job].steps[1].uses, "./.github/actions/prepare-linux", job);
+  const artifact = runs.steps.find(step => step.uses?.startsWith("actions/download-artifact@")).with.name;
+  assert.equal(artifact, "gondolin-Linux");
+  const upload = parse(readFileSync(".github/actions/build-guest/action.yml", "utf8")).runs.steps.find(step => step.with?.name === "gondolin-${{ runner.os }}");
+  assert.equal(upload.if, "inputs.upload == 'true'");
+  for (const file of BROWSER_INPUTS) assert.ok(existsSync(file), file);
 });
 
 test("the WSL release check uses the installer compiler setup before building and loading the sandbox", () => {

@@ -220,7 +220,7 @@ export class BrowserGuestInstaller {
 
   constructor(
     private readonly dataDir: string,
-    private readonly webPolicy: BrokerWebPolicyOwner,
+    private readonly webPolicy: Pick<BrokerWebPolicyOwner, "webRule">,
     hooks: BrowserInstallerTestHooks = {},
   ) {
     this.getImageStatusImpl = hooks.getImageStatus ?? getBrowserImageStatus;
