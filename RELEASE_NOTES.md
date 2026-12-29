@@ -1,5 +1,14 @@
 # Release Notes
 
+## v0.1.28
+
+- **Your mail without a connection.** The Inbox now keeps your newest messages with their text on this computer, encrypted, so you can open them and search every word offline. Typing in **Search mail** looks through all of it at once. Accounts connected directly start with the newest 2,000 messages. Gmail and Outlook through Composio start with 50: the list, and the text of messages you opened. Attachments aren't kept.
+- **You choose how much is kept.** Press the line that counts your mail accounts and choose under **Keep on this computer**: the newest 50, 500, 2,000 or 10,000 messages, or everything, up to 100,000. With Composio, every 10 more messages take one request, which can count against your plan there.
+- **Faster answers about your mail.** In chats, the assistant looks at this copy first for accounts connected directly, and goes online for the rest. If the mail server can't be reached, it answers from the copy and says how old that is. What you chose under **Reads** applies to the copy too.
+- **Models from Azure AI Foundry.** Use the GPT, Claude and DeepSeek models you deployed there with an API key. Go to **Settings → Model**, enter your Azure resource, paste a key and pick a model. Microsoft sign-in isn't supported, so a resource where keys are turned off can't be connected. For Claude, Anthropic also processes what you send.
+- **More Word files can be saved.** Some documents with an index, a citation or a date in Portuguese were refused because a word or a few letters in them looked like a link to another file. Now Unswitch goes by what each field in the document does. It also refuses a few more kinds of fields that load other files.
+- **Accents in older emails.** Some messages in older character sets showed "ReuniÃ£o" instead of "Reunião". They now read as they were written.
+
 ## v0.1.27
 
 - **Edit Word, Excel and PowerPoint files in shared folders.** The assistant can now change an Office file of up to 2 MB and save it back to a folder that allows changes. Until now this ended in "Permission denied", whatever you had chosen for the folder. Every file is checked first. Ordinary formulas and web links stay. Files with macros, embedded files, links to other files or formulas that reach the web are not saved, and that includes presentations with editable charts. Replacing a file asks you in chat, even with **Allow changes without asking**.

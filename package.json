@@ -1,7 +1,7 @@
 {
   "name": "unswitch",
   "private": true,
-  "version": "0.1.27",
+  "version": "0.1.28",
   "unswitchStorageReaders": {
     "2": "server/store/profile.ts",
     "3": "server/store/chat-logs.ts"
