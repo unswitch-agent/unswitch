@@ -165,13 +165,14 @@ try {
     if (typeof caPem !== "string" || !caPem.includes("BEGIN CERTIFICATE") || caPem.length > 16_384) {
       throw new Error("Invalid browser session CA certificate.");
     }
-    // Mount a 256 MiB /dev/shm tmpfs for Chromium IPC and write the public ephemeral session CA
-    // into guest `/run` tmpfs (read-only to uid 1003).
+    // Chromium keeps canvases and layers in /dev/shm, and a full one crashes the tab even with memory
+    // free. Allow half of the VM, the Linux default. It uses memory only for what is stored.
+    // Also write the public ephemeral session CA into guest `/run` tmpfs (read-only to uid 1003).
     const writeCa = await vm.exec(
       [
         "/bin/sh",
         "-c",
-        "mkdir -p /dev/shm /run/unswitch-browser && (grep -q ' /dev/shm tmpfs ' /proc/mounts || mount -t tmpfs -o mode=1777,size=256m tmpfs /dev/shm) && cat > /run/unswitch-browser/ca.crt && chmod 0644 /run/unswitch-browser/ca.crt",
+        "mkdir -p /dev/shm /run/unswitch-browser && (grep -q ' /dev/shm tmpfs ' /proc/mounts || mount -t tmpfs -o mode=1777,size=50% tmpfs /dev/shm) && cat > /run/unswitch-browser/ca.crt && chmod 0644 /run/unswitch-browser/ca.crt",
       ],
       { stdin: caPem, stdout: "ignore", stderr: "ignore", signal: abort.signal },
     );

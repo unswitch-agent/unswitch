@@ -2611,7 +2611,8 @@ export class RunSession {
     if (result.isError) {
       if (part.status !== "blocked") {
         part.status = "error";
-        if (!this.liveDelegation) part.summary = (unwrapUntrustedForDisplay(result.text).split("\n")[0] ?? "").slice(0, 140) || "This step failed";
+        const line = unwrapUntrustedForDisplay(result.text).split("\n")[0] ?? "";
+        if (!this.liveDelegation) part.summary = (line.length > 220 ? line.slice(0, 219).trimEnd() + "…" : line) || "This step failed";
       }
     } else {
       part.status = "done";
