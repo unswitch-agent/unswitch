@@ -627,6 +627,7 @@ test("the runtime sandbox is proven by starting it and seeing it block a read, n
 });
 
 test("a Homebrew Node may read its OpenSSL settings file, and nothing else in that folder", (t) => {
+  if (process.platform === "win32") return t.skip("Windows gives these Mac paths a drive letter.");
   const major = process.versions.openssl.split(".")[0];
   const present = new Set<string>();
   t.mock.method(fs, "existsSync", (p: fs.PathLike) => present.has(String(p)));
