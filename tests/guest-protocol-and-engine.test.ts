@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { ActivityPart, ApprovalPart, Chat, ConnectPart, ModelInfo } from "../shared/types.ts";
 import { BrokerClient } from "../server/broker/client.ts";
@@ -739,6 +739,134 @@ describe("Harness 3: VM-free guest protocol, scheduled guest eligibility, card c
     assert.doesNotMatch(replies[1]?.content[0]?.text ?? "", /Repeated error/i);
     assert.match(replies[2]?.content[0]?.text ?? "", /Repeated error: demo_fail_tool failed with the same error 3 times/i);
     assert.match(replies[3]?.content[0]?.text ?? "", /Repeated error: demo_fail_tool failed with the same error 4 times/i);
+  });
+
+  interface ScriptedCall { name: string; arguments: Record<string, unknown> }
+
+  /** Runs one reply of a model that asks for `script(step)`, and answers in words once a step asks for nothing. */
+  async function runScriptedTurn(t: TestContext, chatId: string, tool: ToolSpec, script: (step: number) => ScriptedCall[]) {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+    const fake = new FakeGuestChild();
+    t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => {
+      queueMicrotask(() => fake.sendRaw("UNSWITCH-GUEST/1"));
+      return fake as never;
+    });
+    const session = new RunSession(LOCAL_USER, makeChat(chatId), TEST_MODEL_INFO, [tool]);
+    const replies: string[] = [];
+    let steps = 0;
+    let waiting: string[] = [];
+
+    fake.on("hostLine", (line: string) => {
+      if (!line.startsWith("P{")) return;
+      const frame = JSON.parse(line.slice(1)) as {
+        op: string;
+        value?: { role?: string; content?: { type: string; id?: string; text?: string }[] };
+      };
+      if (frame.op === "start") {
+        fake.sendFrame("P", { op: "user" });
+        fake.sendFrame("P", { op: "generate" });
+      } else if (frame.op === "reply" && frame.value?.role === "assistant") {
+        waiting = (frame.value.content ?? []).flatMap((block) => block.type === "toolCall" && block.id ? [block.id] : []);
+        fake.sendFrame("P", waiting.length ? { op: "tool", id: waiting[0] } : { op: "done" });
+      } else if (frame.op === "reply") {
+        replies.push(frame.value?.content?.[0]?.text ?? "");
+        // The worker runs the calls of one step one after another, and only then asks the model again.
+        fake.sendFrame("P", { op: "toolEnd", id: waiting.shift() });
+        fake.sendFrame("P", waiting.length ? { op: "tool", id: waiting[0] } : { op: "generate" });
+      }
+    });
+
+    const outcome = await runPiTurn(
+      {
+        identity: {},
+        resolveModel: () => ({ id: "gpt-4o", name: "GPT-4o", api: "openai-responses", provider: "openai", reasoning: false } as never),
+        checkAuth: async () => true,
+        isOAuth: async () => false,
+        streamFn: (() => {
+          const calls = script(++steps);
+          const msg = {
+            role: "assistant" as const,
+            api: "openai-responses",
+            provider: "openai",
+            model: "gpt-4o",
+            stopReason: calls.length ? "toolUse" as const : "stop" as const,
+            timestamp: Date.now(),
+            content: calls.length
+              ? calls.map((call, i) => ({ type: "toolCall" as const, id: `call_${steps}_${i}`, ...call }))
+              : [{ type: "text" as const, text: "Here is what I found." }],
+          };
+          return {
+            async *[Symbol.asyncIterator]() {
+              // No text deltas are needed here.
+            },
+            result: async () => msg,
+          };
+        }) as never,
+      },
+      "openai",
+      "gpt-4o",
+      { session, setSteer: () => undefined, refreshTools: async () => undefined },
+      { type: "prompt", request: "Review the new documents", content: "Review the new documents" },
+    );
+    return { outcome, replies, steps };
+  }
+
+  const readFile = (n: number): ScriptedCall => ({ name: "demo_read_file", arguments: { file: `file_${n}` } });
+  function fileReader(run: (file: string) => string): ToolSpec {
+    return {
+      name: "demo_read_file",
+      label: "Read file",
+      description: "Reads one file.",
+      parameters: { type: "object", properties: { file: { type: "string" } }, required: ["file"] },
+      running: () => "Reading file",
+      readsPrivateData: false,
+      run: async (args) => ({ text: run(String(args.file)), summary: "Read file" }),
+    };
+  }
+  const notListed = () => { throw new Error("List the files on this account again."); };
+
+  it("lets the model see and correct a step in which every file was refused for the same reason", { timeout: 10_000 }, async (t) => {
+    let listed = false;
+    const { outcome, replies, steps } = await runScriptedTurn(t, "pi-one-step-many-refusals",
+      fileReader((file) => file === "list" ? (listed = true, "Listed.") : listed ? `Text of ${file}` : notListed()),
+      (step) => step === 2 ? [{ name: "demo_read_file", arguments: { file: "list" } }]
+        : step <= 3 ? Array.from({ length: 14 }, (_, n) => readFile(n)) : []);
+
+    assert.equal(outcome.failure, null);
+    assert.equal(steps, 4, "the model reads the refusals, lists the files, reads them, and answers");
+    assert.equal(replies.length, 14 + 1 + 14);
+    assert.ok(replies.slice(0, 14).every((text) => text === "List the files on this account again."), "one step is not a repeated error");
+    assert.equal(replies.at(-1), "Text of file_13");
+  });
+
+  it("does not take the same refusal of different files for one repeated call", { timeout: 10_000 }, async (t) => {
+    const { outcome, replies } = await runScriptedTurn(t, "pi-refusals-of-different-files", fileReader(notListed),
+      (step) => step <= 8 ? [readFile(step)] : []);
+    assert.equal(outcome.failure, null);
+    assert.equal(replies.length, 8);
+    assert.ok(replies.every((text) => !/Repeated error/.test(text)));
+  });
+
+  it("still stops a model that repeats the same refused step, and one in which nothing ever works", { timeout: 10_000 }, async (t) => {
+    const same = await runScriptedTurn(t, "pi-same-step-repeated", fileReader(notListed), () => [readFile(1), readFile(2), readFile(3)]);
+    assert.match(same.outcome.failure ?? "", /too many consecutive tool errors/i);
+    assert.equal(same.steps, 5);
+    assert.match(same.replies[6] ?? "", /failed with the same error 3 times in a row/);
+    t.mock.restoreAll();
+
+    const never = await runScriptedTurn(t, "pi-nothing-works", fileReader(notListed), (step) => [readFile(step)]);
+    assert.match(never.outcome.failure ?? "", /too many consecutive tool errors/i);
+    assert.equal(never.steps, 13);
+  });
+
+  it("stops a live screen that refuses every attempt, wherever the model points", { timeout: 10_000 }, async (t) => {
+    const click: ToolSpec = { ...fileReader(() => { throw new Error("Target window could not be focused."); }), name: "desktop_demo_click" };
+    const { outcome, steps } = await runScriptedTurn(t, "pi-live-screen-refuses", click,
+      (step) => [{ name: "desktop_demo_click", arguments: { file: `button_${step}` } }]);
+    assert.match(outcome.failure ?? "", /too many consecutive tool errors/i);
+    assert.equal(steps, 5);
   });
 
   it("run_code active timeout does not pause during non-interactive /shared file effects", { timeout: 10_000 }, async (t) => {

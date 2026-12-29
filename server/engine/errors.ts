@@ -466,7 +466,14 @@ export function friendlyRunError(
   if (merged.reasonCategory === "turn_limit") {
     return {
       title: "This reply stopped after too many steps",
-      detail: "The model hit the step or repeated tool-error limit for a single reply. Try a narrower request, or switch models.",
+      detail: "The model reached the step limit for a single reply. Try a narrower request, or switch models.",
+      action: "retry",
+    };
+  }
+  if (merged.reasonCategory === "tool_errors") {
+    return {
+      title: "This reply stopped after repeated errors",
+      detail: "The model kept making requests that failed or were refused, so the reply ended. Try again, or switch models.",
       action: "retry",
     };
   }

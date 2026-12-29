@@ -1423,13 +1423,13 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
       },
       {
         raw: "This turn stopped after too many consecutive tool errors.",
-        category: "turn_limit" as const,
-        title: "This reply stopped after too many steps",
+        category: "tool_errors" as const,
+        title: "This reply stopped after repeated errors",
       },
       {
         raw: "This turn stopped after too many invalid tool calls.",
-        category: "turn_limit" as const,
-        title: "This reply stopped after too many steps",
+        category: "tool_errors" as const,
+        title: "This reply stopped after repeated errors",
       },
       {
         raw: "The agent sandbox closed.",

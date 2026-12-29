@@ -8,6 +8,7 @@ import { guestWorker } from "./guest-session.ts";
 import { WorkerStartupError } from "./errors.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
 import { clampThinkingLevel, type Api, type AssistantMessage, type Context, normalizeContext, validateToolArguments, type Message, type ToolCall, type ClientIdentity, type Model, type Models } from "@earendil-works/pi-ai";
+import { browserToolPolicy } from "../../shared/browser-navigation.ts";
 import { DEFAULT_THINKING_EFFORT } from "../../shared/types.ts";
 import { hasDesktopFullControlConsent } from "../connectors/health-consent.ts";
 import { notifyPluginsConnectionReady } from "../core/plugins.ts";
@@ -49,6 +50,7 @@ export const MAX_TRANSIENT_STREAM_RETRIES = 2;
 const MAX_GENERATE_STEPS = 40;
 const FULL_CONTROL_MAX_GENERATE_STEPS = 160;
 const FULL_CONTROL_MAX_TURN_MS = 10 * 60_000;
+/** Both count model steps, not calls: one step can ask for many files, and the model sees no error until all of them were tried. */
 const MAX_CONSECUTIVE_TOOL_ERRORS = 12;
 const MAX_CONSECUTIVE_IDENTICAL_TOOL_ERRORS = 4;
 const IDENTICAL_ERROR_HINT_THRESHOLD = 3;
@@ -325,8 +327,21 @@ export async function runPiTurn(
       let desktopActive = hasDesktopFullControlConsent(chatId);
       let pendingDisclosureMs: number | undefined;
       let consecutiveToolErrors = 0;
-      let consecutiveIdenticalErrors = 0;
-      let lastIdenticalErrorSig = "";
+      /** The errors of the last step and of this one, each with how many steps in a row have ended in it. */
+      let lastStepErrors = new Map<string, number>();
+      let stepErrors = new Map<string, number>();
+      let stepSucceeded = false;
+      const endToolStep = () => {
+        // A step whose calls were all rejected before they ran has its own limit.
+        if (calls.size || (!stepErrors.size && !stepSucceeded)) return;
+        consecutiveToolErrors = stepSucceeded ? 0 : consecutiveToolErrors + 1;
+        lastStepErrors = stepSucceeded ? new Map() : stepErrors;
+        stepErrors = new Map();
+        stepSucceeded = false;
+        if (consecutiveToolErrors > MAX_CONSECUTIVE_TOOL_ERRORS || Math.max(0, ...lastStepErrors.values()) > MAX_CONSECUTIVE_IDENTICAL_TOOL_ERRORS) {
+          throw new Error("This turn stopped after too many consecutive tool errors.");
+        }
+      };
       let lastStopReason: string | undefined;
       let undispatchedToolEnds = 0;
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -595,12 +610,14 @@ export async function runPiTurn(
               }
             }
             let modelInputResult = result;
-            let pendingIdenticalErrors = 0;
+            // The same refusal of another file is another attempt. On a live screen it is not, wherever the model points.
+            const liveScreen = call.name.startsWith("desktop_") || spec?.app === "desktop" || Boolean(spec && browserToolPolicy(call.name, spec, spec.app));
+            const errorSignature = (text: string) => JSON.stringify([call.name, text.slice(0, 240), liveScreen ? null : call.arguments]);
             let pendingIdenticalSig = "";
             if (result.isError) {
               const rawErrText = typeof result.text === "string" ? result.text.trim() : "";
-              pendingIdenticalSig = `${call.name}::${rawErrText.slice(0, 240)}`;
-              pendingIdenticalErrors = pendingIdenticalSig === lastIdenticalErrorSig ? consecutiveIdenticalErrors + 1 : 1;
+              pendingIdenticalSig = errorSignature(rawErrText);
+              const pendingIdenticalErrors = (lastStepErrors.get(pendingIdenticalSig) ?? 0) + 1;
               if (pendingIdenticalErrors >= IDENTICAL_ERROR_HINT_THRESHOLD && pendingIdenticalErrors <= MAX_CONSECUTIVE_IDENTICAL_TOOL_ERRORS) {
                 const suffix = `\n\n[Repeated error: ${call.name} failed with the same error ${pendingIdenticalErrors} times in a row. Stop repeating the same call and either try a genuinely different approach or explain the blocker to the user.]`;
                 modelInputResult = { ...result, text: `${rawErrText}${suffix}` };
@@ -683,21 +700,10 @@ export async function runPiTurn(
               session.recordSentTurnMessages(context.messages);
             }
             if (isError) {
-              const sig =
-                pendingIdenticalSig ||
-                `${call.name}::${content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim().slice(0, 240)}`;
-              if (sig === lastIdenticalErrorSig) consecutiveIdenticalErrors++;
-              else {
-                lastIdenticalErrorSig = sig;
-                consecutiveIdenticalErrors = 1;
-              }
-              if (++consecutiveToolErrors > MAX_CONSECUTIVE_TOOL_ERRORS || consecutiveIdenticalErrors > MAX_CONSECUTIVE_IDENTICAL_TOOL_ERRORS) {
-                throw new Error("This turn stopped after too many consecutive tool errors.");
-              }
+              const sig = pendingIdenticalSig || errorSignature(content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim());
+              stepErrors.set(sig, (lastStepErrors.get(sig) ?? 0) + 1);
             } else {
-              consecutiveToolErrors = 0;
-              consecutiveIdenticalErrors = 0;
-              lastIdenticalErrorSig = "";
+              stepSucceeded = true;
             }
             if (!archivedOutput && content[0]?.type === "text" && content[0].text === result.text) {
               session.recordSharedToolText(callId);
@@ -712,6 +718,7 @@ export async function runPiTurn(
                 reviewedNext = undefined;
               }
             }
+            endToolStep();
             completed.add(call.id);
             const toolsAdded = session.syncReadyApps(readyApps, (app) => notifyPluginsConnectionReady(chatId, app));
             if (toolsAdded) await ctx.refreshTools();
@@ -734,6 +741,7 @@ export async function runPiTurn(
             }
             calls.delete(call.id);
             transcript.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: describeToolCallRejection(session, call, lastStopReason) }], isError: true, timestamp: Date.now() });
+            endToolStep();
             armIdle();
             return;
           }

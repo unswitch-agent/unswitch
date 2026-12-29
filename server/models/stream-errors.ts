@@ -22,6 +22,7 @@ export type StreamErrorReasonCategory =
   | "context_changed"
   | "local_refusal"
   | "turn_limit"
+  | "tool_errors"
   | "agent_sandbox"
   | "invalid_request"
   | "oauth_refresh_network"
@@ -68,6 +69,7 @@ const VALID_REASON_CATEGORIES = new Set<StreamErrorReasonCategory>([
   "context_changed",
   "local_refusal",
   "turn_limit",
+  "tool_errors",
   "agent_sandbox",
   "invalid_request",
   "oauth_refresh_network",
@@ -236,13 +238,8 @@ function classifyReasonFromSignals(signals: {
   ) {
     return "context_changed";
   }
-  if (
-    /this turn reached the maximum number of model steps|this turn stopped after too many consecutive tool errors|this turn stopped after too many invalid tool calls/i.test(
-      combinedLower,
-    )
-  ) {
-    return "turn_limit";
-  }
+  if (/this turn reached the maximum number of model steps/i.test(combinedLower)) return "turn_limit";
+  if (/this turn stopped after too many (?:consecutive tool errors|invalid tool calls)/i.test(combinedLower)) return "tool_errors";
   if (
     /the agent sandbox closed|the agent sandbox stopped responding|the agent sent an invalid turn request|the agent turn worker failed|the linux guest failed to boot|the guest worker is unavailable|the trusted qemu binary is unavailable|gondolin runtime is unavailable|vault broker is not connected|lost connection to the vault broker/i.test(
       combinedLower,
@@ -638,6 +635,7 @@ const NON_RETRYABLE_CATEGORIES = new Set<StreamErrorReasonCategory>([
   "context_changed",
   "local_refusal",
   "turn_limit",
+  "tool_errors",
   "agent_sandbox",
   "invalid_request",
   "aborted",
