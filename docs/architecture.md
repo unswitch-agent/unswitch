@@ -134,6 +134,6 @@ The broker retains the root, vault and broker keys. It delivers only an applicat
 - `broker-private/child-volumes/` holds encrypted backing files for tools that require writable filesystem paths.
 - `skills/` — User-supplied custom skills (`<id>/SKILL.md`).
 - `models/` — Downloaded checksum-verified voice and embedding models.
-- `memory-index/` — Encrypted caches that can be rebuilt: search vectors, extracted document text, and what Inbox keeps of each account's mail. Not part of a backup or export.
+- `memory-index/` — Encrypted caches that can be rebuilt: search vectors, extracted document text, and what Inbox keeps of each account's mail: its lists, and up to 100 messages to a file with an index of their words. Not part of a backup or export.
 
 Model review uses the application context prepared for dispatch. Pi reviews the normalized transcript, system prompt and tool definitions. Claude starts a fresh non-persistent CLI turn with explicit bounded conversation history, tool descriptions and the system prompt. Updates to its tool catalog and private tool responses receive their own checks. The broker owns built-in web policy and returns its committed revision to the runtime after signed changes.

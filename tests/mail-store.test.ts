@@ -1,19 +1,17 @@
 // What the Inbox page keeps between visits: encrypted, for the accounts on the page alone, and only while the mail is in a list.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { once } from "node:events";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { it, type TestContext } from "node:test";
 import { ImapFlow } from "imapflow";
-import { buildImapOptions, withPreviews } from "../server/broker/direct-mail-transport.ts";
+import { readMailBody, withPreviews } from "../server/broker/direct-mail-transport.ts";
 import { searchMessages } from "../server/connectors/direct/imap-operations.ts";
 import { findMail, followInLists, forgetMail, keepInbox, keepList, keepOnly, keepText, mailBox } from "../server/pages/mail-store.ts";
 import { DATA_DIR, LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { loadMailCache } from "../server/store/sealed-mail-cache.ts";
 import { setSealingKey } from "../server/store/sealed.ts";
+import { mailServer } from "./helpers/mail-server.ts";
 import type { PageAccount, PageMessage } from "../shared/pages.ts";
 
 const folder = join(DATA_DIR, "memory-index");
@@ -115,61 +113,18 @@ it("keeps the last few searches, which follow a change and take no folder's plac
   const one = account("one"), { state, restart, written } = profile(t, [one]);
   const found = (uid: number) => findMail(state, "id" + uid)?.message.subject;
   for (let index = 0; index < 8; index++) keepList(state, one, "Folder " + index, { messages: [] });
-  for (const uid of [1, 2, 3, 4, 5]) { keepList(state, one, null, { messages: [message(uid)] }); keepText(state, one, message(uid).ref, text("Text " + uid)); }
-  assert.deepEqual([1, 2, 5].map(found), [undefined, "Private dinner 2", "Private dinner 5"]);
-  assert.deepEqual([...mailBox(state, one).texts.keys()], [2, 3, 4, 5].map(uid => message(uid).ref), "a text goes with the last list its message was in");
+  for (const uid of [1, 2, 3, 4, 5, 6, 7, 8, 9]) { keepList(state, one, null, { messages: [message(uid)] }); keepText(state, one, message(uid).ref, text("Text " + uid)); }
+  assert.deepEqual([1, 2, 9].map(found), [undefined, "Private dinner 2", "Private dinner 9"]);
+  assert.deepEqual([...mailBox(state, one).texts.keys()], [2, 3, 4, 5, 6, 7, 8, 9].map(uid => message(uid).ref), "a text goes with the last list its message was in");
   assert.equal(mailBox(state, one).lists.size, 8);
   followInLists(state, { account: one, do: "trash", refs: [message(3).ref] });
   assert.deepEqual([2, 3].map(found), ["Private dinner 2", undefined]);
   written();
   assert.equal(findMail(restart(), "id5"), undefined, "a search is for one visit");
-  keepList(state, one, null, { messages: [message(6)] });
+  keepList(state, one, null, { messages: [message(10)] });
   keepInbox(state, { ...one, messages: [], problem: "permission" });
-  assert.equal(found(6), undefined);
+  assert.equal(found(10), undefined);
 });
-
-/** What a message is made of, as the server says it, and what each part holds. */
-interface Letter { made: string; parts: Record<string, string | Buffer> }
-/** A mail server on this computer with `count` messages. It answers a search on one line, as many do. */
-async function mailServer(t: TestContext, count: number, letters: readonly Letter[] = [], refuses?: RegExp) {
-  const first = 1_200_000, asked: string[] = [];
-  const row = (seq: number) => `* ${seq} FETCH (UID ${first + seq} FLAGS (${seq % 2 ? "" : "\\Seen"}) INTERNALDATE "25-Dec-2026 09:30:00 +0000" ` +
-    `ENVELOPE ("Fri, 25 Dec 2026 09:30:00 +0000" "Mail ${seq}" (("Ana" NIL "ana" "example.test")) NIL NIL (("Me" NIL "me" "example.test")) NIL NIL NIL "<${seq}@example.test>"))\r\n`;
-  const said = (seq: number, items: string): Buffer => {
-    const { made, parts } = letters[seq - 1] ?? { made: "NIL", parts: {} }, part = /BODY\.PEEK\[([\d.]+)\]<0\.(\d+)>/.exec(items);
-    if (!part) return Buffer.from(items.includes("BODYSTRUCTURE") ? `* ${seq} FETCH (UID ${first + seq} BODYSTRUCTURE ${made})\r\n` : row(seq));
-    const bytes = Buffer.from(parts[part[1]!] ?? "").subarray(0, Number(part[2]));
-    return Buffer.concat([Buffer.from(`* ${seq} FETCH (UID ${first + seq} BODY[${part[1]}]<0> {${bytes.length}}\r\n`), bytes, Buffer.from(")\r\n")]);
-  };
-  const server = createServer(socket => {
-    socket.on("error", () => {}).write("* OK [CAPABILITY IMAP4rev1] Ready\r\n");
-    createInterface(socket).on("line", line => {
-      const [tag, command = "", ...rest] = line.split(" "), what = command === "UID" ? "UID " + rest.shift() : command;
-      if (/SEARCH|FETCH/.test(what)) asked.push(`${what} ${rest.join(" ")}`);
-      if (refuses?.test(line)) { socket.write(`${tag} NO Not here\r\n`); return; }
-      if (what === "CAPABILITY") socket.write("* CAPABILITY IMAP4rev1\r\n");
-      else if (what === "SELECT" || what === "EXAMINE") socket.write(`* ${count} EXISTS\r\n* 0 RECENT\r\n* FLAGS (\\Seen)\r\n* OK [UIDVALIDITY 7] Ok\r\n* OK [UIDNEXT ${first + count + 1}] Ok\r\n`);
-      else if (what === "UID SEARCH") socket.write("* SEARCH " + Array.from({ length: count }, (_, index) => first + index + 1).join(" ") + "\r\n");
-      else if (what.endsWith("FETCH")) for (const range of rest[0]!.split(",")) {
-        const [from = 0, to = from] = range.split(":").map(end => end === "*" ? count : Number(end) - (what === "FETCH" ? 0 : first));
-        for (let seq = from; seq <= to; seq++) socket.write(said(seq, rest.slice(1).join(" ")));
-      }
-      else if (what === "LOGOUT") socket.write("* BYE Bye\r\n");
-      socket.write(`${tag} OK Done\r\n`);
-    });
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => server.close());
-  const { port } = server.address() as AddressInfo;
-  // The limits are the ones the app uses. Only the way to the server differs.
-  const client = new ImapFlow({ ...buildImapOptions("imap-mail", { app: "imap-mail", id: "fixture", connectedAt: 1, email: "me@example.test", password: "fixture-password",
-    mailProvider: "custom", imapHost: "imap.example.test", smtpHost: "smtp.example.test" }), host: "127.0.0.1", port, secure: false, doSTARTTLS: false });
-  client.on("error", () => {});
-  t.after(() => client.close());
-  await client.connect();
-  return { client, asked };
-}
 
 it("lists and searches a folder with 45,000 messages", { timeout: 20_000 }, async t => {
   const { client, asked } = await mailServer(t, 45_000);
@@ -226,6 +181,17 @@ it("lists the messages of a server that won't say how they start", async t => {
     const rows = await searchMessages(client, { folder: "INBOX", limit: 50 });
     assert.deepEqual((await withPreviews(client, "INBOX", rows, [])).map(({ subject, preview, files }) => [subject, preview, files]), [["Mail 1", undefined, files]]);
   }
+});
+
+it("reads a message in an older character set as it was written", async t => {
+  const part = (charset: string, encoding: string) => `("TEXT" "PLAIN" ("CHARSET" "${charset}") NIL NIL "${encoding}" 20 1 NIL NIL NIL NIL)`;
+  const { client } = await mailServer(t, 4, [
+    { made: part("windows-1252", "8BIT"), parts: { 1: Buffer.from([0x80, 0x35, 0x20, 0xe9]) } }, { made: part("iso-8859-1", "QUOTED-PRINTABLE"), parts: { 1: "Reuni=E3o =E0s oito" } },
+    { made: part("utf-8", "8BIT"), parts: { 1: "Reunião às oito" } }, { made: part("x-unheard-of", "7BIT"), parts: { 1: "At eight" } }]);
+  const lock = await client.getMailboxLock("INBOX", { readOnly: true }), read: string[] = [];
+  for (const seq of [1, 2, 3, 4]) read.push((await readMailBody(client, 1_200_000 + seq, "7")).text);
+  lock.release();
+  assert.deepEqual(read, ["€5 é", "Reunião às oito", "Reunião às oito", "At eight"]);
 });
 
 it("asks a mail server for every word", async () => {

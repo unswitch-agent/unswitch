@@ -59,6 +59,28 @@ test("direct mail reads allow each selected mailbox once and bind the exact sear
   checkOnce(read, request(first, "read", message), "read");
 });
 
+test("only a search or a read may use the copy on this computer, once for each mailbox", async t => {
+  const [first, second] = await mailboxes(t), kept = true, query = { query: "agenda" };
+  const search = plan("search", query);
+  for (const mailbox of [first, second]) {
+    const input = { ...request(mailbox, "search", query), kept };
+    assert.throws(() => search(method, { ...input, kept: "yes" }), mismatch);
+    assert.throws(() => search(method, { ...input, args: { query: "salary" } }), mismatch);
+    assert.equal(search(method, input), "read");
+    assert.throws(() => search(method, input), mismatch);
+    // The rest of the same search may still be online.
+    assert.equal(search(method, request(mailbox, "search", query)), "read");
+  }
+  const read = plan("read", { account: first.id, ...message });
+  assert.throws(() => read(method, { ...request(first, "read", { ...message, uid: 8 }), kept }), mismatch);
+  assert.equal(read(method, { ...request(first, "read", message), kept }), "read");
+  const folders = plan("list_folders", { account: first.id });
+  assert.throws(() => folders(method, { ...request(first, "listFolders", {}), kept }), mismatch);
+  const send = { to: "to@example.test", subject: "Meeting", body: "See you there." };
+  const sending = plan("send", { account: first.id, ...send }, JSON.stringify([first.id, first.connectedAt, []]));
+  assert.throws(() => sending(method, { ...request(first, "send", send), kept }), mismatch);
+});
+
 test("attachment reads consume only selected message parts, including when two share a UID", async t => {
   const [first] = await mailboxes(t);
   const files = ["2", "3"].map(part => ({ uid: message.uid, uid_validity: message.uid_validity, part }));

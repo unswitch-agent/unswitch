@@ -4,12 +4,13 @@ import { TASK_STATUSES } from "@unswitch/cards/tiles";
 import { downloadName, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { isMessageId } from "../../shared/mail-link.ts";
 import { readEventChange, readMailChange, readOutgoingMail, readPictures } from "../../shared/page-changes.ts";
-import { accountOnly, type AccountPage, type NothingNew, type PageAccount, type PageSource, SEEN_ON, type SeenOn } from "../../shared/pages.ts";
+import { accountOnly, type AccountPage, isKeepAmount, type NothingNew, type PageAccount, type PageSource, samePageAccount, SEEN_ON, type SeenOn } from "../../shared/pages.ts";
 import { pictureKind } from "../files/picture-kind.ts";
 import { refreshCalendar } from "../pages/calendar.ts";
 import { changeEvent } from "../pages/event-changes.ts";
 import { eventDetails } from "../pages/event-details.ts";
-import { folderMessages, inboxFolders, linkedMessage, messageFile, openMessage, readAhead, refreshInbox, searchMail } from "../pages/inbox.ts";
+import { folderMessages, inboxFolders, linkedMessage, messageFile, openMessage, refreshInbox, searchKept, searchMail } from "../pages/inbox.ts";
+import { keepAmount, keepUp, mailKept } from "../pages/keep-mail.ts";
 import { changeMail, keepDraft, mailPictures, sendMail } from "../pages/mail-changes.ts";
 import { keepOutgoing } from "../pages/outgoing-files.ts";
 import { calendarShelf, inboxShelf, namedAccounts, type Shelf, showAccounts } from "../pages/shown-accounts.ts";
@@ -31,8 +32,8 @@ const accountPage = <S extends PageSource>(shelf: Shelf<S>, refresh: (userId: st
 });
 const ACCOUNT_PAGES = [accountPage(calendarShelf, refreshCalendar), accountPage(inboxShelf, async (userId, look) => {
   const page = await refreshInbox(userId, look);
-  // The person is looking at their mail, so what they open next can be there already. Anywhere else only shows the list.
-  if ((look?.seen ?? "page") === "page") void readAhead(userId);
+  // Goes on behind the answer, so what the person opens or looks for next can be on this computer already.
+  void keepUp(userId, look?.seen);
   return page;
 })];
 const pageOf = (c: Context) => ACCOUNT_PAGES.find(page => page.name === c.req.param("page"));
@@ -97,11 +98,20 @@ pageRoutes.post("/pages/inbox/folder", async c => {
   const { body, account } = await askedAccount(c);
   return reply(c, () => account && isFolder(body?.folder) ? folderMessages(uid, account, body.folder, body.due === true ? "due" : body.kept === true ? "kept" : "now") : noAccount());
 });
-/** In all accounts, or in the one folder that is open. */
+/** In all accounts, or in the one folder that is open. `kept`: only in the mail on this computer. */
 pageRoutes.post("/pages/inbox/search", async c => {
   const { body, account } = await askedAccount(c), query = typeof body?.query === "string" ? body.query : "";
-  if (body?.account === undefined) return reply(c, () => searchMail(uid, query));
-  return reply(c, () => account && isFolder(body.folder) ? searchMail(uid, query, { account, folder: body.folder }) : noAccount());
+  const search = body?.kept === true ? searchKept : searchMail;
+  if (body?.account === undefined) return reply(c, () => search(uid, query));
+  return reply(c, () => account && isFolder(body.folder) ? search(uid, query, { account, folder: body.folder }) : noAccount());
+});
+
+/** How much mail is kept on this computer, and how much of an account to keep from now on. */
+pageRoutes.get("/pages/inbox/kept", c => reply(c, () => mailKept(uid)));
+pageRoutes.put("/pages/inbox/kept", async c => {
+  const { body, account } = await askedAccount(c), amount = body?.amount;
+  if (!isKeepAmount(amount)) return c.json({ error: "Choose how much mail to keep." }, 400);
+  return reply(c, () => account && user(uid).pages?.inbox?.some(item => samePageAccount(item, account)) ? keepAmount(uid, account, amount) : noAccount());
 });
 
 pageRoutes.post("/pages/inbox/linked", async c => {

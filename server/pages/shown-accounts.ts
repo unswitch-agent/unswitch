@@ -36,7 +36,8 @@ export const inboxShelf: Shelf<InboxSource> = {
     for (const source of sources) keepInbox(state, source);
     const accounts = sources.map(accountOnly);
     if (isDeepStrictEqual(accounts, state.pages?.inbox ?? [])) return;
-    state.pages = { ...state.pages, inbox: accounts };
+    const mailKept = state.pages?.mailKept?.filter(item => accounts.some(account => samePageAccount(account, item)));
+    state.pages = { ...state.pages, inbox: accounts, ...(mailKept ? { mailKept } : {}) };
     keepOnly(state, accounts);
     save();
   },

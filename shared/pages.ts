@@ -180,6 +180,21 @@ export const MAX_PAGE_EVENTS = 300;
 export const MAX_PAGE_MESSAGES = 50;
 export const MAX_MAIL_QUERY = 200;
 
+/** How many of an account's newest messages can be kept on this computer, to be read and searched without a connection. */
+export const KEEP_EVERYTHING = 0;
+export const KEEP_AMOUNTS = [50, 500, 2_000, 10_000, KEEP_EVERYTHING] as const;
+export type KeepAmount = (typeof KEEP_AMOUNTS)[number];
+export const isKeepAmount = (value: unknown): value is KeepAmount => KEEP_AMOUNTS.some(amount => amount === value);
+/** Reading more through Composio counts against the person's plan there, so that is a choice they make. */
+export const usualAmount = (app: PageApp): KeepAmount => isFreeToRead(app) ? 2_000 : 50;
+/** Hosted mail comes ten messages to a request. */
+export const HOSTED_AT_ONCE = 10;
+/**
+ * What is kept of one account now. `bytes`: on the disk. `done`: everything asked for is here. `full`: this computer has no
+ * room for more. `most`: as many as the app can keep are here, and the account has more.
+ */
+export interface MailKept extends PageAccount { amount: KeepAmount; count: number; bytes: number; done?: true; full?: true; most?: true }
+
 export const MAIL_ACTIONS = ["read", "unread", "archive", "trash", "move"] as const;
 export type MailAction = (typeof MAIL_ACTIONS)[number];
 /** What the page can do with the mail of an app. Outlook through Composio has no safe way to move a message. */
@@ -232,8 +247,9 @@ function twice<S>(sources: readonly S[], keysOf: (source: S) => string[]): [S, S
 export const sameCalendarTwice = (sources: readonly CalendarSource[]) => twice(sources, source => source.events.map(eventSlot));
 
 const words = (value: string) => value.trim().toLowerCase();
-const post = ({ from, address, subject, at }: PageMessage) => JSON.stringify([words(address ?? from), words(subject), at ? Math.floor(Date.parse(at) / 60_000) : ""]);
-export const sameMailboxTwice = (sources: readonly InboxSource[]) => twice(sources, source => source.messages.map(post));
+/** What tells one message from another wherever it is, in another folder or another account. */
+export const sameLetter = ({ from, address, subject, at }: PageMessage) => JSON.stringify([words(address ?? from), words(subject), at ? Math.floor(Date.parse(at) / 60_000) : ""]);
+export const sameMailboxTwice = (sources: readonly InboxSource[]) => twice(sources, source => source.messages.map(sameLetter));
 
 /**
  * All the mail in one list, newest first. The same message sent to two of the person's addresses stays in both, but one
@@ -242,9 +258,9 @@ export const sameMailboxTwice = (sources: readonly InboxSource[]) => twice(sourc
 export function pageMessages(sources: readonly InboxSource[], nameOf?: (source: InboxSource) => string | undefined): InboxMessage[] {
   const live = sources.filter(source => source.problem !== "off");
   const own = live.flatMap((source, index) => {
-    const known = new Set(live.slice(0, index).filter(other => sameMailboxTwice([other, source])).flatMap(other => other.messages.map(post)));
+    const known = new Set(live.slice(0, index).filter(other => sameMailboxTwice([other, source])).flatMap(other => other.messages.map(sameLetter)));
     const tag = live.length > 1 ? nameOf?.(source) : undefined;
-    return source.messages.filter(message => !known.has(post(message))).map(message => tag ? { ...message, tag } : message);
+    return source.messages.filter(message => !known.has(sameLetter(message))).map(message => tag ? { ...message, tag } : message);
   });
   const when = ({ at }: InboxMessage) => at ? new Date(at).getTime() : 0;
   return own.sort((a, b) => when(b) - when(a));

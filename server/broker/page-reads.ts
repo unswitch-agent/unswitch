@@ -13,8 +13,11 @@ export const apart = (reach?: string) => reach === SCHEDULES || reach === PAGES 
 
 type Rule = { category: string; apps: Partial<Record<AppId, true | readonly string[]>> };
 
-/** The folders, headers of messages, and what is in the newest ones or one the person opens. `placement` only finds a folder, such as Trash. */
-const MAIL = ["listFolders", "search", "read", "readBatch", "attachment", "placement"] as const;
+/**
+ * The folders, headers of messages, and what is in one the person opens. `overview` and `download` are for the newest ones,
+ * as many as the person wants to keep on this computer. `placement` only finds a folder, such as Trash.
+ */
+const MAIL = ["listFolders", "search", "read", "attachment", "placement", "overview", "download"] as const;
 
 /** Apps that hold nothing but calendars need no list of operations. The others name each one. */
 const RULES = {

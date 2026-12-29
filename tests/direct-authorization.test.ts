@@ -119,6 +119,28 @@ it("detects a changed account or request in transit, including changes within on
   assert.equal(transport.mock.callCount(), 0);
 });
 
+it("lets the copy on this computer answer a read, with the same permission and only while the account is the same", async t => {
+  const { client, call, mail, transport } = await setup(t);
+  // The real vault. It would have to connect for anything it doesn't answer from here.
+  transport.mock.restore();
+  const read = { ...mail, op: "read", args: { folder: "INBOX", uid: 7, uid_validity: "42" }, kept: true };
+  assert.equal(await call(mailMethod, read, "read"), true);
+  assert.equal(await call(mailMethod, { ...read, op: "search", args: { query: "agenda" } }, "read"), true);
+  await assert.rejects(client.call(mailMethod, read), /direct connector authorization/);
+  await assert.rejects(call(mailMethod, read, "send"), /matching direct connector authorization/);
+  let checks = 0;
+  await assert.rejects(call(mailMethod, read, "read", () => { if (++checks > 1) throw new Error("Revoked"); }), /Revoked|permission changed or expired/);
+  await assert.rejects(call(mailMethod, { ...read, connectedAt: mail.connectedAt - 1 }, "read"), /connection changed/);
+  await assert.rejects(call(mailMethod, { ...read, accountId: "gone" }, "read"), /credentials were not found/);
+  // An approval to use the copy is not one to go online.
+  const original = client.sendFrame.bind(client), { kept: _kept, ...online } = read;
+  t.mock.method(client, "sendFrame", (frame: BrokerFrame) => {
+    if (frame.type === "req" && frame.method === "connector.prepare" && frame.params) frame.params.payload = online;
+    original(frame);
+  });
+  await assert.rejects(call(mailMethod, read, "read"), /matching direct connector authorization/);
+});
+
 it("checks permission again at the broker before credential use", async t => {
   const { client, call, mail, transport } = await setup(t);
   let revoked = false;

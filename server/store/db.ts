@@ -107,8 +107,9 @@ export interface UserState {
   docks?: import("../../shared/docks.ts").DockSummary[];
   /** Tiles the person keeps in view, see server/tiles/store.ts. */
   tiles?: import("../../shared/tiles.ts").SavedTile[];
-  /** What Calendar last read, which accounts Inbox shows (never their mail), and the note Tasks is kept in, see server/pages. */
-  pages?: { calendar?: import("../../shared/pages.ts").CalendarPage; inbox?: import("../../shared/pages.ts").PageAccount[]; tasksNote?: string };
+  /** What Calendar last read, which accounts Inbox shows and how much of their mail to keep (never the mail), and the note Tasks is kept in, see server/pages. */
+  pages?: { calendar?: import("../../shared/pages.ts").CalendarPage; inbox?: import("../../shared/pages.ts").PageAccount[];
+    mailKept?: (import("../../shared/pages.ts").PageAccount & { amount: import("../../shared/pages.ts").KeepAmount })[]; tasksNote?: string };
   /** Server-only evidence for the words a tile copied from a conversation. */
   tileEvidence?: Record<string, { tokens: string[]; sources: string[]; metadata: string[]; incomplete: boolean }>;
 }

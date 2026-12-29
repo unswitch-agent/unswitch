@@ -52,6 +52,11 @@ export function whileSeen(look: () => void, every?: number): () => void {
   const turns = every && window.setInterval(seen, every);
   return () => { document.removeEventListener("visibilitychange", seen); window.clearInterval(turns); };
 }
+/** The same for as long as something is open. */
+export function useWhileSeen(look: () => void, every?: number) {
+  const now = useEffectEvent(look);
+  useEffect(() => whileSeen(() => now(), every), [every]);
+}
 /** Goes up each time the accounts are looked at, for what is open beside them. */
 export const useLookTurn = create(() => ({ turn: 0 }));
 export function useEachLook(run: () => void) {
