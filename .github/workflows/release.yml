@@ -464,5 +464,13 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          # The page shows this version's part of RELEASE_NOTES.md, then GitHub's list of pull requests. Release tags
+          # are not on main, so GitHub would start that list at an old version unless it is told the previous one.
+          notes="$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+          awk -v heading="## $tag" '/^## v/ { if (found) exit; found = ($0 == heading); next } found' "$notes" > "$RUNNER_TEMP/notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"
+          previous="$(awk -v heading="## $tag" 'found && /^## v/ { print $2; exit } $0 == heading { found = 1 }' "$notes")"
+          test -n "$previous"
           gh release create "$tag" *.tar.gz SHA256SUMS.txt release-manifest.json release-manifest.json.sig install.sh install.ps1 \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Unswitch $tag" --generate-notes
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Unswitch $tag" \
+            --notes-file "$RUNNER_TEMP/notes.md" --generate-notes --notes-start-tag "$previous"
