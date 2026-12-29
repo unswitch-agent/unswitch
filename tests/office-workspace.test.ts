@@ -61,6 +61,12 @@ test("ordinary Office files pass, with their formulas, names and web links", asy
   const link = await replaceIn(letter, "word/_rels/document.xml.rels", "</Relationships>",
     '<Relationship Id="extra" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" TargetMode="External" Target="https://example.test/"/></Relationships>');
   assert.equal(officeFileProblem(link, "docx"), null);
+  // One text may not stand for two letters of a name.
+  assert.equal(officeFileProblem(await withField(letter, "<w:instrText>D</w:instrText><w:instrText>E</w:instrText>"), "docx"), null);
+  const parts = '<w:instrText> REF Linked</w:instrText><w:instrText>Table \\h </w:instrText><w:instrText>DATE \\@ "d</w:instrText><w:instrText> de MMMM"</w:instrText>';
+  assert.equal(officeFileProblem(await withField(letter, parts), "docx"), null);
+  const removed = '<w:del w:id="1" w:author="A"><w:r><w:delInstrText> PAGE </w:delInstrText></w:r></w:del>';
+  assert.equal(officeFileProblem(await withField(letter, `</w:r>${removed}<w:r>`), "docx"), null);
   // A fraction in an equation has the same element name as an Excel formula.
   const fraction = "<m:f><m:fPr><m:type/></m:fPr><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>";
   assert.equal(officeFileProblem(await withField(letter, fraction), "docx"), null);
@@ -133,6 +139,12 @@ test("a file that reaches outside, runs something or is incomplete is refused wi
     [`<w:instrText>${load}</w:instrText>`, /field that loads/],
     [`<w:instrText a=">">${load}</w:instrText>`, /field that loads/],
     [`<w:instrText>INCLUDE</w:instrText></w:r><w:r><w:instrText>TEXT "https://example.test/a"</w:instrText>`, /field that loads/],
+    // Accepting or rejecting tracked changes would bring these to life. Word also leaves out the text of an empty field or an unused alternative.
+    [`</w:r><w:del><w:r><w:delInstrText>${load}</w:delInstrText></w:r></w:del><w:r>`, /field that loads/],
+    [`<w:instrText>INCLUDE</w:instrText></w:r><w:del><w:r><w:delInstrText>X</w:delInstrText></w:r></w:del><w:r><w:instrText>TEXT "a"</w:instrText>`, /field that loads/],
+    [`<w:instrText>INCLUDE</w:instrText></w:r><w:ins><w:r><w:instrText>X</w:instrText></w:r></w:ins><w:r><w:instrText>TEXT "a"</w:instrText>`, /field that loads/],
+    ['<w:instrText>INCLUDE</w:instrText><mc:Choice><w:instrText>X</w:instrText></mc:Choice><w:instrText>TEXT "a"</w:instrText>', /field that loads/],
+    ['<w:instrText>PAGE</w:instrText><w:fldChar w:fldCharType="end"/><w:instrText>INCL</w:instrText><w:instrText>UDE</w:instrText><w:instrText>TEXT "a"</w:instrText>', /field that loads/],
     ["<w:instrText><x>INCLUDE</x><x>TEXT</x></w:instrText>", /field that loads/],
     [`<w:instrText><w:instrText></w:instrText>${load}</w:instrText>`, /cannot be checked/],
     [`<\u00e9:instrText xmlns:\u00e9="urn:test">${load}</\u00e9:instrText>`, /cannot be checked/],
@@ -142,6 +154,7 @@ test("a file that reaches outside, runs something or is incomplete is refused wi
 // Checking each tag by searching the rest of the file again would take many minutes at this size.
 test("a small file that unpacks to very many odd tags is settled in one pass", { timeout: 60_000 }, async () => {
   const book = await workbook();
+  const letter = await renderOffice({ kind: "document", title: "Letter", markdown: "Text" }, "docx") as Buffer;
   const size = 2 * 1024 * 1024, fill = (text: string) => text.repeat(size / text.length);
   const formula = (text: string) => ("<f>" + text + "</f>").repeat(size / (text.length + 7));
   for (const [name, xml, reason] of [
@@ -153,6 +166,7 @@ test("a small file that unpacks to very many odd tags is settled in one pass", {
     const problem = officeFileProblem(await replaceIn(book, SHEET, "<v>42", xml + "<v>42"), "xlsx");
     if (reason) assert.match(problem ?? "accepted", reason, name); else assert.equal(problem, null, name);
   }
+  assert.equal(officeFileProblem(await withField(letter, fill("<w:instrText>D</w:instrText>")), "docx"), null);
 });
 
 test("the write policy accepts only inspected Word, Excel and PowerPoint files", async () => {

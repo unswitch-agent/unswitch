@@ -235,7 +235,7 @@ const PROGRAM_LINK_RE = /[\w')]\s*\|(?:\s*'[^']*'|[^'"|&]*)!/;
 // block, could split a name or hide the text after it.
 const WORKSPACE_DECLARATION_RE = /^\uFEFF?<\?xml\s+version=["']1\.0["'](?:\s+encoding=["'](?:utf-?8|us-ascii|ascii)["'])?(?:\s+standalone=["'](?:yes|no)["'])?\s*\?>/i;
 // Elements whose text is a formula or a field instruction.
-const CODE_ELEMENTS = { xlsx: /^(?:f|definedName|\w*formula\d*|fmla\w*)$/i, docx: /^instrText$/i };
+const CODE_ELEMENTS = { xlsx: /^(?:f|definedName|\w*formula\d*|fmla\w*)$/i, docx: /^(?:del)?instrText$/i };
 const ATTRIBUTE_RE = /\s([\w.:-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g;
 const FORMULA_ATTRIBUTE_NAME_RE = /formula|^(?:.*:)?(?:fmla|(?:refersTo|val)$)/i;
 // Office uses plain ASCII names. Any other could be a prefix that the searches after this do not know.
@@ -276,6 +276,36 @@ function workspaceMarkup(text, ext) {
     }
   }
   return open.length ? null : code;
+}
+
+const LOADING_FIELDS = ["DDEAUTO", "DDE", "INCLUDEPICTURE", "INCLUDETEXT", "LINK"];
+const LOADING_FIELD_RE = new RegExp(`\\b(?:${LOADING_FIELDS.join("|")})\\b`, "i");
+
+/**
+ * Whether the texts of field instructions, in order, can spell a field that loads another file or program. Word
+ * splits an instruction over runs. A tracked change, an empty field or an alternative may stand between the
+ * parts and disappear later, so any text in between is skipped.
+ */
+function spellsLoadingField(instructions) {
+  const texts = instructions.map(text => decodeXmlEntities(text).toUpperCase());
+  const wordAt = (text, index) => /\w/.test(text[index] ?? "");
+  return texts.some(text => LOADING_FIELD_RE.test(text)) || LOADING_FIELDS.some(field => {
+    const spelled = new Set();
+    for (const text of texts) {
+      if (!text) continue;
+      // Longest first, so that one text is not counted twice.
+      for (let length = field.length - 1; length > 0; length--) {
+        if (!spelled.has(length)) continue;
+        const rest = field.slice(length);
+        if (text.startsWith(rest) && !wordAt(text, rest.length)) return true;
+        if (rest.startsWith(text)) spelled.add(length + text.length);
+      }
+      for (let length = 1; length < field.length; length++) {
+        if (text.endsWith(field.slice(0, length)) && !wordAt(text, text.length - length - 1)) spelled.add(length);
+      }
+    }
+    return false;
+  });
 }
 
 function formulaProblem(xml, formulas) {
@@ -434,21 +464,19 @@ function passiveOfficePackage(bytes, ext, attachment, workspace) {
           }
           const formula = workspace?.formulas ? formulaProblem(stripped, code) : null;
           if (formula) return refuse(formula);
+          if (workspace && ext === "docx" && spellsLoadingField(code.flat())) return refuse(FIELD_LINKS);
           // Inspect concatenated Word field instructions (`instrText` and `fldSimple`) for DDE / remote include injection.
           // Check BOTH tight concatenation (split runs `DD`+`EAUTO`) and spaced concatenation after entity decoding.
           let instrTight = "";
           let instrSpaced = "";
-          const instructions = workspace && ext === "docx" ? code.flat() : Array.from(
-            stripped.matchAll(/<(?:[a-z0-9_.-]+:)?instrText(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/(?:[a-z0-9_.-]+:)?instrText>/gi), m => m[1]);
-          for (const instruction of instructions) {
-            const decodedPart = decodeXmlEntities(instruction);
+          for (const m of stripped.matchAll(/<(?:[a-z0-9_.-]+:)?instrText(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/(?:[a-z0-9_.-]+:)?instrText>/gi)) {
+            const decodedPart = decodeXmlEntities(m[1]);
             instrTight += decodedPart;
             instrSpaced += " " + decodedPart;
           }
-          const fieldDanger = /\b(?:DDEAUTO|DDE|INCLUDEPICTURE|INCLUDETEXT|LINK)\b/i;
-          if ((instrTight && fieldDanger.test(instrTight)) || (instrSpaced && fieldDanger.test(instrSpaced))) return refuse(FIELD_LINKS);
+          if ((instrTight && LOADING_FIELD_RE.test(instrTight)) || (instrSpaced && LOADING_FIELD_RE.test(instrSpaced))) return refuse(FIELD_LINKS);
           for (const m of stripped.matchAll(/<(?:[a-z0-9_.-]+:)?fldSimple(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
-            if (fieldDanger.test(decodeXmlEntities(m[0]))) return refuse(FIELD_LINKS);
+            if (LOADING_FIELD_RE.test(decodeXmlEntities(m[0]))) return refuse(FIELD_LINKS);
           }
         }
         if (entryExt === "rels") {
