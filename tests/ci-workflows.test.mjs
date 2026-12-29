@@ -366,6 +366,36 @@ test("releases build and require the complete ARM64 Windows runtime", { skip: pr
   }
 });
 
+test("the release page shows the written notes of its version and lists changes since the previous one", { skip: process.platform === "win32" }, t => {
+  const step = workflow("release").jobs.publish.steps.find(item => item.name?.startsWith("Create GitHub Release"));
+  const root = fixture(t);
+  // Stands in for `gh`: it answers the commit of the tag and keeps the arguments and notes of a new release.
+  writeFileSync(join(root, "gh"), `#!/bin/sh
+if [ "$1" = api ]; then echo fixture-sha; exit; fi
+printf '%s\\n' "$@" > "$RUNNER_TEMP/arguments"
+`, { mode: 0o755 });
+  const publish = (tag, notes) => {
+    rmSync(join(root, "arguments"), { force: true });
+    writeFileSync(join(root, "RELEASE_NOTES.md"), notes);
+    const result = spawnSync("bash", ["-e", "-c", step.run], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: root + ":" + process.env.PATH,
+      GITHUB_WORKSPACE: root, RUNNER_TEMP: root, GITHUB_REF_NAME: tag, GITHUB_REPOSITORY: "example/repo", GITHUB_SHA: "fixture-sha" } });
+    if (!existsSync(join(root, "arguments"))) return assert.notEqual(result.status, 0);
+    assert.equal(result.status, 0, result.stderr);
+    const args = readFileSync(join(root, "arguments"), "utf8").trim().split("\n");
+    const value = name => args[args.indexOf(name) + 1];
+    assert.ok(args.includes("--generate-notes"));
+    return { notes: readFileSync(value("--notes-file"), "utf8").trim(), previous: value("--notes-start-tag") };
+  };
+  const notes = "# Release Notes\n\n## v1.2.10\n\n- Newest.\n\n## v1.2.1\n\n- **Middle.** With `code`.\n- Second.\n\n## v1.1.9\n\n- Oldest.\n";
+  assert.deepEqual(publish("v1.2.10", notes), { notes: "- Newest.", previous: "v1.2.1" });
+  assert.deepEqual(publish("v1.2.1", notes), { notes: "- **Middle.** With `code`.\n- Second.", previous: "v1.1.9" });
+  assert.equal(publish("v1.3.0", notes), undefined, "a version without notes is not published");
+  assert.equal(publish("v1.2.10", notes.replace("- Newest.", "")), undefined, "empty notes are not published");
+  // The release pull request finds missing notes, before a tag exists.
+  const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+  assert.ok(publish("v" + version, readFileSync("RELEASE_NOTES.md", "utf8")).notes, "RELEASE_NOTES.md describes v" + version);
+});
+
 test("the shards of each platform run every test file exactly once", () => {
   const all = readdirSync("tests").filter(name => /\.test\.(?:ts|mjs)$/.test(name)).sort();
   assert.ok(all.length > 300);
