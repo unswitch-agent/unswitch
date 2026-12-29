@@ -559,6 +559,7 @@ export async function runCli(argv = process.argv.slice(2)) {
           fromSource: Boolean(parsed.flags["from-source"]),
           force: Boolean(parsed.flags.force),
           nodeBin,
+          shim: path.join(binDir(), "unswitch"),
           onBeforePublish: async () => {
             if (wasRunning) {
               stoppedForPublish = true;
@@ -625,11 +626,11 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
 
     case "doctor": {
+      // Checks the Node.js that Unswitch runs on. The tsx command would look for one on the PATH.
       const doctorScript = path.join(appRoot, "scripts", "doctor.ts");
-      const tsx = path.join(appRoot, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
-      const cmd = fs.existsSync(tsx) ? tsx : nodeBin;
-      const args = fs.existsSync(tsx) ? ["--no-cache", doctorScript] : ["--import", "tsx/esm", doctorScript];
-      const res = spawnSync(cmd, args, { cwd: appRoot, stdio: "inherit", env: { ...process.env, TSX_DISABLE_CACHE: "1", UNSWITCH_DATA_DIR: dataRoot } });
+      const res = spawnSync(nodeBin, ["--disable-sigusr1", "--import", "tsx/esm", doctorScript], {
+        cwd: appRoot, stdio: "inherit", env: { ...process.env, TSX_DISABLE_CACHE: "1", UNSWITCH_DATA_DIR: dataRoot },
+      });
       return res.status ?? 1;
     }
 

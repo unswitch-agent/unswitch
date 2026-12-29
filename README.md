@@ -130,9 +130,13 @@ When you reinstall while Unswitch is running, the installer restarts it in the b
 
 On Linux and Windows, setup adds about 570 MB for local models when it finds a supported NVIDIA graphics card (GTX 16, RTX 20 or newer, driver 580 or newer). To skip it on Linux, set `UNSWITCH_SKIP_GPU=1` for the install command. On Windows, run `$env:UNSWITCH_SKIP_GPU = '1'` first.
 
+You don't need Node.js to install Unswitch. On macOS and Linux, releases after v0.1.28 download the official build they pin (about 26 MB), check it and keep it in `~/.local/lib/unswitch/runtime/node`. They don't use or change a Node.js you already have, and updates replace theirs when a release pins another version. On Linux, setup needs `xz` to unpack it (`xz-utils` on Debian and Ubuntu).
+
 To install directly from a local clone on your machine:
 - **macOS & Linux** (prebuilt releases cover `darwin-arm64`, `linux-x64`, and Windows `wsl-x64`; pass `--from-source` on `darwin-x64` or `linux-arm64`): `sh ./install.sh --local-repo /path/to/unswitch`
 - **Windows (PowerShell):** `.\install.ps1 -LocalRepo C:\path\to\unswitch`
+
+The installed copy runs on the pinned Node.js too, also with `--from-source`.
 
 **Everyday commands:**
 - **Launch:** Click the **Unswitch** app icon (`/Applications/Unswitch.app` or `~/Applications/Unswitch.app` on macOS, App Launcher on Linux, Start Menu / Desktop on Windows) or run `unswitch`.
@@ -157,7 +161,7 @@ Stop Unswitch and run `unswitch storage backup NEW_DIRECTORY` to create a verifi
 
 ### Running from Source
 
-Requires **Node.js 22.24+ (22.x), 24.24+ (24.x) or 26.15+ (26.x)**, QEMU, **Bubblewrap (`bwrap`)**, FUSE 3 and gocryptfs on Linux (desktop setup also uses Python 3, libsecret and Zenity), and guest build tools (see [CONTRIBUTING.md](CONTRIBUTING.md#building-and-testing-the-agent-guest)):
+This runs your clone without installing it, on your own Node.js. Requires **Node.js 22.24+ (22.x), 24.24+ (24.x) or 26.15+ (26.x)**, QEMU, **Bubblewrap (`bwrap`)**, FUSE 3 and gocryptfs on Linux (desktop setup also uses Python 3, libsecret and Zenity), and guest build tools (see [CONTRIBUTING.md](CONTRIBUTING.md#building-and-testing-the-agent-guest)):
 
 ```bash
 ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci

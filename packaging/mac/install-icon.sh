@@ -38,10 +38,18 @@ fi
 VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$APP_ROOT/package.json" | head -n 1)"
 VERSION="${VERSION:-0.1.17}"
 
+# An installation from before runtime/node was always there can run on a Node.js from the PATH. An update from the app's
+# menu has a shorter PATH that does not lead to it, so keep the one the app already uses.
+RECORDED_NODE=""
+RECORDED_PATHS="$DEST_APP/Contents/Resources/install-root.txt"
+if [ -f "$RECORDED_PATHS" ] && [ "$(sed -n 1p "$RECORDED_PATHS")" = "$INSTALL_ROOT" ]; then
+  RECORDED_NODE="$(sed -n 2p "$RECORDED_PATHS")"
+fi
 NODE_BIN=""
 for candidate in \
   "$INSTALL_ROOT/runtime/node/bin/node" \
   "$INSTALL_ROOT/runtime/node" \
+  "$RECORDED_NODE" \
   "$(command -v node 2>/dev/null || true)"; do
   if [ -n "$candidate" ] && [ -x "$candidate" ]; then
     NODE_BIN="$candidate"

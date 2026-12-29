@@ -10,7 +10,7 @@ The Apple Silicon release includes the pinned Gondolin daemon, Linux guest, sign
 A Mac app and an installer for Unswitch, so it runs without a command line. The app appears in the Dock and
 menu bar, runs the Unswitch runtime on this computer, and opens Unswitch in a standalone browser app window.
 
-Apple Silicon Macs only. Requires a supported Node.js LTS version (see package.json) and macOS 14.0 or newer (matching the bundled Node runtime and ScreenCaptureKit observer helper).
+Apple Silicon Macs only. Building it requires a supported Node.js LTS version (see package.json). The app contains its own and requires macOS 14.0 or newer (matching the bundled Node runtime and ScreenCaptureKit observer helper).
 
 ## Build
 

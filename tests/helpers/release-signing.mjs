@@ -12,10 +12,10 @@ export function signManifest(bytes) {
   return sign("sha256", Buffer.from(bytes), privateKey);
 }
 
-export function signedCheckout(root) {
+export function signedCheckout(root, pins) {
   const copy = path.join(root, "checkout");
   for (const file of [
-    "scripts/sync-installers.mjs", "scripts/reuse-cuda-archive.mjs", "cli/release-install.mjs", "cli/updater.mjs", "cli/cuda-runner.mjs", "shared/cuda-runner.mjs",
+    "scripts/sync-installers.mjs", "scripts/reuse-cuda-archive.mjs", "cli/release-install.mjs", "cli/updater.mjs", "cli/node-runtime.mjs", "cli/cuda-runner.mjs", "shared/cuda-runner.mjs",
     "shared/node-support.mjs", "shared/release-signature.mjs", "shared/release-policy.mjs", "shared/tar-safety.mjs", "shared/paths.mjs",
     "server/guest/verify-qemu.mjs", "server/guest/build-inputs.mjs",
     "packaging/toolchain-pins.json", "packaging/mac/node-pin.json", "packaging/windows/common.ps1",
@@ -25,6 +25,7 @@ export function signedCheckout(root) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(file, target);
   }
+  if (pins) fs.writeFileSync(path.join(copy, "packaging/toolchain-pins.json"), JSON.stringify(pins));
   // This disposable signing key has no prior release.
   fs.writeFileSync(path.join(copy, "packaging/installer-pins.json"), JSON.stringify({ published: null }));
   fs.writeFileSync(path.join(copy, "packaging/release-key.pub"), publicKey.export({ type: "spki", format: "pem" }));
