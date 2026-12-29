@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
+import { calculateCost } from "@earendil-works/pi-ai";
 import { Hono } from "hono";
 import { withChatDispatch, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
 import { knownModel, modelSupportsVision } from "../server/core/providers.ts";
 import { registerPiProviders } from "../server/engine/models.ts";
+import { buildTrustedRouterProvider } from "../server/models/trustedrouter-models.ts";
 import { explainVerifyFailure } from "../server/engine/errors.ts";
 import { providerRoutes } from "../server/routes/providers.ts";
 import { sessionRoutes } from "../server/routes/session.ts";
@@ -148,6 +150,96 @@ it("connects Mistral directly, preserves the saved key after a failed replacemen
   const removed = await sign("/api/providers/mistral/key", undefined, "DELETE");
   assert.equal(removed.providers.find((p: ProviderInfo) => p.id === provider).status, "needs-setup");
   assert.equal(await broker.vault.read(provider), undefined);
+});
+
+it("connects TrustedRouter with a key and requires Zero Data Retention on every request", async t => {
+  resetUser(LOCAL_USER);
+  registerPiProviders();
+  const { broker, sign, prompts } = await start(t, true, "once");
+  t.after(broker.close);
+  const provider = "trustedrouter";
+  const modelId = "anthropic/claude-sonnet-5.5";
+  const target = { provider, id: modelId };
+  const key = "test-key-00005678";
+  const sent: Request[] = [];
+  let refuse = false;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push(new Request(input, init));
+    if (refuse) {
+      return Response.json({ error: { message: "No route candidates match the requested provider filters" } }, { status: 400 });
+    }
+    const chunk = { id: "fixture_reply", object: "chat.completion.chunk", model: modelId,
+      choices: [{ index: 0, delta: { role: "assistant", content: "ready" }, finish_reason: "stop" }] };
+    return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+  });
+
+  const catalog: ModelInfo[] = await sign("/api/providers/trustedrouter/models", undefined, "GET");
+  assert.deepEqual(catalog.filter(m => m.recommended).map(m => m.id), [modelId]);
+  assert.equal(catalog.slice(0, 7).at(-1)?.id, "trustedrouter/zdr", "every suggested model is in the catalog");
+  assert.ok(catalog.length > 50);
+  assert.deepEqual(knownModel(target), target);
+  assert.equal(modelSupportsVision(target), true);
+  await assert.rejects(broker.client.call("llm.login", { providerId: provider }), /Unsupported LLM provider/);
+
+  const verify = (apiKey?: string) => sign("/api/providers/trustedrouter/verify", { modelId, key: apiKey });
+  const saved = await verify(key);
+  assert.equal(saved.result.ok, true, JSON.stringify(saved.result));
+  assert.equal(JSON.stringify(saved).includes(key), false);
+  refuse = true;
+  const refused = await verify();
+  assert.match(refused.result.problem, /Zero Data Retention/);
+  assert.match(refused.result.hint, /TrustedRouter ZDR/);
+  refuse = false;
+  await sign("/api/chats/trustedrouter-fixture/messages", { destination: target, text });
+  const tools = [{ name: "find_note", description: "Find a note", parameters: { type: "object", properties: {} } }];
+  const reply = await withChatDispatch("trustedrouter-fixture", () => broker.client.call<{ stopReason: string }>("llm.streamSimple",
+    { providerId: provider, modelId, context: { messages: [message], tools }, options: { reasoning: "low", cacheRetention: "long" } }));
+  assert.equal(reply.stopReason, "stop");
+  assert.equal(sent.length, 3);
+  const bodies = await Promise.all(sent.map(request => request.json()));
+  for (const [i, body] of bodies.entries()) {
+    assert.equal(sent[i]!.url, "https://api.trustedrouter.com/v1/chat/completions");
+    assert.equal(sent[i]!.headers.get("authorization"), "Bearer " + key);
+    assert.equal(sent[i]!.headers.get("x-title"), "Unswitch");
+    assert.equal(body.model, modelId);
+    assert.deepEqual(body.provider, { zdr: true, data_collection: "deny" });
+    assert.equal(body.store, false);
+  }
+  assert.deepEqual(bodies[2].reasoning, { effort: "low" });
+  assert.equal(bodies[2].tools[0].function.name, "find_note");
+  // TrustedRouter answers 501 to prompt_cache_retention, and its Claude routes refuse a cache that lasts an hour.
+  assert.equal("prompt_cache_retention" in bodies[2], false);
+  assert.deepEqual(bodies[2].messages[0].content[0].cache_control, { type: "ephemeral" });
+  assert.deepEqual(prompts.map(p => [p.provider, p.model]), [[provider, modelId]]);
+});
+
+it("lists TrustedRouter models by what their Zero Data Retention routes offer", () => {
+  const models = new Map(buildTrustedRouterProvider().getModels().map(m => [m.id, m]));
+  const cost = (id: string, tokens: { input: number; output?: number; cacheRead?: number; cacheWrite?: number }) => {
+    const usage = { output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, ...tokens,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    return Number(calculateCost(models.get(id)!, usage).total.toFixed(6));
+  };
+  for (const model of models.values()) {
+    assert.equal(model.compat?.supportsLongCacheRetention, false, model.id);
+    assert.ok(model.contextWindow >= 128_000 && model.maxTokens <= model.contextWindow * 0.9, model.id);
+  }
+  // Only a route that keeps data takes tools for the first two. The last two have no allowed route that fits 128K tokens.
+  for (const id of ["anthropic/claude-opus-4.8", "anthropic/claude-sonnet-5", "qwen/qwen3.5-27b", "mistralai/mistral-small-2603"]) {
+    assert.equal(models.has(id), false, id);
+  }
+  // OpenAI refuses tools with thinking on Chat Completions for GPT-5.4 Mini, but not for GPT-5.2.
+  assert.deepEqual(["openai/gpt-5.4-mini", "openai/gpt-5.2"].map(id => models.get(id)!.reasoning), [false, true]);
+  assert.equal(models.get("deepseek/deepseek-v3.2")!.contextWindow, 131_072, "another route that keeps data fits 163,840");
+  // One of the routes for GLM 5.4 takes no images, and TrustedRouter may pick it.
+  assert.deepEqual(["anthropic/claude-sonnet-5.5", "moonshotai/kimi-k3.1-pro", "z-ai/glm-5.4", "openai/gpt-4o"]
+    .map(id => models.get(id)!.input.includes("image")), [true, true, false, false]);
+
+  assert.equal(cost("moonshotai/kimi-k3.1-pro", { input: 1_000_000, output: 1_000_000 }), 11.394);
+  assert.equal(cost("anthropic/claude-opus-5.5", { input: 0, cacheWrite: 100_000 }), 0.58025, "a cache write costs 1.25 times the input price");
+  assert.equal(cost("anthropic/claude-haiku-5.5", { input: 100_000 }), 0.011605);
+  assert.equal(cost("anthropic/claude-haiku-5.5", { input: 80_000, cacheRead: 80_000, cacheWrite: 80_000 }), 0.109087, "cached tokens count toward a long prompt");
+  assert.equal(cost("x-ai/grok-4.7", { input: 200_000, output: 1_000 }), 0.85666);
 });
 
 it("verifies GPT-6.1 Sol with a saved ChatGPT sign-in, including a slow first response, abort and retry", async t => {

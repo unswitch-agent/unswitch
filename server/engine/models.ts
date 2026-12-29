@@ -21,6 +21,7 @@ import { type CompleteOptions, registerModelProvider, type SignInPrompter } from
 import { explainVerifyFailure, friendlyRunError, sanitizeDiagnosticDetail } from "./errors.ts";
 import { recommendedFasterModel } from "./background-model.ts";
 import { APP_IDENTITY, createPiModels } from "../models/pi-models.ts";
+import { TRUSTEDROUTER_ZDR_ID } from "../models/trustedrouter-models.ts";
 import {
   fallbackOpenRouterFreePiModel,
   formatOpenRouterFreeNote,
@@ -101,6 +102,15 @@ const CURATED: Record<string, Curated[]> = {
     { id: "anthropic/claude-haiku-5.5", note: "Quickest Claude replies at the lowest cost." },
     { id: "~openai/gpt-sol-latest" },
     { id: "openrouter/auto", note: "Lets OpenRouter pick a model for each request." },
+  ],
+  trustedrouter: [
+    { id: "anthropic/claude-sonnet-5.5", note: "Fast and capable. A good everyday choice." },
+    { id: "anthropic/claude-opus-5.5", note: "More thorough on complex, multi-step work." },
+    { id: "anthropic/claude-haiku-5.5", note: "Quickest Claude replies at the lowest cost." },
+    { id: "moonshotai/kimi-k3.1-pro" },
+    { id: "z-ai/glm-5.4" },
+    { id: "deepseek/deepseek-v4.1-flash" },
+    { id: TRUSTEDROUTER_ZDR_ID, note: "Lets TrustedRouter pick a model for each request." },
   ],
 };
 
@@ -300,6 +310,22 @@ const PROVIDER_COPY: ProviderCopy[] = [
     privacyNote: "Anthropic runs the Claude models in Azure AI Foundry, so it also processes what you send to them.",
     privacyUrl: "https://platform.claude.com/docs/en/build-with-claude/claude-in-microsoft-foundry",
     privacyUrlLabel: "Claude in Azure AI Foundry",
+  },
+  {
+    order: 7,
+    id: "trustedrouter",
+    name: "TrustedRouter",
+    product: "Many models",
+    tagline: "Use Claude and open models through Zero Data Retention routes.",
+    routes: [route("api-key", "API key", "Paste a TrustedRouter key. You pay TrustedRouter for what you use.", true)],
+    keyPlaceholder: "sk-tr-…",
+    keyHelp: "Create a key in the TrustedRouter console under API Keys.",
+    keyUrl: "https://trustedrouter.com/console/api-keys",
+    keyUrlLabel: "Open TrustedRouter API Keys",
+    billingNote: "Billed by TrustedRouter, per request.",
+    privacyNote: "Every request requires a Zero Data Retention route. Only models that have one are listed.",
+    privacyUrl: "https://trustedrouter.com/privacy",
+    privacyUrlLabel: "TrustedRouter privacy policy",
   },
 ];
 

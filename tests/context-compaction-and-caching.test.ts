@@ -622,6 +622,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
       ["google", "gemini-4-neon", "gemini-helium"],
       ["mistral", "mistral-large-latest", "mistral-small-latest"],
       ["openrouter", "~anthropic/claude-sonnet-latest", "google/gemini-helium"],
+      ["trustedrouter", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"],
       ["local", "qwen3.5-4b", "qwen3.5-4b"],
     ] as const) {
       const resolved = resolveBackgroundModel(state, { provider, id });

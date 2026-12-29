@@ -276,7 +276,9 @@ export function explainVerifyFailure(
     }
     return {
       problem: `${modelName} does not have a Zero Data Retention (ZDR) endpoint available right now.`,
-      hint: "Unswitch enforces OpenRouter Zero Data Retention by default. Pick another ZDR-enabled model or try OpenRouter Auto.",
+      hint: providerName === "TrustedRouter"
+        ? "Unswitch requires Zero Data Retention on TrustedRouter. Pick another model or try TrustedRouter ZDR."
+        : "Unswitch enforces OpenRouter Zero Data Retention by default. Pick another ZDR-enabled model or try OpenRouter Auto.",
     };
   }
   if (merged.reasonCategory === "not_found") {
@@ -397,7 +399,9 @@ export function friendlyRunError(
     }
     return {
       title: "No Zero Data Retention endpoint available",
-      detail: "Unswitch requires OpenRouter Zero Data Retention (ZDR). Choose another ZDR-enabled model or switch to OpenRouter Auto.",
+      detail: providerName === "TrustedRouter"
+        ? "Unswitch requires Zero Data Retention (ZDR) on TrustedRouter. Choose another model or switch to TrustedRouter ZDR."
+        : "Unswitch requires OpenRouter Zero Data Retention (ZDR). Choose another ZDR-enabled model or switch to OpenRouter Auto.",
       action: "model-settings",
     };
   }

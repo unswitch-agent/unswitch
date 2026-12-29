@@ -9,6 +9,7 @@ import { APP_VERSION } from "../version.ts";
 import { buildAzureProvider } from "./azure-models.ts";
 import { buildGoogleProvider } from "./google-models.ts";
 import { buildOpenRouterProvider } from "./openrouter-models.ts";
+import { buildTrustedRouterProvider } from "./trustedrouter-models.ts";
 
 export const APP_IDENTITY: ClientIdentity = {
   userAgent: { custom: `${BRAND.id}/${APP_VERSION}` },
@@ -27,5 +28,6 @@ export function createPiModels(credentials: NonNullable<Parameters<typeof create
   models.setProvider(mistralProvider());
   models.setProvider(buildAzureProvider());
   models.setProvider(buildOpenRouterProvider());
+  models.setProvider(buildTrustedRouterProvider());
   return models;
 }

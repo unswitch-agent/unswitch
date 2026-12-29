@@ -86,6 +86,7 @@ const PROVIDER: Record<string, { mark: string; hue: string }> = {
   mistral: { mark: "M", hue: "#c04d0c" },
   azure: { mark: "Az", hue: "#0f6cbd" },
   openrouter: { mark: "R", hue: "#4a55a8" },
+  trustedrouter: { mark: "TR", hue: "#2f6f8f" },
   local: { mark: "L", hue: "#2a7a4c" },
 };
 

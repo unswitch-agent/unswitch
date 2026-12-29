@@ -15,6 +15,7 @@ const RECOMMENDED: Readonly<Record<string, string>> = {
   google: GOOGLE_HELIUM_ID,
   mistral: "mistral-small-latest",
   openrouter: OPENROUTER_HELIUM_ID,
+  trustedrouter: "anthropic/claude-haiku-5.5",
   "claude-code": "haiku",
 };
 

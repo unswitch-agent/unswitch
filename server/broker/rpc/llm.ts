@@ -32,8 +32,12 @@ import { askPerson, type PendingAnswers } from "../pending-answers.ts";
 import { checkApplicationData, type TransactionReview } from "../transaction.ts";
 import { authorizeProviderSend, withCredentialCheck } from "../provider-authority.ts";
 
-const LLM_PROVIDER_IDS = new Set(["anthropic", "openai", "google", "mistral", "azure", "openrouter", "local"]);
+const LLM_PROVIDER_IDS = new Set(["anthropic", "openai", "google", "mistral", "azure", "openrouter", "trustedrouter", "local"]);
 const LLM_OAUTH_PROVIDER_IDS = new Set(["openai", "openrouter"]);
+
+/** Both routers take the same routing fields. Only OpenRouter's free models are exempt. */
+const requiresZdr = (providerId: string, modelId: string) =>
+  providerId === "trustedrouter" || (providerId === "openrouter" && !isOpenRouterFreeModelId(modelId));
 
 /**
  * The model-call options the runtime may set. Everything that could redirect a request or expose
@@ -300,7 +304,7 @@ export class BrokerLlmHandlers {
     }
     const rawModel = await this.resolveBrokerModel(providerId, modelId, signal);
     if (!rawModel) throw new Error(`Unknown model: ${providerId}/${modelId}`);
-    const enforceZdr = providerId === "openrouter" && !isOpenRouterFreeModelId(rawModel.id);
+    const enforceZdr = requiresZdr(providerId, rawModel.id);
     const model = enforceZdr ? withOpenRouterZdrModel(rawModel) : rawModel;
     const apiKeyOverride =
       typeof params.apiKeyOverride === "string" && params.apiKeyOverride.trim()
@@ -386,7 +390,7 @@ export class BrokerLlmHandlers {
     }
     const rawModel = await this.resolveBrokerModel(providerId, modelId, signal);
     if (!rawModel) throw new Error(`Unknown model: ${providerId}/${modelId}`);
-    const enforceZdr = providerId === "openrouter" && !isOpenRouterFreeModelId(rawModel.id);
+    const enforceZdr = requiresZdr(providerId, rawModel.id);
     const model = enforceZdr ? withOpenRouterZdrModel(rawModel) : rawModel;
     const context = params.context as Parameters<typeof this.deps.piModels.streamSimple>[1];
     const opts = allowedLlmOptions(params.options);

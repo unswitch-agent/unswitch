@@ -14,13 +14,14 @@ const SUBTITLE_KEY: Record<string, MessageKey> = {
   mistral: "models.sub.mistral",
   azure: "models.sub.azure",
   openrouter: "models.sub.openrouter",
+  trustedrouter: "models.sub.trustedrouter",
   local: "models.sub.local",
 };
 
 export const providerTitle = (p: ProviderInfo) => TITLE[p.id] ?? p.name;
 
 function localizedProvider(p: ProviderInfo): ProviderInfo {
-  const id = p.id === "mistral" || p.id === "azure" ? p.id : undefined;
+  const id = p.id === "mistral" || p.id === "azure" || p.id === "trustedrouter" ? p.id : undefined;
   if (!id) return p;
   return {
     ...p,
@@ -31,6 +32,7 @@ function localizedProvider(p: ProviderInfo): ProviderInfo {
     keyHelp: t(`models.${id}.keyHelp`),
     billingNote: t(`models.${id}.billing`),
     ...(id === "azure" ? { privacyNote: t("models.azure.privacy"), privacyUrlLabel: t("models.azure.privacyLink"), keyUrlLabel: t("models.azure.open") } : {}),
+    ...(id === "trustedrouter" ? { privacyNote: t("models.trustedrouter.privacy"), privacyUrlLabel: t("models.trustedrouter.privacyLink"), keyUrlLabel: t("models.trustedrouter.open") } : {}),
   };
 }
 

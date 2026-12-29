@@ -190,7 +190,7 @@ function classifyReasonFromSignals(signals: {
   if (signals.code === "401") return "auth";
   if (signals.code === "402" || signals.code === "429") return "billing";
   if (/\bnot configured\b/i.test(combinedLower)) return "not_configured";
-  if (/no endpoints found matching your data policy|zero data retention|\bzdr\b/i.test(combinedLower)) {
+  if (/no endpoints found matching your data policy|no route candidates match the requested provider filters|zero data retention|\bzdr\b/i.test(combinedLower)) {
     return "zdr";
   }
   if (
