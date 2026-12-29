@@ -179,6 +179,22 @@ export function Card({ className, children, ...rest }: HTMLAttributes<HTMLDivEle
   );
 }
 
+/** A line straight on the page that folds out into a sheet. While open it has the plain class `bg-surface`, because ground.css gives words their colors by it. A variant of the class doesn't count. */
+export function FoldOut({ title, open: wanted, className, children }: { title: ReactNode; open: boolean; className?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(wanted);
+  const [last, setLast] = useState(wanted);
+  if (last !== wanted) {
+    setLast(wanted);
+    setOpen(wanted);
+  }
+  return (
+    <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className={cn(open && "w-full rounded-2xl bg-surface p-4", className)}>
+      <summary className="cursor-pointer py-1 text-sm font-medium text-ink">{title}</summary>
+      {children}
+    </details>
+  );
+}
+
 export function Notice({ tone = "neutral", icon, title, children, action, className }: { tone?: Tone; icon?: ReactNode; title?: ReactNode; children?: ReactNode; action?: ReactNode; className?: string }) {
   return (
     <div

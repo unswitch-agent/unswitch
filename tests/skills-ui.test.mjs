@@ -289,6 +289,18 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
   const region = () => document.querySelector(`[role="region"][aria-label="${en["skills.semantic.title"]}"]`);
   assert.ok(region());
   assert.ok(region().textContent.includes(en["skills.semantic.idle"].replace("{mb}", "129")));
+  // It is a sheet only while open, with the class that its words take their colors from.
+  const fold = () => region().closest("details");
+  const sheet = () => [fold().open, fold().classList.contains("bg-surface")];
+  const press = async () => {
+    await click(fold().querySelector("summary"));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  };
+  assert.deepEqual(sheet(), [false, false]);
+  await press();
+  assert.deepEqual(sheet(), [true, true]);
+  await press();
+  assert.deepEqual(sheet(), [false, false]);
   const downloadBtn = [...region().querySelectorAll("button")].find((b) =>
     b.textContent.includes(en["skills.semantic.download"].replace("{mb}", "129")),
   );
@@ -298,6 +310,10 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
   const progressBar = region().querySelector('[role="progressbar"]');
   assert.ok(progressBar);
   assert.equal(progressBar.getAttribute("aria-valuenow"), "42");
+  assert.deepEqual(sheet(), [true, true], "a download opens it");
+  await press();
+  await act(async () => useApp.getState().set({ memorySearch: { ...useApp.getState().memorySearch, progress: 0.42001 } }));
+  assert.deepEqual(sheet(), [false, false], "progress doesn't open it again");
   assert.ok(
     region().textContent.includes(
       en["skills.semantic.downloading"].replace("{mb}", "129").replace("{percent}", "42"),

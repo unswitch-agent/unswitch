@@ -260,7 +260,7 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
             </IconButton>
           )}
           {chat && !chat.todayRunId && <ChatMenu chat={chat} size="md" />}
-          {chat?.todayRunId && <Link to="/today" className="rounded-lg px-3 py-2 text-sm font-medium text-accent hover:bg-accent-soft">{t("nav.today")}</Link>}
+          {chat?.todayRunId && <Link to="/today" className="rounded-lg px-3 py-2 text-sm font-medium text-accent hover:bg-hover">{t("nav.today")}</Link>}
           <IconButton
             label={activityShown ? t("chat.activity.hidePanel") : t("chat.activity.showPanel")}
             size="md"

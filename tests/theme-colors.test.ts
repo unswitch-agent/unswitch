@@ -1,7 +1,7 @@
 // The theme colors: every text stays readable in each of them, in light and dark, and the choice is kept.
 import "./setup-env.mjs";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { it } from "node:test";
 import { runInNewContext } from "node:vm";
 import { Hono } from "hono";
@@ -102,6 +102,16 @@ for (const color of THEME_COLORS) for (const theme of ["light", "dark"] as const
     assert.deepEqual(poor, []);
   });
 }
+
+it("gives every sheet the class that its words take their colors from", () => {
+  const root = new URL("../", import.meta.url);
+  const wrong = (files: string, classes: RegExp) => globSync(files, { cwd: root }).flatMap(file =>
+    [...readFileSync(new URL(file.replaceAll("\\", "/"), root), "utf8").matchAll(classes)].map(([found]) => `${file}: ${found}`));
+  // ground.css knows a sheet by its plain class. One that is only a sheet while open keeps the light words of the ground on its white face: use FoldOut.
+  assert.deepEqual(wrong("{src,plugins}/**/*.tsx", /(?<![\w-])(?:group-)?(?:open|data-\[state=open\]):bg-(?:surface|bg|sunken|raised|[a-z]+-soft)\b[^\s"'`]*/g), []);
+  // Setup has these straight on the ground, which would show through a sheet that isn't solid.
+  assert.deepEqual(wrong("src/features/{setup,models}/*.tsx", /(?<![\w-])(?:hover:)?bg-(?:surface|bg|sunken|raised|[a-z]+-soft)\/\d+/g), []);
+});
 
 it("changes the same tokens in every color, and all of them again in the dark", () => {
   const known = { ...tokens(base, ":root"), ...tokens(base, '[data-theme="dark"]') };

@@ -132,7 +132,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
     return (
       <div className="mt-2 space-y-2 border-t border-line pt-3">
         <p className="text-xs font-semibold text-ink-2">{t("models.freeSectionTitle")}</p>
-        <div className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn-soft/50 px-3 py-2 text-xs leading-relaxed text-ink-2">
+        <div className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn-soft px-3 py-2 text-xs leading-relaxed text-ink-2">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" aria-hidden />
           <p className="min-w-0 flex-1">{t("models.freeDisclaimer")}</p>
         </div>
@@ -376,7 +376,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
                     href={safeKeyUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-accent-line bg-accent-soft/60 px-3 py-2 text-[0.875rem] font-semibold text-accent transition-colors hover:bg-accent-soft"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-accent-line bg-accent-soft px-3 py-2 text-[0.875rem] font-semibold text-accent transition hover:brightness-95"
                   >
                     {provider.id === "google" ? t("models.getKeyAiStudio") : (provider.keyUrlLabel ?? t("models.getKeyLink"))}
                     <ExternalLink className="size-3.5 shrink-0" aria-hidden />

@@ -131,7 +131,7 @@ function VoicePreloadBar() {
     <div
       role="status"
       aria-live="polite"
-      className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-surface/80 px-3.5 py-2 text-xs text-ink-2"
+      className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-surface px-3.5 py-2 text-xs text-ink-2"
     >
       {downloading || loading || starting ? (
         <Spinner className="size-3.5 shrink-0 text-accent" />

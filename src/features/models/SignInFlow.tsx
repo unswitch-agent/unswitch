@@ -109,7 +109,7 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
   }
 
   return (
-    <div className="rounded-2xl border border-accent-line bg-accent-soft/50 p-4" aria-live="polite">
+    <div className="rounded-2xl border border-accent-line bg-accent-soft p-4" aria-live="polite">
       <p className="flex items-center gap-2.5 font-semibold text-ink">
         <Spinner className="text-accent" />
         {state.status === "starting" ? t("models.gettingSignInPage") : state.status === "finishing" ? t("models.finishingUp") : t("models.waitingSignIn")}

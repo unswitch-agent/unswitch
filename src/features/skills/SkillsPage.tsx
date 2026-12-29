@@ -33,6 +33,7 @@ import {
   Button,
   Card,
   EmptyState,
+  FoldOut,
   IconButton,
   Menu,
   MenuItem,
@@ -136,9 +137,7 @@ function SemanticSearchStrip() {
           : t("skills.semantic.idle", { mb });
 
   return (
-    <details className="open:w-full open:rounded-2xl open:border open:border-line open:bg-surface open:px-4 open:py-3"
-      open={isDownloading || isStarting || isError}>
-      <summary className="cursor-pointer py-1 text-sm font-medium text-ink">{t("skills.semantic.title")}</summary>
+    <FoldOut title={t("skills.semantic.title")} open={isDownloading || isStarting || isError}>
       <div className="mt-2" role="region" aria-label={t("skills.semantic.title")}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -171,7 +170,7 @@ function SemanticSearchStrip() {
           </div>
         </div>
       </div>
-    </details>
+    </FoldOut>
   );
 }
 

@@ -1,7 +1,7 @@
 import { useT } from "@/lib/i18n";
 import { Lock, Play, Trash2, Unlock } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/design/ui";
+import { Button, FoldOut } from "@/design/ui";
 import { useLearning } from "./useLearning";
 
 export function LearnedWorkflowsSection() {
@@ -16,11 +16,8 @@ export function LearnedWorkflowsSection() {
   const { procedures, candidates, settings, maintenance } = snapshot;
 
   return (
-    <details open={candidates.length > 0 || Boolean(maintenance?.length)}
-      className="space-y-4 open:w-full open:rounded-2xl open:border open:border-line open:bg-surface open:p-4">
-      <summary className="cursor-pointer py-1 text-sm font-medium text-ink">
-        {t("learn.title")} ({procedures.length + candidates.length})
-      </summary>
+    <FoldOut className="space-y-4" open={candidates.length > 0 || Boolean(maintenance?.length)}
+      title={<>{t("learn.title")} ({procedures.length + candidates.length})</>}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-xs text-ink-2">
@@ -242,6 +239,6 @@ export function LearnedWorkflowsSection() {
           ))}
         </div>
       )}
-    </details>
+    </FoldOut>
   );
 }

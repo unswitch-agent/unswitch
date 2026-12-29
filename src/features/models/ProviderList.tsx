@@ -133,7 +133,7 @@ export function ProviderList({ onPick }: { onPick: (id: string) => void }) {
           <button
             type="button"
             onClick={() => onPick(g.id)}
-            className="group flex w-full items-center gap-3.5 rounded-2xl bg-surface p-3.5 text-left transition-colors hover:bg-accent-soft/40"
+            className="group flex w-full items-center gap-3.5 rounded-2xl bg-surface p-3.5 text-left transition-colors hover:bg-bg"
           >
             <ProviderMark id={g.iconId} />
             <span className="min-w-0 flex-1">

@@ -5,11 +5,11 @@ import type { CSSProperties } from "react";
 import { type MessageKey, t, useLocale } from "@/lib/i18n";
 import { cn } from "./ui";
 
-/** Soft tinted tile. The hue is mixed with the current surface and ink so it works in both themes. */
+/** Soft tinted tile. The hue is mixed with the sheet's surface and ink so it works in both themes, also straight on the ground. */
 function tint(hue: string): CSSProperties {
   return {
     background: `color-mix(in oklab, ${hue} 13%, var(--surface))`,
-    color: `color-mix(in oklab, ${hue} 58%, var(--ink))`,
+    color: `color-mix(in oklab, ${hue} 58%, var(--own-ink))`,
   };
 }
 

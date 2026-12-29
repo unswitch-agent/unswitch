@@ -213,7 +213,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
         </dl>
         {hw.unusedGpu && <p className="mt-2.5 text-xs leading-relaxed text-ink-2">{t(unusedGpuMessage[hw.unusedGpu.reason])}</p>}
         {guidance.tier !== "unsupported" && recommendedEntry && (
-          <p className="mt-2.5 flex items-start gap-2 rounded-xl bg-accent-soft/60 px-3 py-2 text-xs leading-relaxed text-ink">
+          <p className="mt-2.5 flex items-start gap-2 rounded-xl bg-accent-soft px-3 py-2 text-xs leading-relaxed text-ink">
             <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden />
             <span className="min-w-0 flex-1">{t(tierMessageKey[guidance.tier], { name: recommendedEntry.spec.name })}</span>
           </p>
@@ -254,8 +254,8 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
               key={spec.id}
               data-model-id={spec.id}
               className={cn(
-                "rounded-2xl border p-3.5 sm:p-4",
-                isRecommended ? "border-accent/45 bg-accent-soft/20" : "border-line bg-surface",
+                "rounded-2xl border bg-surface p-3.5 sm:p-4",
+                isRecommended ? "border-accent" : "border-line",
                 blockedByHardware && "opacity-75",
               )}
             >
