@@ -45,6 +45,9 @@ export interface EntryPoint { name: string; internal: boolean; at: readonly Sour
 const keyOf = (property: ts.ObjectLiteralElementLike) =>
   !ts.isSpreadAssignment(property) && "text" in property.name ? String(property.name.text) : undefined;
 
+/** One name for a file. On Windows the compiler writes `D:/a` where the running code says `D:\a`. */
+const nameIn = (rootDir: string, file: string) => path.relative(rootDir, file).replaceAll("\\", "/");
+
 /** Finds every tool in the source without asking the code that lists them. */
 export function toolRegistrations(rootDir: string): Registrations {
   const config = path.join(rootDir, "tsconfig.server.json");
@@ -59,7 +62,7 @@ export function toolRegistrations(rootDir: string): Registrations {
 
     const place = (node: ts.Node) => {
       const source = node.getSourceFile();
-      return { file: path.relative(rootDir, source.fileName).replaceAll("\\", "/"), line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1 };
+      return { file: nameIn(rootDir, source.fileName), line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1 };
     };
     const register = (node: ts.ObjectLiteralExpression, internal: boolean) => {
       const operations = new Set<string>();
@@ -111,16 +114,16 @@ export function toolRegistrations(rootDir: string): Registrations {
       node.forEachChild(visit);
     };
     for (const file of program.getSourceFileNames()) {
-      if (!/^(?:server|plugins|shared)[\\/]/.test(path.relative(rootDir, file)) || file.endsWith(".d.mts")) continue;
+      if (!/^(?:server|plugins|shared)\//.test(nameIn(rootDir, file)) || file.endsWith(".d.mts")) continue;
       const source = program.getSourceFile(file);
       if (!source || !/\brun\b|\bcallAdapter\b|\breplyReview\b/.test(source.text)) continue;
-      starts.set(file, source.getLineStarts());
+      starts.set(nameIn(rootDir, file), source.getLineStarts());
       visit(source);
     }
     return {
       found: [...found.values()].sort((a, b) => a.file.localeCompare(b.file) || a.start - b.start),
       reviewedReplies: [...reviewedReplies].sort(),
-      offset: ({ file, line, column }) => (starts.get(file)?.[line] ?? NaN) + column,
+      offset: ({ file, line, column }) => (starts.get(nameIn(rootDir, file))?.[line] ?? NaN) + column,
     };
   } finally {
     api.close();
@@ -137,7 +140,7 @@ export function compareEntryPoints(rootDir: string, { found, reviewedReplies, of
   const listed = new Set<Registration>();
   for (const { name, internal, at } of entries) {
     const claimed = new Set(at.flatMap(place => {
-      const file = path.relative(rootDir, place.file).replaceAll("\\", "/");
+      const file = nameIn(rootDir, place.file);
       const position = offset(place);
       // The innermost one, since a tool can be built inside another tool's code.
       return found.filter(item => item.file === file && item.start <= position && position < item.end).toSorted((a, b) => b.start - a.start).slice(0, 1);
