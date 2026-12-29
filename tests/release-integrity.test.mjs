@@ -319,29 +319,39 @@ test("PowerShell verifies the signed manifest and downloaded installer before ex
   assert.throws(run, /SHA-256 verification failed/);
 });
 
-test("failed metadata publication restores both the active app and QEMU", t => {
+test("failed metadata publication restores the active app, QEMU and Node.js", t => {
   const root = fixture(t);
   isolateStorageEnv(t);
   const oldApp = path.join(root, "releases", "0.2.0");
   const current = path.join(root, "current");
   const app = path.join(root, "staged");
-  const qemu = path.join(root, "runtime", "qemu");
-  const stagedQemu = path.join(root, "qemu-new");
-  for (const dir of [oldApp, app, qemu, stagedQemu]) fs.mkdirSync(dir, { recursive: true });
+  const parts = ["qemu", "node"];
+  const staged = Object.fromEntries(parts.map(name => [name, path.join(root, name + "-new")]));
+  const versions = () => parts.map(name => fs.readFileSync(path.join(root, "runtime", name, "version"), "utf8"));
+  for (const dir of [oldApp, app]) fs.mkdirSync(dir, { recursive: true });
   fs.symlinkSync(oldApp, current, process.platform === "win32" ? "junction" : "dir");
-  fs.writeFileSync(path.join(qemu, "version"), "old");
-  fs.writeFileSync(path.join(stagedQemu, "version"), "new");
+  for (const name of parts) {
+    for (const [dir, version] of [[path.join(root, "runtime", name), "old"], [staged[name], "new"]]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "version"), version);
+    }
+  }
   const record = path.join(root, "release.json");
   fs.mkdirSync(record);
-  assert.throws(() => publishRelease(root, "0.2.0", app, stagedQemu), /release\.json/);
+  assert.throws(() => publishRelease(root, "0.2.0", app, staged), /release\.json/);
   assert.equal(fs.realpathSync(current), oldApp);
-  assert.equal(fs.readFileSync(path.join(qemu, "version"), "utf8"), "old");
+  assert.deepEqual(versions(), ["old", "old"]);
+  // The second part cannot move, so the first one goes back too.
+  assert.throws(() => publishRelease(root, "0.2.0", app, { ...staged, node: path.join(root, "missing") }), /ENOENT/);
+  assert.deepEqual(versions(), ["old", "old"]);
+  assert.deepEqual(fs.readdirSync(path.join(root, "runtime")).sort(), ["node", "qemu"]);
   fs.rmdirSync(record);
-  const { publishedDir } = publishRelease(root, "0.2.0", app, stagedQemu);
+  const { publishedDir } = publishRelease(root, "0.2.0", app, staged);
   assert.notEqual(publishedDir, oldApp);
   assert.equal(fs.existsSync(oldApp), true);
   assert.equal(fs.realpathSync(current), publishedDir);
-  assert.equal(fs.readFileSync(path.join(qemu, "version"), "utf8"), "new");
+  assert.deepEqual(versions(), ["new", "new"]);
+  assert.deepEqual(fs.readdirSync(path.join(root, "runtime")).sort(), ["node", "qemu"]);
 });
 
 test("old releases are removed, except the previous one and any still in use", { skip: process.platform === "win32" }, async t => {

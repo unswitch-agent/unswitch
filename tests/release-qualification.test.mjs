@@ -47,9 +47,7 @@ test("installer, WSL rootfs, package engines and all CI builders agree on suppor
     assert.ok(setups.length > 0);
     for (const step of setups) assert.equal(step.with["node-version"], version);
   }
-  const sh = read("install.sh");
-  assert.match(sh, /node_is_supported "\$existing_node"/);
-  assert.match(sh, /node_is_supported "\$bundled"/);
+  assert.doesNotMatch(read("install.sh"), /command -v (?:node|npm)\b/, "an installation brings its own Node.js");
   const dockerfile = read("packaging/windows/wsl-runtime.Dockerfile");
   assert.doesNotMatch(dockerfile, /^FROM node:/m);
   assert.match(dockerfile, /^COPY node\.tar\.xz /m);

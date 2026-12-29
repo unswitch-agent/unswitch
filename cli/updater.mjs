@@ -7,7 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseManifest } from "../shared/release-signature.mjs";
 import { CUDA_ASSET, nvidiaCard, stageCudaRunner } from "./cuda-runner.mjs";
-import { assertSeparateInstall, requireStorageReader, updateSourceCheckout, releaseAssets, publishRelease, pruneReleases } from "./release-install.mjs";
+import { pinnedNode, updateShim } from "./node-runtime.mjs";
+import { assertSeparateInstall, requireStorageReader, updateSourceCheckout, releaseAssets, publishRelease, pruneReleases, swapRuntime } from "./release-install.mjs";
 import { verifyQemuBundle } from "../server/guest/verify-qemu.mjs";
 import {
   DEFAULT_MANIFEST_URL,
@@ -59,10 +60,14 @@ export function verifyFileSha256(filePath, expectedHex) {
   return actual;
 }
 
-async function fetchChecked(url, fetchImpl, allowLoopbackForTest = false, signal) {
+function assertNodeUrl(url) {
+  if (new URL(url).origin !== "https://nodejs.org") throw new Error("Disallowed Node.js download origin.");
+}
+
+async function fetchChecked(url, fetchImpl, allowLoopbackForTest = false, signal, assertUrl = assertAllowedReleaseUrl) {
   let current = url;
   for (let hop = 0; hop < 4; hop++) {
-    assertAllowedReleaseUrl(current, allowLoopbackForTest);
+    assertUrl(current, allowLoopbackForTest);
     const hopSignal = signal ?? AbortSignal.timeout(DOWNLOAD_IDLE_TIMEOUT_MS);
     const res = await fetchImpl(current, {
       redirect: "manual",
@@ -80,7 +85,7 @@ async function fetchChecked(url, fetchImpl, allowLoopbackForTest = false, signal
   throw new Error("Too many redirects while fetching release asset.");
 }
 
-export async function downloadCheckedToFile(url, destPath, fetchImpl, allowLoopbackForTest = false, idleTimeoutMs = DOWNLOAD_IDLE_TIMEOUT_MS) {
+export async function downloadCheckedToFile(url, destPath, fetchImpl, allowLoopbackForTest = false, idleTimeoutMs = DOWNLOAD_IDLE_TIMEOUT_MS, assertUrl) {
   const controller = new AbortController();
   let timer = null;
   const resetIdle = () => {
@@ -92,7 +97,7 @@ export async function downloadCheckedToFile(url, destPath, fetchImpl, allowLoopb
   };
   resetIdle();
   try {
-    const res = await fetchChecked(url, fetchImpl, allowLoopbackForTest, controller.signal);
+    const res = await fetchChecked(url, fetchImpl, allowLoopbackForTest, controller.signal, assertUrl);
     if (!res.ok) throw new Error(`Failed to download ${path.basename(destPath)} (HTTP ${res.status})`);
     resetIdle();
     const fd = fs.openSync(destPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC, 0o600);
@@ -213,14 +218,30 @@ function listAndExtractTar(archivePath, destDir) {
   childProcess.execFileSync("tar", ["-xzf", archivePath, "-C", destDir], { stdio: "inherit" });
 }
 
-function requireCompatibleRuntime(app, nodeBin, installedMinimums) {
-  const pinsPath = path.join(app, "packaging", "toolchain-pins.json");
-  const stagedPins = fs.existsSync(pinsPath) ? JSON.parse(fs.readFileSync(pinsPath, "utf8")) : null;
-  const minimums = stagedPins?.node?.minimums ?? installedMinimums;
+/** The Node.js that `app` pins. Releases before v0.1.1 name no supported versions and get what this updater came with. */
+function nodePins(app, installedPins) {
+  const file = path.join(app, "packaging", "toolchain-pins.json");
+  const pins = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).node : null;
+  return pins?.minimums ? pins : installedPins;
+}
+
+function requireCompatibleRuntime(pins, nodeBin) {
   const actual = childProcess.execFileSync(nodeBin, ["--version"], { encoding: "utf8" }).trim();
-  if (!minimums || !supportsNode(actual, minimums)) {
+  if (!pins?.minimums || !supportsNode(actual, pins.minimums)) {
     throw new Error("The installed Node.js version is unsupported. Run the verified installer to upgrade the runtime.");
   }
+}
+
+/** Runs npm on `nodeBin`, so native modules are installed for the Node.js that loads them. */
+function runNpm(nodeBin, cwd, ...args) {
+  const dir = path.dirname(nodeBin);
+  const name = process.platform === "win32" ? "npm.cmd" : "npm";
+  const npm = path.join(dir, name);
+  childProcess.execFileSync(fs.existsSync(npm) ? npm : name, args, {
+    cwd,
+    env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH ?? ""}`, ONNXRUNTIME_NODE_INSTALL_CUDA: "skip" },
+    stdio: "inherit",
+  });
 }
 
 /**
@@ -240,6 +261,7 @@ export async function performUpdate({
   nodeBin = process.execPath,
   skipNpmInstall = false,
   skipIconRefresh = false,
+  shim,
   managedWsl,
   nvidiaTools,
   onBeforePublish,
@@ -251,33 +273,60 @@ export async function performUpdate({
   }
 
   // Capture the current policy before a source checkout can replace it with an older pin format.
-  const installedPins = new URL("../packaging/toolchain-pins.json", import.meta.url);
-  const installedMinimums = JSON.parse(fs.readFileSync(installedPins, "utf8")).node?.minimums;
+  const installedPins = JSON.parse(fs.readFileSync(new URL("../packaging/toolchain-pins.json", import.meta.url), "utf8")).node;
   const isManagedWslRuntime =
     managedWsl ??
     (process.env.UNSWITCH_WSL_HOST === "1" ||
       (platform === "linux" && path.resolve(installRoot) === "/opt/unswitch/app" && fs.existsSync("/opt/unswitch/guest")));
 
+  // The Windows installer keeps the pinned Node.js of its WSL distribution up to date, outside this installation.
+  const prepareNode = (pins, workDir) => isManagedWslRuntime ? { nodeBin, staged: null } : pinnedNode({
+    installRoot, pins, platform, arch, workDir,
+    download: async (url, file, sha256) => {
+      await downloadCheckedToFile(url, file, fetchImpl, false, undefined, assertNodeUrl);
+      verifyFileSha256(file, sha256);
+    },
+  });
+  const refreshLaunchers = (appRoot) => {
+    if (shim) updateShim(shim, installRoot);
+    if (!skipIconRefresh && !isManagedWslRuntime) refreshInstalledIcon(appRoot, installRoot, platform);
+  };
+  const releasesDir = path.join(installRoot, "releases");
+
   if (fromSource) {
     const srcDir = path.join(installRoot, "src");
-    const repoDir = fs.existsSync(path.join(srcDir, ".git"))
-      ? srcDir
-      : path.resolve(fileURLToPath(new URL("..", import.meta.url)));
+    const installed = fs.existsSync(path.join(srcDir, ".git"));
+    const repoDir = installed ? srcDir : path.resolve(fileURLToPath(new URL("..", import.meta.url)));
     if (!fs.existsSync(path.join(repoDir, ".git"))) {
       throw new Error(`No git checkout found at ${repoDir} for --from-source update.`);
     }
-    const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
     assertSeparateInstall(repoDir);
-    const runOpts = { cwd: repoDir, stdio: "inherit" };
-    childProcess.execFileSync("git", ["fetch", "--tags"], runOpts);
+    childProcess.execFileSync("git", ["fetch", "--tags"], { cwd: repoDir, stdio: "inherit" });
     if (onBeforePublish) await onBeforePublish();
     updateSourceCheckout(childProcess.execFileSync, repoDir, version);
     requireStorageReader(repoDir);
-    requireCompatibleRuntime(repoDir, nodeBin, installedMinimums);
-    childProcess.execFileSync(npmCmd, ["ci"], { ...runOpts, env: { ...process.env, ONNXRUNTIME_NODE_INSTALL_CUDA: "skip" } });
-    childProcess.execFileSync(npmCmd, ["run", "build:guest"], runOpts);
-    childProcess.execFileSync(npmCmd, ["run", "build"], runOpts);
-    if (!skipIconRefresh && !isManagedWslRuntime) refreshInstalledIcon(repoDir, installRoot, platform);
+    const pins = nodePins(repoDir, installedPins);
+    const build = (node) => {
+      requireCompatibleRuntime(pins, node);
+      runNpm(node, repoDir, "ci");
+      runNpm(node, repoDir, "run", "build:guest");
+      runNpm(node, repoDir, "run", "build");
+    };
+    if (installed) {
+      fs.mkdirSync(releasesDir, { recursive: true, mode: 0o755 });
+      const workDir = fs.mkdtempSync(path.join(releasesDir, ".download-"));
+      try {
+        const node = await prepareNode(pins, workDir);
+        build(node.nodeBin);
+        swapRuntime(installRoot, { node: node.staged }).finish();
+      } finally {
+        fs.rmSync(workDir, { recursive: true, force: true });
+      }
+    } else {
+      // A checkout somewhere else belongs to a developer, who chooses its Node.js.
+      build(nodeBin);
+    }
+    refreshLaunchers(repoDir);
     return { ok: true, mode: "source", repoDir, updated: true };
   }
 
@@ -308,7 +357,6 @@ export async function performUpdate({
   if (!sumsRes.ok) throw new Error(`Failed to fetch SHA256SUMS.txt (HTTP ${sumsRes.status})`);
   const sumsText = await sumsRes.text();
 
-  const releasesDir = path.join(installRoot, "releases");
   fs.mkdirSync(releasesDir, { recursive: true, mode: 0o755 });
   const stageDownloadDir = fs.mkdtempSync(path.join(releasesDir, ".download-"));
   const stageDir = fs.mkdtempSync(path.join(releasesDir, check.latestVersion + ".staging."));
@@ -340,17 +388,19 @@ export async function performUpdate({
       }
     }
 
-    requireCompatibleRuntime(stageDir, nodeBin, installedMinimums);
+    const pins = nodePins(stageDir, installedPins);
+    const node = await prepareNode(pins, stageDownloadDir);
+    requireCompatibleRuntime(pins, node.nodeBin);
     const verifyGuestScript = path.join(stageDir, "server", "guest", "verify-bundle.mjs");
     const stagedGuestDir = path.join(stageDir, "server", "guest", "build", `${platform}-${arch}`);
     if (isManagedWslRuntime) {
       try {
-        childProcess.execFileSync(nodeBin, ["--disable-sigusr1", verifyGuestScript, "/opt/unswitch/guest"], { stdio: "inherit" });
+        childProcess.execFileSync(node.nodeBin, ["--disable-sigusr1", verifyGuestScript, "/opt/unswitch/guest"], { stdio: "inherit" });
       } catch (cause) {
         throw new Error("The installed WSL guest is incompatible. Use the verified Windows installer to update.", { cause });
       }
     } else if (fs.existsSync(verifyGuestScript) && fs.existsSync(stagedGuestDir)) {
-      childProcess.execFileSync(nodeBin, ["--disable-sigusr1", verifyGuestScript, "--sealed", stagedGuestDir], { stdio: "inherit" });
+      childProcess.execFileSync(node.nodeBin, ["--disable-sigusr1", verifyGuestScript, "--sealed", stagedGuestDir], { stdio: "inherit" });
     }
     if (stagedQemuDir) {
       const qemuConfigDir = path.join(stageDir, "packaging", "qemu");
@@ -358,17 +408,7 @@ export async function performUpdate({
     }
 
     if (!skipNpmInstall && fs.existsSync(path.join(stageDir, "package-lock.json"))) {
-      const npmCli = path.join(path.dirname(nodeBin), "npm");
-      const env = {
-        ...process.env,
-        PATH: `${path.dirname(nodeBin)}${path.delimiter}${process.env.PATH ?? ""}`,
-        ONNXRUNTIME_NODE_INSTALL_CUDA: "skip",
-      };
-      childProcess.execFileSync(fs.existsSync(npmCli) ? npmCli : "npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"], {
-        cwd: stageDir,
-        env,
-        stdio: "inherit",
-      });
+      runNpm(node.nodeBin, stageDir, "ci", "--omit=dev", "--no-audit", "--no-fund");
     }
 
     await addCudaRunner({
@@ -378,9 +418,11 @@ export async function performUpdate({
 
     if (onBeforePublish) await onBeforePublish();
 
-    const { publishedDir, previousRelease } = publishRelease(installRoot, check.latestVersion, stageDir, stagedQemuDir);
+    const { publishedDir, previousRelease } = publishRelease(
+      installRoot, check.latestVersion, stageDir, { qemu: stagedQemuDir, node: node.staged },
+    );
 
-    if (!skipIconRefresh && !isManagedWslRuntime) refreshInstalledIcon(publishedDir, installRoot, platform);
+    refreshLaunchers(publishedDir);
     pruneReleases(childProcess.execFileSync, installRoot);
 
     return {
