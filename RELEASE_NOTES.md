@@ -1,5 +1,17 @@
 # Release Notes
 
+## v0.1.29
+
+- **Windows and Linux on ARM (preview).** Unswitch now installs on Windows PCs with a Snapdragon processor and on 64-bit ARM Linux from ready-made files. Until now the Windows installer stopped there, because releases had none for these processors. The installer also adds a firmware file that the virtual machine needs and some ARM systems leave out.
+- **Unswitch brings its own Node.js.** On macOS and Linux, it now always runs on the version it is tested with, a download of about 26 MB, and leaves yours alone. So an update of Homebrew's Node.js can no longer keep Unswitch from starting. If you update with `unswitch update`, this comes with the update after this one. To have it now, run the installer once more. On Linux, the installer now needs `xz`.
+- **Starting with Homebrew's Node.js.** On a Mac, Unswitch could end right after its start with nothing but "exit code 1", because its sandbox kept a settings file of Homebrew closed. That is fixed. When the check of the sandbox fails, Unswitch now points you to `unswitch doctor`, which shows the reason.
+- **Models from TrustedRouter.** Go to **Settings → Model**, paste an API key and choose among 63 models, such as Claude, GLM, Kimi and DeepSeek, or let **TrustedRouter ZDR** pick one for each request. Every request requires a route with Zero Data Retention, and only models that have one are listed. TrustedRouter bills you for what you use.
+- **Detailed photos and scans can be read.** A photo or scan that took more than 25 seconds to read on your computer was reported as unreadable. Reading now takes less than half the processor time. If it is still too slow, Unswitch goes on to the online check, which asks you first as before. In a long scanned PDF, the pages already read are kept.
+- **Pages with many graphics stay open.** A tab in the Hosted Browser could crash with plenty of memory left, because graphics had only 256 MB. They can now use up to half of the memory there. When a step fails, its card shows more of the reason.
+- **Replies don't stop too early.** When the assistant asked for several files at once and all were refused, the reply could end with "too many steps" before it could try something else. Now they count as one attempt. A reply that does end because of repeated errors says so.
+- **Text you can read.** Under **Skills & plugins**, the open **Learned workflows** and **Semantic search** panels had white text on white. Several boxes in setup were hard to read too.
+- **Fedora.** The virtual machine could not start on ARM computers, or on others without KVM, because its firmware file is in a folder that the sandbox kept closed. The sandbox now opens that folder for reading.
+
 ## v0.1.28
 
 - **Your mail without a connection.** The Inbox now keeps your newest messages with their text on this computer, encrypted, so you can open them and search every word offline. Typing in **Search mail** looks through all of it at once. Accounts connected directly start with the newest 2,000 messages. Gmail and Outlook through Composio start with 50: the list, and the text of messages you opened. Attachments aren't kept.
