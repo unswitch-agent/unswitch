@@ -234,33 +234,54 @@ const PROGRAM_LINK_RE = /[\w')]\s*\|(?:\s*'[^']*'|[^'"|&]*)!/;
 // Office writes a UTF-8 declaration and no other processing instruction. One inside a formula, or a CDATA
 // block, could split a name or hide the text after it.
 const WORKSPACE_DECLARATION_RE = /^\uFEFF?<\?xml\s+version=["']1\.0["'](?:\s+encoding=["'](?:utf-?8|us-ascii|ascii)["'])?(?:\s+standalone=["'](?:yes|no)["'])?\s*\?>/i;
-const FORMULA_ELEMENT_RE = /<((?:[\w.-]+:)?(?:f|definedName|\w*formula\d*|fmla\w*))(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*(?<!\/)>([\s\S]*?)<\/\1\s*>/gi;
+// Elements whose text is a formula or a field instruction.
+const CODE_ELEMENTS = { xlsx: /^(?:f|definedName|\w*formula\d*|fmla\w*)$/i, docx: /^instrText$/i };
 const ATTRIBUTE_RE = /\s([\w.:-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g;
 const FORMULA_ATTRIBUTE_NAME_RE = /formula|^(?:.*:)?(?:fmla|(?:refersTo|val)$)/i;
-const WORKSPACE_TAG_RE = /<(\/?)([^\s<>/"'=?!]+)((?:\s+[^\s<>/"'=]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+// Office uses plain ASCII names. Any other could be a prefix that the searches after this do not know.
+const WORKSPACE_TAG_RE = /<(\/?)([a-z_][\w.-]*(?::[a-z_][\w.-]*)?)((?:\s+[a-z_][\w.-]*(?::[a-z_][\w.-]*)?\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/iy;
 /** Excel's own limit is 8,192 characters. */
 const MAX_FORMULA_CHARS = 16_384;
 
 /**
- * Whether every tag is complete and closed in order. The searches after this rely on it: on text that never
- * closes a tag they would scan the rest of the file again for each one, and a small file could stall the app.
+ * The texts in every Excel formula or Word field instruction, or null when the markup cannot be checked. Every
+ * tag must be complete and closed in order: on text that never closes a tag, the searches after this would scan
+ * the rest of the file again for each one, and a small file could stall the app.
+ *
+ * Such an element holds text, or elements such as `<x14:formula1><xm:f>` and the fractions of an equation. Text
+ * beside an element is refused, because it could split a function's name or hide a call.
  */
-function completeMarkup(text) {
-  const open = [];
-  for (let at = text.indexOf("<"); at >= 0; at = text.indexOf("<", WORKSPACE_TAG_RE.lastIndex)) {
+function workspaceMarkup(text, ext) {
+  const open = [], code = [];
+  let after = 0;
+  for (let at = text.indexOf("<"); at >= 0; at = text.indexOf("<", after)) {
     WORKSPACE_TAG_RE.lastIndex = at;
     const tag = WORKSPACE_TAG_RE.exec(text);
-    if (!tag) return false;
+    if (!tag) return null;
     const [, closing, name, attributes, empty] = tag;
-    if (closing ? attributes || empty || open.pop() !== name : !empty && open.push(name) > 256) return false;
+    const parent = open.at(-1);
+    if (parent?.texts) {
+      const content = text.slice(after, at);
+      if (closing && !parent.inner) parent.texts.push(content);
+      else if (content.trim()) return null;
+      parent.inner = true;
+    }
+    after = WORKSPACE_TAG_RE.lastIndex;
+    if (closing) {
+      if (attributes || empty || open.pop()?.name !== name) return null;
+    } else if (!empty) {
+      let texts = parent?.texts;
+      if (!texts && CODE_ELEMENTS[ext]?.test(name.split(":").pop())) code.push(texts = []);
+      if (open.push({ name, texts, inner: false }) > 256) return null;
+    }
   }
-  return open.length === 0;
+  return open.length ? null : code;
 }
 
-function formulaProblem(xml) {
+function formulaProblem(xml, formulas) {
   const problem = (raw) => {
     if (raw.length > MAX_FORMULA_CHARS) return "has a formula that is too long to check";
-    const formula = decodeXmlEntities(raw.replace(/<[^<>]*>/g, ""));
+    const formula = decodeXmlEntities(raw);
     const call = REACHING_CALL_RE.exec(formula);
     if (call) return `has a formula that uses ${(call[1] ?? call[2]).toUpperCase()}, which can reach the web or run code`;
     if (OTHER_WORKBOOK_RE.test(formula) || [...formula.matchAll(QUOTED_PLACE_RE)].some(m => /[[\]\\]|\/\//.test(m[1]))) {
@@ -268,9 +289,12 @@ function formulaProblem(xml) {
     }
     return PROGRAM_LINK_RE.test(formula) ? "has a formula that can start another program" : null;
   };
-  for (const m of xml.matchAll(FORMULA_ELEMENT_RE)) {
-    const found = problem(m[2]);
-    if (found) return found;
+  for (const texts of formulas) {
+    // Elements may hold a formula each or parts of one.
+    for (const text of texts.length > 1 ? [...texts, texts.join("")] : texts) {
+      const found = problem(text);
+      if (found) return found;
+    }
   }
   for (const m of xml.matchAll(ATTRIBUTE_RE)) {
     const found = FORMULA_ATTRIBUTE_NAME_RE.test(m[1]) ? problem(m[2] ?? m[3]) : null;
@@ -396,9 +420,8 @@ function passiveOfficePackage(bytes, ext, attachment, workspace) {
         if (!Buffer.from(text, "utf8").equals(xml)) return false;
         const stripped = stripXmlCommentsAndCdata(text);
         if (stripped === null) return false;
-        if (workspace && (text.includes("<![CDATA[") || !completeMarkup(stripped.replace(WORKSPACE_DECLARATION_RE, "")))) {
-          return refuse("holds a part that cannot be checked");
-        }
+        const code = workspace && !text.includes("<![CDATA[") ? workspaceMarkup(stripped.replace(WORKSPACE_DECLARATION_RE, ""), ext) : null;
+        if (workspace && !code) return refuse("holds a part that cannot be checked");
         if (attachment && (text.includes("<![CDATA[") || !attachmentMarkup(stripped, name, ext, attachment))) return false;
         const activeXmlKeywords = /<!DOCTYPE|<!ENTITY|macroenabled|vbaproject|activex|oleobject|attachedtemplate|macrosheet|webextension/i;
         if (activeXmlKeywords.test(text) || activeXmlKeywords.test(stripped)) return refuse(ACTIVE_PARTS);
@@ -409,14 +432,16 @@ function passiveOfficePackage(bytes, ext, attachment, workspace) {
               !(BIBLIOGRAPHY_ITEM_RE.test(name) && plainBibliography(stripped.replace(WORKSPACE_DECLARATION_RE, "")))) {
             return refuse("holds custom XML data or an add-in");
           }
-          const formula = workspace?.formulas ? formulaProblem(stripped) : null;
+          const formula = workspace?.formulas ? formulaProblem(stripped, code) : null;
           if (formula) return refuse(formula);
           // Inspect concatenated Word field instructions (`instrText` and `fldSimple`) for DDE / remote include injection.
           // Check BOTH tight concatenation (split runs `DD`+`EAUTO`) and spaced concatenation after entity decoding.
           let instrTight = "";
           let instrSpaced = "";
-          for (const m of stripped.matchAll(/<(?:[a-z0-9_.-]+:)?instrText(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/(?:[a-z0-9_.-]+:)?instrText>/gi)) {
-            const decodedPart = decodeXmlEntities(m[1]);
+          const instructions = workspace && ext === "docx" ? code.flat() : Array.from(
+            stripped.matchAll(/<(?:[a-z0-9_.-]+:)?instrText(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/(?:[a-z0-9_.-]+:)?instrText>/gi), m => m[1]);
+          for (const instruction of instructions) {
+            const decodedPart = decodeXmlEntities(instruction);
             instrTight += decodedPart;
             instrSpaced += " " + decodedPart;
           }
