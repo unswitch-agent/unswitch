@@ -132,30 +132,25 @@ func finderMenuSkills(_ answer: Data?) -> (shown: [MenuSkill], more: Bool) {
     return (Array(all.prefix(10)), all.count > 10)
 }
 
-/// macOS keeps where the entries of Services show in the preferences `pbs`, as System Settings writes them under Keyboard. While the
-/// menu in Finder is on, the two entries of Unswitch leave the right-click menu, which would say the same twice. They stay under
-/// Services in the menu bar, for folders in which Finder leaves out the menu. Everything else in there stays as it is.
+/// The two entries under Services in Finder's right-click menu. They stay there also while the Unswitch menu is on, because Finder leaves
+/// that menu out in the folders of Dropbox, Google Drive and other clouds. v0.1.30 hid them while the menu was on, in the preferences
+/// `pbs`, where macOS keeps where the entries of Services show. This takes that back, and leaves everything else in there as it is.
 enum FinderServices {
     static let app = "com.unswitch.app", preferences = "pbs", key = "NSServicesStatus"
     /// The title and the message of each entry, as `write_mac_info_plist` in bundle-lib.sh has them.
     static let entries = ["Send to Unswitch - sendToUnswitch", "Run Unswitch skill… - runUnswitchSkill"].map { "\(app) - \($0)" }
 
-    static func status(_ now: [String: Any], finderMenu: Bool) -> [String: Any] {
+    static func restored(_ now: [String: Any]) -> [String: Any] {
         var next = now
         for name in entries {
-            var entry = now[name] as? [String: Any] ?? [:]
-            var modes = entry["presentation_modes"] as? [String: Any] ?? ["ServicesMenu": true]
-            modes["ContextMenu"] = false
-            entry["enabled_context_menu"] = finderMenu ? false : nil
-            entry["presentation_modes"] = finderMenu ? modes : nil
+            // Anything else was set by the person in System Settings.
+            guard var entry = now[name] as? [String: Any], entry["enabled_context_menu"] as? Bool == false,
+                  entry["presentation_modes"] as? [String: Bool] == ["ContextMenu": false, "ServicesMenu": true] else { continue }
+            entry["enabled_context_menu"] = nil
+            entry["presentation_modes"] = nil
             next[name] = entry.isEmpty ? nil : entry
         }
         return next
-    }
-
-    /// `pluginkit -m` puts a plus sign in front of an extension that is turned on.
-    static func menuIsOn(_ listed: String) -> Bool {
-        listed.split(separator: "\n").contains { $0.contains("\(app).finder(") && $0.drop { $0 == " " }.hasPrefix("+") }
     }
 }
 

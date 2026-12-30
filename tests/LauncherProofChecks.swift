@@ -129,16 +129,14 @@ struct LauncherProofChecks {
         precondition(finderMenuSkills(Data("[]".utf8)) == ([], false), "nothing but sending without any skill")
         precondition(finderMenuSkills(nil) == ([], true) && finderMenuSkills(Data("{}".utf8)) == ([], true), "a closed Unswitch still lists them all in its window")
         let theirs: [String: Any] = ["com.example.app - Look up - lookUp": ["key_equivalent": "@l"], FinderServices.entries[0]: ["key_equivalent": "@u"]]
-        let hidden = FinderServices.status(theirs, finderMenu: true)
-        for name in FinderServices.entries {
-            let entry = hidden[name] as! [String: Any]
-            precondition(entry["enabled_context_menu"] as? Bool == false && entry["presentation_modes"] as? [String: Bool] == ["ContextMenu": false, "ServicesMenu": true])
-        }
-        precondition((hidden[FinderServices.entries[0]] as! [String: Any])["key_equivalent"] as? String == "@u", "their own shortcut stays")
-        precondition(NSDictionary(dictionary: FinderServices.status(hidden, finderMenu: false)).isEqual(to: theirs), "without the menu in Finder, all is as before")
-        precondition(FinderServices.menuIsOn("+    com.unswitch.app.finder(0.1.29)\n") && FinderServices.menuIsOn("  + com.unswitch.app.finder(1.0)"))
-        for off in ["", "     com.unswitch.app.finder(0.1.29)\n", "-    com.unswitch.app.finder(0.1.29)", "+    com.example.app.finder(1.0)\n     com.unswitch.app.finder(1.0)"] {
-            precondition(!FinderServices.menuIsOn(off))
+        let hiding: [String: Any] = ["enabled_context_menu": false, "presentation_modes": ["ContextMenu": false, "ServicesMenu": true]]
+        var hidden = theirs
+        hidden[FinderServices.entries[0]] = hiding.merging(["key_equivalent": "@u"]) { $1 }
+        hidden[FinderServices.entries[1]] = hiding
+        precondition(NSDictionary(dictionary: FinderServices.restored(hidden)).isEqual(to: theirs), "both entries are back, and their own shortcut stays")
+        let off: [String: Any] = [FinderServices.entries[0]: ["enabled_context_menu": false, "enabled_services_menu": false, "presentation_modes": ["ContextMenu": false, "ServicesMenu": false]]]
+        for own in [theirs, off, [:]] {
+            precondition(NSDictionary(dictionary: FinderServices.restored(own)).isEqual(to: own), "what the person set stays")
         }
         let many = handedFilesBody(paths: (0..<2_000).map { "/Users/alice/" + String(repeating: "x", count: 87) + "\($0 % 10)" })!
         let counted = try! JSONSerialization.jsonObject(with: Data(many.utf8)) as! [String: Any]

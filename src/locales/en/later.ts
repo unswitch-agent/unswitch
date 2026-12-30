@@ -1665,7 +1665,7 @@ export const later = {
   "settings.computer.desc": "When {brand} starts, and how you reach it from your files.",
   "settings.fileMenu.finder": "{brand} menu in Finder",
   "settings.fileMenu.finder.off": "Right-click files to send them or start a skill. In System Settings, switch on {brand} under File Providers.",
-  "settings.fileMenu.finder.on": "Right-click files to send them or start a skill. If it is missing in a cloud folder, use Finder → Services in the menu bar.",
+  "settings.fileMenu.finder.on": "Right-click files to send them or start a skill. If it is missing in a cloud folder, look under Services in the same menu.",
   "settings.fileMenu.windows": "Skills in File Explorer",
   "settings.fileMenu.windows.desc": "Right-click files to start one. The names are kept without encryption for this. “Send to {brand}” stays either way.",
   "settings.fileMenu.linux": "Skills in the file manager",

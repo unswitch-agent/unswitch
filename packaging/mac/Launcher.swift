@@ -367,7 +367,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// The skills for the menu in Finder, as the runtime last gave them.
     private var menuSkills: Data?
     private let menuSkillsLock = NSLock()
-    private let servicesQueue = DispatchQueue(label: "services", qos: .utility)
     private var focusInFlight = false
     private var quitting = false
     private var updating = false
@@ -430,12 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // Finder reads the entries at the next sign-in otherwise.
         if !quiet { NSUpdateDynamicServices() }
         listenToFinder()
-        tidyServices()
-        // The menu in Finder is turned on and off there.
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
-            let left = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            if left?.bundleIdentifier == "com.apple.systempreferences" { self?.tidyServices() }
-        }
+        restoreServices()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let image = NSImage(systemSymbolName: "bubble.left.and.text.bubble.right", accessibilityDescription: "Unswitch")
         image?.isTemplate = true
@@ -805,28 +799,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return menuSkillsLock.withLock { menuSkills }
     }
 
-    /// Leaves either the menu in Finder or the two entries of Services in the right-click menu. It acts only when the menu was turned on or
-    /// off since the last time, so what the person then sets for the entries in System Settings stays.
-    private func tidyServices() {
-        guard !quiet, Bundle.main.bundleIdentifier == FinderServices.app else { return }
-        servicesQueue.async {
-            let asked = Process(), answer = Pipe()
-            asked.executableURL = URL(fileURLWithPath: "/usr/bin/pluginkit")
-            asked.arguments = ["-m", "-i", FinderServices.app + ".finder"]
-            asked.standardOutput = answer
-            asked.standardError = FileHandle.nullDevice
-            guard (try? asked.run()) != nil else { return }
-            let listed = String(decoding: answer.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            asked.waitUntilExit()
-            let on = asked.terminationStatus == 0 && FinderServices.menuIsOn(listed), known = "finderMenuReplacesServices"
-            guard on != UserDefaults.standard.bool(forKey: known) else { return }
-            let preferences = FinderServices.preferences as CFString, key = FinderServices.key as CFString
-            let now = CFPreferencesCopyAppValue(key, preferences) as? [String: Any] ?? [:]
-            CFPreferencesSetAppValue(key, FinderServices.status(now, finderMenu: on) as CFDictionary, preferences)
-            guard CFPreferencesAppSynchronize(preferences) else { return }
-            UserDefaults.standard.set(on, forKey: known)
-            NSUpdateDynamicServices()
-        }
+    /// Puts the two entries of Services back into the right-click menu, once, where v0.1.30 hid them.
+    private func restoreServices() {
+        let hidden = "finderMenuReplacesServices"
+        guard !quiet, Bundle.main.bundleIdentifier == FinderServices.app, UserDefaults.standard.bool(forKey: hidden) else { return }
+        let preferences = FinderServices.preferences as CFString, key = FinderServices.key as CFString
+        let now = CFPreferencesCopyAppValue(key, preferences) as? [String: Any] ?? [:]
+        CFPreferencesSetAppValue(key, FinderServices.restored(now) as CFDictionary, preferences)
+        guard CFPreferencesAppSynchronize(preferences) else { return }
+        UserDefaults.standard.removeObject(forKey: hidden)
+        NSUpdateDynamicServices()
     }
 
     private func pickedPaths(_ pasteboard: NSPasteboard) -> [String] {

@@ -2197,7 +2197,7 @@ export const ptBR = {
   "settings.computer.desc": "Quando o {brand} inicia e como chegar a ele a partir dos seus arquivos.",
   "settings.fileMenu.finder": "Menu do {brand} no Finder",
   "settings.fileMenu.finder.off": "Envie arquivos ou use habilidades com o botão direito. Nos Ajustes do Sistema, ative o {brand} em Provedores de Arquivo.",
-  "settings.fileMenu.finder.on": "Envie arquivos ou use habilidades com o botão direito. Se faltar em uma pasta na nuvem, use Finder → Serviços na barra de menus.",
+  "settings.fileMenu.finder.on": "Envie arquivos ou use habilidades com o botão direito. Se faltar em uma pasta na nuvem, procure em Serviços, no mesmo menu.",
   "settings.fileMenu.windows": "Habilidades no Explorador de Arquivos",
   "settings.fileMenu.windows.desc": "Clique com o botão direito em arquivos para usar uma. Os nomes ficam sem criptografia. “Enviar para o {brand}” continua.",
   "settings.fileMenu.linux": "Habilidades no gerenciador de arquivos",
