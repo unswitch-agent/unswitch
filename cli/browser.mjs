@@ -228,7 +228,7 @@ export function createPairingHandoffFile(rawUrl, opts = {}) {
     "<!doctype html>",
     '<meta charset="utf-8">',
     '<meta name="referrer" content="no-referrer">',
-    `<meta http-equiv="refresh" content="0;url=${parsed.url.replace("&", "&amp;")}">`,
+    `<meta http-equiv="refresh" content="0;url=${parsed.url.replaceAll("&", "&amp;")}">`,
     `<script>location.replace(${JSON.stringify(parsed.url)});</script>`,
     "",
   ].join("\n");
