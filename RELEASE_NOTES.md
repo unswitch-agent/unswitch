@@ -1,5 +1,12 @@
 # Release Notes
 
+## v0.1.31
+
+- **Notifications from Unswitch on your Mac.** The Mac app now tells you when something needs you, even with no window open: an approval, a scheduled task that stopped, background work to review, Today and Telebee calls. Press **Turn on** in the line at the top of the window, or under **Settings → Notifications**. macOS then asks once, for a few seconds, in a corner of the screen, so look there. If you miss it, allow Unswitch in System Settings under **Notifications**.
+- **One place for all of them.** **Settings → Notifications** turns them on or off, shows whether this device allows them and has **Send test**. A notification when a reply is ready is there too, off at first. This replaces **Desktop alerts** in Today, so check your choice there once. On other computers, notifications come from the browser and need an open tab.
+- **Private on the screen.** Notifications say that something waits, not what it is. Those for Telebee calls no longer name the caller.
+- **Right-click in cloud folders.** On a Mac, Finder can leave out the Unswitch menu in Dropbox or Google Drive folders. **Send to Unswitch** and **Run Unswitch skill…** now stay in the right-click menu there, under **Services**. Version 0.1.30 hid them once the Unswitch menu was on, and this update puts them back.
+
 ## v0.1.30
 
 - **Your own skills.** When a chat did what you wanted, choose **Save as skill** under the answer, or just ask for it. Unswitch writes a short text from the chat, and you read it, change it and press **Approve**. Nothing is kept before that. A skill skips no approval and can't hold a password, key or ID number.
