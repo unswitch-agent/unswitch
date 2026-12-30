@@ -56,7 +56,7 @@ In Finder, a right click on files offers **Send to Unswitch** and **Run Unswitch
 
 ## Notifications
 
-The app shows notifications under its own name, also without a window. It asks macOS for permission the first time it opens a window, or from **Settings → Notifications**. macOS asks only once. After a refusal, that page opens the right place in System Settings, and browsers with permission show the notifications instead. Permission belongs to `com.unswitch.app` and its signature.
+The app shows notifications under its own name, also without a window. It asks macOS for permission the first time it opens a window, or from **Settings → Notifications**. macOS asks only once. After a refusal, that page opens the right place in System Settings, and browsers with permission show the notifications instead. macOS can also refuse without asking, for example because of the signature. The app then counts as unable to show notifications, so the same page offers those of the browser. Permission belongs to `com.unswitch.app` and its signature.
 
 The app waits for notifications at `/internal/launcher-alerts` of the runtime it started. Both sides sign what they say. A notification never contains private details and can only open a chat, Today, Schedules or Settings.
 

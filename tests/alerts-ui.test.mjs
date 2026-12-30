@@ -55,6 +55,20 @@ describe("Settings → Notifications", () => {
     assert.deepEqual(ordered.mock.calls.map(call => call.arguments[0]), ["ask", "settings"]);
     assert.equal(permission, "default", "the browser is not asked on top");
   });
+
+  it("offers the browser once macOS refuses to ask", async t => {
+    let native = "ask";
+    t.mock.method(api, "alerts", async () => ({ native }));
+    const ordered = t.mock.method(api, "orderAlerts", async () => ({ ok: true }));
+    await open(t, page);
+    await until(() => /Unswitch on this Mac/.test(text()), "the Mac app is there");
+    native = "none";
+    await act(async () => { window.dispatchEvent(new window.Event("focus")); });
+    await until(() => /This browser/.test(text()), "the browser takes over");
+    await press("Turn on");
+    assert.equal(permission, "granted");
+    assert.equal(ordered.mock.calls.length, 0);
+  });
 });
 
 describe("a notification", () => {

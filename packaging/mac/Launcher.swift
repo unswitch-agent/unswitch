@@ -387,6 +387,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// macOS keeps the permission with the app bundle, and ends a program that asks without one.
     private lazy var notifications: UNUserNotificationCenter? =
         quiet || Bundle.main.bundleIdentifier == nil || !Bundle.main.bundlePath.hasSuffix(".app") ? nil : .current()
+    /// macOS answered the last request with an error.
+    private var promptRefused = false
 
     private func installMainMenu() {
         let mainMenu = NSMenu()
@@ -672,10 +674,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }.resume()
     }
 
-    /// Shows the prompt of macOS. It only appears for the first answer, and does nothing after that.
+    /// Shows the prompt of macOS. It only appears for the first answer, and does nothing after that. macOS can also refuse
+    /// without a prompt, for example because of the signature. It then still says that nobody was asked.
     private func askForNotifications() {
         notifications?.requestAuthorization(options: [.alert, .sound]) { _, error in
             if let error = error as NSError? { log.note("macOS did not allow notifications (\(error.domain) \(error.code))") }
+            DispatchQueue.main.async { self.promptRefused = error != nil }
         }
     }
 
@@ -683,14 +687,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func waitForAlerts(_ child: pid_t) {
         guard let notifications, child == pid, state == .running else { return }
         notifications.getNotificationSettings { settings in
-            let allowed: String
-            switch settings.authorizationStatus {
-            case .notDetermined: allowed = "ask"
-            case .denied: allowed = "off"
-            default: allowed = "on"
-            }
+            let status = settings.authorizationStatus
             DispatchQueue.main.async {
                 guard child == self.pid, self.state == .running else { return }
+                let allowed: String
+                switch status {
+                case .notDetermined: allowed = self.promptRefused ? "none" : "ask"
+                case .denied: allowed = "off"
+                default: allowed = "on"
+                }
                 self.callLauncher("alerts", #"{"state":"\#(allowed)"}"#) { answer in
                     guard let orders = alertOrders(answer) else {
                         return DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.waitForAlerts(child) }

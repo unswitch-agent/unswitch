@@ -12,7 +12,7 @@ export interface AppAlert {
   path: string;
 }
 
-/** What macOS lets the Unswitch app show. "none" is anything but a running Mac app that can ask. */
+/** What macOS lets the Unswitch app show. "none" is anything but a running Mac app that can ask, also when macOS refuses to show its prompt. */
 export type NativeAlerts = "none" | "ask" | "on" | "off";
 
 /** The only pages that a notification opens. The Mac app checks the same (LauncherProof.swift). */

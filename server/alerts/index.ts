@@ -19,7 +19,7 @@ export interface NativeOrders { alerts: AppAlert[]; ask?: true; settings?: true 
 
 let waiting: { alert: AppAlert; at: number }[] = [];
 let recent: { key: string; at: number }[] = [];
-let native: { state: Exclude<NativeAlerts, "none">; at: number } | undefined;
+let native: { state: NativeAlerts; at: number } | undefined;
 let ask = false, settings = false;
 const wakes = new Set<() => void>();
 const wake = () => { for (const fn of wakes) fn(); };
@@ -81,7 +81,7 @@ function due(now: number): NativeOrders | undefined {
 }
 
 /** Answers the Mac app as soon as there is something for it, and at the latest after `patience`. */
-export async function awaitNativeOrders(state: Exclude<NativeAlerts, "none">, signal: AbortSignal, patience = 20_000): Promise<NativeOrders> {
+export async function awaitNativeOrders(state: NativeAlerts, signal: AbortSignal, patience = 20_000): Promise<NativeOrders> {
   native = { state, at: Date.now() };
   if (state !== "on") waiting = [];
   const until = Date.now() + patience;

@@ -19,7 +19,7 @@ const { pairTestBrowser } = await import("./helpers/signed-request.ts");
 const gate = await import("../server/security/gate.ts");
 const { alertLauncherRoutes, alertRoutes } = await import("../server/routes/alerts.ts");
 const { sessionRoutes } = await import("../server/routes/session.ts");
-const { alertSeen, awaitNativeOrders, nativeAlerts, raiseAlert } = await import("../server/alerts/index.ts");
+const { alertSeen, awaitNativeOrders, nativeAlerts, orderNative, raiseAlert } = await import("../server/alerts/index.ts");
 const { LOCAL_USER, subscribe, user } = await import("../server/store/db.ts");
 const { emptyToday } = await import("../server/today/store.ts");
 
@@ -96,6 +96,14 @@ describe("the Mac app", () => {
     assert.ok(heard[0]?.type === "alert" && !heard[0].native);
     assert.equal(nativeAlerts(Date.now() + 60_000), "none");
   });
+
+  it("counts as unable when macOS refuses to ask, so it is not asked again", async () => {
+    await awaitNativeOrders("none", never, 1);
+    assert.equal(nativeAlerts(), "none");
+    assert.equal(orderNative("ask"), false);
+    raiseAlert(LOCAL_USER, "approval", chat());
+    assert.ok(heard[0]?.type === "alert" && !heard[0].native);
+  });
 });
 
 describe("the line to the Mac app", () => {
@@ -131,6 +139,7 @@ describe("the line to the Mac app", () => {
     assert.equal((await launcher({ state: "on" }, { proof: "0".repeat(64) })).status, 401);
     assert.equal((await launcher({ state: "on" }, { body: '{"state":"off"}' })).status, 401);
     assert.equal((await launcher({ state: "maybe" })).status, 400);
+    assert.equal((await launcher({ state: "none", opened: "/today" })).status, 200);
     const forged = await harness.client.call<{ ok: boolean }>("alerts.answer", { nonce: "a".repeat(60), orders: {} });
     assert.equal(forged.ok, false, "nothing is signed without a message that was checked");
   });
