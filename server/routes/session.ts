@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { brandCopy, envName } from "../../shared/brand.ts";
 import type { Bootstrap, RuntimeStatus, ServerEvent } from "../../shared/types.ts";
+import { alertForChat } from "../alerts/index.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import type { TailscalePrepareResult, TailscaleStatusSummary } from "../broker/tailscale.ts";
 import { permissionAccountName, rowAccount, shortId, unconfirmedReads } from "../connectors/unconfirmed-reads.ts";
@@ -61,6 +62,7 @@ const uid = LOCAL_USER;
 // go back to the broker. The runtime cannot restore an old card or read a saved grant token.
 let pendingPermission: DispatchPermission | null = null;
 export function announcePermission(permission: DispatchPermission | null) {
+  if (permission?.chatId && permission.id !== pendingPermission?.id) alertForChat(uid, permission.chatId);
   pendingPermission = permission;
   emit(uid, { type: "permissions.changed", pendingPermission });
 }

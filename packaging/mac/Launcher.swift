@@ -7,6 +7,7 @@ import CoreImage
 import CryptoKit
 import Darwin
 import Foundation
+import UserNotifications
 
 let env = ProcessInfo.processInfo.environment
 let fm = FileManager.default
@@ -339,7 +340,7 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
 let identifier = Bundle.main.bundleIdentifier ?? "com.unswitch.app"
 let reopenNotification = Notification.Name("\(identifier).open")
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private enum State: String {
         case starting = "Starting…", running = "Running on this computer", stopped = "Stopped"
     }
@@ -383,6 +384,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return URLSession(configuration: configuration, delegate: noRedirectDelegate, delegateQueue: nil)
     }()
 
+    /// macOS keeps the permission with the app bundle, and ends a program that asks without one.
+    private lazy var notifications: UNUserNotificationCenter? =
+        quiet || Bundle.main.bundleIdentifier == nil || !Bundle.main.bundlePath.hasSuffix(".app") ? nil : .current()
+    /// macOS answered the last request with an error.
+    private var promptRefused = false
+
     private func installMainMenu() {
         let mainMenu = NSMenu()
         let appItem = NSMenuItem()
@@ -417,6 +424,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
+        // Set before the launch ends, or a click that started the app is lost.
+        notifications?.delegate = self
         NSApp.servicesProvider = self
         // Finder reads the entries at the next sign-in otherwise.
         if !quiet { NSUpdateDynamicServices() }
@@ -665,6 +674,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }.resume()
     }
 
+    /// Shows the prompt of macOS. It only appears for the first answer, and does nothing after that. It closes after a few
+    /// seconds, so Unswitch says first where to look. macOS can also refuse without a prompt, and then still says that nobody was asked.
+    private func askForNotifications() {
+        notifications?.requestAuthorization(options: [.alert, .sound]) { _, error in
+            if let error = error as NSError? { log.note("macOS did not allow notifications (\(error.domain) \(error.code))") }
+            DispatchQueue.main.async {
+                self.promptRefused = error != nil
+                self.waitForAlerts(self.pid, answered: true)
+            }
+        }
+    }
+
+    /// Waits at the runtime for notifications, for as long as this one runs. Each answer comes after 20 seconds at the latest.
+    /// With `answered` it only tells the runtime at once what the person chose, while another call keeps waiting.
+    private func waitForAlerts(_ child: pid_t, answered: Bool = false) {
+        guard let notifications, child == pid, state == .running else { return }
+        notifications.getNotificationSettings { settings in
+            let status = settings.authorizationStatus
+            DispatchQueue.main.async {
+                guard child == self.pid, self.state == .running else { return }
+                let allowed: String
+                switch status {
+                case .notDetermined: allowed = self.promptRefused ? "none" : "ask"
+                case .denied: allowed = "off"
+                default: allowed = "on"
+                }
+                self.callLauncher("alerts", #"{"state":"\#(allowed)","answered":\#(answered)}"#) { answer in
+                    guard let orders = alertOrders(answer) else {
+                        if answered { return }
+                        return DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.waitForAlerts(child) }
+                    }
+                    for alert in orders.alerts { self.showAlert(alert) }
+                    if orders.ask { self.askForNotifications() }
+                    if orders.settings { self.openNotificationSettings() }
+                    if !answered { self.waitForAlerts(child) }
+                }
+            }
+        }
+    }
+
+    private func showAlert(_ alert: AlertOrders.Alert) {
+        let content = UNMutableNotificationContent()
+        content.title = alert.title
+        content.body = alert.body
+        content.sound = .default
+        content.userInfo = ["path": alert.path]
+        notifications?.add(UNNotificationRequest(identifier: alert.id, content: content, trigger: nil)) { error in
+            if let error = error as NSError? { log.note("macOS did not show a notification (\(error.domain) \(error.code))") }
+        }
+    }
+
+    private func openNotificationSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(identifier)") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Without this, macOS shows nothing while Unswitch is the app in front.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let path = response.notification.request.content.userInfo["path"] as? String
+        DispatchQueue.main.async {
+            if let path, isAlertPath(path) { self.openAlert(path) }
+            completionHandler()
+        }
+    }
+
+    /// Brings the open window to the front and has it show the page. Without a window, a new one opens there.
+    private func openAlert(_ path: String) {
+        guard state == .running else { return openApp() }
+        focusExistingChromiumWindow(port: port) { focused in
+            if focused { return self.callLauncher("alerts", #"{"opened":"\#(path)","state":"on"}"#) { _ in } }
+            guard let url = URL(string: "http://localhost:\(self.port)\(path)") else { return }
+            self.openBrowserURL(url)
+        }
+    }
+
     /// Finder's "Send to Unswitch". Any program in the login session can call a service, so this fills in a message for the
     /// person to send, and never creates a pairing link for a runtime that is up.
     @objc func sendToUnswitch(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
@@ -776,6 +872,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             self.state = .running
             log.note("the runtime is up and verified")
+            self.waitForAlerts(child)
             if !self.handedWhenUp.isEmpty {
                 // The window with the files takes the place of the one that opens at the start.
                 for body in self.handedWhenUp { self.handOver(body, pairing: self.openWhenUp && !hasSessions) }

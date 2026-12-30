@@ -146,8 +146,8 @@ export function acceptReport(data: TodayData, run: TodayRun, report: VerifiedRep
 }
 
 /** Local timers continue between scans. Never alert for stale events after sleep. */
-export function refreshReminders(data: TodayData, now: number) {
-  let changed = false;
+export function refreshReminders(data: TodayData, now: number): { changed: boolean; remind: boolean } {
+  let changed = false, remind = false;
   for (const item of data.items) {
     if (item.status !== "open") continue;
     if (item.kind === "meeting" && item.dueAt && item.dueAt <= now) {
@@ -164,11 +164,10 @@ export function refreshReminders(data: TodayData, now: number) {
       delete item.snoozedUntil;
       item.read = false;
       item.updatedAt = now;
-      changed = true;
-      if (data.settings.notifications) data.notificationId = newId("notice");
+      changed = remind = true;
     }
   }
-  return changed;
+  return { changed, remind };
 }
 
 /** Returns whether a goal expired, whose definition has to go too. */

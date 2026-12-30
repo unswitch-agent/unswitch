@@ -216,6 +216,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       model: /\*\*Model\*\*/,
       personality: /\*\*Personality\*\*/,
       today: /\*\*Today\*\*/,
+      notifications: /\*\*Notifications\*\*/,
       notes: /\*\*Notes & To-Dos\*\*/,
       voice: /\*\*Voice\*\*/,
       appearance: /\*\*Appearance\*\*/,

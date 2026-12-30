@@ -1,0 +1,106 @@
+// Notifications for what needs the person. Every paired window hears of each one. The Mac app fetches its own, and shows them
+// even without a window. While it can, the windows on that Mac stay quiet.
+import type { AlertKind, AppAlert, NativeAlerts } from "../../shared/alerts.ts";
+import { isAlertPath } from "../../shared/alerts.ts";
+import { translator } from "../../shared/messages.ts";
+import { shouldSuppressNotification } from "../../shared/notification-dedup.ts";
+import { emit, findChat, newId, user } from "../store/db.ts";
+
+/** The Mac app asks again right after each answer, so a longer silence means that it is gone. */
+const NATIVE_GONE_MS = 45_000;
+/** A window that already shows the page says so in this time, and then the Mac app shows nothing. */
+const SEEN_MS = 1_500;
+/** Nothing that waited longer than this is still news. */
+const STALE_MS = 60_000;
+const REPEAT_MS = 10_000;
+
+/** What the Mac app is told: what to show, and whether to ask macOS or to open its settings. */
+export interface NativeOrders { alerts: AppAlert[]; ask?: true; settings?: true }
+
+let waiting: { alert: AppAlert; at: number }[] = [];
+let recent: { key: string; at: number }[] = [];
+let native: { state: NativeAlerts; at: number } | undefined;
+let ask = false, settings = false;
+const wakes = new Set<() => void>();
+const wake = () => { for (const fn of wakes) fn(); };
+
+export function nativeAlerts(now = Date.now()): NativeAlerts {
+  return native && now - native.at < NATIVE_GONE_MS ? native.state : "none";
+}
+
+function wanted(userId: string, kind: AlertKind, now: number): boolean {
+  if (kind === "test") return true;
+  const { settings, today } = user(userId);
+  if (settings.alerts === false || (kind === "reply" && settings.alertReplies !== true)) return false;
+  return !shouldSuppressNotification({ now, quietHours: today?.settings.quietHours });
+}
+
+export function raiseAlert(userId: string, kind: AlertKind, path: string, now = Date.now()): void {
+  if (!isAlertPath(path) || !wanted(userId, kind, now)) return;
+  // One request can stop at the app and at the vault process, which both say so.
+  const key = `${kind}:${path}`;
+  recent = recent.filter(item => now - item.at < REPEAT_MS);
+  if (kind !== "test" && recent.some(item => item.key === key)) return;
+  recent.push({ key, at: now });
+  const t = translator(user(userId).settings.locale);
+  const alert: AppAlert = { id: newId("alert"), kind, title: t("alert.title"), body: t(`alert.${kind}`), path };
+  const shown = nativeAlerts(now) === "on";
+  if (shown) {
+    waiting = [...waiting, { alert, at: now }].slice(-20);
+    wake();
+  }
+  emit(userId, { type: "alert", alert, native: shown });
+}
+
+/** Something in this chat waits for the person. Today says so for its own chats. */
+export function alertForChat(userId: string, chatId: string): void {
+  if (findChat(user(userId), chatId)?.todayRunId) return;
+  raiseAlert(userId, "approval", `/chat/${chatId}`);
+}
+
+/** A window already shows it. */
+export function alertSeen(id: string): void {
+  waiting = waiting.filter(item => item.alert.id !== id);
+}
+
+export function orderNative(order: "ask" | "settings"): boolean {
+  if (nativeAlerts() === "none") return false;
+  if (order === "ask") ask = true; else settings = true;
+  wake();
+  return true;
+}
+
+function due(now: number): NativeOrders | undefined {
+  waiting = waiting.filter(item => now - item.at < STALE_MS);
+  const alerts = waiting.filter(item => now - item.at >= SEEN_MS).map(item => item.alert);
+  if (!alerts.length && !ask && !settings) return undefined;
+  waiting = waiting.filter(item => !alerts.includes(item.alert));
+  const orders: NativeOrders = { alerts, ...(ask ? { ask: true } : {}), ...(settings ? { settings: true } : {}) };
+  ask = settings = false;
+  return orders;
+}
+
+/** Answers the Mac app as soon as there is something for it, and at the latest after `patience`. */
+export async function awaitNativeOrders(state: NativeAlerts, signal: AbortSignal, patience = 20_000): Promise<NativeOrders> {
+  native = { state, at: Date.now() };
+  if (state !== "on") waiting = [];
+  const until = Date.now() + patience;
+  while (!signal.aborted) {
+    const now = Date.now(), orders = due(now);
+    if (orders) return orders;
+    if (now >= until) break;
+    const next = Math.min(until, ...waiting.map(item => item.at + SEEN_MS));
+    await new Promise<void>(resolve => {
+      const done = () => { clearTimeout(timer); wakes.delete(done); signal.removeEventListener("abort", done); resolve(); };
+      const timer = setTimeout(done, Math.max(1, next - now));
+      wakes.add(done);
+      signal.addEventListener("abort", done, { once: true });
+    });
+  }
+  return { alerts: [] };
+}
+
+/** Tells the window that the Mac app just brought to the front which page to show. */
+export function openAlert(userId: string, path: unknown): void {
+  if (isAlertPath(path)) emit(userId, { type: "alert.open", path });
+}

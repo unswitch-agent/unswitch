@@ -212,8 +212,8 @@ settingsRoutes.patch("/settings", async (c) => {
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const body = input;
   const state = user(uid);
-  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, skillsInFileMenus, start, startTheme, tilesTurn, startLayout, startUndo, routing, automationBudget } = state.settings;
-  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, skillsInFileMenus, start, startTheme, tilesTurn, startLayout, startUndo, routing, automationBudget };
+  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, skillsInFileMenus, alerts, alertReplies, start, startTheme, tilesTurn, startLayout, startUndo, routing, automationBudget } = state.settings;
+  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, skillsInFileMenus, alerts, alertReplies, start, startTheme, tilesTurn, startLayout, startUndo, routing, automationBudget };
   const previousLocale = locale;
 
   if (typeof body.profileName === "string") {
@@ -253,6 +253,8 @@ settingsRoutes.patch("/settings", async (c) => {
   if (typeof body.showTechnicalDetails === "boolean") settings.showTechnicalDetails = body.showTechnicalDetails;
   if (typeof body.canvas === "boolean") settings.canvas = body.canvas;
   if (typeof body.skillsInFileMenus === "boolean") settings.skillsInFileMenus = body.skillsInFileMenus;
+  if (typeof body.alerts === "boolean") settings.alerts = body.alerts;
+  if (typeof body.alertReplies === "boolean") settings.alertReplies = body.alertReplies;
   if (typeof body.start === "boolean") settings.start = body.start;
   settings.startTheme = oneOf(body.startTheme, START_THEMES) ?? settings.startTheme;
   if (typeof body.tilesTurn === "boolean") settings.tilesTurn = body.tilesTurn;

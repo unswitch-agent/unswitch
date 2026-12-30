@@ -143,18 +143,6 @@ export function browserValue(key: string) {
   return Object.hasOwn(values, key) ? values[key] : undefined;
 }
 
-/** Notification deduplication needs the latest snapshot across all tabs. */
-export async function refreshBrowserValues() {
-  const session = active;
-  if (!session) return;
-  const lastWrite = queue;
-  await lastWrite;
-  const raw = window.localStorage.getItem(browserDataKey(session.install));
-  if (!raw || window.localStorage.getItem(INSTALL_KEY) !== session.install) return;
-  const disk = parseValues(await open(session, BROWSER_DATA, raw));
-  if (session === active && lastWrite === queue) values = disk;
-}
-
 function change(edit: (data: Values) => void) {
   edit(values);
   const session = active;

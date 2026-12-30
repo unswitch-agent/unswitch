@@ -55,6 +55,34 @@ func verifyLauncherAnswer(secret: String, kind: String, nonce: String, answer: S
     return constantTimeEquals(proof, expected) ? answer : nil
 }
 
+/// What the runtime has for macOS: notifications to show, and whether to ask for permission or to open the settings for it.
+struct AlertOrders: Codable, Equatable {
+    struct Alert: Codable, Equatable {
+        let id: String
+        let title: String
+        let body: String
+        let path: String
+    }
+    let alerts: [Alert]
+    let ask: Bool
+    let settings: Bool
+}
+
+/// The only pages that a notification opens. The runtime checks the same (shared/alerts.ts).
+func isAlertPath(_ path: String) -> Bool {
+    if ["/today", "/schedules", "/settings"].contains(path) { return true }
+    guard path.hasPrefix("/chat/") else { return false }
+    let id = path.dropFirst("/chat/".count)
+    return (1...80).contains(id.utf8.count) && id.unicodeScalars.allSatisfy {
+        (48...57).contains($0.value) || (65...90).contains($0.value) || (97...122).contains($0.value) || $0.value == 45 || $0.value == 95
+    }
+}
+
+func alertOrders(_ answer: String?) -> AlertOrders? {
+    guard let answer, let orders = try? JSONDecoder().decode(AlertOrders.self, from: Data(answer.utf8)) else { return nil }
+    return AlertOrders(alerts: orders.alerts.filter { isAlertPath($0.path) }, ask: orders.ask, settings: orders.settings)
+}
+
 /// The locations picked in Finder, as the runtime expects them. A message holds 48 KB of them; what comes after is only counted.
 func handedFilesBody(paths: [String], skill: String? = nil, choose: Bool = false) -> String? {
     var room = 48 * 1024
@@ -197,7 +225,8 @@ func isValidMacLaunchURL(_ url: URL) -> Bool {
         let parts = frag.dropFirst(2).components(separatedBy: "&f=")
         return isHexToken64(parts[0]) && (parts.count == 1 || (parts.count == 2 && isHandedId(parts[1])))
     }
-    return url.path == "/" || url.path.isEmpty
+    guard url.query == nil else { return false }
+    return url.path == "/" || url.path.isEmpty || isAlertPath(url.path)
 }
 
 func chromiumAppBundlePath(fromBinaryPath binaryPath: String?) -> String? {

@@ -6,10 +6,10 @@ import { START_THEMES, THEME_COLORS, type Personality, type Settings } from "../
 import { cleanProfileName, oneOf, personalityFields, PRESETS, record } from "../routes/validation.ts";
 import { defaultPersonality, defaultSettings } from "./seed.ts";
 
-type Preferences = Partial<Pick<Settings, "profileName" | "theme" | "themeColor" | "startTheme" | "textSize" | "canvas" | "skillsInFileMenus" | "start" | "tilesTurn"
+type Preferences = Partial<Pick<Settings, "profileName" | "theme" | "themeColor" | "startTheme" | "textSize" | "canvas" | "skillsInFileMenus" | "alerts" | "alertReplies" | "start" | "tilesTurn"
   | "showTechnicalDetails" | "memoryEnabled" | "routing" | "automationBudget">>;
 
-const FLAGS = ["canvas", "skillsInFileMenus", "start", "tilesTurn", "showTechnicalDetails"] as const;
+const FLAGS = ["canvas", "skillsInFileMenus", "alerts", "alertReplies", "start", "tilesTurn", "showTechnicalDetails"] as const;
 const whole = (value: unknown, max = Number.MAX_SAFE_INTEGER) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max ? value : undefined;
 
 function readBudget(raw: unknown): Settings["automationBudget"] {

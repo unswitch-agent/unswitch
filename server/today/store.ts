@@ -9,7 +9,7 @@ import { chatDisclosureEvidence } from "../disclosure/model-transfer.ts";
 import { matchingPrivateTokens } from "../disclosure/precheck.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { commitPermission } from "../store/permission-commit.ts";
-import { notificationKey, shouldSuppressNotification } from "../../shared/notification-dedup.ts";
+import { raiseAlert } from "../alerts/index.ts";
 import { getJobsView, syncJobDefinitions } from "../jobs/store.ts";
 import { listTriggerSummaries } from "../triggers/store.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
@@ -38,7 +38,6 @@ export interface TodayData {
   lastCheckAt?: number;
   lastBriefAt?: number;
   nextCheckAt?: number;
-  notificationId?: string;
   notesWorkspace?: string;
   sources: Record<string, TodaySourceState>;
   items: TodayItem[];
@@ -63,7 +62,7 @@ export function emptyToday(): TodayData {
 
 export function todaySummary(state: UserState, now = Date.now()): TodaySummary {
   const data = state.today ?? emptyToday();
-  const { enabled, paused, notifications } = data.settings;
+  const { enabled, paused } = data.settings;
   const lastSuccessfulCheckAt = Object.values(data.sources).reduce<number | undefined>(
     (best, s) => (best === undefined || s.lastSuccessAt > best ? s.lastSuccessAt : best),
     data.lastCheckAt,
@@ -72,7 +71,6 @@ export function todaySummary(state: UserState, now = Date.now()): TodaySummary {
     enabled && !paused && data.nextCheckAt !== undefined && now > data.nextCheckAt + data.settings.intervalMinutes * 60_000
       ? 1
       : 0;
-  const suppressed = shouldSuppressNotification({ now, quietHours: data.settings.quietHours });
   const { needsYou } = classifyTodayInbox(data, now);
   return {
     enabled, paused, revision: data.revision,
@@ -82,7 +80,6 @@ export function todaySummary(state: UserState, now = Date.now()): TodaySummary {
     nextCheckAt: data.nextCheckAt, lastCheckAt: data.lastCheckAt,
     ...(lastSuccessfulCheckAt !== undefined ? { lastSuccessfulCheckAt } : {}),
     missedWorkCount,
-    notificationId: enabled && !paused && notifications && !suppressed ? data.notificationId : undefined,
   };
 }
 
@@ -110,11 +107,9 @@ export function publishToday(uid: string, notify = false) {
   const data = state.today;
   if (!data) return;
   data.revision++;
-  if (notify && data.settings.notifications) {
-    data.notificationId = notificationKey("today", "attention", data.revision);
-  }
   save();
   emit(uid, { type: "today", today: todaySummary(state) });
+  if (notify && data.settings.enabled && !data.settings.paused) raiseAlert(uid, "today", "/today");
 }
 
 export function workspaceKey(state: UserState) {
@@ -132,7 +127,7 @@ export function setTodaySettings(uid: string, raw: unknown, revision: unknown, n
   const data: TodayData = {
     ...old, settings, pending: [], active: {}, nextCheckAt: nextCheck(settings, now),
     notesWorkspace: settings.notes ? workspaceKey(state) : undefined,
-    notificationId: undefined, sources: changed ? {} : old.sources,
+    sources: changed ? {} : old.sources,
   };
   if (settings.enabled && !settings.paused && (!old.settings.enabled || changed) &&
       (withinHours(settings, now) || briefSlot(settings, now))) {
