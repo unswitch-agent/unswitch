@@ -35,6 +35,15 @@ process.env.HOME = scratch;
 process.env.XDG_CACHE_HOME = scratch;
 process.env.TMPDIR = scratch;
 
+// Root runs this in the guest before the browser starts, with the session certificate as its input:
+// - Linux gives eth0 an IPv6 address and confirms it about two seconds after boot. Chromium takes that for a network
+//   change, and a page that is connecting then fails with ERR_NETWORK_CHANGED. Pages only use the proxy on 127.0.0.1.
+// - Chromium keeps canvases and layers in /dev/shm, and a full one crashes the tab even with memory free. Allow half of
+//   the VM, the Linux default. It uses memory only for what is stored.
+// - The public certificate goes into the `/run` tmpfs, where uid 1003 can only read it.
+// tests/browser-launcher.test.ts reads this line and runs it in the image.
+const PREPARE_GUEST = "(cd /proc/sys/net/ipv6/conf/eth0 2>/dev/null || exit 0; echo 1 > disable_ipv6) && mkdir -p /dev/shm /run/unswitch-browser && (grep -q ' /dev/shm tmpfs ' /proc/mounts || mount -t tmpfs -o mode=1777,size=50% tmpfs /dev/shm) && cat > /run/unswitch-browser/ca.crt && chmod 0644 /run/unswitch-browser/ca.crt";
+
 let stopping = false;
 let vm;
 let proxyProc;
@@ -165,19 +174,11 @@ try {
     if (typeof caPem !== "string" || !caPem.includes("BEGIN CERTIFICATE") || caPem.length > 16_384) {
       throw new Error("Invalid browser session CA certificate.");
     }
-    // Chromium keeps canvases and layers in /dev/shm, and a full one crashes the tab even with memory
-    // free. Allow half of the VM, the Linux default. It uses memory only for what is stored.
-    // Also write the public ephemeral session CA into guest `/run` tmpfs (read-only to uid 1003).
-    const writeCa = await vm.exec(
-      [
-        "/bin/sh",
-        "-c",
-        "mkdir -p /dev/shm /run/unswitch-browser && (grep -q ' /dev/shm tmpfs ' /proc/mounts || mount -t tmpfs -o mode=1777,size=50% tmpfs /dev/shm) && cat > /run/unswitch-browser/ca.crt && chmod 0644 /run/unswitch-browser/ca.crt",
-      ],
-      { stdin: caPem, stdout: "ignore", stderr: "ignore", signal: abort.signal },
-    );
-    if (writeCa.exitCode !== 0) {
-      throw new Error("Failed to install ephemeral browser CA certificate.");
+    const prepared = await vm.exec(["/bin/sh", "-c", PREPARE_GUEST], {
+      stdin: caPem, stdout: "ignore", stderr: "ignore", signal: abort.signal,
+    });
+    if (prepared.exitCode !== 0) {
+      throw new Error("Failed to prepare the browser VM and its session certificate.");
     }
 
     const launcherCmd = ["/usr/bin/python3", "-IS", "/opt/unswitch/browser-launcher.py"];

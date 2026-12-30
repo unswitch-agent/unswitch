@@ -19,6 +19,9 @@ interface BrowserVm {
 
 const PROXY = 1002, BROWSER = 1003;
 const LAUNCHER = ["/usr/bin/python3", "-IS", "/opt/unswitch/browser-launcher.py"];
+/** The controller's own command. Its sandbox lets it read no file of ours beside itself, so it can't import a shared one. */
+const PREPARE_GUEST = JSON.parse(/^const PREPARE_GUEST = (".*");$/m
+  .exec(fs.readFileSync(new URL("../server/guest/browser-controller.mjs", import.meta.url), "utf8"))![1]!) as string;
 
 /** Starts the image as browser-controller.mjs does, but gives the test root inside it instead of a browser. */
 async function startImage(imageDir: string, work: string): Promise<BrowserVm> {
@@ -119,11 +122,11 @@ test("the browser and its proxy run as different users without privileges, and o
   assert.match(refused.stderr, /Missing ephemeral browser CA certificate/);
   assert.deepEqual((await processes()).map(item => item.Uid![0]), [String(PROXY)], "only the proxy runs");
 
-  // The controller does this as root before it starts the browser.
-  const prepared = await vm.exec(["/bin/sh", "-c",
-    "mkdir -p /dev/shm /run/unswitch-browser && mount -t tmpfs -o mode=1777,size=50% tmpfs /dev/shm && cat > /run/unswitch-browser/ca.crt"],
-  { stdin: fs.readFileSync(path.join(work, "ca.pem"), "utf8") });
+  // The controller runs this as root before it starts the browser.
+  const prepared = await vm.exec(["/bin/sh", "-c", PREPARE_GUEST], { stdin: fs.readFileSync(path.join(work, "ca.pem"), "utf8") });
   assert.equal(prepared.exitCode, 0, prepared.stderr);
+  // Chromium fails pages that are connecting when an address of eth0 changes, as its IPv6 address would after two seconds.
+  assert.equal(await python("print(*(line.split()[-1] for line in open('/proc/net/if_inet6')))"), "lo");
   await start("browser", '"op":"ready"');
 
   const running = await processes();
