@@ -31,9 +31,9 @@ const anyOf = (texts: readonly string[]) => `(?:${texts.map(literal).join("|")})
 function patternFor(locale: Locale): RegExp {
   const phrases = PHRASES[locale];
   const effects = anyOf(Object.entries(labelsForLocale(locale)).filter(([key]) => key.startsWith("connector.sensitive.")).map(([, text]) => text));
-  // How this language joins two or more of them, as `Intl.ListFormat` does for the question.
+  // How this language joins two or more of them, as `Intl.ListFormat` does for the question. Spanish says "e" before an "i".
   const list = new Intl.ListFormat(locale);
-  const joins = anyOf([...new Set([["1", "2"], ["1", "2", "3", "4"]].flatMap(items => list.formatToParts(items).filter(part => part.type === "literal").map(part => part.value)))]);
+  const joins = anyOf([...new Set([["1", "2"], ["1", "2", "3", "4"], ["1", "Invitar"]].flatMap(items => list.formatToParts(items).filter(part => part.type === "literal").map(part => part.value)))]);
   const fill = (template: string, values: Record<string, string>) =>
     template.split(/\{(\w+)\}/).map((part, index) => index % 2 ? values[part] ?? "(?!)" : literal(part)).join("");
   const action = fill(phrases["voice.approval.atShownTarget"], { effect: `${effects}(?:${joins}${effects})*` });

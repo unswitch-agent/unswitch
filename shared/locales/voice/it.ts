@@ -29,7 +29,7 @@ export const voice = {
   "voice.approval.lookupBatch": "Consentire a queste {count} ricerche di inviare i loro dettagli?",
   "voice.approval.readDisclosure": "Consentire a questa ricerca di inviare i suoi dettagli?",
   "voice.approval.filesOnce": "Leggere questi file? Composio ne conserva copie in Cloudflare R2 per 24 ore.",
-  "voice.approval.filesChat": "Consentire in questa chat le letture dell’account e copie di questi file da parte di Composio in Cloudflare R2 per 24 ore?",
+  "voice.approval.filesChat": "Consentire le letture in questa chat? Composio tiene copie 24 ore in Cloudflare R2.",
   "voice.approval.readOnce": "Consentire questa lettura?",
   "voice.approval.readChat": "Consentire le letture da questo account in questa chat?",
   "voice.approval.createSchedule": "Creare questa attività pianificata?",

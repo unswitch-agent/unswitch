@@ -90,7 +90,7 @@ export const labels = {
   "connector.sensitive.publicViewLink": "Laisser toute personne ayant le lien voir le fichier ou dossier et son contenu sans se connecter",
   "connector.sensitive.removeContent": "Retirer du contenu d’un document ou d’une présentation",
   "connector.sensitive.restorePage": "Restaurer une page là où les personnes y ayant accès pourront la revoir",
-  "connector.sensitive.sendMail": "Envoyer des e-mails et des pièces jointes de la discussion",
+  "connector.sensitive.sendMail": "Envoyer e-mails et pièces jointes de la discussion",
   "connector.sensitive.shareEdit": "Donner aux destinataires indiqués un accès en modification à un fichier ou dossier, contenu compris",
   "connector.sensitive.shareRead": "Donner aux destinataires indiqués un accès en lecture à un fichier ou dossier, contenu compris",
   "connector.sensitive.stopSharing": "Retirer des liens vers un fichier ou dossier, ou l’accès de certaines personnes",
