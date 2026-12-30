@@ -71,6 +71,7 @@ export const pagesIt = {
   "mail.searchMissed": "Impossibile cercare in {names}.",
   "mail.searchFailed": "Non è stato possibile cercare nella posta. Riprova.",
   "mail.foundNear": { one: "{count} trovato su questo computer. Premi Invio per cercare più indietro.", other: "{count} trovati su questo computer. Premi Invio per cercare più indietro." },
+  "mail.unreadMore": { one: "Mostra {count} altro non letto", other: "Mostra altri non letti (ne restano {count})" },
   "mail.keep.title": "Conserva su questo computer",
   "mail.keep.body": "La ricerca trova subito le parole in questi messaggi, anche offline.",
   "mail.keep.listOnly": "Si conserva solo l’elenco, con il testo dei messaggi che hai aperto.",

@@ -71,6 +71,7 @@ export const pagesEs = {
   "mail.searchMissed": "No se pudo buscar en {names}.",
   "mail.searchFailed": "No se pudo buscar en tu correo. Inténtalo de nuevo.",
   "mail.foundNear": { one: "{count} encontrado en este equipo. Pulsa Intro para buscar más atrás.", other: "{count} encontrados en este equipo. Pulsa Intro para buscar más atrás." },
+  "mail.unreadMore": { one: "Mostrar {count} más sin leer", other: "Mostrar más de los otros {count} sin leer" },
   "mail.keep.title": "Guardar en este equipo",
   "mail.keep.body": "La búsqueda encuentra al instante palabras en estos mensajes, también sin conexión.",
   "mail.keep.listOnly": "Solo se guarda la lista, con el texto de los mensajes que abriste.",

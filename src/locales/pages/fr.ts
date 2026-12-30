@@ -71,6 +71,7 @@ export const pagesFr = {
   "mail.searchMissed": "Recherche impossible dans {names}.",
   "mail.searchFailed": "La recherche dans vos e-mails a échoué. Réessayez.",
   "mail.foundNear": { one: "{count} trouvé sur cet ordinateur. Appuyez sur Entrée pour remonter plus loin.", other: "{count} trouvés sur cet ordinateur. Appuyez sur Entrée pour remonter plus loin." },
+  "mail.unreadMore": { one: "Afficher {count} autre message non lu", other: "Afficher d’autres non lus ({count} restants)" },
   "mail.keep.title": "Conserver sur cet ordinateur",
   "mail.keep.body": "La recherche trouve aussitôt les mots de ces messages, même hors ligne.",
   "mail.keep.listOnly": "Seule la liste est conservée, avec le texte des messages que vous avez ouverts.",

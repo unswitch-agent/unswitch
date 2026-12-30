@@ -71,6 +71,7 @@ export const pagesDe = {
   "mail.searchMissed": "{names} konnte nicht durchsucht werden.",
   "mail.searchFailed": "Ihre E-Mails konnten nicht durchsucht werden. Versuchen Sie es erneut.",
   "mail.foundNear": { one: "{count} auf diesem Computer gefunden. Mit der Eingabetaste weiter zurück suchen.", other: "{count} auf diesem Computer gefunden. Mit der Eingabetaste weiter zurück suchen." },
+  "mail.unreadMore": { one: "{count} weitere ungelesene zeigen", other: "Mehr von den übrigen {count} ungelesenen zeigen" },
   "mail.keep.title": "Auf diesem Computer behalten",
   "mail.keep.body": "Die Suche findet Wörter in diesen Nachrichten sofort, auch offline.",
   "mail.keep.listOnly": "Nur die Liste wird behalten, mit dem Text der Nachrichten, die Sie geöffnet haben.",
