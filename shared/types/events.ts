@@ -198,5 +198,7 @@ export type ServerEvent =
   /** Steps on Unswitch's own screens, for the window someone is talking to. */
   | { type: "screen"; id: string; chatId: string; steps: import("../screen.ts").ScreenStep[] }
   | { type: "plugin.event"; pluginId: string; event: string; payload: unknown }
-  | { type: "telebee.alert"; alertId: string; chatId: string; title: string; body: string }
+  /** `native`: the Mac app shows this one, so a window on that Mac does not. */
+  | { type: "alert"; alert: import("../alerts.ts").AppAlert; native: boolean }
+  | { type: "alert.open"; path: string }
   | { type: "live.desktop"; event: LiveDesktopStreamEvent };

@@ -28,6 +28,7 @@ import {
   syncDirectConnections,
 } from "./connectors/direct/index.ts";
 import { registerCustomMcpConnector } from "./connectors/mcp.ts";
+import "./alerts/runs.ts";
 import { processIsolation, setProcessIsolation } from "./security/isolation.ts";
 import { notifyPluginsBrokerReady, notifyPluginsStart } from "./core/plugins.ts";
 import { listProviders } from "./core/providers.ts";

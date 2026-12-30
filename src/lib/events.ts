@@ -34,6 +34,7 @@ import { askedHere } from "./dock-link";
 import { replaceLiveOwner } from "./live-owner";
 import { clearLiveReviews, isRetiredLiveSession, receiveLiveReview, retireLiveReview } from "./live-reviews";
 import { clearLiveTranscripts, receiveLiveTranscript } from "./live-transcripts";
+import { openFromMac, showAlert } from "./alerts";
 import { BASE } from "./pinned";
 import { dispatchPluginEvent } from "./pluginEvents";
 import { screenRequested } from "./screenEvents";
@@ -366,23 +367,12 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
     case "saved-skills":
       set({ savedSkills: event.savedSkills });
       return;
-    case "telebee.alert": {
-      if (typeof Notification === "undefined" || !window.isSecureContext || Notification.permission !== "granted") return;
-      if (window.matchMedia("(pointer: coarse)").matches) return;
-      try {
-        const alert = new Notification(event.title, { body: event.body, tag: `telebee:${event.chatId}` });
-        alert.onclick = () => {
-          alert.close();
-          window.focus();
-          window.location.hash = "";
-          window.history.pushState({}, "", `${BASE}/chat/${encodeURIComponent(event.chatId)}`);
-          window.dispatchEvent(new PopStateEvent("popstate"));
-        };
-      } catch {
-        // Browser policies may block runtime notifications; the isolated chat remains visible in the sidebar.
-      }
+    case "alert":
+      showAlert(event.alert, event.native);
       return;
-    }
+    case "alert.open":
+      openFromMac(event.path);
+      return;
   }
 }
 

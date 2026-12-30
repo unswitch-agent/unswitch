@@ -54,6 +54,12 @@ It uses port 8787, or the next free one up to 8796, and serves Tailscale HTTPS f
 
 In Finder, a right click on files offers **Send to Unswitch** and **Run Unswitch skill…** under Services. The **Unswitch** menu with the icon and the skills is a Finder extension in the app (`FinderMenu.swift`, `Contents/PlugIns/UnswitchFinder.appex`), and macOS keeps it off until the person turns it on under System Settings → General → Login Items & Extensions → Extensions → By Category → File Providers. It runs in a sandbox (`finder-menu.entitlements`) and reaches only the launcher, over one message port. While it is on, the launcher takes the two entries of Services out of the right-click menu (`FinderServices` in `LauncherProof.swift`), and puts them back when it is off. Finder may leave the menu out in cloud folders such as Dropbox and iCloud Drive. The entries stay under Finder → Services in the menu bar for that.
 
+## Notifications
+
+The app shows notifications under its own name, also without a window. It asks macOS for permission the first time it opens a window, or from **Settings → Notifications**. macOS asks only once. After a refusal, that page opens the right place in System Settings, and browsers with permission show the notifications instead. Permission belongs to `com.unswitch.app` and its signature.
+
+The app waits for notifications at `/internal/launcher-alerts` of the runtime it started. Both sides sign what they say. A notification never contains private details and can only open a chat, Today, Schedules or Settings.
+
 ## Where it keeps things
 
 | What | Where |

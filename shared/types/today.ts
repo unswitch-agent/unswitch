@@ -26,6 +26,7 @@ export interface TodaySettings {
   endTime: string;
   intervalMinutes: number;
   reminderMinutes: number;
+  /** No longer read: Settings → Notifications covers all of Unswitch. Saved profiles and backups still have it. */
   notifications: boolean;
   quietHours?: QuietHoursConfig;
   model: ModelRef | null;
@@ -143,8 +144,6 @@ export interface TodaySummary {
   lastCheckAt?: number;
   lastSuccessfulCheckAt?: number;
   missedWorkCount?: number;
-  /** Changes only when there is a new reason to notify. */
-  notificationId?: string;
   revision: number;
 }
 

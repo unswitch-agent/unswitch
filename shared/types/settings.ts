@@ -155,6 +155,10 @@ export interface Settings {
   canvas?: boolean;
   /** The names of the skills in the right-click menus of this computer. Some systems keep that list as plain text. On unless the person turns it off. */
   skillsInFileMenus?: boolean;
+  /** Notifications when something needs the person. On unless the person turns it off. Each device still asks for its own permission. */
+  alerts?: boolean;
+  /** Also when a reply is finished. Off unless the person turns it on. */
+  alertReplies?: boolean;
   /** Start, the page of tiles and tabs that opens first. On unless the person turns it off. */
   start?: boolean;
   /** How Start and its tabs look. Absent means Flat. */

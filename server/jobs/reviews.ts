@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { notificationKey, shouldSuppressNotification } from "../../shared/notification-dedup.ts";
 import type { JobReview, JobsState, OperationClass } from "../../shared/types/jobs.ts";
+import { raiseAlert } from "../alerts/index.ts";
 import { newId, user } from "../store/db.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import {
@@ -97,6 +98,7 @@ export function createJobReview(userId: string, input: CreateJobReviewInput): Jo
     quietHours: state.today?.settings.quietHours,
   });
   publishJobs(userId, suppressed ? undefined : notificationKey(occ.runId, "review", occ.revision));
+  raiseAlert(userId, "review", "/today");
   return review;
 }
 

@@ -394,10 +394,9 @@ test("local reminders fire once, skip stale events and respect snooze and dismis
     items: [{ kind: "meeting" as const, sourceIds: ["a"], title: "Sync", detail: "Budget", dueAt: fixed + 30 * minute }],
   };
   acceptReport(data, run, report, fixed);
-  assert.equal(refreshReminders(data, fixed + 14 * minute), false);
-  assert.equal(refreshReminders(data, fixed + 15 * minute), true);
-  assert.ok(data.notificationId);
-  assert.equal(refreshReminders(data, fixed + 20 * minute), false);
+  assert.equal(refreshReminders(data, fixed + 14 * minute).changed, false);
+  assert.deepEqual(refreshReminders(data, fixed + 15 * minute), { changed: true, remind: true });
+  assert.equal(refreshReminders(data, fixed + 20 * minute).changed, false);
   const item = data.items[0];
   item.status = "dismissed";
   acceptReport(data, run, report, fixed + 21 * minute);
@@ -406,8 +405,8 @@ test("local reminders fire once, skip stale events and respect snooze and dismis
   acceptReport(data, run, report, fixed + 22 * minute);
   assert.equal(data.items[0].status, "open");
   data.items[0].snoozedUntil = fixed + 36 * minute;
-  assert.equal(refreshReminders(data, fixed + 34 * minute), false);
-  assert.equal(refreshReminders(data, fixed + 36 * minute), true);
+  assert.equal(refreshReminders(data, fixed + 34 * minute).changed, false);
+  assert.equal(refreshReminders(data, fixed + 36 * minute).changed, true);
   refreshReminders(data, fixed + 50 * minute);
   assert.equal(data.items[0].status, "done");
 });

@@ -69,4 +69,5 @@ shared/                Shared brand config, i18n, WAV encoder, and TypeScript ty
 | `workers/` | Shared sandboxed child-process host (`host.ts`, `runtime.mjs`, `worker-frame.mjs`, `framing.mjs`) used by voice and memory search |
 | `models/` | Checksum-pinned ML model manifest (`pinned.mjs`), shared provider/ZDR/Pi model registries & stream diagnostics (`pi-models.ts`, `google-models.ts`, `openrouter-models.ts`, `stream-errors.ts`, `failure-classification.ts`), download lock helpers (`weights-lock.ts`), and broker-proxied verified download client (`download-adapter.ts`, `download-client.ts`) |
 | `routes/` | Domain route modules (`session`, `settings`, `providers`, `chats`, `connections`, `mcp`, `folders`, `notes`, `schedules`, `skills`, `memory`, `projects`, `artifacts`, `pages`, `tiles`, `docks`, `today`, `jobs`, `triggers`, `saved-skills`, `live-desktop`, `screen`, `uploads`, `system` and others) + shared validation helpers |
+| `alerts/` | Notifications when something needs the person: raising one (`index.ts`), turns that end (`runs.ts`), and what the Mac app waits for |
 | `system/` | macOS start-at-login status helper (`autostart.ts`) |

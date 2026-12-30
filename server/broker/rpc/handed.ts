@@ -1,8 +1,9 @@
-// Broker RPC handlers for files sent from the file manager, and for the menus there.
+// Broker RPC handlers for what the launcher says: files sent from the file manager, the menus there, and waiting for notifications.
 
 import path from "node:path";
 import { envName, type Locale, normalizeLocale } from "../../../shared/brand.ts";
 import type { BrowserSessions } from "../browser-sessions.ts";
+import { BrokerAlerts } from "./alerts.ts";
 import { linuxDesktop, type MenuSkill, menuSkills, windowsMenu, writeLinuxMenus } from "../file-menu.ts";
 import { HandedFiles, windowsSource } from "../handed-files.ts";
 import { finderMenu } from "../mac-ui.ts";
@@ -10,9 +11,11 @@ import type { WinHostBridge } from "../win-host-bridge.ts";
 
 export class BrokerHandedFiles {
   private readonly files: HandedFiles;
+  private readonly alerts: BrokerAlerts;
 
   constructor(private readonly deps: { dataDir: string; sessions: BrowserSessions; winHostBridge?: WinHostBridge }) {
     this.files = new HandedFiles(deps.winHostBridge && windowsSource(deps.winHostBridge));
+    this.alerts = new BrokerAlerts(deps.sessions);
   }
 
   clear(): void {
@@ -43,7 +46,7 @@ export class BrokerHandedFiles {
       case "handed.finderMenu":
         return { handled: true, result: await finderMenu() };
       default:
-        return { handled: false };
+        return this.alerts.dispatch(method, params);
     }
   }
 

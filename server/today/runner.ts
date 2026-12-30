@@ -406,8 +406,7 @@ export function tickToday(uid: string, now = Date.now()) {
   const state = user(uid);
   const data = state.today;
   if (!data?.settings.enabled || data.settings.paused) return;
-  let changed = refreshReminders(data, now);
-  let notify = false;
+  let { changed, remind: notify } = refreshReminders(data, now);
   for (const goal of data.goals) {
     if (!goal.deadline || goal.deadline > now || ["completed", "cancelled", "overdue"].includes(goal.status)) continue;
     goal.status = "overdue";

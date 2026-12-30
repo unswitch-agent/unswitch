@@ -4,17 +4,15 @@ import { scheduledConnectorEnabled } from "@shared/scheduled-connectors";
 import { availableTodayAccount, hasTodaySource, sameTodayAccount } from "@shared/today-selection";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { ArrowUpRight, Bell, ChevronDown, Sun } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Sun } from "lucide-react";
 import { AppIcon } from "@/design/icons";
 import { Button, Card, Checkbox, cn, Field, Notice, SectionTitle, SettingRow, Spinner, Switch, TextInput } from "@/design/ui";
 import { SearchableModelMenu } from "@/features/models/SearchableModelMenu";
 import { DAY_KEYS } from "@/features/schedules/scheduleSummary";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
 import { findModel, useApp } from "@/lib/store";
 import { useToday, type TodayActions } from "./useToday";
-import { alertsAvailable } from "./useTodayAlerts";
 
 export function TodaySettingsSection() {
   const t = useT();
@@ -114,8 +112,6 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
   const catalogs = useApp(s => s.providerCatalogs);
   const openrouterFreeModels = useApp(s => s.openrouterFreeModels);
   const [editing, setEditing] = useState<{ draft: TodaySettings; initial: TodaySettings }>();
-  const [permissionError, setPermissionError] = useState(false);
-  const [localAlerts, setLocalAlerts] = useState(() => readFlag(STORAGE_KEYS.todayAlerts) && alertsAvailable() && Notification.permission === "granted");
   const { settings, summary } = view;
   const sources = useSources();
   const selection = editing?.draft ?? settings;
@@ -139,25 +135,12 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
   const timingOK = duration > 0 && draft.startTime && draft.endTime && draft.briefTime && draft.days.length && intervalOK && remindersOK;
   const validChannels = draft.accounts.every(a => !a.channels ||
     (a.channels.length <= 50 && a.channels.every(c => /^[A-Za-z0-9_-]{0,100}$/.test(c.trim()))));
-  const requestAlerts = async (on: boolean) => {
-    setPermissionError(false);
-    if (on) {
-      try {
-        if (await Notification.requestPermission() !== "granted") return setPermissionError(true);
-      } catch {
-        return setPermissionError(true);
-      }
-    }
-    setLocalAlerts(on);
-    update({ notifications: on });
-  };
   const canSave = !conflict && timingOK && validChannels && !needsSource;
   const save = async () => {
     if (!canSave) return;
     const accounts = draft.accounts.map(a => !a.channels ? a : { ...a, channels: a.channels.map(c => c.trim()).filter(Boolean) });
     const input = { ...draft, accounts, enabled, paused: enabled && !onboarding && draft.paused };
     if (await actions.change(() => api.updateToday(input, summary.revision))) {
-      writeFlag(STORAGE_KEYS.todayAlerts, input.notifications && localAlerts);
       setEditing(undefined);
       useApp.getState().toast(t("common.saved"), "ok");
       if (!onboarding && enabled) navigate("/today");
@@ -223,15 +206,6 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
           {timingOK && <p className="text-sm leading-relaxed text-ink-2">{t("today.frequency", { count: Math.ceil(duration / draft.intervalMinutes) })}</p>}
         </Card>
       </div>
-      <Card>
-        <SettingRow title={t("today.alerts")} description={alertsAvailable() ? t("today.alertHint") : t("today.alertUnavailable")}>
-          <span className="flex items-center gap-2 text-ink-3">
-            <Bell className="size-4" aria-hidden />
-            <Switch checked={localAlerts && draft.notifications} disabled={!alertsAvailable()} label={t("today.alerts")} onChange={on => void requestAlerts(on)} />
-          </span>
-        </SettingRow>
-      </Card>
-      {permissionError && <Notice tone="warn">{t("today.alertBlocked")}</Notice>}
       {conflict && <Notice tone="warn" action={<Button size="sm" onClick={() => setEditing(undefined)}>{t("common.reload")}</Button>}>{t("today.conflict")}</Notice>}
       {missing && <Notice tone="warn">{t("today.missing")}</Notice>}
       {needsSource && <Notice>{t("today.chooseSource")}</Notice>}

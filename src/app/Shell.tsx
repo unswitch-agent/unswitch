@@ -5,7 +5,6 @@ import { cn, Dot, IconButton, StatusPill, useDialogFocus } from "@/design/ui";
 import { PluginSidePanels } from "@/lib/pluginUi";
 import { ProjectMark } from "@/features/projects/shared";
 import { useSceneTheme } from "@/features/scene/sceneContext";
-import { useTodayAlerts } from "@/features/today/useTodayAlerts";
 import { modKey } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
@@ -623,7 +622,6 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
 export function Shell() {
   const canvas = useApp((s) => s.settings.canvas === true);
   const focus = useDialogFocus();
-  useTodayAlerts();
   const t = useT();
   const navOpen = useApp((s) => s.navOpen);
   const docked = useApp((s) => s.navDocked);

@@ -1,4 +1,4 @@
-import { CircleHelp, Cpu, Globe, List, type LucideIcon, Monitor, NotebookPen, Palette, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Volume2 } from "lucide-react";
+import { Bell, CircleHelp, Cpu, Globe, List, type LucideIcon, Monitor, NotebookPen, Palette, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Volume2 } from "lucide-react";
 import type { ComponentType } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Pivot } from "@/design/Pivot";
@@ -12,16 +12,18 @@ import { ComputerSection } from "./sections/ComputerSection";
 import { HelpSection } from "./sections/HelpSection";
 import { ModelSection } from "./sections/ModelSection";
 import { NotesSection } from "./sections/NotesSection";
+import { NotificationsSection } from "./sections/NotificationsSection";
 import { PersonalitySection } from "./sections/PersonalitySection";
 import { PrivacySection } from "./sections/PrivacySection";
 import { VoiceSection } from "./sections/VoiceSection";
 
-type SectionId = "model" | "personality" | "today" | "notes" | "voice" | "appearance" | "computer" | "privacy" | "browser" | "help" | "advanced";
+type SectionId = "model" | "personality" | "today" | "notifications" | "notes" | "voice" | "appearance" | "computer" | "privacy" | "browser" | "help" | "advanced";
 
 const SECTIONS: { id: SectionId; labelKey: MessageKey; icon: LucideIcon; page: ComponentType }[] = [
   { id: "model", labelKey: "settings.nav.model", icon: Cpu, page: ModelSection },
   { id: "personality", labelKey: "settings.nav.personality", icon: Sparkles, page: PersonalitySection },
   { id: "today", labelKey: "nav.today", icon: Sun, page: TodaySettingsSection },
+  { id: "notifications", labelKey: "settings.nav.notifications", icon: Bell, page: NotificationsSection },
   { id: "notes", labelKey: "settings.nav.notes", icon: NotebookPen, page: NotesSection },
   { id: "voice", labelKey: "settings.nav.voice", icon: Volume2, page: VoiceSection },
   { id: "appearance", labelKey: "settings.nav.appearance", icon: Palette, page: AppearanceSection },

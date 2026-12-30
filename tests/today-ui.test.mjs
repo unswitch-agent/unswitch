@@ -61,8 +61,6 @@ const { TodayPage } = await import("../src/features/today/TodayPage.tsx");
 const { TodaySettingsSection } = await import("../src/features/today/TodaySettings.tsx");
 const { NoteSideDrawer } = await import("../src/features/notes/NoteSideDrawer.tsx");
 const { SpeechPlayer } = await import("../src/features/voice/player.ts");
-const { useTodayAlerts } = await import("../src/features/today/useTodayAlerts.ts");
-const { STORAGE_KEYS, writeFlag } = await import("../src/lib/storage.ts");
 
 const account = { app: "gmail", accountId: "mail-primary", connectedAt: 10 };
 const gmail = {
@@ -96,11 +94,6 @@ const button = label => {
 const click = label => act(async () => button(label).click());
 const fill = (id, value) => act(async () => setInputValue(select(id), value));
 const receive = today => act(async () => applyServerEvent({ type: "today", today }, useApp.setState, useApp.getState));
-
-function Alerts() {
-  useTodayAlerts();
-  return null;
-}
 
 async function mount(t, snapshot, Component = TodayPage) {
   const previous = useApp.getState();
@@ -476,27 +469,6 @@ describe("Today", () => {
     await act(async () => useApp.setState({ voiceFor: "chat-voice" }));
     assert.equal(stopped.mock.callCount(), 1);
     assert.ok(button("Read aloud").disabled);
-  });
-
-  it("requires device opt-in and shows a single private notification per update", async t => {
-    const alerts = [];
-    window.isSecureContext = true;
-    globalThis.Notification = class {
-      static permission = "granted";
-      constructor(title, options) { alerts.push({ title, ...options }); }
-    };
-    t.after(() => { delete globalThis.Notification; });
-    const set = notificationId => act(async () => useApp.setState({ today: { ...enabled.summary, notificationId } }));
-    await mount(t, enabled, Alerts);
-    await set("private-first");
-    assert.equal(alerts.length, 0);
-    writeFlag(STORAGE_KEYS.todayAlerts, true);
-    await set("private-second");
-    await set("private-second");
-    await set(undefined);
-    await set("private-second");
-    assert.equal(alerts.length, 1);
-    assert.doesNotMatch(JSON.stringify(alerts[0]), /private-second/);
   });
 
   it("selects and deletes multiple completed goals and items, supports Shift-click and Escape, and prunes hidden selections on project change", async t => {

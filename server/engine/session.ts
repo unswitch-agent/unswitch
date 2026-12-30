@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { alertForChat } from "../alerts/index.ts";
 import { prepareDelivery, finishDelivery } from "../jobs/delivery.ts";
 import { observeProviderChanges } from "../triggers/evaluator.ts";
 import { wasmAssembleAuthorization, wasmCurrentAuthorization, type AuthorizationFacts, type AuthorizationSnapshot } from "../security/policy-kernel.mjs";
@@ -1399,6 +1400,7 @@ export class RunSession {
       this.addPart(this.current, card);
       this.setStep(callId, { status: "waiting" });
       if (this.isLive()) touchChat(userId, chat, { waiting: "connection" });
+      if (!this.liveDelegation) alertForChat(userId, chat.id);
       const decision = await this.waitFor(card, signal);
       if (this.onPromptWaiting) await this.onPromptWaiting(false);
       const latestConn = this.connection(spec.app);
@@ -2453,6 +2455,7 @@ export class RunSession {
     this.addPart(this.current, card);
     this.setStep(callId, { status: "waiting" });
     if (this.isLive()) touchChat(userId, chat, { waiting: "approval" });
+    if (!this.liveDelegation) alertForChat(userId, chat.id);
     const decision = await this.waitFor(card, signal, staged?.expires ?? signed?.expires ?? expiresAt);
     clearReviewPayload(card);
     if (this.onPromptWaiting) await this.onPromptWaiting(false);

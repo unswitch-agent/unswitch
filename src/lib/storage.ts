@@ -172,8 +172,6 @@ export function keepLook(look: { theme: string; color: string; text: string; gro
 }
 
 export const STORAGE_KEYS = {
-  todayAlerts: storageKey("today.alerts"),
-  todayAlertId: storageKey("today.alertId"),
   theme: THEME_KEY,
   color: COLOR_KEY,
   text: TEXT_KEY,

@@ -109,6 +109,16 @@ struct LauncherProofChecks {
         for bad in ["#k=\(token)&f=short", "#k=\(token)&f=\(handed)&f=\(handed)", "#f=\(handed)&k=\(token)", "#k=\(token)&x=1"] {
             precondition(!isValidMacLaunchURL(URL(string: "http://localhost:8787/\(bad)")!))
         }
+        for good in ["/today", "/settings", "/schedules", "/chat/chat_01-aB"] {
+            precondition(isAlertPath(good) && isValidMacLaunchURL(URL(string: "http://localhost:8787\(good)")!))
+        }
+        for bad in ["/", "/chat/", "/chat/a/b", "/chat/../x", "/chat/a?x=1", "/api/export", "//example.com", "/chat/\(String(repeating: "a", count: 81))"] {
+            precondition(!isAlertPath(bad))
+        }
+        precondition(!isValidMacLaunchURL(URL(string: "http://localhost:8787/today?x=1")!))
+        let ordered = alertOrders(#"{"alerts":[{"id":"a","title":"T","body":"B","path":"/today"},{"id":"b","title":"T","body":"B","path":"/api/export"}],"ask":true,"settings":false}"#)
+        precondition(ordered?.alerts.map(\.id) == ["a"] && ordered?.ask == true && ordered?.settings == false, "another page is left out")
+        precondition(alertOrders(nil) == nil && alertOrders("{}") == nil)
         precondition(handedFilesBody(paths: ["/Users/alice/Фактура \"1\".pdf"]) == #"{"paths":["/Users/alice/Фактура \"1\".pdf"]}"#)
         precondition(handedFilesBody(paths: ["/a"], choose: true) == #"{"choose":true,"paths":["/a"]}"#)
         precondition(handedFilesBody(paths: ["/a"], skill: "skl_0123456789abcdef") == #"{"paths":["/a"],"skill":"skl_0123456789abcdef"}"#)

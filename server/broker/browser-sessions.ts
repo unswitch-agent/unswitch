@@ -358,12 +358,12 @@ export class BrowserSessions {
   }
 
   /** Anything else the launcher asks or hands over. Its proof covers the whole text. */
-  verifyLauncherMessage(kind: "files" | "skills", nonceRaw: string, proofRaw: string, body: string) {
+  verifyLauncherMessage(kind: "files" | "skills" | "alerts", nonceRaw: string, proofRaw: string, body: string) {
     return this.verifyLauncherProof(nonceRaw, proofRaw, nonce => `${kind}:${nonce}:${body}`);
   }
 
   /** Shows the launcher that this answer comes from the app it started. */
-  signLauncherAnswer(kind: "files" | "skills", nonce: string, answer: string): string {
+  signLauncherAnswer(kind: "files" | "skills" | "alerts", nonce: string, answer: string): string {
     return this.launcherSecret ? hmacHex(this.launcherSecret, `${kind}-ok:${nonce}:${answer}`) : "";
   }
 

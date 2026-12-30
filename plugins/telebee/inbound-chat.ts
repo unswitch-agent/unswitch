@@ -10,9 +10,9 @@ import type {
   TelebeeInboundLookupEvent,
   TelebeeInboundPollBatch,
 } from "../../shared/telebee.ts";
-import { shouldSuppressNotification } from "../../shared/notification-dedup.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 import type { Chat } from "../../shared/types.ts";
+import { raiseAlert } from "../../server/alerts/index.ts";
 import { getBrokerClient, withProviderDispatch } from "../../server/broker/client.ts";
 import { createAsyncQueue } from "../../server/core/async-lock.ts";
 import type { ToolSpec } from "../../server/core/tools.ts";
@@ -41,13 +41,6 @@ function formatSummaryMessage(call: TelebeeInboundCallSummary): string {
     lines.push("", wrapUntrusted("telebee", call.summary, "Caller summary"));
   }
   return lines.join("\n");
-}
-
-function shouldNotify(userId: string): boolean {
-  const inbound = currentInboundSettings();
-  if (!inbound.notifications) return false;
-  const quietHours = user(userId).today?.settings.quietHours;
-  return !shouldSuppressNotification({ now: Date.now(), quietHours });
 }
 
 export class TelebeeInboundMonitor {
@@ -111,15 +104,8 @@ export class TelebeeInboundMonitor {
     return chat;
   }
 
-  private emitAlert(chatId: string, title: string, body: string): void {
-    if (!shouldNotify(this.userId)) return;
-    emit(this.userId, {
-      type: "telebee.alert",
-      alertId: newId("alert"),
-      chatId,
-      title: title.slice(0, 100),
-      body: body.slice(0, 200),
-    });
+  private emitAlert(chatId: string): void {
+    if (currentInboundSettings().notifications) raiseAlert(this.userId, "call", `/chat/${chatId}`);
   }
 
   recordFinalizedCall(call: TelebeeInboundCallSummary): Chat {
@@ -140,11 +126,7 @@ export class TelebeeInboundMonitor {
       chatId: chat.id,
       message: user(this.userId).messages[chat.id]![0]!,
     });
-    this.emitAlert(
-      chat.id,
-      `Telebee · ${who}`,
-      call.outcome ? `Inbound call (${call.outcome}). Open chat for details.` : "Inbound call received. Open chat for details.",
-    );
+    this.emitAlert(chat.id);
     return chat;
   }
 
@@ -302,7 +284,7 @@ export class TelebeeInboundMonitor {
     const ticket = event.ticket;
     const who = event.caller || callId;
     const chat = this.createIsolatedChat(`Telebee Lookup · ${who}`, event.prompt);
-    this.emitAlert(chat.id, `Telebee live lookup · ${who}`, "Review and approve before answering the caller.");
+    this.emitAlert(chat.id);
 
     const onlyTools = telebeeInboundToolsFor(this.userId, inbound);
     const notice = onlyTools.length
