@@ -271,6 +271,17 @@ test("the Linux guest executes native programs and sends external effects throug
     const making = execute("mkdir " + virtual + "/created");
     await answer("approve");
     assert.equal(await making, "");
+    // Our own check refuses a link (95) before the request reaches the shared folder.
+    const cards = session.current.parts?.filter(p => p.type === "approval").length;
+    assert.equal(await execute([
+      "python3 - <<'PYTHON'",
+      "import os",
+      "try: os.symlink('/etc/passwd', '" + virtual + "/link')",
+      "except OSError as error: print(error.errno)",
+      "PYTHON",
+    ].join("\n")), "95\n");
+    assert.throws(() => fs.lstatSync(path.join(shared, "link")), { code: "ENOENT" });
+    assert.equal(session.current.parts?.filter(p => p.type === "approval").length, cards);
     const removing = execute("rm " + virtual + "/final.png");
     await answer("approve");
     assert.equal(await removing, "");
