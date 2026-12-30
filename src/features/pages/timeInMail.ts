@@ -1,7 +1,7 @@
 // Finds a day and time in the words of an email, so a new event can start with them. It knows the usual ways to write one in
 // the app's languages and reads nothing into the rest. The person always sees the words it went by, and decides.
 import { at } from "@unswitch/cards/tiles";
-import { SUPPORTED_LOCALES } from "@shared/brand";
+import { SUPPORTED_LOCALES } from "../../../shared/brand.ts";
 
 export interface FoundTime { start: Date; end?: Date; whole: boolean; words: string }
 
