@@ -1,0 +1,27 @@
+{
+  "name": "Séquences d’e-mails",
+  "description": "Conçoit des séquences d’accueil, de suivi, de cycle de vie ou de réactivation : textes complets, rythme et règles de sortie.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "e-mail",
+    "séquence",
+    "automatisation",
+    "suivi",
+    "accueil",
+    "cycle-de-vie"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Trace des séquences complètes : rythme, conditions d’entrée et de sortie, variantes d’objet, textes et critères de succès.",
+  "does": [
+    "Planifie déclencheur, espacement, branches et critères de sortie.",
+    "Rédige chaque e-mail : objet, texte d’aperçu, corps et un seul appel à l’action.",
+    "Équilibre contenu utile et demandes commerciales pour éviter la lassitude.",
+    "Livre la séquence en tableau ou en brief Word/Markdown."
+  ],
+  "examples": [
+    "Conçois 5 e-mails d’accueil pour passer de l’essai à l’abonnement SaaS",
+    "Écris 4 e-mails de réactivation pour des abonnés inactifs",
+    "Planifie un suivi après webinaire avec objets, calendrier et règles de sortie"
+  ]
+}

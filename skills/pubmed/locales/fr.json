@@ -1,0 +1,34 @@
+{
+  "name": "Recherche biomédicale PubMed et PMC",
+  "description": "Cherche dans PubMed via NCBI E-utilities : études évaluées par des pairs, MeSH, résumés, textes PMC en accès libre et données liées.",
+  "category": "Recherche et santé",
+  "tags": [
+    "pubmed",
+    "ncbi",
+    "medline",
+    "pmid",
+    "mesh",
+    "biomédical",
+    "médical",
+    "littérature",
+    "articles",
+    "résumés",
+    "citations",
+    "preuves",
+    "recherche",
+    "santé"
+  ],
+  "attribution": "Adapté de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Interroge PubMed, NCBI E-utilities et l’API PMC BioC avec la lecture web intégrée d’Unswitch pour trouver des études, lire des résumés, retrouver des citations et explorer les bases liées, sans clé API.",
+  "does": [
+    "Cherche avec champs, termes MeSH, proximité et filtres de preuve via web_fetch",
+    "Regroupe les PMID pour obtenir résumés JSON et textes dans les limites de réponse",
+    "Récupère le texte intégral PMC (BioC JSON) et les liens entre bases NCBI (ELink)",
+    "Vérifie les termes médicaux, retrouve les citations et cite les URL PubMed exactes"
+  ],
+  "examples": [
+    "Trouve des revues systématiques récentes sur jeûne intermittent et tension artérielle",
+    "Récupère les résumés des PMID 35113657 et 31234568",
+    "Associe cette citation à un PMID et vois quels articles la citent"
+  ]
+}

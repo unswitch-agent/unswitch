@@ -1,0 +1,28 @@
+{
+  "name": "Design di interfacce",
+  "description": "Crea interfacce distintive e ragionate con colori, tipografia, layout e testi UX chiari.",
+  "category": "Documenti e design",
+  "tags": [
+    "interfaccia",
+    "frontend",
+    "design",
+    "css",
+    "web",
+    "tipografia",
+    "layout",
+    "ux"
+  ],
+  "attribution": "Adattato da Anthropic Skills (Apache 2.0)",
+  "about": "Guida direzione estetica, tipografia, sobrietà del layout e testi per siti, landing page, dashboard e mockup.",
+  "does": [
+    "Basa ogni design su argomento, pubblico e obiettivo reali.",
+    "Pianifica un piccolo sistema (4–6 colori, scala tipografica, idea di layout) e lo critica prima del codice.",
+    "Evita i cliché generici (schede tutte uguali, occhielli in MAIUSCOLO, sfumature gratuite).",
+    "Costruisce interfacce responsive e accessibili con testi chiari e attivi."
+  ],
+  "examples": [
+    "Progetta una landing page pulita e distintiva per il nostro panificio",
+    "Aiutami a pianificare tipografia, colori e layout di una dashboard",
+    "Critica questo mockup e suggerisci miglioramenti concreti a gerarchia e testi"
+  ]
+}

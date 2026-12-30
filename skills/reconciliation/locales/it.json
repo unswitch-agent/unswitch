@@ -1,0 +1,27 @@
+{
+  "name": "Riconciliazione dei conti",
+  "description": "Riconcilia conti di contabilità generale con estratti conto, sezionali o export di pagamento e distingue sfasamenti e vere differenze.",
+  "category": "Finanza e contabilità",
+  "tags": [
+    "finanza",
+    "riconciliazione",
+    "banca",
+    "libro-mastro",
+    "contabilità",
+    "revisione",
+    "differenze"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Guida riconciliazioni strutturate: confronto dei saldi, voci classificate per età e causa e rettifiche da verificare.",
+  "does": [
+    "Confronta i saldi del libro mastro con banca, sezionali o pagamenti.",
+    "Distingue sfasamenti previsti (versamenti in transito, assegni non incassati) dai veri errori.",
+    "Segnala voci vecchie e propone scritture correttive da verificare.",
+    "Produce un prospetto pronto da approvare o esportare."
+  ],
+  "examples": [
+    "Riconcilia questo estratto conto CSV con il nostro export di cassa",
+    "Indaga la differenza di 4.200 $ tra sezionale clienti e libro mastro",
+    "Crea una checklist di fine mese per cassa e ricavi differiti"
+  ]
+}

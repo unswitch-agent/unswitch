@@ -1,0 +1,28 @@
+{
+  "name": "Aperçu de trésorerie",
+  "description": "Établit une prévision de trésorerie à 30/60/90 jours pour petite entreprise, avec fourchettes de délais, autonomie et alertes de tension.",
+  "category": "Petites entreprises",
+  "tags": [
+    "petites-entreprises",
+    "trésorerie",
+    "autonomie",
+    "prévision",
+    "paie",
+    "clients",
+    "fournisseurs",
+    "tpe"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Réunit solde initial, encaissements attendus, factures à payer et coûts fixes issus de CSV, tableurs ou comptabilités connectées dans une vue claire à 30/60/90 jours.",
+  "does": [
+    "Établit d’abord le vrai solde initial, sans jamais le deviner.",
+    "Modélise entrées et sorties à 30, 60 et 90 jours avec des hypothèses prudentes et optimistes.",
+    "Signale nommément dates de tension, risques sur la paie et concentrations.",
+    "Livre un résumé pour la direction et une prévision Excel via create_spreadsheet."
+  ],
+  "examples": [
+    "Prévois ma trésorerie à 30/60/90 jours avec ce tableur et un solde bancaire de 42 000 $",
+    "Pourrai-je couvrir la paie du mois prochain avec ces factures à payer et à encaisser ?",
+    "Établis mon autonomie de trésorerie à partir de mes versements Stripe et du CSV de dépenses fixes"
+  ]
+}

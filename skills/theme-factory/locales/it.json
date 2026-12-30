@@ -1,0 +1,28 @@
+{
+  "name": "Fabbrica di temi",
+  "description": "Applica 10 palette e abbinamenti di font professionali (o un tema su misura) a diapositive, documenti, grafici e HTML.",
+  "category": "Documenti e design",
+  "tags": [
+    "tema",
+    "colori",
+    "palette",
+    "tipografia",
+    "font",
+    "stile",
+    "design",
+    "diapositive"
+  ],
+  "attribution": "Adattato da Anthropic Skills (Apache 2.0)",
+  "about": "Offre 10 temi pronti con palette esadecimali, font e indicazioni sul pubblico, più un metodo per crearne uno su misura.",
+  "does": [
+    "Presenta 10 temi con atmosfera e usi ideali.",
+    "Fornisce colori esatti e font abbinati per titoli e testo.",
+    "Applica il tema scelto ovunque, con buon contrasto.",
+    "Crea un tema su misura se nessuno va bene."
+  ],
+  "examples": [
+    "Suggerisci tre temi per la presentazione Q4 e applica quello che scelgo",
+    "Applica il tema Ocean Depths a questa pagina HTML",
+    "Crea palette e font per un marchio di caffè sostenibile"
+  ]
+}

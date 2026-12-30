@@ -1,0 +1,27 @@
+{
+  "name": "Roadmap planen und aktualisieren",
+  "description": "Erstellt, priorisiert und kommuniziert Roadmaps nach Jetzt/Als Nächstes/Später oder Quartalsthemen mit klaren Abwägungen.",
+  "category": "Produktmanagement",
+  "tags": [
+    "produkt",
+    "roadmap",
+    "priorisierung",
+    "rice",
+    "strategie",
+    "planung",
+    "pm"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Hilft, Roadmaps zu gliedern, Vorhaben abzuwägen, Abhängigkeiten zu zeigen und Prioritätswechsel klar zu vermitteln.",
+  "does": [
+    "Ordnet Vorhaben nach Jetzt / Als Nächstes / Später oder Quartalsthemen.",
+    "Wägt klar ab (Wirkung, Sicherheit, Aufwand, Strategie).",
+    "Zeigt Abhängigkeiten, Kapazitätsgrenzen und was bei neuer Arbeit zurückfällt.",
+    "Erstellt passende Übersichten, Tabellen oder Präsentationen je Publikum."
+  ],
+  "examples": [
+    "Hilf mir, die Q3-Roadmap nach einer dringenden SSO-Anfrage neu zu ordnen",
+    "Mach aus diesen 12 Ideen eine Roadmap Jetzt/Als Nächstes/Später mit Abwägungen",
+    "Entwirf ein Roadmap-Update für die Leitung: geliefert, verschoben und warum"
+  ]
+}

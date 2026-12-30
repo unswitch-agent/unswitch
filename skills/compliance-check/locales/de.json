@@ -1,0 +1,28 @@
+{
+  "name": "Compliance-Prüfung",
+  "description": "Prüft geplante Funktionen, Kampagnen oder Lieferantenabläufe auf Lücken bei Datenschutz, Regulierung und Richtlinien.",
+  "category": "Recht und Compliance",
+  "tags": [
+    "recht",
+    "compliance",
+    "dsgvo",
+    "ccpa",
+    "lgpd",
+    "datenschutz",
+    "regulierung",
+    "avv"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Führt vor dem Start eine strukturierte Prüfung zu Datenschutz (DSGVO, CCPA, LGPD), Einwilligung, Aufbewahrung, Weitergabe und Freigaben durch (keine Rechtsberatung).",
+  "does": [
+    "Erfasst Flüsse personenbezogener und sensibler Daten, Speicherorte und Unterauftragsverarbeiter.",
+    "Zeigt geltende Vorgaben zu Datenschutz, Marketing, KI oder Branche und nötige Einwilligungen.",
+    "Erstellt eine priorisierte Maßnahmenliste mit nötigen Freigaben.",
+    "Hebt offene Punkte hervor, die qualifizierte Rechtsberatung brauchen."
+  ],
+  "examples": [
+    "Prüfe unseren Plan für Session-Replay-Analysen auf Datenschutz",
+    "Was ist bei DSGVO und LGPD für diese neue Kundendaten-Exportfunktion zu beachten?",
+    "Erstelle eine Compliance-Checkliste für unsere nächste E-Mail-Kampagne"
+  ]
+}

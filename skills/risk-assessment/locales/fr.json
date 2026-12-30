@@ -1,0 +1,26 @@
+{
+  "name": "Registre des risques opérationnels",
+  "description": "Recense, note et suit les risques opérationnels : probabilité, impact, responsables, signaux d’alerte et plans.",
+  "category": "Opérations",
+  "tags": [
+    "opérations",
+    "risque",
+    "registre-des-risques",
+    "atténuation",
+    "continuité",
+    "planification"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Crée et tient à jour des registres pratiques pour lancements, migrations, approvisionnement ou exploitation, axés sur les mesures concrètes et les déclencheurs.",
+  "does": [
+    "Fait ressortir les risques techniques, opérationnels, fournisseurs, humains et de calendrier.",
+    "Note chaque risque par probabilité et impact pour prioriser.",
+    "Définit prévention, plans de secours, signaux et responsables.",
+    "Exporte un tableau clair ou un suivi Excel."
+  ],
+  "examples": [
+    "Crée un registre des risques pour notre déménagement d’entrepôt",
+    "Que peut-il mal se passer lors du changement de système de facturation ? Note chaque risque",
+    "Transforme ces inquiétudes en tableau de risques avec responsables et déclencheurs"
+  ]
+}

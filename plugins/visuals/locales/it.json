@@ -1,0 +1,18 @@
+{
+  "name": "Elementi visivi",
+  "description": "Crea grafici interattivi, schede di risposta, cronologie e diagrammi in chat e in modalità vocale.",
+  "category": "Elementi visivi",
+  "about": "Permette all’assistente di mostrare grafici interattivi, schede di decisione e bozza, sintesi delle modifiche, risultati con fonti e diagrammi in chat e in modalità vocale.",
+  "does": [
+    "Disegna grafici interattivi (linee, medie mobili, candele, barre, ciambelle, indicatori).",
+    "Crea sintesi delle modifiche, raccomandazioni, moduli di decisione, bozze di email e risultati con fonti.",
+    "Mostra gli elementi visivi dal vivo in modalità vocale mentre dice l’essenziale.",
+    "Esporta gli elementi visivi in PDF o archivi Markdown + SVG (.zip)."
+  ],
+  "examples": [
+    "Traccia il prezzo di AAPL con le medie mobili a 50 e 200 giorni",
+    "Mostra cosa è cambiato nei miei dati settimanali con una scheda ChangeSummary",
+    "Aiutami a scegliere tra queste tre opzioni con una scheda di raccomandazione"
+  ],
+  "adds": "Aggiunge grafici interattivi, schede di risposta, cronologie e diagrammi con esportazione PDF e ZIP."
+}

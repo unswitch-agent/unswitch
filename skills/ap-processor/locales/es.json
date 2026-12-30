@@ -1,0 +1,26 @@
+{
+  "name": "Facturas de proveedores por pagar",
+  "description": "Extrae datos de facturas de proveedores, clasifica gastos, detecta duplicados o anomalías y prepara un calendario de pagos por prioridad.",
+  "category": "Pequeñas empresas",
+  "tags": [
+    "pequeñas-empresas",
+    "facturas",
+    "cuentas-por-pagar",
+    "gastos",
+    "proveedores",
+    "pagos"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Convierte facturas en PDF o texto, recibos por correo o listas de pagos en una cola verificada y codificada, detectando duplicados, subidas inusuales y plazos de pronto pago.",
+  "does": [
+    "Extrae proveedor, número, fechas de factura y vencimiento, líneas, impuestos y total.",
+    "Señala posibles duplicados, pedidos o aprobaciones que faltan e importes inusuales.",
+    "Clasifica gastos con coherencia y prioriza pagos por vencimiento e impacto en caja.",
+    "Genera una tabla de pagos o un libro de Excel listos para revisar."
+  ],
+  "examples": [
+    "Extrae y clasifica las facturas de mi carpeta compartida en un calendario de pagos en Excel",
+    "Revisa la lista de pagos del mes en busca de números duplicados o subidas inusuales",
+    "Prioriza estas 14 facturas pendientes por vencimiento y descuento por pronto pago"
+  ]
+}

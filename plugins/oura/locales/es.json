@@ -1,0 +1,18 @@
+{
+  "name": "Oura Ring",
+  "description": "Lee Readiness, fases del sueño, actividad, pulso, estrés, resiliencia, SpO2 y VO2 máx. de Oura.",
+  "category": "Salud y ejercicio",
+  "about": "Tu conexión con Oura sale directamente de este equipo, sin servicios intermedios. Los datos aprobados se envían al proveedor de IA que elegiste y se guardan en el historial local.",
+  "does": [
+    "Obtiene las puntuaciones diarias de Readiness, Sueño y Actividad.",
+    "Lee fases, eficiencia, pulso y HRV de cada noche.",
+    "Lista entrenamientos, sesiones y resúmenes del pulso diurno.",
+    "Sigue estrés diurno, resiliencia, SpO2, VO2 máx. y etiquetas."
+  ],
+  "examples": [
+    "¿Cómo fueron mis puntuaciones de Readiness y Sueño de Oura en los últimos 7 días?",
+    "Compara mi sueño profundo, REM y HRV de esta semana con la pasada",
+    "Grafica Readiness, estrés diurno y resiliencia de los últimos 30 días"
+  ],
+  "adds": "Añade seis herramientas de salud de Oura Ring de solo lectura."
+}

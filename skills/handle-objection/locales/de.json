@@ -1,0 +1,26 @@
+{
+  "name": "Umgang mit Einwänden",
+  "description": "Bearbeitet Käufereinwände: erkennt die eigentliche Sorge und entwirft ruhige, belegte Antworten.",
+  "category": "Vertrieb",
+  "tags": [
+    "vertrieb",
+    "einwand",
+    "verhandlung",
+    "preise",
+    "wettbewerb",
+    "antwort"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Hilft bei Einwänden zu Preis, Zeitpunkt, Wettbewerb, Sicherheit oder Status quo: mit Diagnosefragen, kurzen mündlichen Antworten und Belegen.",
+  "does": [
+    "Trennt vordergründige Abwehr („zu teuer“, „nicht jetzt“) von der eigentlichen Sorge.",
+    "Gibt eine Struktur aus Bestätigen, Klären und Antworten, ohne defensiv oder drängend zu wirken.",
+    "Liefert schnelle Gesprächspunkte und E-Mail-fertige Antworten.",
+    "Zeigt, wo echte Belege, ROI-Rechnungen oder Sicherheitsunterlagen nötig sind."
+  ],
+  "examples": [
+    "Ein Interessent sagt, wir seien 30 % teurer als Wettbewerber B. Hilf mir, ruhig zu antworten",
+    "Wie gehe ich mit „wir warten bis nächstes Quartal“ mitten im Deal um?",
+    "Entwirf eine E-Mail zu Bedenken bei Datenstandort und Einführungsdauer"
+  ]
+}

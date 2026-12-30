@@ -1,0 +1,25 @@
+{
+  "name": "Messages de prospection",
+  "description": "Rédige des e-mails de prospection concis et personnalisés et des séquences de relance fondées sur le contexte réel du compte.",
+  "category": "Ventes",
+  "tags": [
+    "ventes",
+    "prospection",
+    "e-mail-à-froid",
+    "séquence",
+    "relance"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Rédige des messages humains et pertinents, liés à un événement concret ou une priorité, sans modèles de spam, et attend votre approbation avant l’envoi.",
+  "does": [
+    "Ancre chaque message dans un déclencheur réel, une priorité du poste ou un fait vérifiable.",
+    "Garde les e-mails courts, lisibles et centrés sur un seul appel à l’action simple.",
+    "Construit des relances où chaque message apporte un angle neuf plutôt qu’un simple rappel.",
+    "Prépare des brouillons à vérifier, sans jamais envoyer sans votre accord."
+  ],
+  "examples": [
+    "Rédige un e-mail concis à la direction financière d’Acme après leur série B",
+    "Écris 3 relances pour un prospect qui a téléchargé notre étude comparative",
+    "Réécris ce brouillon : naturel, précis et moins de 90 mots"
+  ]
+}

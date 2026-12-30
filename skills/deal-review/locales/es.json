@@ -1,0 +1,27 @@
+{
+  "name": "Revisión de oportunidad y plan de cierre",
+  "description": "Audita una oportunidad en curso: brechas de cualificación, riesgos y pruebas que faltan, y crea un plan de cierre conjunto con fechas.",
+  "category": "Ventas",
+  "tags": [
+    "ventas",
+    "revisión-de-oportunidad",
+    "meddpicc",
+    "cualificación",
+    "plan-de-cierre",
+    "plan-de-acción",
+    "oportunidad"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Inspecciona con franqueza la oportunidad (necesidad, impulsor, acceso al decisor, proceso y riesgos) y redacta un plan de acción conjunto hacia atrás hasta el cierre.",
+  "does": [
+    "Puntúa la salud de la oportunidad: necesidad, impulsor, decisión, plazos y competencia.",
+    "Identifica exactamente qué falta para pasar a la siguiente etapa.",
+    "Crea un plan de acción para compartir con el cliente, hacia atrás desde la fecha de arranque.",
+    "Distingue compromisos verificados de suposiciones y buenos deseos."
+  ],
+  "examples": [
+    "Revisa nuestra oportunidad de 120 000 $ con Acme a partir de estas notas y señala brechas",
+    "Crea un plan de cierre hacia atrás desde el arranque el 30 de junio",
+    "¿Cuáles son los tres principales riesgos que podrían retrasar esta oportunidad?"
+  ]
+}

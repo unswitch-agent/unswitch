@@ -1,0 +1,25 @@
+{
+  "name": "Stand-up",
+  "description": "Transforme sujet, document ou brief en sketch de stand-up percutant enregistré avec ElevenLabs.",
+  "category": "Audio",
+  "tags": [
+    "stand-up",
+    "comédie",
+    "humour",
+    "audio",
+    "elevenlabs"
+  ],
+  "about": "Transforme notes, articles ou nouvelles du jour en sketch audio interprété, avec votre clé API ElevenLabs partagée.",
+  "does": [
+    "Lit texte collé, fichiers joints, dossiers partagés ou applications connectées que vous autorisez.",
+    "Écrit un sketch vif, sans vulgarité et riche en contenu, fondé sur vos sources.",
+    "Utilise les balises expressives d’ElevenLabs v4 pour un rythme et des réactions naturels.",
+    "Fournit un MP3 à écouter et télécharger, avec le texte lisible."
+  ],
+  "examples": [
+    "Transforme cet article en sketch de stand-up",
+    "Fais un sketch sur mes e-mails non lus",
+    "Moque-toi de ces notes de projet en 3 minutes, sans vulgarité"
+  ],
+  "adds": "Permet à l’assistant d’enregistrer des sketchs de stand-up avec votre clé ElevenLabs partagée."
+}

@@ -1,0 +1,29 @@
+{
+  "name": "Aufgaben und To-do-Listen",
+  "description": "Schreibt, ordnet und strukturiert Listen im Format der Seite Aufgaben und macht aus E-Mails, Terminen und Notizen Aufgaben.",
+  "category": "Produktivität und Kommunikation",
+  "tags": [
+    "aufgaben",
+    "to-do",
+    "checkliste",
+    "fristen",
+    "zusagen",
+    "maßnahmen",
+    "nachfassen",
+    "notizen"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Bringt dem Assistenten das Format bei, das Aufgaben, Notizen und Obsidian verstehen, damit jede Aufgabe mit Datum, Gruppe und Status erscheint. Kann vorhandene Listen umwandeln und Aufgaben in E-Mails, Kalender und Notizen finden.",
+  "does": [
+    "Schreibt Aufgaben als Kästchen mit Fristen und Gruppen in die Notiz der Seite Aufgaben.",
+    "Bietet an, Listen ohne Kästchen oder Daten zu ordnen, und zeigt die neue Fassung vor der Änderung.",
+    "Findet Zusagen und Bitten in E-Mails, Terminen und Notizen und fügt die gewählten hinzu.",
+    "Verknüpft Aufgaben mit ihrer E-Mail, damit Aufgaben sie öffnen kann.",
+    "Sagt, was überfällig und fällig ist und auf wen Sie warten."
+  ],
+  "examples": [
+    "Was steht heute an und worauf warte ich?",
+    "Ordne meine Aufgabennotiz so, dass sie auf der Seite Aufgaben funktioniert",
+    "Finde Aufgaben in den E-Mails dieser Woche und füge die gewählten hinzu"
+  ]
+}

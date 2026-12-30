@@ -1,0 +1,27 @@
+{
+  "name": "Point juridique et état des fournisseurs",
+  "description": "Compile des points juridiques structurés : synthèse du jour, sujet, état des contrats fournisseurs ou incident.",
+  "category": "Juridique et conformité",
+  "tags": [
+    "juridique",
+    "synthèse",
+    "fournisseur",
+    "contrats",
+    "renouvellements",
+    "résumé",
+    "incident"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Réunit e-mails, notes, contrats et agenda utiles (ou contexte collé) en un point juridique concis : questions ouvertes, échéances et prochaines étapes.",
+  "does": [
+    "Compose synthèses du jour, points par sujet ou état des contrats fournisseurs.",
+    "Suit renouvellements, préavis, DPA/NDA manquants et approbations ouvertes.",
+    "Sépare les faits vérifiés des questions à confirmer par un juriste.",
+    "Livre une synthèse concise ou un document à télécharger."
+  ],
+  "examples": [
+    "Résume l’état de nos contrats actifs et des renouvellements avec Acme Corp",
+    "Prépare un court point juridique sur ces trois litiges clients",
+    "Rédige un point d’incident juridique interne à partir de cette chronologie"
+  ]
+}

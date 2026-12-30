@@ -1,0 +1,28 @@
+{
+  "name": "Fabrique de thèmes",
+  "description": "Applique 10 palettes et associations de polices professionnelles (ou un thème sur mesure) à diapositives, documents, visuels et pages HTML.",
+  "category": "Documents et design",
+  "tags": [
+    "thème",
+    "couleurs",
+    "palette",
+    "typographie",
+    "polices",
+    "style",
+    "design",
+    "diapositives"
+  ],
+  "attribution": "Adapté de Anthropic Skills (Apache 2.0)",
+  "about": "Propose 10 thèmes prêts à l’emploi (couleurs hexadécimales, polices, conseils de public) et une méthode pour créer un thème sur mesure.",
+  "does": [
+    "Présente 10 thèmes avec leur ambiance et leurs usages.",
+    "Fournit couleurs exactes et polices de titre et de texte assorties.",
+    "Applique le thème choisi partout, avec un bon contraste.",
+    "Crée un thème nommé sur mesure si aucun ne convient."
+  ],
+  "examples": [
+    "Propose trois thèmes pour notre présentation T4 et applique celui que je choisis",
+    "Habille cette page HTML avec le thème Ocean Depths",
+    "Crée palette et polices pour une marque de café durable"
+  ]
+}

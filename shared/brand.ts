@@ -8,6 +8,10 @@ export const SUPPORTED_LOCALES = [
   { code: "en", label: "English", languageName: "English" },
   { code: "pt-BR", label: "Português (Brasil)", languageName: "Portuguese (Brazil)" },
   { code: "bg", label: "Български", languageName: "Bulgarian" },
+  { code: "fr", label: "Français", languageName: "French" },
+  { code: "de", label: "Deutsch", languageName: "German" },
+  { code: "it", label: "Italiano", languageName: "Italian" },
+  { code: "es", label: "Español", languageName: "Spanish" },
 ] as const;
 
 export type Locale = (typeof SUPPORTED_LOCALES)[number]["code"];
@@ -65,6 +69,30 @@ export const BRAND = {
       tagline: "Персонален асистент с отворен код за хора, които работят със знания.",
       description: "Локален персонален асистент с памет, умения, плъгини, глас и одобрения под ваш контрол.",
       assistantRole: "персонален асистент",
+    },
+    fr: {
+      name: "Unswitch",
+      tagline: "Un assistant personnel open source pour les métiers du savoir.",
+      description: "Assistant personnel local avec mémoire, compétences, plugins, voix et approbations sous votre contrôle.",
+      assistantRole: "un assistant personnel",
+    },
+    de: {
+      name: "Unswitch",
+      tagline: "Ein persönlicher Open-Source-Assistent für alle, die mit Wissen arbeiten.",
+      description: "Lokaler persönlicher Assistent mit Gedächtnis, Fähigkeiten, Plugins, Sprache und Genehmigungen unter Ihrer Kontrolle.",
+      assistantRole: "ein persönlicher Assistent",
+    },
+    it: {
+      name: "Unswitch",
+      tagline: "Un assistente personale open source per chi lavora con la conoscenza.",
+      description: "Assistente personale locale con memoria, abilità, plugin, voce e approvazioni sotto il tuo controllo.",
+      assistantRole: "un assistente personale",
+    },
+    es: {
+      name: "Unswitch",
+      tagline: "Un asistente personal de código abierto para quienes trabajan con conocimiento.",
+      description: "Asistente personal local con memoria, habilidades, plugins, voz y aprobaciones bajo tu control.",
+      assistantRole: "un asistente personal",
     },
   } satisfies Record<Locale, BrandCopy>,
 } as const;

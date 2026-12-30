@@ -1,0 +1,24 @@
+{
+  "name": "Revisione settimanale",
+  "description": "Riassume la settimana tra posta, calendario e note e propone le priorità della prossima.",
+  "category": "Produttività e comunicazione",
+  "tags": [
+    "pianificazione",
+    "settimanale",
+    "revisione",
+    "priorità",
+    "calendario"
+  ],
+  "about": "Un breve sguardo indietro e avanti, come il venerdì pomeriggio. Legge calendario ed email e ricava cosa è fatto, cosa resta aperto e da dove iniziare la prossima settimana.",
+  "does": [
+    "Legge il calendario della settimana e gli scambi a cui hai partecipato.",
+    "Elenca cosa è finito, aperto o slittato.",
+    "Guarda la prossima settimana e segnala conflitti e giorni pieni.",
+    "Suggerisce da tre a cinque priorità, da modificare."
+  ],
+  "examples": [
+    "Fai la mia revisione settimanale",
+    "Cosa ho finito questa settimana e cosa resta aperto?",
+    "Pianifica la prossima settimana da ciò che è rimasto in sospeso"
+  ]
+}

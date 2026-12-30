@@ -1,0 +1,24 @@
+{
+  "name": "Posteingang sortieren",
+  "description": "Sortiert neue E-Mails danach, was eine Antwort braucht, was warten kann und was nur zu lesen ist.",
+  "category": "Produktivität und Kommunikation",
+  "tags": [
+    "e-mail",
+    "posteingang",
+    "postfach",
+    "sortieren",
+    "antworten"
+  ],
+  "about": "Eine Routine, um schnell durch den Posteingang zu kommen. Statt einer langen Betreffliste gibt es drei kurze Gruppen mit Begründung und einem Vorschlag für den nächsten Schritt.",
+  "does": [
+    "Liest ungelesene und neue E-Mails. Anhänge werden nur auf Ihre Bitte geöffnet.",
+    "Gruppiert Nachrichten: braucht Ihre Antwort, kann warten, nur zum Lesen.",
+    "Nennt bei jeder Nachricht mit Antwortbedarf, wer wartet, worum es geht und bis wann.",
+    "Bietet Antwortentwürfe an. Ohne Ihr OK wird nichts gesendet, archiviert oder gelöscht."
+  ],
+  "examples": [
+    "Sortiere meinen Posteingang",
+    "Worauf muss ich heute antworten?",
+    "Sortiere die E-Mails von heute Morgen und entwirf die zwei dringendsten Antworten"
+  ]
+}

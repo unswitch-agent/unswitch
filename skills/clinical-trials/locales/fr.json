@@ -1,0 +1,32 @@
+{
+  "name": "Recherche ClinicalTrials.gov",
+  "description": "Cherche dans ClinicalTrials.gov v2 des essais qui recrutent, critères d’éligibilité, phases, lieux, promoteurs et détails d’études.",
+  "category": "Recherche et santé",
+  "tags": [
+    "essais-cliniques",
+    "clinicaltrials",
+    "nct",
+    "essais",
+    "recrutement",
+    "éligibilité",
+    "phase",
+    "médical",
+    "santé",
+    "recherche",
+    "études",
+    "pharma"
+  ],
+  "attribution": "Adapté de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Interroge l’API REST v2 publique de ClinicalTrials.gov pour trouver des études, filtrer par maladie, intervention, statut, phase, âge ou lieu et lire critères et protocoles, sans clé API.",
+  "does": [
+    "Cherche les essais en recrutement ou terminés via l’API v2 avec web_fetch",
+    "Vérifie le nombre de résultats avant de parcourir des listes compactes",
+    "Récupère résumé et critères d’inclusion d’une étude par identifiant NCT",
+    "Relie chaque étude citée à ClinicalTrials.gov et n’invente ni identifiants ni critères"
+  ],
+  "examples": [
+    "Trouve des essais de phase 3 qui recrutent sur la mucoviscidose chez l’enfant",
+    "Montre les critères d’éligibilité de NCT04886804",
+    "Compte les essais sur le diabète qui recrutent à New York"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Panorama de flujo de caja",
+  "description": "Crea una previsión de caja a 30/60/90 días para pequeñas empresas, con márgenes de plazos, autonomía y alertas de tensión.",
+  "category": "Pequeñas empresas",
+  "tags": [
+    "pequeñas-empresas",
+    "flujo-de-caja",
+    "autonomía",
+    "previsión",
+    "nóminas",
+    "cobros",
+    "pagos",
+    "pyme"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Reúne saldo inicial, cobros previstos, facturas por pagar y costes fijos de CSV, hojas o contabilidad conectada en una visión clara a 30/60/90 días.",
+  "does": [
+    "Establece primero el saldo inicial real, sin adivinarlo nunca.",
+    "Modela entradas y salidas a 30, 60 y 90 días con supuestos prudentes y optimistas.",
+    "Señala por nombre fechas de tensión, riesgos de nómina y concentraciones.",
+    "Entrega un resumen breve y una previsión en Excel con create_spreadsheet."
+  ],
+  "examples": [
+    "Prevé mi caja a 30/60/90 días con esta hoja y un saldo bancario de 42 000 $",
+    "¿Podré cubrir la nómina del mes que viene con estas facturas por pagar y por cobrar?",
+    "Calcula mi autonomía de caja con mis cobros de Stripe y el CSV de gastos fijos"
+  ]
+}

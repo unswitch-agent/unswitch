@@ -1,0 +1,31 @@
+{
+  "name": "Documenti PDF (.pdf)",
+  "description": "Compila moduli PDF mantenendo il layout. Legge, crea, unisce e divide PDF.",
+  "category": "Documenti e design",
+  "tags": [
+    "pdf",
+    "documento",
+    "estrarre",
+    "tabelle",
+    "moduli",
+    "compilare",
+    "unire",
+    "dividere",
+    "relazione"
+  ],
+  "attribution": "Adattato da Anthropic Skills (Apache 2.0)",
+  "about": "Unswitch legge e compila PDF in una sandbox offline. Restituisce una copia da scaricare e lascia intatto l’originale.",
+  "does": [
+    "Legge i PDF allegati e scorre quelli lunghi con read_chat_file.",
+    "Legge PDF nelle cartelle condivise e in iCloud Drive con files_read e icloud_drive_read, offline.",
+    "Genera PDF puliti con create_document in formato “pdf”.",
+    "Compila campi interattivi e aggiunge testo negli spazi stampati delle pagine originali.",
+    "Guida unione, divisione, rotazione e filigrana in run_code.",
+    "Mantiene i PDF passivi (niente JavaScript, Launch, OpenAction o XFA)."
+  ],
+  "examples": [
+    "Crea una sintesi PDF pulita di questa proposta di progetto",
+    "Estrai le tabelle dalla fattura PDF del Q4 nella mia cartella condivisa in Excel",
+    "Compila il modulo PDF allegato mantenendo la formattazione"
+  ]
+}

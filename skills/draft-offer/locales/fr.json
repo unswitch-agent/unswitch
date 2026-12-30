@@ -1,0 +1,26 @@
+{
+  "name": "Rédaction de lettres d’offre",
+  "description": "Rédige des lettres d’embauche claires et chaleureuses et des résumés de rémunération, avec des champs explicites à valider juridiquement.",
+  "category": "Ressources humaines",
+  "tags": [
+    "rh",
+    "offre",
+    "lettre-d-offre",
+    "embauche",
+    "recrutement",
+    "rémunération"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Compose des lettres d’offre (poste, date, fixe/prime/actions, avantages et conditions) et signale ce que RH ou juristes doivent vérifier.",
+  "does": [
+    "Réunit les éléments essentiels : intitulé, responsable, date, lieu, rémunération, acquisition.",
+    "Rédige une lettre chaleureuse et un résumé lisible de la rémunération totale.",
+    "Marque clairement les clauses propres au pays, à faire vérifier.",
+    "Produit une lettre Word ou PDF via create_document."
+  ],
+  "examples": [
+    "Rédige une offre pour Jordan Lee, Senior Frontend Engineer, à partir du 4 mai",
+    "Crée un résumé de rémunération totale pour accompagner cette offre",
+    "Transforme ces conditions approuvées en modèle d’offre Word"
+  ]
+}

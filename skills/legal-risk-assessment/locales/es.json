@@ -1,0 +1,26 @@
+{
+  "name": "Evaluación de riesgos legales",
+  "description": "Evalúa la exposición legal con una matriz de gravedad por probabilidad, mitigaciones claras y vías de escalado.",
+  "category": "Legal y cumplimiento",
+  "tags": [
+    "legal",
+    "riesgo",
+    "matriz",
+    "escalado",
+    "gobernanza",
+    "exposición"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Ofrece un marco 5×5 repetible para clasificar riesgos legales, cuantificar la exposición y documentar opciones para dirección y abogados.",
+  "does": [
+    "Evalúa probabilidad y gravedad financiera, normativa, operativa y reputacional.",
+    "Clasifica en riesgo bajo, medio, alto o crítico con criterios de escalado.",
+    "Propone mitigaciones concretas (contrato, técnica, procedimiento o seguro).",
+    "Genera un memorando de riesgos para dirección o abogados externos."
+  ],
+  "examples": [
+    "Evalúa el riesgo de usar esta dependencia GPL en nuestra app comercial",
+    "Puntúa la exposición de lanzar sin un DPA firmado para un cliente piloto de la UE",
+    "Crea una matriz de riesgos para lanzar nuestro marketplace en tres países nuevos"
+  ]
+}

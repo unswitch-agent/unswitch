@@ -1,0 +1,28 @@
+{
+  "name": "Note Markdown e Obsidian strutturate",
+  "description": "Crea e organizza note Markdown nelle Note integrate o in vault Obsidian: frontmatter, checklist, tabelle, wikilink e callout.",
+  "category": "Note e conoscenze",
+  "tags": [
+    "note",
+    "markdown",
+    "obsidian",
+    "wikilink",
+    "frontmatter",
+    "callout",
+    "tag",
+    "base-di-conoscenza"
+  ],
+  "attribution": "Adattato da Obsidian Skills by Steph Ango (MIT)",
+  "about": "Applica le buone pratiche del Markdown di Obsidian sia alle Note integrate sia a un vault collegato, solo con gli strumenti isolati di Unswitch.",
+  "does": [
+    "Usa notes_list, notes_search, notes_read, notes_write e notes_organize (mai la shell del computer).",
+    "Adatta la sintassi: GFM, frontmatter e checklist per le Note integrate; wikilink, callout ed embed per Obsidian.",
+    "Organizza le note con proprietà YAML, tag e cartelle coerenti.",
+    "Rispetta la sicurezza delle note (niente script, immagini di tracciamento o modifiche in .obsidian/)."
+  ],
+  "examples": [
+    "Crea una nota centrale di progetto con frontmatter, attività e link",
+    "Riorganizza le note delle riunioni con proprietà YAML e tag coerenti",
+    "Trasforma questa sintesi in una nota Obsidian con callout e wikilink"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "Oura Ring",
+  "description": "Lit Readiness, phases de sommeil, activité, fréquence cardiaque, stress, résilience, SpO2 et VO2 max d’Oura.",
+  "category": "Santé et forme",
+  "about": "La connexion à Oura part directement de cet ordinateur, sans service intermédiaire. Les données approuvées sont envoyées au fournisseur d’IA choisi et enregistrées dans l’historique local.",
+  "does": [
+    "Récupère les scores quotidiens Readiness, Sommeil et Activité.",
+    "Lit phases, efficacité, fréquence cardiaque et HRV de chaque nuit.",
+    "Liste entraînements, séances et résumés de fréquence cardiaque en journée.",
+    "Suit stress en journée, résilience, SpO2, VO2 max et étiquettes."
+  ],
+  "examples": [
+    "Quels étaient mes scores Oura Readiness et Sommeil sur les 7 derniers jours ?",
+    "Compare sommeil profond, REM et HRV de cette semaine et de la précédente",
+    "Trace Readiness, stress en journée et résilience sur 30 jours"
+  ],
+  "adds": "Ajoute six outils santé Oura Ring en lecture seule."
+}

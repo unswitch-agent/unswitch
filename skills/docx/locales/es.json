@@ -1,0 +1,28 @@
+{
+  "name": "Documentos de Word (.docx)",
+  "description": "Crea, lee, estructura y revisa documentos Word (.docx) con títulos, tablas, estilos y control de cambios.",
+  "category": "Documentos y diseño",
+  "tags": [
+    "word",
+    "docx",
+    "dotx",
+    "documento",
+    "memorando",
+    "informe",
+    "control-de-cambios",
+    "oficina"
+  ],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Guía la creación y el análisis de archivos Word (.docx), eligiendo entre el exportador integrado de Unswitch y la inspección aislada OOXML/Python para archivos complejos.",
+  "does": [
+    "Genera archivos Word (.docx) limpios con create_document, con títulos, tablas y formato.",
+    "Extrae texto, comentarios y cambios de archivos .docx existentes en el entorno aislado.",
+    "Aplica buenas prácticas de OOXML en tablas, diseño de página y revisiones, sin macros ni XML inseguro.",
+    "Guarda los documentos terminados en la carpeta compartida que pidas con files_save_artifact."
+  ],
+  "examples": [
+    "Crea un informe Word cuidado que resuma nuestro plan de lanzamiento del T3",
+    "Extrae los comentarios y cambios del contrato .docx de mi carpeta compartida",
+    "Redacta un memorando ejecutivo como documento Word"
+  ]
+}

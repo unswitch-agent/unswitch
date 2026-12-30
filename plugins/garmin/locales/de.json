@@ -1,0 +1,18 @@
+{
+  "name": "Garmin Connect",
+  "description": "Liest Garmin-Trainings, Schlaf, HRV, Body Battery, Tageswerte, VO2max und Gewicht.",
+  "category": "Gesundheit und Fitness",
+  "about": "Die Verbindung zu Garmin läuft direkt von diesem Computer aus, ohne Zwischendienst. Genehmigte Werte gehen an den gewählten KI-Anbieter und werden im lokalen Chatverlauf gespeichert.",
+  "does": [
+    "Listet letzte Trainings mit Tempo, Distanz, Herzfrequenz und Höhenmetern.",
+    "Ruft Schritte, Ruhepuls, Kalorien, Stress und Trinkmenge des Tages ab.",
+    "Liest Schlafphasen, HRV-Status und Body-Battery-Erholung.",
+    "Verfolgt VO2max und Gewicht über bis zu 90 Tage."
+  ],
+  "examples": [
+    "Wie waren meine Läufe diese Woche bei Garmin?",
+    "Vergleiche Schlaf, HRV und Body Battery der letzten 7 Tage",
+    "Zeichne Trainingsumfang pro Woche und VO2max der letzten 30 Tage"
+  ],
+  "adds": "Fügt sechs Garmin-Connect-Gesundheitswerkzeuge nur zum Lesen hinzu."
+}

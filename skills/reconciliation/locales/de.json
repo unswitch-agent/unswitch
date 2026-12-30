@@ -1,0 +1,27 @@
+{
+  "name": "Kontenabstimmung",
+  "description": "Stimmt Sachkonten mit Kontoauszügen, Nebenbüchern oder Zahlungsexporten ab und trennt Zeitdifferenzen von echten Abweichungen.",
+  "category": "Finanzen und Buchhaltung",
+  "tags": [
+    "finanzen",
+    "abstimmung",
+    "bank",
+    "hauptbuch",
+    "buchhaltung",
+    "prüfung",
+    "abweichungen"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Leitet strukturierte Abstimmungen an: Salden abgleichen, Posten nach Alter und Ursache ordnen und prüfbedürftige Korrekturen markieren.",
+  "does": [
+    "Vergleicht Hauptbuchsalden mit Bank, Kreditoren/Debitoren oder Zahlungsanbieter.",
+    "Trennt normale Zeitdifferenzen (Einzahlungen unterwegs, offene Schecks) von echten Fehlern.",
+    "Meldet alte Posten und schlägt Korrekturbuchungen zur Prüfung vor.",
+    "Liefert eine Abstimmung, bereit zur Freigabe oder zum Export."
+  ],
+  "examples": [
+    "Stimme diese Kontoauszug-CSV mit unserem Kassenexport ab",
+    "Untersuche die Differenz von 4.200 $ zwischen Debitoren und Hauptbuch",
+    "Erstelle eine Abstimmungsliste für Kasse und abgegrenzte Umsätze"
+  ]
+}

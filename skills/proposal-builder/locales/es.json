@@ -1,0 +1,28 @@
+{
+  "name": "Propuestas y licitaciones",
+  "description": "Convierte notas, transcripciones o requisitos de licitación en una propuesta estructurada, acotada y con precios.",
+  "category": "Pequeñas empresas",
+  "tags": [
+    "pequeñas-empresas",
+    "propuesta",
+    "licitación",
+    "presupuesto",
+    "precios",
+    "alcance",
+    "subvención",
+    "ventas"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Convierte notas desordenadas o licitaciones formales en una propuesta convincente y clara: resumen, alcance, entregables, exclusiones, plazos y precios transparentes.",
+  "does": [
+    "Extrae objetivos, restricciones, entregables y criterios de evaluación.",
+    "Valora rápido si conviene presentarse y mapea los requisitos obligatorios.",
+    "Estructura alcance, supuestos, hitos de pago y niveles de precio.",
+    "Genera una propuesta en Word o PDF con create_document."
+  ],
+  "examples": [
+    "Convierte estas notas en una propuesta con tres niveles de precio",
+    "Revisa esta licitación en PDF, mapea los requisitos y prepara el esquema de respuesta",
+    "Crea una propuesta en PDF con hitos, exclusiones y condiciones de pago"
+  ]
+}

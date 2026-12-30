@@ -1,0 +1,26 @@
+{
+  "name": "SEO- und Sichtbarkeitsprüfung",
+  "description": "Prüft On-Page-SEO, Suchabsicht, Inhaltslücken, Struktur und Klarheit für KI-Suche mit priorisierten Korrekturen.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "seo",
+    "keywords",
+    "suche",
+    "content-audit",
+    "technisches-seo"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Bewertet Webseiten, Entwürfe oder Suchexporte nach Keywords, Überschriften, Meta-Tags, internen Links, Technik und klaren Antworten.",
+  "does": [
+    "Prüft Titel, Meta-Beschreibungen, Überschriften, interne Links und Suchabsicht.",
+    "Findet wertvolle Keyword- und Inhaltslücken.",
+    "Prüft klare Antworten für Suchmaschinen und KI-Antworten.",
+    "Liefert einen Plan nach Wirkung und Aufwand."
+  ],
+  "examples": [
+    "Prüfe das SEO von https://example.com/pricing und schlage Titel- und Textkorrekturen vor",
+    "Prüfe diesen Blogentwurf auf Suchabsicht, Überschriften und interne Links",
+    "Priorisiere schnelle SEO-Erfolge aus diesem Search-Console-Export"
+  ]
+}

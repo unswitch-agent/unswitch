@@ -1,0 +1,25 @@
+{
+  "name": "Stand-up comedy",
+  "description": "Trasforma un tema, un documento o un brief in un brillante pezzo di stand-up registrato con ElevenLabs.",
+  "category": "Audio",
+  "tags": [
+    "stand-up",
+    "commedia",
+    "umorismo",
+    "audio",
+    "elevenlabs"
+  ],
+  "about": "Trasforma note, articoli o novità del giorno in un pezzo comico recitato, con la tua chiave API ElevenLabs condivisa.",
+  "does": [
+    "Legge testo incollato, allegati, cartelle condivise o app connesse che consenti.",
+    "Scrive un pezzo brillante, pulito e ricco di contenuto, basato sulle tue fonti.",
+    "Usa i tag espressivi di ElevenLabs v4 per tempi comici e reazioni naturali.",
+    "Produce un MP3 da ascoltare e scaricare, con il copione leggibile."
+  ],
+  "examples": [
+    "Trasforma questo articolo in un pezzo di stand-up",
+    "Fai un pezzo comico sulle mie email non lette",
+    "Prendi in giro queste note di progetto in un pezzo pulito di 3 minuti"
+  ],
+  "adds": "Permette all’assistente di registrare pezzi di stand-up con la tua chiave ElevenLabs condivisa."
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Shop",
+  "category": "Einkaufen",
+  "description": "Sucht Produkte in Shopify-Shops, vergleicht Optionen und bereitet Links zur Kasse vor.",
+  "tags": [
+    "einkaufen",
+    "shopify",
+    "produkte",
+    "preise",
+    "shops",
+    "katalog",
+    "warenkorb",
+    "kasse"
+  ],
+  "about": "Verbindet sich anonym mit dem offiziellen Shop MCP von Shopify (mcp.shop.com). Für Produktsuche und Kassenlinks sind weder Konto noch API-Schlüssel nötig.",
+  "does": [
+    "Sucht Produkte und vergleicht Preise, Varianten, Bewertungen und Verfügbarkeit in Shopify-Shops.",
+    "Findet Ladengeschäfte und beantwortet Fragen zu Rückgabe und Versand.",
+    "Erstellt Warenkörbe und Kassenlinks, nachdem Sie jede Änderung genehmigt haben.",
+    "Erfasst nie Kartendaten und gibt nie selbst Bestellungen auf."
+  ],
+  "examples": [
+    "Finde einen Handfilter für Kaffee unter 40 $ mit guten Bewertungen",
+    "Suche Rückgaberegeln und Standorte von example-shop.example",
+    "Bereite einen Kassenlink für zwei Stück dieses Produkts vor"
+  ],
+  "adds": "Fügt anonyme Shop-Katalogsuche, Shop-Infos, Warenkorb und Kassenlinks hinzu."
+}

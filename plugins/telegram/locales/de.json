@@ -1,0 +1,15 @@
+{
+  "name": "Telegram",
+  "category": "Nachrichten",
+  "description": "Koppelt einen privaten Telegram-Bot für Textchats. Liest auf Wunsch neue Nachrichten, die der Bot erhält.",
+  "about": "Verwenden Sie einen eigenen BotFather-Token. Nur der gekoppelte private Chat kann eine Anfrage starten. Genehmigungen bleiben in der App.",
+  "does": [
+    "Beantwortet Textnachrichten des gekoppelten Kontos, solange dieser Computer läuft.",
+    "Fragt bei eingeschalteter Erfassung standardmäßig, bevor neue Gruppen-, Kanal- oder Sekretärmodus-Nachrichten gelesen werden."
+  ],
+  "examples": [
+    "Welche Telegram-Chats haben neue Nachrichten?",
+    "Fasse die neuesten Beiträge in meinem Projektkanal zusammen."
+  ],
+  "adds": "Kein Verlauf Ihres persönlichen Postfachs. Ihr Bot sieht nur Nachrichten, die Telegram ihm zustellt."
+}

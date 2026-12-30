@@ -1,0 +1,28 @@
+{
+  "name": "De un flujo a una habilidad",
+  "description": "Guarda lo que hizo un chat como habilidad para repetir, o crea una carpeta de habilidad con guías.",
+  "category": "General",
+  "tags": [
+    "flujo",
+    "habilidad",
+    "creador-de-habilidades",
+    "personalizada",
+    "plantilla",
+    "automatización",
+    "reutilizable",
+    "productividad"
+  ],
+  "attribution": "Adaptado de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Abre una revisión donde lees, cambias y apruebas una habilidad escrita desde este chat. Si el proceso necesita guías propias, planifica una carpeta contigo.",
+  "does": [
+    "Abre la revisión de una habilidad escrita desde este chat, que apruebas en pantalla",
+    "Planifica contigo una carpeta cuando hacen falta listas, plantillas o guías",
+    "Revisa habilidades y conexiones existentes para no duplicarlas",
+    "Entrega SKILL.md y archivos listos para copiar, con pasos seguros para guardarlos"
+  ],
+  "examples": [
+    "Guarda este chat como habilidad",
+    "Convierte este proceso de búsqueda y resumen en una habilidad de Unswitch",
+    "Ayúdame a diseñar una habilidad con lista y plantilla para el informe semanal"
+  ]
+}

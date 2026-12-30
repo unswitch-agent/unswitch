@@ -1,0 +1,26 @@
+{
+  "name": "Recherche zu Kunden und Interessenten",
+  "description": "Recherchiert ein Zielunternehmen und wichtige Kontakte: Geschäftsmodell, Neuigkeiten, Prioritäten, ICP-Passung und passende Ansprache.",
+  "category": "Vertrieb",
+  "tags": [
+    "vertrieb",
+    "recherche",
+    "akquise",
+    "kunde",
+    "icp",
+    "unternehmen"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Verbindet öffentliche Webrecherche mit Notizen, Dateien oder verbundenem CRM-/E-Mail-Kontext zu einem knappen, belegten Dossier vor Akquise oder Terminen.",
+  "does": [
+    "Fasst Geschäftsmodell, Größe, Neuigkeiten, Einstellungssignale und strategische Prioritäten zusammen.",
+    "Bewertet die ICP-Passung ehrlich und verknüpft wahrscheinliche Probleme mit passenden Nutzenargumenten.",
+    "Beschreibt wichtige Kontakte und schlägt passende Gesprächseinstiege vor.",
+    "Nennt echte Quellen und sagt klar, wenn etwas nicht gefunden wurde."
+  ],
+  "examples": [
+    "Recherchiere Acme Logistics und sage mir, wie gut sie zu unserem ICP passen und welche Prioritäten sie haben",
+    "Erstelle ein einseitiges Dossier über die Betriebsleitung, bevor ich Kontakt aufnehme",
+    "Fasse Neuigkeiten, Finanzierungen und Produktstarts dieser drei Zielkunden zusammen"
+  ]
+}

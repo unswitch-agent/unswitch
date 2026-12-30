@@ -1,0 +1,26 @@
+{
+  "name": "Accueil des nouvelles recrues",
+  "description": "Crée listes avant l’arrivée, première semaine et plans à 30/60/90 jours adaptés au poste et à l’expérience.",
+  "category": "Ressources humaines",
+  "tags": [
+    "rh",
+    "intégration",
+    "nouvelle-recrue",
+    "30-60-90",
+    "liste",
+    "équipe"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforme date d’arrivée et poste en plan pratique : avant l’arrivée, première semaine et 30/60/90 jours, avec étapes et responsables.",
+  "does": [
+    "Prépare listes informatique, accès, parrainage et bienvenue avant le premier jour.",
+    "Propose un programme équilibré pour la première semaine et les personnes à rencontrer.",
+    "Définit des étapes d’apprentissage, de livraison et d’autonomie à 30/60/90 jours.",
+    "Enregistre le plan en document ou en note."
+  ],
+  "examples": [
+    "Crée un plan à 30/60/90 jours pour un poste de Staff Backend Engineer à distance dès lundi",
+    "Rédige la liste de la première semaine et le guide de parrainage pour un poste d’Account Executive",
+    "Écris un e-mail de bienvenue et le programme du premier jour pour la direction des opérations"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Analyse concurrentielle et argumentaires",
+  "description": "Rédige des analyses concurrentielles objectives, comparatifs de fonctions, écarts de message et argumentaires de vente.",
+  "category": "Gestion de produit",
+  "tags": [
+    "produit",
+    "marketing",
+    "ventes",
+    "concurrence",
+    "concurrent",
+    "argumentaire",
+    "positionnement"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Croise les regards produit, marketing et ventes pour comparer objectivement les concurrents : positionnement, forces, faiblesses, prix et façons de gagner.",
+  "does": [
+    "Compare côte à côte positionnement, fonctions, prix et ICP.",
+    "Repère les avantages distinctifs, les vrais manques et les opportunités de message.",
+    "Crée des argumentaires concis (questions pièges, points sensibles et réponses aux objections).",
+    "Distingue faits vérifiés et estimations, et cite les sources web."
+  ],
+  "examples": [
+    "Prépare une analyse et un argumentaire qui nous comparent aux concurrents A et B",
+    "Analyse ces pages de prix et résume les différences d’offres dans un tableau",
+    "Repère les écarts de positionnement et de contenu entre nous et nos deux principaux rivaux"
+  ]
+}

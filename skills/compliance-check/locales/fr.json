@@ -1,0 +1,28 @@
+{
+  "name": "Contrôle de conformité",
+  "description": "Examine une fonction, une campagne ou un processus fournisseur : manques de vie privée, de réglementation et de règles internes.",
+  "category": "Juridique et conformité",
+  "tags": [
+    "juridique",
+    "conformité",
+    "rgpd",
+    "ccpa",
+    "lgpd",
+    "vie-privée",
+    "réglementation",
+    "dpa"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Mène une revue structurée avant lancement : protection des données (RGPD, CCPA, LGPD), consentement, conservation, partage avec des tiers et approbations (pas un avis juridique).",
+  "does": [
+    "Recense flux de données personnelles ou sensibles, lieux de stockage et sous-traitants.",
+    "Signale les règles applicables (vie privée, marketing, IA, secteur) et les consentements requis.",
+    "Produit une liste de corrections par priorité et les validations requises.",
+    "Met en évidence les inconnues à soumettre à un juriste qualifié."
+  ],
+  "examples": [
+    "Contrôle la conformité de notre projet d’enregistrement des sessions",
+    "Quels points RGPD et LGPD pour cette nouvelle fonction d’export de données clients ?",
+    "Prépare une liste de conformité pour notre prochaine campagne d’e-mails"
+  ]
+}

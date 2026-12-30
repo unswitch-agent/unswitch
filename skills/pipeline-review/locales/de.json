@@ -1,0 +1,27 @@
+{
+  "name": "Pipeline-Prüfung und Prognose",
+  "description": "Prüft die Pipeline: Abdeckung, Alter der Deals, Verschiebungsrisiken, Commit- und Best-Case-Prognosen und Szenarien.",
+  "category": "Vertrieb",
+  "tags": [
+    "vertrieb",
+    "pipeline",
+    "prognose",
+    "abdeckung",
+    "quote",
+    "crm",
+    "umsatz"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Macht aus Tabelle, CSV-Export oder verbundenem CRM einen ehrlichen Check mit Abdeckungslücken, alten Deals, Prognoserisiken und Coaching-Prioritäten.",
+  "does": [
+    "Bewertet Verteilung je Phase, Quotenabdeckung, Alter und verschobene Termine.",
+    "Erstellt Commit-/Best-Case-/Pipeline-Prognosen auf Basis von Belegen.",
+    "Simuliert, was passiert, wenn große Deals rutschen, und berechnet nötigen Ersatz.",
+    "Nennt die 3–5 Deals, die diese Woche Aufmerksamkeit brauchen."
+  ],
+  "examples": [
+    "Prüfe unsere Q3-Pipeline-CSV auf Lücken, alte Deals und Terminrisiken",
+    "Entwirf meine Commit-/Best-Case-Prognose für das Leitungsgespräch morgen",
+    "Berechne unsere Quotenlücke, falls unsere zwei größten Deals ins nächste Quartal rutschen"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Guides d’exploitation",
+  "description": "Crée ou met à jour des guides reproductibles : prérequis, vérifications exactes, gestion des pannes et retour arrière.",
+  "category": "Opérations",
+  "tags": [
+    "opérations",
+    "runbook",
+    "guide",
+    "astreinte",
+    "incident",
+    "retour-arrière",
+    "procédure"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Rédige des guides concis que toute l’équipe peut suivre sous pression : contrôles préalables, étapes numérotées, validation et retour arrière.",
+  "does": [
+    "Place prérequis, accès et avertissements en tête.",
+    "Écrit des étapes numérotées sans ambiguïté, avec le résultat attendu.",
+    "Inclut pannes possibles, retour arrière et contacts d’escalade.",
+    "S’enregistre dans Notes ou en document."
+  ],
+  "examples": [
+    "Écris un guide pour relancer notre export mensuel de facturation",
+    "Transforme ces notes d’incident en guide d’astreinte avec retour arrière",
+    "Relis notre procédure de restauration et complète les vérifications manquantes"
+  ]
+}

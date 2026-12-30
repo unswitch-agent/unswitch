@@ -1,0 +1,28 @@
+{
+  "name": "Creación de contenido de marketing",
+  "description": "Redacta contenido listo para cada canal: artículos, publicaciones, boletines, landings, notas de prensa y casos de éxito.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "redacción",
+    "blog",
+    "redes-sociales",
+    "landing",
+    "caso-de-éxito",
+    "nota-de-prensa",
+    "boletín"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Adapta tema, público y pruebas a textos claros por canal, con buenos ganchos, CTA claras y consejos SEO prácticos.",
+  "does": [
+    "Aplica buenas prácticas por formato: blog, LinkedIn, landings, correos, casos de éxito y notas de prensa.",
+    "Basa lo que afirma en hechos y pruebas de clientes, no en exageraciones.",
+    "Incluye variantes de título, metadescripciones e ideas de reutilización.",
+    "Respeta tu tono de marca según Notas, instrucciones del proyecto o muestras pegadas."
+  ],
+  "examples": [
+    "Redacta un caso de éxito con estas notas de entrevista y métricas",
+    "Escribe un artículo de lanzamiento y tres variantes para LinkedIn",
+    "Crea el hero, las ventajas y las preguntas frecuentes de nuestro nuevo plan de equipo"
+  ]
+}

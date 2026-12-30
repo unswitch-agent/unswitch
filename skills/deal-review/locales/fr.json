@@ -1,0 +1,27 @@
+{
+  "name": "Revue d’affaire et plan de signature",
+  "description": "Examine une affaire en cours : manques de qualification, risques et preuves absentes, puis établit un plan de signature daté.",
+  "category": "Ventes",
+  "tags": [
+    "ventes",
+    "revue-d-affaire",
+    "meddpicc",
+    "qualification",
+    "plan-de-signature",
+    "plan-d-action",
+    "opportunité"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Examine l’affaire avec franchise (besoin, soutien interne, accès au décideur, processus et risques) et rédige un plan d’action commun à rebours jusqu’à la signature.",
+  "does": [
+    "Note la santé de l’affaire : besoin, soutien, décision, calendrier et concurrence.",
+    "Repère exactement ce qui manque pour passer à l’étape suivante.",
+    "Établit un plan d’action partageable avec le client, à rebours de la date de lancement.",
+    "Distingue engagements vérifiés, hypothèses et vœux pieux."
+  ],
+  "examples": [
+    "Examine notre affaire Acme de 120 000 $ avec ces notes et relève les manques",
+    "Établis un plan de signature à rebours d’un lancement le 30 juin",
+    "Quels sont les trois principaux risques de retard de cette affaire ?"
+  ]
+}

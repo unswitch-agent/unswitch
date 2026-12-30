@@ -1,0 +1,18 @@
+{
+  "name": "Visuels",
+  "description": "Crée graphiques interactifs, fiches de réponse, chronologies et schémas dans la discussion et en mode vocal.",
+  "category": "Visuels",
+  "about": "Permet à l’assistant d’afficher graphiques interactifs, fiches de décision et de brouillon, résumés de changements, constats sourcés et schémas dans la discussion et en mode vocal.",
+  "does": [
+    "Dessine des graphiques interactifs (lignes, moyennes mobiles, chandeliers, barres, anneaux, jauges).",
+    "Crée résumés de changements, recommandations, formulaires de décision, brouillons d’e-mail et constats sourcés.",
+    "Affiche les visuels en direct en mode vocal tout en énonçant l’essentiel.",
+    "Exporte les visuels en PDF ou en archives Markdown + SVG (.zip)."
+  ],
+  "examples": [
+    "Trace le cours d’AAPL avec les moyennes mobiles à 50 et 200 jours",
+    "Montre ce qui a changé dans mes indicateurs hebdomadaires avec une fiche ChangeSummary",
+    "Aide-moi à choisir entre ces trois options avec une fiche de recommandation"
+  ],
+  "adds": "Ajoute graphiques interactifs, fiches de réponse, chronologies et schémas, avec export PDF et ZIP."
+}

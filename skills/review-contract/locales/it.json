@@ -1,0 +1,28 @@
+{
+  "name": "Revisione dei contratti",
+  "description": "Esamina i contratti clausola per clausola rispetto alle tue regole o agli usi di mercato, segnala rischi e propone modifiche.",
+  "category": "Legale e conformità",
+  "tags": [
+    "legale",
+    "contratto",
+    "modifiche",
+    "msa",
+    "saas",
+    "responsabilità",
+    "manleva",
+    "accordo"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Esamina in modo strutturato contratti con fornitori, clienti e partner: gravità dei rischi, impatto e formulazioni alternative (non è consulenza legale).",
+  "does": [
+    "Esamina massimali, manleva, proprietà intellettuale, dati, recesso, rinnovo e pagamenti.",
+    "Confronta le clausole con le tue regole in Note/file o con riferimenti chiaramente indicati.",
+    "Classifica per gravità (VERDE / GIALLO / ROSSO) con impatto in parole semplici.",
+    "Scrive modifiche pronte da copiare e posizioni di ripiego per i legali."
+  ],
+  "examples": [
+    "Esamina questo MSA SaaS dal punto di vista del cliente e segnala le clausole rischiose",
+    "Confronta responsabilità e proprietà intellettuale con le regole nelle nostre Note",
+    "Proponi modifiche per rinnovo automatico e manleva senza limiti"
+  ]
+}

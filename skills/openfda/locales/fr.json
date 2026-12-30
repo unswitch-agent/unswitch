@@ -1,0 +1,33 @@
+{
+  "name": "openFDA : médicaments, dispositifs et aliments",
+  "description": "Interroge openFDA : notices, rappels, pénuries, effets indésirables, dispositifs médicaux et sécurité alimentaire.",
+  "category": "Recherche et santé",
+  "tags": [
+    "openfda",
+    "fda",
+    "médicament",
+    "rappel",
+    "rappel-alimentaire",
+    "dispositif",
+    "effets-indésirables",
+    "notice",
+    "ndc",
+    "pénuries",
+    "sécurité",
+    "santé",
+    "pharma"
+  ],
+  "attribution": "Adapté de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Cherche dans l’API publique openFDA notices, codes NDC, pénuries, effets indésirables et rappels, avec la lecture web intégrée d’Unswitch, sans clé API.",
+  "does": [
+    "Interroge les 8 catégories et 28 points d’accès officiels d’openFDA via web_fetch",
+    "Résume effets indésirables, rappels, pénuries, autorisations et notices",
+    "Applique les subtilités d’openFDA (.exact, dates AAAAMMJJ, NDC à tirets entre guillemets)",
+    "Cite les URL exactes d’openFDA et rappelle limites et conditions"
+  ],
+  "examples": [
+    "Donne les 10 effets indésirables les plus signalés de la metformine sur openFDA",
+    "Cherche les rappels alimentaires récents de classe I aux États-Unis",
+    "Trouve les mises en garde et la posologie de l’ibuprofène"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Sequenze di email",
+  "description": "Progetta sequenze di benvenuto, nurturing, ciclo di vita o riattivazione con testi completi, cadenza e regole di uscita.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "email",
+    "sequenza",
+    "drip",
+    "nurturing",
+    "onboarding",
+    "ciclo-di-vita"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Traccia sequenze complete: cadenza, condizioni di ingresso e uscita, varianti di oggetto, testi e parametri di successo.",
+  "does": [
+    "Pianifica evento iniziale, intervalli, diramazioni e criteri di uscita.",
+    "Scrive email complete con oggetto, anteprima, testo e una sola chiamata all’azione.",
+    "Bilancia contenuti utili e richieste commerciali per non stancare.",
+    "Consegna la sequenza in tabella o come brief Word/Markdown."
+  ],
+  "examples": [
+    "Progetta 5 email di benvenuto per passare dalla prova all’abbonamento della nostra app",
+    "Scrivi 4 email di riattivazione per iscritti inattivi alla newsletter",
+    "Pianifica una sequenza post-webinar con oggetti, tempi e regole di uscita"
+  ]
+}

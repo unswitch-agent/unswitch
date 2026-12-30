@@ -1,0 +1,34 @@
+{
+  "name": "openFDA: farmaci, dispositivi e alimenti",
+  "description": "Interroga openFDA su etichette, richiami, carenze, eventi avversi, dispositivi medici e sicurezza alimentare.",
+  "category": "Ricerca e salute",
+  "tags": [
+    "openfda",
+    "fda",
+    "farmaco",
+    "medicinale",
+    "richiamo",
+    "richiamo-alimentare",
+    "dispositivo",
+    "eventi-avversi",
+    "etichetta",
+    "ndc",
+    "carenze",
+    "sicurezza",
+    "salute",
+    "pharma"
+  ],
+  "attribution": "Adattato da Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Cerca nell’API pubblica openFDA etichette, codici NDC, carenze, eventi avversi e richiami con la lettura web integrata di Unswitch, senza chiave API.",
+  "does": [
+    "Interroga le 8 categorie e i 28 endpoint ufficiali di openFDA con web_fetch",
+    "Riassume eventi avversi, richiami, carenze, approvazioni ed etichette",
+    "Gestisce le particolarità di openFDA (.exact, date AAAAMMGG, NDC tra virgolette)",
+    "Cita gli URL esatti di openFDA e ricorda limiti e condizioni d’uso"
+  ],
+  "examples": [
+    "Mostra le 10 reazioni avverse più segnalate per la metformina su openFDA",
+    "Cerca i richiami alimentari recenti di Classe I negli Stati Uniti",
+    "Trova avvertenze e dosaggio dell’ibuprofene"
+  ]
+}

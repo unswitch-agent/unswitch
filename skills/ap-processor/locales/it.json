@@ -1,0 +1,26 @@
+{
+  "name": "Fatture fornitori da pagare",
+  "description": "Estrae i dati delle fatture fornitori, classifica le spese, trova duplicati o anomalie e prepara un calendario di pagamento per priorità.",
+  "category": "Piccole imprese",
+  "tags": [
+    "piccole-imprese",
+    "fatture",
+    "contabilità-fornitori",
+    "spese",
+    "fornitori",
+    "pagamenti"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Trasforma fatture in PDF o testo, ricevute via email o elenchi fornitori in una coda di pagamento verificata e codificata, trovando duplicati, rincari insoliti e scadenze per sconti.",
+  "does": [
+    "Estrae fornitore, numero, data fattura, scadenza, voci, imposte e totale.",
+    "Segnala possibili duplicati, ordini o approvazioni mancanti e importi insoliti.",
+    "Classifica le spese in modo coerente e ordina i pagamenti per scadenza e impatto sulla cassa.",
+    "Produce una tabella dei pagamenti o una cartella Excel pronta da verificare."
+  ],
+  "examples": [
+    "Estrai e classifica le fatture nella mia cartella condivisa in un calendario pagamenti Excel",
+    "Controlla l’elenco fornitori del mese per numeri duplicati o aumenti insoliti",
+    "Ordina queste 14 fatture non pagate per scadenza e sconti per pagamento anticipato"
+  ]
+}

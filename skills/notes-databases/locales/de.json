@@ -1,0 +1,28 @@
+{
+  "name": "Notiz-Tracker und Obsidian Bases",
+  "description": "Erstellt strukturierte Tracker und Tabellen in Integrierten Notizen oder Obsidian-Bases-Ansichten (YAML) in Vault-Notizen.",
+  "category": "Notizen und Wissen",
+  "tags": [
+    "bases",
+    "obsidian-bases",
+    "tracker",
+    "datenbank",
+    "tabelle",
+    "kanban",
+    "notizen",
+    "obsidian"
+  ],
+  "attribution": "Basiert auf Obsidian Skills by Steph Ango (MIT)",
+  "about": "Überträgt Obsidian Bases, damit Sie Projekte, Leselisten, Aufgaben und Sammlungen als Markdown-Tracker in Integrierten Notizen oder als YAML-Blöcke im Obsidian-Vault ordnen können.",
+  "does": [
+    "Baut Index- und Statustabellen mit Frontmatter über notes_write (auf Wunsch Excel-Export mit create_spreadsheet).",
+    "Schreibt gültige ```base-YAML-Blöcke in .md-Notizen: Filter, Formeln, Tabellen-/Karten-/Listen-/Kanban-Ansichten, Sortierung und Summen.",
+    "Beachtet YAML-Anführung, Duration-Rechnung und note.*-Eigenschaften, damit Ansichten sauber erscheinen.",
+    "Hält die Dateiregeln von Unswitch ein (Base-Blöcke in .md-Notizen statt .base-Dateien)."
+  ],
+  "examples": [
+    "Erstelle eine Leseliste in meinen Notizen mit Status, Autor und Bewertung",
+    "Erstelle eine Kanban- und Tabellenansicht in Projects/Dashboard.md, gruppiert nach Status",
+    "Richte einen Aufgaben-Tracker mit Überfällig-Formeln für meinen Obsidian-Vault ein"
+  ]
+}

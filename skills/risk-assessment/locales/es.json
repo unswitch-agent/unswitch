@@ -1,0 +1,26 @@
+{
+  "name": "Registro de riesgos operativos",
+  "description": "Identifica, puntúa y sigue riesgos operativos con probabilidad, impacto, responsables, señales tempranas y mitigación.",
+  "category": "Operaciones",
+  "tags": [
+    "operaciones",
+    "riesgo",
+    "registro-de-riesgos",
+    "mitigación",
+    "continuidad",
+    "planificación"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Crea y mantiene registros prácticos para lanzamientos, migraciones, suministro u operaciones, con mitigaciones concretas y desencadenantes.",
+  "does": [
+    "Saca a la luz riesgos técnicos, operativos, de proveedores, personas y plazos.",
+    "Puntúa cada riesgo por probabilidad e impacto para priorizar.",
+    "Define prevención, planes de contingencia, señales y responsables.",
+    "Exporta una tabla clara o un seguimiento en Excel."
+  ],
+  "examples": [
+    "Crea un registro de riesgos para la mudanza del almacén",
+    "¿Qué puede salir mal en el cambio del sistema de facturación? Puntúa cada riesgo",
+    "Convierte estas inquietudes en una tabla de riesgos con responsables y señales"
+  ]
+}

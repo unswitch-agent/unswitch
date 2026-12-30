@@ -1,0 +1,14 @@
+{
+  "name": "Slack-DM",
+  "category": "Nachrichten",
+  "description": "Verbindet eine eigene Slack-DM nur für die Inhaberperson über Socket Mode. Prüfungen bleiben in Unswitch.",
+  "about": "Getrennt vom Slack-Konnektor. Nutzt Bot- und App-Token, die der Broker verwahrt, mit ausgehendem Socket Mode. Nur die gekoppelte DM der Inhaberperson kann einen neuen eingeschränkten Chat starten.",
+  "does": [
+    "Empfängt neue, originale DMs der ausdrücklich hinterlegten Slack-Nutzer-ID der Inhaberperson.",
+    "Sendet allgemeine Prüfhinweise und auf Weitergabe geprüfte Antworten, ohne Linkvorschau."
+  ],
+  "examples": [
+    "Starte eine private Aufgabe per Slack-DM, solange dieser Computer wach ist."
+  ],
+  "adds": "Keine stillschweigenden Berechtigungen, kein Durchsuchen des Workspace, keine Genehmigungen über Slack."
+}

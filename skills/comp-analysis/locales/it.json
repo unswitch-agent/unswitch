@@ -1,0 +1,27 @@
+{
+  "name": "Analisi delle retribuzioni",
+  "description": "Analizza fasce retributive, compa-ratio, posizione di mercato e scenari di maturazione delle azioni.",
+  "category": "Risorse umane",
+  "tags": [
+    "risorse-umane",
+    "retribuzione",
+    "stipendio",
+    "azioni",
+    "fasce",
+    "confronto",
+    "pacchetto"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Confronta la retribuzione totale (base, bonus, azioni, compa-ratio ed equità interna) a partire dalle tue fasce o da dati di mercato.",
+  "does": [
+    "Calcola compa-ratio, posizione nella fascia e retribuzione totale annua.",
+    "Modella assegnazioni di azioni (RSU o opzioni) per piani di maturazione e valutazioni.",
+    "Confronta aspettative dei candidati o stipendi attuali con le fasce interne.",
+    "Esporta tabelle chiare in chat o in Excel."
+  ],
+  "examples": [
+    "Confronta queste due offerte per Senior PM con base, bonus e RSU su 4 anni",
+    "Calcola i compa-ratio da questo CSV e segnala rischi di appiattimento salariale",
+    "Modella tre scenari di opzioni per una persona nel team tecnico fondatore"
+  ]
+}

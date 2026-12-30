@@ -1,0 +1,27 @@
+{
+  "name": "Colloqui e schede di valutazione",
+  "description": "Progetta percorsi di colloquio strutturati con domande comportamentali, approfondimenti e griglie di punteggio.",
+  "category": "Risorse umane",
+  "tags": [
+    "risorse-umane",
+    "assunzione",
+    "colloquio",
+    "scheda",
+    "griglia",
+    "selezione",
+    "domande"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Crea guide coerenti e attente ai pregiudizi, legate alle competenze del ruolo, per valutare tutti su criteri osservabili.",
+  "does": [
+    "Distribuisce i requisiti in fasi distinte senza domande ripetute.",
+    "Scrive domande comportamentali con approfondimenti e segnali forti e deboli.",
+    "Crea schede pronte per il confronto del gruppo di selezione.",
+    "Raccoglie tutto in un documento Word/PDF o una nota."
+  ],
+  "examples": [
+    "Crea un piano di 4 colloqui e una scheda per un ruolo di Senior Product Designer",
+    "Scrivi domande e griglie per un primo ruolo da Engineering Manager",
+    "Crea una guida di 45 minuti per il colloquio tecnico da questa descrizione"
+  ]
+}

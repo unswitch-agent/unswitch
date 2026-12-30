@@ -1,0 +1,31 @@
+{
+  "name": "ClinicalTrials.gov-Suche",
+  "description": "Durchsucht ClinicalTrials.gov v2 nach rekrutierenden Studien, Einschlusskriterien, Phasen, Orten, Sponsoren und Studiendetails.",
+  "category": "Forschung und Gesundheit",
+  "tags": [
+    "klinische-studien",
+    "clinicaltrials",
+    "nct",
+    "studien",
+    "rekrutierung",
+    "eignung",
+    "phase",
+    "medizin",
+    "gesundheit",
+    "forschung",
+    "pharma"
+  ],
+  "attribution": "Basiert auf Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Fragt die öffentliche REST-API v2 von ClinicalTrials.gov ab, filtert Studien nach Krankheit, Intervention, Status, Phase, Alter oder Ort und zeigt Kriterien und Protokolle, ohne API-Schlüssel.",
+  "does": [
+    "Sucht rekrutierende und abgeschlossene Studien über die API v2 mit web_fetch",
+    "Prüft die Trefferzahl, bevor kompakte Studienlisten durchgeblättert werden",
+    "Ruft Zusammenfassung und Einschlusskriterien einer Studie per NCT-ID ab",
+    "Verlinkt jede genannte Studie mit ClinicalTrials.gov und erfindet nie NCT-IDs oder Kriterien"
+  ],
+  "examples": [
+    "Finde rekrutierende Phase-3-Studien zu Mukoviszidose bei Kindern",
+    "Zeige die Einschlusskriterien für NCT04886804",
+    "Zähle rekrutierende Diabetes-Studien in New York"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Tableaux visuels et cartes mentales",
+  "description": "Crée et modifie des tableaux JSON Canvas pour Obsidian et dossiers partagés, ou cartes mentales et plans pour les Notes intégrées.",
+  "category": "Notes et connaissances",
+  "tags": [
+    "canvas",
+    "json-canvas",
+    "carte-mentale",
+    "organigramme",
+    "schéma",
+    "obsidian",
+    "notes",
+    "visuel"
+  ],
+  "attribution": "Adapté de Obsidian Skills by Steph Ango (MIT)",
+  "about": "Écrit des fichiers JSON Canvas 1.0 (.canvas) valides, avec nœuds, groupes et liens, dans un coffre Obsidian ou un dossier modifiable, et s’adapte en cartes mentales Markdown ou visuels avec les Notes intégrées.",
+  "does": [
+    "Construit des fichiers .canvas valides : identifiants hexadécimaux uniques de 16 caractères, espacement, groupes et liens vérifiés.",
+    "Respecte les règles de sécurité d’Unswitch (nœuds texte, fichier et groupe seulement ; ni liens externes ni scripts).",
+    "S’adapte aux Notes intégrées avec des cartes mentales Markdown via notes_write (et show_visual si activé).",
+    "Vérifie structure JSON, échappements et coordonnées avant d’écrire."
+  ],
+  "examples": [
+    "Crée une carte mentale .canvas du lancement T3 dans mon coffre Obsidian",
+    "Représente notre parcours d’accueil produit et enregistre un plan dans mes Notes intégrées",
+    "Ajoute un groupe d’étape et des nœuds liés à mon fichier Roadmap.canvas"
+  ]
+}

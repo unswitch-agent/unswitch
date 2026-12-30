@@ -1,0 +1,27 @@
+{
+  "name": "Verifica del tono di marca",
+  "description": "Confronta le bozze con tono di marca, guida di stile e messaggi chiave, segnalando le differenze con correzioni prima/dopo.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "marca",
+    "tono",
+    "guida-di-stile",
+    "editing",
+    "testi",
+    "revisione"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Confronta bozze di marketing, testi web o annunci con le linee guida di marca (da Note, documenti condivisi o regole incollate) e fornisce le righe riscritte.",
+  "does": [
+    "Valuta tono, lessico, chiarezza, adeguatezza al pubblico e termini vietati secondo la guida di marca.",
+    "Ordina le differenze per gravità (da correggere o da rifinire) per verifiche rapide.",
+    "Fornisce riscritture prima/dopo concrete invece di critiche astratte.",
+    "Consegna una versione rivista pronta da pubblicare."
+  ],
+  "examples": [
+    "Verifica questo annuncio di prodotto con la guida di marca nelle mie Note",
+    "Asciuga il testo di questa landing page: sicuro, semplice e senza frasi fatte",
+    "Controlla che queste cinque email di benvenuto abbiano tono e termini coerenti"
+  ]
+}

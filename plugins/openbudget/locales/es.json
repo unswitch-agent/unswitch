@@ -1,0 +1,30 @@
+{
+  "name": "OpenBudget",
+  "category": "Finanzas",
+  "description": "Consulta saldos, movimientos bancarios e inversiones.",
+  "tags": [
+    "banco",
+    "movimientos",
+    "cuentas",
+    "gastos",
+    "saldos",
+    "presupuesto",
+    "inversiones",
+    "corretaje",
+    "posiciones"
+  ],
+  "about": "Vincula tus cuentas en OpenBudget e inicia sesión aquí. OpenBudget admite entidades de EE. UU. y requiere suscripción tras la prueba.",
+  "does": [
+    "Lista cuentas y saldos de tus bancos y tarjetas vinculados.",
+    "Lee movimientos de una cuenta o de varias. Puedes pedir un período concreto.",
+    "Con Investor, lee posiciones, actividad y categorías de inversiones vinculadas y activos añadidos a mano.",
+    "Pregunta antes de cada lectura por defecto. Puedes permitir cuentas e inversiones por separado."
+  ],
+  "examples": [
+    "¿Qué cuentas bancarias tengo vinculadas?",
+    "Muestra los movimientos de mi cuenta corriente de la semana pasada.",
+    "¿Qué posiciones tengo en mis cuentas de inversión?",
+    "Muestra mis operaciones y dividendos del mes pasado."
+  ],
+  "adds": "Acceso de solo lectura. Este plugin no puede cambiar datos, hacer operaciones ni mover dinero."
+}

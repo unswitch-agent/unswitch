@@ -1,0 +1,27 @@
+{
+  "name": "Statusberichte",
+  "description": "Erstellt Projekt- und Betriebsberichte mit Ampelstatus, KPIs, Meilensteinen, Risiken und nötigen Entscheidungen.",
+  "category": "Betrieb",
+  "tags": [
+    "betrieb",
+    "status",
+    "bericht",
+    "ampel",
+    "kpis",
+    "leitung",
+    "meilensteine"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Verdichtet Projektstände, Termine und Teamnotizen zu einem knappen Bericht in Grün/Gelb/Rot über Fortschritt, Risiken und Entscheidungen.",
+  "does": [
+    "Beginnt mit Status Grün / Gelb / Rot und zwei Sätzen Zusammenfassung.",
+    "Verfolgt Meilensteine (Plan/Ist), KPI-Trends und Teilprojekte.",
+    "Zeigt Blocker, Risiken mit Verantwortlichen und nötige Entscheidungen.",
+    "Passt für E-Mail, Chat, Folien oder Berichte."
+  ],
+  "examples": [
+    "Schreibe aus diesen Notizen den Wochenbericht zur ERP-Migration",
+    "Fasse diese drei Teilprojekte in einer Ampelübersicht zusammen",
+    "Mach aus unseren Q2-Kennzahlen einen knappen Monatsbericht"
+  ]
+}

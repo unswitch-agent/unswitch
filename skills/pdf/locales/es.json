@@ -1,0 +1,31 @@
+{
+  "name": "Documentos PDF (.pdf)",
+  "description": "Rellena formularios PDF conservando el diseño. Lee, crea, une y divide PDF.",
+  "category": "Documentos y diseño",
+  "tags": [
+    "pdf",
+    "documento",
+    "extraer",
+    "tablas",
+    "formularios",
+    "rellenar",
+    "unir",
+    "dividir",
+    "informe"
+  ],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Unswitch lee y rellena PDF en un entorno aislado sin conexión. Devuelve una copia descargable y no cambia el original.",
+  "does": [
+    "Lee los PDF adjuntos y recorre los largos con read_chat_file.",
+    "Lee PDF de carpetas compartidas y iCloud Drive con files_read e icloud_drive_read, sin conexión.",
+    "Genera PDF limpios con create_document en formato «pdf».",
+    "Rellena campos interactivos y añade texto en los huecos impresos de las páginas originales.",
+    "Guía para unir, dividir, girar y poner marcas de agua en run_code.",
+    "Mantiene los PDF pasivos (sin JavaScript, Launch, OpenAction ni XFA)."
+  ],
+  "examples": [
+    "Crea un resumen en PDF de esta propuesta de proyecto",
+    "Extrae las tablas de la factura PDF del T4 de mi carpeta compartida a Excel",
+    "Rellena el formulario PDF adjunto y conserva su formato"
+  ]
+}

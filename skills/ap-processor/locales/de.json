@@ -1,0 +1,26 @@
+{
+  "name": "Lieferantenrechnungen",
+  "description": "Liest Lieferantenrechnungen aus, ordnet Ausgaben zu, erkennt Dubletten und Auffälligkeiten und erstellt einen priorisierten Zahlungsplan.",
+  "category": "Kleine Unternehmen",
+  "tags": [
+    "kleinunternehmen",
+    "rechnungen",
+    "kreditoren",
+    "ausgaben",
+    "lieferanten",
+    "zahlungen"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Macht aus PDF- oder Textrechnungen, E-Mail-Belegen oder Kreditorenlisten eine geprüfte, kontierte Zahlungsliste und findet Dubletten, Preissprünge und Skontofristen.",
+  "does": [
+    "Liest Lieferant, Rechnungsnummer, Rechnungs- und Fälligkeitsdatum, Positionen, Steuer und Summe aus.",
+    "Meldet mögliche Dubletten, fehlende Bestellungen oder Freigaben und ungewöhnliche Betragssprünge.",
+    "Ordnet Ausgaben einheitlich zu und priorisiert Zahlungen nach Fälligkeit und Liquidität.",
+    "Liefert eine prüffertige Zahlungstabelle oder Excel-Mappe."
+  ],
+  "examples": [
+    "Lies die Rechnungen in meinem freigegebenen Ordner aus und erstelle einen Excel-Zahlungsplan",
+    "Prüfe die Kreditorenliste dieses Monats auf doppelte Rechnungsnummern oder ungewöhnliche Erhöhungen",
+    "Priorisiere diese 14 offenen Rechnungen nach Fälligkeit und Skonto"
+  ]
+}

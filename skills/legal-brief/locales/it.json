@@ -1,0 +1,27 @@
+{
+  "name": "Briefing legale e stato dei fornitori",
+  "description": "Compila briefing legali strutturati: riepilogo quotidiano, ricerca su un tema, stato dei contratti con fornitori o incidenti.",
+  "category": "Legale e conformità",
+  "tags": [
+    "legale",
+    "briefing",
+    "fornitore",
+    "contratti",
+    "rinnovi",
+    "riepilogo",
+    "incidente"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Riunisce email, note, contratti ed eventi pertinenti (o contesto incollato) in un briefing legale conciso con questioni aperte, scadenze di rinnovo e prossimi passi.",
+  "does": [
+    "Compone riepiloghi quotidiani, briefing tematici o stato dei contratti con i fornitori.",
+    "Segue rinnovi, termini di preavviso, DPA/NDA mancanti e approvazioni aperte.",
+    "Separa i fatti verificati dalle domande da confermare con un legale.",
+    "Consegna una sintesi concisa o un documento da scaricare."
+  ],
+  "examples": [
+    "Riassumi lo stato dei contratti attivi e dei rinnovi con Acme Corp",
+    "Prepara un breve briefing legale su queste tre controversie contrattuali",
+    "Scrivi un briefing interno sull’incidente legale da questa cronologia"
+  ]
+}

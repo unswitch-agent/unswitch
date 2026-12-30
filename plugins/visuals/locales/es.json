@@ -1,0 +1,18 @@
+{
+  "name": "Visuales",
+  "description": "Crea gráficos interactivos, tarjetas de respuesta, cronologías y diagramas en el chat y en el modo de voz.",
+  "category": "Visuales",
+  "about": "Permite al asistente mostrar gráficos interactivos, tarjetas de decisión y borrador, resúmenes de cambios, hallazgos con fuentes y diagramas en el chat y en el modo de voz.",
+  "does": [
+    "Dibuja gráficos interactivos (líneas, medias móviles, velas, barras, anillos, indicadores).",
+    "Crea resúmenes de cambios, recomendaciones, formularios de decisión, borradores de correo y hallazgos con fuentes.",
+    "Muestra los visuales en vivo en el modo de voz mientras dice lo esencial.",
+    "Exporta los visuales como PDF o archivos Markdown + SVG (.zip)."
+  ],
+  "examples": [
+    "Grafica el precio de AAPL con medias móviles de 50 y 200 días",
+    "Muestra qué cambió en mis métricas semanales con una tarjeta ChangeSummary",
+    "Ayúdame a elegir entre estas tres opciones con una tarjeta de recomendación"
+  ],
+  "adds": "Añade gráficos interactivos, tarjetas de respuesta, cronologías y diagramas con exportación a PDF y ZIP."
+}

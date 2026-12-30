@@ -1,0 +1,27 @@
+{
+  "name": "Feuille de route : plan et points",
+  "description": "Crée, repriorise et communique des feuilles de route Maintenant/Ensuite/Plus tard ou par trimestre, avec des arbitrages explicites.",
+  "category": "Gestion de produit",
+  "tags": [
+    "produit",
+    "feuille-de-route",
+    "priorités",
+    "rice",
+    "stratégie",
+    "planification",
+    "pm"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Aide à structurer la feuille de route, comparer les initiatives, cartographier les dépendances et expliquer les changements de priorité.",
+  "does": [
+    "Classe les initiatives en Maintenant / Ensuite / Plus tard ou par thème trimestriel.",
+    "Applique des arbitrages clairs (impact, confiance, effort, stratégie).",
+    "Montre dépendances, limites de capacité et ce qui recule quand du travail s’ajoute.",
+    "Crée résumés, tableaux ou présentations adaptés au public."
+  ],
+  "examples": [
+    "Aide-moi à revoir la feuille de route T3 après une demande SSO urgente",
+    "Transforme ces 12 idées en feuille de route Maintenant/Ensuite/Plus tard",
+    "Rédige un point pour la direction : livré, repoussé et pourquoi"
+  ]
+}

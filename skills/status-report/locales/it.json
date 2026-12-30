@@ -1,0 +1,27 @@
+{
+  "name": "Report di avanzamento",
+  "description": "Genera report di progetto e operativi con semaforo, KPI, tappe, rischi e decisioni necessarie.",
+  "category": "Operazioni",
+  "tags": [
+    "operazioni",
+    "stato",
+    "report",
+    "semaforo",
+    "kpi",
+    "direzione",
+    "tappe"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Condensa aggiornamenti, scadenze e note del team in un report Verde/Giallo/Rosso su progressi, rischi e decisioni.",
+  "does": [
+    "Inizia con lo stato Verde / Giallo / Rosso e due frasi di sintesi.",
+    "Segue tappe (previsto/effettivo), tendenze KPI e filoni di lavoro.",
+    "Evidenzia blocchi, rischi con responsabili e decisioni necessarie.",
+    "Si adatta a email, chat, diapositive o report."
+  ],
+  "examples": [
+    "Scrivi il report settimanale della migrazione ERP da questi appunti",
+    "Riassumi questi tre filoni in un unico quadro di stato",
+    "Trasforma i dati operativi del Q2 in un report mensile conciso"
+  ]
+}

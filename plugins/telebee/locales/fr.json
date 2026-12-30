@@ -1,0 +1,16 @@
+{
+  "name": "Telebee",
+  "category": "Messagerie",
+  "description": "Passe des appels, règle la réponse aux appels entrants et alerte sur les appels, avec des droits de consultation limités.",
+  "about": "Connectez-vous avec Telebee OAuth (recommandé) ou une clé API. Appels sortants, modifications et réponses en direct exigent toujours une approbation.",
+  "does": [
+    "Prépare et passe des appels sortants structurés après une vérification unique dans l’application.",
+    "Règle les consignes de réponse par groupe de contacts et alerte sur les appels reçus.",
+    "Consultations en direct facultatives, en lecture seule (disponibilités de l’agenda et notes intégrées choisies), désactivées par défaut."
+  ],
+  "examples": [
+    "Appelle Example Dental pour savoir s’il y a de la place vendredi après-midi.",
+    "Configure Telebee pour répondre aux appels et prendre des messages clairs."
+  ],
+  "adds": "Aucun port ouvert. Les consultations en direct sont désactivées par défaut et respectent strictement vos Connexions et autorisations enregistrées."
+}

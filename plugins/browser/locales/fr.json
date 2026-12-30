@@ -1,0 +1,19 @@
+{
+  "name": "Navigateur isolé",
+  "description": "Navigateur Chromium interactif dans une VM jetable pour applications JS, formulaires et sites à connexion ou contrôle en direct.",
+  "category": "Web",
+  "about": "Le Navigateur isolé chiffre les cookies et données de sites pour vous garder connecté aux sites approuvés. Gérez-les dans Réglages → Navigateur.",
+  "does": [
+    "Exécute Chromium sans fenêtre, avec sa propre isolation Linux, dans une VM Gondolin jetable en lecture seule.",
+    "Diffuse une vue supervisée en direct sur ordinateur et mobile, avec prise de contrôle, pause de présence et arrêt immédiat.",
+    "Approuvez les actions courantes pour une session ou enregistrez-les pour un site. Autorisez les ressources tierces séparément.",
+    "Applique à chaque requête les protections web des connecteurs et les blocages des Règles web.",
+    "Joignez des fichiers avec approbation et remplissez vous-même les identifiants enregistrés pendant la prise de contrôle."
+  ],
+  "examples": [
+    "Ouvre https://example.com dans le navigateur isolé et examine le tableau à filtres interactifs",
+    "Utilise un calculateur de tarifs public qui exige JavaScript et résume les résultats",
+    "Ouvre une page publique de recherche de réservations et passe-moi la main si une vérification anti-robot apparaît"
+  ],
+  "adds": "Ajoute des outils browser_* supervisés pour les applications web interactives et les sites exigeant connexion ou prise de contrôle."
+}

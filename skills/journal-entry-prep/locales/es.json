@@ -1,0 +1,28 @@
+{
+  "name": "Preparación de asientos contables",
+  "description": "Prepara asientos cuadrados de devengos, prepagos, amortizaciones, nóminas y ajustes de ingresos, con documentación.",
+  "category": "Finanzas y contabilidad",
+  "tags": [
+    "finanzas",
+    "asiento-contable",
+    "devengos",
+    "amortización",
+    "prepago",
+    "contabilidad",
+    "debe",
+    "haber"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Redacta debe, haber, marcas de reversión y justificaciones listas para auditoría, en asientos recurrentes y de cierre.",
+  "does": [
+    "Redacta asientos cuadrados de devengos, prepagos, amortización y nóminas.",
+    "Verifica que debe y haber cuadren, fechas y reversiones automáticas.",
+    "Documenta supuestos y pruebas para el visto bueno.",
+    "Exporta los asientos a tablas Markdown o Excel con create_spreadsheet."
+  ],
+  "examples": [
+    "Prepara el asiento mensual del software prepagado con este calendario",
+    "Redacta un devengo de 18 500 $ por servicios legales no facturados del T3",
+    "Calcula la amortización lineal mensual y crea el asiento"
+  ]
+}

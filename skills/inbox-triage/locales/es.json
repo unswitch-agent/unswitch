@@ -1,0 +1,24 @@
+{
+  "name": "Clasificar la bandeja de entrada",
+  "description": "Separa el correo nuevo en lo que necesita respuesta, lo que puede esperar y lo que es solo para leer.",
+  "category": "Productividad y comunicación",
+  "tags": [
+    "correo",
+    "bandeja-de-entrada",
+    "buzón",
+    "clasificación",
+    "respuestas"
+  ],
+  "about": "Una rutina para despachar rápido la bandeja de entrada. En vez de una lista larga de asuntos, tres grupos cortos, con el motivo y un siguiente paso para los que te necesitan.",
+  "does": [
+    "Lee tu correo sin leer y reciente. No abre adjuntos si no lo pides.",
+    "Agrupa los mensajes: necesita respuesta, puede esperar y solo para leer.",
+    "En cada mensaje por responder dice quién espera, qué pidió y para cuándo.",
+    "Ofrece redactar respuestas. Nada se envía, archiva ni elimina sin tu visto bueno."
+  ],
+  "examples": [
+    "Clasifica mi bandeja de entrada",
+    "¿Qué tengo que responder hoy?",
+    "Clasifica el correo de esta mañana y redacta las dos respuestas más urgentes"
+  ]
+}

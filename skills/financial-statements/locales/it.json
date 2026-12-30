@@ -1,0 +1,26 @@
+{
+  "name": "Bilanci e rendiconti",
+  "description": "Prepara conti economici, stati patrimoniali e rendiconti finanziari con confronti tra periodi e commenti agli scostamenti.",
+  "category": "Finanza e contabilità",
+  "tags": [
+    "finanza",
+    "conto-economico",
+    "stato-patrimoniale",
+    "flusso-di-cassa",
+    "gaap",
+    "rendicontazione"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Struttura bilanci allineati ai GAAP da bilanci di verifica, fogli o contabilità collegata, con subtotali, confronti tra periodi e commento direzionale.",
+  "does": [
+    "Crea conto economico, stato patrimoniale e flussi di cassa da file o dati contabili.",
+    "Calcola margini, variazioni e confronti tra budget e consuntivo.",
+    "Verifica le quadrature (attività = passività + patrimonio netto, utile verso flussi di cassa).",
+    "Produce relazioni Word/PDF o cartelle Excel con create_document e create_spreadsheet."
+  ],
+  "examples": [
+    "Crea il conto economico del Q3 con gli scostamenti da questo bilancio di verifica CSV",
+    "Confronta gli stati patrimoniali di Q2 e Q3 con note sugli indici chiave",
+    "Scrivi una sintesi finanziaria dai nostri conti economici mensili"
+  ]
+}

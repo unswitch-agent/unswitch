@@ -1,0 +1,29 @@
+{
+  "name": "Attività e liste di cose da fare",
+  "description": "Scrive, sistema e riorganizza elenchi nel formato letto dalla pagina Attività e trasforma email, eventi e note in attività.",
+  "category": "Produttività e comunicazione",
+  "tags": [
+    "attività",
+    "cose-da-fare",
+    "checklist",
+    "scadenze",
+    "impegni",
+    "azioni",
+    "follow-up",
+    "note"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Insegna all’assistente il formato che Attività, Note e Obsidian capiscono, così ogni attività appare con data, gruppo e stato. Può convertire un elenco esistente e trovare attività in posta, calendario e note.",
+  "does": [
+    "Scrive attività come caselle con scadenze e gruppi, nella nota mostrata dalla pagina Attività.",
+    "Propone di sistemare elenchi senza caselle o date e mostra la nuova versione prima di cambiare la nota.",
+    "Trova impegni e richieste in email, eventi e note, e aggiunge quelli che scegli.",
+    "Collega un’attività alla sua email, così la pagina Attività può aprirla.",
+    "Dice cosa è in ritardo, cosa scade e chi stai aspettando."
+  ],
+  "examples": [
+    "Cosa devo fare oggi e cosa sto aspettando?",
+    "Sistema la nota delle cose da fare perché funzioni nella pagina Attività",
+    "Trova le attività nelle email della settimana e aggiungi quelle che scelgo"
+  ]
+}

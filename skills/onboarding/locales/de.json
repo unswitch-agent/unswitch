@@ -1,0 +1,26 @@
+{
+  "name": "Einarbeitung neuer Mitarbeitender",
+  "description": "Erstellt Checklisten vor dem Start, Pläne für die erste Woche und 30/60/90-Tage-Pläne passend zu Rolle und Erfahrung.",
+  "category": "Personalwesen",
+  "tags": [
+    "personal",
+    "einarbeitung",
+    "neueinstellung",
+    "30-60-90",
+    "checkliste",
+    "team"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Macht aus Startdatum und Rolle einen praktischen Plan für Vorbereitung, erste Woche und 30/60/90 Tage mit Meilensteinen und Verantwortlichen.",
+  "does": [
+    "Erstellt vor dem ersten Tag Listen für IT, Zugänge, Patenschaft und Begrüßung.",
+    "Entwirft einen ausgewogenen Plan für die erste Woche und wichtige Kontakte.",
+    "Legt konkrete Lern-, Liefer- und Verantwortungsziele für 30/60/90 Tage fest.",
+    "Speichert den Plan als Dokument oder Notiz."
+  ],
+  "examples": [
+    "Erstelle einen 30/60/90-Tage-Plan für eine Remote-Stelle als Staff Backend Engineer ab Montag",
+    "Entwirf eine Checkliste für die erste Woche und einen Paten-Leitfaden für Account Executive",
+    "Schreibe eine Willkommens-E-Mail und den Ablauf des ersten Tages für die neue Betriebsleitung"
+  ]
+}

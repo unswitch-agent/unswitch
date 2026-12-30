@@ -1,0 +1,27 @@
+{
+  "name": "Nutzerforschung auswerten",
+  "description": "Verdichtet Interviews, Umfragen und Kundenfeedback zu Themen, Häufigkeiten, belegten Zitaten und priorisierten Empfehlungen.",
+  "category": "Produktmanagement",
+  "tags": [
+    "produkt",
+    "forschung",
+    "interviews",
+    "feedback",
+    "ux",
+    "erkenntnisse",
+    "discovery"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Verdichtet Transkripte, Support-Protokolle oder Umfragen zu belegten Themen und trennt wiederkehrende Muster von lauten Einzelfällen.",
+  "does": [
+    "Gruppiert Notizen zu Themen mit Häufigkeit und Segmenten.",
+    "Bewahrt wörtliche Zitate mit Quelle und erfindet nie welche.",
+    "Trennt geäußerte Wünsche von eigentlichen Bedürfnissen und Ursachen.",
+    "Übersetzt Erkenntnisse in priorisierte Empfehlungen und offene Fragen."
+  ],
+  "examples": [
+    "Werte diese 8 Kundeninterviews nach Themen und Empfehlungen aus",
+    "Analysiere diese CSV mit 200 NPS-Kommentaren nach Segment und Problem",
+    "Erstelle eine einseitige Auswertung unserer Onboarding-Tests für die Leitung"
+  ]
+}

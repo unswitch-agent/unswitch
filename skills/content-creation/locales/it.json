@@ -1,0 +1,28 @@
+{
+  "name": "Creazione di contenuti marketing",
+  "description": "Scrive contenuti pronti per ogni canale: articoli, post, newsletter, landing page, comunicati e casi di studio.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "copywriting",
+    "blog",
+    "social",
+    "landing-page",
+    "caso-di-studio",
+    "comunicato-stampa",
+    "newsletter"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Adatta argomento, pubblico e prove in testi nitidi per ogni canale, con aperture forti, CTA chiare e consigli SEO pratici.",
+  "does": [
+    "Applica le buone pratiche di ogni formato: blog, LinkedIn, landing page, email, casi di studio e comunicati.",
+    "Fonda le affermazioni su fatti e prove dei clienti, non su slogan vuoti.",
+    "Include varianti di titolo, meta description e idee di riuso.",
+    "Rispetta il tono di marca da Note, istruzioni di progetto o esempi incollati."
+  ],
+  "examples": [
+    "Scrivi un caso di studio da questi appunti di intervista e dati",
+    "Scrivi un articolo di lancio e tre varianti per LinkedIn",
+    "Crea hero, vantaggi e FAQ per la landing page del nuovo piano team"
+  ]
+}

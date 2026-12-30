@@ -1,0 +1,28 @@
+{
+  "name": "Liquiditätsübersicht",
+  "description": "Erstellt eine 30/60/90-Tage-Liquiditätsprognose für kleine Unternehmen mit Zeitspannen, Reichweite und benannten Engpasswarnungen.",
+  "category": "Kleine Unternehmen",
+  "tags": [
+    "kleinunternehmen",
+    "liquidität",
+    "reichweite",
+    "prognose",
+    "gehaltslauf",
+    "debitoren",
+    "kreditoren",
+    "kmu"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Führt Anfangsbestand, erwartete Eingänge, fällige Rechnungen und Fixkosten aus CSVs, Tabellen oder verbundener Buchhaltung zu einem klaren 30/60/90-Tage-Ausblick zusammen.",
+  "does": [
+    "Ermittelt zuerst den echten Anfangsbestand und rät ihn nie.",
+    "Modelliert Ein- und Auszahlungen für 30, 60 und 90 Tage mit vorsichtigen und optimistischen Annahmen.",
+    "Benennt konkrete Engpasstage, Risiken für Gehälter und Klumpenrisiken.",
+    "Liefert eine knappe Übersicht und eine Excel-Prognose über create_spreadsheet."
+  ],
+  "examples": [
+    "Prognostiziere meine Liquidität für 30/60/90 Tage aus dieser Tabelle und 42.000 $ Kontostand",
+    "Kann ich die Gehälter im nächsten Monat mit diesen Rechnungen und Außenständen gut decken?",
+    "Erstelle eine Reichweitenübersicht aus meinen Stripe-Auszahlungen und der CSV mit Fixkosten"
+  ]
+}

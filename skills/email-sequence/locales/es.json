@@ -1,0 +1,27 @@
+{
+  "name": "Secuencias de correo",
+  "description": "Diseña secuencias de bienvenida, maduración, ciclo de vida o reactivación con textos completos, cadencia y reglas de salida.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "correo",
+    "secuencia",
+    "goteo",
+    "maduración",
+    "bienvenida",
+    "ciclo-de-vida"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Traza secuencias completas: cadencia, condiciones de entrada y salida, variantes de asunto, textos y métricas de éxito.",
+  "does": [
+    "Planifica disparador, intervalos, ramificaciones y criterios de salida.",
+    "Escribe correos completos con asunto, vista previa, cuerpo y una sola llamada a la acción.",
+    "Equilibra contenido útil y peticiones comerciales para no cansar.",
+    "Entrega la secuencia en tabla o como brief en Word/Markdown."
+  ],
+  "examples": [
+    "Diseña 5 correos para pasar de la prueba al plan de pago en nuestra app SaaS",
+    "Escribe 4 correos de reactivación para suscriptores inactivos",
+    "Planifica una secuencia tras el webinar con asuntos, tiempos y reglas de salida"
+  ]
+}

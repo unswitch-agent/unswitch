@@ -1,0 +1,26 @@
+{
+  "name": "Ricerca su aziende e potenziali clienti",
+  "description": "Studia un’azienda e i contatti chiave: modello di business, notizie, priorità probabili, aderenza all’ICP e spunti per l’approccio.",
+  "category": "Vendite",
+  "tags": [
+    "vendite",
+    "ricerca",
+    "prospezione",
+    "cliente",
+    "icp",
+    "azienda"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Unisce la ricerca web pubblica a note, file o contesto CRM/email collegato per creare un dossier conciso e documentato prima di un contatto o una riunione.",
+  "does": [
+    "Riassume modello di business, dimensioni, notizie, segnali di assunzione e priorità strategiche.",
+    "Valuta con onestà l’aderenza all’ICP e collega i problemi probabili agli argomenti di valore.",
+    "Descrive i contatti chiave e suggerisce aperture di conversazione su misura.",
+    "Cita fonti reali e dice chiaramente quando un’informazione non è stata trovata."
+  ],
+  "examples": [
+    "Studia Acme Logistics e dimmi quanto corrisponde al nostro ICP e quali priorità ha",
+    "Prepara un dossier di una pagina sulla direzione operativa prima che la contatti",
+    "Riassumi notizie, finanziamenti e lanci di prodotto di queste tre aziende"
+  ]
+}

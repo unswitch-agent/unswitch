@@ -8,6 +8,10 @@ import { startup } from "./en/startup.ts";
 const loaders = {
   en: async () => ({ ...startup, ...(await import("./en/later.ts")).later }),
   bg: async () => (await import("./bg.ts")).bg,
+  fr: async () => (await import("./fr.ts")).fr,
+  de: async () => (await import("./de.ts")).de,
+  it: async () => (await import("./it.ts")).it,
+  es: async () => (await import("./es.ts")).es,
   "pt-BR": async () => (await import("./pt-BR.ts")).ptBR,
 } satisfies Record<Locale, () => Promise<Messages>>;
 

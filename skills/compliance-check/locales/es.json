@@ -1,0 +1,28 @@
+{
+  "name": "Revisión de cumplimiento",
+  "description": "Examina una función, campaña o proceso con proveedores en busca de brechas de privacidad, normativa y políticas.",
+  "category": "Legal y cumplimiento",
+  "tags": [
+    "legal",
+    "cumplimiento",
+    "rgpd",
+    "ccpa",
+    "lgpd",
+    "privacidad",
+    "normativa",
+    "dpa"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Hace una revisión estructurada previa al lanzamiento: protección de datos (RGPD, CCPA, LGPD), consentimiento, conservación, cesión a terceros y aprobaciones (no es asesoría legal).",
+  "does": [
+    "Mapea flujos de datos personales o sensibles, lugares de almacenamiento y subencargados.",
+    "Señala normas aplicables de privacidad, marketing, IA o sector y los consentimientos necesarios.",
+    "Genera una lista de correcciones por prioridad y quién debe aprobarlas.",
+    "Destaca incógnitas que requieren revisión de un abogado cualificado."
+  ],
+  "examples": [
+    "Revisa el cumplimiento de privacidad de nuestro plan de grabar sesiones",
+    "¿Qué aspectos del RGPD y la LGPD aplican a esta nueva exportación de datos de clientes?",
+    "Prepara una lista de cumplimiento para nuestra próxima campaña de correo"
+  ]
+}

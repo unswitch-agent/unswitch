@@ -1,0 +1,14 @@
+{
+  "name": "DM di Slack",
+  "category": "Messaggi",
+  "description": "Collega un DM Slack dedicato, riservato al proprietario, via Socket Mode. Le verifiche restano in Unswitch.",
+  "about": "Separato dal connettore Slack. Usa token di bot e app custoditi dal broker, con Socket Mode in uscita. Solo il DM del proprietario associato può avviare una nuova chat con limiti.",
+  "does": [
+    "Riceve i nuovi DM originali dall’ID utente Slack del proprietario registrato.",
+    "Invia avvisi di verifica generici e risposte controllate, senza anteprima dei link."
+  ],
+  "examples": [
+    "Avvia un’attività privata da un DM di Slack mentre questo computer è attivo."
+  ],
+  "adds": "Nessun permesso implicito, nessuna esplorazione dello spazio di lavoro, nessuna approvazione via Slack."
+}

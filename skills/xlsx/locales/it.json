@@ -1,0 +1,28 @@
+{
+  "name": "Fogli di calcolo Excel (.xlsx)",
+  "description": "Crea, pulisce, analizza e modella fogli Excel (.xlsx) e file CSV/TSV con struttura, formule e formati solidi.",
+  "category": "Documenti e design",
+  "tags": [
+    "excel",
+    "xlsx",
+    "foglio-di-calcolo",
+    "csv",
+    "tsv",
+    "modello-finanziario",
+    "formule",
+    "ufficio"
+  ],
+  "attribution": "Adattato da Anthropic Skills (Apache 2.0)",
+  "about": "Guida creazione di fogli, pulizia dei dati, analisi e modelli finanziari, unendo il generatore Excel di Unswitch e Python isolato (openpyxl/pandas) per i file esistenti.",
+  "does": [
+    "Crea cartelle con input modificabili, formule e percentuali, importi e date formattati.",
+    "Legge, pulisce, riconcilia e analizza file .xlsx, .csv e .tsv nella sandbox.",
+    "Applica regole chiare: ipotesi separate, formule coerenti, unità e nessun errore.",
+    "Mantiene le convenzioni dei file esistenti."
+  ],
+  "examples": [
+    "Crea un foglio Excel che confronti questi quattro fornitori cloud",
+    "Pulisci e riassumi il CSV delle vendite nella mia cartella condivisa",
+    "Crea un budget Excel che ricalcoli la percentuale di ogni categoria quando cambio un importo"
+  ]
+}

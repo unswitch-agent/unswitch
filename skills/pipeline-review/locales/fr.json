@@ -1,0 +1,27 @@
+{
+  "name": "Revue du pipeline et prévisions",
+  "description": "Examine la santé du pipeline : couverture, ancienneté, risques de glissement, prévisions Commit et Best Case.",
+  "category": "Ventes",
+  "tags": [
+    "ventes",
+    "pipeline",
+    "prévision",
+    "couverture",
+    "quota",
+    "crm",
+    "revenus"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforme un tableur, un export CSV ou un CRM connecté en bilan honnête : manques de couverture, affaires dormantes, risques de prévision et priorités.",
+  "does": [
+    "Évalue répartition par étape, couverture du quota, ancienneté et dates repoussées.",
+    "Rédige les prévisions Commit / Best Case / Pipeline à partir de faits.",
+    "Simule le glissement des grosses affaires et calcule le pipeline de remplacement.",
+    "Désigne les 3 à 5 affaires à traiter cette semaine."
+  ],
+  "examples": [
+    "Audite notre CSV T3 : couverture, affaires dormantes et dates à risque",
+    "Rédige ma prévision Commit / Best Case pour la réunion de direction de demain",
+    "Calcule notre écart de quota si nos deux plus grosses affaires glissent"
+  ]
+}

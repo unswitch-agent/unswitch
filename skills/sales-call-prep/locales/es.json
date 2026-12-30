@@ -1,0 +1,26 @@
+{
+  "name": "Preparar llamadas de ventas",
+  "description": "Crea un resumen previo: contexto de la cuenta, asistentes, estado, preguntas y agenda.",
+  "category": "Ventas",
+  "tags": [
+    "ventas",
+    "preparación",
+    "descubrimiento",
+    "reunión",
+    "cuenta",
+    "cliente"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Te prepara para una llamada con un plan de una página: asistentes, historial, objetivo, buenas preguntas y próximos pasos.",
+  "does": [
+    "Reúne contexto de calendario, correos, notas, transcripciones o CRM.",
+    "Describe asistentes, compromisos, objeciones abiertas y etapa.",
+    "Redacta un objetivo claro, una agenda con tiempos y preguntas a medida.",
+    "Señala lo que falta en vez de adivinar."
+  ],
+  "examples": [
+    "Prepárame para mi llamada de las 15:00 con Northwind Health",
+    "Crea un resumen con estos correos y notas",
+    "Sugiere 6 preguntas y una agenda para la demo de mañana"
+  ]
+}

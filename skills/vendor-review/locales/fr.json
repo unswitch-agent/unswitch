@@ -1,0 +1,27 @@
+{
+  "name": "Évaluation de fournisseurs",
+  "description": "Évalue fournisseurs et renouvellements : coût total, notation pondérée, risques et recommandation claire.",
+  "category": "Opérations",
+  "tags": [
+    "opérations",
+    "fournisseur",
+    "achats",
+    "appel-d-offres",
+    "coût-total",
+    "renouvellement",
+    "comparaison"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Structure des comparaisons objectives : coût total, adéquation, sécurité et conformité, coût de changement et recommandation finale.",
+  "does": [
+    "Établit une grille pondérée : fonctions, fiabilité, support et sécurité.",
+    "Compare le coût total à 1 et 3 ans (licences, mise en place, dépassements).",
+    "Évalue dépendance, effort de migration et risques.",
+    "Recommande d’acheter, renouveler ou remplacer, avec Excel si souhaité."
+  ],
+  "examples": [
+    "Compare ces trois fournisseurs de paie : coût sur 3 ans, fonctions et risques",
+    "Faut-il renouveler le fournisseur X avec 15 % de hausse ou changer ? Fais une matrice",
+    "Crée une grille pondérée à partir de ces réponses d’appel d’offres"
+  ]
+}

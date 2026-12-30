@@ -1,0 +1,27 @@
+{
+  "name": "Estados financieros",
+  "description": "Prepara cuentas de resultados, balances y estados de flujo de caja con comparativas entre periodos y comentarios de variaciones.",
+  "category": "Finanzas y contabilidad",
+  "tags": [
+    "finanzas",
+    "pyg",
+    "cuenta-de-resultados",
+    "balance",
+    "flujo-de-caja",
+    "gaap",
+    "informes"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Estructura estados financieros según GAAP a partir de balances de comprobación, hojas o contabilidad conectada, con subtotales, comparativas y comentario ejecutivo.",
+  "does": [
+    "Crea cuenta de resultados, balance y flujo de caja a partir de archivos o datos contables.",
+    "Calcula márgenes, variaciones y comparativas de presupuesto y real.",
+    "Verifica los cuadres contables (activo = pasivo + patrimonio, resultado con flujo de caja).",
+    "Genera informes Word/PDF o libros de Excel con create_document y create_spreadsheet."
+  ],
+  "examples": [
+    "Crea la cuenta de resultados del T3 y sus variaciones con este balance de comprobación en CSV",
+    "Compara los balances del T2 y T3 con notas sobre las ratios clave",
+    "Redacta un resumen financiero ejecutivo con nuestras cifras mensuales"
+  ]
+}

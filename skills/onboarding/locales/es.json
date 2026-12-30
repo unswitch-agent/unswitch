@@ -1,0 +1,26 @@
+{
+  "name": "Incorporación de personal",
+  "description": "Crea listas previas, agendas de la primera semana y planes de 30/60/90 días según puesto y experiencia.",
+  "category": "Recursos humanos",
+  "tags": [
+    "rrhh",
+    "incorporación",
+    "nueva-persona",
+    "30-60-90",
+    "lista",
+    "personas"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Convierte la fecha de inicio y el puesto en un plan práctico: antes de empezar, primera semana y 30/60/90 días, con hitos y responsables.",
+  "does": [
+    "Prepara listas de TI, accesos, mentoría y bienvenida antes del primer día.",
+    "Propone una primera semana equilibrada y a quién conocer.",
+    "Define hitos de aprendizaje, entrega y autonomía a 30/60/90 días.",
+    "Guarda el plan como documento o nota."
+  ],
+  "examples": [
+    "Crea un plan de 30/60/90 días para un puesto remoto de Staff Backend Engineer desde el lunes",
+    "Redacta la lista de la primera semana y la guía de mentoría para un puesto de Account Executive",
+    "Escribe un correo de bienvenida y la agenda del primer día para la nueva dirección de operaciones"
+  ]
+}

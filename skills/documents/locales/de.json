@@ -1,0 +1,29 @@
+{
+  "name": "Dokumente und Folien",
+  "description": "Erstellt Word-Dokumente, PDFs, Excel-Mappen und PowerPoint-Präsentationen zum Herunterladen.",
+  "category": "Dokumente und Design",
+  "tags": [
+    "office",
+    "word",
+    "docx",
+    "excel",
+    "xlsx",
+    "powerpoint",
+    "pptx",
+    "pdf",
+    "folien",
+    "tabelle"
+  ],
+  "about": "Der Assistent kann Ihnen eine fertige Datei statt einer langen Nachricht geben. Dokumente, Tabellen und Präsentationen erscheinen im Chat zum Öffnen, Lesen und Speichern.",
+  "does": [
+    "Schreibt Dokumente wie Briefings, Pläne, Memos und Notizen.",
+    "Baut Tabellen aus Listen und Vergleichen, mit echten Spalten und Zeilen.",
+    "Stellt Präsentationen mit Titel und wenigen Punkten pro Folie zusammen.",
+    "Zeigt jede Datei im Chat mit Vorschau. Die Dateien bleiben auf diesem Computer."
+  ],
+  "examples": [
+    "Schreibe einen einseitigen Plan für den Launch",
+    "Erstelle eine Tabelle, die diese drei Anbieter vergleicht",
+    "Mach daraus fünf Folien"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Processi e procedure operative",
+  "description": "Documenta i processi in SOP chiare, flussi passo per passo, matrici RACI e miglioramenti ai colli di bottiglia.",
+  "category": "Operazioni",
+  "tags": [
+    "operazioni",
+    "sop",
+    "processo",
+    "raci",
+    "flusso",
+    "documentazione",
+    "ottimizzazione"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Trasforma conoscenze informali e appunti in procedure operative ripetibili (SOP) con ruoli, decisioni, passaggi di consegne e semplificazioni.",
+  "does": [
+    "Documenta ogni passaggio con eventi, input, output, eccezioni e SLA.",
+    "Crea una matrice RACI chiara per togliere ambiguità.",
+    "Evidenzia passaggi inutili, blocchi nelle approvazioni e semplificazioni.",
+    "Produce documenti per Note, Notion, Word o PDF."
+  ],
+  "examples": [
+    "Trasforma questi appunti in una procedura di rimborso con tabella RACI",
+    "Documenta l’inserimento trimestrale dei fornitori ed evidenzia i blocchi",
+    "Scrivi una procedura per pubblicare le versioni mensili del prodotto"
+  ]
+}

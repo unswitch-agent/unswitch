@@ -1,0 +1,28 @@
+{
+  "name": "Panoramica del flusso di cassa",
+  "description": "Crea una previsione di cassa a 30/60/90 giorni per piccole imprese, con margini sui tempi, autonomia e avvisi di tensione.",
+  "category": "Piccole imprese",
+  "tags": [
+    "piccole-imprese",
+    "flusso-di-cassa",
+    "autonomia",
+    "previsione",
+    "stipendi",
+    "crediti",
+    "debiti",
+    "pmi"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Unisce saldo iniziale, incassi attesi, fatture da pagare e costi fissi da CSV, fogli o contabilità collegata in una visione chiara a 30/60/90 giorni.",
+  "does": [
+    "Stabilisce prima il vero saldo iniziale, senza mai indovinarlo.",
+    "Modella entrate e uscite a 30, 60 e 90 giorni con ipotesi prudenti e ottimistiche.",
+    "Segnala per nome date critiche, rischi sugli stipendi e concentrazioni.",
+    "Consegna un riepilogo conciso e una previsione Excel con create_spreadsheet."
+  ],
+  "examples": [
+    "Prevedi la mia cassa a 30/60/90 giorni con questo foglio e un saldo di 42.000 $",
+    "Riuscirò a coprire gli stipendi del mese prossimo con queste fatture da pagare e incassare?",
+    "Calcola la mia autonomia di cassa dai pagamenti Stripe e dal CSV delle spese fisse"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Revisione della trattativa e piano di chiusura",
+  "description": "Esamina una trattativa in corso per lacune, rischi e prove mancanti e crea un piano di chiusura condiviso con date.",
+  "category": "Vendite",
+  "tags": [
+    "vendite",
+    "revisione-trattativa",
+    "meddpicc",
+    "qualificazione",
+    "piano-di-chiusura",
+    "piano-d-azione",
+    "opportunità"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Esamina la trattativa con franchezza (bisogno, sponsor, accesso al decisore, processo e rischi) e scrive un piano d’azione condiviso a ritroso fino alla firma.",
+  "does": [
+    "Valuta lo stato della trattativa su bisogno, sponsor, decisione, tempi e concorrenza.",
+    "Individua esattamente cosa manca per passare alla fase successiva.",
+    "Crea un piano d’azione condivisibile con il cliente, a ritroso dalla data di avvio.",
+    "Distingue impegni verificati da ipotesi e speranze."
+  ],
+  "examples": [
+    "Esamina la trattativa Acme da 120.000 $ con questi appunti e indica le lacune",
+    "Crea un piano di chiusura a ritroso da un avvio il 30 giugno",
+    "Quali sono i tre rischi principali che potrebbero ritardare questa trattativa?"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "Wochenrückblick",
+  "description": "Fasst die Woche aus E-Mails, Kalender und Notizen zusammen und entwirft Prioritäten für die nächste.",
+  "category": "Produktivität und Kommunikation",
+  "tags": [
+    "planung",
+    "wöchentlich",
+    "rückblick",
+    "prioritäten",
+    "kalender"
+  ],
+  "about": "Ein kurzer Blick zurück und nach vorn, wie am Freitagnachmittag. Liest Kalender und E-Mails und zeigt, was erledigt ist, was offen bleibt und womit die nächste Woche beginnen soll.",
+  "does": [
+    "Liest den Kalender der Woche und E-Mail-Verläufe, an denen Sie beteiligt waren.",
+    "Listet, was fertig, offen oder verschoben ist.",
+    "Prüft die nächste Woche auf Überschneidungen und volle Tage.",
+    "Schlägt drei bis fünf Prioritäten vor, die Sie anpassen können."
+  ],
+  "examples": [
+    "Mach meinen Wochenrückblick",
+    "Was habe ich diese Woche geschafft, und was ist offen?",
+    "Plane die nächste Woche aus den offenen Punkten dieser Woche"
+  ]
+}

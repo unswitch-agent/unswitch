@@ -1,0 +1,27 @@
+{
+  "name": "Conciliación de cuentas",
+  "description": "Concilia cuentas del mayor con extractos bancarios, auxiliares o exportaciones de pagos y separa desfases de discrepancias reales.",
+  "category": "Finanzas y contabilidad",
+  "tags": [
+    "finanzas",
+    "conciliación",
+    "banco",
+    "libro-mayor",
+    "contabilidad",
+    "auditoría",
+    "discrepancias"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Guía conciliaciones estructuradas: cuadra saldos, clasifica partidas por antigüedad y causa, y señala ajustes por revisar.",
+  "does": [
+    "Compara saldos del mayor con banco, auxiliares o pasarelas de pago.",
+    "Separa desfases normales (depósitos en tránsito, cheques sin cobrar) de errores reales.",
+    "Señala partidas antiguas y propone asientos de corrección para revisar.",
+    "Genera una conciliación lista para aprobar o exportar."
+  ],
+  "examples": [
+    "Concilia este extracto en CSV con nuestra exportación de caja",
+    "Investiga la diferencia de 4200 $ entre el auxiliar de clientes y el mayor",
+    "Crea una lista de conciliación para caja e ingresos diferidos"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "Manejo de objeciones",
+  "description": "Trabaja objeciones de compradores: detecta la preocupación real y redacta respuestas serenas con pruebas.",
+  "category": "Ventas",
+  "tags": [
+    "ventas",
+    "objeción",
+    "negociación",
+    "precios",
+    "competencia",
+    "respuesta"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Ayuda a desgranar objeciones de precio, plazos, competencia, seguridad o inercia, con preguntas de diagnóstico, respuestas breves y pruebas de apoyo.",
+  "does": [
+    "Separa el rechazo superficial («muy caro», «ahora no») de la preocupación real.",
+    "Propone validar, aclarar y responder sin sonar a la defensiva ni insistente.",
+    "Ofrece argumentos rápidos para hablar y respuestas listas para correo.",
+    "Señala dónde hacen falta pruebas reales, cálculos de ROI o documentos de seguridad."
+  ],
+  "examples": [
+    "Un cliente dice que somos un 30 % más caros que el competidor B: ayúdame a responder con calma",
+    "¿Cómo respondo a «preferimos esperar al próximo trimestre» a mitad de la venta?",
+    "Redacta un correo sobre las dudas de residencia de datos y plazo de implantación"
+  ]
+}

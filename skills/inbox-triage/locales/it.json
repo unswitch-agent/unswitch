@@ -1,0 +1,24 @@
+{
+  "name": "Smistamento della posta",
+  "description": "Divide la nuova posta tra ciò che richiede risposta, ciò che può aspettare e ciò che è solo da leggere.",
+  "category": "Produttività e comunicazione",
+  "tags": [
+    "email",
+    "posta-in-arrivo",
+    "casella",
+    "smistamento",
+    "risposte"
+  ],
+  "about": "Una routine per smaltire in fretta la posta. Invece di un lungo elenco di oggetti, tre gruppi brevi con il motivo e un prossimo passo per i messaggi che aspettano te.",
+  "does": [
+    "Legge la posta non letta e recente. Non apre gli allegati se non lo chiedi.",
+    "Raggruppa i messaggi: richiede risposta, può aspettare, solo da leggere.",
+    "Per ogni messaggio che richiede risposta dice chi aspetta, cosa chiede ed entro quando.",
+    "Propone bozze di risposta. Nulla viene inviato, archiviato o eliminato senza il tuo OK."
+  ],
+  "examples": [
+    "Smista la mia posta in arrivo",
+    "A cosa devo rispondere oggi?",
+    "Smista la posta di stamattina e scrivi le due risposte più urgenti"
+  ]
+}

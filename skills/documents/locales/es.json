@@ -1,0 +1,29 @@
+{
+  "name": "Documentos y presentaciones",
+  "description": "Crea documentos Word, PDF, libros de Excel y presentaciones de PowerPoint descargables.",
+  "category": "Documentos y diseño",
+  "tags": [
+    "oficina",
+    "word",
+    "docx",
+    "excel",
+    "xlsx",
+    "powerpoint",
+    "pptx",
+    "pdf",
+    "diapositivas",
+    "hoja-de-cálculo"
+  ],
+  "about": "Permite que el asistente te entregue un archivo terminado en vez de un mensaje largo. Documentos, hojas y presentaciones aparecen en el chat para abrir, leer y guardar.",
+  "does": [
+    "Escribe documentos como informes, planes, memorandos y notas.",
+    "Crea hojas de cálculo a partir de listas y comparativas, con columnas y filas reales.",
+    "Monta presentaciones con un título y pocos puntos por diapositiva.",
+    "Muestra cada archivo en el chat con vista previa. Los archivos se quedan en este equipo."
+  ],
+  "examples": [
+    "Escribe un plan de una página para el lanzamiento",
+    "Haz una hoja que compare estos tres proveedores",
+    "Convierte esto en cinco diapositivas"
+  ]
+}

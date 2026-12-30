@@ -1,0 +1,28 @@
+{
+  "name": "Hojas de cálculo de Excel (.xlsx)",
+  "description": "Crea, limpia, analiza y modela hojas de Excel (.xlsx) y archivos CSV/TSV con buena estructura, fórmulas y formatos.",
+  "category": "Documentos y diseño",
+  "tags": [
+    "excel",
+    "xlsx",
+    "hoja-de-cálculo",
+    "csv",
+    "tsv",
+    "modelo-financiero",
+    "fórmulas",
+    "oficina"
+  ],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Guía la creación de hojas, limpieza de datos, análisis y modelos financieros, con el generador de Excel de Unswitch y Python aislado (openpyxl/pandas) para libros existentes.",
+  "does": [
+    "Crea libros con entradas editables, fórmulas y porcentajes, importes y fechas con formato.",
+    "Lee, limpia, concilia y analiza archivos .xlsx, .csv y .tsv en el entorno aislado.",
+    "Aplica reglas claras: supuestos separados, fórmulas coherentes, unidades y cero errores.",
+    "Conserva las convenciones de los libros existentes."
+  ],
+  "examples": [
+    "Crea una hoja de Excel que compare estos cuatro proveedores de nube",
+    "Limpia y resume el CSV de ventas de mi carpeta compartida",
+    "Crea un presupuesto en Excel que recalcule el porcentaje de cada categoría al cambiar un importe"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "Generador de música",
+  "description": "Crea canciones originales o pistas instrumentales a partir de cualquier texto o fuente con ElevenLabs Music.",
+  "category": "Audio",
+  "tags": [
+    "música",
+    "canción",
+    "letra",
+    "audio",
+    "elevenlabs"
+  ],
+  "about": "Escribe letras y estilos musicales originales, o indicaciones instrumentales, y compone MP3 de calidad de estudio con tu clave API compartida de ElevenLabs (requiere un plan de pago de ElevenLabs).",
+  "does": [
+    "Lee texto pegado, adjuntos, carpetas compartidas o apps conectadas que permitas.",
+    "Convierte apuntes, informes o ideas en canciones originales y pegadizas.",
+    "Compone MP3 cantados o instrumentales con ElevenLabs Music.",
+    "Entrega audio para escuchar y descargar, con el estilo y la letra."
+  ],
+  "examples": [
+    "Escribe una canción animada de estudio que resuma estos apuntes",
+    "Compón una bossa nova cálida sobre la semana que me espera",
+    "Crea una pista lo-fi instrumental de 60 segundos para concentrarme"
+  ],
+  "adds": "Permite al asistente componer canciones y pistas instrumentales originales con tu clave compartida de ElevenLabs."
+}

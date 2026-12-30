@@ -1,0 +1,26 @@
+{
+  "name": "Registro dei rischi operativi",
+  "description": "Individua, valuta e segue i rischi operativi con probabilità, impatto, responsabili, segnali precoci e contromisure.",
+  "category": "Operazioni",
+  "tags": [
+    "operazioni",
+    "rischio",
+    "registro-rischi",
+    "mitigazione",
+    "continuità",
+    "pianificazione"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Crea e mantiene registri pratici per lanci, migrazioni, forniture o attività, con contromisure concrete e soglie di intervento.",
+  "does": [
+    "Fa emergere rischi tecnici, operativi, di fornitori, persone e tempi.",
+    "Valuta ogni rischio per probabilità e impatto e ordina le priorità.",
+    "Definisce prevenzione, piani di emergenza, segnali e responsabili.",
+    "Esporta una tabella chiara o un foglio Excel."
+  ],
+  "examples": [
+    "Crea un registro dei rischi per il trasloco del magazzino",
+    "Cosa può andare storto nel cambio del sistema di fatturazione? Valuta ogni rischio",
+    "Trasforma queste preoccupazioni in una tabella dei rischi con responsabili"
+  ]
+}

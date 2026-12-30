@@ -1,0 +1,34 @@
+{
+  "name": "Búsqueda biomédica en PubMed y PMC",
+  "description": "Busca en PubMed con NCBI E-utilities estudios revisados por pares, MeSH, resúmenes, textos abiertos de PMC y datos vinculados.",
+  "category": "Investigación y salud",
+  "tags": [
+    "pubmed",
+    "ncbi",
+    "medline",
+    "pmid",
+    "mesh",
+    "biomedicina",
+    "medicina",
+    "literatura",
+    "artículos",
+    "resúmenes",
+    "citas",
+    "evidencia",
+    "investigación",
+    "salud"
+  ],
+  "attribution": "Adaptado de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Consulta PubMed, NCBI E-utilities y la API PMC BioC con la lectura web integrada de Unswitch para encontrar estudios, leer resúmenes, resolver citas y explorar bases vinculadas, sin clave API.",
+  "does": [
+    "Busca con campos, términos MeSH, proximidad y filtros de evidencia mediante web_fetch",
+    "Agrupa PMID para obtener resúmenes JSON y de texto dentro de los límites",
+    "Obtiene el texto completo de PMC (BioC JSON) y enlaces entre bases NCBI (ELink)",
+    "Verifica la ortografía médica, resuelve citas y cita las URL exactas de PubMed"
+  ],
+  "examples": [
+    "Busca revisiones sistemáticas recientes sobre ayuno intermitente y presión arterial en PubMed",
+    "Obtén los resúmenes de los PMID 35113657 y 31234568",
+    "Asocia esta cita a un PMID y mira qué artículos la citan"
+  ]
+}

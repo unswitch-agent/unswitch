@@ -1,0 +1,29 @@
+{
+  "name": "Tâches et listes à faire",
+  "description": "Écrit, range et réorganise des listes au format lu par la page Tâches, et transforme e-mails, événements et comptes rendus en tâches.",
+  "category": "Productivité et communication",
+  "tags": [
+    "tâches",
+    "à-faire",
+    "liste",
+    "échéances",
+    "engagements",
+    "actions",
+    "suivis",
+    "notes"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Apprend à l’assistant le format que la page Tâches, Notes et Obsidian comprennent, pour que chaque tâche ait date, groupe et état. Peut convertir une liste existante et trouver des tâches dans e-mails, agenda et comptes rendus.",
+  "does": [
+    "Écrit des tâches en cases à cocher, avec échéances et groupes, dans la note affichée par la page Tâches.",
+    "Propose de ranger une liste sans cases ni dates et montre la nouvelle version avant de changer la note.",
+    "Trouve engagements et demandes dans e-mails, événements et comptes rendus, et ajoute ceux que vous choisissez.",
+    "Relie une tâche à son e-mail d’origine, que la page Tâches peut ouvrir.",
+    "Dit ce qui est en retard, à rendre et de qui vous attendez une réponse."
+  ],
+  "examples": [
+    "Qu’ai-je à faire aujourd’hui et qu’est-ce que j’attends ?",
+    "Range ma note de tâches pour qu’elle marche avec la page Tâches",
+    "Trouve les tâches dans les e-mails de la semaine et ajoute celles que je choisis"
+  ]
+}

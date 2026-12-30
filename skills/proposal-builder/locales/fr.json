@@ -1,0 +1,28 @@
+{
+  "name": "Propositions et appels d’offres",
+  "description": "Transforme notes, transcriptions ou cahier des charges en proposition client structurée, bien délimitée et chiffrée.",
+  "category": "Petites entreprises",
+  "tags": [
+    "petites-entreprises",
+    "proposition",
+    "appel-d-offres",
+    "devis",
+    "prix",
+    "périmètre",
+    "subvention",
+    "ventes"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Convertit notes éparses ou appels d’offres en proposition convaincante et sans ambiguïté : synthèse, périmètre, livrables, exclusions, calendrier et prix transparents.",
+  "does": [
+    "Relève objectifs, contraintes, livrables et critères d’évaluation.",
+    "Évalue vite s’il faut répondre et recense les exigences obligatoires.",
+    "Fixe périmètre, hypothèses, échéances de paiement et niveaux de prix.",
+    "Produit une proposition Word ou PDF via create_document."
+  ],
+  "examples": [
+    "Transforme ces notes en proposition avec trois niveaux de prix",
+    "Lis cet appel d’offres PDF, recense les exigences et prépare le plan de réponse",
+    "Crée une proposition PDF avec étapes, exclusions et conditions de paiement"
+  ]
+}

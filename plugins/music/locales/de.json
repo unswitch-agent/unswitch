@@ -1,0 +1,25 @@
+{
+  "name": "Musikgenerator",
+  "description": "Erstellt aus jedem Prompt oder jeder Quelle eigene Songs oder Instrumentalstücke mit ElevenLabs Music.",
+  "category": "Audio",
+  "tags": [
+    "musik",
+    "lied",
+    "liedtext",
+    "audio",
+    "elevenlabs"
+  ],
+  "about": "Schreibt eigene Liedtexte und Stilbeschreibungen oder Instrumentalvorgaben und komponiert MP3s in Studioqualität über Ihren gemeinsamen ElevenLabs-API-Schlüssel (kostenpflichtiger ElevenLabs-Tarif nötig).",
+  "does": [
+    "Liest eingefügten Text, Anhänge, freigegebene Ordner oder verbundene Apps, die Sie erlauben.",
+    "Macht aus Lernnotizen, Briefings oder Ideen einprägsame, eigene Lieder zum Mitsingen.",
+    "Komponiert MP3s mit Gesang oder instrumental mit ElevenLabs Music.",
+    "Liefert Audio zum Abspielen und Herunterladen samt Stil und Liedtext."
+  ],
+  "examples": [
+    "Schreibe ein fröhliches Lernlied, das diese Notizen zusammenfasst",
+    "Komponiere einen warmen Bossa nova über meine kommende Woche",
+    "Erstelle ein 60-sekündiges Lo-Fi-Instrumentalstück zum Konzentrieren"
+  ],
+  "adds": "Lässt den Assistenten mit Ihrem gemeinsamen ElevenLabs-Schlüssel eigene Songs und Instrumentalstücke komponieren."
+}

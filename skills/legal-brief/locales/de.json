@@ -1,0 +1,27 @@
+{
+  "name": "Rechtsbriefing und Lieferantenstatus",
+  "description": "Stellt strukturierte Rechtsbriefings zusammen: Tagesübersicht, Themenrecherche, Vertragsstatus oder Vorfallbriefing.",
+  "category": "Recht und Compliance",
+  "tags": [
+    "recht",
+    "briefing",
+    "lieferant",
+    "verträge",
+    "verlängerungen",
+    "übersicht",
+    "vorfall"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Fasst passende E-Mails, Notizen, Verträge und Termine (oder eingefügten Kontext) zu einem knappen Rechtsbriefing mit offenen Punkten, Fristen und nächsten Schritten zusammen.",
+  "does": [
+    "Erstellt Tagesübersichten, Themenbriefings oder Statusübersichten zu Lieferantenverträgen.",
+    "Verfolgt Verlängerungen, Kündigungsfristen, fehlende AVVs/NDAs und offene Freigaben.",
+    "Trennt geprüfte Fakten von Fragen, die juristisch zu klären sind.",
+    "Liefert ein knappes Briefing oder ein Dokument zum Herunterladen."
+  ],
+  "examples": [
+    "Fasse den Stand unserer aktiven Verträge und Verlängerungen mit Acme Corp zusammen",
+    "Bereite ein kurzes Rechtsbriefing zu diesen drei Vertragseskalationen vor",
+    "Entwirf ein internes Briefing zum Rechtsvorfall aus diesen Zeitnotizen"
+  ]
+}

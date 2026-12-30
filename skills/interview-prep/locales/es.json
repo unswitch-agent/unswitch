@@ -1,0 +1,27 @@
+{
+  "name": "Entrevistas y fichas de evaluación",
+  "description": "Diseña procesos de entrevista estructurados con preguntas por competencias, repreguntas y rúbricas.",
+  "category": "Recursos humanos",
+  "tags": [
+    "rrhh",
+    "contratación",
+    "entrevista",
+    "ficha",
+    "rúbrica",
+    "selección",
+    "preguntas"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Crea guías coherentes y atentas a los sesgos, ligadas a las competencias del puesto, para evaluar a todos con criterios observables.",
+  "does": [
+    "Reparte los requisitos en etapas distintas sin preguntas repetidas.",
+    "Escribe preguntas de comportamiento con repreguntas y señales fuertes y débiles.",
+    "Crea fichas listas para la puesta en común del panel.",
+    "Reúne todo en un documento Word/PDF o una nota."
+  ],
+  "examples": [
+    "Crea un plan de 4 entrevistas y una ficha para un puesto de Senior Product Designer",
+    "Escribe preguntas y rúbricas para un primer puesto de Engineering Manager",
+    "Crea una guía de 45 minutos para la entrevista técnica a partir de esta oferta"
+  ]
+}

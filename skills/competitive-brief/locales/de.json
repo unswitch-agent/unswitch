@@ -1,0 +1,27 @@
+{
+  "name": "Wettbewerbsanalyse und Battlecards",
+  "description": "Erstellt sachliche Wettbewerbsanalysen, Funktionsvergleiche, Botschaftslücken und vertriebsfertige Battlecards.",
+  "category": "Produktmanagement",
+  "tags": [
+    "produkt",
+    "marketing",
+    "vertrieb",
+    "wettbewerb",
+    "konkurrent",
+    "battlecard",
+    "positionierung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Verbindet Produkt-, Marketing- und Vertriebssicht für sachliche Vergleiche: Positionierung, Stärken, Schwächen, Preise und wie man gewinnt.",
+  "does": [
+    "Vergleicht Positionierung, Funktionen, Preise und ICP nebeneinander.",
+    "Findet Alleinstellungsmerkmale, ehrliche Lücken und Chancen für Botschaften.",
+    "Erstellt knappe Battlecards (Fangfragen, Stolpersteine und Antworten auf Einwände).",
+    "Trennt geprüfte Fakten von Schätzungen und nennt Quellen bei Webrecherche."
+  ],
+  "examples": [
+    "Erstelle eine Wettbewerbsanalyse und Battlecard zu uns gegen Wettbewerber A und B",
+    "Analysiere diese Preisseiten und fasse Paketunterschiede in einer Tabelle zusammen",
+    "Finde Lücken bei Positionierung und Inhalten zwischen uns und unseren zwei größten Rivalen"
+  ]
+}

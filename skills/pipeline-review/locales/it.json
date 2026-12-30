@@ -1,0 +1,27 @@
+{
+  "name": "Revisione della pipeline e previsioni",
+  "description": "Esamina lo stato della pipeline: copertura, anzianità, rischi di slittamento, previsioni Commit e Best Case e scenari.",
+  "category": "Vendite",
+  "tags": [
+    "vendite",
+    "pipeline",
+    "previsione",
+    "copertura",
+    "quota",
+    "crm",
+    "ricavi"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Trasforma un foglio, un CSV o un CRM collegato in un controllo onesto: lacune di copertura, trattative ferme, rischi di previsione e priorità.",
+  "does": [
+    "Valuta distribuzione per fase, copertura della quota, anzianità e date rinviate.",
+    "Scrive previsioni Commit / Best Case / Pipeline basate su prove.",
+    "Simula lo slittamento delle trattative principali e calcola la pipeline sostitutiva.",
+    "Indica le 3–5 trattative da seguire questa settimana."
+  ],
+  "examples": [
+    "Controlla il CSV della pipeline Q3: copertura, trattative ferme e date a rischio",
+    "Scrivi la mia previsione Commit / Best Case per la riunione di domani",
+    "Calcola lo scarto dalla quota se le due trattative maggiori slittano"
+  ]
+}

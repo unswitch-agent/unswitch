@@ -1,0 +1,27 @@
+{
+  "name": "Planificación de la hoja de ruta",
+  "description": "Crea, reprioriza y comunica hojas de ruta Ahora/Siguiente/Después o por trimestre, con renuncias explícitas.",
+  "category": "Gestión de producto",
+  "tags": [
+    "producto",
+    "hoja-de-ruta",
+    "priorización",
+    "rice",
+    "estrategia",
+    "planificación",
+    "pm"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Ayuda a estructurar la hoja de ruta, evaluar iniciativas, mapear dependencias y explicar cambios de prioridad.",
+  "does": [
+    "Organiza iniciativas en Ahora / Siguiente / Después o temas trimestrales.",
+    "Aplica criterios claros (impacto, confianza, esfuerzo, estrategia).",
+    "Muestra dependencias, límites de capacidad y qué se retrasa al entrar trabajo nuevo.",
+    "Crea resúmenes, tablas o presentaciones según el público."
+  ],
+  "examples": [
+    "Ayúdame a repriorizar la hoja de ruta del T3 tras una petición urgente de SSO",
+    "Convierte estas 12 ideas en una hoja de ruta Ahora/Siguiente/Después",
+    "Redacta un informe para dirección: qué salió, qué se retrasó y por qué"
+  ]
+}

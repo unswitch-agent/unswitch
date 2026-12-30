@@ -1,0 +1,18 @@
+{
+  "name": "Garmin Connect",
+  "description": "Lee entrenamientos, sueño, HRV, Body Battery, datos diarios, VO2 máx. y peso de Garmin.",
+  "category": "Salud y ejercicio",
+  "about": "Tu conexión con Garmin sale directamente de este equipo, sin servicios intermedios. Los datos aprobados se envían al proveedor de IA que elegiste y se guardan en el historial local.",
+  "does": [
+    "Lista entrenamientos recientes con ritmo, distancia, frecuencia cardíaca y desnivel.",
+    "Obtiene pasos, pulso en reposo, calorías, estrés e hidratación del día.",
+    "Lee fases del sueño, estado de HRV y recuperación de Body Battery.",
+    "Sigue VO2 máx. y peso hasta 90 días."
+  ],
+  "examples": [
+    "¿Cómo fueron mis carreras esta semana en Garmin?",
+    "Compara mi sueño, HRV y Body Battery de los últimos 7 días",
+    "Grafica mi volumen semanal de entrenamiento y VO2 máx. de los últimos 30 días"
+  ],
+  "adds": "Añade seis herramientas de salud de Garmin Connect de solo lectura."
+}

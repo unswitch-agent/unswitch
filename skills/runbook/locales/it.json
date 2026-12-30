@@ -1,0 +1,27 @@
+{
+  "name": "Runbook operativi",
+  "description": "Crea o aggiorna runbook ripetibili con prerequisiti, verifiche precise, gestione degli errori e ripristino.",
+  "category": "Operazioni",
+  "tags": [
+    "operazioni",
+    "runbook",
+    "guida",
+    "reperibilità",
+    "incidente",
+    "ripristino",
+    "procedura"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Crea runbook concisi che chiunque nel team può seguire sotto pressione: controlli, passaggi numerati, verifica e ripristino.",
+  "does": [
+    "Mette prerequisiti, accessi e avvisi all’inizio.",
+    "Scrive passaggi numerati e chiari con il risultato atteso.",
+    "Include ricerca guasti, ripristino e contatti di escalation.",
+    "Si salva in Note o come documento."
+  ],
+  "examples": [
+    "Scrivi un runbook per l’esportazione mensile della fatturazione",
+    "Trasforma queste note sull’incidente in un runbook con ripristino",
+    "Rivedi la procedura di ripristino dei backup e aggiungi le verifiche mancanti"
+  ]
+}

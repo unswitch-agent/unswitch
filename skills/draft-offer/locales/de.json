@@ -1,0 +1,26 @@
+{
+  "name": "Angebotsschreiben entwerfen",
+  "description": "Entwirft klare, freundliche Arbeitsangebote und Vergütungsübersichten mit deutlichen Platzhaltern für die rechtliche Prüfung.",
+  "category": "Personalwesen",
+  "tags": [
+    "personal",
+    "angebot",
+    "angebotsschreiben",
+    "einstellung",
+    "recruiting",
+    "vergütung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Stellt Angebote mit Rolle, Startdatum, Gehalt/Bonus/Beteiligung, Leistungen und Bedingungen zusammen und markiert, was Personal- oder Rechtsabteilung prüfen muss.",
+  "does": [
+    "Sammelt die Eckdaten: Titel, Führungskraft, Start, Ort, Vergütung, Vesting.",
+    "Entwirft ein freundliches Schreiben und eine gut lesbare Vergütungsübersicht.",
+    "Markiert länderspezifische Rechtsklauseln deutlich zur Prüfung.",
+    "Liefert ein Word- oder PDF-Schreiben über create_document."
+  ],
+  "examples": [
+    "Entwirf ein Angebot für Jordan Lee als Senior Frontend Engineer ab 4. Mai",
+    "Erstelle eine Vergütungsübersicht zu diesem Angebot",
+    "Mach aus diesen genehmigten Konditionen eine Word-Vorlage"
+  ]
+}

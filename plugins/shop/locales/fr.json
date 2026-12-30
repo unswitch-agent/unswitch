@@ -1,0 +1,28 @@
+{
+  "name": "Shop",
+  "category": "Achats",
+  "description": "Cherche des produits dans les boutiques Shopify, compare les options et prépare des liens de paiement.",
+  "tags": [
+    "achats",
+    "shopify",
+    "produits",
+    "prix",
+    "boutiques",
+    "catalogue",
+    "panier",
+    "paiement"
+  ],
+  "about": "Se connecte anonymement au Shop MCP officiel de Shopify (mcp.shop.com). Aucun compte ni clé API pour chercher des produits ou préparer des liens de paiement.",
+  "does": [
+    "Cherche des produits et compare prix, variantes, avis et disponibilité entre boutiques Shopify.",
+    "Trouve les magasins physiques et répond sur les retours et la livraison.",
+    "Crée paniers et liens de paiement après votre approbation de chaque changement.",
+    "Ne recueille jamais de données de carte et ne passe jamais commande seul."
+  ],
+  "examples": [
+    "Trouve un filtre à café manuel à moins de 40 $ avec de bons avis",
+    "Cherche la politique de retour et les magasins de example-shop.example",
+    "Prépare un lien de paiement pour deux exemplaires de ce produit"
+  ],
+  "adds": "Ajoute la recherche anonyme du catalogue Shop, les infos de boutique, le panier et les liens de paiement."
+}

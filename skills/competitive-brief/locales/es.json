@@ -1,0 +1,27 @@
+{
+  "name": "Análisis competitivo y battlecards",
+  "description": "Crea análisis competitivos objetivos, comparativas de funciones, brechas de mensaje y battlecards para ventas.",
+  "category": "Gestión de producto",
+  "tags": [
+    "producto",
+    "marketing",
+    "ventas",
+    "competencia",
+    "competidor",
+    "battlecard",
+    "posicionamiento"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Une las visiones de producto, marketing y ventas para comparar con objetividad: posicionamiento, fortalezas, debilidades, precios y cómo ganar.",
+  "does": [
+    "Compara lado a lado posicionamiento, funciones, precios e ICP.",
+    "Identifica ventajas diferenciales, carencias reales y oportunidades de mensaje.",
+    "Crea battlecards breves (preguntas trampa, puntos delicados y respuestas a objeciones).",
+    "Distingue hechos verificados de estimaciones y cita las fuentes web."
+  ],
+  "examples": [
+    "Crea un análisis y una battlecard que nos compare con los competidores A y B",
+    "Analiza estas páginas de precios y resume las diferencias de planes en una tabla",
+    "Identifica brechas de posicionamiento y contenido entre nosotros y nuestros dos principales rivales"
+  ]
+}

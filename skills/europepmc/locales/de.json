@@ -1,0 +1,31 @@
+{
+  "name": "Open-Access-Literatur in Europe PMC",
+  "description": "Durchsucht Europe PMC nach frei zugänglichen biomedizinischen Arbeiten, Abstracts, Volltexten, Zitaten und Referenzen.",
+  "category": "Forschung und Gesundheit",
+  "tags": [
+    "europepmc",
+    "literatur",
+    "artikel",
+    "forschung",
+    "open-access",
+    "preprints",
+    "biomedizin",
+    "zitate",
+    "doi",
+    "pmcid",
+    "volltext"
+  ],
+  "attribution": "Basiert auf Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Durchsucht die Open-Access-Datenbank von Europe PMC (Millionen Abstracts, Volltexte, Zitate und Literaturlisten) mit dem integrierten Web-Lesen von Unswitch, ohne API-Schlüssel.",
+  "does": [
+    "Sucht Arbeiten nach Thema, Autor, DOI, PMID, Zeitschrift oder Datum mit web_fetch",
+    "Setzt bei jeder Literatursuche den Open-Access-Filter (OPEN_ACCESS:y)",
+    "Ruft Zitatlisten, Referenzen und Open-Access-Volltexte per PMCID ab",
+    "Verlinkt jede genutzte Arbeit und erinnert daran, deren Lizenz zu prüfen"
+  ],
+  "examples": [
+    "Suche in Europe PMC nach neuen Open-Access-Reviews zu CRISPR Base Editing",
+    "Finde die wichtigsten Arbeiten, die PMID 34265844 in Europe PMC zitieren",
+    "Suche Abstract und Volltext-Link zum DOI 10.1038/s41586-021-03819-2"
+  ]
+}

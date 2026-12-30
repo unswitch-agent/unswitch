@@ -1,0 +1,27 @@
+{
+  "name": "Rapports d’avancement",
+  "description": "Produit des rapports de projet et d’exploitation : indicateurs vert/orange/rouge, KPI, étapes, risques et décisions à prendre.",
+  "category": "Opérations",
+  "tags": [
+    "opérations",
+    "avancement",
+    "rapport",
+    "indicateurs",
+    "kpi",
+    "direction",
+    "étapes"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Condense nouvelles du projet, étapes et notes d’équipe en un rapport Vert/Orange/Rouge centré sur progrès, risques et décisions.",
+  "does": [
+    "Commence par l’état Vert / Orange / Rouge et un résumé de 2 phrases.",
+    "Suit étapes (prévu/réel), tendances KPI et chantiers.",
+    "Fait ressortir blocages, risques, responsables et décisions.",
+    "S’adapte à l’e-mail, au chat, aux diapositives ou aux rapports."
+  ],
+  "examples": [
+    "Écris le rapport hebdomadaire de la migration ERP à partir de ces notes",
+    "Résume ces trois chantiers dans un seul tableau d’état",
+    "Transforme nos indicateurs T2 en rapport mensuel concis"
+  ]
+}

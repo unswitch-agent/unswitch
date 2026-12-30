@@ -1,0 +1,24 @@
+{
+  "name": "Besprechung vorbereiten",
+  "description": "Erstellt vor einer Besprechung ein einseitiges Briefing aus Einladung, letzten E-Mails und zugehörigen Dateien.",
+  "category": "Produktivität und Kommunikation",
+  "tags": [
+    "kalender",
+    "besprechung",
+    "briefing",
+    "vorbereitung",
+    "agenda"
+  ],
+  "about": "Eine Seite, damit Sie wissen, worum es geht. Sie vereint Einladung, letzte E-Mails mit den Teilnehmenden und geteilte Dateien und endet mit den offenen Fragen.",
+  "does": [
+    "Findet den Termin im Kalender und liest Einladung und Teilnehmende.",
+    "Sucht aktuelle E-Mail-Verläufe mit diesen Personen zum selben Thema.",
+    "Schreibt das Briefing: Zweck, Teilnehmende, letzter Stand, nötige Entscheidungen und offene Fragen.",
+    "Speichert es als Dokument, wenn es länger als ein paar Zeilen ist."
+  ],
+  "examples": [
+    "Bereite mich auf meinen Termin um 14 Uhr vor",
+    "Briefe mich für das Kundengespräch morgen",
+    "Was muss ich vor der Budgetbesprechung wissen?"
+  ]
+}

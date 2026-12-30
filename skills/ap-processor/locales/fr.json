@@ -1,0 +1,26 @@
+{
+  "name": "Factures fournisseurs à payer",
+  "description": "Extrait les factures fournisseurs, classe les dépenses, détecte doublons et anomalies et établit un calendrier de paiement par priorité.",
+  "category": "Petites entreprises",
+  "tags": [
+    "petites-entreprises",
+    "factures",
+    "comptes-fournisseurs",
+    "dépenses",
+    "fournisseurs",
+    "paiements"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforme les factures PDF ou texte, reçus par e-mail ou listes à payer en une file de paiement vérifiée et codée, en repérant doublons, hausses inhabituelles et escomptes.",
+  "does": [
+    "Extrait fournisseur, numéro, dates de facture et d’échéance, lignes, taxes et total.",
+    "Signale doublons possibles, bons de commande ou approbations manquants et montants inhabituels.",
+    "Classe les dépenses de façon cohérente et priorise les paiements selon l’échéance et la trésorerie.",
+    "Produit un tableau de paiement ou un classeur Excel prêt à vérifier."
+  ],
+  "examples": [
+    "Extrais et classe les factures de mon dossier partagé dans un calendrier de paiement Excel",
+    "Vérifie la liste à payer du mois : numéros en double ou hausses inhabituelles",
+    "Classe ces 14 factures impayées par échéance et escompte"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Prüfung der Markenstimme",
+  "description": "Prüft Entwürfe gegen Markenstimme, Styleguide und Kernbotschaften und zeigt Abweichungen mit konkreten Vorher-Nachher-Änderungen.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "marke",
+    "tonalität",
+    "styleguide",
+    "lektorat",
+    "texte",
+    "prüfung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prüft Marketingentwürfe, Webtexte oder Ankündigungen gegen Ihre Markenrichtlinien (aus Notizen, geteilten Dokumenten oder eingefügt) und liefert neu formulierte Zeilen.",
+  "does": [
+    "Bewertet Ton, Wortwahl, Klarheit, Zielgruppe und verbotene Begriffe anhand Ihres Markenleitfadens.",
+    "Ordnet Abweichungen nach Schwere (Muss oder Feinschliff), damit Prüfungen schnell bleiben.",
+    "Liefert konkrete Vorher-Nachher-Fassungen statt abstrakter Kritik.",
+    "Liefert eine überarbeitete, veröffentlichungsreife Fassung."
+  ],
+  "examples": [
+    "Prüfe diese Produktankündigung anhand des Markenleitfadens in meinen Notizen",
+    "Straffe diesen Landingpage-Text: selbstbewusst, klar und ohne Floskeln",
+    "Prüfe diese fünf Onboarding-E-Mails auf einheitlichen Ton und Begriffe"
+  ]
+}

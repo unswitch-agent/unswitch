@@ -1,0 +1,31 @@
+{
+  "name": "PDF-Dokumente (.pdf)",
+  "description": "Füllt PDF-Formulare aus und erhält das Layout. Liest, erstellt, verbindet und teilt PDFs.",
+  "category": "Dokumente und Design",
+  "tags": [
+    "pdf",
+    "dokument",
+    "auslesen",
+    "tabellen",
+    "formulare",
+    "ausfüllen",
+    "verbinden",
+    "teilen",
+    "bericht"
+  ],
+  "attribution": "Basiert auf Anthropic Skills (Apache 2.0)",
+  "about": "Unswitch liest und füllt PDFs in einer Offline-Sandbox. Sie erhalten eine Kopie zum Herunterladen, das Original bleibt unverändert.",
+  "does": [
+    "Liest angehängte PDFs automatisch und blättert lange PDFs über read_chat_file.",
+    "Liest PDFs in freigegebenen Ordnern und iCloud Drive über files_read und icloud_drive_read, offline.",
+    "Erstellt saubere PDFs über create_document mit Format „pdf“.",
+    "Füllt interaktive Felder und schreibt in gedruckte Leerstellen der Originalseiten.",
+    "Hilft beim Verbinden, Teilen, Drehen und Setzen von Wasserzeichen in run_code.",
+    "Hält PDFs strikt passiv (kein JavaScript, Launch, OpenAction oder XFA)."
+  ],
+  "examples": [
+    "Erstelle eine saubere PDF-Zusammenfassung dieses Projektvorschlags",
+    "Übertrage alle Tabellen aus der Q4-Rechnung (PDF) in meinem freigegebenen Ordner nach Excel",
+    "Fülle das angehängte PDF-Formular aus und behalte das Format bei"
+  ]
+}

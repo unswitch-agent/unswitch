@@ -1,0 +1,27 @@
+{
+  "name": "Informes de estado",
+  "description": "Genera informes de proyecto y operación con semáforo, KPI, hitos, riesgos y decisiones pendientes.",
+  "category": "Operaciones",
+  "tags": [
+    "operaciones",
+    "estado",
+    "informe",
+    "semáforo",
+    "kpi",
+    "dirección",
+    "hitos"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Condensa novedades, hitos y notas del equipo en un informe Verde/Ámbar/Rojo sobre avance, riesgos y decisiones.",
+  "does": [
+    "Empieza con el estado Verde / Ámbar / Rojo y un resumen de 2 frases.",
+    "Sigue hitos (previsto/real), tendencias de KPI y líneas de trabajo.",
+    "Destaca bloqueos, riesgos con responsables y decisiones necesarias.",
+    "Se adapta a correo, chat, diapositivas o informes."
+  ],
+  "examples": [
+    "Escribe el informe semanal de la migración del ERP con estas notas",
+    "Resume estas tres líneas de trabajo en un solo panel de estado",
+    "Convierte nuestras métricas del T2 en un informe mensual breve"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "MD Slack",
+  "category": "Messagerie",
+  "description": "Connecte un message direct Slack réservé au propriétaire via Socket Mode. Les vérifications restent dans Unswitch.",
+  "about": "Séparé du connecteur Slack. Utilise des jetons de bot et d’application gardés par le broker, avec Socket Mode sortant. Seul le message direct du propriétaire associé peut ouvrir une nouvelle discussion restreinte.",
+  "does": [
+    "Reçoit les nouveaux messages directs originaux de l’identifiant Slack du propriétaire enregistré.",
+    "Envoie des avis de vérification génériques et des réponses contrôlées, sans aperçu des liens."
+  ],
+  "examples": [
+    "Lance une tâche privée par message direct Slack pendant que cet ordinateur est allumé."
+  ],
+  "adds": "Aucune autorisation ambiante, aucune navigation dans l’espace de travail, aucune approbation par Slack."
+}

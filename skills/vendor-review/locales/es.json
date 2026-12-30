@@ -1,0 +1,27 @@
+{
+  "name": "Evaluación de proveedores",
+  "description": "Evalúa proveedores o renovaciones con coste total, puntuación ponderada, riesgos y recomendaciones claras.",
+  "category": "Operaciones",
+  "tags": [
+    "operaciones",
+    "proveedor",
+    "compras",
+    "licitación",
+    "tco",
+    "renovación",
+    "comparativa"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Estructura comparativas objetivas: coste total, encaje, seguridad y cumplimiento, coste de cambio y recomendación final.",
+  "does": [
+    "Crea una ficha ponderada de funciones, fiabilidad, soporte y seguridad.",
+    "Compara el coste total a 1 y 3 años (licencias, implantación, excesos).",
+    "Evalúa dependencia, esfuerzo de migración y riesgos.",
+    "Recomienda comprar, renovar o reemplazar, con Excel si quieres."
+  ],
+  "examples": [
+    "Compara estos tres proveedores de nóminas: coste a 3 años, funciones y riesgo",
+    "¿Renovamos al proveedor X con un 15 % más o cambiamos? Haz una matriz de decisión",
+    "Crea una hoja de puntuación ponderada con estas respuestas de licitación"
+  ]
+}

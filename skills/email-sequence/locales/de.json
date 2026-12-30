@@ -1,0 +1,27 @@
+{
+  "name": "E-Mail-Sequenzen",
+  "description": "Entwirft mehrstufige Onboarding-, Nurture-, Lifecycle- oder Reaktivierungsserien mit Texten, Taktung und Ausstiegsregeln.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "e-mail",
+    "sequenz",
+    "drip",
+    "nurture",
+    "onboarding",
+    "lifecycle"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Plant vollständige Serien: Taktung, Ein- und Ausstieg, Betreffvarianten, komplette Texte und Erfolgsmaßstäbe.",
+  "does": [
+    "Plant Auslöser, Abstände, Verzweigungen und Ausstiegskriterien.",
+    "Schreibt vollständige E-Mails mit Betreff, Vorschautext, Text und einer klaren Aufforderung.",
+    "Hält Nutzen und Verkaufsaufforderungen im Gleichgewicht, damit E-Mails nicht ermüden.",
+    "Liefert die Serie als Tabelle oder Word-/Markdown-Briefing."
+  ],
+  "examples": [
+    "Entwirf eine Serie aus 5 E-Mails, die SaaS-Testnutzer zu zahlenden Kunden macht",
+    "Schreibe eine 4-stufige Reaktivierung für inaktive Newsletter-Abonnenten",
+    "Plane eine Serie nach dem Webinar mit Betreffzeilen, Zeiten und Ausstiegsregeln"
+  ]
+}

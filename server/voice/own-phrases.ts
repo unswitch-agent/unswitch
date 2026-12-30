@@ -3,7 +3,11 @@
 // can't vouch for that itself. A phrase with a name, a place or a time in it is no match, and is said on this computer.
 import type { Locale } from "../../shared/brand.ts";
 import { voice as bgVoice, pageVoice as bgPageVoice } from "../../shared/locales/voice/bg.ts";
+import { voice as deVoice, pageVoice as dePageVoice } from "../../shared/locales/voice/de.ts";
 import { voice as enVoice, pageVoice as enPageVoice } from "../../shared/locales/voice/en.ts";
+import { voice as esVoice, pageVoice as esPageVoice } from "../../shared/locales/voice/es.ts";
+import { voice as frVoice, pageVoice as frPageVoice } from "../../shared/locales/voice/fr.ts";
+import { voice as itVoice, pageVoice as itPageVoice } from "../../shared/locales/voice/it.ts";
 import { voice as ptVoice, pageVoice as ptPageVoice } from "../../shared/locales/voice/pt-BR.ts";
 import { labelsForLocale } from "../../shared/messages.ts";
 import { toSpokenSentences } from "../../shared/voice-speech.ts";
@@ -12,6 +16,10 @@ const PHRASES = {
   en: { ...enVoice, ...enPageVoice },
   "pt-BR": { ...ptVoice, ...ptPageVoice },
   bg: { ...bgVoice, ...bgPageVoice },
+  fr: { ...frVoice, ...frPageVoice },
+  de: { ...deVoice, ...dePageVoice },
+  it: { ...itVoice, ...itPageVoice },
+  es: { ...esVoice, ...esPageVoice },
 } satisfies Record<Locale, Record<keyof typeof enVoice | keyof typeof enPageVoice, string>>;
 
 /** Words that only fill in another phrase. */

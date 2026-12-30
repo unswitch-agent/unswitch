@@ -1,0 +1,18 @@
+{
+  "name": "Computer Use et Fast-Forward",
+  "description": "Pilote les applications ouvertes (expérimental), ou montrez une tâche à l’écran pour que l’assistant rédige la demande.",
+  "category": "Ordinateur",
+  "about": "Activez le contrôle du bureau (Échap pour arrêter à tout moment), la capture Fast-Forward de l’écran vers la demande ou les suggestions en ligne sur macOS.",
+  "does": [
+    "Utilise les applications ouvertes sous macOS, Windows et Linux. Choisissez Lecture seule, Demander par défaut ou Contrôle total. Les actions sensibles peuvent toujours demander.",
+    "Capture le contexte des fenêtres ouvertes avec Fast-Forward (Option droite sous macOS, Alt+Maj+F partout sous Windows, Alt+Maj+F dans Unswitch sous Linux), ou Échap pour arrêter.",
+    "Propose en option la suite de votre texte en ligne sous macOS (Option+Droite pour accepter).",
+    "Bloque terminaux, lanceurs de scripts, gestionnaires de mots de passe, fenêtres de sécurité et la propre interface d’Unswitch."
+  ],
+  "examples": [
+    "Utilise Fast-Forward sur un PDF et un formulaire ouverts (Option droite sous macOS, Alt+Maj+F sous Windows/Linux) pour rédiger la demande de report des données",
+    "Regarde ma fenêtre de navigateur ouverte et remplis les champs de livraison de la page",
+    "Fais une capture de l’application au premier plan, mots de passe masqués, et explique ce qui ne va pas dans cette fenêtre"
+  ],
+  "adds": "Ajoute le contrôle du bureau, la capture Fast-Forward de l’écran vers la demande et des suggestions de saisie facultatives sous macOS."
+}

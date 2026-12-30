@@ -1,0 +1,27 @@
+{
+  "name": "Feature-Specs und PRDs",
+  "description": "Schreibt klare Produktanforderungen (PRDs) mit Problem, Zielen, Nicht-Zielen, User Storys, P0/P1/P2-Umfang und Metriken.",
+  "category": "Produktmanagement",
+  "tags": [
+    "produkt",
+    "prd",
+    "spezifikation",
+    "anforderungen",
+    "user-storys",
+    "funktion",
+    "pm"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Macht aus Problem, Nutzerwunsch oder grober Idee ein klares PRD für die Entwicklung mit Umfang, Akzeptanzkriterien und messbaren Ergebnissen.",
+  "does": [
+    "Klärt vorab Kernproblem, Zielpersonas und Nicht-Ziele.",
+    "Gliedert in Muss (P0), Kann (P1) und Später (P2) mit Akzeptanzkriterien.",
+    "Legt Erfolgsmetriken, Grenzfälle und offene Fragen fest.",
+    "Als Notiz oder Word-/PDF-Dokument ausgebbar."
+  ],
+  "examples": [
+    "Schreibe ein PRD für Teamordner mit rollenbasierten Berechtigungen",
+    "Mach aus diesen Kundenwünschen eine Spezifikation mit P0/P1",
+    "Hilf mir, Ziele, Nicht-Ziele und Akzeptanzkriterien für den CSV-Import festzulegen"
+  ]
+}

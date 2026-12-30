@@ -1,0 +1,16 @@
+{
+  "name": "Telebee",
+  "category": "Nachrichten",
+  "description": "Führt Anrufe, regelt die Annahme eingehender Anrufe und meldet Anrufe, mit eingeschränkten Leserechten.",
+  "about": "Verbinden Sie sich über Telebee OAuth (empfohlen) oder einen API-Schlüssel. Ausgehende Anrufe, Änderungen und Live-Antworten brauchen immer eine Genehmigung.",
+  "does": [
+    "Bereitet strukturierte ausgehende Anrufe vor und führt sie nach einmaliger Prüfung in der App.",
+    "Legt Annahmeanweisungen je Kontaktgruppe fest und meldet eingegangene Anrufe.",
+    "Optionale Live-Abfragen nur zum Lesen (freie/belegte Kalenderzeiten und gewählte integrierte Notizen), standardmäßig aus."
+  ],
+  "examples": [
+    "Ruf Example Dental an und frage, ob am Freitagnachmittag etwas frei ist.",
+    "Richte Telebee so ein, dass Anrufe angenommen und klare Nachrichten notiert werden."
+  ],
+  "adds": "Keine offenen Ports. Live-Abfragen sind standardmäßig aus und halten sich strikt an Ihre Verbindungen und gespeicherten Berechtigungen."
+}

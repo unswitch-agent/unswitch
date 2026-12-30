@@ -1,0 +1,27 @@
+{
+  "name": "Pianificazione della roadmap",
+  "description": "Crea, ripianifica e comunica roadmap Ora/Prossimo/Dopo o per trimestre, con compromessi espliciti.",
+  "category": "Gestione del prodotto",
+  "tags": [
+    "prodotto",
+    "roadmap",
+    "priorità",
+    "rice",
+    "strategia",
+    "pianificazione",
+    "pm"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Aiuta a strutturare la roadmap, valutare iniziative in concorrenza, mappare dipendenze e spiegare i cambi di priorità.",
+  "does": [
+    "Organizza le iniziative in Ora / Prossimo / Dopo o temi trimestrali.",
+    "Applica criteri chiari (impatto, fiducia, impegno, strategia).",
+    "Mostra dipendenze, limiti di capacità e cosa slitta quando entra nuovo lavoro.",
+    "Crea sintesi, tabelle o presentazioni adatte al pubblico."
+  ],
+  "examples": [
+    "Aiutami a rivedere la roadmap Q3 dopo una richiesta SSO urgente",
+    "Trasforma queste 12 idee in una roadmap Ora/Prossimo/Dopo",
+    "Scrivi un aggiornamento per la direzione: cosa è uscito, cosa è slittato e perché"
+  ]
+}

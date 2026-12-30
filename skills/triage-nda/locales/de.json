@@ -1,0 +1,26 @@
+{
+  "name": "NDA-Schnellprüfung",
+  "description": "Prüft eingehende NDAs schnell und stuft sie als GRÜN (Standard), GELB (Änderungen/Beratung) oder ROT (ernste Warnzeichen) ein.",
+  "category": "Recht und Compliance",
+  "tags": [
+    "recht",
+    "nda",
+    "vertraulichkeit",
+    "prüfung",
+    "vereinbarung",
+    "geheimhaltung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prüft gegen- und einseitige NDAs per Checkliste: Gegenseitigkeit, Ausnahmen, Laufzeit, Abwerbe- und Wettbewerbsverbote und Residualklauseln (keine Rechtsberatung).",
+  "does": [
+    "Prüft Aufbau, Definitionen, Ausnahmen, Nachwirkung und anwendbares Recht.",
+    "Findet versteckte Fallen wie Wettbewerbs- und Abwerbeverbote oder IP-Übertragungen.",
+    "Vergibt GRÜN / GELB / ROT mit genauen Klauselverweisen.",
+    "Entwirft gezielte Änderungen oder Hinweise für die Rechtsberatung."
+  ],
+  "examples": [
+    "Prüfe diese Lieferanten-NDA: GRÜN, GELB oder ROT?",
+    "Prüfe diese gegenseitige NDA auf versteckte Abwerbe- oder IP-Fallen",
+    "Fasse untypische Klauseln zusammen und entwirf kurze Gegenvorschläge"
+  ]
+}

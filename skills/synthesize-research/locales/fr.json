@@ -1,0 +1,27 @@
+{
+  "name": "Synthèse de recherche utilisateur",
+  "description": "Synthétise entretiens, enquêtes et retours en thèmes, fréquences, citations attribuées et recommandations par priorité.",
+  "category": "Gestion de produit",
+  "tags": [
+    "produit",
+    "recherche",
+    "entretiens",
+    "retours",
+    "ux",
+    "enseignements",
+    "découverte"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Condense transcriptions, tickets ou enquêtes en thèmes étayés, en distinguant tendances répétées et anecdotes isolées.",
+  "does": [
+    "Regroupe les notes en thèmes, avec fréquences et segments.",
+    "Garde des citations exactes liées à leur source, sans rien inventer.",
+    "Distingue demandes exprimées, besoins profonds et causes.",
+    "Traduit les constats en recommandations et questions à valider."
+  ],
+  "examples": [
+    "Synthétise ces 8 entretiens clients en thèmes et recommandations",
+    "Analyse ce CSV de 200 commentaires NPS par segment et difficulté",
+    "Crée une page de synthèse sur l’utilisabilité de l’accueil pour la direction"
+  ]
+}

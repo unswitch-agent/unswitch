@@ -1,0 +1,28 @@
+{
+  "name": "Tracker nelle note e Obsidian Bases",
+  "description": "Crea tracker e tabelle nelle Note integrate o viste Obsidian Bases in YAML nelle note del vault.",
+  "category": "Note e conoscenze",
+  "tags": [
+    "bases",
+    "obsidian-bases",
+    "tracker",
+    "database",
+    "tabella",
+    "kanban",
+    "note",
+    "obsidian"
+  ],
+  "attribution": "Adattato da Obsidian Skills by Steph Ango (MIT)",
+  "about": "Estende Obsidian Bases per organizzare progetti, letture, attività e raccolte come tracker Markdown nelle Note integrate o come blocchi YAML in un vault Obsidian.",
+  "does": [
+    "Crea tabelle indice e di stato con frontmatter tramite notes_write (con esportazione Excel facoltativa via create_spreadsheet).",
+    "Scrive blocchi ```base YAML validi nelle note .md: filtri, formule, viste tabella/schede/elenco/kanban, ordinamenti e riepiloghi.",
+    "Segue le regole per virgolette YAML, calcoli Duration e proprietà note.* così le viste funzionano.",
+    "Rispetta le regole sui file di Unswitch (blocchi base nelle note .md, non file .base)."
+  ],
+  "examples": [
+    "Crea un elenco di letture nelle mie Note con stato, autore e voto",
+    "Crea una vista kanban e tabella Obsidian Bases in Projects/Dashboard.md raggruppata per stato",
+    "Prepara un tracker di attività con formule per i ritardi nel mio vault Obsidian"
+  ]
+}

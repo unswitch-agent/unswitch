@@ -1,0 +1,27 @@
+{
+  "name": "Preparación de nóminas",
+  "description": "Suma horas (normales, extra, vacaciones), señala anomalías y prepara una hoja de verificación antes de la nómina.",
+  "category": "Pequeñas empresas",
+  "tags": [
+    "pequeñas-empresas",
+    "nóminas",
+    "horas",
+    "horas-extra",
+    "vacaciones",
+    "rrhh",
+    "pyme"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prepara y revisa las horas del periodo desde CSV, hojas o notas: límites de horas extra, vacaciones, fichajes que faltan y variaciones.",
+  "does": [
+    "Totaliza horas normales, extra, dobles y vacaciones/baja por persona.",
+    "Señala registros que faltan, horas inusuales y cambios frente al periodo anterior.",
+    "Separa salario fijo y por horas, y lista ajustes y reembolsos.",
+    "Genera un libro de revisión, que siempre revisas tú o tu gestoría antes de enviarlo."
+  ],
+  "examples": [
+    "Totaliza horas normales, extra y vacaciones de este CSV y señala anomalías",
+    "Compara las horas con el periodo anterior y destaca variaciones de más del 15 %",
+    "Crea una lista de verificación y una hoja de Excel para mis 12 empleados"
+  ]
+}

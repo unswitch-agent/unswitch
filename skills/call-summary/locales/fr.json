@@ -1,0 +1,26 @@
+{
+  "name": "Compte rendu d’appel et suivi",
+  "description": "Transforme la transcription ou les notes d’un appel commercial en compte rendu structuré, brouillon d’e-mail de suivi et liste d’actions.",
+  "category": "Ventes",
+  "tags": [
+    "ventes",
+    "compte-rendu",
+    "transcription",
+    "suivi",
+    "récapitulatif",
+    "notes"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Relève engagements vérifiés, difficultés, objections et prochaines étapes d’un appel client, puis produit un résumé interne et un brouillon d’e-mail à vérifier.",
+  "does": [
+    "Relève difficultés confirmées, critères de décision, parties prenantes, risques et engagements datés.",
+    "Rédige un e-mail de suivi net, fidèle à ce qui a été dit.",
+    "Produit un point interne concis et une liste facultative pour Notes ou le CRM.",
+    "Attend votre approbation avant d’envoyer un e-mail ou de modifier des données externes."
+  ],
+  "examples": [
+    "Résume cette transcription et rédige un e-mail de suivi pour le client",
+    "Relève objections, parties prenantes et étapes datées dans ces notes d’appel",
+    "Transforme ce compte rendu de démo en résumé Slack interne et en e-mail client"
+  ]
+}

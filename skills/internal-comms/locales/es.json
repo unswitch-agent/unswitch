@@ -1,0 +1,28 @@
+{
+  "name": "Comunicación interna",
+  "description": "Redacta comunicaciones internas claras: informes 3P, boletines, preguntas frecuentes, estados, notas de dirección e incidentes.",
+  "category": "Productividad y comunicación",
+  "tags": [
+    "comunicación",
+    "interna",
+    "3p",
+    "boletín",
+    "preguntas-frecuentes",
+    "anuncio",
+    "estado",
+    "dirección"
+  ],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Da formato a la comunicación interna con plantillas probadas para 3P (Progreso, Planes, Problemas), boletines, preguntas frecuentes, anuncios e incidentes.",
+  "does": [
+    "Identifica el tipo de comunicación y el público antes de redactar.",
+    "Carga la guía de formato adecuada (3P, boletín, preguntas o general).",
+    "Toma los hechos de correo, calendario, chat, archivos o notas conectados, o de lo que pegues.",
+    "Mantiene los mensajes breves, objetivos y listos para revisar."
+  ],
+  "examples": [
+    "Escribe un informe 3P de la semana para el equipo de Plataforma",
+    "Redacta nuestro boletín mensual con estos puntos destacados",
+    "Convierte estos cambios de política en respuestas claras para la plantilla"
+  ]
+}

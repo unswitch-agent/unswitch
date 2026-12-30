@@ -1,0 +1,14 @@
+{
+  "name": "MD de Slack",
+  "category": "Mensajes",
+  "description": "Conecta un MD de Slack solo para el titular mediante Socket Mode. Las revisiones se quedan en Unswitch.",
+  "about": "Separado del conector de Slack. Usa tokens de bot y app que guarda el broker, con Socket Mode saliente. Solo el MD del titular vinculado puede iniciar un chat nuevo restringido.",
+  "does": [
+    "Recibe MD nuevos y originales del ID de usuario de Slack del titular registrado.",
+    "Envía avisos de revisión genéricos y respuestas comprobadas, sin vista previa de enlaces."
+  ],
+  "examples": [
+    "Inicia una tarea privada por MD de Slack mientras este equipo esté activo."
+  ],
+  "adds": "Sin permisos implícitos, sin explorar el espacio de trabajo y sin aprobaciones por Slack."
+}

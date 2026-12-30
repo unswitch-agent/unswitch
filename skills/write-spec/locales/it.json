@@ -1,0 +1,27 @@
+{
+  "name": "Specifiche e PRD",
+  "description": "Scrive PRD chiari con problema, obiettivi, esclusioni, user story, ambito P0/P1/P2 e metriche.",
+  "category": "Gestione del prodotto",
+  "tags": [
+    "prodotto",
+    "prd",
+    "specifica",
+    "requisiti",
+    "user-story",
+    "funzione",
+    "pm"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Trasforma un problema, una richiesta o un’idea in un PRD chiaro, pronto per lo sviluppo, con ambito, criteri di accettazione e risultati misurabili.",
+  "does": [
+    "Chiarisce subito problema, persone interessate ed esclusioni.",
+    "Divide in indispensabile (P0), utile (P1) e futuro (P2) con criteri.",
+    "Definisce metriche di successo, casi limite e domande aperte.",
+    "Si esporta come nota o documento Word/PDF."
+  ],
+  "examples": [
+    "Scrivi un PRD per cartelle di team con permessi per ruolo",
+    "Trasforma queste richieste in una specifica con requisiti P0/P1",
+    "Aiutami a definire obiettivi, esclusioni e criteri per l’importazione CSV"
+  ]
+}

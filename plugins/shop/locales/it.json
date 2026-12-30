@@ -1,0 +1,28 @@
+{
+  "name": "Shop",
+  "category": "Acquisti",
+  "description": "Cerca prodotti nei negozi Shopify, confronta le opzioni e prepara link per il pagamento.",
+  "tags": [
+    "acquisti",
+    "shopify",
+    "prodotti",
+    "prezzi",
+    "negozi",
+    "catalogo",
+    "carrello",
+    "pagamento"
+  ],
+  "about": "Si collega in modo anonimo allo Shop MCP ufficiale di Shopify (mcp.shop.com). Non servono account o chiavi API per cercare prodotti o preparare link di pagamento.",
+  "does": [
+    "Cerca prodotti e confronta prezzi, varianti, valutazioni e disponibilità tra negozi Shopify.",
+    "Trova i negozi fisici e risponde su resi e spedizioni.",
+    "Crea carrelli e link di pagamento dopo la tua approvazione di ogni modifica.",
+    "Non raccoglie mai dati di carte né effettua ordini da solo."
+  ],
+  "examples": [
+    "Trova un dripper per caffè filtro sotto i 40 $ con buone recensioni",
+    "Cerca la politica di reso e i negozi di example-shop.example",
+    "Prepara un link di pagamento per due pezzi di quel prodotto"
+  ],
+  "adds": "Aggiunge ricerca anonima nel catalogo Shop, informazioni sui negozi, carrello e link di pagamento."
+}

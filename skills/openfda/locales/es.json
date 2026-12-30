@@ -1,0 +1,33 @@
+{
+  "name": "openFDA: medicamentos, dispositivos y alimentos",
+  "description": "Consulta openFDA sobre prospectos, retiradas, desabastecimientos, efectos adversos, dispositivos médicos y seguridad alimentaria.",
+  "category": "Investigación y salud",
+  "tags": [
+    "openfda",
+    "fda",
+    "medicamento",
+    "retirada",
+    "retirada-de-alimentos",
+    "dispositivo",
+    "efectos-adversos",
+    "prospecto",
+    "ndc",
+    "desabastecimiento",
+    "seguridad",
+    "salud",
+    "farmacia"
+  ],
+  "attribution": "Adaptado de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Busca en la API pública de openFDA prospectos, códigos NDC, desabastecimientos, efectos adversos y retiradas con la lectura web integrada de Unswitch, sin clave API.",
+  "does": [
+    "Consulta las 8 categorías y 28 endpoints oficiales de openFDA con web_fetch",
+    "Resume efectos adversos, retiradas, desabastecimientos, aprobaciones y prospectos",
+    "Aplica las particularidades de openFDA (.exact, fechas AAAAMMDD, NDC entre comillas)",
+    "Cita las URL exactas de openFDA y recuerda límites y condiciones"
+  ],
+  "examples": [
+    "Muestra las 10 reacciones adversas más notificadas de la metformina en openFDA",
+    "Busca retiradas recientes de alimentos de Clase I en Estados Unidos",
+    "Busca las advertencias y la dosis del ibuprofeno"
+  ]
+}

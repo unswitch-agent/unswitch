@@ -1,0 +1,26 @@
+{
+  "name": "Evaluaciones de desempeño",
+  "description": "Estructura autoevaluaciones, evaluaciones de responsables, comentarios útiles y resúmenes de calibración basados en impacto concreto.",
+  "category": "Recursos humanos",
+  "tags": [
+    "rrhh",
+    "desempeño",
+    "evaluación",
+    "comentarios",
+    "calibración",
+    "gestión"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Ayuda a empleados y responsables a convertir logros, notas de proyecto y opiniones de colegas en evaluaciones claras, concretas y equilibradas.",
+  "does": [
+    "Estructura la autoevaluación en resultados concretos y medibles.",
+    "Redacta evaluaciones equilibradas con fortalezas, áreas de mejora y objetivos del próximo semestre.",
+    "Detecta adjetivos vagos, sesgo de lo reciente o afirmaciones sin pruebas.",
+    "Prepara dosieres de calibración breves para el equipo."
+  ],
+  "examples": [
+    "Ayúdame a convertir estos puntos en una autoevaluación anual clara",
+    "Redacta una evaluación constructiva: buenos resultados, pero debe delegar mejor",
+    "Crea una plantilla de calibración para cinco personas de ingeniería de mi equipo"
+  ]
+}

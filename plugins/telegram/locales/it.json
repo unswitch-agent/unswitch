@@ -1,0 +1,15 @@
+{
+  "name": "Telegram",
+  "category": "Messaggi",
+  "description": "Associa un bot Telegram privato per chattare. Può leggere, se vuoi, i nuovi messaggi ricevuti dal bot.",
+  "about": "Usa un token BotFather dedicato. Solo la chat privata associata può avviare una richiesta. Le approvazioni restano nell’app.",
+  "does": [
+    "Risponde ai messaggi di testo dell’account associato mentre questo computer è acceso.",
+    "Con la raccolta attiva, chiede per impostazione predefinita prima di leggere messaggi recenti di gruppi, canali o modalità Segretario."
+  ],
+  "examples": [
+    "Quali chat di Telegram hanno nuovi messaggi?",
+    "Riassumi gli ultimi post nel canale del mio progetto."
+  ],
+  "adds": "Nessuna cronologia personale. Il bot vede solo i messaggi che Telegram gli consegna."
+}

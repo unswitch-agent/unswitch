@@ -1,0 +1,28 @@
+{
+  "name": "Design-Werkstatt",
+  "description": "Wendet 10 kuratierte Farbpaletten und Schriftpaare (oder ein eigenes Design) auf Folien, Dokumente, Grafiken und HTML an.",
+  "category": "Dokumente und Design",
+  "tags": [
+    "design",
+    "farben",
+    "palette",
+    "typografie",
+    "schriften",
+    "gestaltung",
+    "stil",
+    "folien"
+  ],
+  "attribution": "Basiert auf Anthropic Skills (Apache 2.0)",
+  "about": "Bietet 10 fertige Designs mit Hex-Paletten, Schriftpaaren und Zielgruppen-Tipps sowie einen Weg zu einem eigenen Design.",
+  "does": [
+    "Zeigt 10 Designs mit Stimmung und passenden Einsätzen.",
+    "Liefert genaue Hex-Farben und passende Schriften für Titel und Text.",
+    "Wendet das gewählte Design überall mit starkem Kontrast an.",
+    "Erstellt auf Wunsch ein eigenes Design, wenn keines passt."
+  ],
+  "examples": [
+    "Schlage drei Designs für unser Q4-Deck vor und nutze das gewählte",
+    "Gestalte diese HTML-Seite mit dem Design Ocean Depths",
+    "Erstelle Palette und Schriftpaar für eine nachhaltige Kaffeemarke"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Angebote und Ausschreibungen",
+  "description": "Macht aus Gesprächsnotizen, Transkripten oder Ausschreibungen ein klar abgegrenztes, bepreistes Kundenangebot.",
+  "category": "Kleine Unternehmen",
+  "tags": [
+    "kleinunternehmen",
+    "angebot",
+    "ausschreibung",
+    "kostenvoranschlag",
+    "preise",
+    "umfang",
+    "förderung",
+    "vertrieb"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Macht aus losen Notizen oder formalen Ausschreibungen ein überzeugendes, eindeutiges Angebot mit Zusammenfassung, Umfang, Leistungen, Ausschlüssen, Zeitplan und Preisen.",
+  "does": [
+    "Erfasst Ziele, Rahmenbedingungen, Leistungen und Bewertungskriterien.",
+    "Prüft kurz, ob sich eine Bewerbung lohnt, und erfasst alle Pflichtanforderungen.",
+    "Gliedert Umfang, Annahmen, Zahlungsmeilensteine und Preisstufen.",
+    "Erstellt ein Word- oder PDF-Angebot über create_document."
+  ],
+  "examples": [
+    "Mach aus diesen Notizen ein Angebot mit drei Preisstufen",
+    "Prüfe diese Ausschreibung (PDF), erfasse Pflichtanforderungen und entwirf eine Gliederung",
+    "Erstelle ein PDF-Angebot mit Meilensteinen, Ausschlüssen und Zahlungsbedingungen"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Análisis de compensación",
+  "description": "Analiza bandas salariales, compa-ratios, posición de mercado y escenarios de consolidación de acciones.",
+  "category": "Recursos humanos",
+  "tags": [
+    "rrhh",
+    "compensación",
+    "salario",
+    "acciones",
+    "bandas",
+    "comparativa",
+    "paquete-total"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Compara la compensación total (salario base, bonus, acciones, compa-ratio y equidad interna) con tus bandas o datos de mercado.",
+  "does": [
+    "Calcula compa-ratio, posición en la banda y compensación total anual.",
+    "Modela acciones (RSU u opciones) según calendarios de consolidación y valoraciones.",
+    "Compara expectativas de candidatos o salarios actuales con las bandas internas.",
+    "Exporta tablas claras al chat o a Excel."
+  ],
+  "examples": [
+    "Compara estas dos ofertas de Senior PM con base, bonus y RSU a 4 años",
+    "Calcula compa-ratios de este CSV salarial y señala riesgos de compresión",
+    "Modela tres escenarios de opciones para un puesto de ingeniería fundacional"
+  ]
+}

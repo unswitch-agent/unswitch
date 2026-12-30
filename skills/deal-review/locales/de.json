@@ -1,0 +1,27 @@
+{
+  "name": "Deal-Prüfung und Abschlussplan",
+  "description": "Prüft eine laufende Verkaufschance auf Lücken, Risiken und fehlende Belege und erstellt einen datierten gemeinsamen Abschlussplan.",
+  "category": "Vertrieb",
+  "tags": [
+    "vertrieb",
+    "deal-prüfung",
+    "meddpicc",
+    "qualifizierung",
+    "abschlussplan",
+    "aktionsplan",
+    "verkaufschance"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prüft den Deal ehrlich auf Bedarf, Fürsprecher, Zugang zum Entscheider, Prozess und Risiken und entwirft einen rückwärts geplanten gemeinsamen Aktionsplan.",
+  "does": [
+    "Bewertet den Deal transparent nach Bedarf, Fürsprecher, Entscheidungsweg, Zeitplan und Wettbewerb.",
+    "Zeigt genau, was für die nächste Phase noch fehlt.",
+    "Erstellt einen teilbaren Aktionsplan, rückwärts vom Go-live-Termin gerechnet.",
+    "Trennt bestätigte Zusagen von Annahmen und Wunschdenken."
+  ],
+  "examples": [
+    "Prüfe unseren Acme-Deal über 120.000 $ anhand dieser Notizen und nenne Lücken",
+    "Erstelle einen Abschlussplan rückwärts ab Go-live am 30. Juni",
+    "Welche drei größten Risiken könnten diesen Enterprise-Deal verzögern?"
+  ]
+}

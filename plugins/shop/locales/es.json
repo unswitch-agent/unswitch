@@ -1,0 +1,28 @@
+{
+  "name": "Shop",
+  "category": "Compras",
+  "description": "Busca productos en tiendas Shopify, compara opciones y prepara enlaces de pago.",
+  "tags": [
+    "compras",
+    "shopify",
+    "productos",
+    "precios",
+    "tiendas",
+    "catálogo",
+    "carrito",
+    "pago"
+  ],
+  "about": "Se conecta de forma anónima al Shop MCP oficial de Shopify (mcp.shop.com). No hace falta cuenta ni clave API para buscar productos o preparar enlaces de pago.",
+  "does": [
+    "Busca productos y compara precios, variantes, valoraciones y disponibilidad entre tiendas Shopify.",
+    "Encuentra tiendas físicas y responde sobre devoluciones y envíos.",
+    "Crea carritos y enlaces de pago después de que apruebes cada cambio.",
+    "Nunca recoge datos de tarjetas ni hace pedidos por su cuenta."
+  ],
+  "examples": [
+    "Busca una cafetera de goteo manual por menos de 40 $ con buenas reseñas",
+    "Consulta la política de devoluciones y las tiendas de example-shop.example",
+    "Prepara un enlace de pago para dos unidades de ese producto"
+  ],
+  "adds": "Añade búsqueda anónima en el catálogo de Shop, datos de tiendas, carrito y enlaces de pago."
+}

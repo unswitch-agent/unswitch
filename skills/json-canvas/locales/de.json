@@ -1,0 +1,28 @@
+{
+  "name": "Visuelle Boards und Mindmaps",
+  "description": "Erstellt JSON-Canvas-Boards für Obsidian und freigegebene Ordner oder Mindmaps und Gliederungen für Integrierte Notizen.",
+  "category": "Notizen und Wissen",
+  "tags": [
+    "canvas",
+    "json-canvas",
+    "mindmap",
+    "flussdiagramm",
+    "diagramm",
+    "obsidian",
+    "notizen",
+    "visuell"
+  ],
+  "attribution": "Basiert auf Obsidian Skills by Steph Ango (MIT)",
+  "about": "Schreibt gültige JSON-Canvas-1.0-Dateien (.canvas) mit Knoten, Gruppen und Kanten für Obsidian-Vaults oder beschreibbare Ordner und nutzt bei Integrierten Notizen Markdown-Mindmaps oder Grafiken.",
+  "does": [
+    "Baut gültige .canvas-Dateien mit eindeutigen 16-stelligen Hex-IDs, sauberen Abständen, Gruppen und geprüften Kanten.",
+    "Hält die Canvas-Sicherheitsregeln von Unswitch ein (nur Text-, Datei- und Gruppenknoten, keine externen Links oder Skripte).",
+    "Erstellt für Integrierte Notizen Markdown-Mindmaps über notes_write (und show_visual, wenn aktiv).",
+    "Prüft JSON-Struktur, Escapes und Koordinaten vor dem Schreiben."
+  ],
+  "examples": [
+    "Erstelle eine .canvas-Mindmap zum Q3-Launch in meinem Obsidian-Vault",
+    "Stelle unseren Produkt-Onboarding-Ablauf dar und speichere eine Gliederung in meinen Notizen",
+    "Füge meiner Roadmap.canvas eine neue Meilenstein-Gruppe mit verbundenen Knoten hinzu"
+  ]
+}

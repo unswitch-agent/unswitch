@@ -1,0 +1,28 @@
+{
+  "name": "Vertragsprüfung",
+  "description": "Prüft Verträge Klausel für Klausel gegen Ihr Playbook oder Marktstandards, markiert Risiken und entwirft Änderungsvorschläge.",
+  "category": "Recht und Compliance",
+  "tags": [
+    "recht",
+    "vertrag",
+    "änderungen",
+    "msa",
+    "saas",
+    "haftung",
+    "freistellung",
+    "vereinbarung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prüft Lieferanten-, Kunden- und Partnerverträge strukturiert und zeigt Risikoschwere, geschäftliche Folgen und konkrete Ausweichformulierungen (keine Rechtsberatung).",
+  "does": [
+    "Prüft Haftungsgrenzen, Freistellung, IP, Datenschutz, Kündigung, Verlängerung und Zahlung.",
+    "Vergleicht Klauseln mit Ihrem Playbook oder klar gekennzeichneten Marktstandards.",
+    "Ordnet nach Schwere (GRÜN / GELB / ROT) mit verständlicher Folgenbeschreibung.",
+    "Entwirft kopierfertige Formulierungen und Rückfallpositionen für die Rechtsprüfung."
+  ],
+  "examples": [
+    "Prüfe diesen SaaS-Rahmenvertrag aus Kundensicht und markiere riskante Klauseln",
+    "Vergleiche Haftungs- und IP-Klauseln mit unserem Playbook in Notizen",
+    "Schlage Formulierungen zu automatischer Verlängerung und unbegrenzter Freistellung vor"
+  ]
+}
