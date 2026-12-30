@@ -1,5 +1,5 @@
 // Calls to the runtime's voice endpoints (server/voice).
-// Speech-to-text always runs locally. Text-to-speech defaults to local Kokoro
+// Speech-to-text always runs locally. Text-to-speech defaults to a local voice
 // and optionally streams real-time audio chunks from ElevenLabs v4 Turbo.
 
 import { apiFetch, apiRequest } from "@/lib/api";
@@ -24,12 +24,15 @@ async function problem(res: Response, fallback: string): Promise<Error> {
   return new Error(data?.error ?? fallback);
 }
 
-export function voiceStatus(signal?: AbortSignal): Promise<VoiceStatus> {
-  return apiRequest<VoiceStatus>("GET", "/voice/status", undefined, signal);
+const inLanguage = (locale?: string) => locale ? `?locale=${encodeURIComponent(locale)}` : "";
+
+/** `locale`: the spoken language, where it is another one than the interface's. */
+export function voiceStatus(locale?: string, signal?: AbortSignal): Promise<VoiceStatus> {
+  return apiRequest<VoiceStatus>("GET", `/voice/status${inLanguage(locale)}`, undefined, signal);
 }
 
-export function prepareVoice(): Promise<VoiceStatus> {
-  return apiRequest<VoiceStatus>("POST", "/voice/prepare");
+export function prepareVoice(locale?: string): Promise<VoiceStatus> {
+  return apiRequest<VoiceStatus>("POST", `/voice/prepare${inLanguage(locale)}`);
 }
 
 export function getVoiceSettings(signal?: AbortSignal): Promise<VoiceSettingsStatus> {

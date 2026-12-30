@@ -1,4 +1,4 @@
-// Local podcast recording using the on-device Kokoro voice (see server/voice/).
+// Local podcast recording using the voices on this computer (see server/voice/).
 
 import { writeAudioFile } from "../../server/store/audio.ts";
 import { hasSynthesisReady, localVoiceLocale, PODCAST_VOICES_BY_LOCALE, prepareVoice, speak, voiceStatus } from "../../server/voice/engine.ts";
@@ -25,6 +25,10 @@ export const HOSTS = hostsForLocale("en");
 /** Common words that tell the languages apart, and letters that only that language uses. */
 const SIGNS: Record<PodcastLocale, { words: RegExp; letters?: RegExp }> = {
   en: { words: /\b(?:the|and|that|with|this|about|what|they|from|have|your|really|just|like|into|would|there|their|which|when|how|here|yeah|right|wait)\b/gi },
+  de: {
+    words: /(?<!\p{L})(?:der|das|und|ist|nicht|ich|wir|sie|ein|eine|mit|für|auf|auch|aber|wie|heute|schon|noch|dann|genau|oder|wenn|haben|sind|zum|vom)(?!\p{L})/giu,
+    letters: /[äß]/gi,
+  },
   "pt-BR": {
     words: /(?<!\p{L})(?:você|vocês|não|para|isso|também|então|porque|muito|aqui|sobre|como|mais|agora|esse|essa|está|são|pode|fazer|tudo|gente|ainda|mesmo|nossa|olha|vamos|pelo|pela)(?!\p{L})/giu,
     letters: /[ãõ]/gi,
@@ -43,7 +47,7 @@ const SIGNS: Record<PodcastLocale, { words: RegExp; letters?: RegExp }> = {
   },
 };
 
-/** Picks the best local Kokoro locale for a podcast script, honoring an explicit choice first. */
+/** Picks the best local locale for a podcast script, honoring an explicit choice first. */
 export function detectPodcastLocale(turns: Turn[], fallbackLocale?: string | null, explicitLanguage?: string): PodcastLocale {
   if (explicitLanguage && explicitLanguage.trim()) return localVoiceLocale(explicitLanguage);
   const sample = turns.map((t) => t.text).join(" ");
@@ -129,13 +133,15 @@ export async function recordPodcastLocally(
   options: { locale?: string | null; signal?: AbortSignal; progress?: (done: number) => void } = {},
 ): Promise<Recording> {
   const { locale, signal, progress } = options;
-  const status = voiceStatus(locale, { requireSynthesis: true });
+  const needs = { requireSynthesis: true, listening: false };
+  const status = voiceStatus(locale, needs);
   if (status.provider === "none") throw new Error("Local podcast recording is unavailable in this installation.");
   if (!status.downloaded) {
-    throw new Error("The voice for podcasts is not on this computer yet. Ask the user to open voice mode once (the waveform button in the message box), which downloads it, and then to ask again.");
+    const language = new Intl.DisplayNames(["en"], { type: "language" }).of(localVoiceLocale(locale));
+    throw new Error(`The ${language} voice for podcasts is not on this computer yet. Ask the user to open voice mode once (the waveform button in the message box) with ${language} as the spoken language, which offers to download it, and then to ask again.`);
   }
-  if (!hasSynthesisReady()) await prepareVoice({ synthesis: true });
-  if (!hasSynthesisReady()) throw new Error(voiceStatus(locale, { requireSynthesis: true }).error ?? "The voice on this computer could not be started. Try again in a moment.");
+  if (!hasSynthesisReady(locale)) await prepareVoice({ synthesis: true, locale, listening: false });
+  if (!hasSynthesisReady(locale)) throw new Error(voiceStatus(locale, needs).error ?? "The voice on this computer could not be started. Try again in a moment.");
 
   const hosts = hostsForLocale(locale);
   const pieces: Float32Array[] = [];

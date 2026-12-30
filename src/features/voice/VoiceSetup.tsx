@@ -2,6 +2,7 @@ import { Button, cn, Spinner } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import type { VoiceStatus } from "@shared/voice";
 import { CircleAlert, Download, Mic } from "lucide-react";
+import { VoiceTerms } from "./VoiceTerms";
 
 /** Shown before voice can start: the one-time download, loading, or a problem. */
 export function VoiceSetup({
@@ -57,6 +58,7 @@ export function VoiceSetup({
         </span>
         <p className="mt-5 font-display text-2xl text-ink">{t("voice.localTitle")}</p>
         <p className="mt-2 text-[0.9375rem] leading-relaxed text-ink-2">{t(engine.voices.length && engine.provider === "kokoro" ? "voice.localBody" : "voice.transcriptionDownload", { mb: engine.downloadMb })}</p>
+        <VoiceTerms href={engine.terms} className="mt-3 text-[0.8125rem] leading-relaxed text-ink-3" />
         <Button variant="primary" size="lg" className="mt-6" icon={<Download className="size-4.5" />} onClick={onDownload}>
           {t("voice.download")}
         </Button>

@@ -12,3 +12,8 @@ export const VOICE_MARKER_FILE: string;
 export const VOICE_CONFIG_KEY: string;
 export const LISTENING_MODEL_IDS: readonly string[];
 export const VOICE_MODEL_IDS: readonly string[];
+export const SUPERTONIC_MODEL: string;
+export const SUPERTONIC_LICENSE: string;
+export const SUPERTONIC_LANGUAGES: readonly ("fr" | "de" | "it" | "es")[];
+export const SUPERTONIC_MARKER_FILE: string;
+export const SUPERTONIC_CONFIG_KEY: string;

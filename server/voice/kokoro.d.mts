@@ -1,5 +1,4 @@
 export const MAX_PHONEME_CHARS: number;
-export function splitSentences(text: string): string[];
 export function splitPhonemeChunks(phonemes: string, maxChars?: number): string[];
 
 export class LocalKokoroTTS {

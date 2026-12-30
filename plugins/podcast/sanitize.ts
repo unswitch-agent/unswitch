@@ -1,4 +1,4 @@
-// Cleans a script before it is spoken. The local Kokoro voices read exactly what is written, so cues such as
+// Cleans a script before it is spoken. The local voices read exactly what is written, so cues such as
 // [laughs] or (pause) are removed together with Markdown markup. ElevenLabs acts out a few cues, which stay.
 
 import { message } from "../../shared/messages.ts";

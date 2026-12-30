@@ -5,21 +5,12 @@
 //   - SHA-256-pinned Kokoro voice embeddings loaded directly from the local model cache
 //   - Pure-JS CMUdict English G2P (./en-g2p.mjs, ISC / Public Domain)
 //   - Pure-JS TugaPhone Brazilian Portuguese G2P (./pt-br.mjs, Apache-2.0)
-//   - Pure-JS spelling rules for French, Italian and Spanish (./fr-g2p.mjs, ./it-g2p.mjs, ./es-g2p.mjs)
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { phonemizeEnglish } from "./en-g2p.mjs";
-import { splitPunctuation } from "./g2p-shared.mjs";
 import { getPortuguesePhonemizer, isPortugueseVoice } from "./pt-br.mjs";
-import { writeOut } from "./romance-text.mjs";
-
-/** Voices named for a language that has its own spelling rules here: ff_siwis, if_sara, ef_dora. */
-const RULE_LANGUAGES = {
-  f: { language: "fr", sounds: () => import("./fr-g2p.mjs").then(rules => rules.frenchToIpa) },
-  i: { language: "it", sounds: () => import("./it-g2p.mjs").then(rules => rules.italianToIpa) },
-  e: { language: "es", sounds: () => import("./es-g2p.mjs").then(rules => rules.spanishToIpa) },
-};
+import { splitSentences } from "./sentences.mjs";
 
 const MAX_TOKENS = 510;
 export const MAX_PHONEME_CHARS = MAX_TOKENS - 2;
@@ -28,52 +19,6 @@ const SAMPLE_RATE = 24_000;
 const PAUSE_SAMPLES = Math.floor(SAMPLE_RATE * 0.14);
 
 const VOICE_ID_RE = /^[a-z]{2}_[a-z0-9_]+$/;
-
-/** Splits long prose into sentences so every chunk stays well within Kokoro's 510-token window. */
-export function splitSentences(text) {
-  const cleaned = String(text ?? "")
-    .replace(/\s+/g, " ")
-    // Keep spaced time markers like "7 A. M." together until phonemization.
-    .replace(/(?<![a-z])([ap])\. (?=m\b)/gi, "$1.")
-    .trim();
-  if (!cleaned) return [];
-  const raw = cleaned.split(/(?<=[.!?…])\s+(?=[A-ZÀ-Ý0-9"“'(«¿¡])|\n+/);
-  const out = [];
-  for (const part of raw) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    if (trimmed.length <= 260) {
-      out.push(trimmed);
-      continue;
-    }
-    // Further split very long sentences on clause boundaries, then whitespace / hard slices if unpunctuated.
-    const clauses = trimmed.split(/(?<=[,;:])\s+/);
-    const pushBounded = (chunk) => {
-      let rest = [...chunk.trim()];
-      while (rest.length > 260) {
-        const window = rest.slice(0, 260);
-        const space = window.lastIndexOf(" ");
-        const cut = space > 60 ? space : 260;
-        const piece = rest.slice(0, cut).join("").trim();
-        if (piece) out.push(piece);
-        rest = [...rest.slice(cut).join("").trim()];
-      }
-      const tail = rest.join("").trim();
-      if (tail) out.push(tail);
-    };
-    let buf = "";
-    for (const clause of clauses) {
-      if (buf && buf.length + clause.length + 1 > 260) {
-        pushBounded(buf);
-        buf = clause;
-      } else {
-        buf = buf ? `${buf} ${clause}` : clause;
-      }
-    }
-    if (buf) pushBounded(buf);
-  }
-  return out;
-}
 
 /** Splits post-G2P phoneme strings so expanded numbers/dates/acronyms never exceed Kokoro's 510-token window. */
 export function splitPhonemeChunks(phonemes, maxChars = MAX_PHONEME_CHARS) {
@@ -154,12 +99,6 @@ export class LocalKokoroTTS {
     if (isPortugueseVoice(voiceId)) {
       const phonemizePt = await getPortuguesePhonemizer();
       return phonemizePt(text);
-    }
-    if (Object.hasOwn(RULE_LANGUAGES, voiceId[0])) {
-      const { language, sounds } = RULE_LANGUAGES[voiceId[0]], toIpa = await sounds();
-      return splitPunctuation(writeOut(text, language))
-        .map(({ punct, text: part }) => punct ? part : ` ${toIpa(part)} `).join("")
-        .replace(/\s+/g, " ").replace(/\s+([;:,.!?…])/g, "$1").trim();
     }
     const accent = voiceId.startsWith("b") ? "b" : "a";
     return phonemizeEnglish(text, accent);

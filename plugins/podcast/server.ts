@@ -28,7 +28,7 @@ function reviewedScript(args: Record<string, unknown>, defaultLocale: string, qu
       }
       explicitLanguage = args.language.trim();
     } else {
-      if (typeof args.language !== "string" || !isPodcastLocale(args.language)) throw new Error("Choose English, French, Italian, Portuguese or Spanish.");
+      if (typeof args.language !== "string" || !isPodcastLocale(args.language)) throw new Error("Choose English, French, German, Italian, Portuguese or Spanish.");
       explicitLanguage = args.language;
     }
   }
@@ -88,7 +88,7 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
         language: opt(
           str({
             description:
-              'Language code of the script: "en", "pt-BR", "fr", "it" or "es" for standard local voices, or any BCP-47 language code (e.g. "de") in hyper-realistic ElevenLabs mode.',
+              'Language code of the script: "en", "pt-BR", "fr", "de", "it" or "es" for standard local voices, or any BCP-47 language code (e.g. "nl") in hyper-realistic ElevenLabs mode.',
           }),
         ),
         turns: arr(
@@ -96,7 +96,7 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
             speaker: oneOf(["Alex", "Sam"]),
             text: str({ description: "What this host says in this turn: a few sentences at most." }),
           }),
-          { description: "The conversation, in order. In French with standard local voices, every turn is Sam." },
+          { description: "The conversation, in order." },
         ),
       }),
       running: (a) => `Recording ${quote(a.title) || "the podcast"}`,

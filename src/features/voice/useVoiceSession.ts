@@ -25,7 +25,7 @@ import { detailsNotice, SpeechSegmenter, toSpokenSentences } from "@shared/voice
 import { transcribe } from "./voiceApi";
 import { approvalPrompt, pendingReview, spokenDecision, type VoiceDecision } from "./voiceApproval";
 import type { Phase } from "./VoiceOrb";
-import { useVoiceChoice } from "./useVoiceChoice";
+import { useSpeechLanguage, useVoiceChoice } from "./useVoiceChoice";
 import { useVoiceEngine } from "./useVoiceEngine";
 import { useVoiceVisuals } from "./useVoiceVisuals";
 
@@ -90,8 +90,9 @@ export function useVoiceSession(voiceFor: string, { bar, onBar, onEnd }: { /** T
   const movedOn = useRef<string>(undefined);
 
   const alive = useRef(true);
-  const { engine, engineNote, refresh, prepare } = useVoiceEngine(locale, alive);
-  const { speechLanguage, voice, voiceForSpeech, speechLocale, ...voices } = useVoiceChoice(engine, locale);
+  const { speechLanguage, voiceLocale, chooseSpeechLanguage } = useSpeechLanguage(locale);
+  const { engine, engineNote, refresh, prepare } = useVoiceEngine(locale, voiceLocale, alive);
+  const { voice, voiceForSpeech, speechLocale, ...voices } = useVoiceChoice(engine, voiceLocale);
   const [mic, setMic] = useState<MicState>("starting");
   const [micAttempt, setMicAttempt] = useState(0);
   const [suspended, setSuspended] = useState(false);
@@ -760,7 +761,7 @@ export function useVoiceSession(voiceFor: string, { bar, onBar, onEnd }: { /** T
     hasSpoken,
     failedMessage, retrySend,
     files, setFiles,
-    speechLanguage, chooseSpeechLanguage: voices.chooseSpeechLanguage,
+    speechLanguage, chooseSpeechLanguage,
     caption,
     note,
     localFallbackReason,

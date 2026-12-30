@@ -8,9 +8,15 @@ import { compatibleVoicesFor, pickVoiceForLocale, resolveVoiceLocale, voiceKeyFo
 
 const LANGUAGE = `${STORAGE_KEYS.voice}.inputLanguage`;
 
-export function useVoiceChoice(engine: VoiceStatus | null, locale: Locale) {
+export function useSpeechLanguage(locale: Locale) {
   const [speechLanguage, setSpeechLanguage] = useState(() => readString(LANGUAGE) || "default");
-  const voiceLocale = resolveVoiceLocale(speechLanguage, locale);
+  return {
+    speechLanguage, voiceLocale: resolveVoiceLocale(speechLanguage, locale),
+    chooseSpeechLanguage: (code: string) => { setSpeechLanguage(code); writeString(LANGUAGE, code); },
+  };
+}
+
+export function useVoiceChoice(engine: VoiceStatus | null, voiceLocale: Locale) {
   const [voice, setVoice] = useState(() => readString(voiceKeyFor(voiceLocale)));
   const latest = useRef({ engine, voice, voiceLocale });
   latest.current = { engine, voice, voiceLocale };
@@ -42,8 +48,7 @@ export function useVoiceChoice(engine: VoiceStatus | null, locale: Locale) {
 
   return {
     trust, trusting,
-    speechLanguage, voice, voiceLocale, compatibleVoices, voiceForSpeech, speechLocale,
-    chooseSpeechLanguage: (code: string) => { setSpeechLanguage(code); writeString(LANGUAGE, code); },
+    voice, compatibleVoices, voiceForSpeech, speechLocale,
     chooseVoice: (id: string) => {
       if (!compatibleVoices.some((v) => v.id === id)) return;
       setVoice(id);

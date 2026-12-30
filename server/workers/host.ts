@@ -8,7 +8,7 @@ import { ensureModel } from "../models/pinned.mjs";
 import { openPinnedDownload } from "../models/download-client.ts";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { PINNED } from "../models/pinned.mjs";
+import { PINNED, pinnedSize } from "../models/pinned.mjs";
 import { type BrokerChildHandle, getBrokerClient } from "../broker/client.ts";
 import { attachJsonLineReader } from "./framing.mjs";
 import { privateDir, scrubLogMessage, writePrivate } from "../store/private.ts";
@@ -122,9 +122,9 @@ export class WorkerHost {
   }
 
   /** Megabytes of pinned files that are not on this computer yet. After an update, often only one new model. */
-  missingMb(): number {
+  missingMb(modelIds = this.opts.modelIds): number {
     let bytes = 0;
-    for (const id of this.opts.modelIds) {
+    for (const id of modelIds) {
       for (const [name, want] of Object.entries((PINNED as Record<string, { files: Record<string, { size: number }> }>)[id]?.files ?? {})) {
         const here = [this.opts.modelsDir, this.opts.bundledModelsDir].some((dir) => dir && statSync(join(dir, id, name), { throwIfNoEntry: false })?.size === want.size);
         if (!here) bytes += want.size;
@@ -137,9 +137,9 @@ export class WorkerHost {
     rmSync(this.opts.markerFile, { force: true });
   }
 
-  markOnDisk(): void {
+  markOnDisk(configKey = this.opts.configKey): void {
     privateDir(this.opts.modelsDir);
-    writePrivate(this.opts.markerFile, JSON.stringify({ config: this.opts.configKey, at: new Date().toISOString() }));
+    writePrivate(this.opts.markerFile, JSON.stringify({ config: configKey, at: new Date().toISOString() }));
   }
 
   private rejectAllPending(message: string): void {
@@ -278,16 +278,18 @@ export class WorkerHost {
   /** Verifies the pinned model cache before starting an offline worker. */
   async prepare(
     config: Record<string, unknown>,
-    options: { offline: boolean; timeoutMs?: number; overrideTarget?: { dir: string; bundled: boolean } } & PrepareCallbacks,
+    options: { offline: boolean; timeoutMs?: number; overrideTarget?: { dir: string; bundled: boolean }; /** Only some of the models, and the marker for just those. */ part?: { modelIds: readonly string[]; configKey: string } } & PrepareCallbacks,
   ): Promise<void> {
+    const { modelIds, configKey } = options.part ?? this.opts;
     this.busyPreparing = true;
+    const totalMb = options.part ? modelIds.reduce((sum, id) => sum + pinnedSize(id), 0) / 1_000_000 : this.opts.downloadMb;
     const files = new Map<string, number>();
     this.onProgressMsg = (file, loaded) => {
       if (options.offline) return;
       files.set(file, loaded);
       let total = 0;
       for (const bytes of files.values()) total += bytes;
-      options.onProgress?.(Math.min(0.99, total / (this.opts.downloadMb * 1_000_000)));
+      options.onProgress?.(Math.min(0.99, total / (totalMb * 1_000_000)));
     };
     this.onLoadedMsg = () => options.onLoaded?.();
 
@@ -302,7 +304,7 @@ export class WorkerHost {
         privateDir(target.dir);
         let totalPinnedBytes = 0;
         // Seed any already-bundled pinned model files (e.g. pre-bundled Whisper in the Mac app) before downloading.
-        for (const id of this.opts.modelIds) {
+        for (const id of modelIds) {
           const entry = (PINNED as Record<string, { files: Record<string, { size: number }> }>)[id];
           if (!entry) continue;
           for (const [name, want] of Object.entries(entry.files)) {
@@ -325,12 +327,12 @@ export class WorkerHost {
         // Scale download budget by total pinned model bytes (~250 KB/s floor, minimum 10 min) so 1+ GB models complete on slower links.
         const scaledTimeoutMs = Math.max(10 * 60_000, Math.ceil(totalPinnedBytes / 250_000) * 1000);
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.timeoutMs ?? scaledTimeoutMs)]);
-        for (const id of this.opts.modelIds) {
+        for (const id of modelIds) {
           await ensureModel(target.dir, id, { allowDownload: true, signal, openFile: openPinnedDownload, onProgress: this.onProgressMsg ?? undefined });
         }
         signal.throwIfAborted();
         if (generation !== this.workerGeneration) throw new Error("The worker was stopped during preparation.");
-        this.markOnDisk();
+        this.markOnDisk(configKey);
         this.downloadAbort = undefined;
         // Now swap out any previous worker process before starting the upgraded worker.
         swapped = true;
@@ -347,7 +349,7 @@ export class WorkerHost {
       }
       this.child = worker;
       await this.call<null>("prepare", {}, Math.min(options.timeoutMs ?? 60_000, 60_000));
-      if (!target.bundled && !options.overrideTarget && !this.onDisk()) this.markOnDisk();
+      if (!target.bundled && !options.overrideTarget && !this.hasMarkerForConfig(configKey)) this.markOnDisk(configKey);
       this.touch();
     } catch (err) {
       if (generation === this.workerGeneration) {

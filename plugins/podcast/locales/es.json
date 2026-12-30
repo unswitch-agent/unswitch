@@ -14,5 +14,5 @@
     "Convierte mis correos sin leer en un pódcast de cinco minutos",
     "Explica este informe como una conversación de diez minutos para el público general"
   ],
-  "adds": "Permite al asistente grabar episodios en local con Kokoro o con tu clave de ElevenLabs."
+  "adds": "Permite al asistente grabar episodios en local o con tu clave de ElevenLabs."
 }

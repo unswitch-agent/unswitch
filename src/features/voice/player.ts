@@ -1,12 +1,12 @@
 // Plays the assistant's reply aloud, one sentence at a time, in order.
-// Supports both buffered audio (local Kokoro WAV / MP3 fallback) and live chunk-by-chunk
+// Supports both buffered audio (local WAV / MP3 fallback) and live chunk-by-chunk
 // S16LE PCM streaming (ElevenLabs v4 Turbo) so speech starts before a sentence finishes synthesizing.
 
 import { t } from "@/lib/i18n";
-import { KOKORO_DEFAULT_VOICES, type VoiceLocalFallbackReason, type VoicePlaybackSource, type VoiceTtsProvider } from "@shared/voice";
+import { LOCAL_DEFAULT_VOICES, type VoiceLocalFallbackReason, type VoicePlaybackSource, type VoiceTtsProvider } from "@shared/voice";
 import { speak } from "./voiceApi";
 
-const kokoroDefaults = new Map(Object.entries(KOKORO_DEFAULT_VOICES));
+const localDefaults = new Map(Object.entries(LOCAL_DEFAULT_VOICES));
 
 function localDeviceVoice(locale: string): SpeechSynthesisVoice | undefined {
   const voices = window.speechSynthesis?.getVoices().filter(v => v.localService) ?? [];
@@ -169,7 +169,7 @@ export class SpeechPlayer {
 
   /** Says it on this computer. Someone who chose ElevenLabs hears the natural voice first, and the computer's own only where that one can't speak. */
   private async localPlayback(text: string, locale: string, signal: AbortSignal): Promise<PreparedAudio> {
-    const natural = this.provider === "elevenlabs" ? kokoroDefaults.get(locale) : undefined;
+    const natural = this.provider === "elevenlabs" ? localDefaults.get(locale) : undefined;
     const voice = localDeviceVoice(locale);
     if (natural) {
       try {
@@ -199,7 +199,7 @@ export class SpeechPlayer {
     const locale = promptLocale ?? this.locale();
     if (
       (promptLocale && this.provider === "none") ||
-      (this.provider === "kokoro" && !kokoroDefaults.has(locale))
+      (this.provider === "kokoro" && !localDefaults.has(locale))
     ) {
       return { audio: await this.localPlayback(text, locale, signal) };
     }

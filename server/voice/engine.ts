@@ -1,16 +1,20 @@
 // Local voice engine: Whisper and tinyasr for listening and Kokoro for speaking, running in a shared WorkerHost.
+// French, German, Italian and Spanish are spoken by Supertonic, which runs and downloads apart (supertonic-host.ts).
 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envName, normalizeLocale } from "../../shared/brand.ts";
-import { KOKORO_DEFAULT_VOICES, type VoiceInfo, type VoiceStage, type VoiceStatus } from "../../shared/voice.ts";
+import { LOCAL_DEFAULT_VOICES, type VoiceInfo, type VoiceStage, type VoiceStatus } from "../../shared/voice.ts";
 import { DATA_DIR } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { plainWorkerError, WorkerHost } from "../workers/host.ts";
 import {
   KOKORO_DTYPE,
   KOKORO_MODEL,
+  LISTENING_MODEL_IDS,
   LOCAL_SYNTHESIS,
+  SUPERTONIC_LANGUAGES,
+  SUPERTONIC_LICENSE,
   VOICE_CONFIG_KEY,
   VOICE_DOWNLOAD_MB,
   VOICE_MARKER_FILE,
@@ -19,6 +23,7 @@ import {
   WHISPER_DTYPE,
   WHISPER_MODEL,
 } from "./config.mjs";
+import * as supertonic from "./supertonic-host.ts";
 import { peakRms } from "./wav.ts";
 
 const WORKER = fileURLToPath(new URL("./worker.mjs", import.meta.url));
@@ -35,8 +40,8 @@ const LANGUAGE_OVERRIDE = process.env[envName("VOICE_LANGUAGE")]?.trim() || "";
 const CONFIG_KEY = VOICE_CONFIG_KEY;
 const IDLE_MS = Number(process.env[envName("VOICE_IDLE_MS")]) || 10 * 60_000;
 
-// Curated Kokoro-82M voices ordered by quality per language, aligned 1:1 with the SHA-256-pinned
-// embeddings in `server/models/pinned.mjs` (`af_heart` Grade A for English, `pf_dora` for PT-BR).
+// Curated voices ordered by quality per language, aligned 1:1 with the SHA-256-pinned files in
+// `server/models/pinned.mjs`: Kokoro for English and PT-BR, a woman and a man of Supertonic for the others.
 export const VOICES: VoiceInfo[] = [
   { id: "af_heart", name: "Heart (US, warm)", locale: "en" },
   { id: "af_bella", name: "Bella (US, bright)", locale: "en" },
@@ -50,23 +55,26 @@ export const VOICES: VoiceInfo[] = [
   { id: "pf_dora", name: "Dora (PT-BR)", locale: "pt-BR" },
   { id: "pm_alex", name: "Alex (PT-BR)", locale: "pt-BR" },
   { id: "pm_santa", name: "Santa (PT-BR)", locale: "pt-BR" },
-  { id: "ff_siwis", name: "Siwis (FR)", locale: "fr" },
-  { id: "if_sara", name: "Sara (IT)", locale: "it" },
-  { id: "im_nicola", name: "Nicola (IT)", locale: "it" },
-  { id: "ef_dora", name: "Dora (ES)", locale: "es" },
-  { id: "em_alex", name: "Alex (ES)", locale: "es" },
-  { id: "em_santa", name: "Santa (ES)", locale: "es" },
+  { id: "fr_f1", name: "Femme (FR)", locale: "fr" },
+  { id: "fr_m1", name: "Homme (FR)", locale: "fr" },
+  { id: "de_f1", name: "Frau (DE)", locale: "de" },
+  { id: "de_m1", name: "Mann (DE)", locale: "de" },
+  { id: "it_f1", name: "Donna (IT)", locale: "it" },
+  { id: "it_m1", name: "Uomo (IT)", locale: "it" },
+  { id: "es_f1", name: "Mujer (ES)", locale: "es" },
+  { id: "es_m1", name: "Hombre (ES)", locale: "es" },
 ];
-export const DEFAULT_VOICE = KOKORO_DEFAULT_VOICES.en;
-export const DEFAULT_VOICE_PT_BR = KOKORO_DEFAULT_VOICES["pt-BR"];
+export const DEFAULT_VOICE = LOCAL_DEFAULT_VOICES.en;
+export const DEFAULT_VOICE_PT_BR = LOCAL_DEFAULT_VOICES["pt-BR"];
 
-/** Standard Kokoro podcast voices per language, using the highest-quality pinned voices. Kokoro has one French voice, so French has one narrator. */
+/** The two podcast hosts per language. */
 export const PODCAST_VOICES_BY_LOCALE = {
   en: { Alex: "am_fenrir", Sam: DEFAULT_VOICE },
   "pt-BR": { Alex: "pm_alex", Sam: DEFAULT_VOICE_PT_BR },
-  fr: { Alex: KOKORO_DEFAULT_VOICES.fr, Sam: KOKORO_DEFAULT_VOICES.fr },
-  it: { Alex: "im_nicola", Sam: KOKORO_DEFAULT_VOICES.it },
-  es: { Alex: "em_alex", Sam: KOKORO_DEFAULT_VOICES.es },
+  fr: { Alex: "fr_m1", Sam: LOCAL_DEFAULT_VOICES.fr },
+  de: { Alex: "de_m1", Sam: LOCAL_DEFAULT_VOICES.de },
+  it: { Alex: "it_m1", Sam: LOCAL_DEFAULT_VOICES.it },
+  es: { Alex: "es_m1", Sam: LOCAL_DEFAULT_VOICES.es },
 } as const;
 
 /** The set of installed voices is independent of the interface languages. */
@@ -75,12 +83,18 @@ export function localVoiceLocale(locale?: string | null): keyof typeof PODCAST_V
   return Object.hasOwn(PODCAST_VOICES_BY_LOCALE, code) ? code as keyof typeof PODCAST_VOICES_BY_LOCALE : "en";
 }
 
-/** Default Kokoro voice matching the active UI locale. */
+/** True for the languages that Supertonic speaks. */
+export const speaksWithSupertonic = (locale?: string | null): boolean => (SUPERTONIC_LANGUAGES as readonly string[]).includes(localVoiceLocale(locale));
+
+/** The language of a local voice, or the given one when there is no such voice. */
+export const localeOfVoice = (voice: string, locale?: string | null): string | null | undefined => VOICES.find((v) => v.id === voice)?.locale ?? locale;
+
+/** Default local voice matching the active UI locale. */
 export function defaultVoiceForLocale(locale?: string | null): string {
   return PODCAST_VOICES_BY_LOCALE[localVoiceLocale(locale)].Sam;
 }
 
-/** Lists Kokoro voices with the active locale's voices first. */
+/** Lists local voices with the active locale's voices first. */
 export function voicesForLocale(locale?: string | null): VoiceInfo[] {
   const active = localVoiceLocale(locale);
   return [...VOICES].sort((a, b) => Number(b.locale === active) - Number(a.locale === active));
@@ -130,14 +144,22 @@ export function hasWhisperOnDisk(): boolean {
   return host.onDisk() || host.hasMarkerForConfig(WHISPER_ONLY_CONFIG_KEY);
 }
 
-/** True when local synthesis (Kokoro) is loaded in the active voice worker. */
-export function hasSynthesisReady(): boolean {
+/** True when the voice that speaks this language is loaded. */
+export function hasSynthesisReady(locale?: string | null): boolean {
+  if (speaksWithSupertonic(locale)) return supertonic.status().stage === "ready";
   return stage === "ready" && host.running && synthesisLoaded;
 }
 
-export function voiceStatus(locale?: string | null, opts: { requireSynthesis?: boolean } = {}): VoiceStatus {
-  const downloaded = host.onDisk();
+/** What a language needs. `listening: false` is for recordings, which nobody answers. */
+export interface VoiceNeeds {
+  requireSynthesis?: boolean;
+  listening?: boolean;
+}
+
+export function voiceStatus(locale?: string | null, opts: VoiceNeeds = {}): VoiceStatus {
   const requireSynthesis = (opts.requireSynthesis ?? true) && LOCAL_SYNTHESIS;
+  if (speaksWithSupertonic(locale)) return apartStatus(locale, requireSynthesis, opts.listening ?? true);
+  const downloaded = host.onDisk();
   let current: VoiceStage = stage === "not-downloaded" && downloaded ? "idle" : stage;
   if (current === "ready" && requireSynthesis && !synthesisLoaded) {
     // Listening already works while the voice for speaking is on its way.
@@ -145,13 +167,13 @@ export function voiceStatus(locale?: string | null, opts: { requireSynthesis?: b
     else current = downloaded ? "idle" : "not-downloaded";
   }
   if (current === "not-downloaded") downloadMb = host.missingMb() || VOICE_DOWNLOAD_MB;
+  return describe(locale, { stage: current, progress: current === "ready" ? 1 : progress, downloadMb, downloaded, error: current === "error" ? failure : undefined });
+}
+
+function describe(locale: string | null | undefined, state: Pick<VoiceStatus, "stage" | "progress" | "downloadMb" | "downloaded" | "error" | "terms">): VoiceStatus {
   return {
-    ready: current === "ready",
-    stage: current,
-    progress: current === "ready" ? 1 : progress,
-    downloadMb,
-    downloaded,
-    error: current === "error" ? failure : undefined,
+    ...state,
+    ready: state.stage === "ready",
     provider: LOCAL_SYNTHESIS ? "kokoro" : "none",
     streaming: false,
     voices: LOCAL_SYNTHESIS ? voicesForLocale(locale) : [],
@@ -159,16 +181,55 @@ export function voiceStatus(locale?: string | null, opts: { requireSynthesis?: b
   };
 }
 
+/** Hearing without Kokoro's voice: that one isn't needed, so it isn't downloaded either. */
+function listeningStatus(): supertonic.PartStatus {
+  const onDisk = hasWhisperOnDisk();
+  const current = stage === "not-downloaded" && onDisk ? "idle" : stage;
+  return { stage: current, progress, onDisk, mb: current === "downloading" ? downloadMb : onDisk ? 0 : host.missingMb(LISTENING_MODEL_IDS), error: failure };
+}
+
+/** Hearing and speaking are two engines here. Together they are as far as the one that is furthest behind. */
+const BEHIND: VoiceStage[] = ["error", "downloading", "not-downloaded", "loading", "idle", "ready"];
+/** What the running download is about, so the total doesn't shrink when one of the two is done. */
+let apartDownload = { listening: 0, speaking: 0 };
+
+function apartStatus(locale: string | null | undefined, speaking: boolean, listening: boolean): VoiceStatus {
+  const heard = listening || !speaking ? listeningStatus() : undefined, spoken = speaking ? supertonic.status() : undefined;
+  const parts = [heard, spoken].filter((part) => part !== undefined);
+  const current = BEHIND.find((candidate) => parts.some((part) => part.stage === candidate)) ?? "ready";
+  const running = current === "downloading" ? apartDownload : undefined;
+  const sizes = { listening: running?.listening || heard?.mb || 0, speaking: running?.speaking || spoken?.mb || 0 };
+  const total = heard && spoken ? sizes.listening + sizes.speaking : heard ? sizes.listening : sizes.speaking;
+  const share = (part: supertonic.PartStatus | undefined, mb: number) => !part ? 0 : mb * (part.stage === "downloading" ? part.progress : part.onDisk ? 1 : 0);
+  const loading = Math.min(...parts.map((part) => part.stage === "ready" ? 1 : part.progress));
+  return describe(locale, {
+    stage: current,
+    progress: current === "downloading" && total ? (share(heard, sizes.listening) + share(spoken, sizes.speaking)) / total : loading,
+    downloadMb: total,
+    terms: spoken && !spoken.onDisk ? SUPERTONIC_LICENSE : undefined,
+    downloaded: parts.every((part) => part.onDisk),
+    error: current === "error" ? parts.find((part) => part.stage === "error")?.error : undefined,
+  });
+}
+
 /** Downloads models if missing, then loads them into memory. Concurrent calls share one run. */
-export function prepareVoice(options: { synthesis?: boolean } = {}): Promise<void> {
-  const wantSynthesis = (options.synthesis ?? true) && LOCAL_SYNTHESIS;
+export async function prepareVoice(options: { synthesis?: boolean; locale?: string | null; listening?: boolean } = {}): Promise<void> {
+  const synthesis = (options.synthesis ?? true) && LOCAL_SYNTHESIS;
+  if (!speaksWithSupertonic(options.locale)) return prepareShared(synthesis);
+  const listening = options.listening ?? true;
+  if (apartStatus(options.locale, synthesis, listening).stage !== "downloading") apartDownload = { listening: listening ? listeningStatus().mb : 0, speaking: synthesis ? supertonic.status().mb : 0 };
+  // Both start now: waiting for one would look as if the other still had to be asked for.
+  await Promise.all([listening ? prepareShared(false, true) : undefined, synthesis ? supertonic.prepare() : undefined]);
+}
+
+function prepareShared(wantSynthesis: boolean, listeningOnly = false): Promise<void> {
   if (stage === "ready" && host.running && (!wantSynthesis || synthesisLoaded)) {
     host.touch();
     return Promise.resolve();
   }
   if (preparing) {
     if (wantSynthesis && !preparingSynthesis) {
-      return preparing.then(() => prepareVoice({ synthesis: true }));
+      return preparing.then(() => prepareShared(true));
     }
     return preparing;
   }
@@ -176,10 +237,11 @@ export function prepareVoice(options: { synthesis?: boolean } = {}): Promise<voi
   const fullOnDisk = host.onDisk();
   const whisperOnlyTarget = !wantSynthesis && !fullOnDisk ? host.cacheTargetForConfig(WHISPER_ONLY_CONFIG_KEY) : null;
   const alreadyDownloaded = fullOnDisk || Boolean(whisperOnlyTarget);
-  const loadSynthesis = wantSynthesis || fullOnDisk;
+  const loadSynthesis = wantSynthesis || (fullOnDisk && !listeningOnly);
   const upgradingFromWhisper = whisperLoaded && host.running && loadSynthesis && !synthesisLoaded;
   if (!upgradingFromWhisper) {
     stage = alreadyDownloaded ? "loading" : "downloading";
+    if (!alreadyDownloaded && listeningOnly) downloadMb = host.missingMb(LISTENING_MODEL_IDS);
   }
   progress = 0;
   failure = undefined;
@@ -199,6 +261,7 @@ export function prepareVoice(options: { synthesis?: boolean } = {}): Promise<voi
       offline: alreadyDownloaded,
       ...(whisperOnlyTarget ? { overrideTarget: whisperOnlyTarget } : {}),
       ...(alreadyDownloaded ? { timeoutMs: 60_000 } : {}),
+      ...(listeningOnly && !alreadyDownloaded ? { part: { modelIds: LISTENING_MODEL_IDS, configKey: WHISPER_ONLY_CONFIG_KEY } } : {}),
       onProgress: (p) => {
         progress = p;
       },
@@ -331,16 +394,12 @@ export function speak(
 ): Promise<{ samples: Float32Array; sampleRate: number } | null> {
   return inOrder(async () => {
     if (signal?.aborted) return null;
-    if (stage !== "ready") throw new Error("Voice is not ready yet.");
-    host.touch();
     const chosen = VOICES.some((v) => v.id === voice) ? voice : defaultVoiceForLocale(locale);
+    const engine = speaksWithSupertonic(localeOfVoice(chosen)) ? supertonic.host : host;
+    if (engine === host ? stage !== "ready" || !synthesisLoaded : supertonic.status().stage !== "ready") throw new Error("Voice is not ready yet.");
+    engine.touch();
     try {
-      const out = await host.call<{ samples: Float32Array; sampleRate: number }>(
-        "speak",
-        { text, voice: chosen, locale: localVoiceLocale(locale) },
-        120_000,
-        signal,
-      );
+      const out = await engine.call<{ samples: Float32Array; sampleRate: number }>("speak", { text, voice: chosen }, 120_000, signal);
       return out.samples.length > 0 ? out : null;
     } catch (err) {
       if (signal?.aborted) return null;

@@ -1,5 +1,6 @@
 import { Button, cn, Field, Notice, SecretInput, Select, Spinner, StatusPill } from "@/design/ui";
 import { SpeechPlayer } from "@/features/voice/player";
+import { VoiceTerms } from "@/features/voice/VoiceTerms";
 import {
   getVoiceSettings,
   prepareVoice,
@@ -235,7 +236,7 @@ export function VoiceSection() {
           aria-label={t("settings.nav.voice")}
           className="space-y-3"
         >
-        {/* Kokoro (Local default) */}
+        {/* Local default */}
         <div
           className={cn(
             "rounded-2xl border-2 bg-surface transition-colors",
@@ -288,6 +289,7 @@ export function VoiceSection() {
                   >
                     {t("voice.download")}
                   </Button>
+                  <VoiceTerms href={status.local.terms} className="basis-full text-[0.8125rem] leading-relaxed text-ink-3" />
                 </>
               )}
             </div>

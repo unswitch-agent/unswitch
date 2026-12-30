@@ -5,7 +5,8 @@ import { useCallback, useEffect, useState, type RefObject } from "react";
 import { prepareVoice, voiceStatus } from "./voiceApi";
 
 /** Loading an ordinary voice engine does not by itself authorize opening a microphone. */
-export function useVoiceEngine(locale: string, alive: RefObject<boolean>) {
+export function useVoiceEngine(locale: string, voiceLocale: string, alive: RefObject<boolean>) {
+  const spoken = voiceLocale === locale ? undefined : voiceLocale;
   const [engine, setEngine] = useState<VoiceStatus | null>(null);
   const [engineNote, setEngineNote] = useState<string | null>(null);
   const ttsProviderPref = useApp((s) => s.settings.voice?.ttsProvider);
@@ -13,7 +14,7 @@ export function useVoiceEngine(locale: string, alive: RefObject<boolean>) {
 
   const refresh = useCallback(async () => {
     try {
-      const status = await voiceStatus();
+      const status = await voiceStatus(spoken);
       if (alive.current) {
         setEngine(status);
         setEngineNote(null);
@@ -23,16 +24,16 @@ export function useVoiceEngine(locale: string, alive: RefObject<boolean>) {
       if (alive.current) setEngineNote(t("voice.runtimeError"));
       return null;
     }
-  }, [alive]);
+  }, [alive, spoken]);
 
   const prepare = useCallback(async () => {
     try {
-      const status = await prepareVoice();
+      const status = await prepareVoice(spoken);
       if (alive.current) setEngine(status);
     } catch (err) {
       if (alive.current) setEngineNote(err instanceof Error ? err.message : t("voice.couldNotStart"));
     }
-  }, [alive]);
+  }, [alive, spoken]);
 
   useEffect(() => {
     void refresh().then((status) => {

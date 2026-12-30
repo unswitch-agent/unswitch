@@ -22,6 +22,7 @@ import {
 } from "../../shared/voice.ts";
 import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { publishExtensions } from "../core/plugins.ts";
+import { normalizeLocale } from "../../shared/brand.ts";
 import { parseJsonObject, plainError } from "../routes/validation.ts";
 import { emit, findChat, LOCAL_USER, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
@@ -44,7 +45,7 @@ import {
   withElevenLabsEnrollment,
 } from "./elevenlabs.ts";
 import { LOCAL_SYNTHESIS } from "./config.mjs";
-import { hasSynthesisReady, hasWhisperOnDisk, prepareVoice, speak, transcribe, voiceStatus } from "./engine.ts";
+import { hasSynthesisReady, hasWhisperOnDisk, localeOfVoice, prepareVoice, speak, transcribe, voiceStatus } from "./engine.ts";
 import { isOwnPhrase } from "./own-phrases.ts";
 import { decodePcm16, decodeWav, encodeWav, resample } from "./wav.ts";
 
@@ -80,8 +81,10 @@ async function effectiveTtsProvider(): Promise<{
   return { provider: pref?.ttsProvider === "none" ? "none" : localProvider, voiceId: resolveElevenLabsVoiceId(pref?.elevenLabsVoiceId), voices: ELEVENLABS_VOICES };
 }
 
-async function buildVoiceStatus(): Promise<VoiceStatus> {
-  const locale = activeLocale();
+/** Voice mode can listen for and speak another language than the interface shows. */
+const askedLocale = (asked?: string) => asked ? normalizeLocale(asked) : activeLocale();
+
+async function buildVoiceStatus(locale: string): Promise<VoiceStatus> {
   const active = await effectiveTtsProvider();
   const base = voiceStatus(locale, { requireSynthesis: active.provider === "kokoro" });
   if (active.provider === "elevenlabs") {
@@ -121,6 +124,7 @@ export async function getVoiceSettingsStatus(): Promise<VoiceSettingsStatus> {
       available: LOCAL_SYNTHESIS,
       downloaded: LOCAL_SYNTHESIS && local.downloaded,
       ready: LOCAL_SYNTHESIS && local.ready,
+      terms: local.terms,
       voices: local.voices,
     },
   };
@@ -129,22 +133,23 @@ export async function getVoiceSettingsStatus(): Promise<VoiceSettingsStatus> {
 /**
  * Voice endpoints, mounted by the runtime at /api/voice.
  *
- *   GET    /status          engine state, active TTS provider (Kokoro or ElevenLabs), and voices
- *   POST   /prepare         download (first time) and load local models; returns at once, poll /status
+ *   GET    /status          engine state, active TTS provider (local or ElevenLabs), and voices; ?locale= for another language than the interface's
+ *   POST   /prepare         download (first time) and load local models, also with ?locale=; returns at once, poll /status
  *   GET    /settings        TTS provider selection & ElevenLabs key status (shared with Podcast)
  *   PUT    /settings        save TTS provider, ElevenLabs voice, and optional API key
- *   DELETE /elevenlabs-key  remove saved ElevenLabs API key and fall back to Kokoro
+ *   DELETE /elevenlabs-key  remove saved ElevenLabs API key and fall back to the local voice
  *   POST   /transcribe      audio in (WAV/PCM), { text } out (local); ?answer=1 for the answer to a card
- *   POST   /speak           { text, voice?, provider? } in, audio/wav (Kokoro) or streamed audio/pcm|audio/mpeg (ElevenLabs) out
+ *   POST   /speak           { text, voice?, provider? } in, audio/wav (local) or streamed audio/pcm|audio/mpeg (ElevenLabs) out
  */
 export const voiceRoutes = new Hono();
 
-voiceRoutes.get("/status", async (c) => c.json(await buildVoiceStatus()));
+voiceRoutes.get("/status", async (c) => c.json(await buildVoiceStatus(askedLocale(c.req.query("locale")))));
 
 voiceRoutes.post("/prepare", async (c) => {
   const active = await effectiveTtsProvider();
-  void prepareVoice({ synthesis: active.provider === "kokoro" });
-  return c.json(await buildVoiceStatus());
+  const locale = askedLocale(c.req.query("locale"));
+  void prepareVoice({ synthesis: active.provider === "kokoro", locale });
+  return c.json(await buildVoiceStatus(locale));
 });
 
 voiceRoutes.get("/settings", async (c) => c.json(await getVoiceSettingsStatus()));
@@ -232,16 +237,16 @@ voiceRoutes.delete("/elevenlabs-key", async (c) => {
 });
 
 /**
- * True when the local Whisper (and, when `requireSynthesis` is true, Kokoro) models are loaded.
+ * True when the local Whisper model (and, when `requireSynthesis` is true, the voice for this language) is loaded.
  * If bundled or already on disk but unloaded to free memory, this reloads them offline (~2s).
  */
-async function ensureLocalReady(requireSynthesis: boolean): Promise<boolean> {
-  const status = voiceStatus(undefined, { requireSynthesis });
-  if (status.ready && (!requireSynthesis || hasSynthesisReady())) return true;
+async function ensureLocalReady(requireSynthesis: boolean, locale?: string | null): Promise<boolean> {
+  const status = voiceStatus(locale, { requireSynthesis, listening: !requireSynthesis });
+  if (status.ready && (!requireSynthesis || hasSynthesisReady(locale))) return true;
   if (status.stage === "error") return false;
   if (requireSynthesis ? !status.downloaded : !hasWhisperOnDisk()) return false;
-  await prepareVoice({ synthesis: requireSynthesis });
-  return voiceStatus(undefined, { requireSynthesis }).ready && (!requireSynthesis || hasSynthesisReady());
+  await prepareVoice({ synthesis: requireSynthesis, locale, listening: !requireSynthesis });
+  return voiceStatus(locale, { requireSynthesis, listening: !requireSynthesis }).ready && (!requireSynthesis || hasSynthesisReady(locale));
 }
 
 let transcribing = 0;
@@ -256,7 +261,7 @@ voiceRoutes.post("/transcribe", async (c) => {
   const bytes = await readBoundedStream(c.req.raw.body, VOICE_MAX_BYTES);
   if (!bytes) return c.json({ error: `That recording is too long. Keep it under ${VOICE_MAX_SECONDS} seconds.` }, 413);
   if (!verifiedBody(c, bytes)) return c.json({ error: "The authenticated request body changed." }, 401);
-  if (!(await ensureLocalReady(false))) return c.json({ error: "Voice is still getting ready. Try again in a moment." }, 409);
+  if (!(await ensureLocalReady(false, activeLocale()))) return c.json({ error: "Voice is still getting ready. Try again in a moment." }, 409);
   if (bytes.byteLength < 64) return c.json({ text: "" });
 
   let audio;
@@ -420,10 +425,11 @@ voiceRoutes.post("/speak", async (c) => {
     }
   }
 
-  if (body.localFallback === true && !voiceStatus(undefined, { requireSynthesis: true }).downloaded) return c.body(null, 204);
-  if (!(await ensureLocalReady(true))) return c.json({ error: "Voice is still getting ready. Try again in a moment." }, 409);
+  const voice = typeof body.voice === "string" ? body.voice : "", locale = localeOfVoice(voice, activeLocale());
+  if (body.localFallback === true && !voiceStatus(locale, { requireSynthesis: true, listening: false }).downloaded) return c.body(null, 204);
+  if (!(await ensureLocalReady(true, locale))) return c.json({ error: "Voice is still getting ready. Try again in a moment." }, 409);
   try {
-    const audio = await speak(text, typeof body.voice === "string" ? body.voice : "", c.req.raw.signal, activeLocale());
+    const audio = await speak(text, voice, c.req.raw.signal, locale);
     if (!audio) return c.body(null, 204);
     const wav = encodeWav(audio.samples, audio.sampleRate);
     return c.body(new Uint8Array(wav), 200, {
