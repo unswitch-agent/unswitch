@@ -1,4 +1,5 @@
-// The real Windows launcher: folders it lists and checks for sharing, and its question in front of the Unswitch window.
+// The real Windows launcher: folders it lists and checks for sharing, files picked in File Explorer and the menu there, and
+// its question in front of the Unswitch window.
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -14,14 +15,15 @@ import { compileBridgeHarness, compileCaptureFixture, windowsCompiler } from "./
 const run = promisify(execFile);
 const system = process.env.SystemRoot ?? "C:\\Windows";
 
-test("the Windows launcher lists and checks folders, and asks in front of Unswitch", { timeout: 180_000 }, async (t) => {
+test("the Windows launcher lists and checks folders, hands over picked files, and asks in front of Unswitch", { timeout: 180_000 }, async (t) => {
   if (!windowsCompiler()) return t.skip("Needs Windows with the .NET Framework compiler");
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "usw-folders-"));
   // The temporary folder is inside AppData, which is never shared.
   const home = fs.mkdtempSync(path.join(os.homedir(), "usw-share-"));
   const [harness, fixtureExe] = await Promise.all([compileBridgeHarness(bin), compileCaptureFixture(bin)]);
   const secret = "ef".repeat(32);
-  const launcher = spawn(harness, [secret, path.join(bin, "Unswitch")], { stdio: ["pipe", "pipe", "inherit"] });
+  const picked = { file: path.join(home, "Reunião & notas.txt"), folder: path.join(home, "picked"), link: path.join(home, "picked-link"), app: path.join(bin, "own.txt") };
+  const launcher = spawn(harness, [secret, path.join(bin, "Unswitch"), ...Object.values(picked), path.join(home, "gone.txt")], { stdio: ["pipe", "pipe", "inherit"] });
   const bridge = new WinHostBridge({ secret, input: launcher.stdout, output: launcher.stdin });
   t.after(async () => {
     bridge.close();
@@ -69,6 +71,33 @@ test("the Windows launcher lists and checks folders, and asks in front of Unswit
     }
     fs.mkdirSync(path.join(home, "a,uid=0"));
     await assert.rejects(bridge.openFolder(path.join(home, "a,uid=0"), false), /comma or semicolon/);
+  });
+
+  await t.test("looks at files only when someone picked them in File Explorer", async () => {
+    const text = "Olá, ação. ".repeat(500), other = path.join(home, "other.txt");
+    for (const file of [picked.file, picked.app, other]) fs.writeFileSync(file, text);
+    fs.mkdirSync(picked.folder);
+    fs.symlinkSync(system, picked.link, "junction");
+    const seen = await bridge.seeHandedFile(picked.file.toUpperCase());
+    assert.deepEqual({ ...seen, id: "" }, { path: fs.realpathSync.native(picked.file), folder: false, file: true, bytes: Buffer.byteLength(text), id: "", closed: false });
+    const parts = [await bridge.readHandedFile(seen.path, seen.id, 0, 1000), await bridge.readHandedFile(seen.path, seen.id, 1000, 1_000_000)];
+    assert.equal(Buffer.concat(parts).toString("utf8"), text);
+    assert.equal((await bridge.readHandedFile(seen.path, seen.id, seen.bytes, 1000)).length, 0);
+    const folder = await bridge.seeHandedFile(picked.folder);
+    assert.deepEqual([folder.folder, folder.file, folder.closed], [true, false, false]);
+    assert.equal((await bridge.seeHandedFile(picked.link)).closed, true, "a link into Windows' own folder");
+    assert.equal((await bridge.seeHandedFile(picked.app)).closed, true, "app data");
+    await assert.rejects(bridge.seeHandedFile(path.join(home, "gone.txt")), /could not be found/);
+    for (const place of [other, path.join(system, "win.ini"), home]) {
+      await assert.rejects(bridge.seeHandedFile(place), /not picked in File Explorer/, place);
+      await assert.rejects(bridge.readHandedFile(place, seen.id, 0, 10), /not picked in File Explorer/, place);
+    }
+    fs.writeFileSync(picked.file, "Something else");
+    await assert.rejects(bridge.readHandedFile(seen.path, seen.id, 0, 10), /changed while it was being read/);
+  });
+
+  await t.test("writes the menu for File Explorer and puts the files of one press together", async () => {
+    await run(harness, ["--check-file-menu"], { timeout: 30_000 });
   });
 
   await t.test("asks above the Unswitch window, which owns the question", async () => {

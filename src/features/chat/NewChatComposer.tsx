@@ -1,19 +1,28 @@
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { ChatAbout } from "@shared/chat-about";
+import type { SkillStart } from "@shared/saved-skills";
 import type { Attachment } from "@shared/types";
 import { useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
+import { startChat } from "./startChat";
 
 /** The message box that starts a chat, on the New chat screen and on Start. Both share one draft and one model choice. On a tile's page, what the person is on goes along, unless they take it out. */
-export function NewChatComposer({ projectId = null, about, placeholder, autoFocus }: { projectId?: string | null; about?: ChatAbout; placeholder: string; autoFocus?: boolean }) {
+export function NewChatComposer({ projectId = null, about, asked = 0, placeholder, autoFocus }: {
+  projectId?: string | null;
+  about?: ChatAbout;
+  /** Goes up whenever someone asks to write about what they picked. It goes along again then, also after they took it out. */
+  asked?: number;
+  placeholder: string;
+  autoFocus?: boolean;
+}) {
   const navigate = useNavigate();
   const voiceKey = projectId ? `new:${projectId}` : "new";
   const draftKey = about?.tile ?? voiceKey;
   // Taking out the whole page lasts while it is open, whatever arrives on it. The next message or event someone picks goes along again.
-  const what = about?.whole || !about?.ids ? "page" : about.ids.join();
+  const what = `${asked} ${about?.whole || !about?.ids ? "page" : about.ids.join()}`;
   const [without, setWithout] = useState<string>();
   const along = without === what ? undefined : about;
   const pending = useApp((s) => s.pendingModels[draftKey] ?? null);
@@ -23,19 +32,10 @@ export function NewChatComposer({ projectId = null, about, placeholder, autoFocu
   const mark = useRef<HTMLSpanElement>(null);
   useScreenPart({ root: () => mark.current, ...(about ? { about: () => along } : {}) });
 
-  const start = async (text: string, attachments: Attachment[] = []) => {
-    const app = useApp.getState();
-    const id = await app.send(null, text, {
-      about: along,
-      attachments,
-      projectId,
-      model: app.pendingModels[draftKey] ?? null,
-      thinkingEffort: app.pendingEfforts[draftKey] ?? null,
-    });
-    if (!id) return false;
-    useApp.getState().setPendingModel(draftKey, null);
-    useApp.getState().setPendingEffort(draftKey, null);
-    navigate(`/chat/${id}`);
+  const start = async (text: string, attachments: Attachment[] = [], skill?: SkillStart) => {
+    const chat = await startChat(draftKey, text, { about: along, attachments, skill, projectId });
+    if (!chat) return false;
+    navigate(chat);
     return true;
   };
 
@@ -44,7 +44,7 @@ export function NewChatComposer({ projectId = null, about, placeholder, autoFocu
     <Composer
       key={draftKey}
       id={about && `composer-${about.tile}`}
-      about={about && { label: about.label, on: !!along, whole: what === "page", onToggle: () => setWithout(along ? what : undefined) }}
+      about={about && { label: about.label, on: !!along, whole: about.whole || !about.ids, onToggle: () => setWithout(along ? what : undefined) }}
       draftKey={draftKey}
       autoFocus={autoFocus}
       placeholder={placeholder}

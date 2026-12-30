@@ -480,7 +480,7 @@ export function Modal({
           )}
         >
           <WindowOver onClose={() => onOpenChange(false)} />
-          <div className={cn("flex items-start gap-4 px-6 pt-6 pr-14", hideTitle && "sr-only")}>
+          <div className={cn("flex items-start gap-4 px-6 pt-6 pr-14", children === undefined && !footer && !scrollDescription && "pb-6", hideTitle && "sr-only")}>
             <div className="min-w-0 flex-1">
               <Dialog.Title className="font-display text-3xl leading-tight text-ink [overflow-wrap:anywhere]">{title}</Dialog.Title>
               {description && !scrollDescription && <Dialog.Description className="mt-1.5 text-sm text-ink-2">{description}</Dialog.Description>}

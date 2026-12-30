@@ -1,6 +1,6 @@
 {
   "name": "Criador de habilidades por fluxo",
-  "description": "Transforma um fluxo concluído no chat em uma habilidade pessoal reutilizável e sem código com entrevista guiada.",
+  "description": "Salva o que uma conversa fez como habilidade para usar de novo, ou monta uma pasta de habilidade com guias.",
   "category": "Geral",
   "tags": [
     "fluxo",
@@ -13,16 +13,16 @@
     "produtividade"
   ],
   "attribution": "Adaptado de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
-  "about": "Conduz uma entrevista curta em rodadas para transformar um fluxo que você já executou no chat em uma habilidade pessoal sem código, com guias de referência e traduções opcionais.",
+  "about": "Abre uma revisão em que você lê, altera e aprova uma habilidade escrita a partir desta conversa. Se o processo precisa de guias próprios, planeja com você uma pasta de habilidade.",
   "does": [
-    "Resume o fluxo concluído no chat e esclarece entradas, saídas e casos extremos.",
-    "Verifica habilidades existentes e conexões ativas para reutilizá-las sem duplicação.",
-    "Apresenta um plano completo de design para aprovação antes de redigir qualquer arquivo.",
-    "Entrega o SKILL.md pronto para copiar e os arquivos opcionais com instruções seguras de salvamento manual."
+    "Abre a revisão de uma habilidade escrita a partir desta conversa, que você aprova na tela.",
+    "Planeja com você uma pasta de habilidade quando o processo precisa de listas, modelos ou guias.",
+    "Verifica habilidades e conexões existentes para reutilizá-las sem duplicação.",
+    "Entrega o SKILL.md e os guias prontos para copiar, com instruções seguras de salvamento manual."
   ],
   "examples": [
-    "Transforme o fluxo que acabamos de concluir em uma habilidade pessoal reutilizável",
+    "Salve esta conversa como habilidade",
     "Empacote este processo de pesquisa e resumo como uma habilidade personalizada do Unswitch",
-    "Ajude-me a criar uma habilidade a partir das etapas do relatório semanal nesta conversa"
+    "Ajude-me a criar uma habilidade com lista de verificação e modelo para o relatório semanal"
   ]
 }

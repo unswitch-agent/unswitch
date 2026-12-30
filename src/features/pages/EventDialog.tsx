@@ -24,6 +24,7 @@ import { OpenMail } from "./OpenMail";
 import { beginning, dayFor, RepeatField, ruleOn, simpleRule, wrongIn } from "./RepeatField";
 import { useRepeatWords } from "./repeatWords";
 import { useEventRest } from "./useEventRest";
+import { SkillsHere } from "./SkillsHere";
 import { usePageT } from "./usePageT";
 
 /** `repeats`: a new event there can repeat. */
@@ -79,7 +80,10 @@ function Details({ event, account, why, onClose }: { event: PageEvent; account?:
   const line = (icon: ReactNode, words: string) => <p className="flex items-start gap-3 text-ink-2 [overflow-wrap:anywhere]"><span className="mt-1 shrink-0 text-ink-3" aria-hidden>{icon}</span><bdi>{words}</bdi></p>;
   return (
     <Modal open onOpenChange={open => { if (!open) onClose(); }} title={event.title} footer={<>
-      {link && <a href={link} target="_blank" rel="noopener noreferrer" className={buttonClass({ className: "mr-auto" })}><ExternalLink className="size-4" aria-hidden />{t("event.openThere")}</a>}
+      <span className="mr-auto flex flex-wrap gap-2">
+        {link && <a href={link} target="_blank" rel="noopener noreferrer" className={buttonClass()}><ExternalLink className="size-4" aria-hidden />{t("event.openThere")}</a>}
+        <SkillsHere items={[event]} onLeave={onClose} />
+      </span>
       <Button variant="primary" onClick={onClose}>{app("common.done")}</Button>
     </>}>
       <div className="grid gap-3">
@@ -241,7 +245,10 @@ function EventForm({ event, to, ask: asksAtOnce, places: offered, first, can = [
 
   return (
     <Modal open onOpenChange={open => { if (!open && !busy) onClose(); }} title={t(event ? "event.details" : "event.new")} footer={<>
-      {canDelete && <Button variant="ghost" className="mr-auto" disabled={busy} icon={<Trash2 className="size-4" aria-hidden />} onClick={remove}>{which ? t(which === "all" ? "event.deleteAll" : "event.deleteOne") : app("common.delete")}</Button>}
+      <span className="mr-auto flex flex-wrap gap-2">
+        {canDelete && <Button variant="ghost" disabled={busy} icon={<Trash2 className="size-4" aria-hidden />} onClick={remove}>{which ? t(which === "all" ? "event.deleteAll" : "event.deleteOne") : app("common.delete")}</Button>}
+        {event && <SkillsHere items={[event]} disabled={busy || only.length > 0} onLeave={onClose} />}
+      </span>
       <Button disabled={busy} onClick={onClose}>{app("common.cancel")}</Button>
       <Button variant="primary" loading={busy} disabled={!complete} onClick={() => void save()}>{event ? app("common.save") : t("event.add")}</Button>
     </>}>

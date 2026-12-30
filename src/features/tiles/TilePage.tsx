@@ -1,8 +1,8 @@
 import "./tiles.css";
 import { tasksInOrder, type TaskStatus, TILE_CATALOG, type TileContent } from "@unswitch/cards/tiles";
 import { TileView } from "@unswitch/cards/tiles/react";
-import { Check, Clock, LayoutGrid, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
-import { type FormEvent, Suspense, useCallback, useRef, useState } from "react";
+import { Check, Clock, LayoutGrid, ListChecks, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
+import { type FormEvent, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { readStart, STARTER_LAYOUT, writeStart } from "@shared/start-layout";
 import { accountPageOf, isBuiltInTile, isEmptyTile, type SavedTile, scheduleForTile, type TileId, typeOfTile } from "@shared/tiles";
@@ -15,7 +15,9 @@ import { aboutPage, NOTHING, type PageFocus, type SetFocus } from "@/features/pa
 import { InboxTile } from "@/features/pages/InboxTile";
 import { placeOf, tickInNote, useLiveTile, useTasksCurrent } from "@/features/pages/livePages";
 import { AddCalendarButton, PageAccounts, PageStart, PageTop } from "@/features/pages/PageSources";
+import { type PageAsk, PageAskContext, SkillsHere } from "@/features/pages/SkillsHere";
 import { TaskDialog } from "@/features/pages/TaskDialog";
+import { TaskPicker } from "@/features/pages/TaskPicker";
 import { useTaskDays } from "@/features/pages/taskDays";
 import { AddTask, TasksNote, TasksNotice, useOwnTasks } from "@/features/pages/TasksNote";
 import { usePageT } from "@/features/pages/usePageT";
@@ -102,10 +104,12 @@ function Shown({ tile, content, now, focus, onFocus }: { tile: SavedTile; conten
   const tick = useTick(tile, content);
   const days = useTaskDays(tile);
   const [task, setTask] = useState<string>();
+  const [choosing, setChoosing] = useState(false);
+  const words = usePageT();
   const file = useApp(s => s.artifacts.find(item => item.id === tile.artifactId));
   const [view, setView] = useTileView(tile.id);
   const mark = useRef<HTMLSpanElement>(null);
-  useScreenPart({ root: () => mark.current, ...(content.type === "tasks" ? { items: () => tasksInOrder(content.items).map(item => ({ words: [item.title], open: () => setTask(item.id) })) } : {}) });
+  useScreenPart({ root: () => mark.current, ...(content.type === "tasks" ? { items: () => tasksInOrder(content.items).map(item => ({ words: [item.title], open: () => { if (choosing) onFocus({ chosen: [...new Set([...focus.chosen, item.id])] }); else setTask(item.id); } })) } : {}) });
   const repicked = (was: string) => (id: string | undefined) => { if (focus.picked === was) onFocus({ picked: id }); };
   const onDue = (id: string, due: string | null) => {
     const task = content.type === "tasks" ? content.items.find(item => item.id === id) : undefined;
@@ -116,13 +120,16 @@ function Shown({ tile, content, now, focus, onFocus }: { tile: SavedTile; conten
       <Suspense fallback={<Spinner />}><div className="tile-file" data-kind={file.kind}><ArtifactBody artifact={file} /></div></Suspense>
     </ErrorBoundary>
   );
+  const choose = (on: boolean) => { setChoosing(on); onFocus({ picked: undefined, chosen: [] }); };
+  const select = content.type === "tasks" && content.items.length > 1 && <Button icon={<ListChecks className="size-4" aria-hidden />} onClick={() => choose(true)}>{words("task.select")}</Button>;
   if (content.type === "note") return <article className="max-w-3xl bg-surface p-5 sm:p-7">{content.title && <h2 className="ui-heading mb-3">{content.title}</h2>}<DeferredMarkdown text={content.text} className="prose-chat" /></article>;
   return (
     <AppTiles now={now}>
       <span ref={mark} hidden />
       {tile.id === "tile_inbox" && content.type === "inbox" ? <InboxTile content={content} view={view} onView={setView} focus={focus} onFocus={onFocus} />
         : tile.id === "tile_calendar" && content.type === "calendar" ? <CalendarTile content={content} view={view} onView={setView} onFocus={onFocus} />
-          : <TileView content={content} view={view} onView={setView} onStatus={(id, status) => void tick(id, status)}
+        : choosing && content.type === "tasks" ? <TaskPicker items={content.items} chosen={focus.chosen} onChosen={chosen => onFocus({ chosen })} onClose={() => choose(false)} />
+          : <TileView content={content} view={view} onView={setView} tools={select} messageActions={message => <SkillsHere items={[{ id: message.id, title: message.subject }]} />} eventActions={event => <SkillsHere small items={[event]} />} onStatus={(id, status) => void tick(id, status)}
             onPick={picked => onFocus({ picked })} onOpen={content.type === "tasks" ? setTask : undefined}
             onDue={onDue} onAdd={tile.artifactId ? undefined : days.onAdd} />}
       {content.type === "tasks" && content.items.filter(item => item.id === task).map(item => (
@@ -180,7 +187,14 @@ export const TilePage = ({ id }: { id: TileId }) => <OneTile key={id} id={id} />
 function OneTile({ id }: { id: TileId }) {
   const t = useT(), words = usePageT(), locale = useLocale();
   const [focus, setFocus] = useState(NOTHING);
+  const [asked, setAsked] = useState(0);
   const onFocus = useCallback((part: Partial<PageFocus>) => setFocus(was => ({ ...was, ...part })), []);
+  const asks = useMemo((): PageAsk => ({ tile: id, ask: part => {
+    onFocus(part);
+    setAsked(was => was + 1);
+    // A window that closes gives the cursor back to where it was opened from, so this comes after it.
+    setTimeout(() => document.getElementById(`composer-${id}`)?.focus(), 80);
+  } }), [id, onFocus]);
   const now = useMinute();
   const nameOf = useTileName();
   const tile = useApp(s => s.tiles.find(item => item.id === id));
@@ -213,7 +227,7 @@ function OneTile({ id }: { id: TileId }) {
         {!page && tile.instructions && <HeadButton icon={<RefreshCw className="size-4" aria-hidden />} loading={busy} disabled={busy || progress.state === "waiting"} onClick={() => void update()}>{t("tile.updateNow")}</HeadButton>}
         {!isBuiltInTile(id) && <IconButton label={t("tile.options")} onClick={() => setDetails(true)}><SlidersHorizontal className="size-5" /></IconButton>}
       </>}
-      foot={<NewChatComposer about={about} placeholder={words("about.ask")} />}>
+      foot={<NewChatComposer about={about} asked={asked} placeholder={words("about.ask")} />}>
       {tile.proposed && !tile.instructions && (
         <Notice className="mb-5 max-w-3xl flex-wrap" title={t("tile.check")} action={<Button size="sm" onClick={() => setDetails(true)}>{t("tile.check.open")}</Button>}>{t("tile.check.body")}</Notice>
       )}
@@ -221,7 +235,7 @@ function OneTile({ id }: { id: TileId }) {
       {content.type === "list" && !tile.artifactId && <QuickAdd tile={{ ...tile, content }} />}
       {tasks && <TasksNotice />}
       {page && !empty && <PageTop page={page} />}
-      {!empty ? <Shown tile={tile} content={shown} now={now} focus={focus} onFocus={onFocus} /> : page ? <PageStart page={page} /> : <Empty tile={tile} />}
+      {!empty ? <PageAskContext value={asks}><Shown tile={tile} content={shown} now={now} focus={focus} onFocus={onFocus} /></PageAskContext> : page ? <PageStart page={page} /> : <Empty tile={tile} />}
       {details && <TileDetails tile={tile} onClose={() => setDetails(false)} />}
     </Page>
   );

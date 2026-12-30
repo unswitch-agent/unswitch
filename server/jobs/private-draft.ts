@@ -1,6 +1,5 @@
 import { weeklyDraft, weeklySections } from "../../shared/weekly-draft.ts";
-import { validateDraftSections } from "../engine/validators.ts";
-import { checkedDraftDigest } from "../learning/store.ts";
+import { checkedDraftDigest, validateDraftSections } from "../engine/validators.ts";
 import { user } from "../store/db.ts";
 import { createJobReview, digestReviewContent } from "./reviews.ts";
 import { createJobDefinition, createJobOccurrence, getJobDetail, updateJobOccurrence } from "./store.ts";

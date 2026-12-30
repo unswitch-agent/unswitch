@@ -178,6 +178,10 @@ it("sends tasks with the note they are in", { skip: process.platform === "win32"
   assert.match(all?.text ?? "", /In the note "To-Do\.md":[\s\S]*"task":"Send the runway number","status":"todo"/);
   const one = await pageContext(LOCAL_USER, { tile: "tile_tasks", label: "One", ids: [page.items[0]?.id ?? ""] });
   assert.match(one?.text ?? "", /picked this task/);
+  const { items } = await newTask(LOCAL_USER, { title: "Print the signs" });
+  const several = await pageContext(LOCAL_USER, { tile: "tile_tasks", label: "2 tasks", ids: items.slice(0, 2).map(({ id }) => id) });
+  assert.match(several?.text ?? "", /picked these tasks/);
+  assert.equal(several?.text.match(/"task":/g)?.length, 2);
   // A list without checkboxes has no tasks to send, but the assistant learns why the page is empty.
   await writeNoteAsync(LOCAL_USER, "To-Do.md", "# To-Do\n\n- Call the bank\n- Pay rent\n");
   const plain = await pageContext(LOCAL_USER, { tile: "tile_tasks", label: "Tasks", whole: true });

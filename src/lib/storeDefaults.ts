@@ -5,14 +5,13 @@ import {
   type AppId,
   type ApprovalPart,
   type Artifact,
+  type Attachment,
   type Bootstrap,
   type Chat,
   type ChatMessage,
   type Connection,
   type CustomMcpServer,
   type FolderGrant,
-  type LearnedProcedureCandidate,
-  type LearnedProcedureVersion,
   type Memory,
   type MemoryGraph,
   type MemorySearchStatus,
@@ -33,6 +32,7 @@ import {
   type ThinkingEffort,
 } from "@shared/types";
 import type { Pages, TasksPage } from "@shared/pages";
+import type { ShownSkill } from "@shared/saved-skills";
 import type { StartTab } from "@shared/start-layout";
 import type { SavedTile } from "@shared/tiles";
 import { readString, STORAGE_KEYS } from "./storage";
@@ -42,6 +42,12 @@ export interface ActivityFocus {
   messageId?: string;
   stepId?: string;
 }
+
+/** A new skill written from a chat, or one there is. */
+export type SkillReview = { chatId: string } | { skillId: string };
+
+/** Files that arrived from the file manager, for the new message with this ID in its place in the history. */
+export interface HandedOver { id: string; attachments: Attachment[]; choose: boolean }
 
 export interface FreshSensitiveState {
   resetWarnings: Bootstrap["resetWarnings"];
@@ -74,7 +80,7 @@ export interface FreshSensitiveState {
   tasksPage: TasksPage | null;
   today: Bootstrap["today"];
   jobs: Bootstrap["jobs"];
-  learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
+  savedSkills: ShownSkill[];
   notesVersion: number;
   dockRevisions: Record<string, number>;
   runtime: RuntimeStatus | null;
@@ -91,6 +97,8 @@ export interface FreshSensitiveState {
   modelDialog: boolean;
   modelDialogProvider: string | null;
   pinning: StartTab | null;
+  skillReview: SkillReview | null;
+  handedOver: HandedOver | null;
   featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
   pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
   voiceFor: string | null;
@@ -151,7 +159,9 @@ export function createFreshSensitiveState(): FreshSensitiveState {
     tasksPage: null,
     today: undefined,
     jobs: undefined,
-    learning: undefined,
+    savedSkills: [],
+    skillReview: null,
+    handedOver: null,
     notesVersion: 0,
     dockRevisions: {},
     runtime: null,

@@ -42,7 +42,7 @@ shared/                Shared brand config, i18n, WAV encoder, and TypeScript ty
 
 | Folder | Responsibility |
 |---|---|
-| `broker/` | Private IPC and request dispatch (`protocol.ts`, `service.ts`, `http-mcp.ts`, `spawner.ts`), desktop inventory (`desktop-authority.ts`, `desktop-inventory.ts`), host permission confirmation (`host-permissions.ts`), direct accounts, page reads, page changes and pictures in mail (`page-reads.ts`, `page-changes.ts`, `mail-pictures.ts`), sign-in renewal (`token-renewal.ts`), Composio, browser sessions and provider proxies |
+| `broker/` | Private IPC and request dispatch (`protocol.ts`, `service.ts`, `http-mcp.ts`, `spawner.ts`), desktop inventory (`desktop-authority.ts`, `desktop-inventory.ts`), host permission confirmation (`host-permissions.ts`), direct accounts, page reads, page changes and pictures in mail (`page-reads.ts`, `page-changes.ts`, `mail-pictures.ts`), files sent from the file manager and the menus there (`handed-files.ts`, `file-menu.ts`), sign-in renewal (`token-renewal.ts`), Composio, browser sessions and provider proxies |
 | `store/` | Encrypted state (`db.ts`, `sealed.ts`), one file for each chat (`chat-logs.ts`), profile setup, checks and key recovery (`profile.ts`, `profile-setup.ts`, `profile-verify.ts`), encrypted credential vault and keyring (`credentials.ts`, `keyring/`), audio and chat-file storage (`audio.ts`, `chat-files.ts`), encrypted caches (`sealed-vector-cache.ts`, `sealed-mail-cache.ts`), and runtime copy of broker-committed web policy and saved-grant labels (`web-permissions.ts`) |
 | `core/` | Declarative `SKILL.md` parser & discovery (`frontmatter.ts`, `skills.ts`), `HarnessPlugin` registry (`plugins.ts`), model provider metadata (`providers.ts`), tool response helpers (`tools.ts`), async serialization (`async-lock.ts`) |
 | `security/` | Browser session and origin checks (`gate.ts`), process isolation (`process-sandbox.ts`, `sandbox-platform.ts`, `isolation.ts`), shared secret patterns (`secret-patterns.ts`), Web Policies (`web-policy.ts`, `web-policy-ops.ts`), SSRF and HTTP gateways (`ssrf.ts`, `http-gateway.ts`, `mcp-http.ts`) |
@@ -59,7 +59,7 @@ shared/                Shared brand config, i18n, WAV encoder, and TypeScript ty
 | `tiles/` | Saved tiles and the Start layout (`store.ts`), the assistant's tile tools (`tools.ts`), filling and schedules (`update.ts`, `schedule.ts`) and older tiles at startup (`settle.ts`) |
 | `docks/` | Canvas docks and their tools |
 | `today/`, `jobs/`, `triggers/` | Daily brief and goals, background work with its reviews, and watching for changes |
-| `learning/` | Suggested procedures from finished work |
+| `saved-skills/` | Skills that people make from their chats: writing the first text (`draft.ts`), checking and keeping it (`check.ts`, `store.ts`), what the model is told (`prompt.ts`), opening the review from a chat (`tools.ts`), and files (`transfer.ts`) |
 | `desktop/` | Computer Use and Live Desktop helpers |
 | `documents/` | Offline OS-confined Office & PDF document renderer (`render.ts`, `worker.mjs`, `renderer.mjs`, `prose.mjs`) |
 | `schedules/` | Scheduled task persistence, cron evaluation, and unattended run engine (`store.ts`, `runner.ts`, `tools.ts`) |
@@ -68,5 +68,5 @@ shared/                Shared brand config, i18n, WAV encoder, and TypeScript ty
 | `voice/` | Local Whisper, tinyasr and Kokoro-82M worker manager (`engine.ts`, `worker.mjs`, `tinyasr.mjs`, `kokoro.mjs`), GPL-free English CMUdict & Brazilian Portuguese TugaPhone G2P (`en-g2p.mjs`, `pt-br.mjs`, `pt-br-g2p.mjs`), ElevenLabs client (`elevenlabs.ts`), and PCM/WAV/MP3 utilities (`wav.ts`, `mp3.ts`) |
 | `workers/` | Shared sandboxed child-process host (`host.ts`, `runtime.mjs`, `worker-frame.mjs`, `framing.mjs`) used by voice and memory search |
 | `models/` | Checksum-pinned ML model manifest (`pinned.mjs`), shared provider/ZDR/Pi model registries & stream diagnostics (`pi-models.ts`, `google-models.ts`, `openrouter-models.ts`, `stream-errors.ts`, `failure-classification.ts`), download lock helpers (`weights-lock.ts`), and broker-proxied verified download client (`download-adapter.ts`, `download-client.ts`) |
-| `routes/` | Domain route modules (`session`, `settings`, `providers`, `chats`, `connections`, `mcp`, `folders`, `notes`, `schedules`, `skills`, `memory`, `projects`, `artifacts`, `pages`, `tiles`, `docks`, `today`, `jobs`, `triggers`, `learning`, `live-desktop`, `screen`, `uploads`, `system` and others) + shared validation helpers |
+| `routes/` | Domain route modules (`session`, `settings`, `providers`, `chats`, `connections`, `mcp`, `folders`, `notes`, `schedules`, `skills`, `memory`, `projects`, `artifacts`, `pages`, `tiles`, `docks`, `today`, `jobs`, `triggers`, `saved-skills`, `live-desktop`, `screen`, `uploads`, `system` and others) + shared validation helpers |
 | `system/` | macOS start-at-login status helper (`autostart.ts`) |

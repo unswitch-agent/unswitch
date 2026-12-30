@@ -41,6 +41,7 @@ import { onSignInAttention } from "./engine/renewal.ts";
 import { connectionChanged } from "./engine/run.ts";
 import { onSignedIn } from "./engine/signin.ts";
 import { dropUnsafeGrants, reconcileFoldersWithBroker, restrictHostFolders } from "./files/grants.ts";
+import { refreshFileMenus } from "./files/handed.ts";
 import { probeSandbox } from "./files/sandbox/index.ts";
 import "./files/tools.ts";
 import "./notes/tools.ts";
@@ -119,6 +120,9 @@ getBrokerClient().onAnswer(noticeChange);
 // An account that was disconnected takes what a page read from it along.
 subscribe(uid, event => { if (event.type === "connections") forgetDisconnected(uid); });
 settleTiles(uid);
+// The right-click menus of this computer name the skills that can be started now.
+subscribe(uid, event => { if (event.type === "saved-skills" || event.type === "settings" || event.type === "reset") refreshFileMenus(); });
+refreshFileMenus();
 if (!vaultStatus.locked) {
   const apps = () => installedWebConnectors(user(uid).connections).map(c => c.app);
   const authoritative = await getBrokerClient().call<WebPolicyState>(

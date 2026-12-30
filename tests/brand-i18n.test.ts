@@ -75,7 +75,7 @@ describe("brand configuration and multilingual catalogs", () => {
       "settings.nav.notes",
       "settings.nav.voice",
       "settings.nav.appearance",
-      "settings.nav.startup",
+      "settings.nav.computer",
       "settings.nav.privacy",
       "settings.nav.help",
       "settings.nav.advanced",

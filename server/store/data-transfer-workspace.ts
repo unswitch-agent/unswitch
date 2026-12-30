@@ -1,4 +1,4 @@
-// The part of a ZIP export that is not a chat, a file, a memory or a note: tiles and Start, docks, Today, learned workflows,
+// The part of a ZIP export that is not a chat, a file, a memory or a note: tiles and Start, docks, Today, skills,
 // watches, the personality and preferences. An import adds what is not here yet and never replaces what the person chose on
 // this computer. Nothing it brings back can run by itself, and it brings no account, permission or key.
 import { isDeepStrictEqual } from "node:util";
@@ -7,12 +7,12 @@ import { readStart, type StartLayout, writeStart } from "../../shared/start-layo
 import { accountPageOf, isBuiltInTile, isTileId, MAX_TILE_INSTRUCTIONS, MAX_TILE_TITLE, MAX_TILES, type SavedTile } from "../../shared/tiles.ts";
 import { validNotePath } from "../../shared/today-source.ts";
 import type { Artifact, Chat } from "../../shared/types.ts";
-import type { LearnedProcedureVersion } from "../../shared/types/learning.ts";
 import { emptyTriggersState, type TriggerDefinition } from "../../shared/types/triggers.ts";
 import { announceDocks, type DockImport, exportDocks, planDockImport } from "../docks/store.ts";
-import { exportLearnedProcedure, parseImportedLearnedProcedure } from "../learning/maintenance.ts";
-import { publishLearning } from "../learning/store.ts";
 import { oneOf, record } from "../routes/validation.ts";
+import { MAX_SAVED_SKILLS } from "../../shared/saved-skills.ts";
+import { publishSkills } from "../saved-skills/store.ts";
+import { skillFromArchive, skillsForArchive } from "../saved-skills/transfer.ts";
 import { listTiles } from "../tiles/store.ts";
 import { exportToday, planTodayImport } from "../today/transfer.ts";
 import { publishToday } from "../today/store.ts";
@@ -22,21 +22,14 @@ import { emit, user, type UserState } from "./db.ts";
 import { readPersonality, readPreferences, unsetPreferences } from "./preferences.ts";
 import { defaultPersonality } from "./seed.ts";
 
-const WORKFLOW_ID = /^lp_[a-f0-9]{16}$/;
 const WATCH_ID = /^trig_[a-f0-9]{16}$/;
-const MAX_WORKFLOWS = 500, MAX_WATCHES = 500;
+const MAX_WATCHES = 500;
 const unreadable = (what: string) => new DataTransferError(`The archive contains a ${what} that can't be read.`, 422);
 const text = (value: unknown, max: number) => typeof value === "string" ? value.slice(0, max) : "";
 const time = (value: unknown, fallback: number) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : fallback;
 
 /** Calendar and Inbox show accounts, which stay behind. A built-in tile that was never used has nothing to keep. */
 const ownTiles = (state: UserState) => (state.tiles ?? []).filter(tile => !accountPageOf(tile.id) && (!isBuiltInTile(tile.id) || (tile.content.type === "tasks" && tile.content.items.length > 0)));
-
-function latestWorkflows(state: UserState): LearnedProcedureVersion[] {
-  const latest = new Map<string, LearnedProcedureVersion>();
-  for (const item of state.learning?.procedures ?? []) if (item.status !== "rejected" && item.version >= (latest.get(item.id)?.version ?? 0)) latest.set(item.id, item);
-  return [...latest.values()];
-}
 
 export function exportWorkspace(userId: string) {
   const state = user(userId);
@@ -48,10 +41,7 @@ export function exportWorkspace(userId: string) {
     tiles: ownTiles(state).map(({ updateChatId: _running, ...tile }) => tile),
     docks: exportDocks(userId),
     today: exportToday(state),
-    workflows: latestWorkflows(state).map(item => ({
-      id: item.id, scope: item.scope, projectId: item.projectId, archived: item.status === "archived",
-      createdAt: item.createdAt, updatedAt: item.updatedAt, workflow: exportLearnedProcedure(item, item.updatedAt),
-    })),
+    skills: skillsForArchive(state.savedSkills),
     // A watch on mail or a calendar only works with the account it was made with, and accounts are never exported.
     watches: (state.triggers?.definitions ?? []).filter(item => item.sourceKind === "note-changed" && validNotePath(item.scope.notePath)).map(item => ({
       id: item.id, name: item.name, projectId: item.projectId, notePath: item.scope.notePath, minChangedChars: item.predicate.minChangedChars,
@@ -63,7 +53,7 @@ export function exportWorkspace(userId: string) {
 export type ExportedWorkspace = ReturnType<typeof exportWorkspace>;
 export const countWorkspace = (workspace: ExportedWorkspace) => ({
   tiles: workspace.tiles.length, docks: workspace.docks.length, goals: workspace.today?.goals.length ?? 0,
-  workflows: workspace.workflows.length, watches: workspace.watches.length,
+  skills: workspace.skills.length, watches: workspace.watches.length,
 });
 
 function readLimits(raw: unknown): { private?: boolean; untrusted?: boolean } {
@@ -118,7 +108,7 @@ export interface WorkspaceRefs {
 export function planWorkspaceImport(userId: string, raw: unknown, refs: WorkspaceRefs, now = Date.now()) {
   const state = user(userId), from = record(raw);
   const chat = (id: unknown) => refs.chat(id)?.id, file = (id: unknown) => refs.file(id)?.id;
-  const changes: Partial<Pick<UserState, "tiles" | "tileEvidence" | "docks" | "today" | "learning" | "triggers" | "pages" | "personality" | "settings">> = {};
+  const changes: Partial<Pick<UserState, "tiles" | "tileEvidence" | "docks" | "today" | "savedSkills" | "triggers" | "pages" | "personality" | "settings">> = {};
   let skipped = 0;
   const seen = new Set<unknown>();
   const fresh = (id: unknown, here: readonly { id: string }[] | undefined) => {
@@ -145,22 +135,14 @@ export function planWorkspaceImport(userId: string, raw: unknown, refs: Workspac
   skipped += skippedGoals;
   if (today) changes.today = today;
 
-  const workflows = list(from.workflows, MAX_WORKFLOWS, "learned workflows").map(record).filter(item => fresh(item.id, state.learning?.procedures)).map((item): LearnedProcedureVersion => {
-    const scope = item.scope === "project" ? "project" : "personal";
-    const projectId = scope === "project" ? refs.project(item.projectId) ?? null : null;
-    const parsed = parseImportedLearnedProcedure(item.workflow, scope, projectId);
-    if (typeof item.id !== "string" || !WORKFLOW_ID.test(item.id) || !parsed.ok || (scope === "project" && !projectId)) throw unreadable("learned workflow");
-    const createdAt = time(item.createdAt, now);
-    return {
-      ...parsed.draft, id: item.id, version: 1, revision: 1, createdAt, updatedAt: time(item.updatedAt, createdAt),
-      status: item.archived === true ? "archived" : "disabled", locked: false, needsReview: true, grounding: { observedRunCount: 0 },
-      successCount: 0, correctionCount: 0, consecutiveFailures: 0, recentReasonCodes: [],
-    };
+  // Archives of earlier releases call them workflows.
+  const skills = list(from.skills ?? from.workflows, 500, "skills").map(record).filter(item => fresh(item.id, state.savedSkills)).map(item => {
+    const skill = skillFromArchive(item, now);
+    if (!skill) throw unreadable("skill");
+    return skill;
   });
-  if (workflows.length) {
-    const learning = state.learning ?? { procedures: [], candidates: [], dismissals: [], observations: [] };
-    changes.learning = { ...learning, procedures: [...learning.procedures, ...workflows] };
-  }
+  if ((state.savedSkills?.length ?? 0) + skills.length > MAX_SAVED_SKILLS) throw new DataTransferError(`Restoring these skills would exceed the limit of ${MAX_SAVED_SKILLS}.`, 413);
+  if (skills.length) changes.savedSkills = [...state.savedSkills ?? [], ...skills];
 
   const watches = list(from.watches, MAX_WATCHES, "watches").map(record).filter(item => fresh(item.id, state.triggers?.definitions)).map((item): TriggerDefinition => {
     const { id, name, notePath } = item;
@@ -195,13 +177,13 @@ export function planWorkspaceImport(userId: string, raw: unknown, refs: Workspac
 
   return {
     changes, docks: docks.added satisfies readonly DockImport[],
-    counts: { tiles: tiles.length, docks: docks.added.length, goals, workflows: workflows.length, watches: watches.length, preferences: !!(changes.settings || changes.personality || changes.pages), skippedOther: skipped },
+    counts: { tiles: tiles.length, docks: docks.added.length, goals, skills: skills.length, watches: watches.length, preferences: !!(changes.settings || changes.personality || changes.pages), skippedOther: skipped },
     notify() {
       if (changes.settings) emit(userId, { type: "settings", settings: state.settings });
       for (const tile of listTiles(state)) if (tiles.some(item => item.id === tile.id)) emit(userId, { type: "tile", tile });
       announceDocks(userId, docks.added);
       if (changes.today) publishToday(userId);
-      if (changes.learning) publishLearning(userId);
+      if (changes.savedSkills) publishSkills(userId);
     },
   };
 }

@@ -15,6 +15,7 @@ import { EventDialog, type FirstEvent, NewEvent, placesIn, useWhen, writable } f
 import type { SetFocus } from "./focus";
 import { moveEvent } from "./moveEvent";
 import { type ShownAccount, usePageAccounts } from "./pageAccounts";
+import { SkillsHere } from "./SkillsHere";
 import { Steady } from "./Steady";
 import { usePageT } from "./usePageT";
 
@@ -90,7 +91,7 @@ export function CalendarTile({ content, view, onView, onFocus }: { content: Tile
         // Which ones it is for, and who may hear of it, is for the person to see first.
         if (event.repeats || event.guests) openEvent(id, to); else void moveEvent(event, account, to, t, when); }}
       tools={places.length > 0 && <Button className="max-sm:px-3" icon={<CalendarPlus className="size-4" aria-hidden />} onClick={() => setOpen({ first: { start: nextHour() } })}>{t("event.new")}</Button>}
-      eventActions={({ id }) => <Button size="sm" onClick={() => openEvent(id)}>{t("event.open")}</Button>} /></Steady>
+      eventActions={event => <><Button size="sm" onClick={() => openEvent(event.id)}>{t("event.open")}</Button><SkillsHere small items={[event]} /></>} /></Steady>
     {places.length > 0 && view !== "month" && <p className="mt-3 text-sm text-ink-3 pointer-coarse:hidden">{t("event.hint")}</p>}
     {open && "event" in open && <EventDialog key={open.event.id} {...open} onClose={close} />}
     {open && "first" in open && <NewEvent places={places} first={open.first} onClose={close} />}

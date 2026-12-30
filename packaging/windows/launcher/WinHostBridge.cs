@@ -550,6 +550,19 @@ namespace UnswitchLauncher
                         DetachFolders(args);
                         SendReply(id, true, null);
                     }
+                    else if (op == "see_handed_file")
+                    {
+                        SendReply(id, true, SeeHandedFile(args));
+                    }
+                    else if (op == "read_handed_file")
+                    {
+                        SendReply(id, true, ReadHandedFile(args));
+                    }
+                    else if (op == "file_menu")
+                    {
+                        WriteFileMenu(args);
+                        SendReply(id, true, null);
+                    }
                     else if (op == "agent_desktop_locate")
                     {
                         string ov = args.ContainsKey("overridePath") ? args["overridePath"] as string : null;

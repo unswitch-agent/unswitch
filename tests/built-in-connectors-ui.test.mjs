@@ -226,7 +226,7 @@ test("Chat model permissions in Connections displays 5 distinct rules for the se
   assert.equal(user(LOCAL_USER).settings.modelDisclosure, undefined);
 });
 
-test("StartupSection is read-only (no dead switch) and AdvancedSection reset modal forwards forgetKeys", async t => {
+test("ComputerSection is read-only (no dead switch) and AdvancedSection reset modal forwards forgetKeys", async t => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/settings", pretendToBeVisual: true });
   const { window } = dom;
   for (const key of ["window", "document", "EventTarget", "Element", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
@@ -237,7 +237,7 @@ test("StartupSection is read-only (no dead switch) and AdvancedSection reset mod
   const { createRoot } = await import("react-dom/client");
   const { MemoryRouter } = await import("react-router");
   const { Tooltip } = await import("radix-ui");
-  const { StartupSection } = await import("../src/features/settings/sections/StartupSection.tsx");
+  const { ComputerSection } = await import("../src/features/settings/sections/ComputerSection.tsx");
   const { AdvancedSection } = await import("../src/features/settings/sections/AdvancedSection.tsx");
   const { api } = await import("../src/lib/api.ts");
   const { useApp } = await import("../src/lib/store.ts");
@@ -270,7 +270,7 @@ test("StartupSection is read-only (no dead switch) and AdvancedSection reset mod
         tiles: 3,
         docks: 1,
         goals: 2,
-        workflows: 1,
+        skills: 1,
         watches: 1,
         preferences: true,
         skippedOther: 0,
@@ -320,9 +320,9 @@ test("StartupSection is read-only (no dead switch) and AdvancedSection reset mod
   const root = createRoot(document.getElementById("root"));
   t.after(async () => { await act(async () => root.unmount()); window.close(); });
 
-  await act(async () => root.render(createElement(Tooltip.Provider, null, createElement(MemoryRouter, null, createElement(StartupSection)))));
+  await act(async () => root.render(createElement(Tooltip.Provider, null, createElement(MemoryRouter, null, createElement(ComputerSection)))));
   await act(async () => new Promise(r => setTimeout(r, 20)));
-  assert.equal(document.querySelectorAll("[role=switch]").length, 0, "StartupSection must not render a dead disabled switch");
+  assert.equal(document.querySelectorAll("[role=switch]").length, 0, "ComputerSection must not render a dead disabled switch");
   assert.ok(document.body.textContent.includes(en["settings.startup.reason.managed-in-macos"]));
 
   const copied = [];
@@ -366,7 +366,7 @@ test("StartupSection is read-only (no dead switch) and AdvancedSection reset mod
   assert.equal(useApp.getState().notesVersion, prevNotesVersion + 1, "import must bump notesVersion so Notes UI reloads");
   assert.ok(
     useApp.getState().toasts.some(toast => toast.tone === "ok" && toast.text.includes("2 chats") && toast.text.includes("2 paused tasks") &&
-      toast.text.includes("4 notes, 3 tiles, 1 dock, 2 paused goals, 1 learned workflow, 1 paused trigger, your preferences")),
+      toast.text.includes("4 notes, 3 tiles, 1 dock, 2 paused goals, 1 skill to review, 1 paused trigger, your preferences")),
     "expected localized summary toast after import",
   );
 

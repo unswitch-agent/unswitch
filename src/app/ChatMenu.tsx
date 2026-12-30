@@ -4,8 +4,9 @@ import { api } from "@/lib/api";
 import { canHaveDock } from "@/lib/dock-link";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
+import { canBecomeSkill } from "@shared/saved-skills";
 import type { Chat } from "@shared/types";
-import { BrainCircuit, CalendarClock, Ellipsis, FolderInput, FolderMinus, PanelsTopLeft, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { BrainCircuit, CalendarClock, Ellipsis, FolderInput, FolderMinus, PanelsTopLeft, Pencil, Pin, PinOff, Trash2, Wand } from "lucide-react";
 import { Suspense, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
@@ -107,6 +108,11 @@ export function ChatMenu({
         <MenuItem icon={<CalendarClock className="size-4" />} onSelect={() => setDialog("schedule")}>
           {t("chatMenu.turnIntoSchedule")}
         </MenuItem>
+        {canBecomeSkill(chat) && (
+          <MenuItem icon={<Wand className="size-4" />} disabled={chat.running} onSelect={() => useApp.getState().set({ skillReview: { chatId: chat.id } })}>
+            {t("chat.saveAsSkill")}
+          </MenuItem>
+        )}
         <MenuSeparator />
         {canvas && !dockId && canHaveDock(chat) && (
           <MenuItem icon={<PanelsTopLeft className="size-4" />} onSelect={() => void openInCanvas()}>

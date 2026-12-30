@@ -9,9 +9,12 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const LAUNCH_URL_RE = /^http:\/\/localhost:(\d{4,5})\/(?:#k=([a-f0-9]{64}))?$/;
+const LAUNCH_URL_RE = /^http:\/\/localhost:(\d{4,5})\/(?:#(?:k=([a-f0-9]{64})(?:&f=[a-f0-9]{32})?|f=[a-f0-9]{32}))?$/;
 
-/** Allows only local loopback `http://localhost:<port>/` with an optional 64-hex pairing token. */
+/**
+ * Allows only local loopback `http://localhost:<port>/` with an optional 64-hex pairing token and the
+ * one-time ID of files that were sent from the file manager. Only a paired browser can use that ID.
+ */
 export function validateLaunchUrl(raw) {
   if (typeof raw !== "string") throw new Error("Invalid Unswitch launch URL.");
   const m = LAUNCH_URL_RE.exec(raw);
@@ -225,7 +228,7 @@ export function createPairingHandoffFile(rawUrl, opts = {}) {
     "<!doctype html>",
     '<meta charset="utf-8">',
     '<meta name="referrer" content="no-referrer">',
-    `<meta http-equiv="refresh" content="0;url=${parsed.url}">`,
+    `<meta http-equiv="refresh" content="0;url=${parsed.url.replaceAll("&", "&amp;")}">`,
     `<script>location.replace(${JSON.stringify(parsed.url)});</script>`,
     "",
   ].join("\n");

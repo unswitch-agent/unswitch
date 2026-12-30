@@ -1,7 +1,8 @@
 import type { Artifact, Attachment, Chat, ModelRef, ThinkingEffort } from "@shared/types";
-import { MAX_CONNECTOR_FILE_BYTES } from "@shared/connector-files";
+import { MAX_ATTACHED_CHARS, MAX_ATTACHMENT_CHARS, MAX_CONNECTOR_FILE_BYTES } from "@shared/connector-files";
 import type { ChatAbout } from "@shared/chat-about";
 import type { DockFocus } from "@shared/docks";
+import type { SkillStart } from "@shared/saved-skills";
 import type { ScreenSight } from "@shared/screen";
 import { api, apiFetch } from "./api";
 import { t } from "./i18n";
@@ -66,6 +67,17 @@ async function uploadAttachments(chatId: string, attachments: Attachment[] | und
   return result;
 }
 
+/** Each text goes along up to its limit. Once there is too much together, the app reads the rest from its own copies. */
+function withinReach(attachments: Attachment[] | undefined): Attachment[] | undefined {
+  let room = MAX_ATTACHED_CHARS;
+  return attachments?.map(({ text, ...rest }) => {
+    const part = text?.slice(0, MAX_ATTACHMENT_CHARS);
+    if (part === undefined || part.length > room) return rest;
+    room -= part.length;
+    return { ...rest, text: part };
+  });
+}
+
 interface DraftOptions {
   attachments?: Attachment[];
   projectId?: string | null;
@@ -77,6 +89,8 @@ interface DraftOptions {
   card?: string;
   /** What the page showed when it was written. */
   about?: ChatAbout;
+  /** The skill it starts with. */
+  skill?: SkillStart;
   /** The controls on the page someone was talking to. */
   screen?: ScreenSight;
 }
@@ -124,13 +138,14 @@ export async function sendDraft(
       }
     }
     check();
-    const attachments = await uploadAttachments(id, opts.attachments, check);
+    const attachments = withinReach(await uploadAttachments(id, opts.attachments, check));
     check();
     await api.send(id, { text, attachments, viaVoice: opts.viaVoice,
       ...(target.destination ? { destination: target.destination } : {}),
       ...(target.dock ? { dock: target.dock } : {}),
       ...(opts.card ? { card: opts.card } : {}),
       ...(opts.about ? { about: opts.about } : {}),
+      ...(opts.skill ? { skill: { id: opts.skill.id, version: opts.skill.version } } : {}),
       ...(opts.screen ? { screen: opts.screen } : {}),
     });
     for (const file of files) retryChats.delete(file);

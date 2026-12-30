@@ -119,11 +119,15 @@ compute_bundle_input_digest() {
     printf 'bin_path=%s\n' "${UNSWITCH_BIN_PATH:-}"
     printf 'launcher=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/Launcher.swift")"
     printf 'launcher_proof=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/LauncherProof.swift")"
+    printf 'finder_menu=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/FinderMenu.swift")"
+    printf 'finder_menu_signing=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/finder-menu.entitlements")"
+    printf 'finder_menu_builder=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/build-finder-menu.sh")"
     printf 'calendar=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/Calendar.swift")"
     printf 'calendar_plist=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/Calendar-Info.plist")"
     printf 'calendar_signing=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/calendar.entitlements")"
     printf 'calendar_builder=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/build-calendar.sh")"
     printf 'prebuilt_launcher=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/mac-helpers/build/Unswitch")"
+    printf 'prebuilt_finder_menu=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/mac-helpers/build/unswitch-finder-menu")"
     printf 'prebuilt_observer=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/mac-helpers/build/unswitch-observer")"
     printf 'prebuilt_input=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/mac-helpers/build/unswitch-input")"
     printf 'prebuilt_mac_manifest=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/mac-helpers/build/sources.sha256")"
@@ -184,6 +188,7 @@ if [ -f "$LOGO" ]; then
   build_mac_icns "$LOGO" "$RES" "$SCRATCH" 1
 fi
 write_mac_info_plist "$STAGE_APP/Contents/Info.plist" "$VERSION" "com.unswitch.app" "14.0"
+write_mac_service_names "$RES"
 
 # Record per-user install root (outside .app bundle) and Node path.
 {
@@ -228,8 +233,29 @@ export UNSWITCH_FROM_APP_WRAPPER=1
 exec ${CLI_BIN_QUOTED} open
 SH
     chmod 0755 "$STAGE_APP/Contents/MacOS/Unswitch"
+    # A script can't answer Finder, so it offers nothing there.
+    /usr/bin/plutil -remove NSServices "$STAGE_APP/Contents/Info.plist"
     echo "Note: Xcode Command Line Tools (swiftc) not found; created a shell-backed Unswitch.app." >&2
     echo "Run 'xcode-select --install' then 'unswitch icon install' for the native macOS menu bar icon." >&2
+  fi
+
+  # The Unswitch menu of Finder. It hands files to the native launcher, so an app without one leaves it out.
+  if [ -f "$APP_ROOT/packaging/mac/finder-menu.entitlements" ] && [ -f "$LOGO" ] && command -v codesign >/dev/null 2>&1; then
+    FINDER_MENU=""
+    if prebuilt_mac_helper_valid finder "$MAC_HELPERS_DIR/unswitch-finder-menu" "$MAC_HELPERS_MANIFEST" "$APP_ROOT" "$ARCH"; then
+      FINDER_MENU="$MAC_HELPERS_DIR/unswitch-finder-menu"
+    elif [ "$HAS_SWIFTC" -eq 1 ]; then
+      if bash "$APP_ROOT/packaging/mac/build-finder-menu.sh" "$SCRATCH/unswitch-finder-menu" "$ARCH" 2>"$SCRATCH/finder-menu-swiftc.log"; then
+        FINDER_MENU="$SCRATCH/unswitch-finder-menu"
+      else
+        echo "Warning: could not compile the Unswitch menu for Finder:" >&2
+        tail -n 10 "$SCRATCH/finder-menu-swiftc.log" >&2 || true
+      fi
+    fi
+    if [ -n "$FINDER_MENU" ]; then
+      add_mac_finder_menu "$STAGE_APP" "$FINDER_MENU" "$LOGO" "$VERSION" "14.0"
+      codesign "${SIGN_ARGS[@]}" --entitlements "$APP_ROOT/packaging/mac/finder-menu.entitlements" "$STAGE_APP/Contents/PlugIns/UnswitchFinder.appex"
+    fi
   fi
 
   mkdir -p "$RES/runtime"

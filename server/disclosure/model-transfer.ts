@@ -6,7 +6,7 @@ import { modelCategoriesForSource, modelDisclosureBinding, modelDisclosureRules 
 import { matchingPrivateTokens } from "./precheck.ts";
 import { assessDisclosure } from "./policy.ts";
 
-type ModelPurpose = "chat" | "tool-result" | "memory" | "schedule-draft" | "compaction";
+type ModelPurpose = "chat" | "tool-result" | "memory" | "schedule-draft" | "skill-draft" | "compaction";
 
 export function bindChatProject(chat: Chat) {
   const project = chat.projectId;

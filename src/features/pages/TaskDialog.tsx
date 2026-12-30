@@ -13,6 +13,7 @@ import { useApp } from "@/lib/store";
 import { changeTasks, placeOf } from "./livePages";
 import { OpenMail } from "./OpenMail";
 import { pageApi } from "./pageApi";
+import { SkillsHere } from "./SkillsHere";
 import { usePageT } from "./usePageT";
 
 export function TaskDialog({ task: shown, tile, onClose, onChanged }: { task: PageTask; tile: SavedTile; onClose: () => void; onChanged: (id: string | undefined) => void }) {
@@ -68,7 +69,10 @@ export function TaskDialog({ task: shown, tile, onClose, onChanged }: { task: Pa
   const changed = retitled || moved || status !== task.status;
   return (
     <Modal open onOpenChange={open => { if (!open && !busy) onClose(); }} title={t("task.details")} footer={<>
-      <Button variant="ghost" className="mr-auto" disabled={busy} icon={<Trash2 className="size-4" aria-hidden />} onClick={() => void remove()}>{app("common.delete")}</Button>
+      <span className="mr-auto flex flex-wrap gap-2">
+        <Button variant="ghost" disabled={busy} icon={<Trash2 className="size-4" aria-hidden />} onClick={() => void remove()}>{app("common.delete")}</Button>
+        <SkillsHere items={[task]} disabled={busy || changed} onLeave={onClose} />
+      </span>
       <Button disabled={busy} onClick={onClose}>{app("common.cancel")}</Button>
       <Button variant="primary" loading={busy} disabled={!changed || !words} onClick={() => void save()}>{app("common.save")}</Button>
     </>}>

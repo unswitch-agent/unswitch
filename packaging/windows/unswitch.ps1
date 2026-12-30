@@ -218,6 +218,9 @@ switch ($Command.ToLowerInvariant()) {
         } catch {
             # Best-effort PATH cleanup.
         }
+        foreach ($entry in 'Unswitch.Menu', '*\shell\Unswitch', 'Directory\shell\Unswitch') {
+            [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree("Software\Classes\$entry", $false)
+        }
         Remove-Item -LiteralPath $binDir -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $appData 'launcher-assets') -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $appData 'install-icon.ps1') -Force -ErrorAction SilentlyContinue

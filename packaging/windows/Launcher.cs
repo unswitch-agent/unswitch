@@ -54,6 +54,8 @@ namespace UnswitchLauncher
                 catch (Exception) { Environment.ExitCode = 78; }
                 return;
             }
+            HandedRequest handed = HandedRequest.FromArguments(args);
+            if (handed == null && args.Length > 0 && args[0] == "--send") return;
             bool background = false;
             foreach (string arg in args)
             {
@@ -65,27 +67,26 @@ namespace UnswitchLauncher
             {
                 if (!createdNew)
                 {
-                    if (!background)
-                    {
-                        SignalExistingInstance();
-                    }
+                    // File Explorer starts one of these for each file, and all of them wait for their turn.
+                    if (handed != null) SignalExistingInstance("SEND " + handed.ToLine() + "\n", 10000);
+                    else if (!background) SignalExistingInstance("OPEN\n", 1500);
                     return;
                 }
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new TrayContext(background));
+                Application.Run(new TrayContext(background, handed));
             }
         }
 
-        private static void SignalExistingInstance()
+        private static void SignalExistingInstance(string line, int waitMs)
         {
             try
             {
                 using (NamedPipeClientStream client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
                 {
-                    client.Connect(1500);
-                    byte[] msg = Encoding.UTF8.GetBytes("OPEN\n");
+                    client.Connect(waitMs);
+                    byte[] msg = Encoding.UTF8.GetBytes(line);
                     client.Write(msg, 0, msg.Length);
                     client.Flush();
                 }

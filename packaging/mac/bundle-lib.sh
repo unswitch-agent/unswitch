@@ -95,12 +95,129 @@ write_mac_info_plist() {
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Send to Unswitch</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>sendToUnswitch</string>
+			<key>NSPortName</key>
+			<string>Unswitch</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Run Unswitch skill…</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>runUnswitchSkill</string>
+			<key>NSPortName</key>
+			<string>Unswitch</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
 PLIST
   if command -v plutil >/dev/null 2>&1; then
     plutil -lint "$plist_path" >/dev/null
   fi
+}
+
+# Names the two Finder entries of Info.plist in the languages of Unswitch. macOS picks by its own language.
+# Usage: write_mac_service_names <resources_dir>
+write_mac_service_names() {
+  local res_dir="$1"
+  _write_service_names "$res_dir/en.lproj" "Send to Unswitch" "Run Unswitch skill…"
+  _write_service_names "$res_dir/pt-BR.lproj" "Enviar para o Unswitch" "Executar habilidade do Unswitch…"
+  _write_service_names "$res_dir/bg.lproj" "Изпращане до Unswitch" "Пускане на умение от Unswitch…"
+}
+
+_write_service_names() {
+  mkdir -p "$1"
+  printf '"Send to Unswitch" = "%s";\n"Run Unswitch skill…" = "%s";\n' "$2" "$3" > "$1/ServicesMenu.strings"
+}
+
+# Puts the Unswitch menu of Finder into the app. macOS finds it there, and the person turns it on in System Settings.
+# Usage: add_mac_finder_menu <app> <program> <logo_png> <version> [min_os]
+add_mac_finder_menu() {
+  local bundle="$1/Contents/PlugIns/UnswitchFinder.appex"
+  local res_dir="$bundle/Contents/Resources"
+  mkdir -p "$bundle/Contents/MacOS" "$res_dir"
+  cp "$2" "$bundle/Contents/MacOS/UnswitchFinder"
+  chmod 0755 "$bundle/Contents/MacOS/UnswitchFinder"
+  sips -z 16 16 "$3" --out "$res_dir/Menu.png" >/dev/null
+  sips -z 32 32 "$3" --out "$res_dir/Menu@2x.png" >/dev/null
+  _write_finder_menu_names "$res_dir/en.lproj" "Send to Unswitch" "All skills…"
+  _write_finder_menu_names "$res_dir/pt-BR.lproj" "Enviar para o Unswitch" "Todas as habilidades…"
+  _write_finder_menu_names "$res_dir/bg.lproj" "Изпращане до Unswitch" "Всички умения…"
+  cat > "$bundle/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.unswitch.app.finder</string>
+	<key>CFBundleName</key>
+	<string>Unswitch</string>
+	<key>CFBundleDisplayName</key>
+	<string>Unswitch</string>
+	<key>CFBundleExecutable</key>
+	<string>UnswitchFinder</string>
+	<key>CFBundlePackageType</key>
+	<string>XPC!</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$4</string>
+	<key>CFBundleVersion</key>
+	<string>$4</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>MacOSX</string>
+	</array>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>${5:-14.0}</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionAttributes</key>
+		<dict/>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.FinderSync</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>FinderMenu</string>
+	</dict>
+</dict>
+</plist>
+PLIST
+  if command -v plutil >/dev/null 2>&1; then
+    plutil -lint "$bundle/Contents/Info.plist" >/dev/null
+  fi
+}
+
+_write_finder_menu_names() {
+  mkdir -p "$1"
+  printf '"Send to Unswitch" = "%s";\n"All skills…" = "%s";\n' "$2" "$3" > "$1/Localizable.strings"
 }
 
 # Escapes a string for double-quoted arguments passed to `security -i` on stdin.
@@ -420,7 +537,7 @@ has_mac_swiftc() {
 }
 
 # Computes a deterministic SHA-256 digest over the exact source files for a macOS Swift binary.
-# Usage: mac_swift_sources_digest <launcher|observer|input|calendar> <app_root>
+# Usage: mac_swift_sources_digest <launcher|finder|observer|input|calendar> <app_root>
 mac_swift_sources_digest() {
   local kind="$1"
   local app_root="$2"
@@ -429,6 +546,9 @@ mac_swift_sources_digest() {
   case "$kind" in
     launcher)
       files=("$app_root/packaging/mac/Launcher.swift" "$app_root/packaging/mac/LauncherProof.swift")
+      ;;
+    finder)
+      files=("$app_root/packaging/mac/FinderMenu.swift" "$app_root/packaging/mac/LauncherProof.swift")
       ;;
     observer)
       if [ -d "$app_root/plugins/fastforward/native" ]; then

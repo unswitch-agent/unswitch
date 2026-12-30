@@ -244,12 +244,17 @@ export const pagesBg = {
   "task.add": "Добавяне на задача",
   "task.added": "Добавена в задачите ви",
   "task.fromMail": "Задачата пази връзка към този имейл.",
+  "task.select": "Избиране",
+  "task.selecting": "Избиране на задачи",
+  "task.selectAll": "Избиране на всички",
+  "task.selected": { one: "{count} избрана", other: "{count} избрани" },
 
   "about.messages": { one: "{count} писмо", other: "{count} писма" },
   "about.list": { one: "{folder}, {count} писмо", other: "{folder}, {count} писма" },
   "about.events": { one: "{range}, {count} събитие", other: "{range}, {count} събития" },
   "about.tasks": { one: "{count} задача", other: "{count} задачи" },
   "about.ask": "Въпрос или задача",
+  "skills.many": { one: "Умението приема {count} наведнъж. Изберете по-малко.", other: "Умението приема до {count} наведнъж. Изберете по-малко." },
 
   "tasks.keepIn": "Пазене в",
   "tasks.keptIn": "Пазят се в {note}",

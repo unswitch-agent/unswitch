@@ -1,4 +1,6 @@
-# Unswitch Personal Skill Format Reference
+# Unswitch Skill Folder Format Reference
+
+This is for skill folders with their own files. A skill made from a chat needs none of this: call `skill_save`.
 
 Use this schema when drafting a zero-code personal skill for `<DATA_DIR>/skills/<id>/`.
 

@@ -1,5 +1,5 @@
 // ZIP data export & import service for chats, projects, memory, files/audio, built-in notes, and the rest of the workspace
-// (tiles, docks, Today, learned workflows, watches and preferences, see data-transfer-workspace.ts).
+// (tiles, docks, Today, skills, watches and preferences, see data-transfer-workspace.ts).
 // Built-in notes are exported and restored ONLY when Notes is not connected to Obsidian,
 // and all built-in note I/O routes strictly through the OS-sandboxed file-worker.
 
@@ -273,7 +273,7 @@ const size = (value: unknown) => Array.isArray(value) ? value.length : 0;
  *
  * Security & atomicity guarantees:
  * - Restores schedules paused, with review required and no URL grants.
- * - Restores goals and watches paused and learned workflows off. Nothing starts by itself.
+ * - Restores goals and watches paused, and skills wait for a review. Nothing starts by itself.
  * - Keeps credentials, permissions, external notes, existing files and settings the person already chose untouched.
  * - Stages a create-only file journal, then commits all state together before notifying clients.
  */
@@ -381,7 +381,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
     counts: manifest.counts, maxTasks: MAX_TASKS, maxSuggestions: MAX_MEMORY_SUGGESTIONS,
     workspace: {
       tiles: size(workspaceDoc.tiles), docks: size(workspaceDoc.docks), goals: size(asRecord(workspaceDoc.today)?.goals),
-      workflows: size(workspaceDoc.workflows), watches: size(workspaceDoc.watches),
+      skills: size(workspaceDoc.skills ?? workspaceDoc.workflows), watches: size(workspaceDoc.watches),
     },
   });
   const notesRoot = defaultNotesRoot();

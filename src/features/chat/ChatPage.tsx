@@ -10,6 +10,7 @@ import { greeting } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { attempt, showChat, useApp } from "@/lib/store";
 import { useVoiceCovers } from "@/lib/voiceLayout";
+import type { SkillStart } from "@shared/saved-skills";
 import type { Attachment, ChatMessage } from "@shared/types";
 import { ArrowDown, ArrowRight, BrainCircuit, CalendarClock, FolderClosed, FolderInput, MessageSquareDashed, PanelRight, PanelRightClose, X } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
@@ -194,9 +195,9 @@ export function Conversation({ chatId, docked = false }: { chatId: string; docke
   const showPermission = pending && !voiceOpen;
   const currentReply = showPermission && messages.findLast(m => m.role === "assistant" && m.status === "streaming");
   const waiting = !!chat?.waiting || !!pending;
-  const send = async (text: string, attachments: Attachment[]) => {
+  const send = async (text: string, attachments: Attachment[], skill?: SkillStart) => {
     followOnSend();
-    return (await useApp.getState().send(chatId, text, { attachments })) !== null;
+    return (await useApp.getState().send(chatId, text, { attachments, skill })) !== null;
   };
 
   return (

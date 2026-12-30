@@ -164,7 +164,7 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
 } & (
   | { purpose: "local-comparison"; stillAllowed: () => boolean }
   | { purpose: "local-review"; chat: Chat; stillAllowed: () => boolean }
-  | { purpose: "schedule-draft"; chat: Chat }
+  | { purpose: "schedule-draft" | "skill-draft"; chat: Chat }
   | { purpose: "compaction"; chat: Chat; allowRunning?: boolean }
   | { purpose: "memory"; chat: Chat; sources: string[] }
   | {
@@ -204,7 +204,7 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
   const { purpose, userId, stillAllowed, signal, maxTokens } = options;
   const outgoing = { systemPrompt, prompt };
   const state = user(userId);
-  if ((options.purpose === "memory" || options.purpose === "schedule-draft" || options.purpose === "compaction") && !options.chat) {
+  if ((options.purpose === "memory" || options.purpose === "schedule-draft" || options.purpose === "skill-draft" || options.purpose === "compaction") && !options.chat) {
     throw new ModelConsentRequired();
   }
   const allowRunning = options.purpose === "compaction" && options.allowRunning === true;

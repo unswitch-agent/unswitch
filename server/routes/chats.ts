@@ -16,7 +16,8 @@ import { setVoiceDesktopHold } from "../desktop/voice-hold.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { reviewToday } from "../today/runner.ts";
 import { forgetTodayChat } from "../today/store.ts";
-import { scrubLearningForDeletedSource } from "../learning/store.ts";
+import { readSkillStart } from "../../shared/saved-skills.ts";
+import { skillToRun, unlinkSkills } from "../saved-skills/store.ts";
 import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts";
 import { resolveRequestOrigin, verifiedSessionId, commitSignedBrokerAction, discardSignedBrokerAction, SignedActionExpired } from "../security/gate.ts";
 import { emit, findChat, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
@@ -89,7 +90,7 @@ chatRoutes.post("/chats/batch-delete", async (c) => {
 
   for (const id of ids) {
     forgetTodayChat(uid, id);
-    scrubLearningForDeletedSource(uid, { chatId: id });
+    unlinkSkills(uid, id);
     emit(uid, { type: "chat.removed", chatId: id });
   }
 
@@ -289,7 +290,7 @@ chatRoutes.delete("/chats/:id", async (c) => {
     return c.json({ error: "Could not finish deleting this chat. Check disk access and try again." }, 500);
   }
   forgetTodayChat(uid, id);
-  scrubLearningForDeletedSource(uid, { chatId: id });
+  unlinkSkills(uid, id);
   emit(uid, { type: "chat.removed", chatId: id });
   const cleaned = await notifyPluginsChatDeleted(id);
   return c.json(cleaned ? { ok: true } : { ok: true, pluginCleanupFailed: true });
@@ -320,9 +321,11 @@ chatRoutes.post("/chats/:id/messages", async (c) => {
   if (screen) body.screen = screen;
   const about = readChatAbout(raw.about);
   if (raw.about !== undefined && !about) return c.json({ error: "That page can't be sent along." }, 400);
+  const start = readSkillStart(raw.skill), skill = start && skillToRun(user(uid), start);
+  if (raw.skill !== undefined && !skill) return c.json({ error: message(user(uid).settings.locale, "skill.changed") }, 409);
   await commitSignedBrokerAction(c);
   const page = about && await pageContext(uid, about);
-  const result = sendMessage(uid, c.req.param("id"), body, page ? { page } : {});
+  const result = sendMessage(uid, c.req.param("id"), body, { ...(page ? { page } : {}), ...(skill ? { skill } : {}) });
   if (!result.ok) return c.json({ error: result.error }, result.status as 400);
   return c.json({ ok: true }, 202);
 });
@@ -340,8 +343,10 @@ chatRoutes.post("/chats/:id/retry", async (c) => {
       return c.json({ error: message(user(uid).settings.locale, "today.reviewGone") }, 409);
     }
   }
-  const about = user(uid).messages[id]?.findLast(item => item.role === "user")?.about;
-  const result = retry(uid, id, about && await pageContext(uid, about));
+  const { about, skill: picked } = user(uid).messages[id]?.findLast(item => item.role === "user") ?? {};
+  const page = about && await pageContext(uid, about), skill = picked && skillToRun(user(uid), picked);
+  if (picked && !skill) return c.json({ error: message(user(uid).settings.locale, "skill.changed") }, 409);
+  const result = retry(uid, id, { ...(page ? { page } : {}), ...(skill ? { skill } : {}) });
   if (!result.ok) return c.json({ error: result.error }, result.status as 400);
   return c.json({ ok: true }, 202);
 });

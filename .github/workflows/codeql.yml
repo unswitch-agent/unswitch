@@ -106,6 +106,7 @@ jobs:
             packaging/mac/Launcher.swift \
             packaging/mac/LauncherProof.swift \
             -framework AppKit -framework ApplicationServices
+          bash packaging/mac/build-finder-menu.sh "$RUNNER_TEMP/unswitch-finder-menu"
           swiftc -Onone -target "$swift_target" \
             plugins/fastforward/native/*.swift \
             -o "$RUNNER_TEMP/unswitch-observer" \

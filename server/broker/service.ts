@@ -48,6 +48,7 @@ import { ProviderProxies } from "./provider-proxies.ts";
 import { dispatchBrowserRpc } from "./rpc/browser.ts";
 import { dispatchDesktopAndPermissionsRpc } from "./rpc/desktop.ts";
 import { dispatchGeminiLiveRpc } from "./rpc/gemini-live.ts";
+import { BrokerHandedFiles } from "./rpc/handed.ts";
 import { BrokerLlmHandlers } from "./rpc/llm.ts";
 import { BrokerSignedActionGate } from "./rpc/signed-actions.ts";
 import { dispatchVaultAndConnectorsRpc } from "./rpc/vault-and-connectors.ts";
@@ -137,6 +138,7 @@ export class BrokerServer {
   private readonly spawnPolicy: Partial<SpawnPolicyContext>;
   private readonly winHostBridge?: WinHostBridge;
   private readonly windowsFolders?: WindowsFolders;
+  private readonly handed: BrokerHandedFiles;
   private readonly linuxWindowOpacity: LinuxWindowOpacityController;
   private readonly webPolicy: BrokerWebPolicyOwner;
   private readonly signedActions: BrokerSignedActionGate;
@@ -356,6 +358,7 @@ export class BrokerServer {
       opts.confirmHostPermission,
       undefined, { getHttpsOrigin: () => this.activeHttpsOrigin() },
     );
+    this.handed = new BrokerHandedFiles({ dataDir: this.dataDir, sessions: this.sessions, winHostBridge: this.winHostBridge });
     if (this.tailscale) {
       this.tailscale.setHasPairedRemoteSessions(() => this.sessions.hasRemoteSessions());
       this.tailscale.setOnConfigChange((cfg) => this.notifyLanProxyConfig(cfg));
@@ -647,6 +650,9 @@ export class BrokerServer {
     });
     if (desktopHandled.handled) return desktopHandled.result;
 
+    const handed = await this.handed.dispatch(method, params, ctx.abort.signal);
+    if (handed.handled) return handed.result;
+
     const llmHandled = await this.llmHandlers.dispatch(reqId, method, params, ctx.emitEvent, ctx.abort.signal);
     if (llmHandled.handled) return llmHandled.result;
 
@@ -699,6 +705,7 @@ export class BrokerServer {
         );
       case "sessions.clearPairing":
         this.signedActions.clearPairing();
+        this.handed.clear();
         return true;
       case "sessions.challenge":
         if (this.sessions.isVaultLocked()) return { locked: true };
@@ -733,11 +740,7 @@ export class BrokerServer {
       case "sessions.beginHostRecovery":
         return this.sessions.beginHostRecovery(String(params.origin ?? ""), String(params.label ?? "Browser"));
       case "sessions.completeHostRecovery":
-        return this.sessions.completeHostRecovery(
-          String(params.recoveryId ?? ""),
-          String(params.origin ?? ""),
-          String(params.label ?? "Browser"),
-        );
+        return this.sessions.completeHostRecovery(String(params.recoveryId ?? ""), String(params.origin ?? ""), String(params.label ?? "Browser"));
 
       case "web.protectConnectors":
         return this.webPolicy.handleProtectConnectors(params);

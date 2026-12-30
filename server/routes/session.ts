@@ -15,12 +15,13 @@ import { connectSignedIn } from "../connectors/composio/oauth.ts";
 import { getObservedOtherAppStatuses } from "../connectors/composio/status.ts";
 import { listExtensions } from "../core/plugins.ts";
 import { computeJobInboxSummary } from "../jobs/store.ts";
-import { getLearningSnapshot } from "../learning/store.ts";
+import { shownSkills } from "../saved-skills/store.ts";
 import { listProviders } from "../core/providers.ts";
 import { forgetAccounts, isPagePermission, shownPages } from "../pages/shown-accounts.ts";
 import { listTiles } from "../tiles/store.ts";
 import { attachLiveOwner } from "../desktop/live-owner.ts";
 import { signInAttention, warmSignIns } from "../engine/renewal.ts";
+import { fileMenusKept } from "../files/handed.ts";
 import { sandboxStatus } from "../files/sandbox/index.ts";
 import { memorySearchStatus } from "../memory/search.ts";
 import { ensureMemoryGraphBackfilled, expireStaleMemories } from "../memory/store.ts";
@@ -84,6 +85,7 @@ export function runtimeStatus(): RuntimeStatus {
     composioConnected: connectSignedIn(),
     composioAttention: signInAttention("composio"),
     dataDir: DATA_DIR,
+    fileMenus: fileMenusKept(),
   };
 }
 
@@ -116,7 +118,7 @@ export async function bootstrap(): Promise<Bootstrap> {
     pages: shownPages(state),
     today: todaySummary(state),
     jobs: computeJobInboxSummary(state),
-    learning: getLearningSnapshot(uid),
+    savedSkills: shownSkills(uid),
     runtime: runtimeStatus(),
   };
 }

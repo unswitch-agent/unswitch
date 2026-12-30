@@ -1,5 +1,7 @@
 // Both directions use the same record and byte budgets. An incomplete export must never
 // look like a usable backup, and older oversized archives must be rejected before writes.
+import { MAX_ATTACHMENTS } from "../../shared/connector-files.ts";
+
 export class DataTransferError extends Error {
   readonly status: 400 | 409 | 413 | 422;
   constructor(message: string, status: 400 | 409 | 413 | 422 = 400) {
@@ -85,7 +87,7 @@ export function checkTransferLimits(input: {
     for (const raw of list(value, 5_000, "messages per chat")) {
       const message = record(raw, "message data");
       checkText(message.text);
-      for (const attachment of list(message.attachments, 20, "attachments per message")) {
+      for (const attachment of list(message.attachments, MAX_ATTACHMENTS, "attachments per message")) {
         checkText(record(attachment, "attachments").text, 60_000);
       }
       for (const rawPart of list(message.parts, 200, "parts per message")) {

@@ -32,6 +32,8 @@ const editors: Readonly<Record<string, readonly string[]>> = {
   patchFolder: ["src/features/folders/FolderShare.tsx", "src/features/notes/NotesPreference.tsx", scheduled],
   createMcpServer: [mcp],
   updateMcpServer: [mcp],
+  saveSkill: ["src/features/skills/SkillReview.tsx"],
+  switchSkill: ["src/features/skills/YourSkills.tsx"],
 };
 
 /** Voice mode can use every control that isn't marked. A permission is only ever changed with a press on the screen. */

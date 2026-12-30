@@ -51,7 +51,6 @@ import { tryWarmupLocalModel } from "../engine/local-models.ts";
 import { stopAllRuns } from "../engine/run.ts";
 import { cancelAllSignIns } from "../engine/signin.ts";
 import { clearArtifactSearchCache, scheduleArtifactIndexSync } from "../files/artifact-search.ts";
-import { resetLearningCaches } from "../learning/store.ts";
 import { clearNotesSearchCache, scheduleNotesIndexSync } from "../notes/search.ts";
 import { reconcileFoldersWithBroker } from "../files/grants.ts";
 import { notesFileRequest, resetFileHelper, sandboxAllowsFiles } from "../files/sandbox/index.ts";
@@ -213,8 +212,8 @@ settingsRoutes.patch("/settings", async (c) => {
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const body = input;
   const state = user(uid);
-  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, startTheme, tilesTurn, startLayout, startUndo, routing, automationBudget } = state.settings;
-  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, start, startTheme, tilesTurn, startLayout, startUndo, routing, automationBudget };
+  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, skillsInFileMenus, start, startTheme, tilesTurn, startLayout, startUndo, routing, automationBudget } = state.settings;
+  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, backgroundModel, theme, themeColor, textSize, locale, memoryEnabled, showTechnicalDetails, canvas, skillsInFileMenus, start, startTheme, tilesTurn, startLayout, startUndo, routing, automationBudget };
   const previousLocale = locale;
 
   if (typeof body.profileName === "string") {
@@ -253,6 +252,7 @@ settingsRoutes.patch("/settings", async (c) => {
   if (typeof body.memoryEnabled === "boolean") settings.memoryEnabled = body.memoryEnabled;
   if (typeof body.showTechnicalDetails === "boolean") settings.showTechnicalDetails = body.showTechnicalDetails;
   if (typeof body.canvas === "boolean") settings.canvas = body.canvas;
+  if (typeof body.skillsInFileMenus === "boolean") settings.skillsInFileMenus = body.skillsInFileMenus;
   if (typeof body.start === "boolean") settings.start = body.start;
   settings.startTheme = oneOf(body.startTheme, START_THEMES) ?? settings.startTheme;
   if (typeof body.tilesTurn === "boolean") settings.tilesTurn = body.tilesTurn;
@@ -488,7 +488,6 @@ settingsRoutes.post("/reset", async (c) => {
     await clean("index", () => dropMemoryIndex(uid));
     clearArtifactSearchCache();
     clearNotesSearchCache();
-    resetLearningCaches(uid);
     if (warnings.size) fresh.resetWarnings = [...warnings];
     flush();
     // Starting over signs out every other browser; the one that asked stays signed in.

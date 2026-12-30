@@ -43,9 +43,102 @@ func verifyLauncherReplyProof(
     return constantTimeEquals(replyProof, expected) ? token : nil
 }
 
+/// What the launcher hands over or asks for besides pairing. The proof covers the whole text.
+func launcherMessageProof(secret: String, kind: String, nonce: String, body: String) -> String {
+    hmacSha256Hex(secret: secret, message: "\(kind):\(nonce):\(body)")
+}
+
+/// Returns the answer only when it comes from the runtime that this launcher started.
+func verifyLauncherAnswer(secret: String, kind: String, nonce: String, answer: String?, proof: String?) -> String? {
+    guard !secret.isEmpty, let answer, let proof else { return nil }
+    let expected = hmacSha256Hex(secret: secret, message: "\(kind)-ok:\(nonce):\(answer)")
+    return constantTimeEquals(proof, expected) ? answer : nil
+}
+
+/// The locations picked in Finder, as the runtime expects them. A message holds 48 KB of them; what comes after is only counted.
+func handedFilesBody(paths: [String], skill: String? = nil, choose: Bool = false) -> String? {
+    var room = 48 * 1024
+    let sent = paths.prefix { path in
+        room -= path.utf8.count
+        return room >= 0
+    }
+    guard !sent.isEmpty else { return nil }
+    var body: [String: Any] = ["paths": Array(sent)]
+    if sent.count < paths.count { body["more"] = paths.count - sent.count }
+    if let skill { body["skill"] = skill }
+    if choose { body["choose"] = true }
+    guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes, .sortedKeys]) else { return nil }
+    return String(data: data, encoding: .utf8)
+}
+
+/// What the Unswitch menu in Finder (FinderMenu.swift) and the launcher say to each other. macOS keeps the menu in a sandbox that
+/// reaches this one port of Unswitch, and neither files nor the network. Every program that runs as this person outside a sandbox
+/// reaches it too, just as it can run `unswitch send`, so a message does no more than a click in the menu.
+enum FinderPort {
+    #if DEBUG
+    static let name = ProcessInfo.processInfo.environment["UNSWITCH_FINDER_PORT"] ?? "com.unswitch.app.files"
+    #else
+    static let name = "com.unswitch.app.files"
+    #endif
+    /// Asks for the skills. The answer is the list of `MenuSkill` that the runtime signed for the launcher.
+    static let skills: Int32 = 1
+    /// Hands over `PickedInFinder`. Any answer means that the launcher has it.
+    static let files: Int32 = 2
+}
+
+struct MenuSkill: Codable, Equatable {
+    let id: String
+    let name: String
+}
+
+struct PickedInFinder: Codable, Equatable {
+    var paths: [String]
+    var skill: String?
+    var choose = false
+}
+
+/// The entries of the menu below "Send to Unswitch". As on the other systems, it has the ten skills used last, and a way to the
+/// rest. Without an answer it only has that way, which also starts Unswitch when it is closed.
+func finderMenuSkills(_ answer: Data?) -> (shown: [MenuSkill], more: Bool) {
+    guard let answer, let all = try? JSONDecoder().decode([MenuSkill].self, from: answer) else { return ([], true) }
+    return (Array(all.prefix(10)), all.count > 10)
+}
+
+/// macOS keeps where the entries of Services show in the preferences `pbs`, as System Settings writes them under Keyboard. While the
+/// menu in Finder is on, the two entries of Unswitch leave the right-click menu, which would say the same twice. They stay under
+/// Services in the menu bar, for folders in which Finder leaves out the menu. Everything else in there stays as it is.
+enum FinderServices {
+    static let app = "com.unswitch.app", preferences = "pbs", key = "NSServicesStatus"
+    /// The title and the message of each entry, as `write_mac_info_plist` in bundle-lib.sh has them.
+    static let entries = ["Send to Unswitch - sendToUnswitch", "Run Unswitch skill… - runUnswitchSkill"].map { "\(app) - \($0)" }
+
+    static func status(_ now: [String: Any], finderMenu: Bool) -> [String: Any] {
+        var next = now
+        for name in entries {
+            var entry = now[name] as? [String: Any] ?? [:]
+            var modes = entry["presentation_modes"] as? [String: Any] ?? ["ServicesMenu": true]
+            modes["ContextMenu"] = false
+            entry["enabled_context_menu"] = finderMenu ? false : nil
+            entry["presentation_modes"] = finderMenu ? modes : nil
+            next[name] = entry.isEmpty ? nil : entry
+        }
+        return next
+    }
+
+    /// `pluginkit -m` puts a plus sign in front of an extension that is turned on.
+    static func menuIsOn(_ listed: String) -> Bool {
+        listed.split(separator: "\n").contains { $0.contains("\(app).finder(") && $0.drop { $0 == " " }.hasPrefix("+") }
+    }
+}
+
 enum MacBrowserLaunchPlan: Equatable {
     case chromiumAppProcess(binaryPath: String, appFlag: String)
     case workspaceOpen(url: URL, appBundlePath: String?)
+}
+
+/// The one-time ID of files from Finder. Only a paired window can use it.
+private func isHandedId(_ id: some StringProtocol) -> Bool {
+    id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
 }
 
 private func isHexToken64(_ token: String) -> Bool {
@@ -99,8 +192,10 @@ func isValidMacLaunchURL(_ url: URL) -> Bool {
         return false
     }
     if let frag = url.fragment {
+        if frag.hasPrefix("f=") { return isHandedId(frag.dropFirst(2)) }
         guard frag.hasPrefix("k=") else { return false }
-        return isHexToken64(String(frag.dropFirst(2)))
+        let parts = frag.dropFirst(2).components(separatedBy: "&f=")
+        return isHexToken64(parts[0]) && (parts.count == 1 || (parts.count == 2 && isHandedId(parts[1])))
     }
     return url.path == "/" || url.path.isEmpty
 }
@@ -144,12 +239,18 @@ func isUnswitchWindowTitle(_ title: String) -> Bool {
         trimmed.hasPrefix("Unswitch –")
 }
 
-func buildMacPairingURL(port: Int, token: String) -> URL? {
+func buildMacPairingURL(port: Int, token: String, handed: String? = nil) -> URL? {
     guard (1024...65535).contains(port) else { return nil }
     let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let url = URL(string: "http://localhost:\(port)/#k=\(trimmed)"), isValidMacLaunchURL(url) else {
+    let files = handed.map { "&f=\($0)" } ?? ""
+    guard let url = URL(string: "http://localhost:\(port)/#k=\(trimmed)\(files)"), isValidMacLaunchURL(url) else {
         return nil
     }
+    return url
+}
+
+func buildMacHandedURL(port: Int, handed: String) -> URL? {
+    guard let url = URL(string: "http://localhost:\(port)/#f=\(handed)"), isValidMacLaunchURL(url) else { return nil }
     return url
 }
 

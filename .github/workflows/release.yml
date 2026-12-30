@@ -256,6 +256,7 @@ jobs:
             bash packaging/mac/build-helpers.sh "$RUNNER_TEMP/helpers/mac-helpers/build" "$MATRIX_ARCH"
             test -x "$RUNNER_TEMP/helpers/calendar/build/unswitch-calendar"
             test -x "$RUNNER_TEMP/helpers/mac-helpers/build/Unswitch"
+            test -x "$RUNNER_TEMP/helpers/mac-helpers/build/unswitch-finder-menu"
             test -x "$RUNNER_TEMP/helpers/mac-helpers/build/unswitch-observer"
             test -x "$RUNNER_TEMP/helpers/mac-helpers/build/unswitch-input"
             test -s "$RUNNER_TEMP/helpers/mac-helpers/build/sources.sha256"

@@ -13,6 +13,7 @@ import { type KeySource, storageId, wrapRoot } from "./profile-keys.ts";
 import { activate, authenticateActive, installProfileKeys } from "./profile-setup.ts";
 import { checkBinding, lockProfile, saveHeader } from "./profile.ts";
 import { seal, subkey, unseal } from "./sealed.ts";
+import { skillsFromWorkflows } from "../saved-skills/transfer.ts";
 import { restoredToday } from "../today/restore.ts";
 
 /** The messages of a chat are in a file of their own, except in a backup made by an earlier release. */
@@ -59,19 +60,9 @@ function reviewedState(original: SavedState): SavedState {
     model: null,
   }));
   if (original.today) clean.today = restoredToday(original.today);
-  // Phase 1: Restore learned procedures disabled pending re-review; drop transient candidates/observations.
-  if (original.learning) {
-    clean.learning = {
-      procedures: (original.learning.procedures ?? []).map((p) => ({
-        ...p,
-        status: p.status === "archived" ? "archived" : "disabled",
-        needsReview: true,
-      })),
-      candidates: [],
-      dismissals: [],
-      observations: [],
-    };
-  }
+  // A skill says what the assistant does, so the person reads each one again before it starts here.
+  const skills = original.savedSkills ?? skillsFromWorkflows((original as { learning?: unknown }).learning);
+  if (skills.length) clean.savedSkills = skills.map(({ chatId: _chat, ...skill }) => ({ ...skill, state: "review" }));
   // Phase 2: Quarantine restored jobs & hold active occurrences until credentials and effects are reconciled.
   if (original.jobs) {
     const pendingEffectsByRun = new Set(

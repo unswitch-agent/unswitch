@@ -47,7 +47,6 @@ function ensureTriggerJobDef(userId: string, triggerId: string): string {
       title: def.name,
       goal: `Prepare private summary draft for trigger "${def.name}".`,
       trigger: { kind: "event", triggerId },
-      learnedProcedure: def.action.learnedProcedure,
     });
   }
   return jobId;

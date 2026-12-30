@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -11,12 +12,36 @@ const panes = {
   "screen-recording": "Privacy_ScreenCapture",
   "input-monitoring": "Privacy_ListenEvent",
 } as const;
+/** packaging/mac/bundle-lib.sh gives the extension this name. */
+const FINDER_MENU = "com.unswitch.app.finder";
 let lastOpened = 0;
 let cachedSigning: { key: string; adHocSigned: boolean } | null = null;
+
+/**
+ * Brings a file to this disk that its cloud folder keeps online only. Reading does that, and takes as long as that folder needs.
+ * Another program reads it, because a read in this process can't be stopped and would hold up every other file meanwhile.
+ */
+export async function bringMacFile(file: string, signal: AbortSignal): Promise<void> {
+  const [code] = await once(spawn("/bin/cat", [file], { stdio: "ignore", signal, killSignal: "SIGKILL" }), "close");
+  if (code !== 0) throw new Error("This file did not arrive.");
+}
+
+/** How macOS has the Unswitch menu of Finder. Only the person turns it on, in System Settings. Null where this app brings none. */
+export async function finderMenu(): Promise<"on" | "off" | null> {
+  if (process.platform !== "darwin") return null;
+  try {
+    const { stdout } = await run("/usr/bin/pluginkit", ["-m", "-i", FINDER_MENU], { env: { PATH: "/usr/bin:/bin" }, timeout: 5000 });
+    // A plus sign stands in front of an extension that is turned on.
+    const found = stdout.split("\n").map(line => line.trim()).find(line => line.includes(`${FINDER_MENU}(`));
+    return found ? found.startsWith("+") ? "on" : "off" : null;
+  } catch { return null; }
+}
 
 /** Only the pairing link's origin and the named System Settings panes may be opened. */
 export function macWindowAddress(destination: unknown): string | null {
   if (destination === "app") return appOrigin() + "/";
+  // System Settings has no list for com.apple.FinderSync. It keeps such extensions under File Providers, and with any other name it stays at the login items.
+  if (destination === "finder-menu") return "x-apple.systempreferences:com.apple.ExtensionsPreferences?extensionPointIdentifier=com.apple.fileprovider-nonui";
   if (typeof destination === "string" && Object.hasOwn(panes, destination)) {
     return "x-apple.systempreferences:com.apple.preference.security?" + panes[destination as keyof typeof panes];
   }

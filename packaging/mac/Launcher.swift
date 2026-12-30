@@ -359,6 +359,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pairWhenUp = false
     /// Menu bar "Generate Pairing Link…" was clicked before the runtime was up.
     private var copyPairWhenUp = false
+    /// Files were sent from Finder before the runtime was up.
+    private var handedWhenUp: [String] = []
+    /// Where the menu in Finder reaches this launcher, for as long as it is held here.
+    private var finderPort: CFMessagePort?
+    /// The skills for the menu in Finder, as the runtime last gave them.
+    private var menuSkills: Data?
+    private let menuSkillsLock = NSLock()
+    private let servicesQueue = DispatchQueue(label: "services", qos: .utility)
     private var focusInFlight = false
     private var quitting = false
     private var updating = false
@@ -409,6 +417,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
+        NSApp.servicesProvider = self
+        // Finder reads the entries at the next sign-in otherwise.
+        if !quiet { NSUpdateDynamicServices() }
+        listenToFinder()
+        tidyServices()
+        // The menu in Finder is turned on and off there.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let left = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if left?.bundleIdentifier == "com.apple.systempreferences" { self?.tidyServices() }
+        }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let image = NSImage(systemSymbolName: "bubble.left.and.text.bubble.right", accessibilityDescription: "Unswitch")
         image?.isTemplate = true
@@ -623,6 +641,125 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }.resume()
     }
 
+    /// Hands over files, for which the answer is their one-time ID, or asks for the skills.
+    private func callLauncher(_ kind: String, _ body: String = "", completion: @escaping (String?) -> Void) {
+        guard !launcherSecret.isEmpty, let url = URL(string: "http://127.0.0.1:\(port)/internal/launcher-\(kind)") else {
+            return completion(nil)
+        }
+        let secret = launcherSecret
+        let nonce = String(format: "%012llx", UInt64(Date().timeIntervalSince1970 * 1000)) + randomHex(bytes: 24)
+        let proof = launcherMessageProof(secret: secret, kind: kind, nonce: nonce, body: body)
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        // Looking at files on a slow drive takes a while.
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["nonce": nonce, "proof": proof, "body": body])
+        session.dataTask(with: request) { data, response, _ in
+            let obj = (response as? HTTPURLResponse)?.statusCode == 200
+                ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] : nil
+            let answer = verifyLauncherAnswer(
+                secret: secret, kind: kind, nonce: nonce, answer: obj?["answer"] as? String, proof: obj?["proof"] as? String
+            )
+            DispatchQueue.main.async { completion(answer) }
+        }.resume()
+    }
+
+    /// Finder's "Send to Unswitch". Any program in the login session can call a service, so this fills in a message for the
+    /// person to send, and never creates a pairing link for a runtime that is up.
+    @objc func sendToUnswitch(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
+        send(pickedPaths(pasteboard))
+    }
+
+    /// Finder's "Run Unswitch skill…". The skills are listed in the window. A list opened here, at the pointer, stayed invisible
+    /// on macOS 27 when Finder had asked for it.
+    @objc func runUnswitchSkill(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
+        send(pickedPaths(pasteboard), choose: true)
+    }
+
+    /// The Unswitch menu in Finder asks and sends here.
+    private func listenToFinder() {
+        var context = CFMessagePortContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        let port = CFMessagePortCreateLocal(nil, FinderPort.name as CFString, { _, message, data, info in
+            guard let info else { return nil }
+            let launcher = Unmanaged<AppDelegate>.fromOpaque(info).takeUnretainedValue()
+            return launcher.answerFinder(message, data as Data?).map { Unmanaged.passRetained($0 as CFData) }
+        }, &context, nil)
+        guard let port else { return log.note("the menu in Finder can't reach this copy of Unswitch") }
+        CFMessagePortSetDispatchQueue(port, DispatchQueue(label: FinderPort.name, qos: .userInteractive))
+        finderPort = port
+    }
+
+    /// Runs on the queue of the port. Finder waits for the answer before it opens its menu, so a busy runtime gets half a second,
+    /// and then the list is the one it gave last.
+    private func answerFinder(_ message: Int32, _ data: Data?) -> Data? {
+        if message == FinderPort.files, let data, let picked = try? JSONDecoder().decode(PickedInFinder.self, from: data) {
+            DispatchQueue.main.async { self.send(picked.paths, skill: picked.skill, choose: picked.choose) }
+            return Data("ok".utf8)
+        }
+        guard message == FinderPort.skills else { return nil }
+        let answered = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async {
+            self.callLauncher("skills") { list in
+                if let list { self.menuSkillsLock.withLock { self.menuSkills = Data(list.utf8) } }
+                answered.signal()
+            }
+        }
+        _ = answered.wait(timeout: .now() + 0.5)
+        return menuSkillsLock.withLock { menuSkills }
+    }
+
+    /// Leaves either the menu in Finder or the two entries of Services in the right-click menu. It acts only when the menu was turned on or
+    /// off since the last time, so what the person then sets for the entries in System Settings stays.
+    private func tidyServices() {
+        guard !quiet, Bundle.main.bundleIdentifier == FinderServices.app else { return }
+        servicesQueue.async {
+            let asked = Process(), answer = Pipe()
+            asked.executableURL = URL(fileURLWithPath: "/usr/bin/pluginkit")
+            asked.arguments = ["-m", "-i", FinderServices.app + ".finder"]
+            asked.standardOutput = answer
+            asked.standardError = FileHandle.nullDevice
+            guard (try? asked.run()) != nil else { return }
+            let listed = String(decoding: answer.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            asked.waitUntilExit()
+            let on = asked.terminationStatus == 0 && FinderServices.menuIsOn(listed), known = "finderMenuReplacesServices"
+            guard on != UserDefaults.standard.bool(forKey: known) else { return }
+            let preferences = FinderServices.preferences as CFString, key = FinderServices.key as CFString
+            let now = CFPreferencesCopyAppValue(key, preferences) as? [String: Any] ?? [:]
+            CFPreferencesSetAppValue(key, FinderServices.status(now, finderMenu: on) as CFDictionary, preferences)
+            guard CFPreferencesAppSynchronize(preferences) else { return }
+            UserDefaults.standard.set(on, forKey: known)
+            NSUpdateDynamicServices()
+        }
+    }
+
+    private func pickedPaths(_ pasteboard: NSPasteboard) -> [String] {
+        let found = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL] ?? []
+        return found.compactMap { $0.filePathURL?.path }
+    }
+
+    private func send(_ paths: [String], skill: String? = nil, choose: Bool = false) {
+        guard let body = handedFilesBody(paths: paths, skill: skill, choose: choose) else { return }
+        ensureDockPresence()
+        if state == .running { return handOver(body, pairing: false) }
+        handedWhenUp.append(body)
+        if state == .stopped { startRuntime() }
+    }
+
+    private func handOver(_ body: String, pairing: Bool) {
+        let targetPort = port
+        callLauncher("files", body) { id in
+            guard let id, let url = buildMacHandedURL(port: targetPort, handed: id) else {
+                log.note("could not hand over files from Finder")
+                // Without the files, but never without any answer to the click.
+                return pairing ? self.openPairedBrowser() : self.openPlainBrowser()
+            }
+            if pairing { return self.openPairedBrowser(handed: id) }
+            if quiet { return log.note("would open http://localhost:\(targetPort)/ with files from Finder") }
+            self.openBrowserURL(url)
+        }
+    }
+
     /// Up means our exact spawned runtime answered with a valid HMAC identity proof.
     // Recovery confirmation and migration can keep the broker offline on first launch.
     private func verifyRuntimeReady(_ child: pid_t, deadline: Date = Date().addingTimeInterval(30 * 60)) {
@@ -639,6 +776,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             self.state = .running
             log.note("the runtime is up and verified")
+            if !self.handedWhenUp.isEmpty {
+                // The window with the files takes the place of the one that opens at the start.
+                for body in self.handedWhenUp { self.handOver(body, pairing: self.openWhenUp && !hasSessions) }
+                self.openWhenUp = false
+                self.openPlainWhenUp = false
+            }
             if self.copyPairWhenUp {
                 self.showCopyablePairingLink()
             } else if self.pairWhenUp {
@@ -655,6 +798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.newWindowWhenUp = false
             self.openWhenUp = false
             self.openPlainWhenUp = false
+            self.handedWhenUp = []
         }
     }
 
@@ -728,10 +872,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func openPairedBrowser() {
+    private func openPairedBrowser(handed: String? = nil) {
         let targetPort = port
         callLauncherPair(mint: true) { token, _, _, _ in
-            guard let token, let url = buildMacPairingURL(port: targetPort, token: token) else {
+            guard let token, let url = buildMacPairingURL(port: targetPort, token: token, handed: handed) else {
                 log.note("could not mint a pairing link for port \(targetPort)")
                 return
             }

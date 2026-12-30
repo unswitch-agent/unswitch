@@ -866,7 +866,7 @@ export const noBrowsers: MiddlewareHandler = async (c, next) => {
  *  - `{ nonce, proof, mint?: true }` → mints a single-use 60-second pairing token for the browser
  */
 /** Reads a JSON body of at most `maxBytes`, or null when it is larger, missing or not JSON. Stops reading at the limit. */
-async function readSmallJson(c: Context, maxBytes: number): Promise<unknown> {
+export async function readSmallJson(c: Context, maxBytes: number): Promise<unknown> {
   const declared = Number(c.req.header("content-length") ?? "");
   if (Number.isFinite(declared) && declared > maxBytes) return null;
   if (!c.req.raw.body) return null;

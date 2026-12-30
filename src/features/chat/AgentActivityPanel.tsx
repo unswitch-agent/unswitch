@@ -79,7 +79,6 @@ export function AgentActivityPanel({
 }) {
   const t = useT();
   const navigate = useNavigate();
-  const memoryOn = useApp(s => s.settings.memoryEnabled);
   const [saving,setSaving] = useState(false);
   const [saveError,setSaveError] = useState("");
   const projects = useApp((s) => s.projects);
@@ -144,7 +143,6 @@ export function AgentActivityPanel({
     : activity.turns.filter((turn) => turn.items.some((item) => item.kind === filter));
   const draft = messages.at(-1);
   const latestRouteMsg = [...messages].reverse().find((m) => m.role === "assistant" && (m.routeDecision || m.costBreakdown));
-  const usedLearned = messages.flatMap((m) => m.learnedProceduresUsed ?? []);
 
   return (
     <>
@@ -221,28 +219,11 @@ export function AgentActivityPanel({
                   setSaveError(error instanceof Error ? error.message : t("nav.today"));
                 } finally { setSaving(false); }
               }}>{t("chat.activity.reviewToday")}</button>
-              {memoryOn && !chat.memoryPaused && <button className="rounded-lg border border-line px-3 py-2" disabled={saving} onClick={async () => {
-                setSaving(true);
-                try {
-                  await apiRequest("POST","/learning/candidates/from-turn",{chatId:chat.id,messageId:draft.id,title:"Weekly project update"});
-                  navigate("/skills");
-                } catch (error) {
-                  setSaveError(error instanceof Error ? error.message : t("chat.activity.saveWorkflow"));
-                } finally { setSaving(false); }
-              }}>{t("chat.activity.saveWorkflow")}</button>}
               {saveError && <p role="alert">{saveError}</p>}
             </div>
           )}
-          {(latestRouteMsg?.routeDecision || latestRouteMsg?.costBreakdown || usedLearned.length > 0) && (
+          {(latestRouteMsg?.routeDecision || latestRouteMsg?.costBreakdown) && (
             <div className="mb-3 space-y-2">
-              {usedLearned.map((lp) => (
-                <div key={`${lp.id}_v${lp.version}`} className="rounded-md bg-surface px-2.5 py-2 text-xs">
-                  <div className="font-medium text-ink">
-                    {t("route.using",{title:lp.title,version:lp.version})}
-                  </div>
-                  <div className="text-[0.75rem] text-ink-3">{lp.why}</div>
-                </div>
-              ))}
               <RouteBudgetCard
                 routeDecision={latestRouteMsg?.routeDecision}
                 costBreakdown={latestRouteMsg?.costBreakdown}

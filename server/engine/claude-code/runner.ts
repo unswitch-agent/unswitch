@@ -105,6 +105,7 @@ function buildPrompt(session: RunSession, turn: ClaudeCodeTurn): ModelPromptPart
     }
     history.unshift(clipped);
   }
+  const said: ModelPromptPart[] = session.skillParts(prompt) ?? [{ text: cliText(prompt) }];
   const userParts: ModelPromptPart[] = turn.turnContextSections?.length
     ? [
         { text: "<turn-context>\n" },
@@ -113,9 +114,9 @@ function buildPrompt(session: RunSession, turn: ClaudeCodeTurn): ModelPromptPart
           { text: cliText(section.text), ...(section.source ? { sectionSource: section.source } : {}) },
         ]),
         { text: "\n</turn-context>\n\n" },
-        { text: cliText(prompt) },
+        ...said,
       ]
-    : [{ text: cliText(prompt) }];
+    : said;
   if (!history.length) return userParts;
   return [{ text: "Earlier in this conversation, for context:" },
     ...history.flatMap(line => [{ text: "\n\n" }, ...line]),

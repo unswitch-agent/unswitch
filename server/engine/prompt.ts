@@ -22,7 +22,8 @@ import {
 } from "../core/plugins.ts";
 import { recallMemories } from "../memory/recall.ts";
 import { alwaysNotes } from "../memory/store.ts";
-import { suggestLearnedProceduresForTurn, type LearnedSuggestionResult } from "../learning/retrieve.ts";
+import type { SavedSkill } from "../../shared/saved-skills.ts";
+import { namedSkills, skillsNamed } from "../saved-skills/prompt.ts";
 import { type UserState } from "../store/db.ts";
 import { describeSight } from "../screen/sight.ts";
 import type { DockFocus, DockPanel } from "../../shared/docks.ts";
@@ -554,7 +555,7 @@ export function buildTurnContext(
     unattended?: boolean;
     relevantMemories?: readonly Memory[];
     suggestedSkills?: readonly { id: string; description: string; source: ExtensionSource }[];
-    suggestedLearned?: LearnedSuggestionResult;
+    namedSkills?: readonly SavedSkill[];
     recordPrivate?: (source: string, evidence?: string) => void;
   } = {},
 ): TurnContextResult {
@@ -619,21 +620,10 @@ export function buildTurnContext(
     }
   }
 
-  if (!chat.todayRunId && !chat.temporary && options.suggestedLearned?.matches.length) {
-    const learnedMatches = options.suggestedLearned.matches;
-    const evidence = learnedMatches.map((m) => `${m.qualifiedId} v${m.version}: ${m.title}`).join("\n");
-    options.recordPrivate?.("personalization", evidence);
-    const conflictNote = options.suggestedLearned.conflict
-      ? "Two workflows look equally relevant. Ask which to follow or proceed without either."
-      : "Call load_skill with the exact learned:<id> to follow its reviewed steps. Newer user instructions always take priority.";
-    sections.push({
-      text: [
-        "# Learned workflows",
-        conflictNote,
-        ...learnedMatches.map((m) => `- ${m.qualifiedId} (v${m.version}): ${m.title} — ${m.whenToUse.slice(0, 120)} [${m.why}]`),
-      ].join("\n"),
-      source: "personalization",
-    });
+  if (options.namedSkills?.length) {
+    const text = namedSkills(options.namedSkills);
+    options.recordPrivate?.("personalization", text);
+    sections.push({ text, source: "personalization" });
   }
 
   return {
@@ -662,14 +652,14 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
     session.recordTurnContext("", []);
     return { systemPrompt, turnContext: "", turnContextSections: [] };
   }
-  const notes = await notesFor(state, userId, chat, request, session.unattended);
+  // A skill may have been picked without typing anything. Its name then says what this is about.
+  const topic = [session.skillName, request].filter(Boolean).join("\n");
+  const notes = await notesFor(state, userId, chat, topic, session.unattended);
   session.recordPromptMemories([...notes.always, ...notes.relevant]);
   const scheduled = isScheduledRun(chat, session.unattended);
-  const suggested = chat.todayRunId ? undefined : await suggestSkillsForTurn(userId, request, { scheduled });
-  const suggestedLearned =
-    chat.todayRunId || chat.temporary || chat.memoryPaused || scheduled || !state.settings.memoryEnabled
-      ? undefined
-      : await suggestLearnedProceduresForTurn(userId, request, { projectId: chat.projectId });
+  const suggested = chat.todayRunId ? undefined : await suggestSkillsForTurn(userId, topic, { scheduled });
+  // Someone else may write in an external chat, and nobody is there to answer in the others.
+  const named = scheduled || session.externalChat || chat.externalOrigin || session.unattended || chat.todayRunId ? [] : skillsNamed(state.savedSkills, request);
   const recordPrivate = (source: string, evidence?: string) => session.recordPromptSource(source, false, evidence);
   const localModel = isLocalOnlyProvider(session.info.provider);
   const systemPrompt = buildSystemPrompt(state, userId, chat, { always: notes.always, relevant: [] }, {
@@ -691,7 +681,7 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
     unattended: session.unattended,
     relevantMemories: notes.relevant,
     suggestedSkills: suggested?.matches,
-    suggestedLearned,
+    namedSkills: named,
     recordPrivate,
   });
   session.recordTurnContext(ctx.text, ctx.sections);

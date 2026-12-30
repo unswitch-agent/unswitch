@@ -19,7 +19,6 @@ import {
   sharedNotesWorkspace,
 } from "../notes/store.ts";
 import { checkNotesChangesAndReindex, clearNotesSearchCache, scheduleNotesIndexSync } from "../notes/search.ts";
-import { scrubLearningForDeletedSource } from "../learning/store.ts";
 import { pollTriggers } from "../triggers/evaluator.ts";
 import { oneOf, parseJsonObject, plainError } from "./validation.ts";
 
@@ -102,7 +101,6 @@ notesRoutes.delete("/notes/entry", async (c) => {
   const rel = c.req.query("path") ?? "";
   try {
     await deleteNoteEntryAsync(uid, rel);
-    scrubLearningForDeletedSource(uid, { notePath: rel });
     emit(uid, { type: "notes.changed" });
     scheduleNotesIndexSync(uid);
     return c.json({ ok: true, workspace: await getNotesWorkspaceAsync(uid) });

@@ -59,5 +59,7 @@ it("I4: a Mac without Swift gets a shell-backed Unswitch.app, or a native one fr
   assert.equal(fs.existsSync(path.join(prebuiltApp, "Contents/Resources/calendar.sha256")), true);
   assert.equal(fs.existsSync(path.join(prebuiltApp, "Contents/Resources/disclosure-reviewer.sha256")), true);
   assert.equal(fs.existsSync(path.join(prebuiltApp, "Contents/Resources/local-llm.sha256")), true);
+  assert.match(execFileSync("/usr/bin/file", ["-b", path.join(prebuiltApp, "Contents/PlugIns/UnswitchFinder.appex/Contents/MacOS/UnswitchFinder")], { encoding: "utf8" }), /Mach-O/);
+  assert.equal(fs.existsSync(path.join(noCltFallbackApp, "Contents/PlugIns")), false, "a script can't answer Finder");
   assert.match(execFileSync("/usr/bin/file", ["-b", path.join(prebuiltApp, "Contents/MacOS/Unswitch")], { encoding: "utf8" }), /Mach-O/);
 });

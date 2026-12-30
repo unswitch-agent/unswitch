@@ -130,7 +130,7 @@ type Key = MessageKey | PageKey;
  * buttons may share a name in one language, so a name counts as harmless only when each of its uses is on this list.
  */
 export const HARMLESS: ReadonlySet<string> = new Set<Key>([
-  "common.close", "learn.close", "common.back", "browser.navigation.back", "common.open", "tile.words.open", "voice.approval.openWord", "event.open", "common.view",
+  "common.close", "common.back", "browser.navigation.back", "common.open", "tile.words.open", "voice.approval.openWord", "event.open", "common.view",
   "nav.openMenu", "nav.closeMenu", "nav.hideMenu", "nav.keepMenu", "nav.skipToContent",
   "tile.words.choose", "tile.words.chooseAll", "tile.words.chooseGroup", "tile.words.stopChoosing", "tile.words.chooseDay", "tile.words.previous", "tile.words.next", "tile.words.nextWeek",
   "tile.words.today", "tile.type.today", "nav.today", "tile.words.day", "tile.repeat.day", "tile.words.week", "tile.words.month", "tile.words.days", "tile.words.list", "tile.type.list",
@@ -141,7 +141,7 @@ export const HARMLESS: ReadonlySet<string> = new Set<Key>([
   "notes.newNote", "notes.newNoteTitle", "notes.backToList", "memory.addAction", "memory.addModal.title", "schedules.newTask", "schedules.createModalTitle",
   "projects.new", "nav.newProject", "chatMenu.newProjectOption", "projects.backToProjects", "today.newGoal", "today.listen", "canvas.back", "chat.backToChat",
   "chat.activity.showPanel", "chat.activity.hidePanel", "chat.activity.showMore", "chat.activity.showLess",
-  "skills.clearFilters", "skills.clearSearch", "files.clearSearch", "models.clearSearch", "skills.expandAll", "skills.collapseAll", "connections.directory.back",
+  "chat.skills", "skills.mine.manage", "skills.clearFilters", "skills.clearSearch", "files.clearSearch", "models.clearSearch", "skills.expandAll", "skills.collapseAll", "connections.directory.back",
   "settings.model.manage", "files.pdfNextPage", "files.pdfPrevPage", "artifact.nextSlide", "artifact.prevSlide", "artifact.closePreview", "voice.visual.next", "voice.visual.prev",
 ]);
 /** Groups of choices that only change what is shown. */

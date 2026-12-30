@@ -105,15 +105,15 @@ it("an index cleared while a search fills it is filled again by the next search"
 
 it("an index cleared while it is prepared ahead does not count as complete", async () => {
   const sync = holdNext("syncCatalog");
-  const ahead = syncCatalogEmbeddings({ namespace: "skills:learned", items });
+  const ahead = syncCatalogEmbeddings({ namespace: "skills:other", items });
   await sync.reached;
-  const cleared = clearCatalogNamespace("skills:learned");
+  const cleared = clearCatalogNamespace("skills:other");
   sync.release();
   await cleared;
   assert.equal(await ahead, null);
   assert.deepEqual(saved(), []);
-  assert.equal(await syncCatalogEmbeddings({ namespace: "skills:learned", items }), 1);
-  assert.deepEqual(held.get("skills:learned"), ["a"]);
+  assert.equal(await syncCatalogEmbeddings({ namespace: "skills:other", items }), 1);
+  assert.deepEqual(held.get("skills:other"), ["a"]);
 });
 
 it("clearing one index leaves the sync of another alone", async () => {

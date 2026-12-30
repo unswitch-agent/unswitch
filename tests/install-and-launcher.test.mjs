@@ -44,6 +44,7 @@ import {
   removeMacAppIcons,
   resetMacPrivacyPermissions,
   runCli,
+  sendBody,
   verifyRuntimePidOwner,
 } from "../cli/unswitch.mjs";
 import {
@@ -54,12 +55,13 @@ import {
   platformReleaseAssets,
   verifyFileSha256,
 } from "../cli/updater.mjs";
+import { message } from "../shared/messages.ts";
 import { assertSafeTarBuffer } from "../shared/tar-safety.mjs";
 
 const REPO_ROOT = process.cwd();
 
 // Minimal server with the same authenticated readiness handshake as the installed broker.
-function writeFixtureRuntime(file, { version = "0.3.0", filesReady = true, reportReady = true, exitMs = 0 } = {}) {
+function writeFixtureRuntime(file, { version = "0.3.0", filesReady = true, reportReady = true, exitMs = 0, hasSessions = false, forge = false } = {}) {
   fs.writeFileSync(file, `import { createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -69,9 +71,22 @@ console.log("private-runtime-stdout", secret);
 console.error("private-runtime-stderr", secret);
 const port = Number(process.env.UNSWITCH_PORT);
 const srv = http.createServer((req, res) => {
-  if (req.method !== "POST" || req.url !== "/internal/launcher-pair") { res.writeHead(404); res.end(); return; }
+  const kind = { "/internal/launcher-files": "files", "/internal/launcher-skills": "skills" }[req.url];
+  if (req.method !== "POST" || (!kind && req.url !== "/internal/launcher-pair")) { res.writeHead(404); res.end(); return; }
   let body = "";
+  req.setEncoding("utf8");
   req.on("data", c => body += c);
+  if (kind) {
+    req.on("end", () => {
+      const sent = JSON.parse(body), sign = text => createHmac("sha256", secret).update(text).digest("hex");
+      if (sent.proof !== sign(kind + ":" + sent.nonce + ":" + sent.body)) { res.writeHead(401); res.end(); return; }
+      if (kind === "files") fs.writeFileSync(path.join(process.env.UNSWITCH_DATA_DIR, "sent.json"), sent.body);
+      const answer = kind === "files" ? "f".repeat(32) : JSON.stringify([{ id: "skl_0123456789abcdef", name: "Умение" }]);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, answer, proof: ${forge} ? "0".repeat(64) : sign(kind + "-ok:" + sent.nonce + ":" + answer) }));
+    });
+    return;
+  }
   req.on("end", () => {
     const { nonce, proof, mint } = JSON.parse(body);
     const prefix = mint === false ? "check" : "pair";
@@ -83,7 +98,7 @@ const srv = http.createServer((req, res) => {
       if (${reportReady}) fs.writeFileSync(path.join(dir, "runtime-ready.json"), JSON.stringify(record), { mode: 0o600 });
       fs.writeFileSync(path.join(dir, "fixture-cwd"), process.cwd());
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, proof: createHmac("sha256", secret).update("ok:" + nonce).digest("hex") }));
+      res.end(JSON.stringify({ ok: true, hasSessions: ${hasSessions}, proof: createHmac("sha256", secret).update("ok:" + nonce).digest("hex") }));
       return;
     }
     const token = randomBytes(32).toString("hex");
@@ -106,6 +121,10 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       hasPairingToken: true,
     });
     assert.equal(validateLaunchUrl("http://localhost:8789/").hasPairingToken, false);
+    // Files from the file manager come with an ID that works once, next to a pairing token or alone.
+    const handed = `f=${"c".repeat(32)}`;
+    assert.equal(validateLaunchUrl(`http://localhost:8787/#${handed}`).hasPairingToken, false);
+    assert.equal(validateLaunchUrl(`http://localhost:8787/#k=${"a".repeat(64)}&${handed}`).hasPairingToken, true);
 
     for (const bad of [
       "https://localhost:8787/",
@@ -113,6 +132,9 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       "http://evil.example:8787/",
       "http://localhost:80/",
       "http://localhost:8787/#k=short",
+      `http://localhost:8787/#f=${"c".repeat(31)}`,
+      `http://localhost:8787/#${handed}&k=${"a".repeat(64)}`,
+      `http://localhost:8787/#${handed}&x=1`,
       "http://localhost:8787/;whoami",
     ]) {
       assert.throws(() => validateLaunchUrl(bad), /Invalid Unswitch launch/);
@@ -229,6 +251,12 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       args: [],
       flags: { "purge-data": true },
     });
+    assert.deepEqual(parseCliArgs(["send", "--skill", "skl_0123456789abcdef", "--choose", "--", "-f", "--help", "a.txt"]), {
+      command: "send",
+      subcommand: "-f",
+      args: ["-f", "--help", "a.txt"],
+      flags: { skill: "skl_0123456789abcdef", choose: true },
+    });
   });
 
   it("supervises runtime startup via stdin HMAC secret, /internal/launcher-pair, plain reopen, pair, and graceful stop", async (t) => {
@@ -311,6 +339,34 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     });
     return { dir, dataRoot, children, start };
   }
+  it("hands files to the runtime it started and opens a window for them, with a pairing key only where one is missing", { skip: process.platform === "win32" }, async (t) => {
+    const body = sendBody({ args: ["Отчет.txt", "/tmp/-f"], flags: { skill: "skl_0123456789abcdef" } }, "/home/alice");
+    assert.deepEqual(JSON.parse(body), { paths: ["/home/alice/Отчет.txt", "/tmp/-f"], skill: "skl_0123456789abcdef" });
+    const long = JSON.parse(sendBody({ args: Array.from({ length: 2_000 }, (_, at) => `${"x".repeat(200)}${at}`), flags: { choose: true } }, "/home/alice"));
+    assert.ok(long.paths.length > 64);
+    assert.equal(long.paths.length + long.more, 2_000);
+    assert.equal(long.choose, true);
+    for (const hasSessions of [true, false]) {
+      const { dataRoot, start } = fixtureSupervisor(t, file => writeFixtureRuntime(file, { hasSessions }));
+      const opened = [], sup = await start({ openBrowser: url => { opened.push(url); } });
+      // The files arrive in a new window, long as their names may be together.
+      const large = JSON.stringify({ paths: Array.from({ length: 200 }, (_, at) => `/home/alice/${"щ".repeat(100)}${at}`) });
+      assert.deepEqual(await sendControlCommand(sup.socketPath, { cmd: "send", body: large }), { ok: true });
+      assert.equal(fs.readFileSync(path.join(dataRoot, "sent.json"), "utf8"), large);
+      assert.match(opened.join(), new RegExp(`^http://localhost:${sup.port}/#${hasSessions ? "" : "k=[a-f0-9]{64}&"}f=f{32}$`));
+      assert.doesNotThrow(() => validateLaunchUrl(opened[0]));
+      assert.deepEqual(await sendControlCommand(sup.socketPath, { cmd: "skills" }), { ok: true, skills: [{ id: "skl_0123456789abcdef", name: "Умение" }] });
+      assert.equal((await sendControlCommand(sup.socketPath, { cmd: "send" })).ok, false);
+      await sup.stop();
+    }
+    const { start } = fixtureSupervisor(t, file => writeFixtureRuntime(file, { forge: true }));
+    const opened = [], sup = await start({ openBrowser: url => { opened.push(url); } });
+    assert.equal((await sendControlCommand(sup.socketPath, { cmd: "send", body })).ok, false, "an answer without the right proof opens nothing");
+    assert.equal((await sendControlCommand(sup.socketPath, { cmd: "skills" })).ok, false);
+    assert.deepEqual(opened, []);
+    await sup.stop();
+  });
+
   function alive(pid) {
     try { process.kill(pid, 0); return true; }
     catch { return false; }
@@ -673,6 +729,20 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.match(bundleLib, /NSAppleEventsUsageDescription/);
     const launcherSwift = fs.readFileSync(path.join(REPO_ROOT, "packaging/mac/Launcher.swift"), "utf8");
     assert.match(launcherSwift, /SO_REUSEADDR/);
+    // Finder calls the launcher by these names, and finds the translation of each entry by its English title.
+    const services = [...bundleLib.matchAll(/<key>default<\/key>\s*<string>([^<]+)<\/string>[\s\S]*?<key>NSMessage<\/key>\s*<string>([^<]+)<\/string>/g)];
+    assert.deepEqual(services.map(([, title, call]) => [title, call]), [["Send to Unswitch", "sendToUnswitch"], ["Run Unswitch skill…", "runUnswitchSkill"]]);
+    const hides = fs.readFileSync(path.join(REPO_ROOT, "packaging/mac/LauncherProof.swift"), "utf8");
+    assert.ok(hides.includes(`entries = [${services.map(([, title, call]) => `"${title} - ${call}"`).join(", ")}]`), "the launcher takes these two out of the right-click menu, by the names macOS has for them");
+    for (const [, title, call] of services) {
+      assert.ok(launcherSwift.includes(`@objc func ${call}(_ pasteboard: NSPasteboard, userData: String?, error: `), call);
+      assert.ok(bundleLib.includes(`"${title}" = "%s";`), title);
+    }
+    // The menu that is an extension of Finder has the same words as those of the other systems.
+    for (const locale of ["en", "pt-BR", "bg"]) {
+      const words = ["files.send", "files.allSkills"].map(key => `"${message(locale, key)}"`).join(" ");
+      assert.ok(bundleLib.includes(`_write_finder_menu_names "$res_dir/${locale}.lproj" ${words}\n`), locale);
+    }
     assert.match(launcherSwift, /applicationDockMenu/);
     assert.match(launcherSwift, /Generate Pairing Link…/);
     assert.match(launcherSwift, /org\.nspasteboard\.ConcealedType/);
@@ -690,6 +760,45 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.match(installIconSh, /has_mac_swiftc/);
     assert.match(installIconSh, /prebuilt_mac_helper_valid/);
     assert.equal(installIconSh.includes("command -v swiftc"), false, "install-icon.sh must not invoke xcrun swiftc shim check");
+  });
+
+  it("the menu in Finder lists the skills and hands files over, also while Unswitch is still starting", { skip: process.platform !== "darwin" }, async t => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-finder-")));
+    const root = path.join(dir, "install"), app = path.join(dir, "Unswitch Test.app/Contents"), data = path.join(dir, "data");
+    for (const each of [path.join(root, "current/server"), path.join(app, "MacOS"), path.join(app, "Resources"), data]) fs.mkdirSync(each, { recursive: true });
+    writeFixtureRuntime(path.join(root, "current/server/boot.mjs"), { hasSessions: true });
+    fs.writeFileSync(path.join(app, "Resources/install-root.txt"), `${root}\n${process.execPath}\n`, { mode: 0o644 });
+    fs.writeFileSync(path.join(app, "Info.plist"), `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.unswitch.test.${process.pid}</string></dict></plist>`);
+    const run = promisify(execFile), mac = name => path.join(REPO_ROOT, "packaging/mac", name), menu = path.join(dir, "menu"), launcher = path.join(app, "MacOS/Unswitch");
+    const compile = (out, ...args) => run("swiftc", ["-DDEBUG", "-target", `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos14.0`, "-module-cache-path", path.join(dir, `modules-${path.basename(out)}`), "-o", out, mac("LauncherProof.swift"), ...args]);
+    await Promise.all([
+      compile(launcher, mac("Launcher.swift")),
+      compile(menu, mac("FinderMenu.swift"), path.join(REPO_ROOT, "tests/FinderMenuChecks.swift")),
+    ]);
+    const env = { ...process.env, UNSWITCH_FINDER_PORT: `com.unswitch.test.files.${process.pid}` };
+    const free = http.createServer().listen(0, "127.0.0.1");
+    await once(free, "listening");
+    const { port } = free.address();
+    await new Promise(done => free.close(done));
+    const running = spawn(launcher, ["--background"], { stdio: "ignore", env: { ...env, UNSWITCH_DATA_DIR: data, UNSWITCH_LOG_DIR: path.join(dir, "logs"), UNSWITCH_PORT: String(port), UNSWITCH_TEST_QUIET: "1" } });
+    const ended = once(running, "exit");
+    t.after(async () => { running.kill("SIGTERM"); await ended; fs.rmSync(dir, { recursive: true, force: true }); });
+    const finder = async (...args) => (await run(menu, args, { env })).stdout.trim().split("\n");
+    const sent = async () => {
+      const file = path.join(data, "sent.json");
+      for (let wait = 0; !fs.existsSync(file); wait++) { assert.ok(wait < 200, "the files arrive"); await delay(50); }
+      const body = JSON.parse(fs.readFileSync(file, "utf8"));
+      fs.rmSync(file);
+      return body;
+    };
+    // The launcher listens before the runtime is up, and keeps the files until then.
+    await finder("send", "/Users/alice/Фактура.pdf");
+    assert.deepEqual(await sent(), { paths: ["/Users/alice/Фактура.pdf"] });
+    assert.deepEqual(await finder("list"), ["Unswitch", "Send to Unswitch", "Умение"]);
+    await finder("skill", "/Users/alice/a.pdf", "/Users/alice/b");
+    assert.deepEqual(await sent(), { paths: ["/Users/alice/a.pdf", "/Users/alice/b"], skill: "skl_0123456789abcdef" });
+    await finder("all", "/Users/alice/a.pdf");
+    assert.deepEqual(await sent(), { paths: ["/Users/alice/a.pdf"], choose: true });
   });
 
   it("S5: keeps pairing credentials out of browser argv across OSes and reads hasSessions on check", async (t) => {

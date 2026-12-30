@@ -10,6 +10,5 @@ export * from "./visual.ts";
 export * from "./chat.ts";
 export * from "./events.ts";
 export * from "./today.ts";
-export * from "./learning.ts";
 export * from "./jobs.ts";
 export * from "./triggers.ts";

@@ -74,7 +74,7 @@ export function AdvancedSection() {
     if (summary.tiles > 0) parts.push(t("settings.advanced.importCountTiles", { count: summary.tiles }));
     if (summary.docks > 0) parts.push(t("settings.advanced.importCountDocks", { count: summary.docks }));
     if (summary.goals > 0) parts.push(t("settings.advanced.importCountGoals", { count: summary.goals }));
-    if (summary.workflows > 0) parts.push(t("settings.advanced.importCountWorkflows", { count: summary.workflows }));
+    if (summary.skills > 0) parts.push(t("settings.advanced.importCountSkills", { count: summary.skills }));
     if (summary.watches > 0) parts.push(t("settings.advanced.importCountWatches", { count: summary.watches }));
     if (summary.preferences) parts.push(t("settings.advanced.importPreferences"));
 

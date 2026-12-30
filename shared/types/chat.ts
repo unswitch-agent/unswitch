@@ -11,7 +11,6 @@ import {
   type RememberOffer,
 } from "../consent-registry.ts";
 import type { ActionKind, AppId, ReadAccess, SourceId } from "./connections.ts";
-import type { LearnedProcedureUsageReceipt } from "./learning.ts";
 import type { MemoryKind, MemoryScope } from "./memory.ts";
 import type { ModelInfo, ModelRef, ThinkingEffort } from "./models.ts";
 import type { ScheduleApproval } from "./schedules.ts";
@@ -250,6 +249,8 @@ export interface ActivityPart {
   dockId?: string;
   /** The tile this step saved, for an Open tile button. */
   tileId?: TileId;
+  /** The person asked for a skill from this chat, for a Review button. */
+  skillReview?: true;
   trace?: { args: unknown; result?: string; sharedWithModel?: boolean; durationMs?: number };
 }
 
@@ -425,8 +426,8 @@ export interface ChatMessage {
   liveDelegation?: { task: string };
   /** Addresses explicitly approved on the assistant-created task card, preserved for retry. */
   scheduleApprovedUrls?: string[];
-  /** Learned procedural workflows actually applied during this assistant turn (for Agent Activity). */
-  learnedProceduresUsed?: LearnedProcedureUsageReceipt[];
+  /** The skill a message of the person was started with. */
+  skill?: import("../saved-skills.ts").SkillRun;
   /** Compact record of which permitted route answered this turn. */
   routeDecision?: {
     selected: ModelRef;
@@ -489,6 +490,8 @@ export interface SendMessageBody {
   card?: string;
   /** What the page it was written on showed. */
   about?: import("../chat-about.ts").ChatAbout;
+  /** The person's own skill it starts with, in the version they saw. */
+  skill?: import("../saved-skills.ts").SkillStart;
 }
 
 export interface DecisionBody {

@@ -109,7 +109,7 @@ async function tasks(userId: string, tile: SavedTile, { ids }: ChatAbout): Promi
   const kept = page?.note ? page.items.filter(wanted).slice(0, MAX_ABOUT) : [];
   const loose = !ids && page?.note && page.loose ? [{ source: "notes", text: `The note ${JSON.stringify(page.note.path)} has no tasks yet, but a list of ${page.loose} lines without a checkbox.` }] : [];
   return {
-    what: ids ? "The person picked this task on their Tasks page." : "The person is looking at these tasks.",
+    what: ids ? `The person picked ${ids.length > 1 ? "these tasks" : "this task"} on their Tasks page.` : "The person is looking at these tasks.",
     from: "the person's tasks",
     parts: [...(kept.length && page?.note ? [{ source: "notes", text: [`In the note ${JSON.stringify(page.note.path)}:`, ...kept.map(item => line(row(item)))].join("\n") }] : []), ...loose, ...filled(userId, tile, own.map(row))],
     ...(kept.length || loose.length ? { hint: "To change a task that is in a note, change that line of the note with the notes tools. The skill task-management has the format." } : {}),

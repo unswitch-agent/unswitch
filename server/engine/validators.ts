@@ -1,4 +1,7 @@
 // Phase 4 R4: Deterministic local check of required draft sections and their order.
+import { createHash } from "node:crypto";
+import { weeklyDraft, weeklySections } from "../../shared/weekly-draft.ts";
+import type { UserState } from "../store/db.ts";
 
 export interface ValidationCheckResult {
   ok: boolean;
@@ -64,4 +67,11 @@ export function validateDraftSections(
   }
 
   return { ok: issues.length === 0, checks, issues };
+}
+
+/** A finished weekly draft in exactly these words, or nothing when a section is missing or empty. */
+export function checkedDraftDigest(state: UserState, chatId: string, messageId?: string): string | undefined {
+  const text = weeklyDraft(state.messages[chatId]?.find(message => message.id === messageId && message.chatId === chatId));
+  if (!text || !validateDraftSections(text, weeklySections).ok) return;
+  return createHash("sha256").update(JSON.stringify([chatId, messageId, text])).digest("hex");
 }

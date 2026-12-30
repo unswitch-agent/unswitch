@@ -77,8 +77,7 @@ test("a project goes in one save, however many chats it has", async t => {
 test("whichever save fails, the whole project is still there after a restart", async t => {
   for (let failing = 1; ; failing++) {
     const { file } = setup(t, 5);
-    // These save by themselves when a project goes.
-    user().learning = { procedures: [], candidates: [], dismissals: [], observations: [] };
+    // A dock saves by itself when its project goes.
     createDock(LOCAL_USER, { name: "Plans", projectId: PROJECT });
     flush();
     const saves = watchSaves(failing);
@@ -88,7 +87,7 @@ test("whichever save fails, the whole project is still there after a restart", a
     assert.deepEqual(seen(), status === 200 ? gone(5) : whole(5), `save ${failing}`);
     assert.equal(existsSync(file), status !== 200);
     if (status !== 200) continue;
-    assert.deepEqual([saves.count, failing], [3, 4], "the dock, what was learned, and everything else at once");
+    assert.deepEqual([saves.count, failing], [2, 3], "the dock, and everything else at once");
     return;
   }
 });

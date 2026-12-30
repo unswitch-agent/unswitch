@@ -1,6 +1,7 @@
 // Analyzes an existing conversation and turns it into a reusable Scheduled Task draft
 // under the same chat disclosure and model-selection rules as interactive model calls.
 
+import { extname } from "node:path";
 import { messagePlainText } from "../../shared/chat.ts";
 import {
   DEFAULT_SCHEDULE_TIMEOUT_MINUTES,
@@ -85,8 +86,9 @@ function truncateDigestLines(lines: string[], maxChars: number): string {
 /**
  * Formats conversation messages into a compact digest of user intent, file names,
  * tool activity labels (no raw payloads), and assistant replies.
+ * `ownWords` leaves out everything that someone else may have written: replies, file names and what a step looked for.
  */
-export function buildConversationDigest(messages: ChatMessage[], maxChars = 16_000): ConversationDigest {
+export function buildConversationDigest(messages: ChatMessage[], maxChars = 16_000, { ownWords = false } = {}): ConversationDigest {
   const lines: string[] = [];
   const fallbackParts: string[] = [];
   let userMessageCount = 0;
@@ -103,8 +105,8 @@ export function buildConversationDigest(messages: ChatMessage[], maxChars = 16_0
         lines.push(`Person: ${inert(clipped)}`);
       }
       if (files.length) {
-        const fileList = files.join(", ");
-        if (!text) fallbackParts.push(`Files: ${fileList}`);
+        const fileList = files.map(name => ownWords ? extname(name).slice(1) || "file" : name).join(", ");
+        if (!text && !ownWords) fallbackParts.push(`Files: ${fileList}`);
         lines.push(`[Attached files: ${inert(fileList)}]`);
       }
       continue;
@@ -117,10 +119,10 @@ export function buildConversationDigest(messages: ChatMessage[], maxChars = 16_0
       for (const act of activities) {
         const prefix = act.app ? `${act.app} — ` : "";
         const suffix = act.status === "error" ? " (failed)" : "";
-        lines.push(`[Tool: ${inert(`${prefix}${act.label}${suffix}`)}]`);
+        lines.push(`[Tool: ${inert(`${prefix}${ownWords ? act.tool : act.label}${suffix}`)}]`);
       }
       const reply = messagePlainText(m, "\n").trim();
-      if (reply) lines.push(`Assistant: ${inert(reply.slice(0, 1200))}`);
+      if (reply && !ownWords) lines.push(`Assistant: ${inert(reply.slice(0, 1200))}`);
     }
   }
 

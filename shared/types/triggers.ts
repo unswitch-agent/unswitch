@@ -33,7 +33,6 @@ export interface TriggerPredicate {
 export interface TriggerAction {
   kind: "private-summary-draft";
   titleTemplate?: string;
-  learnedProcedure?: { id: string; version: number };
 }
 
 export interface TriggerDefinition {

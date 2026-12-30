@@ -28,6 +28,8 @@ const ProjectPage = lazyImport(() => import("@/features/projects/ProjectPage"), 
 const Hub = lazyImport(() => import("./Hub"), (m) => m.Hub);
 const DockPage = lazyImport(() => import("@/features/canvas/DockPage"), (m) => m.DockPage);
 const SettingsPage = lazyImport(() => import("@/features/settings/SettingsPage"), (m) => m.SettingsPage);
+const HandedFiles = lazyImport(() => import("@/features/files/HandedFiles"), (m) => m.HandedFiles);
+const SkillReview = lazyImport(() => import("@/features/skills/SkillReview"), (m) => m.SkillReview);
 const CommandPalette = lazyImport(() => import("./CommandPalette"), (m) => m.CommandPalette);
 const PageApp = lazyImport(() => import("@/features/pin/PageApp"), (m) => m.PageApp);
 const VoiceMode = lazyImport(() => import("@/features/voice/VoiceMode"), (m) => m.VoiceMode);
@@ -226,13 +228,15 @@ export function App() {
   const modelDialog = useApp((s) => s.modelDialog);
   const setupOtherApp = useApp((s) => s.setupOtherApp);
   const voiceFor = useApp((s) => s.voiceFor);
+  const reviewing = useApp((s) => s.skillReview !== null);
+  const handedId = useApp((s) => s.handedId);
   const enabledPluginIds = new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id));
   useAppearance();
 
   useEffect(() => {
     void useApp.getState().init();
     const onHash = () => {
-      if (/(?:^#|&)k=/.test(window.location.hash)) void useApp.getState().init();
+      if (/(?:^#|&)[kf]=/.test(window.location.hash)) void useApp.getState().init();
     };
     const onStorageFailure = () => useApp.getState().toast(t("errors.browserStorage"), "bad");
     const onSignOut = (event: StorageEvent) => {
@@ -292,6 +296,20 @@ export function App() {
         <OverlayErrorBoundary onError={() => useApp.getState().set({ modelDialog: false, modelDialogProvider: null })}>
           <Suspense fallback={null}>
             <ModelDialog />
+          </Suspense>
+        </OverlayErrorBoundary>
+      )}
+      {reviewing && (
+        <OverlayErrorBoundary onError={() => useApp.getState().set({ skillReview: null })}>
+          <Suspense fallback={null}>
+            <SkillReview />
+          </Suspense>
+        </OverlayErrorBoundary>
+      )}
+      {handedId && completed && (
+        <OverlayErrorBoundary onError={() => useApp.getState().set({ handedId: null })}>
+          <Suspense fallback={null}>
+            <HandedFiles key={handedId} id={handedId} />
           </Suspense>
         </OverlayErrorBoundary>
       )}

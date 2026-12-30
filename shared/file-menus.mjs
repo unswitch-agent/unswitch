@@ -1,0 +1,33 @@
+// Where the file managers of Linux look for entries, and which files there were made by Unswitch. The app writes them
+// (server/broker/file-menu.ts) and the command line takes them away with the installation (cli/unswitch.mjs).
+import fs from "node:fs";
+import path from "node:path";
+
+/** Stands in every file made here. Without it, a script belongs to the person and stays. */
+export const MADE_HERE = "Made by Unswitch. It is replaced whenever your skills change.";
+
+export function linuxDataHome(env, home) {
+  return env.XDG_DATA_HOME?.startsWith("/") ? env.XDG_DATA_HOME : path.join(home, ".local/share");
+}
+
+export const fileMenuPlaces = dataHome => ({
+  kde: path.join(dataHome, "kio/servicemenus/unswitch.desktop"),
+  extension: path.join(dataHome, "nautilus-python/extensions/unswitch.py"),
+  scripts: path.join(dataHome, "nautilus/scripts/Unswitch"),
+});
+
+/** Takes away the scripts made here, apart from the names to keep, and the folder once it is empty. */
+export function clearMenuScripts(folder, keep = []) {
+  if (!fs.existsSync(folder) || !fs.lstatSync(folder).isDirectory()) return;
+  for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+    const file = path.join(folder, entry.name);
+    if (entry.isFile() && !keep.includes(entry.name) && fs.readFileSync(file, "utf8").includes(MADE_HERE)) fs.rmSync(file);
+  }
+  if (!fs.readdirSync(folder).length) fs.rmdirSync(folder);
+}
+
+export function removeFileMenus(dataHome) {
+  const at = fileMenuPlaces(dataHome);
+  for (const file of [at.kde, at.extension]) fs.rmSync(file, { force: true });
+  clearMenuScripts(at.scripts);
+}

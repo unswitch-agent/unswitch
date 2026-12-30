@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { messagePlainText } from "../../shared/chat.ts";
+import { MAX_ATTACHED_CHARS, MAX_ATTACHMENT_CHARS, MAX_ATTACHMENTS } from "../../shared/connector-files.ts";
 import { message, translator } from "../../shared/messages.ts";
 import { buildVoiceRedirectPrompt, summarizeCompletedDesktopSteps } from "../../shared/voice-barge-in.ts";
 import { liveChatProblem, liveChatReserved } from "../desktop/live-eligibility.ts";
@@ -23,13 +24,16 @@ import { attachmentFormat, inlineTextHint } from "../documents/attachment.ts";
 import { extractPdfText, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { reviewExchange } from "../memory/notetaker.ts";
 import { cardExcerpt, SAVED_FILES } from "../files/saved-scope.ts";
-import type { PageContext } from "../../shared/chat-about.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
 import { emit, findChat, isResetting, newId, save, saveSoon, touchChat, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { attachmentIntro, retainedTranscript } from "../store/transcript-privacy.ts";
 import { ToolCatalog } from "./tool-catalog.ts";
-import { checkedDraftDigest, recordAutoObservation, recordProcedureOutcome, weeklyOutcome } from "../learning/store.ts";
+import { skillBlock } from "../saved-skills/prompt.ts";
+import { runOf } from "../saved-skills/store.ts";
+import { SKILL_SAVE } from "../saved-skills/tools.ts";
+import { canBecomeSkill } from "../../shared/saved-skills.ts";
+import { checkedDraftDigest } from "./validators.ts";
 import { admitAutomation, usdToMicros } from "./budget.ts";
 import { classifyTaskLocally, recordRouteTrialOutcome, selectPermittedRoute, routeCandidates } from "./routing.ts";
 import { toolsFor } from "../tools/resolve.ts";
@@ -107,9 +111,10 @@ function titleFrom(text: string): string {
 }
 
 const MAX_MESSAGE_CHARS = 100_000;
-const MAX_ATTACHMENTS = 10;
-const MAX_ATTACHMENT_CHARS = 60_000;
 const MAX_TOTAL_PDF_INLINE_CHARS = 120_000;
+const MIN_PDF_INLINE_CHARS = 10_000;
+/** Further PDFs in the same message are read when the answer needs them. */
+const MAX_PDFS_READ_FIRST = MAX_TOTAL_PDF_INLINE_CHARS / MIN_PDF_INLINE_CHARS;
 
 interface PreparedAttachment extends Attachment {
   note?: string;
@@ -117,11 +122,19 @@ interface PreparedAttachment extends Attachment {
   opaque?: boolean;
 }
 
+const READ_LATER = "Not included here. Read this file with read_chat_file when it matters for the answer.";
+const STORED_FILE = /^art_[a-f0-9]{16}$/;
+
 function cleanAttachments(input: unknown): Attachment[] {
   if (!Array.isArray(input)) return [];
+  let room = MAX_ATTACHED_CHARS;
   return input.slice(0, MAX_ATTACHMENTS).flatMap((raw): Attachment[] => {
     if (!raw || typeof raw !== "object") return [];
     const a = raw as Record<string, unknown>;
+    const text = typeof a.text === "string" ? a.text.slice(0, MAX_ATTACHMENT_CHARS) : undefined;
+    // Only a stored file can be left out of the message, because it can be read later.
+    const fits = text !== undefined && (text.length <= room || !STORED_FILE.test(String(a.id)));
+    if (fits) room -= text.length;
     const name = String(a.name ?? "file").replace(/[\u0000-\u001f"<>]/g, " ").trim().slice(0, 200) || "file";
     return [
       {
@@ -129,7 +142,7 @@ function cleanAttachments(input: unknown): Attachment[] {
         name,
         size: Number.isFinite(Number(a.size)) ? Math.max(0, Number(a.size)) : 0,
         mime: String(a.mime ?? "").replace(/[^\w.+/-]/g, "").slice(0, 100),
-        ...(typeof a.text === "string" ? { text: a.text.slice(0, MAX_ATTACHMENT_CHARS) } : {}),
+        ...(fits ? { text } : {}),
       } as Attachment,
     ];
   });
@@ -146,8 +159,9 @@ async function prepareAttachmentsForTurn(
 ): Promise<PreparedAttachment[]> {
   const { userId, chatId } = session;
   const pdfCount = attachments.filter((a) => a.text === undefined && /^art_[a-f0-9]{16}$/.test(a.id) && isPdfAttachment(a.name, a.mime)).length;
-  const perPdfChars = pdfCount > 0 ? Math.min(MAX_ATTACHMENT_CHARS, Math.max(10_000, Math.floor(MAX_TOTAL_PDF_INLINE_CHARS / pdfCount))) : MAX_ATTACHMENT_CHARS;
+  const perPdfChars = pdfCount > 0 ? Math.min(MAX_ATTACHMENT_CHARS, Math.max(MIN_PDF_INLINE_CHARS, Math.floor(MAX_TOTAL_PDF_INLINE_CHARS / pdfCount))) : MAX_ATTACHMENT_CHARS;
   const prepared: PreparedAttachment[] = [];
+  let pdfs = 0;
 
   for (const a of attachments) {
     signal.throwIfAborted();
@@ -157,6 +171,10 @@ async function prepareAttachmentsForTurn(
     }
     if (!/^art_[a-f0-9]{16}$/.test(a.id) || !isPdfAttachment(a.name, a.mime)) {
       prepared.push({ ...a, opaque: true });
+      continue;
+    }
+    if (++pdfs > MAX_PDFS_READ_FIRST) {
+      prepared.push({ ...a, note: READ_LATER, opaque: true });
       continue;
     }
     let bytes: Buffer;
@@ -204,9 +222,9 @@ function attachmentEvidence(attachments: readonly PreparedAttachment[]): { text?
   return { text: texts.length ? texts.join("\n\n") : undefined, opaque };
 }
 
-/** What was open comes first. The vault knows the person's own words by their place: right after what the app adds. */
-function contentFor(typed: string, attachments: readonly PreparedAttachment[] | undefined, page?: PageContext): string {
-  const text = page ? `${page.text}\n\n${typed}` : typed;
+/** The skill and what was open come first. The vault knows the person's own words by their place: right after what the app adds. */
+function contentFor(typed: string, attachments: readonly PreparedAttachment[] | undefined, { page, skill }: Pick<RunSessionOptions, "page" | "skill">): string {
+  const text = [...(skill ? [skillBlock(skill)] : []), ...(page ? [page.text] : []), typed].join("\n\n");
   if (!attachments?.length) return text;
   const tag = `attached-file-${randomBytes(6).toString("hex")}`;
   const blocks = attachments.map((a) => {
@@ -214,6 +232,7 @@ function contentFor(typed: string, attachments: readonly PreparedAttachment[] | 
     const pagesAttr = a.pagesLabel ? ` pages="${a.pagesLabel}"` : "";
     const noteAttr = (a.note ?? (fileIdAttr && attachmentFormat(a) === "image"
       ? "Use read_chat_file for image OCR."
+      : fileIdAttr && attachmentFormat(a) === "text" ? READ_LATER
       : "The contents of this file type cannot be read directly.")).replace(/"/g, "'");
     return a.text !== undefined
       ? `<${tag} name="${a.name}"${fileIdAttr}${pagesAttr}${a.note ? ` note="${noteAttr}"` : ""}>\n${a.text}${inlineTextHint(a, MAX_ATTACHMENT_CHARS)}\n</${tag}>`
@@ -410,7 +429,7 @@ export function sendMessage(
   const text = (typeof body.text === "string" ? body.text : "").trim();
   if (text.length > MAX_MESSAGE_CHARS) return { ok: false, status: 413, error: "That message is too long to send at once. Shorten it, or attach the text as a file." };
   const attachments = cleanAttachments(body.attachments);
-  if (!text && !attachments.length) return { ok: false, status: 400, error: "Type a message first." };
+  if (!text && !attachments.length && !opts.skill) return { ok: false, status: 400, error: "Type a message first." };
 
   const list = (state.messages[chatId] ??= []);
   ensureTranscript(state.transcripts, chatId, list);
@@ -427,11 +446,12 @@ export function sendMessage(
     scheduleApprovedUrls: opts.approvedUrls,
     viaVoice: body.viaVoice === true ? true : undefined,
     ...(opts.page ? { about: opts.page.about } : {}),
+    ...(opts.skill ? { skill: runOf(opts.skill) } : {}),
   };
   list.push(userMessage);
   emit(userId, { type: "message.upsert", chatId, message: userMessage });
 
-  const content = opts.promptContentOverride ?? contentFor(text, attachments, opts.page);
+  const content = opts.promptContentOverride ?? contentFor(text, attachments, opts);
   const deferPdf = needsPdfExtraction(attachments);
   const attEvidence = attachments.length ? attachmentEvidence(attachments) : undefined;
   const cardEvidence = body.card === undefined ? undefined : cardExcerpt(state, chatId, body.card, text);
@@ -450,6 +470,7 @@ export function sendMessage(
     const { steer } = active;
     if (cardEvidence) active.session.recordPromptSource(SAVED_FILES, true, cardEvidence.text, cardEvidence.opaque);
     if (opts.page) active.session.recordPage(opts.page);
+    if (opts.skill) active.session.recordSkill(opts.skill);
     if (deferPdf) {
       active.session.recordUserRequest(text);
       active.session.queuedSteers++;
@@ -461,7 +482,7 @@ export function sendMessage(
           if (active.session.stopped || ended.signal.aborted) return false;
           const ev = attachmentEvidence(prepared);
           active.session.recordPromptSource("attachment", true, ev.text, ev.opaque);
-          return steer(contentFor(text, prepared, opts.page));
+          return steer(contentFor(text, prepared, opts));
         })
         .catch(() => {
           if (active.session.stopped || ended.signal.aborted) return false;
@@ -480,7 +501,7 @@ export function sendMessage(
     return { ok: true };
   }
 
-  if (chat.title === "New chat") chat.title = titleFrom(text || attachments[0]?.name || "");
+  if (chat.title === "New chat") chat.title = titleFrom(text || opts.skill?.name || attachments[0]?.name || "");
   void start();
   return { ok: true };
 }
@@ -492,7 +513,7 @@ function assistantHasToolCall(msg: AgentMessage | undefined): boolean {
   );
 }
 
-export function retry(userId: string, chatId: string, page?: PageContext): StartResult {
+export function retry(userId: string, chatId: string, added: Pick<RunSessionOptions, "page" | "skill"> = {}): StartResult {
   if (isResetting()) return { ok: false, status: 409, error: "Reset is in progress." };
   if (liveChatReserved(chatId)) return LIVE_CHAT_BUSY;
   const state = user(userId);
@@ -555,7 +576,7 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
   emit(userId, { type: "chat.upsert", chat: { ...chat } });
   const retryAttachments = retryType === "prompt" && lastUser.attachments?.length ? lastUser.attachments : undefined;
   const deferRetryPdf = Boolean(retryAttachments && needsPdfExtraction(retryAttachments));
-  const retryContent = contentFor(lastUser.text ?? "", retryAttachments, page);
+  const retryContent = contentFor(lastUser.text ?? "", retryAttachments, added);
   const retryEvidence = !deferRetryPdf && retryAttachments ? attachmentEvidence(retryAttachments) : undefined;
   const again = () => execute(
     userId,
@@ -563,7 +584,7 @@ export function retry(userId: string, chatId: string, page?: PageContext): Start
     { type: retryType, request: lastUser.text ?? "", content: retryContent, voice: lastUser.viaVoice },
     {
       approvedUrls: lastUser.scheduleApprovedUrls,
-      ...(page ? { page } : {}),
+      ...added,
       ...(deferRetryPdf ? { deferredAttachments: true } : retryEvidence ? { attachmentEvidence: retryEvidence } : {}),
     },
     deferRetryPdf ? retryAttachments : undefined,
@@ -656,7 +677,7 @@ async function executeTurn(
     if (pendingAttachments?.length) {
       const prepared = await raceWithStop(session, prepareAttachmentsForTurn(session, pendingAttachments));
       if (session.stopped) throw new Error("Stopped.");
-      mode = { ...mode, content: contentFor(mode.request, prepared, opts.page) };
+      mode = { ...mode, content: contentFor(mode.request, prepared, opts) };
       attachmentsPrepared = true;
       const ev = attachmentEvidence(prepared);
       session.recordPromptSource("attachment", true, ev.text, ev.opaque);
@@ -698,7 +719,7 @@ async function executeTurn(
     if (session.stopped) throw new Error("Stopped.");
     session.setPhase("loading-tools");
     if (!session.scheduled && !session.liveDelegation && !session.restrictedExternal && !chat.todayRunId) {
-      session.toolCatalog = new ToolCatalog(mode.request, { localModel: Boolean(ref && isLocalOnlyProvider(ref.provider)) });
+      session.toolCatalog = new ToolCatalog([opts.skill?.name, opts.skill?.text, mode.request].filter(Boolean).join("\n"), { localModel: Boolean(ref && isLocalOnlyProvider(ref.provider)) });
     }
     const refreshTools = async () => {
       if (session.restrictedExternal) {
@@ -716,6 +737,7 @@ async function executeTurn(
             (spec.app === "desktop" || (spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant))) continue;
         // Canvas and tiles belong to the person in this app, not to someone writing from another one.
         if ((spec.app === "canvas" || spec.app === "tiles") && (session.externalChat || session.liveDelegation || chat.externalOrigin)) continue;
+        if (spec.name === SKILL_SAVE && (session.unattended || session.externalChat || session.liveDelegation || !canBecomeSkill(chat))) continue;
         // A handoff is a single task. It cannot read old conversations, write memories or schedule future work.
         if (session.liveDelegation && (spec.scheduledConnector === "memory" || spec.name.startsWith("schedules_") ||
             spec.name === "search_tool_output" || spec.name === "read_chat_file")) continue;
@@ -818,24 +840,6 @@ async function executeTurn(
     }
     notifyRunCompleted({ userId, chatId, status: "done" });
     if (session.scheduled || session.externalChat || session.liveDelegation) return session.current;
-    if (!session.unattended && !session.externalUntrustedRead && !chat.memoryPaused && !chat.temporary && state.settings.memoryEnabled) {
-      try {
-        const digest = checkedDraftDigest(state,chat.id,session.current.id);
-        const used = session.current.learnedProceduresUsed ?? [];
-        const outcome = weeklyOutcome(session.current);
-        for (const receipt of used) {
-          const proc = state.learning?.procedures.find(p => p.id === receipt.id && p.version === receipt.version && p.revision === receipt.revision);
-          if (outcome && proc?.status === "active" && proc.grounding.verifiedOutputDigest) {
-            recordProcedureOutcome(userId,receipt.id,receipt.version,outcome);
-          }
-        }
-        if (digest && !used.length && /weekly (project |status )?update/i.test(mode.request)) {
-          recordAutoObservation(userId,chat.id,session.current.id,{title:"Weekly project update",verifiedOutputDigest:digest});
-        }
-      } catch (error) {
-        console.warn("[learning] Could not record draft outcome",scrubLogMessage(error));
-      }
-    }
     void reviewExchange(
       userId,
       chat,

@@ -18,6 +18,7 @@ import {
   resolveAppRoot,
   resolvePinnedNode,
 } from "./paths.mjs";
+import { linuxDataHome, removeFileMenus } from "../shared/file-menus.mjs";
 import { sendControlCommand, runSupervisor } from "./supervisor.mjs";
 import { checkForUpdate, performUpdate, refreshInstalledIcon } from "./updater.mjs";
 
@@ -33,13 +34,20 @@ export function parseCliArgs(argv) {
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const tok = args[i];
+    // Everything after this is a name, even when it starts with a dash.
+    if (tok === "--") {
+      rest.push(...args.slice(i + 1));
+      break;
+    }
     if (tok === "--background" || tok === "--foreground" || tok === "--check" || tok === "--json" || tok === "--from-source" ||
-        tok === "--print" || tok === "--purge-data" || tok === "--force" || tok === "-f" || tok === "--help" || tok === "-h") {
+        tok === "--print" || tok === "--choose" || tok === "--purge-data" || tok === "--force" || tok === "-f" || tok === "--help" || tok === "-h") {
       flags[tok.replace(/^-+/, "")] = true;
     } else if (tok.startsWith("--browser=")) {
       flags.browser = tok.slice("--browser=".length);
     } else if (tok === "--browser" && i + 1 < args.length) {
       flags.browser = args[++i];
+    } else if (tok === "--skill" && i + 1 < args.length) {
+      flags.skill = args[++i];
     } else if (tok.startsWith("--version=")) {
       flags.version = tok.slice("--version=".length);
     } else if (tok === "--version" && i + 1 < args.length) {
@@ -293,6 +301,23 @@ export function resetMacPrivacyPermissions(opts = {}) {
   return { attempted: true, reset, failed };
 }
 
+/** What a message to the runtime can hold with room to spare. Files beyond that are only counted. */
+const MAX_SENT_BYTES = 48 * 1024;
+
+/** Full locations, because the file manager may start this command in the folder that is open. */
+export function sendBody({ args, flags }, cwd = process.cwd()) {
+  const paths = [];
+  let room = MAX_SENT_BYTES;
+  for (const name of args) {
+    const full = path.resolve(cwd, name);
+    room -= Buffer.byteLength(full);
+    if (room < 0) break;
+    paths.push(full);
+  }
+  const more = args.length - paths.length;
+  return JSON.stringify({ paths, ...(more ? { more } : {}), ...(flags.skill ? { skill: flags.skill } : {}), ...(flags.choose ? { choose: true } : {}) });
+}
+
 function linuxDesktopPaths(home = os.homedir(), env = process.env) {
   const xdg = env.XDG_DATA_HOME || path.join(home, ".local", "share");
   return {
@@ -314,6 +339,8 @@ Commands:
   restart                           Restart the running Unswitch runtime
   status                            Show installed version, live build and file worker readiness
   logs [-f]                         Show launcher status (or follow with -f)
+  send [--skill ID] [--choose] -- FILES
+                                    Put files in a new message, or start a skill with them
   pair [--print]                    Mint a single-use pairing URL
   update [--check] [--version TAG] [--from-source]
                                     Check for or install updates
@@ -421,6 +448,20 @@ export async function runCli(argv = process.argv.slice(2)) {
         nodeBin,
       });
       console.log(`Unswitch running on http://localhost:${started.port}/`);
+      return 0;
+    }
+
+    case "send": {
+      if (!parsed.args.length) throw new Error("Usage: unswitch send [--skill ID] [--choose] -- FILES");
+      const existing = await sendControlCommand(sockPath, { cmd: "status" }, 800).catch(() => null);
+      if (process.platform !== "linux" && !existing?.ok) {
+        throw new Error("On this computer, right-click the files in the file manager instead.");
+      }
+      if (existing?.state !== "running") {
+        await startDetachedSupervisor({ background: true, dataRoot, logPath, sockPath, appRoot, nodeBin });
+      }
+      const sent = await sendControlCommand(sockPath, { cmd: "send", body: sendBody(parsed) }, 45_000);
+      if (!sent?.ok) throw new Error(sent?.error ?? "These files could not be handed over.");
       return 0;
     }
 
@@ -646,6 +687,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       }
       const tccResult = resetMacPrivacyPermissions();
       await runCli(["icon", "remove"]);
+      if (process.platform === "linux") removeFileMenus(linuxDataHome(process.env, os.homedir()));
       const shim = path.join(binDir(), process.platform === "win32" ? "unswitch.cmd" : "unswitch");
       fs.rmSync(shim, { force: true });
       if (fs.existsSync(installRoot)) {
