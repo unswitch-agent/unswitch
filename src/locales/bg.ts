@@ -2180,7 +2180,7 @@ export const bg = {
   "settings.computer.desc": "Кога се стартира {brand} и как да го отворите от файловете си.",
   "settings.fileMenu.finder": "Меню на {brand} във Finder",
   "settings.fileMenu.finder.off": "Щракнете с десния бутон върху файлове, за да пуснете умение. Включете {brand} в System Settings, в списъка File Providers.",
-  "settings.fileMenu.finder.on": "Щракнете с десния бутон върху файлове. Ако менюто липсва в папка в облака, изберете Finder → Services в лентата с менюта.",
+  "settings.fileMenu.finder.on": "Щракнете с десния бутон върху файлове. Ако менюто липсва в папка в облака, вижте в Services в същото меню.",
   "settings.fileMenu.windows": "Умения във Файлов мениджър",
   "settings.fileMenu.windows.desc": "Щракнете с десния бутон върху файлове. Имената се пазят без шифроване. „Изпращане до {brand}“ остава и без това.",
   "settings.fileMenu.linux": "Умения във файловия мениджър",

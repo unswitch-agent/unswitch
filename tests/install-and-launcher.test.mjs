@@ -733,7 +733,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     const services = [...bundleLib.matchAll(/<key>default<\/key>\s*<string>([^<]+)<\/string>[\s\S]*?<key>NSMessage<\/key>\s*<string>([^<]+)<\/string>/g)];
     assert.deepEqual(services.map(([, title, call]) => [title, call]), [["Send to Unswitch", "sendToUnswitch"], ["Run Unswitch skill…", "runUnswitchSkill"]]);
     const hides = fs.readFileSync(path.join(REPO_ROOT, "packaging/mac/LauncherProof.swift"), "utf8");
-    assert.ok(hides.includes(`entries = [${services.map(([, title, call]) => `"${title} - ${call}"`).join(", ")}]`), "the launcher takes these two out of the right-click menu, by the names macOS has for them");
+    assert.ok(hides.includes(`entries = [${services.map(([, title, call]) => `"${title} - ${call}"`).join(", ")}]`), "the launcher puts these two back into the right-click menu, by the names macOS has for them");
     for (const [, title, call] of services) {
       assert.ok(launcherSwift.includes(`@objc func ${call}(_ pasteboard: NSPasteboard, userData: String?, error: `), call);
       assert.ok(bundleLib.includes(`"${title}" = "%s";`), title);

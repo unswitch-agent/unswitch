@@ -200,7 +200,7 @@ describe("the menu for files, in Settings", () => {
     menu = "on";
     await act(async () => { window.dispatchEvent(new window.Event("focus")); });
     await until(() => !named("Turn on"), "back from there, it is on");
-    assert.match(document.body.textContent, /Finder → Services in the menu bar/);
+    assert.match(document.body.textContent, /look under Services in the same menu/);
     await press("Change");
     assert.equal(opened.mock.callCount(), 2, "it is turned off in the same place");
   });
