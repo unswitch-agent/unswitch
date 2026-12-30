@@ -3461,7 +3461,7 @@ export const bg = {
   "settings.voice.modelOwn": "Същият като в другите чатове",
   "settings.voice.modelQuick": "{model}, ниско усилие",
   "settings.voice.textReplies": "Отговори на екрана",
-  "settings.voice.textRepliesDesc": "Whisper транскрибира микрофона ви локално. Четете отговорите на екрана или изберете ElevenLabs за изговорени отговори.",
+  "settings.voice.textRepliesDesc": "Говорът ви се транскрибира на този компютър. Четете отговорите на екрана или изберете ElevenLabs за изговорени отговори.",
   "voice.transcriptionDownload": "Изтеглете около {mb} MB, за да транскрибирате говор на този компютър.",
   "settings.voice.localTitle": "Kokoro (локално)",
   "settings.voice.localDesc": "Бързо, безплатно, поверително и изцяло на този компютър. Работи офлайн на английски и португалски без разходи за API.",
@@ -3483,7 +3483,7 @@ export const bg = {
   "settings.voice.toastElevenLabs": "Гласовите отговори ще се предават поточно чрез ElevenLabs.",
   "settings.voice.toastKeyRemoved": "Ключът за ElevenLabs е премахнат.",
   "settings.voice.loadError": "Настройките за глас не можаха да се заредят.",
-  "settings.voice.sttPrivacyNote": "Обикновеният гласов режим ползва Whisper локално. Експерименталният Екран на живо изпраща звук от микрофона до Google Gemini.",
+  "settings.voice.sttPrivacyNote": "Обикновеният гласов режим транскрибира на този компютър. Експерименталният Екран на живо изпраща звук от микрофона до Google Gemini.",
 
   // Scheduled tasks
   "schedules.title": "Планирани задачи",

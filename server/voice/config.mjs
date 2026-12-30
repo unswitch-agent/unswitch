@@ -6,13 +6,21 @@
 export const LOCAL_SYNTHESIS = true;
 export const WHISPER_MODEL = "onnx-community/whisper-base";
 export const WHISPER_DTYPE = { encoder_model: "fp32", decoder_model_merged: "q8" };
+/**
+ * tinyasr hears sentences in these languages better than Whisper. Portuguese stays with Whisper, because tinyasr
+ * can lose a zero there: "4.000 reais" became "R400 $".
+ */
+export const TINYASR_MODEL = "TelegramMessenger/TinyASR";
+export const TINYASR_LANGUAGES = { en: "models/en-ru-uk.tzf.gz", bg: "models/bg-sr-hr-bs-sl-mk.tzf.gz" };
+export const TINYASR_VAD = "models/silero_vad.onnx.gz";
 export const KOKORO_MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
 export const KOKORO_DTYPE = "q8";
-export const VOICE_DOWNLOAD_MB = 238;
+export const VOICE_DOWNLOAD_MB = 310;
 export const VOICE_MARKER_FILE = "voice-ready.json";
 export function voiceConfigKey(synthesis) {
-  const whisper = `${WHISPER_MODEL}|${JSON.stringify(WHISPER_DTYPE)}`;
-  return synthesis ? `${whisper}|${KOKORO_MODEL}|${KOKORO_DTYPE}` : whisper;
+  const listening = `${WHISPER_MODEL}|${JSON.stringify(WHISPER_DTYPE)}|${TINYASR_MODEL}|${Object.keys(TINYASR_LANGUAGES)}`;
+  return synthesis ? `${listening}|${KOKORO_MODEL}|${KOKORO_DTYPE}` : listening;
 }
 export const VOICE_CONFIG_KEY = voiceConfigKey(LOCAL_SYNTHESIS);
-export const VOICE_MODEL_IDS = [WHISPER_MODEL, KOKORO_MODEL];
+export const LISTENING_MODEL_IDS = [WHISPER_MODEL, TINYASR_MODEL];
+export const VOICE_MODEL_IDS = [...LISTENING_MODEL_IDS, KOKORO_MODEL];

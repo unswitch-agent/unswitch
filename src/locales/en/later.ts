@@ -2703,7 +2703,7 @@ export const later = {
   "settings.voice.modelOwn": "Same as other chats",
   "settings.voice.modelQuick": "{model}, low effort",
   "settings.voice.textReplies": "On-screen replies",
-  "settings.voice.textRepliesDesc": "Whisper transcribes your microphone locally. Read replies on screen, or select ElevenLabs for spoken replies.",
+  "settings.voice.textRepliesDesc": "Your speech is transcribed on this computer. Read replies on screen, or select ElevenLabs for spoken replies.",
   "voice.transcriptionDownload": "Download about {mb} MB to transcribe speech on this computer.",
   "settings.voice.localTitle": "Kokoro (Local)",
   "settings.voice.localDesc": "Fast, free, private, and runs entirely on this computer. Works offline in English and Portuguese with zero API cost.",
@@ -2725,7 +2725,7 @@ export const later = {
   "settings.voice.toastElevenLabs": "Voice replies will stream with ElevenLabs.",
   "settings.voice.toastKeyRemoved": "ElevenLabs key removed.",
   "settings.voice.loadError": "Could not load voice settings.",
-  "settings.voice.sttPrivacyNote": "Ordinary Voice Mode transcribes locally with Whisper. Experimental Live Desktop sends microphone audio to Google Gemini.",
+  "settings.voice.sttPrivacyNote": "Ordinary Voice Mode transcribes on this computer. Experimental Live Desktop sends microphone audio to Google Gemini.",
   // Scheduled tasks
   "schedules.title": "Scheduled tasks",
   "schedules.description": "Run recurring or one-time tasks automatically on a schedule, using your default model or a specific model per task.",

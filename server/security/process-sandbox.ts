@@ -55,7 +55,7 @@ export {
 //  1. `claude-code`          — Claude Code subprocess (denies vault.enc, DATA_DIR except its private
 //                              `claude-config`, `claude-work`, `claude-tmp`, and single-turn `runDir`,
 //                              key dirs, personal docs, and `/usr/bin/security`).
-//  2. `ml-worker`            — Voice (Whisper/Kokoro) & Memory (E5-small/SQLite) workers: true `(deny default)`
+//  2. `ml-worker`            — Voice (Whisper/tinyasr/Kokoro) & Memory (E5-small/SQLite) workers: true `(deny default)`
 //                              + `(deny network*)` / `bwrap --unshare-all` for their entire lifetime.
 //  3. `egress-worker`        — Zero-dependency offline HTTP/mail workers (`http-worker.mjs`, `mail-relay.mjs`).
 //  4. `computer-use`         — `agent-desktop` & native observer helpers: `(deny network*)` + Keychain +

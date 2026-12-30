@@ -1,5 +1,5 @@
 // Calls to the runtime's voice endpoints (server/voice).
-// Speech-to-text always runs locally via Whisper. Text-to-speech defaults to local Kokoro
+// Speech-to-text always runs locally. Text-to-speech defaults to local Kokoro
 // and optionally streams real-time audio chunks from ElevenLabs v4 Turbo.
 
 import { apiFetch, apiRequest } from "@/lib/api";
@@ -78,9 +78,10 @@ export function encodeWav(samples: Float32Array, sampleRate = VOICE_SAMPLE_RATE)
   return encodeWavBytes(samples, sampleRate).buffer;
 }
 
-/** Sends a clip (mono, 16 kHz) to be turned into text. An empty string means nothing was said. */
-export async function transcribe(samples: Float32Array, signal?: AbortSignal, language?: string): Promise<TranscribeReply> {
-  const res = await apiFetch(`${BASE}/transcribe${language ? `?language=${encodeURIComponent(language)}` : ""}`, {
+/** Sends a clip (mono, 16 kHz) to be turned into text. An empty string means nothing was said. `answer`: it answers a card. */
+export async function transcribe(samples: Float32Array, signal?: AbortSignal, language?: string, answer = false): Promise<TranscribeReply> {
+  const query = new URLSearchParams({ ...(language && { language }), ...(answer && { answer: "1" }) }).toString();
+  const res = await apiFetch(`${BASE}/transcribe${query && `?${query}`}`, {
     method: "POST",
     headers: { "Content-Type": "audio/wav" },
     body: encodeWav(samples),

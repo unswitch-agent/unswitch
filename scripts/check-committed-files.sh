@@ -16,7 +16,8 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   AGENTS.md packaging/mac/licenses/Roboto-OFL.txt packaging/mac/licenses/GPL-2.0.txt \
   packaging/mac/licenses/GPL-3.0.txt packaging/mac/licenses/LGPL-3.0.txt \
   packaging/mac/licenses/ONNXRuntime-MIT.txt packaging/mac/licenses/Whisper-MIT.txt \
-  packaging/mac/licenses/whisper-model-card.md \
+  packaging/mac/licenses/whisper-model-card.md packaging/mac/licenses/SileroVAD-MIT.txt \
+  server/voice/tinyasr.mjs server/voice/tinyasr.d.mts server/voice/tinyasr.wasm server/voice/tinyasr.sha256 scripts/build-tinyasr.mjs \
   packaging/guest/THIRD_PARTY_NOTICES.txt src/design/ErrorBoundary.tsx \
   server/connectors/composio/catalog.ts server/connectors/composio/files.ts \
   server/connectors/direct/calendar-edit.ts server/connectors/read-policy.ts \

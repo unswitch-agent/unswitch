@@ -1,10 +1,12 @@
-// Voice worker. Runs Whisper (speech to text) and Kokoro-82M (text to speech) offline in its own process.
+// Voice worker. Runs Whisper and tinyasr (speech to text) and Kokoro-82M (text to speech) offline in its own process.
 // Uses the shared offline fence and IPC runtime from server/workers/runtime.mjs.
 // Zero GPL dependencies: direct @huggingface/transformers Kokoro runner + CMUdict EN + TugaPhone pt-BR.
 
 import { ensureModel } from "../models/pinned.mjs";
 import { installOfflineFence, lockTransformersEnv, sendToHost, serveWorker } from "../workers/runtime.mjs";
+import { TINYASR_LANGUAGES, TINYASR_MODEL } from "./config.mjs";
 import { LocalKokoroTTS } from "./kokoro.mjs";
+import { loadTinyasr } from "./tinyasr.mjs";
 
 const config = JSON.parse(process.argv[2]);
 installOfflineFence("voice engine");
@@ -47,12 +49,29 @@ function whisperOptions(language) {
   };
 }
 
+const sentenceListeners = new Map();
+
+/** What tinyasr hears in a sentence, or nothing when Whisper has to listen instead. */
+function hearSentence(samples, language) {
+  if (!Object.hasOwn(TINYASR_LANGUAGES, language)) return "";
+  try {
+    if (!sentenceListeners.has(language)) sentenceListeners.set(language, loadTinyasr(config.cacheDir, language));
+    return sentenceListeners.get(language)(samples);
+  } catch (err) {
+    // After a failure its memory can't be trusted. The next sentence loads it again.
+    sentenceListeners.delete(language);
+    console.error("tinyasr failed, so Whisper listened:", err instanceof Error ? err.message : err);
+    return "";
+  }
+}
+
 async function synthesize(text, voice, signal) {
   return speaker.generate(text, { voice, signal });
 }
 
 async function verifyModels() {
   await ensureModel(config.cacheDir, config.whisperModel, { allowDownload: false });
+  await ensureModel(config.cacheDir, TINYASR_MODEL, { allowDownload: false });
   if (config.kokoroModel) {
     await ensureModel(config.cacheDir, config.kokoroModel, { allowDownload: false });
   }
@@ -84,12 +103,15 @@ async function prepare() {
 
 serveWorker({
   prepare,
-  async transcribe({ samples, language }, { signal } = {}) {
+  async transcribe({ samples, language, answer }, { signal } = {}) {
     if (!transcriber) throw new Error("Voice is not ready yet.");
     if (signal?.aborted) throw new Error("Cancelled");
     const selected = language ?? config.language;
     const recognizedLanguage = selected === "auto" ? await detectLanguage(samples) : selected;
     if (signal?.aborted) throw new Error("Cancelled");
+    // tinyasr often writes nothing for a single word, so Whisper hears the answer to a card, and whatever tinyasr left empty.
+    const sentence = answer ? "" : hearSentence(samples, recognizedLanguage);
+    if (sentence) return { language: recognizedLanguage, text: sentence };
     const out = await transcriber(samples, whisperOptions(recognizedLanguage));
     return { language: recognizedLanguage, text: Array.isArray(out) ? out.map((o) => o.text ?? "").join(" ") : (out.text ?? "") };
   },

@@ -167,7 +167,8 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     }
     if (url.startsWith("/api/voice/transcribe")) {
       const text = transcript;
-      transcriptions.push({ method: options.method, language: new URL(url, window.location.href).searchParams.get("language") });
+      const query = new URL(url, window.location.href).searchParams;
+      transcriptions.push({ method: options.method, language: query.get("language"), answer: query.get("answer") });
       if (recognitionGate) await recognitionGate;
       return Response.json({ text });
     }
@@ -247,6 +248,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   assert.doesNotMatch(dialog().textContent, /I have read|Read the full request aloud/);
   await say("do not send", 550);
   await waitFor(listening);
+  assert.deepEqual(transcriptions.map(({ answer }) => answer), [null, "1"], "only the answer to a card is marked as one");
   assert.deepEqual(decisions, []);
   assert.equal(spoken.at(-1), "Say “Yes” or “No”.");
   await say("Send.");
@@ -602,7 +604,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
       const beforeAnswer = transcriptions.length;
       await say(answer);
       await waitFor(() => decisions.at(-1)?.partId === part.id);
-      assert.deepEqual(transcriptions.slice(beforeAnswer), [{ method: "POST", language: "bg" }]);
+      assert.deepEqual(transcriptions.slice(beforeAnswer), [{ method: "POST", language: "bg", answer: "1" }]);
       assert.deepEqual(decisions.at(-1), { id: chatId, partId: part.id, decision, via: "voice" });
       await act(async () => display(part, final));
       await waitFor(yourTurn);
