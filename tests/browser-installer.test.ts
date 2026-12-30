@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import zlib from "node:zlib";
 import { BrowserGuestInstaller, resolveBrowserBuildTools } from "../server/broker/browser-guest-installer.ts";
 import { DirectAccounts } from "../server/broker/direct-accounts.ts";
@@ -252,6 +253,40 @@ test("offline browser setup extracts the base guest under Library/Application Su
     else fs.truncateSync(daemon);
     assert.match(run().stderr, /Failed to extract \/usr\/bin\/sandboxd from base guest image/);
   }
+});
+
+test("the offline image build takes the verified kernel archive on each architecture", supportedHost, t => {
+  const workDir = fs.realpathSync(makeTempDir("unswitch-browser-kernel-"));
+  t.after(() => fs.rmSync(workDir, { recursive: true, force: true }));
+  const { libkrunfw } = JSON.parse(fs.readFileSync("packaging/guest/alpine-pins.json", "utf8")) as
+    { libkrunfw: { version: string; archives: Record<string, { filename: string }> } };
+  const folder = (arch: string) => path.join(workDir, "libkrunfw", "downloads", libkrunfw.version, arch);
+  for (const [arch, { filename }] of Object.entries(libkrunfw.archives)) {
+    fs.mkdirSync(folder(arch), { recursive: true });
+    fs.writeFileSync(path.join(folder(arch), filename), "archive");
+  }
+  const script = path.join(workDir, "find.mjs");
+  const find = (arch: string, offline: boolean) => {
+    fs.writeFileSync(script, `${offline ? `import ${JSON.stringify(pathToFileURL(path.resolve("server/guest/offline-downloads.mjs")).href)};` : ""}
+      import { __test } from ${JSON.stringify(pathToFileURL(path.resolve("node_modules/@earendil-works/gondolin/dist/src/build/native.js")).href)};
+      const { archivePath } = await __test.downloadKrunArchive(${JSON.stringify(libkrunfw.version)}, ${JSON.stringify(arch)}, ${JSON.stringify(workDir)}, () => {});
+      console.log(archivePath);`);
+    const wrapped = wrapBrowserBuildCommand(script, [], { LANG: "C", PATH: "/usr/bin:/bin" },
+      { workDir, dataDir: workDir, baseBundleDir: workDir, mke2fsPath: "/bin/sh", debugfsPath: "/bin/sh", lz4Path: "/bin/sh" });
+    return spawnSync(wrapped.command, wrapped.args, { cwd: workDir, env: wrapped.env, encoding: "utf8" });
+  };
+  for (const [arch, { filename }] of Object.entries(libkrunfw.archives)) {
+    const { stdout, stderr } = find(arch, true);
+    assert.equal(stdout.trim(), path.join(folder(arch), filename), stderr);
+  }
+  // The sandbox has no network, so without the 404 the builder never gets to the archive for x86_64.
+  assert.match(find("x86_64", false).stderr, /fetch failed/);
+  // A file that is missing still stops the build.
+  fs.rmSync(folder("x86_64"), { recursive: true });
+  const missing = find("x86_64", true);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /404/);
+  assert.match(fs.readFileSync("server/guest/browser-image-assembler.mjs", "utf8"), /"--import", new URL\("\.\/offline-downloads\.mjs", import\.meta\.url\)\.href, gondolinBin/);
 });
 
 test("BrowserGuestInstaller installs a verified prebuilt archive atomically, verifies checksums, and supports removal", supportedHost, async () => {

@@ -41,7 +41,7 @@
     "typecheck:strict-core": "tsc -p tsconfig.strict-core.json --noEmit",
     "lint": "oxlint --deny-warnings",
     "check:typography": "node --import tsx --import ./tests/setup-env.mjs --test tests/typography-ui.test.mjs",
-    "check:google-sign-in": "node --import tsx --import ./tests/setup-env.mjs --test tests/google-connection-flow.test.mjs",
+    "check:required": "node --import tsx scripts/check-required-tests.ts",
     "check:today": "node --import tsx scripts/check-today-cards.mjs",
     "check:trust-model": "node --import tsx scripts/check-trust-model.ts",
     "check:trust": "npm run check:trust-model -- --integration",
@@ -77,7 +77,8 @@
     "build:local-llm": "cmake -S server/local-llm -B server/local-llm/build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build server/local-llm/build/cmake --config Release --target llama-server --parallel 4 && cmake --install server/local-llm/build/cmake --prefix server/local-llm/build --component local-llm --config Release",
     "build:local-llm:cuda": "cmake -S server/local-llm -B server/local-llm/build/cmake-cuda -DCMAKE_BUILD_TYPE=Release -DUNSWITCH_LOCAL_LLM_CUDA=ON && cmake --build server/local-llm/build/cmake-cuda --target llama-server --parallel 4 && cmake --install server/local-llm/build/cmake-cuda --prefix server/local-llm/build/cuda --component local-llm --strip",
     "build:guest": "node packaging/guest/build.mjs",
-    "build:browser-guest": "node packaging/browser-guest/build.mjs"
+    "build:browser-guest": "node packaging/browser-guest/build.mjs",
+    "build:browser-image": "node --import tsx scripts/install-browser-image.ts"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",

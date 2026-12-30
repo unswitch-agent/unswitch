@@ -169,8 +169,9 @@ runs:
         path: ${{ runner.temp }}/guest.tgz
         key: gondolin-guest-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
 
+    # The scheduled run needs it too, to build a new Hosted Browser image on it.
     - name: Upload Gondolin guest bundle artifact
-      if: inputs.upload == 'true' && github.event_name != 'schedule'
+      if: inputs.upload == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: gondolin-${{ runner.os }}

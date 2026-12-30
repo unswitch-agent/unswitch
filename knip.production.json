@@ -16,6 +16,7 @@
     "server/guest/controller.mjs!",
     "server/guest/browser-controller.mjs!",
     "server/guest/browser-image-assembler.mjs!",
+    "server/guest/offline-downloads.mjs!",
     "server/memory/index-worker.mjs!",
     "server/voice/worker.mjs!",
     "src/main.tsx!",

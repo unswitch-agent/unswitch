@@ -20,5 +20,5 @@ const files = [
   "tests/connector-plugin-uniformity.test.ts", "tests/broker-transactions.test.ts",
 ];
 if (integration) files.push("tests/paired-read-ui.test.mjs", "tests/telegram-plugin.test.ts", "tests/broker-read-consent.test.ts");
-await runRequiredChecks(files, required, integration ? undefined : /^(exhaustive trust|all 128 signed)/);
+await runRequiredChecks(files, required, { testNamePatterns: integration ? undefined : /^(exhaustive trust|all 128 signed)/ });
 console.log("Verified all " + required.length + " required trust checks across " + scopes.length + " registered lookup scopes and all disclosure owners.");

@@ -26,10 +26,10 @@ permissions:
   contents: read
 
 jobs:
-  # Decides what this run can leave out. A pull request leaves the Mac jobs and the approval regression check to
-  # the merge queue when it cannot change their result, and runs only the Linux and Windows tests it can affect
-  # (scripts/ci-pull-request.mjs). The queue and main skip tests that already passed on exactly these files
-  # (scripts/ci-tested-tree.mjs). Releases and manual runs leave nothing out.
+  # Decides what this run can leave out. A pull request leaves the Mac jobs, the approval regression check and the
+  # Hosted Browser session to the merge queue when it cannot change their result. It runs only the Linux and Windows
+  # tests it can affect (scripts/ci-pull-request.mjs). The queue and main skip tests that already passed on exactly
+  # these files (scripts/ci-tested-tree.mjs). Releases and manual runs leave nothing out.
   # A failed or unclear lookup leaves its output unset, and the jobs then run.
   earlier:
     name: Decide which jobs this run needs
@@ -45,6 +45,7 @@ jobs:
       macos_passed: ${{ steps.lookup.outputs.macos_passed }}
       defer_mac: ${{ steps.queue.outputs.defer_mac }}
       defer_approval_check: ${{ steps.queue.outputs.defer_approval_check }}
+      defer_browser: ${{ steps.queue.outputs.defer_browser }}
       tests: ${{ steps.queue.outputs.tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -112,10 +113,8 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - run: npm audit --audit-level=high
       - run: npm run check
-      - name: Check rendered typography in Chrome
-        run: UNSWITCH_TEST_CHROME=1 npm run check:typography
-      - name: Check the Google sign-in in Chrome
-        run: UNSWITCH_TEST_CHROME=1 npm run check:google-sign-in
+      - name: Check rendered typography and the Google sign-in in Chrome
+        run: UNSWITCH_TEST_CHROME=1 npm run check:required -- static-analysis
       - name: Files the app starts from are committed
         run: sh scripts/check-committed-files.sh
       - name: Lint shell scripts
@@ -279,49 +278,7 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: '22.24.0'
-          cache: npm
-      - name: Install Linux sandbox dependencies on the disposable runner
-        run: |
-          set -euo pipefail
-          for f in /etc/apt/sources.list.d/*; do
-            if [ -f "$f" ] && grep -q 'packages\.microsoft\.com' "$f"; then sudo rm -f "$f"; fi
-          done
-          delay=5
-          for i in 1 2 3; do
-            if sudo apt-get update && sudo apt-get install -y bubblewrap qemu-system-x86 qemu-utils openssl e2fsprogs lz4; then break; fi
-            if [ "$i" -eq 3 ]; then exit 1; fi
-            echo "apt-get install failed (attempt $i/3), retrying in ${delay}s..." >&2
-            sleep "$delay"
-            delay=$((delay * 2))
-          done
-          if test -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns && test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1; then
-            sudo apparmor_parser -r <<'PROFILE'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          PROFILE
-          fi
-      # The runner has KVM, but its user cannot open it. The guest tests then emulate a whole CPU and take minutes.
-      - name: Let guest VMs use hardware virtualization
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --settle --name-match=kvm
-          if ! test -r /dev/kvm || ! test -w /dev/kvm; then echo "::warning::No access to /dev/kvm, so the guest tests will be slow."; fi
-
-      - run: npm ci --no-audit --no-fund
-        env:
-          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: gondolin-Linux
-          path: ${{ runner.temp }}/unswitch-guest
-      - run: mkdir -p server/guest/build && tar -xzf "$RUNNER_TEMP/unswitch-guest/guest.tgz" -C server/guest/build
+      - uses: ./.github/actions/prepare-linux
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: disclosure-reviewer-${{ runner.os }}
@@ -345,6 +302,50 @@ jobs:
       - name: Start the production runtime with kernel isolation
         if: matrix.shard == 2
         run: node scripts/smoke-production.mjs
+
+  # The only job with the Hosted Browser image. Every other one leaves these tests out, and here none may be left out:
+  # scripts/required-tests.mjs lists them. The image is built by the installer that people get, from packages that
+  # Alpine updates. So the scheduled run always builds a new one, and only an image that passed replaces the saved one.
+  browser-linux:
+    if: (github.event_name != 'pull_request' || needs.earlier.outputs.defer_browser != 'true') && (github.event_name != 'merge_group' || needs.earlier.outputs.linux_passed != 'true')
+    needs: [earlier, guest-linux]
+    name: Hosted Browser session
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/prepare-linux
+      - name: Name the image these files build
+        id: key
+        run: echo "image=browser-image-v1-${{ runner.os }}-${{ runner.arch }}-$(node scripts/guest-cache-key.mjs browser)-" >> "$GITHUB_OUTPUT"
+      - name: Restore the newest image that passed
+        id: image
+        if: github.event_name != 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: server/guest/build-browser
+          key: ${{ steps.key.outputs.image }}${{ github.run_id }}
+          restore-keys: ${{ steps.key.outputs.image }}
+      - name: Build the image
+        if: steps.image.outputs.cache-matched-key == ''
+        run: |
+          for i in 1 2 3; do
+            if npm run build:browser-image; then exit 0; fi
+            echo "build:browser-image failed (attempt $i/3)" >&2
+            sleep 10
+          done
+          exit 1
+      - name: Run every test that needs a real session
+        timeout-minutes: 15
+        run: npm run check:required -- browser-linux
+      # Pull requests and the queue read the caches of main, so only main saves one.
+      - name: Save the image
+        if: github.ref == 'refs/heads/main' && steps.image.outputs.cache-matched-key == ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: server/guest/build-browser
+          key: ${{ steps.key.outputs.image }}${{ github.run_id }}
 
   test-windows:
     if: github.event_name != 'schedule' && needs.earlier.outputs.windows_passed != 'true'
@@ -598,23 +599,26 @@ jobs:
           ! printf '%s\n' "$entitlements" | grep -q 'com.apple.security.cs.allow-unsigned-executable-memory'
 
   # Keep the protected check names while letting each leg be retried independently.
-  # Tests may only be skipped when `earlier` found a pass on the same files. The Mac jobs and the approval check may
-  # also be skipped when it left them to the merge queue. Each check records its own pass before it reports. The
-  # queue merges as soon as the required checks report, so a record that a later job wrote could come too late for
-  # the push to main.
+  # Tests may only be skipped when `earlier` found a pass on the same files. The Mac jobs, the approval check and the
+  # Hosted Browser session may also be skipped when it left them to the merge queue. Each check records its own pass
+  # before it reports. The queue merges as soon as the required checks report, so a record that a later job wrote
+  # could come too late for the push to main.
   # Every job of a run checks out the same commit, so its tree names what they all tested. A run of only some tests
   # leaves no record, so the queue runs them all.
   linux:
     if: always() && github.event_name != 'schedule'
     name: ubuntu-24.04
-    needs: [earlier, guest-linux, test-linux, approval-regressions]
+    needs: [earlier, guest-linux, test-linux, browser-linux, approval-regressions]
     runs-on: ubuntu-latest
     steps:
       - run: |
           test "$BUILD" = success
           test "$TESTS" = success || test "$TESTS/$PASSED" = skipped/true
           test "$APPROVALS" = success || test "$APPROVALS/$DEFERRED" = skipped/true
+          test "$BROWSER" = success || test "$BROWSER/$PASSED" = skipped/true || test "$BROWSER/$BROWSER_DEFERRED" = skipped/true
         env:
+          BROWSER: ${{ needs.browser-linux.result }}
+          BROWSER_DEFERRED: ${{ needs.earlier.outputs.defer_browser }}
           APPROVALS: ${{ needs.approval-regressions.result }}
           DEFERRED: ${{ needs.earlier.outputs.defer_approval_check }}
           BUILD: ${{ needs.guest-linux.result }}
@@ -704,7 +708,7 @@ jobs:
   verdict:
     name: CI verdict
     if: always() && github.event_name != 'schedule'
-    needs: [earlier, secrets, static-analysis, approval-regressions, policy-verification, guest-linux, guest-macos, test-linux, test-windows, wsl, wsl-arm, test-macos, package-macos, linux, windows, macos]
+    needs: [earlier, secrets, static-analysis, approval-regressions, policy-verification, guest-linux, guest-macos, test-linux, browser-linux, test-windows, wsl, wsl-arm, test-macos, package-macos, linux, windows, macos]
     runs-on: ubuntu-latest
     steps:
       - name: Require every CI and release check to have succeeded
@@ -715,7 +719,7 @@ jobs:
         run: |
           const jobs = JSON.parse(process.env.RESULTS);
           const required = ["earlier", "secrets", "static-analysis", "approval-regressions", "policy-verification", "guest-linux", "guest-macos",
-            "test-linux", "test-windows", "wsl", "wsl-arm", "test-macos", "package-macos", "linux", "windows", "macos"];
+            "test-linux", "browser-linux", "test-windows", "wsl", "wsl-arm", "test-macos", "package-macos", "linux", "windows", "macos"];
           const mac = ["guest-macos", "test-macos", "package-macos", "policy-verification"];
           const found = jobs.earlier?.outputs ?? {};
           const maySkip = [
@@ -724,6 +728,8 @@ jobs:
             ...(found.macos_passed === "true" ? (process.env.EVENT === "merge_group" ? mac : ["test-macos"]) : []),
             ...(process.env.EVENT === "pull_request" && found.defer_mac === "true" ? mac : []),
             ...(process.env.EVENT === "pull_request" && found.defer_approval_check === "true" ? ["approval-regressions"] : []),
+            ...(process.env.EVENT === "pull_request" && found.defer_browser === "true" ? ["browser-linux"] : []),
+            ...(process.env.EVENT === "merge_group" && found.linux_passed === "true" ? ["browser-linux"] : []),
           ];
           const failed = required.filter(name => jobs[name]?.result !== "success" && !(maySkip.includes(name) && jobs[name]?.result === "skipped"));
           if (failed.length || Object.keys(jobs).length !== required.length) {

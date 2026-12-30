@@ -62,7 +62,7 @@ function runGondolinBuild(gondolinBin, specPath, outputDir, env, onLine) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      ["--disable-sigusr1", gondolinBin, "build", "--config", specPath, "--output", outputDir],
+      ["--disable-sigusr1", "--import", new URL("./offline-downloads.mjs", import.meta.url).href, gondolinBin, "build", "--config", specPath, "--output", outputDir],
       { env, stdio: ["ignore", "pipe", "pipe"] },
     );
     let tail = "";
