@@ -11,8 +11,8 @@ import { emailForPerson } from "../html-text.ts";
 import { save, user } from "../store/db.ts";
 import { forgetKeptMail, type KeptMail, type KeptMessage, keptAmount, keptMail, MAX_KEPT, NotKept, type Reach } from "../store/kept-mail.ts";
 import { isSealed } from "../store/sealed.ts";
-import { hostedReader } from "./hosted.ts";
-import { hostedIds, hostedStretch, type Stretch, type StretchFound } from "./hosted-mail.ts";
+import { type HostedRead, hostedReader } from "./hosted.ts";
+import { hostedIds, hostedStretch, type Stretch, type StretchFound, unreadIds } from "./hosted-mail.ts";
 import { directText, firstWords, foldersOf, refreshInbox, secretOf } from "./inbox.ts";
 import { keepFolders, mailBox } from "./mail-store.ts";
 import { lookEvery } from "./pace.ts";
@@ -168,7 +168,7 @@ const hostedMessageOf = ({ row, text }: StretchFound["mail"][number]): KeptMessa
     row: { ref: row.ref, from: row.sender, to: row.to ?? "", subject: row.subject, at: row.at ? Date.parse(row.at) : 0, ...(text?.messageId ? { messageId: text.messageId } : {}),
       ...(typeof row.files === "number" ? { files: row.files } : {}), preview },
     // An answer without a text doesn't say that there is none.
-    says: said || row.preview || "", ...(text && said ? { text } : {}), unread: !!row.unread, starred: !!row.starred,
+    says: said || row.preview || "", ...(text && said ? { text } : {}), unread: !!row.unread, starred: !!row.starred, filed: !!row.filed,
   };
 };
 
@@ -187,11 +187,12 @@ async function keepHosted(job: Job, app: "gmail" | "outlook"): Promise<void> {
     keepFolders(state, account, folders = answer.found);
   }
   const without = (folders ?? []).filter(({ role }) => role === "drafts" || role === "junk" || role === "trash").map(({ ref }) => ref);
+  const inbox = folders?.find(({ role }) => role === "inbox")?.ref;
   /** An answer can be too large to come through, so then fewer messages are asked for, and in the end one without its text. */
   const stretch = async (part: Pick<Stretch, "from" | "to">): Promise<StretchFound | undefined> => {
     for (const step of [{ limit: HOSTED_AT_ONCE }, { limit: 3 }, { limit: 1 }, { limit: 1, bare: true }]) {
       if (!goesOn(job)) return;
-      const found = await ask(read => hostedStretch(app, read, { ...part, ...step, without }));
+      const found = await ask(read => hostedStretch(app, read, { ...part, ...step, without, inbox }));
       if (found) { await kept.add(found.mail.map(hostedMessageOf)); return found; }
     }
     keeper.rest = Date.now() + REST_MS;
@@ -203,7 +204,7 @@ async function keepHosted(job: Job, app: "gmail" | "outlook"): Promise<void> {
     const first = await stretch({});
     if (!first) return;
     if (first.oldest === undefined || first.newest === undefined) { keeper.done = true; return; }
-    reach = { from: first.oldest, to: first.newest, comparedAt: Date.now(), ...(first.ended ? { whole: true } : {}) };
+    reach = { from: first.oldest, to: first.newest, comparedAt: Date.now(), sorted: true, ...(first.ended ? { whole: true } : {}) };
     await kept.checked(Date.now(), reach);
   } else if (keeper.inbox !== newest || keeper.changes !== changes) {
     const known = await kept.refs(), last = reach.to;
@@ -221,7 +222,7 @@ async function keepHosted(job: Job, app: "gmail" | "outlook"): Promise<void> {
     }
     // The newest ones say how they are marked now.
     const listed = newest ?? [], marked = (mark: "unread" | "starred") => new Set(listed.filter(item => item[mark]).map(({ ref }) => ref));
-    await kept.mark({ unread: marked("unread"), starred: marked("starred") }, listed.map(({ ref }) => ref));
+    await kept.mark({ unread: marked("unread"), starred: marked("starred"), filed: new Set() }, listed.map(({ ref }) => ref));
   }
   Object.assign(keeper, { inbox: newest, changes });
 
@@ -235,29 +236,50 @@ async function keepHosted(job: Job, app: "gmail" | "outlook"): Promise<void> {
   }
   if ((await kept.size()).count > amount + SLACK) await kept.keepNewest(amount);
   keeper.done = true;
-  if (Date.now() - (reach.comparedAt ?? 0) >= compareEvery(amount)) await compareHosted(job, app, ask, without);
+  // Mail that was kept before it was noted what is in the inbox is looked through once more.
+  if (!reach.sorted || Date.now() - (reach.comparedAt ?? 0) >= compareEvery(amount)) await compareHosted(job, app, ask, without, inbox);
 }
 
-/** Drops what is no longer in the account, as far as what is kept goes back. */
-async function compareHosted(job: Job, app: "gmail" | "outlook", ask: <T>(work: (read: ReturnType<typeof hostedReader>) => Promise<T>) => Promise<T | undefined>, without: readonly string[]) {
-  const { kept } = job, here = await kept.refs(), there = new Set<string>(), unread = new Set<string>(), starred = new Set<string>();
-  let steps: ReturnType<typeof hostedIds> | undefined, read: Parameters<typeof hostedIds>[1] | undefined, ended = false;
-  while (!ended && there.size < here.size + SLACK) {
-    if (!goesOn(job)) return;
-    // Each answer is a look of its own, and the next one goes on where the last one stopped.
-    const next = await ask(async now => { read = now; steps ??= hostedIds(app, calls => read!(calls), without); return (await steps.next()).value; });
-    if (!next) return;
+/** Drops what is no longer in the account, as far as what is kept goes back, and notes how the rest is marked now. */
+async function compareHosted(job: Job, app: "gmail" | "outlook", ask: <T>(work: (read: ReturnType<typeof hostedReader>) => Promise<T>) => Promise<T | undefined>, without: readonly string[], inbox?: string) {
+  const { kept } = job, here = await kept.refs(), there = new Set<string>(), unread = new Set<string>(), starred = new Set<string>(), filed = new Set<string>();
+  /** Each answer is a look of its own, and the next one goes on where the last one stopped. False when one of them failed. */
+  const each = async <T>(begin: (read: HostedRead) => AsyncGenerator<T, void>, take: (step: T) => boolean): Promise<boolean> => {
+    let steps: AsyncGenerator<T, void> | undefined, read: HostedRead | undefined;
+    for (;;) {
+      if (!goesOn(job)) return false;
+      const next = await ask(async now => { read = now; steps ??= begin(calls => read!(calls)); return steps.next(); });
+      if (!next) return false;
+      if (next.done || take(next.value)) return true;
+    }
+  };
+  let ended = false;
+  const all = await each(read => hostedIds(app, read, without, inbox), next => {
     for (const id of next.ids) there.add(id);
     for (const id of next.unread ?? []) unread.add(id);
     for (const id of next.starred ?? []) starred.add(id);
+    for (const id of next.filed ?? []) filed.add(id);
     ended = next.ended;
+    return ended || there.size >= here.size + SLACK;
+  });
+  if (!all) return;
+  const { reach: known } = await kept.size();
+  // An empty answer isn't believed below, so there is nothing to ask about either.
+  if (app === "gmail" && known && there.size) for (const elsewhere of [false, true]) {
+    const done = await each(read => unreadIds(read, known.from, elsewhere), ({ ids, ended }) => {
+      for (const id of ids) { unread.add(id); if (elsewhere) filed.add(id); }
+      return ended;
+    });
+    if (!done) return;
   }
   const oldest = ended ? 0 : [...here].reduce((least, [ref, at]) => there.has(ref) ? Math.min(least, at) : least, Infinity);
   // An account that lists mail on the page has some, so an empty answer waits for the next time. Believed, it would have everything read again.
   if (there.size || !mailBox(user(job.userId), job.account).inbox?.messages.length) await kept.drop([...here].filter(([ref, at]) => !there.has(ref) && at > oldest).map(([ref]) => ref));
-  if (app === "outlook") await kept.mark({ unread, starred }, there);
+  // Gmail only says which of the unread ones are filed. The others keep what is known of them.
+  await kept.mark({ unread, filed, ...(app === "outlook" ? { starred } : {}) }, app === "outlook" ? there : [...there].filter(ref => unread.has(ref)));
+  if (app === "gmail") await kept.mark({ unread }, there);
   const { reach } = await kept.size();
-  if (reach) await kept.checked(Date.now(), { ...reach, comparedAt: Date.now() } satisfies Reach);
+  if (reach) await kept.checked(Date.now(), { ...reach, comparedAt: Date.now(), sorted: true } satisfies Reach);
 }
 
 /** `seen`: where the person is. An account that costs something per request is only read where its mail is on screen. */

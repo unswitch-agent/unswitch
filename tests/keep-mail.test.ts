@@ -14,7 +14,7 @@ import { DATA_DIR, LOCAL_USER, user } from "../server/store/db.ts";
 import { keptMail } from "../server/store/kept-mail.ts";
 import { setSealingKey } from "../server/store/sealed.ts";
 import type { Chat } from "../shared/types.ts";
-import type { MailFound, MailKept, PageAccount } from "../shared/pages.ts";
+import type { MailFound, MailKept, MailUnread, PageAccount } from "../shared/pages.ts";
 import { at, body, inboxFixture, row, until } from "./helpers/inbox-page.ts";
 
 interface Mail { uid: number; says: string; from?: string; marks?: number; minute?: number }
@@ -87,6 +87,29 @@ it("follows the mailbox: new mail comes, deleted mail goes, and marks change", {
   assert.equal(f.downloads().length, looks);
 });
 
+it("finds every unread message that is kept here, also the ones the list is too short for", { timeout: 20_000 }, async t => {
+  const f = await sealed(t), inbox = many(300).map(mail => ({ ...mail, marks: mail.uid % 2 })), work: Mail[] = [{ uid: 900, says: "Filed", marks: 1, minute: 900 }];
+  const boxes = { INBOX: inbox, Work: work };
+  serve(f, boxes);
+  const { page } = await f.show([f.first]);
+  assert.deepEqual(page.sources[0]!.messages.filter(({ unread }) => unread).length, 25, "the list has the newest fifty");
+  await f.settled(301);
+  const unread = async (limit: number, more: object = {}) => (await (await f.send("pages/inbox/unread", "POST", { limit, ...more })).json() as { found: MailUnread[] }).found[0]!;
+  const looks = f.asked.length;
+  assert.deepEqual([(await unread(0)).messages, (await unread(0)).more], [[], 125], "their number alone");
+  const some = await unread(100), all = await unread(5_000);
+  assert.deepEqual([some.messages.length, some.more, some.messages[0]?.subject], [100, 25, "Dinner 249"]);
+  assert.deepEqual([all.messages.length, all.more, all.messages.every(message => message.unread)], [125, 0, true]);
+  assert.equal((await f.open(all.messages.at(-1)!.id)).message.text, "Words of n1x", "the oldest opens too");
+  assert.deepEqual((await unread(100, { account: f.first, folder: "Work" })).messages.map(({ subject }) => subject), ["Dinner 900"], "another folder has its own");
+  assert.deepEqual((await unread(100, { query: "n101x" })).messages.map(({ subject }) => subject), ["Dinner 101"]);
+  assert.deepEqual((await unread(100, { query: "n102x" })).messages, [], "one that was read is not unread");
+  assert.equal(f.asked.length, looks, "nothing went to the mail server");
+  f.answers(() => ({ note: "ok" }));
+  assert.equal((await f.send("pages/inbox/changes", "POST", { account: f.first, do: "read", refs: [all.messages.at(-1)!.ref] })).status, 200);
+  assert.equal((await unread(0)).more, 124, "marking one as read counts at once");
+});
+
 it("counts a message once where one folder holds everything", { timeout: 20_000 }, async t => {
   const f = await sealed(t), inbox = many(3), all: Mail[] = [{ uid: 50, says: "Filed away", minute: 0 }, ...inbox.map(mail => ({ ...mail, uid: mail.uid + 100, minute: mail.uid }))];
   serve(f, { INBOX: inbox, "[Gmail]/All Mail": all, Label: [{ uid: 9, says: "Filed away" }] }, { "[Gmail]/All Mail": "\\All" });
@@ -128,16 +151,16 @@ it("reads no more of Gmail and Outlook than the person asked for, ten messages t
   const f = await sealed(t), account: PageAccount = { app: "gmail", accountId: "ca_gmail_primary" }, sent: Record<string, unknown>[] = [];
   f.broker.vault.writeBlob("composio:oauth", { brokerEnrollment: "fixture" });
   t.after(() => f.broker.vault.writeBlob("composio:oauth", undefined));
-  const start = at / 1_000, mail = Array.from({ length: 64 }, (_, index) => ({ id: `msg_fixture_${index}`, seconds: start - index * 60 }));
+  const start = at / 1_000, mail: { id: string; seconds: number; labels?: string[] }[] = Array.from({ length: 64 }, (_, index) => ({ id: `msg_fixture_${index}`, seconds: start - index * 60, ...(index === 60 ? { labels: ["INBOX", "UNREAD"] } : index === 61 ? { labels: ["UNREAD"] } : {}) }));
   const composio = f.broker.broker["composio"];
   let silent = false;
   t.mock.method(composio, "composioListTools", async () => [{ name: "COMPOSIO_MULTI_EXECUTE_TOOL", inputSchema: { type: "object", properties: { tools: { type: "array", items: { type: "object", properties: { tool_slug: { type: "string" }, arguments: { type: "object" }, account: { type: "string" } } } } } } }]);
   t.mock.method(composio, "composioCallTool", async (_name: string, { tools }: { tools: { tool_slug: string; arguments: Record<string, unknown> }[] }) => {
     const results = tools.map(({ tool_slug, arguments: args }, index) => {
       sent.push({ tool_slug, ...args });
-      if (args.ids_only) return { index, tool_slug, response: { successful: true, data: { messages: silent ? [] : mail.map(({ id }) => ({ messageId: id })) } } };
+      if (args.ids_only) return { index, tool_slug, response: { successful: true, data: { messages: silent ? [] : mail.filter(({ labels = ["INBOX"] }) => { const asked = String(args.query); return !asked.includes("is:unread") || labels.includes("UNREAD") && labels.includes("INBOX") === !asked.includes("-in:inbox"); }).map(({ id }) => ({ messageId: id })) } } };
       const query = String(args.query ?? ""), after = Number(/after:(\d+)/.exec(query)?.[1] ?? 0), before = Number(/before:(\d+)/.exec(query)?.[1] ?? Infinity);
-      const messages = mail.filter(item => item.seconds > after && item.seconds < before).slice(0, Number(args.max_results)).map(({ id, seconds }) => ({ messageId: id, sender: "Ana <ana@example.test>", subject: "Hello " + id, messageTimestamp: new Date(seconds * 1_000).toISOString(), labelIds: ["INBOX"],
+      const messages = mail.filter(item => item.seconds > after && item.seconds < before).slice(0, Number(args.max_results)).map(({ id, seconds, labels = ["INBOX"] }) => ({ messageId: id, sender: "Ana <ana@example.test>", subject: "Hello " + id, messageTimestamp: new Date(seconds * 1_000).toISOString(), labelIds: labels,
         payload: { mimeType: "text/plain", headers: [], body: { data: Buffer.from("Inside " + id).toString("base64url") } } }));
       return { index, tool_slug, response: { successful: true, data: { messages } } };
     });
@@ -157,6 +180,8 @@ it("reads no more of Gmail and Outlook than the person asked for, ten messages t
   assert.ok(sent.length <= 8, `64 messages took ${sent.length} requests`);
   assert.ok(sent.every(args => args.max_results === 10 && args.verbose === true && args.include_payload === true && args.include_spam_trash === false), JSON.stringify(sent[0]));
   assert.deepEqual((await f.search("inside msg_fixture_63")).map(({ subject }) => subject), ["Hello msg_fixture_63"]);
+  const unread = async (query = "") => { const { found: [found] } = await (await f.send("pages/inbox/unread", "POST", { limit: 100, query })).json() as { found: MailUnread[] }; return found!.messages.map(({ ref }) => ref); };
+  assert.deepEqual([await unread(), await unread("inside")], [["msg_fixture_60"], ["msg_fixture_60", "msg_fixture_61"]], "the inbox leaves out what was filed, and a search finds it");
   // One new message is one request, and what is here already isn't read again.
   sent.length = 0;
   mail.unshift({ id: "msg_fixture_new", seconds: start + 60 });
@@ -166,7 +191,7 @@ it("reads no more of Gmail and Outlook than the person asked for, ten messages t
 
   // Mail that was deleted elsewhere is looked for once a day, with one request for up to 500 messages.
   const store = keptMail(state, account), yesterday = async () => { const { reach } = await store.size(); assert.ok(reach); await store.checked(Date.now(), { ...reach, comparedAt: Date.now() - 25 * 3_600_000 }); };
-  const compared = () => sent.filter(({ ids_only }) => ids_only).length, count = async () => (await store.size()).count;
+  const compared = () => sent.filter(({ ids_only, query }) => ids_only && !String(query).includes("is:unread")).length, count = async () => (await store.size()).count;
   /** A round that is under way already, as after a look, makes the next call do nothing. */
   const rounds = async (done: () => Promise<boolean>) => { for (let turn = 0; turn < 200 && !await done(); turn++) { await keepUp(LOCAL_USER); await new Promise(resolve => setTimeout(resolve, 5)); } };
   mail.splice(20, 2);
@@ -179,12 +204,17 @@ it("reads no more of Gmail and Outlook than the person asked for, ten messages t
   await rounds(async () => compared() > 0);
   assert.deepEqual([compared(), await count()], [1, 65], "an empty answer isn't believed while the page lists mail");
   silent = false;
+  Object.assign(mail.find(({ id }) => id === "msg_fixture_60")!, { labels: ["INBOX"] });
+  Object.assign(mail.find(({ id }) => id === "msg_fixture_61")!, { labels: ["INBOX", "UNREAD"] });
+  Object.assign(mail.find(({ id }) => id === "msg_fixture_62")!, { labels: ["UNREAD"] });
   turns = 0;
   await rounds(async () => ++turns > 10);
   assert.equal(compared(), 1, "and it isn't asked again right away");
   await yesterday();
   await rounds(async () => await count() < 65);
   assert.deepEqual([compared(), await count()], [2, 63]);
+  await rounds(async () => (await unread()).includes("msg_fixture_61"));
+  assert.deepEqual([await unread(), await unread("inside")], [["msg_fixture_61"], ["msg_fixture_61", "msg_fixture_62"]], "what was read, or moved, elsewhere is noted too");
   assert.deepEqual(await f.search("inside msg_fixture_19"), [], "what is gone is not found either");
   turns = 0;
   await rounds(async () => ++turns > 10);

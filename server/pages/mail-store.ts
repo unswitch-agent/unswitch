@@ -3,7 +3,7 @@
 // stays only as long as its message is in a list, so what leaves the mailbox leaves this computer too. The mail that is kept
 // to be searched is in kept-mail.ts. It follows the same changes and goes away at the same moments.
 import { isRecord } from "../../shared/record.ts";
-import { afterChange, changesFolder, type MailChange } from "../../shared/page-changes.ts";
+import { afterChange, changesFolder, changesInbox, type MailChange } from "../../shared/page-changes.ts";
 import { type FolderPage, type InboxSource, isFreeToRead, type MailFolder, type PageAccount, type PageMessage } from "../../shared/pages.ts";
 import { foldSearchText } from "../../shared/skill-categories.ts";
 import { emailForPerson } from "../html-text.ts";
@@ -102,7 +102,8 @@ export const keepFolders = (state: UserState, account: PageAccount, folders: Mai
 /** The one that was used last goes to the end, so it is the last to be dropped. Without a folder it is what a search found. */
 export function keepList(state: UserState, account: PageAccount, folder: string | null, page: FolderPage) {
   keepMail(state, account, box => {
-    if (folder === null) { box.searches = [...box.searches, page].slice(-MAX_SEARCHES); return; }
+    if (folder === null) { const same = (list: FolderPage) => list.messages.length === page.messages.length && list.messages.every(({ id }, at) => id === page.messages[at]?.id);
+      box.searches = [...box.searches.filter(list => !same(list)), page].slice(-MAX_SEARCHES); return; }
     box.lists.delete(folder);
     box.lists.set(folder, page);
   }, folder === null);
@@ -122,7 +123,8 @@ export function followInLists(state: UserState, change: MailChange) {
   });
   const kept = keptMail(state, change.account), refs = new Set(change.refs);
   // A message that Gmail files elsewhere stays what it was. On a mail server it is another one in its new folder.
-  const follows = stays ? kept.mark({ unread: change.do === "unread" ? refs : new Set() }, refs) : change.do === "trash" || isFreeToRead(change.account.app) ? kept.drop(refs) : undefined;
+  const follows = stays ? kept.mark({ unread: change.do === "unread" ? refs : new Set() }, refs) : change.do === "trash" || isFreeToRead(change.account.app) ? kept.drop(refs)
+    : changesInbox(change) || change.to === "INBOX" ? kept.mark({ filed: change.to === "INBOX" ? new Set() : refs }, refs) : undefined;
   follows?.catch(() => console.warn("A change did not reach the mail that is kept."));
 }
 

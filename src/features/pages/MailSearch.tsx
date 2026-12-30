@@ -2,6 +2,7 @@
 // looks through the accounts, or the folder that is open.
 import type { InboxMessage } from "@unswitch/cards/tiles";
 import { Search, X } from "lucide-react";
+import { afterChange, type MailChange } from "@shared/page-changes";
 import { type MailFound, MAX_MAIL_QUERY, type PageAccount, type PageMessage, pageMessages, sameLetter, samePageAccount } from "@shared/pages";
 import { Button, IconButton, Spinner, TextInput } from "@/design/ui";
 import type { ShownAccount } from "./pageAccounts";
@@ -38,6 +39,9 @@ export function together(first: readonly Row[], second: readonly Row[]): Row[] {
   const when = ({ message }: Row) => message.at ? Date.parse(message.at) : 0;
   return [...first, ...second.filter(row => !ids.has(row.message.id) && !names.has(nameOf(row)))].sort((a, b) => when(b) - when(a));
 }
+
+/** Rows as they are after a change. */
+export const followed = (rows: readonly Row[], change: MailChange): Row[] => rows.flatMap(row => !samePageAccount(row.account, change.account) ? row : afterChange([row.message], change).map(message => ({ ...row, message })));
 
 /** `near`: how many were found without asking an account. */
 export function MailSearch({ query, folder, onType, onLook, found, near }: { query: string; folder: boolean; onType: (query: string) => void; onLook: (query: string) => void; found?: Found; near?: number }) {

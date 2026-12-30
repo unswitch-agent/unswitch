@@ -2,10 +2,10 @@
 // mail. Every change is one signed click. The list follows at once, and is read again when the account says no. What arrives
 // meanwhile never closes the open message, moves the rows under the pointer or takes back what the person just did.
 import type { InboxMessage, TileContentMap } from "@unswitch/cards/tiles";
-import { TileView } from "@unswitch/cards/tiles/react";
+import { type InboxFilter, TileView } from "@unswitch/cards/tiles/react";
 import { Archive, FolderInput, Forward, type LucideIcon, Mail, MailOpen, PenLine, RefreshCw, Reply, ReplyAll, Trash2 } from "lucide-react";
 import { type ButtonHTMLAttributes, type KeyboardEvent, Suspense, use, useRef, useState } from "react";
-import { afterChange, changesFolder, type MailChange, readMailRef } from "@shared/page-changes";
+import { afterChange, changesFolder, type MailChange, MAX_CHANGED, readMailRef } from "@shared/page-changes";
 import { accountOnly, type FolderPage, forwardsFiles, MAIL_ACTIONS, type MailAction, mailActions, type MailFolder, type OpenMessage, type PageAccount, type PageMessage, samePageAccount } from "@shared/pages";
 import type { DraftWords, ScreenAnswer } from "@shared/screen";
 import { Button, IconButton, Notice, Spinner } from "@/design/ui";
@@ -20,7 +20,7 @@ import { useEachLook } from "./livePages";
 import { answerDraft, answerTo, forwardDraft, type MailDraft } from "./mailDraft";
 import { MailEditor } from "./MailEditor";
 import { accountKey, FolderMenu, folderName, type Folders, type MailPlace, MoveMenu, useFolders } from "./MailFolders";
-import { type Found, foundRows, MailSearch, matching, type Row, together } from "./MailSearch";
+import { type Found, foundRows, MailSearch, matching, followed, type Row, together } from "./MailSearch";
 import { MessageText } from "./MessageText";
 import { KeptHere, PageAccounts } from "./PageSources";
 import { readMessage } from "./openMessages";
@@ -31,6 +31,7 @@ import { Steady } from "./Steady";
 import { askForMail, changeMail, useInbox } from "./underway";
 import { addressesOf } from "./people";
 import { usePageT } from "./usePageT";
+import { useTold, useUnread } from "./useUnread";
 import "./pages.css";
 
 type Change = (action: MailAction, rows: readonly Row[], to?: MailFolder) => void;
@@ -41,10 +42,7 @@ const RECENT = 60_000;
 /** The pause after a letter before the mail on this computer is searched. */
 const PAUSE = 150;
 
-/** Rows as they are after a change. */
-const followed = (rows: readonly Row[], change: MailChange): Row[] => rows.flatMap(row => !samePageAccount(row.account, change.account) ? row : afterChange([row.message], change).map(message => ({ ...row, message })));
-
-/** The same messages as one change for each account. */
+/** The same messages as changes, each for one account and no larger than one may be. */
 function byAccount(rows: readonly Row[]): [PageAccount, string[]][] {
   const found = new Map<string, [PageAccount, string[]]>();
   for (const { account, message } of rows) {
@@ -53,7 +51,7 @@ function byAccount(rows: readonly Row[]): [PageAccount, string[]][] {
     if (known) known[1].push(message.ref);
     else found.set(key, [account, [message.ref]]);
   }
-  return [...found.values()];
+  return [...found.values()].flatMap(([account, refs]) => Array.from({ length: Math.ceil(refs.length / MAX_CHANGED) }, (_, part): [PageAccount, string[]] => [account, refs.slice(part * MAX_CHANGED, (part + 1) * MAX_CHANGED)]));
 }
 
 /** A search also finds what was filed away before. */
@@ -122,6 +120,7 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
   const [found, setFound] = useState<Found | undefined>(() => linked && foundRows(linked.found, accounts));
   /** What is kept on this computer and holds the words in the search field. */
   const [near, setNear] = useState<{ query: string; rows: Row[] }>();
+  const [filter, setFilter] = useState<InboxFilter>();
   const [writing, setWriting] = useState<{ draft: MailDraft; title: string; say?: DraftWords }>();
   const turn = useRef(0), search = useRef(0), root = useRef<HTMLDivElement>(null);
   /** What is on screen now, for an answer or an undo that comes later. */
@@ -141,6 +140,16 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
   let messages: readonly InboxMessage[] = found ? inOrder(found.rows) : nearby.length ? withNear(matching(listed, query), nearby) : matching(listed, query);
   const shown = messages.length;
   for (const row of nearby) if (!rows.has(row.message.id)) rows.set(row.message.id, row);
+  const narrowed = filter === "unread";
+  const unread = useUnread({ words: query.trim(), place, narrowed, accounts, list: place ? listing?.messages : content.messages }), { rest } = unread;
+  const withRest = rest ? together(messages.flatMap(({ id }) => rows.get(id) ?? []), rest.rows) : undefined;
+  // It counts what the filter will show, so the number stays when it is pressed.
+  const unreadCount = (withRest ? withRest.map(row => row.message) : messages).filter(message => message.unread).length + (rest?.more ?? 0);
+  if (narrowed && withRest) {
+    for (const row of withRest) if (!rows.has(row.message.id)) rows.set(row.message.id, row);
+    messages = inOrder(withRest);
+  }
+  const inView = narrowed ? messages.filter(message => message.unread) : undefined;
   const open = rows.get(focus.picked ?? ""), left = reading.current;
   if (open) reading.current = { row: open, index: messages.findIndex(({ id }) => id === focus.picked) };
   else if (left && left.row.message.id === focus.picked && left.index >= 0) {
@@ -239,7 +248,16 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
       onFocus({ folder: results(words, inOrder(next.rows)) });
     });
   };
+  /** The page's message box is about what is in view, so it follows the filter. */
+  useTold(inView, focus.folder?.messages, messages => onFocus({ folder: { name: query.trim() ? t("mail.results", { query: query.trim() }) : place ? folderName(place.folder, t) : t("folder.inbox"), messages } }));
+  const narrow = (to: InboxFilter | undefined) => {
+    setFilter(to);
+    const words = query.trim();
+    // Ticks on rows that are now out of sight would be acted on by surprise.
+    onFocus({ chosen: [], folder: found ? results(words, inOrder(found.rows)) : words ? results(words, nearby.length ? withNear(matching(listed, words), nearby) : matching(listed, words)) : place && { name: folderName(place.folder, t), messages: listing?.messages ?? [] } });
+  };
   const go = (to?: MailPlace) => {
+    setFilter(undefined);
     turn.current++;
     search.current++;
     reading.current = undefined;
@@ -257,6 +275,7 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
   /** The inbox follows by itself, see underway.ts. */
   const follow = (changes: readonly MailChange[]) => {
     setNear(was => was && { ...was, rows: changes.reduce(followRows, was.rows) });
+    unread.follow(changes);
     if (found) {
       const next = changes.reduce(followed, found.rows);
       setFound({ ...found, rows: [...next] });
@@ -297,6 +316,7 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
     const here = sameSession();
     void Promise.all(changes.map(changeMail)).then(done => {
       if (!here()) return;
+      unread.again();
       // Only when all of it can come back. Some servers don't say where a message went.
       const back = done.every(answer => answer.undo) ? done.flatMap(answer => answer.undo ?? []) : [];
       if (gone) toast(t(`mail.done.${action}`, { count: list.length, ...(to ? { folder: folderName(to, t) } : {}) }), "ok", back.length ? { run: () => void takeBack(back) } : undefined);
@@ -390,7 +410,7 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
   return (
     <div ref={root} onKeyDown={keys}>
       {place && listing?.problem && <Notice tone="warn" className="mb-3 max-w-3xl" action={<Button size="sm" loading={checking} onClick={() => void read(place)}>{app("common.tryAgain")}</Button>}>{t(listing.messages.length ? "mail.folderOld" : "mail.folderFailed", { folder: name ?? "" })}</Notice>}
-      <Steady key={place ? `${accountKey(place.account)} ${place.folder.ref}` : "inbox"} within={root} rows="[data-message]"><TileView content={{ type: "inbox", messages: [...messages] }} view={view} onView={onView} tools={tools}
+      <Steady key={place ? `${accountKey(place.account)} ${place.folder.ref}` : "inbox"} within={root} rows="[data-message]"><TileView content={{ type: "inbox", messages: [...messages] }} view={view} onView={onView} onFilter={narrow} counts={{ unread: unreadCount }} tools={tools}
         empty={query.trim() || place ? nothing || "" : undefined}
         open={linked?.id} chosen={chosen} onChosen={accounts.length ? ids => onFocus({ chosen: ids }) : undefined} onPick={picked => onFocus({ picked })}
         chosenActions={<div><div role="group" aria-label={t("mail.actionsChosen")} className="mail-acts"><Actions look="words" rows={ticked} allows={allows} folder={place?.folder} folders={folders} onChange={change} /><SkillsHere bar kind="messages" items={picked(ticked)} /></div>{limits(ticked)}</div>}
@@ -412,7 +432,8 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
             </div>
           );
         }} /></Steady>
-      {place && !query.trim() && listing?.partial && <p className="mt-4 text-sm text-ink-3">{t("mail.folderPartial", { count: listing.messages.length })}</p>}
+      {place && !narrowed && !query.trim() && listing?.partial && <p className="mt-4 text-sm text-ink-3">{t("mail.folderPartial", { count: listing.messages.length })}</p>}
+      {narrowed && !!rest?.more && <Button className="mt-4 min-h-11" onClick={unread.showMore}>{t("mail.unreadMore", { count: rest.more })}</Button>}
       {!place && !query.trim() && <KeptHere />}
       {writing && <MailEditor key={writing.draft.key} {...writing} accounts={senders} onClose={() => setWriting(undefined)} />}
     </div>
