@@ -7,8 +7,8 @@ import { type HostedRead, list, type Row, text } from "./hosted.ts";
 import type { MailText } from "../store/kept-mail.ts";
 
 type HostedMailApp = Extract<MailApp, "gmail" | "outlook">;
-/** One message as its account lists it. `sender` and `to` may be a name, an address, or both. */
-export interface MailRow extends Pick<InboxMessage, "at" | "files" | "preview" | "starred" | "unread"> { ref: string; sender: string; subject: string; to?: string }
+/** One message as its account lists it. `filed`: it is somewhere else than in the inbox. `sender` and `to` may be a name, an address, or both. */
+export interface MailRow extends Pick<InboxMessage, "at" | "files" | "preview" | "starred" | "unread"> { ref: string; sender: string; subject: string; to?: string; filed?: boolean }
 
 const incomplete = () => new Error("The mailbox did not answer completely.");
 const moment = (value: unknown) => {
@@ -35,7 +35,7 @@ const gmailId = (row: Row) => text(row.messageId) || text(row.id);
 function gmailRow(row: Row): MailRow[] {
   const ref = gmailId(row), labels: unknown = row.labelIds, files = list(row, "attachmentList")?.length;
   return ref ? [{ ref, sender: text(row.sender), to: text(row.to), subject: text(row.subject), at: moment(row.messageTimestamp ?? row.internalDate),
-    ...(Array.isArray(labels) ? { unread: labels.includes("UNREAD"), starred: labels.includes("STARRED") } : {}), ...(files ? { files } : {}), preview: text(record(row.preview)?.body) || text(row.snippet) }] : [];
+    ...(Array.isArray(labels) ? { unread: labels.includes("UNREAD"), starred: labels.includes("STARRED"), ...(labels.includes("INBOX") ? {} : { filed: true }) } : {}), ...(files ? { files } : {}), preview: text(record(row.preview)?.body) || text(row.snippet) }] : [];
 }
 
 const OUTLOOK_FIELDS = ["id", "subject", "from", "receivedDateTime", "isRead", "isDraft", "bodyPreview", "hasAttachments", "flag"];
@@ -105,14 +105,16 @@ export async function hostedMessage(app: HostedMailApp, read: HostedRead, id: st
   return outlookText(data);
 }
 
+const isFiled = (row: Row, inbox?: string) => !!inbox && text(row.parentFolderId) !== inbox;
+
 /** Everything but what a person put away: drafts, junk and deleted mail. Gmail leaves the last two out by itself. */
 const GMAIL_KEPT = "-in:drafts -in:chats";
-/** `from` and `to` are in seconds, and count too. `bare`: without what the messages say. `without`: folders to leave out. */
-export interface Stretch { from?: number; to?: number; limit: number; bare?: boolean; without: readonly string[] }
+/** `from` and `to` are in seconds, and count too. `bare`: without what the messages say. `without`: folders to leave out. `inbox`: which folder that is, for Outlook. */
+export interface Stretch { from?: number; to?: number; limit: number; bare?: boolean; without: readonly string[]; inbox?: string }
 export interface StretchFound { mail: { row: MailRow; text?: MailText }[]; oldest?: number; newest?: number; ended: boolean }
 
 /** The newest messages between two moments, in one request. */
-export async function hostedStretch(app: HostedMailApp, read: HostedRead, { from, to, limit, bare = false, without }: Stretch): Promise<StretchFound> {
+export async function hostedStretch(app: HostedMailApp, read: HostedRead, { from, to, limit, bare = false, without, inbox }: Stretch): Promise<StretchFound> {
   if (app === "gmail") {
     // Gmail reads a number as seconds. Neither moment counts for it, so each is one further out.
     const query = [GMAIL_KEPT, from === undefined ? "" : `after:${from - 1}`, to === undefined ? "" : `before:${to + 1}`].filter(Boolean).join(" ");
@@ -129,7 +131,7 @@ export async function hostedStretch(app: HostedMailApp, read: HostedRead, { from
     select: [...OUTLOOK_FIELDS, "toRecipients", "parentFolderId", ...(bare ? [] : ["ccRecipients", "replyTo", "internetMessageId", "body"])] } }]);
   const rows = list(data, "value", "messages");
   if (!rows) throw incomplete();
-  const mail = rows.filter(row => !without.includes(text(row.parentFolderId))).flatMap(row => outlookRow(row).map(item => ({ row: item, ...(bare ? {} : { text: outlookText(row) }) })));
+  const mail = rows.filter(row => !without.includes(text(row.parentFolderId))).flatMap(row => outlookRow(row).map(item => ({ row: { ...item, ...(isFiled(row, inbox) ? { filed: true } : {}) }, ...(bare ? {} : { text: outlookText(row) }) })));
   return { mail, ...ends(rows.map(row => ({ at: moment(row.receivedDateTime) }))), ended: rows.length < limit };
 }
 function ends(rows: readonly Pick<MailRow, "at">[]) {
@@ -139,19 +141,24 @@ function ends(rows: readonly Pick<MailRow, "at">[]) {
 
 const IDS_AT_ONCE = 500;
 /** Which messages are still there and how they are marked, newest first and without what is in them. Each answer is one step. */
-export async function* hostedIds(app: HostedMailApp, read: HostedRead, without: readonly string[]): AsyncGenerator<{ ids: string[]; unread?: string[]; starred?: string[]; ended: boolean }> {
+export async function* hostedIds(app: HostedMailApp, read: HostedRead, without: readonly string[], inbox?: string): AsyncGenerator<{ ids: string[]; unread?: string[]; starred?: string[]; filed?: string[]; ended: boolean }, void> {
   if (app === "outlook") {
     for (let skip = 0; ; skip += IDS_AT_ONCE) {
       const [data = {}] = await read([{ slug: "OUTLOOK_LIST_MESSAGES", args: { user_id: "me", folder: "allfolders", top: IDS_AT_ONCE, skip, orderby: ["receivedDateTime desc"], select: ["id", "isRead", "isDraft", "flag", "parentFolderId"] } }]);
       const rows = list(data, "value", "messages");
       if (!rows) throw incomplete();
-      const there = rows.filter(row => !without.includes(text(row.parentFolderId))).flatMap(outlookRow), ids = (some: MailRow[]) => some.map(({ ref }) => ref);
-      yield { ids: ids(there), unread: ids(there.filter(row => row.unread)), starred: ids(there.filter(row => row.starred)), ended: rows.length < IDS_AT_ONCE };
+      const there = rows.filter(row => !without.includes(text(row.parentFolderId))).flatMap(row => outlookRow(row).map(item => ({ ...item, filed: isFiled(row, inbox) }))), ids = (some: MailRow[]) => some.map(({ ref }) => ref);
+      yield { ids: ids(there), unread: ids(there.filter(row => row.unread)), starred: ids(there.filter(row => row.starred)), ...(inbox ? { filed: ids(there.filter(row => row.filed)) } : {}), ended: rows.length < IDS_AT_ONCE };
       if (rows.length < IDS_AT_ONCE) return;
     }
   }
+  yield* gmailIds(read, GMAIL_KEPT);
+}
+/** Unread Gmail messages since a moment, in the inbox or `filed` elsewhere. A list of IDs doesn't say how each one is marked, so it is asked for. */
+export const unreadIds = (read: HostedRead, since: number, filed: boolean) => gmailIds(read, `${GMAIL_KEPT} is:unread ${filed ? "-in:inbox" : "in:inbox"} after:${since - 1}`);
+async function* gmailIds(read: HostedRead, query: string): AsyncGenerator<{ ids: string[]; ended: boolean }, void> {
   for (let token = ""; ;) {
-    const [data = {}] = await read([{ slug: "GMAIL_FETCH_EMAILS", args: { user_id: "me", query: GMAIL_KEPT, max_results: IDS_AT_ONCE, ids_only: true, include_spam_trash: false, ...(token ? { page_token: token } : {}) } }]);
+    const [data = {}] = await read([{ slug: "GMAIL_FETCH_EMAILS", args: { user_id: "me", query, max_results: IDS_AT_ONCE, ids_only: true, include_spam_trash: false, ...(token ? { page_token: token } : {}) } }]);
     const rows = list(data, "messages");
     if (!rows) throw incomplete();
     token = text(data.nextPageToken);

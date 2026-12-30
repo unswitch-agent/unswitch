@@ -71,6 +71,7 @@ export const pagesPtBR = {
   "mail.searchMissed": "Não foi possível buscar em {names}.",
   "mail.searchFailed": "Não foi possível buscar nos seus e-mails. Tente de novo.",
   "mail.foundNear": { one: "{count} encontrada neste computador. Pressione Enter para buscar mais antigas.", other: "{count} encontradas neste computador. Pressione Enter para buscar mais antigas." },
+  "mail.unreadMore": { one: "Mostrar mais {count} não lida", other: "Mostrar mais das outras {count} não lidas" },
   "mail.keep.title": "Manter neste computador",
   "mail.keep.body": "A busca encontra palavras dentro destas mensagens na hora, mesmo sem conexão.",
   "mail.keep.listOnly": "Só a lista fica aqui, com o texto das mensagens que você abriu.",

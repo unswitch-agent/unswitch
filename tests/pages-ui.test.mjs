@@ -1058,6 +1058,35 @@ describe("the Inbox page", () => {
     await until(() => main().includes("Nothing on this computer matches"), "it says so");
   });
 
+  it("filters by unread through everything on this computer, not only the list", async t => {
+    const old = Array.from({ length: 60 }, (_, index) => at(`spring-${index}`, "Bo", `From spring ${index}`, { unread: true, at: new Date(now - (index + 48) * hour).toISOString() }));
+    let left = 7;
+    const unread = t.mock.method(pageApi, "unread", async (query, limit) => ({ found: [{ ...known("imap-mail"), messages: query ? old.slice(0, 1) : limit ? old : [], more: query ? 0 : limit > 200 ? 0 : limit ? left : old.length + left }] }));
+    const change = t.mock.method(pageApi, "changeMail", async () => ({ ok: true, revision: 1 }));
+    await mailbox(t, [at("read-1", "Ana", "Dinner"), at("read-2", "Rui", "Invoice")]);
+    const chip = () => all("#main button").find(node => /^Unread\d/.test(node.textContent)), shown = () => all("#main [data-message]").length;
+    await until(() => chip()?.textContent === "Unread67", "the number is there although nothing in the list is unread");
+    assert.deepEqual([shown(), unread.mock.calls.at(-1).arguments[1]], [2, 0], "the list itself stays as it was");
+    await act(async () => chip().click());
+    await until(() => shown() === 60, "the older ones come in");
+    assert.deepEqual([chip().textContent, main().includes("Dinner")], ["Unread67", false]);
+    assert.equal(here(".composer-about").textContent.includes("60 messages"), true, "a chat is about what is in view");
+    await press("Show more of the other 7 unread");
+    await until(() => unread.mock.calls.at(-1).arguments[1] === 400, "more can be asked for");
+    left = 0;
+    // One change takes fifty messages, so sixty are two.
+    await act(async () => named("Choose all").click());
+    await press("Mark read");
+    assert.deepEqual(change.mock.calls.map(({ arguments: [{ do: action, refs }] }) => [action, refs.length]), [["read", 50], ["read", 10]]);
+    await type($('#main input[aria-label="Search mail"]'), "spring");
+    await until(() => unread.mock.calls.at(-1).arguments[0] === "spring", "the words narrow it too");
+    await until(() => shown() === 1, "one is left");
+    await act(async () => chip().click());
+    await type($('#main input[aria-label="Search mail"]'), "");
+    await until(() => main().includes("Dinner"), "the whole list is back");
+    assert.equal(shown(), 2);
+  });
+
   it("keeps a message that is only in the list when its account can't be searched, unless it is deleted meanwhile", async t => {
     let answer;
     t.mock.method(pageApi, "searchKept", async () => ({ found: [{ ...known("gmail"), messages: [] }] }));

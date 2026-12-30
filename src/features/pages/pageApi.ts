@@ -1,7 +1,7 @@
 // What the Calendar, Inbox and Tasks pages ask the app for beyond looking. Each change is signed on its own, and the vault
 // lets exactly that one through.
 import type { EventChange, MailAnswer, MailChange, OutgoingMail } from "@shared/page-changes";
-import type { CalendarPage, EventDetails, FolderPage, KeepAmount, MailFolder, MailFound, MailKept, OpenMessage, PageAccount, TaskChanged, TaskPlace, TasksPage } from "@shared/pages";
+import type { CalendarPage, EventDetails, FolderPage, KeepAmount, MailFolder, MailFound, MailKept, MailUnread, OpenMessage, PageAccount, TaskChanged, TaskPlace, TasksPage } from "@shared/pages";
 import { ApiError, apiFetch, apiRequest } from "@/lib/api";
 import type { PageT } from "./usePageT";
 
@@ -22,6 +22,8 @@ export const pageApi = {
   search: (query: string, place?: { account: PageAccount; folder: string }) => apiRequest<{ found: MailFound[] }>("POST", "/pages/inbox/search", { query, ...place }),
   /** The same, only in the mail that is kept on this computer. */
   searchKept: (query: string, place?: { account: PageAccount; folder: string }) => apiRequest<{ found: MailFound[] }>("POST", "/pages/inbox/search", { query, kept: true, ...place }),
+  /** Unread mail that is kept on this computer beyond the list, with up to `limit` rows of each account. */
+  unread: (query: string, limit: number, place?: { account: PageAccount; folder: string }) => apiRequest<{ found: MailUnread[] }>("POST", "/pages/inbox/unread", { query, limit, ...place }),
   kept: () => apiRequest<{ kept: MailKept[] }>("GET", "/pages/inbox/kept"),
   keep: (account: PageAccount, amount: KeepAmount) => apiRequest<{ kept: MailKept[] }>("PUT", "/pages/inbox/kept", { account, amount }),
   /** The email behind a task or an event. */
