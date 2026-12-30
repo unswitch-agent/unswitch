@@ -51,12 +51,19 @@ function guests(t: TestContext, names: string[], startMs: (name: string, start: 
     _setBrokerClientForTest(previous);
     far.destroy();
   });
-  // Shorten the wait of a turn. The limits for a connection stay as they are.
-  const timeout = AbortSignal.timeout;
-  t.mock.method(AbortSignal, "timeout", (ms: number) => timeout.call(AbortSignal, ms === 5_000 ? 100 : ms));
   return { running, starts, peak: () => peak,
     tools: async (permission?: AbortSignal) => (await customMcpToolSpecs(LOCAL_USER, undefined, permission && (() => permission))).map(spec => spec.label),
     server: () => state.mcpServers[0]! };
+}
+
+/**
+ * Makes a turn wait 100 ms instead of 5 seconds, for tests whose guest takes longer than the turn.
+ * Tests that need every guest to connect must keep the real wait, or they fail on a slow machine.
+ * The limits for a connection stay as they are.
+ */
+function shortenTurn(t: TestContext) {
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => timeout.call(AbortSignal, ms === 5_000 ? 100 : ms));
 }
 
 describe("custom MCP servers that run in a guest", { timeout: 20_000 }, () => {
@@ -89,6 +96,7 @@ describe("custom MCP servers that run in a guest", { timeout: 20_000 }, () => {
   });
 
   it("lets a slow guest finish starting, so its tools are there for the next message", async t => {
+    shortenTurn(t);
     const fixture = guests(t, ["slow"], () => 300);
     assert.deepEqual(await fixture.tools(), []);
     assert.equal(fixture.server().lastError, undefined);
@@ -98,6 +106,7 @@ describe("custom MCP servers that run in a guest", { timeout: 20_000 }, () => {
   });
 
   it("stops a guest that is still starting when its permission ends", async t => {
+    shortenTurn(t);
     const fixture = guests(t, ["slow"], () => 300);
     const permission = new AbortController();
     assert.deepEqual(await fixture.tools(permission.signal), []);
@@ -109,6 +118,7 @@ describe("custom MCP servers that run in a guest", { timeout: 20_000 }, () => {
   });
 
   it("still reports a slow guest that fails and waits before starting it again", async t => {
+    shortenTurn(t);
     const fixture = guests(t, ["broken"], () => "fails");
     assert.deepEqual(await fixture.tools(), []);
     await wait(200);
