@@ -9,7 +9,7 @@ import { pictureKind } from "../files/picture-kind.ts";
 import { refreshCalendar } from "../pages/calendar.ts";
 import { changeEvent } from "../pages/event-changes.ts";
 import { eventDetails } from "../pages/event-details.ts";
-import { folderMessages, inboxFolders, linkedMessage, messageFile, openMessage, refreshInbox, searchKept, searchMail } from "../pages/inbox.ts";
+import { folderMessages, inboxFolders, linkedMessage, messageFile, openMessage, refreshInbox, searchKept, searchMail, unreadKept } from "../pages/inbox.ts";
 import { keepAmount, keepUp, mailKept } from "../pages/keep-mail.ts";
 import { changeMail, keepDraft, mailPictures, sendMail } from "../pages/mail-changes.ts";
 import { keepOutgoing } from "../pages/outgoing-files.ts";
@@ -104,6 +104,13 @@ pageRoutes.post("/pages/inbox/search", async c => {
   const search = body?.kept === true ? searchKept : searchMail;
   if (body?.account === undefined) return reply(c, () => search(uid, query));
   return reply(c, () => account && isFolder(body.folder) ? search(uid, query, { account, folder: body.folder }) : noAccount());
+});
+
+/** Unread mail on this computer that the list doesn't have. Nothing is asked over a connection. */
+pageRoutes.post("/pages/inbox/unread", async c => {
+  const { body, account } = await askedAccount(c), query = typeof body?.query === "string" ? body.query : "", limit = typeof body?.limit === "number" ? body.limit : 0;
+  if (body?.account === undefined) return reply(c, () => unreadKept(uid, query, limit));
+  return reply(c, () => account && isFolder(body.folder) ? unreadKept(uid, query, limit, { account, folder: body.folder }) : noAccount());
 });
 
 /** How much mail is kept on this computer, and how much of an account to keep from now on. */

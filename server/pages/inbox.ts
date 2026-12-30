@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { mailRef, readMailRef, type MailPlace } from "../../shared/page-changes.ts";
-import { accountOnly, type FolderPage, type FolderRole, type InboxSource, isFreeToRead, isMailApp, type MailFolder, type MailFound, MAX_MAIL_QUERY, MAX_PAGE_MESSAGES, type OpenMessage, type PageAccount, type PageMessage, samePageAccount } from "../../shared/pages.ts";
+import { accountOnly, type FolderPage, type FolderRole, type InboxSource, isFreeToRead, isMailApp, type MailFolder, type MailFound, type MailUnread, MAX_UNREAD, MAX_MAIL_QUERY, MAX_PAGE_MESSAGES, type OpenMessage, type PageAccount, type PageMessage, sameMailboxTwice, samePageAccount } from "../../shared/pages.ts";
 import { translator } from "../../shared/messages.ts";
 import { mailFolders, newestMail, oneFile, oneMessage } from "../connectors/direct/mail-page.ts";
 import type { ReadMailBodyResult } from "../broker/direct-mail-transport.ts";
@@ -68,10 +68,10 @@ async function newest(userId: string, { account, signal, run }: Look, { folder, 
 export const firstWords = (value: string) => clean(value.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/[<([]?\bhttps?:\/\/[^\s<>()[\]]*[>)\]]?/gi, " ").replace(/\u034F/g, "").replace(/([-_=*~#.·•])\1{3,}/g, " "), 300);
 
 /** Rows for the window. `ref` says where a message is, so it can be opened. */
-function listed(userId: string, source: PageAccount, rows: readonly MailRow[], inbox = false): PageMessage[] {
+function listed(userId: string, source: PageAccount, rows: readonly MailRow[], inbox = false, most = MAX_PAGE_MESSAGES): PageMessage[] {
   const state = user(userId), account = accountOnly(source), t = translator(state.settings.locale);
   const own = inbox ? undefined : ownAddress(state, account)?.toLowerCase();
-  return rows.slice(0, MAX_PAGE_MESSAGES).map((row): PageMessage => {
+  return rows.slice(0, most).map((row): PageMessage => {
     const id = createHash("sha256").update(JSON.stringify([account, row.ref])).digest("hex").slice(0, 24);
     const { from, address } = sender(row.sender), preview = firstWords(row.preview ?? "");
     // In Sent and Drafts every sender is the person. Whom they wrote to says more.
@@ -194,6 +194,35 @@ export async function searchKept(userId: string, words: string, only?: { account
   const query = clean(words, MAX_MAIL_QUERY);
   const accounts = query ? inboxShelf.read(user(userId)).filter(source => source.problem !== "off" && (!only || samePageAccount(source, only.account))) : [];
   return { found: await Promise.all(accounts.map(account => inKept(userId, account, { words: query, folder: only?.folder }))) };
+}
+
+/**
+ * The unread mail that is kept on this computer beyond what the page lists: of the inboxes, or of the folder that is open.
+ * With words, wherever they are found, as in a search. `limit`: how many rows of each account. `more` says how many are left.
+ */
+export async function unreadKept(userId: string, words: string, limit: number, only?: { account: PageAccount; folder: string }): Promise<{ found: MailUnread[] }> {
+  const state = user(userId), query = clean(words, MAX_MAIL_QUERY), most = Math.min(Math.max(0, Math.trunc(limit) || 0), MAX_UNREAD);
+  const shown = inboxShelf.read(state).filter(source => source.problem !== "off");
+  // One mailbox that is connected twice is in the list once.
+  const accounts = shown.filter((source, index) => only ? samePageAccount(source, only.account) : !shown.slice(0, index).some(other => sameMailboxTwice([other, source])));
+  return { found: await Promise.all(accounts.map(async (source): Promise<MailUnread> => {
+    const account = accountOnly(source), box = mailBox(state, account), kept = keptMail(state, account), hosted = !isFreeToRead(account.app);
+    const inbox = !only || only.folder === "INBOX" || box.folders?.find(({ ref }) => ref === only.folder)?.role === "inbox";
+    // The ID of a hosted message doesn't say in which folder it is, only the inbox is told apart.
+    if (hosted && !inbox) return { ...account, messages: [], more: 0 };
+    const list = (only && box.lists.get(only.folder) || (inbox ? box.inbox : undefined))?.messages ?? [], listing = new Map(list.map(message => [message.ref, message]));
+    // The newest of a hosted inbox are all in the list. One that came later than its last and isn't there was filed away since.
+    const last = !hosted || !list.length ? Infinity : list.length < MAX_PAGE_MESSAGES ? -Infinity : Math.min(...list.map(({ at }) => at ? Date.parse(at) : Infinity));
+    let refs: string[];
+    if (query) {
+      const rows = await kept.find({ words: query, folder: hosted ? undefined : only?.folder, unread: true, limit: Infinity });
+      const there = hosted && only ? new Set((await kept.unreadIn()).map(({ ref }) => ref)) : undefined;
+      refs = rows.flatMap(({ ref }) => (listing.get(ref)?.unread ?? !listing.has(ref)) && (!there || there.has(ref)) ? [ref] : []);
+    } else refs = (await kept.unreadIn(hosted ? undefined : only?.folder ?? "INBOX")).flatMap(({ ref, at }) => listing.has(ref) || at > last ? [] : [ref]);
+    const messages = most ? listed(userId, account, (await kept.rows(refs.slice(0, most))).map(keptRow), !only && !query, most) : [];
+    if (messages.length) keepList(state, account, null, { messages });
+    return { ...account, messages, more: refs.length - messages.length };
+  })) };
 }
 
 /** The email that a task or an event links to. */

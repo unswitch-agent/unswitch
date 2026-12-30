@@ -108,6 +108,11 @@ export interface FolderPage { messages: PageMessage[]; partial?: true; checkedAt
 /** What a search found in one account. `problem`: that account could not be searched. */
 export interface MailFound extends PageAccount { messages: PageMessage[]; problem?: true }
 
+/** Unread mail that is kept on this computer and isn't in the list. `more`: how many there are beyond these. */
+export interface MailUnread extends PageAccount { messages: PageMessage[]; more: number }
+/** How many of them come at a time, and at most. */
+export const UNREAD_AT_ONCE = 200, MAX_UNREAD = 5_000;
+
 export interface MailFile {
   name: string;
   type?: string;

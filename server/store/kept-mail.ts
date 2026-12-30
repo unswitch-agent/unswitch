@@ -24,18 +24,18 @@ export interface KeptRow {
   at: number; date?: string;
   messageId?: string; parentId?: string; files?: number; preview?: string;
 }
-/** `says`: its words as a person reads them, which is what a search looks in. `text` is left out when it is too long to keep. */
-export interface KeptMessage { row: KeptRow; says: string; text?: MailText; unread?: boolean; starred?: boolean }
+/** `filed`: a hosted message that is not in the inbox, which its ID doesn't say. `says`: its words as a person reads them, which is what a search looks in. `text` is left out when it is too long to keep. */
+export interface KeptMessage { row: KeptRow; says: string; text?: MailText; unread?: boolean; starred?: boolean; filed?: boolean }
 export type FoundRow = KeptRow & { unread: boolean; starred: boolean };
 /** Every word has to be in the message, whole or as a part of a longer one. The others look where their name says. */
 export interface KeptWish { words?: string; folder?: string; from?: string; subject?: string; unread?: boolean; since?: number; messageId?: string; limit: number }
 
 interface Segment { id: number; refs: string[]; at: number[]; bytes: number }
-interface Book { version: number; next: number; segments: Segment[]; unread: string[]; starred: string[]; checkedAt?: number; reach?: Reach }
+interface Book { version: number; next: number; segments: Segment[]; unread: string[]; starred: string[]; filed?: string[]; checkedAt?: number; reach?: Reach }
 interface Index { rows: KeptRow[]; words: string[] }
 type Texts = [string, MailText][];
-/** How far a hosted mailbox was read, in seconds: everything between these two moments is here. */
-export interface Reach { from: number; to: number; whole?: true; comparedAt?: number }
+/** How far a hosted mailbox was read, in seconds: everything between these two moments is here. `sorted`: it is known which messages are in the inbox. */
+export interface Reach { from: number; to: number; whole?: true; comparedAt?: number; sorted?: true }
 /** How one folder was found last: when, and from which moment on every message in it is here. Without one, all of them are. */
 export interface Coverage { checkedAt: number; since?: number }
 
@@ -66,6 +66,7 @@ export class KeptMail {
   private where = new Map<string, Segment>();
   private unread = new Set<string>();
   private starred = new Set<string>();
+  private filed = new Set<string>();
   /** The rows and words that were used last are at the end. */
   private readonly open = new Map<number, Index>();
   private line: Promise<unknown>;
@@ -98,10 +99,11 @@ export class KeptMail {
     this.where = new Map(this.book.segments.flatMap(segment => segment.refs.map(ref => [ref, segment] as const)));
     this.unread = new Set(this.book.unread.filter(ref => this.where.has(ref)));
     this.starred = new Set(this.book.starred.filter(ref => this.where.has(ref)));
+    this.filed = new Set(this.book.filed?.filter(ref => this.where.has(ref)));
   }
 
   private async write() {
-    this.book = { ...this.book, unread: [...this.unread], starred: [...this.starred] };
+    this.book = { ...this.book, unread: [...this.unread], starred: [...this.starred], filed: [...this.filed] };
     const data = await pack(this.book);
     if (!this.closed && !saveMailPart(DATA_DIR, this.key, data, "kept")) throw new NotKept("The mail could not be kept.");
   }
@@ -134,6 +136,7 @@ export class KeptMail {
     this.book.segments = segments;
     this.book.unread = [...this.unread];
     this.book.starred = [...this.starred];
+    this.book.filed = [...this.filed];
     this.note();
     await this.write();
     for (const segment of old) { this.open.delete(segment.id); for (const part of partsOf(segment)) if (!this.closed) removeMailPart(DATA_DIR, this.key, part); }
@@ -144,7 +147,7 @@ export class KeptMail {
     if (!segments.length) return;
     // A hosted account is only read outside the stretch that is known to be here, so that ends where the newest of these was.
     const { reach } = this.book, newest = Math.ceil(Math.max(...segments.flatMap(({ at }) => at)) / 1_000);
-    if (reach) this.book.reach = { from: Math.min(reach.to, Math.max(reach.from, newest)), to: reach.to, comparedAt: reach.comparedAt };
+    if (reach) this.book.reach = { from: Math.min(reach.to, Math.max(reach.from, newest)), to: reach.to, comparedAt: reach.comparedAt, sorted: reach.sorted };
     await this.replace(segments, { rows: [], words: [] }, []);
   }
 
@@ -171,13 +174,14 @@ export class KeptMail {
         old.push(last);
         if (known && before) { index.rows.push(...known.rows); index.words.push(...known.words); texts.push(...before); }
       }
-      for (const { row, says, text, unread, starred } of fresh) {
+      for (const { row, says, text, unread, starred, filed } of fresh) {
         const names = text?.files.map(file => file.name) ?? [];
         index.rows.push(row);
         index.words.push([...wordsIn([row.from, row.to, text?.cc, row.subject, ...names, says.slice(0, MAX_INDEXED)].join("\n"))].join("\n"));
         if (text) texts.push([row.ref, text]);
         if (unread) this.unread.add(row.ref);
         if (starred) this.starred.add(row.ref);
+        if (filed) this.filed.add(row.ref);
         // A long message takes a moment, and everything else in the app goes on meanwhile.
         await setImmediate();
       }
@@ -205,13 +209,13 @@ export class KeptMail {
     await this.next(async () => {
       const { reach } = this.book;
       if (!reach || this.closed) return;
-      this.book.reach = { from: Math.max(reach.from, Math.ceil(oldest / 1_000)), to: reach.to, comparedAt: reach.comparedAt };
+      this.book.reach = { from: Math.max(reach.from, Math.ceil(oldest / 1_000)), to: reach.to, comparedAt: reach.comparedAt, sorted: reach.sorted };
       await this.write();
     });
   }
 
   /** Marks as they are now, for the messages that `about` names or for all of them. */
-  async mark({ unread, starred }: { unread?: ReadonlySet<string>; starred?: ReadonlySet<string> }, about: Iterable<string> = this.where.keys()): Promise<void> {
+  async mark({ unread, starred, filed }: { unread?: ReadonlySet<string>; starred?: ReadonlySet<string>; filed?: ReadonlySet<string> }, about: Iterable<string> = this.where.keys()): Promise<void> {
     await this.next(async () => {
       let changed = false;
       const follow = (known: Set<string>, now: ReadonlySet<string> | undefined, ref: string) => {
@@ -219,7 +223,7 @@ export class KeptMail {
         changed = true;
         if (now.has(ref)) known.add(ref); else known.delete(ref);
       };
-      for (const ref of about) if (this.where.has(ref)) { follow(this.unread, unread, ref); follow(this.starred, starred, ref); }
+      for (const ref of about) if (this.where.has(ref)) { follow(this.unread, unread, ref); follow(this.starred, starred, ref); follow(this.filed, filed, ref); }
       if (changed && !this.closed) await this.write();
     });
   }
@@ -241,6 +245,28 @@ export class KeptMail {
       if (!index || !texts) { await this.lost([segment]); return; }
       const row = index.rows.find(item => item.ref === ref), text = texts.find(([item]) => item === ref)?.[1];
       return row && text && { row, text };
+    });
+  }
+
+  /** Which messages of a folder are unread, the newest first, with when each came. Without a folder, the ones in the inbox of a hosted account. No file is opened for it. */
+  unreadIn(folder?: string): Promise<{ ref: string; at: number }[]> {
+    return this.next(async () => {
+      const place = folder === undefined ? "" : inFolder(folder);
+      return this.book.segments.flatMap(({ refs, at }) => refs.flatMap((ref, index) => this.unread.has(ref) && !this.filed.has(ref) && ref.startsWith(place) ? [{ ref, at: at[index] ?? 0 }] : [])).sort((a, b) => b.at - a.at);
+    });
+  }
+
+  /** The rows of these messages, the newest first. */
+  rows(refs: readonly string[]): Promise<FoundRow[]> {
+    return this.next(async () => {
+      const wanted = new Set(refs), found: FoundRow[] = [], lost: Segment[] = [];
+      for (const segment of new Set(refs.flatMap(ref => this.where.get(ref) ?? []))) {
+        const index = await this.index(segment);
+        if (!index) lost.push(segment);
+        else for (const row of index.rows) if (wanted.has(row.ref)) found.push({ ...row, unread: this.unread.has(row.ref), starred: this.starred.has(row.ref) });
+      }
+      await this.lost(lost);
+      return found.sort((a, b) => b.at - a.at);
     });
   }
 

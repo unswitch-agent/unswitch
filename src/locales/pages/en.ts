@@ -75,6 +75,7 @@ export const pagesEn = {
   "mail.searchMissed": "Couldn’t search {names}.",
   "mail.searchFailed": "Your mail couldn’t be searched. Try again.",
   "mail.foundNear": { one: "{count} found on this computer. Press Enter to look further back.", other: "{count} found on this computer. Press Enter to look further back." },
+  "mail.unreadMore": { one: "Show {count} more unread", other: "Show more of the other {count} unread" },
   "mail.keep.title": "Keep on this computer",
   "mail.keep.body": "Search finds words inside these messages at once, also when you are offline.",
   "mail.keep.listOnly": "Only the list is kept, with the text of messages you opened.",
