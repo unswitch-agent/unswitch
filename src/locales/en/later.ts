@@ -1,5 +1,5 @@
 // English for everything behind the first screen. It loads right after startup, and no page opens without it.
-import { labels as runtime } from "../../../shared/locales/en.ts";
+import { labels as runtime } from "../../../shared/locales/labels/en.ts";
 
 export const later = {
   // Today

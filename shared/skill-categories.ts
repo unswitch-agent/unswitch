@@ -1,8 +1,8 @@
 // Canonical skill category registry shared between backend discovery, search, and UI.
 // Custom user-defined categories pass through cleanly with stable slug IDs.
 
-import { SUPPORTED_LOCALES } from "./brand.ts";
-import { labelsForLocale } from "./messages.ts";
+import { normalizeLocale, SUPPORTED_LOCALES } from "./brand.ts";
+import { CATEGORY_LABELS } from "./locales/categories.ts";
 
 export const SKILL_CATEGORIES = [
   {
@@ -79,7 +79,7 @@ export function foldSearchText(value: string): string {
 const BY_ALIAS = new Map<string, (typeof SKILL_CATEGORIES)[number]>();
 for (const def of SKILL_CATEGORIES) {
   BY_ALIAS.set(foldSearchText(def.id), def);
-  for (const { code } of SUPPORTED_LOCALES) BY_ALIAS.set(foldSearchText(labelsForLocale(code)[`category.${def.id}`]), def);
+  for (const { code } of SUPPORTED_LOCALES) BY_ALIAS.set(foldSearchText(CATEGORY_LABELS[code][`category.${def.id}`]), def);
   for (const alias of def.aliases) BY_ALIAS.set(foldSearchText(alias), def);
 }
 
@@ -106,12 +106,12 @@ export function resolveSkillCategory(
   if (matched) {
     return {
       categoryId: matched,
-      category: labelsForLocale(locale)[`category.${matched}`],
+      category: CATEGORY_LABELS[normalizeLocale(locale)][`category.${matched}`],
     };
   }
   const display = override || trimmed;
   if (!display) {
-    return { categoryId: "general", category: labelsForLocale(locale)["category.general"] };
+    return { categoryId: "general", category: CATEGORY_LABELS[normalizeLocale(locale)]["category.general"] };
   }
   const slug = foldSearchText(trimmed || display)
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")

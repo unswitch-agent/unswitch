@@ -500,13 +500,13 @@ describe("Voice TTS provider settings (Kokoro default + ElevenLabs streaming)", 
     }
     semanticRisk = "low";
     assert.equal(seenTtsModelIds.length, beforeReviews);
-    const { VOICE_PREVIEW_TEXT } = await import("../shared/voice.ts");
+    const { voicePreviewText } = await import("../shared/voice.ts");
     const previousLocale = state.settings.locale;
     for (const locale of ["en", "pt-BR"] as const) {
       state.settings.locale = locale;
       const preview = (text: string) => reqJson("POST", "/api/voice/speak", { provider: "elevenlabs", preview: true, text });
       assert.equal((await preview(words)).status, 204);
-      assert.equal((await preview(VOICE_PREVIEW_TEXT[locale])).status, 200);
+      assert.equal((await preview(voicePreviewText(locale))).status, 200);
     }
     state.settings.locale = previousLocale;
     assert.equal(seenTtsModelIds.length, beforeReviews + 2);
@@ -611,7 +611,7 @@ describe("Voice TTS provider settings (Kokoro default + ElevenLabs streaming)", 
     }
 
     assert.deepEqual(seenTtsText.slice(firstSentence), [
-      VOICE_PREVIEW_TEXT.en, VOICE_PREVIEW_TEXT["pt-BR"], "Hello streaming world!",
+      voicePreviewText("en"), voicePreviewText("pt-BR"), "Hello streaming world!",
       "Fallback MP3 test.", "Fallback MP3 test.", "Queued sentence.", "Queued sentence.", "Queued after dispatch.", "Queued after dispatch.", "Queued after dispatch.",
     ]);
 

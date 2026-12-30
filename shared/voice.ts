@@ -2,15 +2,13 @@
 // (src/features/voice). Speech is transcribed locally. The selected playback provider reads replies.
 
 import { SUPPORTED_LOCALES, type Locale } from "./brand.ts";
-import { labelsForLocale } from "./messages.ts";
+import { labelsForLocale } from "./labels.ts";
 import type { DisclosurePolicy, VoiceTtsProvider } from "./types/policy-primitives.ts";
 
 export type { VoiceTtsProvider };
 
 /** Public, fixed Settings sample. It contains no conversation or user-supplied content. */
-export const VOICE_PREVIEW_TEXT = Object.fromEntries(
-  SUPPORTED_LOCALES.map(({ code }) => [code, labelsForLocale(code)["speech.preview"]]),
-);
+export const voicePreviewText = (locale: Locale): string => labelsForLocale(locale)["speech.preview"];
 
 // Whisper accepts language codes, independently of the smaller set of bundled Kokoro voices.
 export const SPEECH_LANGUAGES = [...new Set(SUPPORTED_LOCALES.map(({ code }) => new Intl.Locale(code).language))];

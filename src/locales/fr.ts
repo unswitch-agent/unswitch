@@ -1,7 +1,7 @@
 // French (fr) UI message catalog.
 // Strictly typed against `Messages` from `en.ts` so every key is guaranteed present.
 
-import { labels as runtime } from "../../shared/locales/fr.ts";
+import { labels as runtime } from "../../shared/locales/labels/fr.ts";
 import { mail } from "../../shared/locales/mail/fr.ts";
 import { voice } from "../../shared/locales/voice/fr.ts";
 

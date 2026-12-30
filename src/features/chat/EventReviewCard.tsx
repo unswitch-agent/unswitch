@@ -6,7 +6,7 @@ import { useLocale, useT } from "@/lib/i18n";
 import type { EventLine, EventReview, ReviewedEvent } from "@shared/event-review";
 import { eventTime } from "@shared/event-time";
 import { interpolate } from "@shared/i18n";
-import { labelsForLocale } from "@shared/messages";
+import { labelsForLocale } from "@shared/labels";
 
 /** Longer text gets a box that scrolls, so the buttons stay close. */
 const LONG_CHARS = 600;

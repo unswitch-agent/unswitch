@@ -1,7 +1,7 @@
 // Spanish (es) UI message catalog.
 // Strictly typed against `Messages` from `en.ts` so every key is guaranteed present.
 
-import { labels as runtime } from "../../shared/locales/es.ts";
+import { labels as runtime } from "../../shared/locales/labels/es.ts";
 import { mail } from "../../shared/locales/mail/es.ts";
 import { voice } from "../../shared/locales/voice/es.ts";
 

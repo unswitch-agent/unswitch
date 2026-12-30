@@ -1,7 +1,7 @@
 // Italian (it) UI message catalog.
 // Strictly typed against `Messages` from `en.ts` so every key is guaranteed present.
 
-import { labels as runtime } from "../../shared/locales/it.ts";
+import { labels as runtime } from "../../shared/locales/labels/it.ts";
 import { mail } from "../../shared/locales/mail/it.ts";
 import { voice } from "../../shared/locales/voice/it.ts";
 

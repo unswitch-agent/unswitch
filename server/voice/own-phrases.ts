@@ -9,7 +9,7 @@ import { voice as esVoice, pageVoice as esPageVoice } from "../../shared/locales
 import { voice as frVoice, pageVoice as frPageVoice } from "../../shared/locales/voice/fr.ts";
 import { voice as itVoice, pageVoice as itPageVoice } from "../../shared/locales/voice/it.ts";
 import { voice as ptVoice, pageVoice as ptPageVoice } from "../../shared/locales/voice/pt-BR.ts";
-import { labelsForLocale } from "../../shared/messages.ts";
+import { labelsForLocale } from "../../shared/labels.ts";
 import { toSpokenSentences } from "../../shared/voice-speech.ts";
 
 const PHRASES = {

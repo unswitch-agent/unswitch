@@ -1,7 +1,7 @@
 // German (de) UI message catalog.
 // Strictly typed against `Messages` from `en.ts` so every key is guaranteed present.
 
-import { labels as runtime } from "../../shared/locales/de.ts";
+import { labels as runtime } from "../../shared/locales/labels/de.ts";
 import { mail } from "../../shared/locales/mail/de.ts";
 import { voice } from "../../shared/locales/voice/de.ts";
 

@@ -881,7 +881,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     }
   }
   const { VoiceSection } = await import("../src/features/settings/sections/VoiceSection.tsx");
-  const { VOICE_PREVIEW_TEXT } = await import("../shared/voice.ts");
+  const { voicePreviewText } = await import("../shared/voice.ts");
   for (const [locale, label] of [["en", "Preview"], ["pt-BR", "Ouvir prévia"]]) {
     await act(async () => {
       state.set({ settings: { ...useApp.getState().settings, locale } });
@@ -890,8 +890,8 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     const preview = () => [...document.querySelectorAll("button")].find(b => b.textContent === label);
     await waitFor(preview);
     await act(async () => preview().click());
-    await waitFor(() => played.at(-1) === VOICE_PREVIEW_TEXT[locale]);
-    assert.deepEqual(cloudReplies.at(-1), { preview: true, provider: "elevenlabs", text: VOICE_PREVIEW_TEXT[locale], voice: "preview-voice" });
+    await waitFor(() => played.at(-1) === voicePreviewText(locale));
+    assert.deepEqual(cloudReplies.at(-1), { preview: true, provider: "elevenlabs", text: voicePreviewText(locale), voice: "preview-voice" });
     await act(async () => root.render(null));
   }
   const { PluginGlobalOverlays, PluginComposerBanners } = await import("../src/lib/pluginUi.tsx");

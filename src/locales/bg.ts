@@ -1,7 +1,7 @@
 // Bulgarian (bg) UI message catalog.
 // Strictly typed against `Messages` from `en.ts` so every key is guaranteed present.
 
-import { labels as runtime } from "../../shared/locales/bg.ts";
+import { labels as runtime } from "../../shared/locales/labels/bg.ts";
 import { mail } from "../../shared/locales/mail/bg.ts";
 import { voice } from "../../shared/locales/voice/bg.ts";
 

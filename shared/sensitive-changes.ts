@@ -1,6 +1,6 @@
 // Each listed permission is a specific, versioned promise. New effects start with no grants.
 import { SENSITIVE_CHANGES } from "./connector-policy-tables.mjs";
-import { labelsForLocale } from "./messages.ts";
+import { labelsForLocale } from "./labels.ts";
 import { normalizeRecipientEmail, parseSafeRecipients } from "./mail-address.ts";
 import type { ActionKind, AppId } from "./types/policy-primitives.ts";
 

@@ -1,7 +1,7 @@
 // Brazilian Portuguese (pt-BR) UI message catalog.
 // Strictly typed against `Messages` from `en.ts` so every key is guaranteed present.
 
-import { labels as runtime } from "../../shared/locales/pt-BR.ts";
+import { labels as runtime } from "../../shared/locales/labels/pt-BR.ts";
 import { mail } from "../../shared/locales/mail/pt-BR.ts";
 import { voice } from "../../shared/locales/voice/pt-BR.ts";
 

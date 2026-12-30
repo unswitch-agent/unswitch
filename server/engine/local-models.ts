@@ -1,4 +1,4 @@
-import { labelsForLocale } from "../../shared/messages.ts";
+import { labelsForLocale } from "../../shared/labels.ts";
 // Local on-device GGUF model provider backed by the broker's sandboxed `llama-server` daemon.
 
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";

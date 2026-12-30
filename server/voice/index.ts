@@ -13,7 +13,7 @@ import {
   VOICE_MAX_SECONDS,
   VOICE_MAX_SPEAK_CHARS,
   VOICE_SAMPLE_RATE,
-  VOICE_PREVIEW_TEXT,
+  voicePreviewText,
   SPEECH_LANGUAGES,
   type VoiceLocalFallbackReason,
   type VoiceSettingsStatus,
@@ -353,7 +353,7 @@ voiceRoutes.post("/speak", async (c) => {
     };
     type RejectReason = "preview" | "own-phrase" | "waiting" | "evidence" | "sentence-mismatch";
     const replyRejectionReason = (): RejectReason | null => {
-      if (preview) return text === VOICE_PREVIEW_TEXT[activeLocale()] ? null : "preview";
+      if (preview) return text === voicePreviewText(activeLocale()) ? null : "preview";
       if (ownPhrase) return isOwnPhrase(text, activeLocale()) ? null : "own-phrase";
       if (!chat || chat.waiting) return "waiting";
       // Always trust leaves out every comparison with what the chat has read, so it doesn't matter here whether all of that is known.
