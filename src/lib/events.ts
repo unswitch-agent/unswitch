@@ -8,8 +8,6 @@ import type {
   CustomMcpServer,
   FolderGrant,
   JobInboxSummary,
-  LearnedProcedureCandidate,
-  LearnedProcedureVersion,
   LiveDesktopStreamEvent,
   Memory,
   MemoryGraph,
@@ -29,8 +27,10 @@ import type {
   SignInState,
 } from "@shared/types";
 import { type Pages, withNewer } from "@shared/pages";
+import type { ShownSkill } from "@shared/saved-skills";
 import type { SavedTile } from "@shared/tiles";
 import { api, invalidateListenerProof, isUnauthorizedError } from "./api";
+import { askedHere } from "./dock-link";
 import { replaceLiveOwner } from "./live-owner";
 import { clearLiveReviews, isRetiredLiveSession, receiveLiveReview, retireLiveReview } from "./live-reviews";
 import { clearLiveTranscripts, receiveLiveTranscript } from "./live-transcripts";
@@ -38,6 +38,7 @@ import { BASE } from "./pinned";
 import { dispatchPluginEvent } from "./pluginEvents";
 import { screenRequested } from "./screenEvents";
 import { resetBrowserData } from "./storage";
+import type { SkillReview } from "./storeDefaults";
 
 export interface EventSlice {
   pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
@@ -70,7 +71,8 @@ export interface EventSlice {
   pages: Pages;
   today?: TodaySummary;
   jobs?: JobInboxSummary;
-  learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
+  savedSkills: ShownSkill[];
+  skillReview: SkillReview | null;
   notesVersion: number;
   dockRevisions: Record<string, number>;
 }
@@ -170,7 +172,7 @@ export function withEvents<S extends EventSlice>(answer: S, events: ServerEvent[
 const BOOTSTRAP_EVENTS: ReadonlySet<ServerEvent["type"]> = new Set([
   "chat.upsert", "chat.removed", "projects", "connections", "otherApps", "otherAppStatuses", "mcpServers", "providers", "runtime",
   "settings", "folders", "plugins", "memories", "memorySearch", "artifact", "artifact.removed", "tile", "tile.removed", "page",
-  "schedules", "today", "jobs", "learning",
+  "schedules", "today", "jobs", "saved-skills",
 ]);
 export const inBootstrap = (event: ServerEvent) => BOOTSTRAP_EVENTS.has(event.type);
 
@@ -357,8 +359,12 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
     case "jobs":
       if (event.summary.revision >= (get().jobs?.revision ?? 0)) set({ jobs: event.summary });
       return;
-    case "learning":
-      set({ learning: event.learning });
+    case "skill.review":
+      // Only the window that asked opens it, and it never takes the place of something the person has open.
+      if (askedHere.has(event.chatId) && document.visibilityState === "visible" && !document.querySelector("[role=dialog]:not([data-voice-screen])")) set({ skillReview: { chatId: event.chatId } });
+      return;
+    case "saved-skills":
+      set({ savedSkills: event.savedSkills });
       return;
     case "telebee.alert": {
       if (typeof Notification === "undefined" || !window.isSecureContext || Notification.permission !== "granted") return;

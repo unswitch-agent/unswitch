@@ -241,7 +241,6 @@ export interface CreateJobDefinitionInput {
   trigger: JobTriggerBinding;
   budget?: Partial<JobBudgetLimits>;
   expiresAt?: number;
-  learnedProcedure?: { id: string; version: number };
   now?: number;
 }
 
@@ -261,7 +260,6 @@ export function createJobDefinition(userId: string, input: CreateJobDefinitionIn
     budget: { ...DEFAULT_JOB_BUDGET, ...input.budget },
     ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
     enabled: true,
-    ...(input.learnedProcedure ? { learnedProcedure: input.learnedProcedure } : {}),
     createdAt: now,
     updatedAt: now,
   };

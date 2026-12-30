@@ -244,12 +244,17 @@ export const pagesPtBR = {
   "task.add": "Adicionar tarefa",
   "task.added": "Adicionada às suas tarefas",
   "task.fromMail": "A tarefa guarda um link para este e-mail.",
+  "task.select": "Selecionar",
+  "task.selecting": "Selecionar tarefas",
+  "task.selectAll": "Selecionar tudo",
+  "task.selected": { one: "{count} selecionada", other: "{count} selecionadas" },
 
   "about.messages": { one: "{count} mensagem", other: "{count} mensagens" },
   "about.list": { one: "{folder}, {count} mensagem", other: "{folder}, {count} mensagens" },
   "about.events": { one: "{range}, {count} evento", other: "{range}, {count} eventos" },
   "about.tasks": { one: "{count} tarefa", other: "{count} tarefas" },
   "about.ask": "Pergunte ou peça algo",
+  "skills.many": { one: "Uma habilidade aceita {count} por vez. Selecione menos.", other: "Uma habilidade aceita até {count} por vez. Selecione menos." },
 
   "tasks.keepIn": "Guardar em",
   "tasks.keptIn": "Guardadas em {note}",

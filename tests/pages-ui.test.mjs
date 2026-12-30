@@ -1199,7 +1199,9 @@ describe("the Inbox page", () => {
     await openRow("Dinner");
     await until(() => main().includes("is set to read only in Connections"), "it says why");
     for (const name of ["Reply", "Delete", "New message"]) assert.ok(!named(name));
-    assert.equal($("#main [role=checkbox]"), null);
+    // A tick is for a skill there, and brings nothing else.
+    await act(async () => $("#main .uc-tick").click());
+    assert.deepEqual(all("#main .mail-acts button").map(node => node.textContent), ["Skills"]);
   });
 });
 

@@ -3,7 +3,6 @@
 import { Hono } from "hono";
 import type { Project } from "../../shared/types.ts";
 import { finishRemoval, removeArtifact } from "../store/artifacts.ts";
-import { purgeProjectLearning } from "../learning/store.ts";
 import { forgetTodayProject } from "../today/store.ts";
 import { deleteProjectDocks } from "../docks/store.ts";
 import { stopRun } from "../engine/run.ts";
@@ -67,7 +66,6 @@ projectRoutes.delete("/projects/:id", (c) => {
   // Each of these saves by itself, so they come first, while the project and all that is in it are still there.
   deleteProjectDocks(uid, id);
   forgetTodayProject(uid, id);
-  purgeProjectLearning(uid, id);
   try {
     for (const artifact of state.artifacts.filter(a => a.projectId === id)) removeArtifact(uid, artifact);
     // Nothing from here on may save. The profile must never hold a part of this, such as chats of a project that is gone.

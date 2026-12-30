@@ -258,7 +258,7 @@ const VALID_RUN_STATUSES = new Set<ScheduledTask["lastRunStatus"]>(["idle", "ok"
 /** Restore has a single durable commit, including all independently prepared collections. What could act by itself arrives turned off. */
 type RestoredCollections = Pick<UserState, "projects" | "chats" | "messages" | "transcripts" | "artifacts"
   | "memories" | "memorySuggestions" | "graph">
-  & Partial<Pick<UserState, "tiles" | "tileEvidence" | "docks" | "today" | "learning" | "triggers" | "pages" | "personality" | "settings">>;
+  & Partial<Pick<UserState, "tiles" | "tileEvidence" | "docks" | "today" | "savedSkills" | "triggers" | "pages" | "personality" | "settings">>;
 
 export function commitImportedData(
   userId: string,

@@ -367,9 +367,15 @@ step "Info.plist"
 # Every bundled Mach-O binary and dylib is verified to have minos <= $MIN_OS (14.0).
 check_macho_minos "$RES/runtime/node"
 write_mac_info_plist "$APP/Contents/Info.plist" "$VERSION" "$BUNDLE_ID" "$MIN_OS"
+write_mac_service_names "$RES"
 
 step "Compiling the launcher"
 swiftc -O -target arm64-apple-macos14.0 -o "$APP/Contents/MacOS/Unswitch" "$MAC/Launcher.swift" "$MAC/LauncherProof.swift" -framework AppKit -framework ApplicationServices
+
+step "Compiling the Unswitch menu for Finder"
+bash "$MAC/build-finder-menu.sh" "$SCRATCH/unswitch-finder-menu" arm64
+add_mac_finder_menu "$APP" "$SCRATCH/unswitch-finder-menu" "$REPO/public/logo-symbol.png" "$VERSION" "$MIN_OS"
+FINDER_MENU="$APP/Contents/PlugIns/UnswitchFinder.appex"
 
 step "Compiling the broker-only macOS calendar helper"
 bash "$MAC/build-calendar.sh" "$SCRATCH/calendar" arm64
@@ -418,7 +424,7 @@ done < <(find "$RES" -type f \( -name '*.node' -o -name '*.dylib' -o -name '*.so
 [ "${#binaries[@]}" -gt 0 ] || die "No native binaries were found in the app, which cannot be right."
 
 step "Verifying macOS $MIN_OS minimum deployment version across all Mach-O binaries and dylibs"
-for binary in "$APP/Contents/MacOS/Unswitch" "${binaries[@]}"; do
+for binary in "$APP/Contents/MacOS/Unswitch" "$FINDER_MENU/Contents/MacOS/UnswitchFinder" "${binaries[@]}"; do
   check_macho_minos "$binary"
 done
 
@@ -498,6 +504,7 @@ fi
 if [ -x "$RES/runtime/unswitch-input" ]; then
   [ -s "$RES/input-helper.sha256" ] || die "Failed to seal input-helper.sha256."
 fi
+codesign "${sign_args[@]}" --entitlements "$MAC/finder-menu.entitlements" "$FINDER_MENU" || die "Could not sign $FINDER_MENU"
 if [ -n "${SIGN_IDENTITY:-}" ]; then
   codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
 else

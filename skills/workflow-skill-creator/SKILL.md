@@ -1,7 +1,7 @@
 ---
 id: workflow-skill-creator
 name: Workflow to skill builder
-description: Distill a completed chat workflow into a reusable, zero-code Unswitch personal skill with structured brainstorming.
+description: Save what a chat did as a skill to start again, or build a skill folder with reference guides.
 category: general
 tags:
   - workflow
@@ -13,42 +13,51 @@ tags:
   - automation
   - reusable
   - productivity
-version: 1.0.0
+version: 2.0.0
 publisher: unswitch
 license: CC-BY-4.0
 attribution: Adapted from Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)
 defaultEnabled: true
 requires: []
 about: >
-  Walks through a short brainstorming interview to turn a workflow you just
-  completed in chat into a reusable, zero-code personal skill file with
-  optional reference guides and translation overlays.
+  Opens a review where you read, change and approve a skill written from this
+  chat. For a process that needs its own reference guides, it plans a skill
+  folder with you instead.
 does:
-  - Summarizes the completed chat workflow and clarifies inputs, outputs, and edge cases
-  - Checks existing Unswitch skills and enabled connections to reuse them instead of duplicating
-  - Proposes a complete skill design plan for approval before drafting any Markdown
-  - Outputs copy-ready SKILL.md and optional reference files with safe manual save steps
+  - Opens the review of a skill written from this chat, which you approve on the screen
+  - Plans a skill folder with you when the process needs checklists, templates or guides
+  - Checks existing skills and connections to reuse them instead of duplicating
+  - Outputs copy-ready SKILL.md and reference files with safe manual save steps
 examples:
-  - Turn the workflow we just completed into a reusable personal skill
+  - Save this chat as a skill
   - Package this research and summary process as a custom Unswitch skill
-  - Help me design a personal skill from the weekly report steps in this chat
+  - Help me design a skill with a checklist and a template for the weekly report
 ---
 # Workflow to Skill Builder
 
-Distills a workflow or multi-step process that **already happened** in chat into a reusable, zero-code Unswitch personal skill.
+## Start here: save this chat as a skill
 
-> **Important:** Complete **Phase 1 (Brainstorming)** and get approval on **Phase 2 (Design Plan)** before drafting any `SKILL.md` content. Skipping brainstorming produces skills that are either too rigid or too vague.
+When the person wants to repeat what this chat did, call `skill_save`. It takes no arguments. Unswitch writes the skill from the chat and opens a review with a name and one text, which the person changes and approves on the screen. Then say in one short sentence that they can look it over.
 
-## Personal Skill vs. Scheduled Task
+- Do **not** interview them first, propose a plan or write the skill out in chat. The review is where they change it.
+- Nothing is saved until they approve it. Never say that it is saved.
+- Later they start it with the **Skills** button in the message box, by typing `/`, or by naming it. If something is missing then, the assistant asks.
+- Without `skill_save` in your tools, tell them to use **Save as skill** under the last answer. Temporary chats, Today's own chats and chats from other apps can't become skills.
+
+Continue below **only** when the person asks for a skill with its own reference guides, templates or translations, or wants files to share. That is a **skill folder**, which they save by hand.
+
+## Skill Folder vs. Scheduled Task
 
 Clarify which mechanism fits best before designing:
 
-- **Personal skill** — Reusable, on-demand workflow instructions invoked whenever the user asks in chat or voice (runs zero code and grants zero extra permissions).
+- **Skill folder** — Reusable, on-demand workflow instructions invoked whenever the user asks in chat or voice (runs zero code and grants zero extra permissions).
 - **Scheduled task** — Recurring unattended run created via the chat header's calendar-clock icon or `...` menu → **Turn into scheduled task**.
 
-If the user wants the workflow to run automatically on a schedule, note that they can combine both: save a personal skill for the instructions, then schedule a task that follows it.
+If the user wants the workflow to run automatically on a schedule, note that they can combine both: save a skill for the instructions, then schedule a task that follows it.
 
-## Phase 1: Iterative Brainstorming (Mandatory)
+## Phase 1: Iterative Brainstorming
+
+Complete this and get approval on the design plan before drafting any `SKILL.md` content.
 
 Ask **2–3 focused questions per round**. Wait for the user's answers before moving to the next round. Skip questions the chat already answered unambiguously.
 

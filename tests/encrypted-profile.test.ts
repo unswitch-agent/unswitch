@@ -66,6 +66,8 @@ function fixture(t: TestContext) {
     folders: [{ path: join(base, "external") }],
     schedules: [{ id: "task1", enabled: true, nextRunAt: 100, approvedUrls: ["https://example.test/"] }],
     artifacts: [{ id: fileId, file: { bytes: marker.length } }],
+    // From a release before skills had a text.
+    learning: { procedures: [{ id: "lp_00000000000000a1", version: 1, status: "active", title: "Weekly update", steps: [{ instruction: "Collect the updates." }], createdAt: 5, updatedAt: 6 }] },
   };
   const bytes = JSON.stringify({ version: 2, users: { local: oldState } });
   const secrets = JSON.stringify({ credentials: {}, blobs: { private: marker } });
@@ -415,6 +417,7 @@ test("verify, renew and restore to a new host without reactivating credentials o
   assert.equal(local.schedules[0].enabled, false);
   assert.equal(local.schedules[0].needsImportReview, true);
   assert.deepEqual(local.schedules[0].approvedUrls, []);
+  assert.deepEqual(local.savedSkills, [{ id: "lp_00000000000000a1", version: 1, name: "Weekly update", text: "1. Collect the updates.", state: "review", createdAt: 5, updatedAt: 6 }]);
   assert.deepEqual(JSON.parse(decryptVault(readFileSync(join(restored, VAULT), "utf8"), profile.vaultKey.key)), {
     credentials: {},
     blobs: {},

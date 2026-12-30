@@ -15,6 +15,9 @@ import { directAuthorization } from "../connectors/direct/authorization.ts";
 import { commitPermission, PermissionSaveError } from "../store/permission-commit.ts";
 import { SAVED_FILES } from "../files/saved-scope.ts";
 import type { PageContext } from "../../shared/chat-about.ts";
+import type { SavedSkill, SkillRun } from "../../shared/saved-skills.ts";
+import { skillBlock } from "../saved-skills/prompt.ts";
+import { noteSkillUse, runOf, skillById, skillToRun } from "../saved-skills/store.ts";
 import { reviewedFolder } from "../files/grants.ts";
 import { isMemoryExpired } from "../memory/store.ts";
 import { permissionRevision, whileWaiting } from "../security/permission-revision.ts";
@@ -144,7 +147,7 @@ export interface ToolResultInfo {
   paged?: boolean;
   images?: ToolImageBlock[];
   didReadPrivate?: boolean;
-  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; notePaths?: string[]; dockId?: string; tileId?: ToolOutcome["tileId"]; panel?: ToolOutcome["panel"]; links?: ToolOutcome["links"]; unsent?: ToolOutcome["unsent"] };
+  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; notePaths?: string[]; dockId?: string; skillReview?: true; tileId?: ToolOutcome["tileId"]; panel?: ToolOutcome["panel"]; links?: ToolOutcome["links"]; unsent?: ToolOutcome["unsent"] };
   durationMs?: number;
 }
 
@@ -251,6 +254,8 @@ export interface RunSessionOptions {
   cardEvidence?: { text: string; opaque: boolean };
   /** What was open on the page the message was written on. The app looked it up by itself. */
   page?: PageContext;
+  /** The skill the person picked for this message, as it was looked up when it went out. */
+  skill?: SavedSkill;
   /** True when the caller is about to extract current-turn PDF attachments asynchronously before the turn runs. */
   deferredAttachments?: boolean;
   /** Server-internal prompt content override (used by voice barge-in redirection to pass completed-step context while displaying clean spoken text). */
@@ -325,6 +330,8 @@ export class RunSession {
   private privateTokens = new Map<string, Set<string> | null>();
   private connectedAccountIds = new Set<string>();
   private systemSections: readonly SystemPromptSection[] = [];
+  /** Every skill this run follows, in the version it started with. */
+  private skillRuns = new Map<string, SkillRun>();
   private turnContextBlocks = new Map<string, readonly SystemPromptSection[]>();
   private turnContextSectionSources = new Map<string, SystemPromptSection["source"]>();
   private resultOwners = new Map<string, string[] | null>();
@@ -490,13 +497,10 @@ export class RunSession {
       chatId: chat.id,
       chatTitle: chat.title,
       projectId: chat.projectId,
-      recordWorkflow: (receipt: import("../../shared/types/learning.ts").LearnedProcedureUsageReceipt) => {
-        if (chat.temporary || this.externalChat || this.liveDelegation || this.unattended || this.scheduled || chat.todayRunId) return false;
-        const used = this.current.learnedProceduresUsed ??= [];
-        const prev = used.find(p => p.id === receipt.id);
-        if (prev) return prev.revision === receipt.revision && prev.version === receipt.version;
-        used.push(receipt);
-        return true;
+      loadSkill: this.externalChat || chat.externalOrigin || this.liveDelegation || this.unattended || this.scheduled || chat.todayRunId ? undefined : (id: string) => {
+        const skill = skillById(state, id);
+        if (skill) this.recordSkill(skill);
+        return skill;
       },
       recordPrivate: (source: string, evidence?: string) => {
         this.recordPromptSource(source, false, evidence);
@@ -522,6 +526,7 @@ export class RunSession {
     });
     this.ctx = ctxBase as ToolContext;
     this.current = this.newMessage();
+    if (options.skill) this.recordSkill(options.skill);
     if (this.liveDelegation) this.current.liveDelegation = this.liveDelegation;
     this.constructed = true;
   }
@@ -904,6 +909,25 @@ export class RunSession {
 
   recordPage({ evidence }: PageContext): void {
     for (const { source, text, incomplete } of evidence) this.recordPromptSource(source, true, text, incomplete);
+  }
+
+  /** The person's own words, which they approved before. Whatever this answer still does with them ends when they change. */
+  recordSkill(skill: SavedSkill): void {
+    const text = skillBlock(skill);
+    this.recordPromptSource("personalization", false, text);
+    this.recordTurnContext(text, [{ text, source: "personalization" }]);
+    this.skillRuns.set(skill.id, runOf(skill));
+    noteSkillUse(this.userId, skill.id);
+  }
+
+  get skillName(): string | undefined {
+    return [...this.skillRuns.values()][0]?.name;
+  }
+
+  /** The skill in front of a message, apart from what the person typed after it. */
+  skillParts(prompt: string): ModelPromptPart[] | undefined {
+    const block = [...this.turnContextBlocks.keys()].find(text => prompt.startsWith(`${text}\n\n`));
+    return block === undefined ? undefined : [{ text: claudeCliText(block), sectionSource: this.turnContextSectionSources.get(block) }, { text: "\n\n" }, { text: claudeCliText(prompt.slice(block.length + 2)) }];
   }
 
   recordPromptSource(source: string, external = false, evidence?: string, opaque = false): void {
@@ -1857,9 +1881,8 @@ export class RunSession {
         if (text === ctxText) return matchSections(sections);
         const prefix = `${ctxText}\n\n`;
         if (text.startsWith(prefix)) {
-          const rest = text.slice(prefix.length);
-          const restAllowed = isCurrentUserText(rest) || isRecordedHistory("user", rest);
-          return matchSections(sections) || (restAllowed ? match(rest, []) : match(rest, all));
+          // A skill the person started comes between what the app adds and what they typed.
+          return matchSections(sections) || inspectUserText(text.slice(prefix.length));
         }
       }
       if (isCurrentUserText(text) || isRecordedHistory("user", text)) {
@@ -2620,6 +2643,7 @@ export class RunSession {
       if (result.details?.notePaths?.length) part.notePaths = result.details.notePaths;
       if (result.details?.dockId) part.dockId = result.details.dockId;
       if (result.details?.tileId) part.tileId = result.details.tileId;
+      if (result.details?.skillReview) part.skillReview = true;
       if (spec?.app) {
         const conn = this.connection(spec.app);
         if (conn) conn.lastUsedAt = Date.now();
@@ -3039,6 +3063,7 @@ export class RunSession {
           ...(out.notePaths?.length ? { notePaths: out.notePaths.filter(validNotePath).slice(0, 12) } : {}),
           ...(out.dockId ? { dockId: out.dockId } : {}),
           ...(out.tileId ? { tileId: out.tileId } : {}),
+          ...(out.skillReview ? { skillReview: true } : {}),
           ...(out.panel ? { panel: out.panel } : {}),
           links: out.links,
           ...(out.unsent ? { unsent: out.unsent } : {}),
@@ -3108,14 +3133,11 @@ export class RunSession {
     const isDesktop = spec?.app === "desktop" || toolName.startsWith("desktop_");
     const reviewWaitBefore = this.userWaitMs;
     const reviewStart = isDesktop ? performance.now() : 0;
-    const staleWorkflow = () => this.current.learnedProceduresUsed?.some(receipt =>
-      !this.ctx.memoryAllowed || !this.state.learning?.procedures.some(p => p.id === receipt.id &&
-        p.revision === receipt.revision && p.version === receipt.version && p.status === "active" &&
-        !p.needsReview && (p.scope === "personal" || p.projectId === this.chat.projectId)));
-    const workflowStopped = "Workflow changed or was disabled. Review it before continuing.";
-    let blocked = staleWorkflow() ? workflowStopped : await this.gate(callId, toolName, args, signal);
-    if (!blocked && staleWorkflow()) {
-      blocked = workflowStopped;
+    const staleSkill = () => [...this.skillRuns.values()].some(run => !skillToRun(this.state, run));
+    const skillStopped = "The person changed this skill or turned it off while you followed it. Stop here and tell them how far you got.";
+    let blocked = staleSkill() ? skillStopped : await this.gate(callId, toolName, args, signal);
+    if (!blocked && staleSkill()) {
+      blocked = skillStopped;
       await this.dropReview(callId);
     }
     const reviewMs = isDesktop ? Math.max(0, performance.now() - reviewStart - (this.userWaitMs - reviewWaitBefore)) : undefined;

@@ -26,6 +26,7 @@ import { KeptHere, PageAccounts } from "./PageSources";
 import { readMessage } from "./openMessages";
 import { changeProblem, pageApi } from "./pageApi";
 import { lookAtPage, type ShownAccount, usePageAccounts } from "./pageAccounts";
+import { SkillsHere } from "./SkillsHere";
 import { Steady } from "./Steady";
 import { askForMail, changeMail, useInbox } from "./underway";
 import { addressesOf } from "./people";
@@ -385,13 +386,14 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
   const nothing = found ? !found.busy && !found.missed.length && t("mail.searchNone", { query: query.trim() }) : query.trim() && listed.length > 0 ? t("mail.searchHere")
     : place && (!listing ? waiting : !listing.problem && t("mail.folderEmpty", { folder: name ?? "" }));
   const anyChange = accounts.some(changeable);
+  const picked = (list: readonly Row[]) => list.map(({ message }) => ({ id: message.id, title: message.subject }));
   return (
     <div ref={root} onKeyDown={keys}>
       {place && listing?.problem && <Notice tone="warn" className="mb-3 max-w-3xl" action={<Button size="sm" loading={checking} onClick={() => void read(place)}>{app("common.tryAgain")}</Button>}>{t(listing.messages.length ? "mail.folderOld" : "mail.folderFailed", { folder: name ?? "" })}</Notice>}
       <Steady key={place ? `${accountKey(place.account)} ${place.folder.ref}` : "inbox"} within={root} rows="[data-message]"><TileView content={{ type: "inbox", messages: [...messages] }} view={view} onView={onView} tools={tools}
         empty={query.trim() || place ? nothing || "" : undefined}
-        open={linked?.id} chosen={chosen} onChosen={anyChange ? ids => onFocus({ chosen: ids }) : undefined} onPick={picked => onFocus({ picked })}
-        chosenActions={anyChange ? <div><div role="group" aria-label={t("mail.actionsChosen")} className="mail-acts"><Actions look="words" rows={ticked} allows={allows} folder={place?.folder} folders={folders} onChange={change} /></div>{limits(ticked)}</div> : undefined}
+        open={linked?.id} chosen={chosen} onChosen={accounts.length ? ids => onFocus({ chosen: ids }) : undefined} onPick={picked => onFocus({ picked })}
+        chosenActions={<div><div role="group" aria-label={t("mail.actionsChosen")} className="mail-acts"><Actions look="words" rows={ticked} allows={allows} folder={place?.folder} folders={folders} onChange={change} /><SkillsHere bar kind="messages" items={picked(ticked)} /></div>{limits(ticked)}</div>}
         quickActions={anyChange ? message => { const row = rows.get(message.id); return row && <Actions look="quick" rows={[row]} allows={allows} folder={place?.folder} folders={folders} onChange={change} />; } : undefined}
         messageBy={message => { const address = rows.get(message.id)?.message.address; return address === message.from ? undefined : address; }}
         messageBody={message => { const row = rows.get(message.id); return row && <MessageText row={row.message} />; }}
@@ -399,10 +401,12 @@ function Mailboxes({ content, view, onView, focus, onFocus }: InboxProps) {
           const row = rows.get(message.id), item = row && shownAt(row.account);
           if (!row || !item) return null;
           const making = <Making message={row.message} />;
-          if (!changeable(item)) return <div role="group" aria-label={t("mail.actions")} className="mail-actions"><span>{making}</span>{limits([row])}</div>;
+          const skills = <SkillsHere items={picked([row])} />;
+          if (!changeable(item)) return <div role="group" aria-label={t("mail.actions")} className="mail-actions">{skills}<span>{making}</span>{limits([row])}</div>;
           return (
             <div role="group" aria-label={t("mail.actions")} className="mail-actions">
               <Suspense fallback={<Answers row={row} onWrite={write} />}><AnswersTo key={message.id} row={row} onWrite={write} /></Suspense>
+              {skills}
               <span>{making}<Actions rows={[row]} allows={allows} folder={place?.folder} folders={folders} onChange={change} /></span>
               {limits([row])}
             </div>

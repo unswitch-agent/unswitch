@@ -191,6 +191,17 @@ const WINDOWS_SYSTEM = new Set([
   "msocache", "system volume information", "documents and settings", "config.msi",
 ]);
 
+/** Programs, their data and hidden folders in someone's home folder on Windows. */
+function isWindowsAppData([first = "", second]: string[]): boolean {
+  return first.startsWith(".") || ["appdata", "bin", "applications"].includes(first) || (first === "go" && second === "bin");
+}
+
+/** Windows itself, installed programs and app data, by name alone. Files there are never copied either. */
+export function isWindowsInternal(windowsPath: string): boolean {
+  const [top = "", , ...rest] = foldedSegments(windowsPath.slice(3).replaceAll("\\", "/"));
+  return WINDOWS_SYSTEM.has(top) || top.startsWith("$") || (top === "users" && isWindowsAppData(rest));
+}
+
 /**
  * The same limits for a folder on the Windows side, by name alone. The Windows launcher also refuses the places
  * Windows reports as its own, wherever they are (`WindowsFolders.cs`).
@@ -202,10 +213,7 @@ function unshareableWindows(windowsPath: string): string | null {
   if (top !== "users") return null;
   if (person === undefined) return "System folders cannot be shared. Choose one of your own folders.";
   if (rest[0] === undefined) return "Your whole home folder cannot be shared. Choose a folder inside it, such as Documents.";
-  if (rest[0].startsWith(".") || ["appdata", "bin", "applications"].includes(rest[0]) || (rest[0] === "go" && rest[1] === "bin")) {
-    return SETTINGS_FOLDER;
-  }
-  return null;
+  return isWindowsAppData(rest) ? SETTINGS_FOLDER : null;
 }
 
 /** Tool settings, Git storage and runnable bundles, wherever they are. */

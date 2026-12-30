@@ -282,6 +282,7 @@
   /* What the page adds to the message. A press takes it out or puts it back. */
   .composer-about { display: flex; max-width: calc(100% - 0.875rem); min-height: 2rem; align-items: center; gap: 0.5rem; margin-inline: 0.4375rem; padding: 0.25rem 0.625rem; border-radius: 0.25rem; background: var(--hover); color: var(--ink); font-size: var(--hint-size); transition: background-color 0.15s, color 0.15s; }
   .composer-shell:has(> .composer-about) { padding-top: 0.4375rem; }
+  .composer-about + .composer-about { margin-top: 0.25rem; }
   /* On a small screen the page itself needs the room. That the page goes along shows as soon as someone writes. */
   @media (width < 48rem), (height < 34rem) {
     .composer-shell:not(:focus-within, [data-filled]) > .composer-about[data-whole] { display: none; }

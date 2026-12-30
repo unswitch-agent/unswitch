@@ -1,5 +1,6 @@
 // Drives the real launcher bridge over stdin/stdout. Compiled with the launcher sources in Windows tests.
 using System;
+using System.Linq;
 using System.Reflection;
 
 public static class BridgeHarness
@@ -12,6 +13,11 @@ public static class BridgeHarness
             WindowsRecoveryChecks.Run();
             return 0;
         }
+        if (args.Length == 1 && args[0] == "--check-file-menu")
+        {
+            WindowsFileMenuChecks.Run();
+            return 0;
+        }
         if (args.Length == 4 && args[0] == "--answer")
         {
             return WindowsConfirmChecks.Run(new IntPtr(long.Parse(args[1])), args[2], args[3]);
@@ -22,6 +28,8 @@ public static class BridgeHarness
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         string secret = args[0];
         string appData = args[1];
+        // As if these had been picked in File Explorer.
+        UnswitchLauncher.Program.PickedFiles.Add(args.Skip(2));
         Type handlerType = typeof(UnswitchLauncher.Program).GetNestedType("WinHostBridgeHandler", BindingFlags.NonPublic);
         if (handlerType == null) return 3;
         object outLock = new object();

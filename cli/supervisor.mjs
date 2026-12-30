@@ -9,9 +9,11 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { openBrowserWindow, readBrowserPreference, sweepPairingHandoffFiles } from "./browser.mjs";
-import { brokerPrivateDir, controlSocketPath, dataDir as defaultDataDir, launcherPrefsPath, logFilePath as defaultLogFilePath, portFilePath, resolveAppRoot, resolvePinnedNode } from "./paths.mjs";
+import { binDir, brokerPrivateDir, controlSocketPath, dataDir as defaultDataDir, launcherPrefsPath, logFilePath as defaultLogFilePath, portFilePath, resolveAppRoot, resolvePinnedNode } from "./paths.mjs";
 
 const MAX_LOG_BYTES = 5_000_000;
+/** Enough for the locations of every file that `unswitch send` may hand over. */
+const MAX_CONTROL_CHARS = 256 * 1024;
 
 export function hmacSha256Hex(secret, message) {
   return createHmac("sha256", Buffer.from(secret, "utf8")).update(message, "utf8").digest("hex");
@@ -97,17 +99,17 @@ function writePrivateFile(filePath, content) {
   fs.renameSync(tmp, filePath);
 }
 
-function postLauncherPair(port, secret, mint, timeoutMs = 2_000) {
+const newNonce = () => Date.now().toString(16).padStart(12, "0") + randomBytes(24).toString("hex");
+
+/** Asks the runtime on this computer. The answer means nothing until its proof is checked. */
+function postLauncher(port, route, message, timeoutMs) {
   return new Promise((resolve) => {
-    const nonce = Date.now().toString(16).padStart(12, "0") + randomBytes(24).toString("hex");
-    const prefix = mint ? "pair" : "check";
-    const proof = hmacSha256Hex(secret, `${prefix}:${nonce}`);
-    const payload = JSON.stringify({ nonce, proof, mint: Boolean(mint) });
+    const payload = JSON.stringify(message);
     const req = http.request(
       {
         host: "127.0.0.1",
         port,
-        path: "/internal/launcher-pair",
+        path: `/internal/${route}`,
         method: "POST",
         agent: false,
         headers: {
@@ -121,22 +123,14 @@ function postLauncherPair(port, secret, mint, timeoutMs = 2_000) {
         let total = 0;
         res.on("data", (chunk) => {
           total += chunk.length;
-          if (total <= 16_384) chunks.push(chunk);
+          if (total <= 65_536) chunks.push(chunk);
         });
+        res.on("error", () => resolve(null));
         res.on("end", () => {
           if (res.statusCode !== 200) return resolve(null);
           try {
             const obj = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-            if (obj?.ok !== true || typeof obj.proof !== "string") return resolve(null);
-            const verified = verifyLauncherReplyProof({
-              secret,
-              nonce,
-              mint: Boolean(mint),
-              replyProof: obj.proof,
-              token: typeof obj.token === "string" ? obj.token : undefined,
-            });
-            if (verified === null) return resolve(null);
-            resolve({ verified, hasSessions: Boolean(obj.hasSessions) });
+            resolve(obj?.ok === true && typeof obj.proof === "string" ? obj : null);
           } catch {
             resolve(null);
           }
@@ -150,6 +144,28 @@ function postLauncherPair(port, secret, mint, timeoutMs = 2_000) {
     req.on("error", () => resolve(null));
     req.end(payload);
   });
+}
+
+async function postLauncherPair(port, secret, mint, timeoutMs = 2_000) {
+  const nonce = newNonce();
+  const proof = hmacSha256Hex(secret, `${mint ? "pair" : "check"}:${nonce}`);
+  const obj = await postLauncher(port, "launcher-pair", { nonce, proof, mint: Boolean(mint) }, timeoutMs);
+  const verified = obj && verifyLauncherReplyProof({
+    secret,
+    nonce,
+    mint: Boolean(mint),
+    replyProof: obj.proof,
+    token: typeof obj.token === "string" ? obj.token : undefined,
+  });
+  return typeof verified === "string" ? { verified, hasSessions: Boolean(obj.hasSessions) } : null;
+}
+
+/** Hands over files (`files`, which answers with a one-time ID) or asks for the names of the skills (`skills`). */
+export async function callLauncherMessage(port, secret, kind, body, timeoutMs) {
+  const nonce = newNonce();
+  const obj = await postLauncher(port, `launcher-${kind}`, { nonce, proof: hmacSha256Hex(secret, `${kind}:${nonce}:${body}`), body }, timeoutMs);
+  if (typeof obj?.answer !== "string") return null;
+  return sameHex(obj.proof, hmacSha256Hex(secret, `${kind}-ok:${nonce}:${obj.answer}`)) ? obj.answer : null;
 }
 
 /** Calls `POST http://127.0.0.1:<port>/internal/launcher-pair` and verifies reply HMAC. */
@@ -176,6 +192,8 @@ export function sendControlCommand(socketPath, commandObj, timeoutMs = 5_000) {
       reject(new Error("Timed out talking to the Unswitch launcher."));
     }, timeoutMs);
     timer.unref();
+    // Keeps a letter whole when it is split between two parts.
+    client.setEncoding("utf8");
     let buf = "";
     let settled = false;
     const done = (fn, val) => {
@@ -194,7 +212,7 @@ export function sendControlCommand(socketPath, commandObj, timeoutMs = 5_000) {
       client.write(JSON.stringify(commandObj) + "\n");
     });
     client.on("data", (chunk) => {
-      buf += chunk.toString("utf8");
+      buf += chunk;
       const nl = buf.indexOf("\n");
       if (nl !== -1) {
         const line = buf.slice(0, nl);
@@ -386,8 +404,11 @@ export async function runSupervisor(opts = {}) {
     resolveDone = resolve;
   });
 
+  // The menus of the file managers start this command. Without an installed one, no menu is written.
+  const command = path.join(binDir(), "unswitch");
   const childEnv = {
     ...process.env,
+    ...(process.platform === "linux" && fs.existsSync(command) ? { UNSWITCH_CLI_PATH: command } : {}),
     NODE_ENV: opts.nodeEnv ?? "production",
     UNSWITCH_PORT: String(port),
     UNSWITCH_DATA_DIR: dataRoot,
@@ -496,11 +517,12 @@ export async function runSupervisor(opts = {}) {
 
   // Control socket inside `broker-private/` (0700) with socket permissions restricted to 0600.
   controlServer = net.createServer((conn) => {
+    conn.setEncoding("utf8");
     let buf = "";
     conn.on("error", () => {});
     conn.on("data", async (chunk) => {
-      buf += chunk.toString("utf8");
-      if (buf.length > 8192) return conn.destroy();
+      buf += chunk;
+      if (buf.length > MAX_CONTROL_CHARS) return conn.destroy();
       const nl = buf.indexOf("\n");
       if (nl === -1) return;
       const rawLine = buf.slice(0, nl);
@@ -524,6 +546,33 @@ export async function runSupervisor(opts = {}) {
         const requestedMode = msg.browserMode === "default" || msg.browserMode === "app" ? msg.browserMode : readBrowserPreference(prefsPath);
         const launched = openBrowser(url, requestedMode);
         conn.end(JSON.stringify({ ok: true, url, launched }) + "\n");
+        return;
+      }
+      if (msg?.cmd === "send" || msg?.cmd === "skills") {
+        if (isNamedPipe || state !== "running") {
+          conn.end(JSON.stringify({ ok: false, error: "Unswitch is not ready yet." }) + "\n");
+          return;
+        }
+        if (msg.cmd === "skills") {
+          const names = await callLauncherMessage(port, secret, "skills", "", 2_000);
+          conn.end(JSON.stringify(names ? { ok: true, skills: JSON.parse(names) } : { ok: false, error: "Could not read the skills." }) + "\n");
+          return;
+        }
+        // Looking at files on a slow drive takes a while.
+        const id = typeof msg.body === "string" ? await callLauncherMessage(port, secret, "files", msg.body, 30_000) : null;
+        const check = id && await callLauncherCheck(port, secret);
+        // A browser that was never paired gets its key together with the files.
+        const token = check && !check.hasSessions ? await callLauncherPair(port, secret, true) : "";
+        let opened = false;
+        if (check && token !== null) {
+          try {
+            openBrowser(`http://localhost:${port}/#${token ? `k=${token}&` : ""}f=${id}`, readBrowserPreference(prefsPath));
+            opened = true;
+          } catch {
+            logger.note("could not open a window for files from the file manager");
+          }
+        }
+        conn.end(JSON.stringify(opened ? { ok: true } : { ok: false, error: "These files could not be handed over." }) + "\n");
         return;
       }
       if (msg?.cmd === "pair") {

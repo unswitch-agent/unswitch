@@ -42,6 +42,7 @@ export async function compileBridgeHarness(outDir: string): Promise<string> {
     ...readWindowsLauncherSources(process.cwd())!.files,
     path.resolve("tests/WindowsRecoveryChecks.cs"),
     path.resolve("tests/WindowsConfirmChecks.cs"),
+    path.resolve("tests/WindowsFileMenuChecks.cs"),
     path.resolve("tests/WindowsBridgeHarness.cs"),
   ]);
   return exe;

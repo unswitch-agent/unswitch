@@ -174,6 +174,7 @@ test("Fast-Forward composer button is removed while shortcut review receiver and
   const { cleanup } = setupDom(1280);
   const { createRoot } = await import("react-dom/client");
   const { Tooltip } = await import("radix-ui");
+  const { MemoryRouter } = await import("react-router");
   const { Composer } = await import("../src/features/chat/Composer.tsx");
   const { useApp } = await import("../src/lib/store.ts");
   await import("../plugins/fastforward/client.tsx");
@@ -258,11 +259,11 @@ test("Fast-Forward composer button is removed while shortcut review receiver and
       el(
         Tooltip.Provider,
         {},
-        el(Composer, {
+        el(MemoryRouter, {}, el(Composer, {
           draftKey: "chat-ff",
           onSend: async () => true,
           onVoice: () => {},
-        }),
+        })),
       ),
     );
   });

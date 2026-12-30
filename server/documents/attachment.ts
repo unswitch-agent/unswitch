@@ -108,11 +108,14 @@ export async function validateAttachmentCopy(bytes: Buffer, format: string): Pro
   }
 }
 
+/** The same files whose text the window sends along with a message. */
+const TEXT_FILE = /\.(txt|md|markdown|csv|tsv|json|ya?ml|xml|html?|css|js|ts|tsx|jsx|py|rb|go|rs|java|sql|log|ini|toml)$/i;
+
 export function attachmentFormat({ name, mime }: FileInfo) {
   const type = mime?.split(";")[0]?.trim().toLowerCase() ?? "";
   if (isPdfAttachment(name, mime)) return "pdf";
   if (/\.(png|jpe?g)$/i.test(name) || /^image\/(png|jpeg)$/.test(type)) return "image";
-  if (/\.(txt|md|csv|tsv|json|log)$/i.test(name) || /^text\/(plain|markdown|csv|tab-separated-values)$/.test(type)) return "text";
+  if (TEXT_FILE.test(name) || /^text\/(plain|markdown|csv|tab-separated-values)$/.test(type)) return "text";
   return /\.(docx|xlsx|pptx)$/i.exec(name)?.[1]?.toLowerCase() ?? officeTypes.get(type);
 }
 

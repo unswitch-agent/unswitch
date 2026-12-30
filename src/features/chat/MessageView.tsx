@@ -6,11 +6,12 @@ import { useApp } from "@/lib/store";
 import type { ChatMessage } from "@shared/types";
 import { validNotePath } from "@shared/today-source";
 import { ThinkingPill } from "@unswitch/cards/chrome";
-import { Check, Copy, Link2, Mic, Paperclip } from "lucide-react";
+import { Check, Copy, Link2, Mic, Paperclip, Wand } from "lucide-react";
 import { Fragment, memo, useState } from "react";
 import { openedDocks } from "@/features/canvas/opened-dock";
 import { OpenDockLinks } from "@/features/canvas/OpenDockLinks";
 import { NoteChip } from "@/features/notes/NoteChip";
+import { ReviewSkillLink, SaveAsSkill } from "@/features/skills/SaveAsSkill";
 import { KeepOnStart, OpenTileLinks } from "@/features/tiles/KeepOnStart";
 import { LiveDesktopHistory } from "../voice/LiveDesktopHistory";
 import { mainChatText, partitionMessageParts } from "./activityModel";
@@ -26,7 +27,7 @@ function UserMessage({ message }: { message: ChatMessage }) {
   return (
     <div className="flex flex-col items-end gap-1.5">
       {message.attachments && message.attachments.length > 0 && (
-        <ul className="flex max-w-[88%] flex-wrap justify-end gap-1.5">
+        <ul className="-m-2 flex max-h-60 max-w-[88%] flex-wrap justify-end gap-1.5 overflow-y-auto p-2">
           {message.attachments.map((a) => (
             <li key={a.id} className="flex items-center gap-2 rounded-md bg-surface px-2.5 py-1.5 text-[0.875rem] text-ink-2">
               <Paperclip className="size-3.5 text-ink-3" aria-hidden />
@@ -37,8 +38,9 @@ function UserMessage({ message }: { message: ChatMessage }) {
         </ul>
       )}
       {message.about && <p className="flex max-w-[88%] items-center gap-2 text-[0.875rem] text-ink-2"><Link2 className="size-3.5 shrink-0" aria-hidden /><bdi className="truncate">{message.about.label}</bdi></p>}
-      {message.text && (
+      {(message.text || message.skill) && (
         <div className="max-w-[88%] rounded-md bg-tile-accent px-4 py-3 text-[1.0625rem] leading-normal whitespace-pre-wrap text-white [overflow-wrap:anywhere] sm:max-w-[80%]">
+          {message.skill && <span className="flex items-center gap-2 font-semibold"><Wand className="size-4 shrink-0" aria-hidden /><bdi className="min-w-0">{message.skill.name}</bdi></span>}
           {message.text}
         </div>
       )}
@@ -180,14 +182,16 @@ export function AssistantMessage({ message, inVoice = false, permission }: { mes
 
       {!inVoice && !streaming && <OpenTileLinks message={message} />}
       {!inVoice && !streaming && <OpenDockLinks ids={openedDocks(message)} />}
+      {!streaming && <ReviewSkillLink message={message} />}
 
       {showCompletedFooter && (
         <div className={cn("mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-3", text.trim() && "-ml-2")}>
           {text.trim() && (
-            <div className="flex items-center gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
               <CopyButton text={text} />
               {!inVoice && message.status === "done" && <KeepOnStart message={message} />}
-              {message.model && <span>{message.model.name}</span>}
+              {!inVoice && message.status === "done" && <SaveAsSkill message={message} />}
+              {message.model && <span className="min-w-0 truncate pl-2">{message.model.name}</span>}
             </div>
           )}
           {!inVoice && partition.hasActivity && (

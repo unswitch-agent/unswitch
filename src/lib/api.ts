@@ -10,6 +10,8 @@ import type { LocalLlmStatus } from "../../shared/local-llm.ts";
 // Also exports `apiRequest` so frontend plugin panels can call their `/api/plugins/<id>/*` routes.
 
 import type { Dock, DockChange, DockSummary } from "../../shared/docks.ts";
+import type { Handed } from "../../shared/handed-files.ts";
+import type { ExportedSkill, SavedSkill, ShownSkill, SkillDraft, SkillStart, SkillText } from "../../shared/saved-skills.ts";
 import type { ScreenReply } from "../../shared/screen.ts";
 import type { WebRule } from "../../shared/web-policy.ts";
 import { browserRequestText, browserWrapText, listenerProofText, REQUEST_KEY_HEADER } from "../../shared/brand.ts";
@@ -552,6 +554,24 @@ export const api = {
   decide: (id: string, body: DecisionBody, signal?: AbortSignal) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/decisions`, { ...body, liveOwner: currentLiveOwner() }, signal),
   draftScheduleFromChat: (chatId: string, signal?: AbortSignal) =>
     apiRequest<ScheduleDraftResult>("POST", `/chats/${encodeURIComponent(chatId)}/schedule-draft`, {}, signal),
+  /** Written from the chat, and saved only once the person approves it. */
+  draftSkill: (chatId: string, signal?: AbortSignal) => apiRequest<SkillDraft>("POST", `/chats/${encodeURIComponent(chatId)}/skill-draft`, {}, signal),
+  /** Brings a new skill or a new version into use. Only a press on the screen may call it. */
+  saveSkill: (skill: SkillText & Partial<SkillStart> & { chatId?: string }) => apiRequest<{ skill: ShownSkill }>("POST", "/saved-skills", { ...skill, via: "click" }),
+  switchSkill: (id: string, on: boolean) => apiRequest<{ skill: ShownSkill }>("POST", `/saved-skills/${encodeURIComponent(id)}/switch`, { on, via: "click" }),
+  deleteSkill: (id: string) => apiRequest<{ ok: boolean }>("DELETE", `/saved-skills/${encodeURIComponent(id)}`),
+  earlierSkills: (id: string) => apiRequest<{ earlier: NonNullable<SavedSkill["earlier"]> }>("GET", `/saved-skills/${encodeURIComponent(id)}/earlier`),
+  exportSkill: (id: string) => apiRequest<ExportedSkill>("GET", `/saved-skills/${encodeURIComponent(id)}/export`),
+  /** What was sent from the file manager under this ID. It can be asked for once. */
+  finderMenu: () => apiRequest<{ menu: "on" | "off" | null }>("GET", "/finder-menu"),
+  openFinderMenu: () => apiRequest<{ opened: boolean }>("POST", "/finder-menu"),
+  takeHanded: (id: string) => apiRequest<Handed>("POST", `/handed/${encodeURIComponent(id)}`),
+  handedFile: async (id: string, index: number, signal?: AbortSignal) => {
+    const res = await apiFetch(`/api/handed/${encodeURIComponent(id)}/${index}`, { signal });
+    if (!res.ok) throw new ApiError(apiErrorText("requestFailed"), res.status);
+    return res.blob();
+  },
+  importSkill: (file: unknown) => apiRequest<{ skill: ShownSkill }>("POST", "/saved-skills/import", { file }),
 
   connect: (app: AppId, opts?: { addAnother?: boolean; reinitiate?: boolean; repair?: boolean; alias?: string }) =>
     apiRequest<{ connection?: Connection; redirectUrl?: string; viaDashboard?: boolean }>("POST", `/connections/${encodeURIComponent(app)}/connect`, {

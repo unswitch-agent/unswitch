@@ -15,8 +15,9 @@ import { artifactRoutes } from "./routes/artifacts.ts";
 import { chatRoutes } from "./routes/chats.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import { folderRoutes } from "./routes/folders.ts";
+import { handedLauncherRoutes, handedRoutes } from "./routes/handed.ts";
 import { jobRoutes } from "./routes/jobs.ts";
-import { learningRoutes } from "./routes/learning.ts";
+import { savedSkillRoutes } from "./routes/saved-skills.ts";
 import { liveDesktopRoutes } from "./routes/live-desktop.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { memoryRoutes } from "./routes/memory.ts";
@@ -138,8 +139,9 @@ export function createRuntimeApp(): Hono {
   app.route("/api", connectionRoutes);
   app.route("/api", mcpRoutes);
   app.route("/api", folderRoutes);
+  app.route("/api", handedRoutes);
   app.route("/api", jobRoutes);
-  app.route("/api", learningRoutes);
+  app.route("/api", savedSkillRoutes);
   app.route("/api", skillRoutes);
   app.route("/api", memoryRoutes);
   app.route("/api", notesRoutes);
@@ -157,6 +159,7 @@ export function createRuntimeApp(): Hono {
   mountPluginRoutes(app);
   app.use("/internal/*", noBrowsers);
   app.route("/internal", launcherRoutes);
+  app.route("/internal", handedLauncherRoutes);
   app.route("/mcp", claudeCodeMcp);
 
   app.onError((err, c) => {

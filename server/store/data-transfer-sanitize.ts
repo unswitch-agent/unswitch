@@ -4,6 +4,7 @@
 
 import { isSendProblem, isServerCode } from "../../shared/mail-send.ts";
 import { readChatAbout } from "../../shared/chat-about.ts";
+import { readSkillRun } from "../../shared/saved-skills.ts";
 import { isTileId } from "../../shared/tiles.ts";
 import { validNotePath } from "../../shared/today-source.ts";
 import {
@@ -601,6 +602,7 @@ export function sanitizeMessagesForChat(
     const usage = sanitizeUsage(rec.usage);
     const proposal = rec.role === "assistant" ? asRecord(rec.liveDelegation) : undefined;
     const about = rec.role === "user" ? readChatAbout(rec.about) : undefined;
+    const skill = rec.role === "user" ? readSkillRun(rec.skill) : undefined;
     const errRec = asRecord(rec.error);
     const error =
       errRec && typeof errRec.title === "string" && typeof errRec.detail === "string"
@@ -620,6 +622,7 @@ export function sanitizeMessagesForChat(
       ...(typeof rec.text === "string" ? { text: rec.text } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(about ? { about } : {}),
+      ...(skill ? { skill } : {}),
       ...(rec.viaVoice === true ? { viaVoice: true } : {}),
       ...(typeof proposal?.task === "string" ? { liveDelegation: { task: proposal.task.slice(0, 4_000) } } : {}),
       ...(parts ? { parts } : {}),

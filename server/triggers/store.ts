@@ -111,7 +111,6 @@ export interface CreateTriggerInput {
   debounceMs?: number;
   cooldownMs?: number;
   maxJobsPerDay?: number;
-  learnedProcedure?: { id: string; version: number };
   baselineContent?: string;
   baselineUpdatedAt?: number;
   now?: number;
@@ -136,7 +135,6 @@ export function newWatch(id: string, input: CreateTriggerInput, now: number): Tr
     },
     action: {
       kind: "private-summary-draft",
-      ...(input.learnedProcedure ? { learnedProcedure: input.learnedProcedure } : {}),
     },
     // Future events only by default.
     catchUpHistorical: input.catchUpHistorical === true,

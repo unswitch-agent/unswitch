@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Precompiles the macOS Swift launcher and Fast-Forward helpers (Unswitch, unswitch-observer,
-# unswitch-input) with minos <= 14.0 and writes a source-digest manifest so end users on stock
+# Precompiles the macOS Swift launcher, the menu for Finder and the Fast-Forward helpers (Unswitch,
+# unswitch-finder-menu, unswitch-observer, unswitch-input) with minos <= 14.0 and writes a source-digest manifest so end users on stock
 # Macs can install without Xcode Command Line Tools.
 set -euo pipefail
 
@@ -64,15 +64,22 @@ chmod 0755 "$tmp/unswitch-input"
 check_macho_minos "$tmp/unswitch-input" "$MIN_OS"
 lipo -archs "$tmp/unswitch-input" | grep -qw "$arch"
 
+# 4. The Unswitch menu of Finder (`unswitch-finder-menu`)
+bash "$mac/build-finder-menu.sh" "$tmp/unswitch-finder-menu" "$arch"
+check_macho_minos "$tmp/unswitch-finder-menu" "$MIN_OS"
+lipo -archs "$tmp/unswitch-finder-menu" | grep -qw "$arch"
+
 {
   printf 'arch=%s\n' "$arch"
   printf 'launcher=%s\n' "$(mac_swift_sources_digest launcher "$repo")"
+  printf 'finder=%s\n' "$(mac_swift_sources_digest finder "$repo")"
   printf 'observer=%s\n' "$(mac_swift_sources_digest observer "$repo")"
   printf 'input=%s\n' "$(mac_swift_sources_digest input "$repo")"
 } > "$tmp/sources.sha256"
 chmod 0644 "$tmp/sources.sha256"
 
 mv -f "$tmp/Unswitch" "$out/Unswitch"
+mv -f "$tmp/unswitch-finder-menu" "$out/unswitch-finder-menu"
 mv -f "$tmp/unswitch-observer" "$out/unswitch-observer"
 mv -f "$tmp/unswitch-input" "$out/unswitch-input"
 mv -f "$tmp/sources.sha256" "$out/sources.sha256"

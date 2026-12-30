@@ -153,6 +153,8 @@ export interface Settings {
   showTechnicalDetails: boolean;
   /** Canvas docks in the sidebar and in chat. Off unless the person turns it on. */
   canvas?: boolean;
+  /** The names of the skills in the right-click menus of this computer. Some systems keep that list as plain text. On unless the person turns it off. */
+  skillsInFileMenus?: boolean;
   /** Start, the page of tiles and tabs that opens first. On unless the person turns it off. */
   start?: boolean;
   /** How Start and its tabs look. Absent means Flat. */
@@ -165,8 +167,6 @@ export interface Settings {
   startUndo?: { layout: string | null } | null;
   /** User's chosen notes & to-do manager (Built-in Notes or an Obsidian vault). */
   notes?: NotesConfig;
-  /** Continuous learning opt-in preferences (both default to false). */
-  learning?: import("./learning.ts").LearningSettings;
   /** Permitted model routing preferences (auto-routing defaults to false). */
   routing?: RoutingSettings;
   /** Daily automation spend/run budget across schedules, Today, and triggers. */

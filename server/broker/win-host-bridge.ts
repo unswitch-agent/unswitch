@@ -519,6 +519,24 @@ export class WinHostBridge {
     return { path: real, volume, id };
   }
 
+  /** Something picked in the file menu a moment ago. The launcher refuses every other location. */
+  async seeHandedFile(path: string): Promise<{ path: string; folder: boolean; file: boolean; bytes: number; id: string; closed: boolean }> {
+    const res = await this.call("see_handed_file", { path }, { timeoutMs: 10_000 });
+    if (typeof res.path !== "string" || typeof res.id !== "string" || !res.id || typeof res.bytes !== "number") throw new Error("This file could not be found.");
+    return { path: res.path, folder: res.folder === true, file: res.folder !== true, bytes: res.bytes, id: res.id, closed: res.protected === true };
+  }
+
+  async readHandedFile(path: string, id: string, offset: number, length: number): Promise<Buffer> {
+    const { b64 } = await this.call("read_handed_file", { path, id, offset, length }, { timeoutMs: 60_000 });
+    if (typeof b64 !== "string") throw new Error("This file could not be read.");
+    return Buffer.from(b64, "base64");
+  }
+
+  /** The names in the file menu, last used first. Windows reads them from its own settings. */
+  async setFileMenu(menu: { send: string; all: string; skills: readonly { id: string; name: string }[] }): Promise<void> {
+    await this.call("file_menu", menu, { timeoutMs: 15_000 });
+  }
+
   async detachFolders(paths: string[]): Promise<void> {
     await this.call("detach_folders", { paths }, { timeoutMs: 25_000 });
   }

@@ -35,8 +35,12 @@ namespace UnswitchLauncher
             private readonly object logLock = new object();
             private readonly object stdinLock = new object();
             private WinHostBridgeHandler winHostBridge;
+            private readonly object handedLock = new object();
+            private readonly List<HandedRequest> handedWaiting = new List<HandedRequest>();
+            private System.Threading.Timer handedTimer;
+            private bool pairHanded;
 
-            public TrayContext(bool background)
+            public TrayContext(bool background, HandedRequest handed)
             {
                 EnsureOwnerOnlyDir(AppDataDir);
                 EnsureOwnerOnlyDir(LogDir);
@@ -67,6 +71,7 @@ namespace UnswitchLauncher
 
                 StartPipeListener();
                 StartRuntime();
+                if (handed != null) CollectHanded(handed);
             }
 
             private void NoteLog(string text)
@@ -154,10 +159,16 @@ namespace UnswitchLauncher
                                 : new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
                             {
                                 server.WaitForConnection();
-                                string cmd = ReadPipeLineBounded(server, 128, 2000);
+                                string cmd = ReadPipeLineBounded(server, HandedRequest.MaxLineBytes, 2000);
                                 if (!quitting && cmd == "OPEN")
                                 {
                                     HandleSecondLaunch();
+                                }
+                                else if (!quitting && cmd != null && cmd.StartsWith("SEND ", StringComparison.Ordinal))
+                                {
+                                    HandedRequest handed = HandedRequest.FromLine(cmd.Substring(5));
+                                    if (handed != null) CollectHanded(handed);
+                                    if (handed != null && state == "stopped") StartRuntime();
                                 }
                             }
                         }
@@ -368,6 +379,91 @@ namespace UnswitchLauncher
                 }
             }
 
+            /// <summary>
+            /// Hands over files. The proof covers their locations, and the one in the answer shows that it comes from the
+            /// runtime started here. Null when it does not.
+            /// </summary>
+            private string CallLauncherFiles(string files)
+            {
+                if (string.IsNullOrEmpty(launcherSecret)) return null;
+                try
+                {
+                    string nonce = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString("x12") + RandomHex(24);
+                    JavaScriptSerializer json = new JavaScriptSerializer();
+                    byte[] bytes = Encoding.UTF8.GetBytes(json.Serialize(new Dictionary<string, object> {
+                        { "nonce", nonce },
+                        { "proof", HmacSha256Hex(launcherSecret, "files:" + nonce + ":" + files) },
+                        { "body", files },
+                    }));
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/internal/launcher-files");
+                    req.Method = "POST";
+                    // Looking at files on a slow drive takes a while.
+                    req.Timeout = 30000;
+                    req.AllowAutoRedirect = false;
+                    req.Proxy = null;
+                    req.ContentType = "application/json";
+                    req.ContentLength = bytes.Length;
+                    using (Stream s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    using (StreamReader reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        Dictionary<string, object> obj = json.DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                        string id = obj != null && obj.ContainsKey("answer") ? obj["answer"] as string : null;
+                        string proof = obj != null && obj.ContainsKey("proof") ? obj["proof"] as string : null;
+                        if (id == null || proof == null || !Regex.IsMatch(id, "^[a-f0-9]{32}$")) return null;
+                        return ConstantTimeEquals(proof, HmacSha256Hex(launcherSecret, "files-ok:" + nonce + ":" + id)) ? id : null;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    NoteLog("could not hand over files from File Explorer: " + ex.GetType().Name);
+                    return null;
+                }
+            }
+
+            /// <summary>One press in File Explorer arrives as a message for each file, so this waits until no more come.</summary>
+            private void CollectHanded(HandedRequest request)
+            {
+                lock (handedLock)
+                {
+                    request.AddTo(handedWaiting);
+                    if (handedTimer == null) handedTimer = new System.Threading.Timer(delegate { SendHanded(); }, null, Timeout.Infinite, Timeout.Infinite);
+                    handedTimer.Change(700, Timeout.Infinite);
+                }
+            }
+
+            private void SendHanded()
+            {
+                List<HandedRequest> ready;
+                bool pairing;
+                lock (handedLock)
+                {
+                    // Until the runtime is up they wait, and the check for that sends them.
+                    if (quitting || state != "running") return;
+                    ready = new List<HandedRequest>(handedWaiting);
+                    handedWaiting.Clear();
+                    pairing = pairHanded;
+                    pairHanded = false;
+                }
+                foreach (HandedRequest request in ready)
+                {
+                    PickedFiles.Add(request.Paths);
+                    string id = CallLauncherFiles(request.ToBody());
+                    if (id == null)
+                    {
+                        // Without the files, but never without any answer to the press.
+                        if (pairing) OpenPaired();
+                        else OpenPlain();
+                        pairing = false;
+                        continue;
+                    }
+                    bool unused;
+                    string token = pairing ? CallLauncherPair(true, out unused) : null;
+                    pairing = false;
+                    LaunchBrowser("http://localhost:" + port + "/#" + (string.IsNullOrEmpty(token) ? "" : "k=" + token + "&") + "f=" + id);
+                }
+            }
+
             private void VerifyReadinessLoop(Process proc)
             {
                 // Allow time to save and confirm the recovery code and verify the migration.
@@ -379,7 +475,15 @@ namespace UnswitchLauncher
                     {
                         UpdateStatus("running", "Running (port " + port + ")");
                         NoteLog("runtime is up and verified");
-                        if (openWhenUp)
+                        bool files;
+                        lock (handedLock)
+                        {
+                            files = handedWaiting.Count > 0;
+                            if (files) pairHanded = openWhenUp && !hasSessions;
+                        }
+                        // The window with the files takes the place of the one that opens at the start.
+                        if (files) SendHanded();
+                        else if (openWhenUp)
                         {
                             if (hasSessions) OpenPlain();
                             else OpenPaired();
@@ -459,7 +563,7 @@ namespace UnswitchLauncher
                 string html = "<!doctype html>\n"
                     + "<meta charset=\"utf-8\">\n"
                     + "<meta name=\"referrer\" content=\"no-referrer\">\n"
-                    + "<meta http-equiv=\"refresh\" content=\"0;url=" + url + "\">\n"
+                    + "<meta http-equiv=\"refresh\" content=\"0;url=" + url.Replace("&", "&amp;") + "\">\n"
                     + "<script>location.replace(\"" + url + "\");</script>\n";
                 WriteOwnerOnlyFileAtomic(filePath, Encoding.UTF8.GetBytes(html));
                 System.Threading.Timer timer = null;
@@ -472,7 +576,7 @@ namespace UnswitchLauncher
 
             private static void LaunchBrowser(string url)
             {
-                if (!Regex.IsMatch(url, "^http://localhost:\\d{4,5}/(#k=[a-f0-9]{64})?$")) return;
+                if (!Regex.IsMatch(url, "^http://localhost:\\d{4,5}/(#(k=[a-f0-9]{64}(&f=[a-f0-9]{32})?|f=[a-f0-9]{32}))?$")) return;
                 bool hasPairingToken = url.Contains("#k=");
                 if (hasPairingToken)
                 {

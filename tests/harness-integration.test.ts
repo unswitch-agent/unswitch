@@ -10,7 +10,6 @@ import { queuePrivateDraft, runPrivateDraft } from "../server/jobs/private-draft
 import { decideJobReview } from "../server/jobs/reviews.ts";
 import { createJobDefinition, createJobOccurrence, getJobDetail } from "../server/jobs/store.ts";
 import { prepareAndPersistEffect } from "../server/jobs/effects.ts";
-import { activateProcedure, proposeManualProcedure } from "../server/learning/store.ts";
 import { admitAutomation } from "../server/engine/budget.ts";
 import { effectiveChatModel } from "../server/disclosure/model-transfer.ts";
 import { BrokerClient, _setBrokerClientForTest } from "../server/broker/client.ts";
@@ -29,17 +28,6 @@ state.chats.push(chat);
 const msg: ChatMessage = {id:"msg_fixture_0001",chatId:chat.id,role:"assistant",createdAt:1,status:"done",
   text:"## Open decisions\nChoose date\n## Highlights\nWork complete\n## Next steps\nPlan meeting"};
 state.messages[chat.id] = [msg];
-
-test("learning refuses absent or changed evidence", () => {
-  state.settings.memoryEnabled = true;
-  const input = {title:"Project decisions report"};
-  assert.equal(proposeManualProcedure(uid,chat.id,undefined,input).ok,false);
-  const proposal = proposeManualProcedure(uid,chat.id,msg.id,input);
-  assert.ok(proposal.ok);
-  msg.text += " revised";
-  const attempt = activateProcedure(uid,{candidateId:proposal.candidate.id,scope:"personal",projectId:null,via:"click",expectedRevision:1});
-  assert.equal(attempt.ok,false);
-});
 
 test("private weekly draft survives two restarts and accepts exactly the edited version", async t => {
   t.after(registerJobExecutor("chat",runPrivateDraft));
@@ -90,10 +78,7 @@ test("pin wins over default and daily budgets fail closed for unpriced remote ca
   assert.throws(()=>admitAutomation(state.settings,true),/run limit/);
 });
 
-test("the saved route matches the adapter that actually ran and two verified drafts yield one suggestion", async () => {
-  const {setLearningSettings} = await import("../server/learning/store.ts");
-  state.settings.memoryEnabled = true;
-  setLearningSettings(uid,{autoSuggestEnabled:true});
+test("the saved route matches the adapter that actually ran", async () => {
   const pinnedRoute = {provider:"fixture-b",id:"model-b"};
   const fresh = {...chat,id:"route_fixture",pinnedRoute,privateSources:[]};
   state.chats.push(fresh);
@@ -131,7 +116,6 @@ test("the saved route matches the adapter that actually ran and two verified dra
     assert.deepEqual(state.messages[fresh.id]!.at(-1)?.routeDecision?.selected,pinnedRoute);
   }
   assert.deepEqual(called,["fixture-b/model-b","fixture-b/model-b"]);
-  assert.equal(state.learning?.candidates.filter(c=>c.sourceChatId===fresh.id).length,1);
 });
 
 type RunTurn = ModelProviderAdapter["runTurn"];

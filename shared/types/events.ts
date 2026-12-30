@@ -4,7 +4,7 @@ import type { ApprovalPart, Artifact, Chat, ChatMessage, ConnectPart, LiveDeskto
 import type { Connection, FolderGrant, OtherApp, OtherAppStatusResult } from "./connections.ts";
 import type { CustomMcpServer } from "./mcp.ts";
 import type { JobInboxSummary } from "./jobs.ts";
-import type { LearnedProcedureCandidate, LearnedProcedureVersion, LearningSnapshot } from "./learning.ts";
+import type { ShownSkill } from "../saved-skills.ts";
 import type { Memory, MemoryGraph, MemorySearchStatus, MemorySuggestion, Project } from "./memory.ts";
 import type { ProviderInfo, SignInState } from "./models.ts";
 import type { Plugin } from "./plugins.ts";
@@ -51,6 +51,8 @@ export interface RuntimeStatus {
   /** Set when the Composio sign-in expired and requires signing in again. */
   composioAttention?: string;
   dataDir: string;
+  /** Set when Unswitch keeps a right-click menu in the file manager of this computer. A Mac asks for the entries instead. */
+  fileMenus?: "windows" | "linux";
 }
 
 /** Confirmed cleanup failures survive reload until the next successful reset. */
@@ -59,7 +61,7 @@ export type ResetWarning = "plugins" | "notes" | "files" | "device" | "logs" | "
 export interface Bootstrap {
   today?: TodaySummary;
   jobs?: JobInboxSummary;
-  learning?: LearningSnapshot;
+  savedSkills: ShownSkill[];
   resetWarnings?: ResetWarning[];
   setup: SetupState;
   settings: Settings;
@@ -99,7 +101,7 @@ export interface DataImportSummary {
   tiles: number;
   docks: number;
   goals: number;
-  workflows: number;
+  skills: number;
   watches: number;
   /** The personality, the look or other choices this computer still had at their defaults. */
   preferences: boolean;
@@ -108,7 +110,7 @@ export interface DataImportSummary {
   skippedSchedules: number;
   skippedMemories: number;
   skippedFiles: number;
-  /** Tiles, docks, goals, learned workflows and watches that were already here. */
+  /** Tiles, docks, goals, skills and watches that were already here. */
   skippedOther: number;
   notesSkipped: number;
   notesSkippedProvider?: "obsidian";
@@ -158,7 +160,9 @@ export type LiveDesktopStreamEvent =
 export type ServerEvent =
   | { type: "today"; today: TodaySummary }
   | { type: "jobs"; summary: JobInboxSummary }
-  | { type: "learning"; learning: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] } }
+  | { type: "saved-skills"; savedSkills: ShownSkill[] }
+  /** The person asked in this chat for a skill, and the answer is finished. */
+  | { type: "skill.review"; chatId: string }
   | { type: "permissions.changed"; pendingPermission: import("../dispatch-permissions.ts").DispatchPermission | null }
   | { type: "hello"; liveOwner?: string; pendingPermission?: import("../dispatch-permissions.ts").DispatchPermission | null }
   | { type: "chat.upsert"; chat: Chat }

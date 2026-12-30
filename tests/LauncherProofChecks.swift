@@ -88,6 +88,59 @@ struct LauncherProofChecks {
         precondition(buildMacPairingURL(port: 8787, token: String(repeating: "z", count: 64)) == nil)
         precondition(buildMacPairingURL(port: 80, token: token) == nil)
 
+        // 9b. Files from Finder: the address, what is sent, and an answer that only the right runtime can give
+        let handed = String(repeating: "0a", count: 16)
+        let handedUrl = buildMacHandedURL(port: 8787, handed: handed)!
+        precondition(handedUrl.absoluteString == "http://localhost:8787/#f=\(handed)")
+        precondition(buildMacHandedURL(port: 8787, handed: "short") == nil)
+        precondition(buildMacHandedURL(port: 8787, handed: handed.uppercased()) == nil)
+        precondition(buildMacHandedURL(port: 80, handed: handed) == nil)
+        precondition(
+            planMacBrowserLaunch(url: handedUrl, preferDefault: false, chromiumBinaryPath: chromeBin)
+                == .chromiumAppProcess(binaryPath: chromeBin, appFlag: "--app=http://localhost:8787/#f=\(handed)")
+        )
+        let pairedFiles = buildMacPairingURL(port: 8787, token: token, handed: handed)!
+        precondition(pairedFiles.absoluteString == "http://localhost:8787/#k=\(token)&f=\(handed)")
+        precondition(
+            planMacBrowserLaunch(url: pairedFiles, preferDefault: false, chromiumBinaryPath: chromeBin)
+                == .workspaceOpen(url: pairedFiles, appBundlePath: "/Applications/Google Chrome.app"),
+            "A pairing token next to files must stay out of process argv too"
+        )
+        for bad in ["#k=\(token)&f=short", "#k=\(token)&f=\(handed)&f=\(handed)", "#f=\(handed)&k=\(token)", "#k=\(token)&x=1"] {
+            precondition(!isValidMacLaunchURL(URL(string: "http://localhost:8787/\(bad)")!))
+        }
+        precondition(handedFilesBody(paths: ["/Users/alice/Фактура \"1\".pdf"]) == #"{"paths":["/Users/alice/Фактура \"1\".pdf"]}"#)
+        precondition(handedFilesBody(paths: ["/a"], choose: true) == #"{"choose":true,"paths":["/a"]}"#)
+        precondition(handedFilesBody(paths: ["/a"], skill: "skl_0123456789abcdef") == #"{"paths":["/a"],"skill":"skl_0123456789abcdef"}"#)
+        precondition(handedFilesBody(paths: []) == nil)
+        let twelve = (0..<12).map { MenuSkill(id: "skl_\($0)", name: "Умение \($0)") }
+        let listed = finderMenuSkills(try! JSONEncoder().encode(twelve))
+        precondition(listed.shown == Array(twelve.prefix(10)) && listed.more, "the last ten, and a way to the rest")
+        precondition(finderMenuSkills(Data("[]".utf8)) == ([], false), "nothing but sending without any skill")
+        precondition(finderMenuSkills(nil) == ([], true) && finderMenuSkills(Data("{}".utf8)) == ([], true), "a closed Unswitch still lists them all in its window")
+        let theirs: [String: Any] = ["com.example.app - Look up - lookUp": ["key_equivalent": "@l"], FinderServices.entries[0]: ["key_equivalent": "@u"]]
+        let hidden = FinderServices.status(theirs, finderMenu: true)
+        for name in FinderServices.entries {
+            let entry = hidden[name] as! [String: Any]
+            precondition(entry["enabled_context_menu"] as? Bool == false && entry["presentation_modes"] as? [String: Bool] == ["ContextMenu": false, "ServicesMenu": true])
+        }
+        precondition((hidden[FinderServices.entries[0]] as! [String: Any])["key_equivalent"] as? String == "@u", "their own shortcut stays")
+        precondition(NSDictionary(dictionary: FinderServices.status(hidden, finderMenu: false)).isEqual(to: theirs), "without the menu in Finder, all is as before")
+        precondition(FinderServices.menuIsOn("+    com.unswitch.app.finder(0.1.29)\n") && FinderServices.menuIsOn("  + com.unswitch.app.finder(1.0)"))
+        for off in ["", "     com.unswitch.app.finder(0.1.29)\n", "-    com.unswitch.app.finder(0.1.29)", "+    com.example.app.finder(1.0)\n     com.unswitch.app.finder(1.0)"] {
+            precondition(!FinderServices.menuIsOn(off))
+        }
+        let many = handedFilesBody(paths: (0..<2_000).map { "/Users/alice/" + String(repeating: "x", count: 87) + "\($0 % 10)" })!
+        let counted = try! JSONSerialization.jsonObject(with: Data(many.utf8)) as! [String: Any]
+        precondition((counted["paths"] as! [String]).count + (counted["more"] as! Int) == 2_000)
+        precondition(many.utf8.count < 64 * 1024)
+        let answerProof = hmacSha256Hex(secret: secret, message: "files-ok:\(nonce):\(handed)")
+        precondition(verifyLauncherAnswer(secret: secret, kind: "files", nonce: nonce, answer: handed, proof: answerProof) == handed)
+        precondition(verifyLauncherAnswer(secret: secret, kind: "skills", nonce: nonce, answer: handed, proof: answerProof) == nil)
+        precondition(verifyLauncherAnswer(secret: secret, kind: "files", nonce: nonce, answer: String(handed.reversed()), proof: answerProof) == nil)
+        precondition(verifyLauncherAnswer(secret: "", kind: "files", nonce: nonce, answer: handed, proof: answerProof) == nil)
+        precondition(launcherMessageProof(secret: "secret", kind: "files", nonce: "01", body: "{}") == "52222ae8edfa3dc8b2f0aa94a5dc719c5115c918e6b1c42fa8d4311c1461df71")
+
         // 10. Tailscale HTTPS pairing origin validation, setup URL allow-list, and origin-bound launcher HMAC proof
         let tsOrigin = "https://my-mac.tail1234.ts.net:8788"
         precondition(isValidMacNetworkOrigin(tsOrigin))

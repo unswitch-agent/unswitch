@@ -1,4 +1,5 @@
 import type { Dock, DockPanel } from "@shared/docks";
+import type { SkillStart } from "@shared/saved-skills";
 import type { Attachment, Chat } from "@shared/types";
 import { FileQuestion, MessageSquare, NotebookPen, Undo2 } from "lucide-react";
 import { memo, Suspense, useRef, useState } from "react";
@@ -122,10 +123,10 @@ function NewConversation({ dock }: { dock: Dock }) {
       loaded: { ...s.loaded, [id]: true }, messages: { ...s.messages, [id]: s.messages[id] ?? [] } }));
     return await change([{ op: "link", chatId: id }]) ? first : null;
   };
-  const send = async (text: string, attachments: Attachment[]) => {
+  const send = async (text: string, attachments: Attachment[], skill?: SkillStart) => {
     const chat = await start();
     if (!chat) return false;
-    const sent = await useApp.getState().send(chat.id, text, { attachments });
+    const sent = await useApp.getState().send(chat.id, text, { attachments, skill });
     // The words stay in the composer of the conversation that now takes this one's place.
     if (sent === null) useApp.getState().setDraft(chat.id, text);
     return true;

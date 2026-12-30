@@ -6,11 +6,6 @@ export const weeklySections = ["Open decisions", "Highlights", "Next steps"];
 export function weeklyDraft(message?: ChatMessage): string | undefined {
   if (message?.parts?.some(p => p.type !== "text" && p.type !== "thinking" && p.type !== "memory" &&
     !(p.type === "activity" && p.status === "done" && ["load_skill","search_skills","load_tools"].includes(p.tool)))) return;
-  return weeklyUpdate(message);
-}
-
-/** The text of a finished reply with the three sections in order, whatever was read to write it. */
-export function weeklyUpdate(message?: ChatMessage): string | undefined {
   if (!message || message.role !== "assistant" || message.status !== "done" ||
     message.truncated || message.error || message.stoppedFor) return;
   const text = message.parts?.flatMap(p => p.type === "text" ? [p.text] : []).join("\n") || message.text;

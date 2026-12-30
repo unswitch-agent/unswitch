@@ -219,7 +219,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       notes: /\*\*Notes & To-Dos\*\*/,
       voice: /\*\*Voice\*\*/,
       appearance: /\*\*Appearance\*\*/,
-      startup: /\*\*Startup\*\*/,
+      computer: /\*\*This computer\*\*/,
       browser: /\*\*Browser\*\*/,
       privacy: /\*\*Privacy and security\*\*/,
       help: /\*\*Help\*\*/,

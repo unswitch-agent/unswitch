@@ -251,6 +251,10 @@ export const pagesEn = {
   "task.add": "Add task",
   "task.added": "Added to your tasks",
   "task.fromMail": "The task keeps a link to this email.",
+  "task.select": "Select",
+  "task.selecting": "Select tasks",
+  "task.selectAll": "Select all",
+  "task.selected": { one: "{count} selected", other: "{count} selected" },
 
   // What the message box is about
   "about.messages": { one: "{count} message", other: "{count} messages" },
@@ -258,6 +262,7 @@ export const pagesEn = {
   "about.events": { one: "{range}, {count} event", other: "{range}, {count} events" },
   "about.tasks": { one: "{count} task", other: "{count} tasks" },
   "about.ask": "Ask, or say what to do",
+  "skills.many": { one: "A skill takes {count} at a time. Select fewer.", other: "A skill takes up to {count} at a time. Select fewer." },
 
   // Where tasks are kept
   "tasks.keepIn": "Keep them in",

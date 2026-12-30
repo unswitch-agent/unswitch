@@ -20,7 +20,7 @@ const READ_ONLY_CHILD_ALLOWLIST: ReadonlySet<string> = new Set([
   "web_fetch",
 ]);
 
-const FORBIDDEN_CHILD_PREFIXES = ["desktop_", "browser_", "schedules_", "today_", "learned_"];
+const FORBIDDEN_CHILD_PREFIXES = ["desktop_", "browser_", "schedules_", "today_", "skill_"];
 
 export interface EvidenceRef {
   id: string;

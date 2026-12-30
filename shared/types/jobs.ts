@@ -106,7 +106,6 @@ export interface JobDefinition {
   expiresAt?: number;
   enabled: boolean;
   quarantined?: boolean;
-  learnedProcedure?: { id: string; version: number };
   createdAt: number;
   updatedAt: number;
 }

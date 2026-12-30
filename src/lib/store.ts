@@ -17,8 +17,6 @@ import {
   type Connection,
   type CustomMcpServer,
   type FolderGrant,
-  type LearnedProcedureCandidate,
-  type LearnedProcedureVersion,
   type Memory,
   type MemoryGraph,
   type MemorySearchStatus,
@@ -40,13 +38,14 @@ import {
 } from "@shared/types";
 import type { DockSummary } from "@shared/docks";
 import { type Pages, type TasksPage, withNewer } from "@shared/pages";
+import type { ShownSkill, SkillStart } from "@shared/saved-skills";
 import type { StartTab } from "@shared/start-layout";
 import type { SavedTile } from "@shared/tiles";
 import { create } from "zustand";
 import { api, ApiError, clearRequestKey, isUnauthorizedError, setOnUnauthorized } from "./api";
 import { lockBrowserData } from "./browserData";
 import { proofMarker } from "./browserProof";
-import { openBrowserData, redeemLaunchKey, takeLaunchKeyFromHash } from "./browserSession";
+import { openBrowserData, redeemLaunchKey, takeHandedIdFromHash, takeLaunchKeyFromHash } from "./browserSession";
 import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachments";
 import { ConversationCache, dockDraftKey, dockDraftKeys, withoutOldest } from "./conversationCache";
 import type { ScreenSight } from "@shared/screen";
@@ -54,7 +53,7 @@ import { askedHere, dockFocus, useDockHere } from "./dock-link";
 import { connectEvents, disconnectEvents, inBootstrap, inChat, readWithEvents, retryDelay, withEvents } from "./events";
 import { bindLocaleSource, t } from "./i18n";
 import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS } from "./storage";
-import { type ActivityFocus, createFreshSensitiveState } from "./storeDefaults";
+import { type ActivityFocus, createFreshSensitiveState, type HandedOver, type SkillReview } from "./storeDefaults";
 
 export { createFreshSensitiveState, type ActivityFocus };
 
@@ -103,7 +102,11 @@ interface State {
   tasksPage: TasksPage | null;
   today: Bootstrap["today"];
   jobs: Bootstrap["jobs"];
-  learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
+  savedSkills: ShownSkill[];
+  /** The skill on screen for review: a new one from a chat, or one there is. */
+  skillReview: SkillReview | null;
+  handedId: string | null;
+  handedOver: HandedOver | null;
   notesVersion: number;
   /** The last change announced for each Canvas dock. 0 means it was deleted. */
   dockRevisions: Record<string, number>;
@@ -144,7 +147,7 @@ interface State {
 
   init: () => Promise<void>;
   clearSensitiveState: (opts?: { keepPairingError?: boolean }) => void;
-  applyBootstrap: (b: Omit<Bootstrap, "learning"> & Pick<State, "learning">) => void;
+  applyBootstrap: (b: Bootstrap) => void;
   set: (patch: Partial<State>) => void;
   /** Shows a saved result as a panel of the dock on this page, or beside the page when there is none. */
   openArtifact: (id: string, panelId?: string) => void;
@@ -174,6 +177,7 @@ interface State {
       thinkingEffort?: ThinkingEffort | null;
       card?: string;
       about?: ChatAbout;
+      skill?: SkillStart;
       screen?: ScreenSight;
     },
   ) => Promise<string | null>;
@@ -326,6 +330,8 @@ export const useApp = create<State>((set, get) => {
     ...createFreshSensitiveState(),
     drafts: readDrafts(),
 
+    // Not part of what a pairing clears: a new window can bring files along with its pairing link.
+    handedId: null,
     navOpen: false,
     navDocked: readFlag(STORAGE_KEYS.navDocked),
     paletteOpen: false,
@@ -346,6 +352,8 @@ export const useApp = create<State>((set, get) => {
     },
 
     init: async () => {
+      const handedId = takeHandedIdFromHash();
+      if (handedId) set({ handedId });
       // Always eagerly scrub `#k=` from the URL hash even if an earlier `init()` is still in flight.
       pendingLaunchKey = takeLaunchKeyFromHash() ?? pendingLaunchKey;
       if (initInFlight) return initInFlight;
@@ -432,7 +440,7 @@ export const useApp = create<State>((set, get) => {
           pages: b.pages ?? s.pages,
           today: b.today,
           jobs: b.jobs,
-          learning: b.learning ? { procedures: b.learning.procedures, candidates: b.learning.candidates } : undefined,
+          savedSkills: b.savedSkills ?? [],
           runtime: b.runtime,
         };
       });

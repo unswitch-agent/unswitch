@@ -699,6 +699,7 @@ function VoiceSheet({ stage: stageMode, hasArtifact, onClose, children }: { stag
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim" />
         <Dialog.Content
+          data-voice-screen=""
           aria-describedby="voice-note"
           onEscapeKeyDown={(e) => {
             if (hasArtifact) {

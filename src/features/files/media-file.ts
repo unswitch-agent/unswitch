@@ -13,11 +13,15 @@ type MediaType = (typeof TYPES)[keyof typeof TYPES];
 const known = Object.values(TYPES);
 const isKey = (value: string): value is keyof typeof TYPES => Object.hasOwn(TYPES, value);
 
+export function typeByName(name: string): MediaType | undefined {
+  const ending = /\.([a-z0-9]+)$/i.exec(name.trim())?.[1]?.toLowerCase() ?? "";
+  return isKey(ending) ? TYPES[ending] : undefined;
+}
+
 export function mediaType({ title, file }: Artifact): MediaType | undefined {
   if (!file) return undefined;
   const claimed = file.mime.split(";")[0]?.trim().toLowerCase();
-  const ending = /\.([a-z0-9]+)$/i.exec(title.trim())?.[1]?.toLowerCase() ?? "";
-  return known.find(type => type === claimed) ?? (isKey(ending) ? TYPES[ending] : undefined);
+  return known.find(type => type === claimed) ?? typeByName(title);
 }
 
 /** Larger recordings and videos wait for a press, so opening a dock on a phone doesn't download them all. */

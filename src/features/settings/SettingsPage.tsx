@@ -1,4 +1,4 @@
-import { CircleHelp, Cpu, Globe, List, type LucideIcon, NotebookPen, Palette, Power, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Volume2 } from "lucide-react";
+import { CircleHelp, Cpu, Globe, List, type LucideIcon, Monitor, NotebookPen, Palette, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Volume2 } from "lucide-react";
 import type { ComponentType } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Pivot } from "@/design/Pivot";
@@ -8,15 +8,15 @@ import { TodaySettingsSection } from "@/features/today/TodaySettings";
 import { AdvancedSection } from "./sections/AdvancedSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
 import { BrowserSection } from "./sections/BrowserSection";
+import { ComputerSection } from "./sections/ComputerSection";
 import { HelpSection } from "./sections/HelpSection";
 import { ModelSection } from "./sections/ModelSection";
 import { NotesSection } from "./sections/NotesSection";
 import { PersonalitySection } from "./sections/PersonalitySection";
 import { PrivacySection } from "./sections/PrivacySection";
-import { StartupSection } from "./sections/StartupSection";
 import { VoiceSection } from "./sections/VoiceSection";
 
-type SectionId = "model" | "personality" | "today" | "notes" | "voice" | "appearance" | "startup" | "privacy" | "browser" | "help" | "advanced";
+type SectionId = "model" | "personality" | "today" | "notes" | "voice" | "appearance" | "computer" | "privacy" | "browser" | "help" | "advanced";
 
 const SECTIONS: { id: SectionId; labelKey: MessageKey; icon: LucideIcon; page: ComponentType }[] = [
   { id: "model", labelKey: "settings.nav.model", icon: Cpu, page: ModelSection },
@@ -25,7 +25,7 @@ const SECTIONS: { id: SectionId; labelKey: MessageKey; icon: LucideIcon; page: C
   { id: "notes", labelKey: "settings.nav.notes", icon: NotebookPen, page: NotesSection },
   { id: "voice", labelKey: "settings.nav.voice", icon: Volume2, page: VoiceSection },
   { id: "appearance", labelKey: "settings.nav.appearance", icon: Palette, page: AppearanceSection },
-  { id: "startup", labelKey: "settings.nav.startup", icon: Power, page: StartupSection },
+  { id: "computer", labelKey: "settings.nav.computer", icon: Monitor, page: ComputerSection },
   { id: "browser", labelKey: "browser.site.title", icon: Globe, page: BrowserSection },
   { id: "privacy", labelKey: "settings.nav.privacy", icon: ShieldCheck, page: PrivacySection },
   { id: "help", labelKey: "settings.nav.help", icon: CircleHelp, page: HelpSection },

@@ -50,7 +50,7 @@ export function isPermissionRefusal(error: unknown): error is Error {
 /** Non-secret runtime flags that may be read/written via `vault.getFlag` / `vault.setFlag`. */
 export const ALLOWED_VAULT_FLAGS = new Set(["claude-code:linked"]);
 
-export const AUXILIARY_PURPOSES = ["local-comparison", "local-review", "schedule-draft", "compaction", "memory", "online-ocr", "desktop-intent"] as const;
+export const AUXILIARY_PURPOSES = ["local-comparison", "local-review", "schedule-draft", "skill-draft", "compaction", "memory", "online-ocr", "desktop-intent"] as const;
 export type AuxiliaryPurpose = typeof AUXILIARY_PURPOSES[number];
 
 /** Why the vault process stopped a request a child made to its model provider. Never the text that matched. */

@@ -27,6 +27,9 @@ const writers = new Set([
   // Public packages, model/version stamps, isolation probes and in-memory WASM.
   "broker/main.ts", // Launcher readiness metadata, replaced on each authenticated startup.
   "broker/browser-guest-installer.ts",
+  // The names of the person's skills in the menus of the Linux file managers, which read them as plain text. Rebuilt at
+  // every start, off with the setting "Skills in file menus", and removed on uninstall by shared/file-menus.mjs.
+  "broker/file-menu.ts",
   "desktop/mac-helper-binary.ts",
   "documents/recognize.mjs",
   "files/sandbox/self-test.ts",

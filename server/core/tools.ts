@@ -55,8 +55,9 @@ export interface ToolContext {
   readonly browserGrant?: import("../../shared/browser-navigation.ts").BrowserSessionGrant;
   /** True when the run is executing under scheduled-task connector eligibility rules. */
   readonly scheduled?: boolean;
+  /** Looks up a skill the person made and follows it from here on. Absent where they are not there to answer it. */
+  readonly loadSkill?: (id: string) => import("../../shared/saved-skills.ts").SavedSkill | undefined;
   /** Records a dynamic private source (e.g. user-authored custom skill instructions under "personalization"). */
-  readonly recordWorkflow?: (receipt: import("../../shared/types/learning.ts").LearnedProcedureUsageReceipt) => boolean;
   readonly recordPrivate?: (source: string, evidence?: string) => void;
   /** Appends text to one note through notes_write, with its own review. Absent when this run cannot change notes. */
   readonly appendToNote?: (note: import("../docks/note-append.ts").NoteAppend, signal?: AbortSignal) => Promise<{ isError: boolean; text: string }>;
@@ -176,6 +177,8 @@ export interface ToolOutcome {
   dockId?: string;
   /** A saved tile the person can open from the reply. */
   tileId?: import("../../shared/tiles.ts").TileId;
+  /** The window opens the review of a skill made from this chat once the answer is finished. */
+  skillReview?: true;
   /** The dock panel that now shows `artifactId`. The chat then gives it one line. */
   panel?: ArtifactPart["panel"];
   /** Set only by adapters that positively verified the requested side effect. */

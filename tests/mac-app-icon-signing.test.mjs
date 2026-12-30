@@ -87,6 +87,16 @@ it("I4: install-icon.sh seals helpers inside Unswitch.app and keeps one signing 
     `=${obsMetaBefore.designatedReq}`,
     path.join(appDest, "Contents/Resources/runtime/unswitch-observer"),
   ]);
+  const finderMenu = path.join(appDest, "Contents/PlugIns/UnswitchFinder.appex");
+  assert.equal((await readCodesignMeta(finderMenu)).designatedReq, metaBefore.designatedReq.replace("com.unswitch.app", "com.unswitch.app.finder"));
+  // Finder loads it only with a sandbox, and the launcher's port is the one thing it reaches outside.
+  const allowed = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", "-"], {
+    input: execFileSync("codesign", ["-d", "--entitlements", "-", "--xml", finderMenu], { stdio: "pipe" }), encoding: "utf8",
+  }));
+  assert.deepEqual(allowed, {
+    "com.apple.security.app-sandbox": true,
+    "com.apple.security.temporary-exception.mach-lookup.global-name": ["com.unswitch.app.files"],
+  });
   const metaAfter = await readCodesignMeta(appDest);
   const obsMetaAfter = await readCodesignMeta(path.join(appDest, "Contents/Resources/runtime/unswitch-observer"));
   assert.notEqual(metaAfter.cdhash, metaBefore.cdhash);

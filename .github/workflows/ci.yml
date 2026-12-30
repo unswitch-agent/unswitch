@@ -496,6 +496,7 @@ jobs:
           swiftc -warnings-as-errors -typecheck -target arm64-apple-macos14.0 plugins/fastforward/native/*.swift
           swiftc -warnings-as-errors -typecheck -target arm64-apple-macos14.0 packaging/mac/Launcher.swift packaging/mac/LauncherProof.swift
           swiftc -warnings-as-errors -typecheck -DDEBUG -target arm64-apple-macos14.0 packaging/mac/Launcher.swift packaging/mac/LauncherProof.swift
+          swiftc -warnings-as-errors -typecheck -parse-as-library -application-extension -target arm64-apple-macos14.0 packaging/mac/FinderMenu.swift packaging/mac/LauncherProof.swift
           swiftc -warnings-as-errors packaging/mac/LauncherProof.swift tests/LauncherProofChecks.swift -o "$RUNNER_TEMP/check-launcher-proof"
           "$RUNNER_TEMP/check-launcher-proof"
           swiftc -warnings-as-errors plugins/fastforward/native/Protocol.swift plugins/fastforward/native/EventTap.swift \
@@ -596,6 +597,8 @@ jobs:
           printf '%s  %s\n' "$(cat "$RES/guest-release.sha256")" "$RES/app/server/guest/build/darwin-arm64/release.json" | shasum -a 256 -c -
           entitlements="$(codesign -d --entitlements - "$RES/runtime/node" 2>&1)"
           printf '%s\n' "$entitlements" | grep -q 'com.apple.security.cs.allow-jit'
+          codesign --verify --strict "$APP/Contents/PlugIns/UnswitchFinder.appex"
+          codesign -d --entitlements - "$APP/Contents/PlugIns/UnswitchFinder.appex" 2>&1 | grep 'com.apple.security.app-sandbox'
           ! printf '%s\n' "$entitlements" | grep -q 'com.apple.security.cs.allow-unsigned-executable-memory'
 
   # Keep the protected check names while letting each leg be retried independently.

@@ -353,16 +353,30 @@ export class BrowserSessions {
     return all.length - kept.length;
   }
 
-  verifyLauncherChallenge(
+  verifyLauncherChallenge(nonceRaw: string, proofRaw: string, shouldMint: boolean) {
+    return this.verifyLauncherProof(nonceRaw, proofRaw, nonce => `${shouldMint ? "pair" : "check"}:${nonce}`);
+  }
+
+  /** Anything else the launcher asks or hands over. Its proof covers the whole text. */
+  verifyLauncherMessage(kind: "files" | "skills", nonceRaw: string, proofRaw: string, body: string) {
+    return this.verifyLauncherProof(nonceRaw, proofRaw, nonce => `${kind}:${nonce}:${body}`);
+  }
+
+  /** Shows the launcher that this answer comes from the app it started. */
+  signLauncherAnswer(kind: "files" | "skills", nonce: string, answer: string): string {
+    return this.launcherSecret ? hmacHex(this.launcherSecret, `${kind}-ok:${nonce}:${answer}`) : "";
+  }
+
+  private verifyLauncherProof(
     nonceRaw: string,
     proofRaw: string,
-    shouldMint: boolean,
+    signed: (nonce: string) => string,
   ): { ok: true; nonce: string } | { ok: false; status: 401 | 404; error: string } {
     if (!this.launcherSecret) return { ok: false, status: 404, error: "Launcher pairing is not enabled." };
     const nonce = nonceRaw.trim().toLowerCase();
     const proof = proofRaw.trim().toLowerCase();
     if (!HEX_NONCE.test(nonce) || !HEX_TOKEN.test(proof)) return { ok: false, status: 401, error: "Invalid launcher credentials." };
-    const expected = hmacHex(this.launcherSecret, `${shouldMint ? "pair" : "check"}:${nonce}`);
+    const expected = hmacHex(this.launcherSecret, signed(nonce));
     if (!sameSecret(proof, expected)) return { ok: false, status: 401, error: "Invalid launcher proof." };
     if (!this.seenLauncherNonces.accept(nonce)) return { ok: false, status: 401, error: "Expired or replayed launcher proof." };
     return { ok: true, nonce };

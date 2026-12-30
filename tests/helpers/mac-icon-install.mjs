@@ -18,8 +18,9 @@ export function macIconInstall(t) {
   fs.mkdirSync(path.join(curDir, "server/disclosure/build"), { recursive: true });
   fs.mkdirSync(path.join(curDir, "server/local-llm/build"), { recursive: true });
   fs.writeFileSync(path.join(curDir, "package.json"), JSON.stringify({ name: "unswitch", version: "0.2.0" }));
-  fs.copyFileSync(path.join(REPO_ROOT, "packaging/mac/Launcher.swift"), path.join(curDir, "packaging/mac/Launcher.swift"));
-  fs.copyFileSync(path.join(REPO_ROOT, "packaging/mac/LauncherProof.swift"), path.join(curDir, "packaging/mac/LauncherProof.swift"));
+  for (const file of ["Launcher.swift", "LauncherProof.swift", "FinderMenu.swift", "finder-menu.entitlements", "build-finder-menu.sh"]) {
+    fs.copyFileSync(path.join(REPO_ROOT, "packaging/mac", file), path.join(curDir, "packaging/mac", file));
+  }
   fs.copyFileSync(path.join(REPO_ROOT, "public/logo-symbol.png"), path.join(curDir, "public/logo-symbol.png"));
   // Minimal valid Swift observer + compiled stub helper executables for sealing test
   fs.writeFileSync(path.join(curDir, "plugins/fastforward/native/Main.swift"), "_ = 0\n");

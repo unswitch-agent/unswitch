@@ -31,6 +31,8 @@ import type {
 import { isSealedStateCopy, isStateBackup, privateDir, recoverPermissionFile, scrubLogMessage, stagePermissionFile, writePrivate } from "./private.ts";
 import { defaultPersonality, defaultSettings, defaultSetup, seedConnections } from "./seed.ts";
 import { RETIRED_PLUGIN_IDS } from "./retired-plugins.ts";
+import type { SavedSkill } from "../../shared/saved-skills.ts";
+import { skillsFromWorkflows } from "../saved-skills/transfer.ts";
 
 import { defaultDataDir, DATA_DIR } from "./data-dir.ts";
 import { retainedTranscript } from "./transcript-privacy.ts";
@@ -45,8 +47,8 @@ export const LOCAL_USER = "local";
 
 export interface UserState {
   today?: import("../today/store.ts").TodayData;
-  /** Phase 1: Reviewed, versioned learned procedures (separate from manual SKILL.md). */
-  learning?: import("../../shared/types/learning.ts").LearningState;
+  /** The skills the person made, see server/saved-skills/store.ts. */
+  savedSkills?: SavedSkill[];
   /** Phase 2: Durable job definitions, occurrences, checkpoints, reviews, and write-ahead effects. */
   jobs?: import("../../shared/types/jobs.ts").JobsState;
   /** Phase 3: Built-in change triggers, cursors, and match history. */
@@ -518,6 +520,17 @@ function migrate(state: UserState): void {
       chat.readGrants = grants;
       scrubbedOnLoad = true;
     }
+  }
+
+  // Skills had fixed steps before, and only Memory could turn them on. Now they are a name and a text.
+  const old = state as UserState & { learning?: unknown }, { learning: suggestions, ...settings } = state.settings as Settings & { learning?: unknown };
+  if (old.learning !== undefined || suggestions !== undefined) {
+    const known = new Set(state.savedSkills?.map(skill => skill.id));
+    const skills = [...state.savedSkills ?? [], ...skillsFromWorkflows(old.learning).filter(skill => !known.has(skill.id))];
+    if (skills.length) state.savedSkills = skills;
+    delete old.learning;
+    state.settings = settings;
+    scrubbedOnLoad = true;
   }
 
   state.settings.memorySearch ??= false;

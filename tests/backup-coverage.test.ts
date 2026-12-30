@@ -8,13 +8,13 @@ import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import type { SavedTile, TileId } from "../shared/tiles.ts";
+import type { SavedSkill } from "../shared/saved-skills.ts";
 import type { ActivityPart, Artifact, BackgroundGoal, Chat, ChatMessage, Memory, Project, ScheduledTask, Settings } from "../shared/types.ts";
 import type { TriggerDefinition } from "../shared/types/triggers.ts";
 import { createDock, readDock, removeAllDocks } from "../server/docks/store.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { registerPiProviders } from "../server/engine/models.ts";
 import { _setSandboxStatusForTest, resetFileHelper } from "../server/files/sandbox/index.ts";
-import { importInactiveLearnedProcedure } from "../server/learning/store.ts";
 import { writeNoteAsync } from "../server/notes/store.ts";
 import { triggerRoutes } from "../server/routes/triggers.ts";
 import { readChatFile, type ChatFiles } from "../server/store/chat-logs.ts";
@@ -48,7 +48,7 @@ const STATE_FATES: Fates<UserState> = {
   settings: both("changed: see SETTINGS_FATES"),
   tiles: ["same", "changed: without the conversation that updates it"],
   today: both("changed: off, without accounts, and goals paused"),
-  learning: both("changed: off until reviewed"), schedules: both("changed: off until reviewed"), triggers: both("changed: paused"),
+  savedSkills: both("changed: off until reviewed"), schedules: both("changed: off until reviewed"), triggers: both("changed: paused"),
   pages: both("changed: only the note Tasks is kept in, without what was read from accounts"),
   jobs: ["changed: held until reviewed", "left out: progress of background work, which cannot continue in another profile"],
   disclosureEvidence: EVIDENCE, scheduleEvidence: EVIDENCE, tileEvidence: ["same", "changed: counts as private"],
@@ -59,13 +59,12 @@ const STATE_FATES: Fates<UserState> = {
 };
 
 const SETTINGS_FATES: Fates<Settings> = {
-  profileName: SAME, theme: SAME, themeColor: SAME, startTheme: SAME, textSize: SAME, showTechnicalDetails: SAME, canvas: SAME, start: SAME, tilesTurn: SAME, startLayout: SAME, memoryEnabled: SAME,
+  profileName: SAME, theme: SAME, themeColor: SAME, startTheme: SAME, textSize: SAME, showTechnicalDetails: SAME, canvas: SAME, start: SAME, tilesTurn: SAME, startLayout: SAME, memoryEnabled: SAME, skillsInFileMenus: SAME,
   locale: ["same", "left out: the language of this installation stays"],
   routing: both("changed: only that nothing but local models may be used"), automationBudget: both("changed: the limits, without what was used today"),
   startUndo: both("left out: only offered right after the assistant arranged Start"),
   memorySearch: both("left out: needs a model downloaded to this computer"),
   notes: both("left out: an Obsidian vault is a folder on one computer"),
-  learning: both("left out: lets the assistant learn by itself, so it is turned on again"),
   scheduledConnectors: PERMISSION, scheduledReads: PERMISSION, browserSitePermissions: PERMISSION, webPermissions: PERMISSION, webDisclosure: PERMISSION, composioDisclosure: PERMISSION,
   webRules: PERMISSION, removedConnectorWebRules: PERMISSION, modelDisclosure: PERMISSION, modelDisclosureProvider: PERMISSION, otherModelPermissions: PERMISSION,
   defaultModel: MODEL, defaultThinkingEffort: MODEL, promptCacheRetention: MODEL, backgroundModelTier: MODEL, backgroundModel: MODEL, voice: MODEL,
@@ -84,12 +83,12 @@ const DETAILS = ["same", "left out: details of one answer that the app shows onl
 const MESSAGE_FATES: Fates<ChatMessage> = {
   id: SAME, chatId: SAME, role: SAME, createdAt: SAME, text: SAME, attachments: SAME, about: SAME, viaVoice: SAME, parts: ["same", "changed: without tool arguments"],
   usage: SAME, model: SAME, status: SAME, truncated: SAME, error: SAME, liveDesktop: SAME, liveDelegation: SAME,
-  learnedProceduresUsed: DETAILS, routeDecision: DETAILS, costBreakdown: DETAILS,
+  skill: SAME, routeDecision: DETAILS, costBreakdown: DETAILS,
   scheduleApprovedUrls: ["same", "left out: a permission"], stoppedFor: ["same", "left out: a permission"],
 };
 const ACTIVITY_FATES: Fates<ActivityPart> = {
   type: SAME, id: SAME, tool: SAME, app: SAME, label: SAME, status: SAME, summary: SAME, startedAt: SAME, completedAt: SAME, notePaths: SAME, dockId: SAME, tileId: SAME,
-  trace: ["same", "left out: raw arguments and results"],
+  trace: ["same", "left out: raw arguments and results"], skillReview: ["same", "left out: a button for the review that was asked for then"],
 };
 const FILE_FATES: Fates<Artifact> = {
   id: SAME, chatId: SAME, projectId: SAME, kind: SAME, title: SAME, createdAt: SAME, markdown: SAME, columns: SAME, rows: SAME, slides: SAME, presentation: SAME, visual: SAME, file: SAME, audio: SAME,
@@ -122,6 +121,10 @@ const GOAL_FATES: Fates<BackgroundGoal> = {
   id: SAME, objective: SAME, projectId: SAME, deadline: SAME, steps: SAME, createdAt: SAME, updatedAt: SAME, progress: SAME, nextStep: SAME, sources: SAME, completedSteps: SAME, lastChatId: SAME,
   status: both("changed: paused"), action: GRANT, actionStatus: GRANT, nextRunAt: HELD,
 };
+const SKILL_FATES: Fates<SavedSkill> = {
+  id: SAME, version: ["same", "changed: counts from one again"], name: SAME, text: SAME, state: both("changed: off until reviewed"), createdAt: SAME, updatedAt: SAME,
+  lastUsedAt: ["same", "left out: only sorts the list"], chatId: both("left out: the reviewed text is what counts here"), earlier: ["same", "left out: only the current text"],
+};
 const WATCH_FATES: Fates<TriggerDefinition> = {
   id: SAME, name: SAME, sourceKind: SAME, scope: SAME, projectId: SAME, predicate: SAME, action: SAME, catchUpHistorical: SAME, debounceMs: SAME, cooldownMs: SAME, maxJobsPerDay: SAME, createdAt: SAME, updatedAt: SAME,
   permissionRevision: SAME, enabled: ["changed: off until Resume", "same"], paused: both("changed: until Resume"), pausedReason: both("changed: says that it was restored"),
@@ -136,17 +139,17 @@ const FOLDERS_LEFT_OUT: Record<string, string> = {
 };
 const STATE_FILES = ["state.json", "state.enc"];
 
-const TILE: TileId = "tile_00000000000000a1", FILE = "art_00000000000000aa", DAY = 86_400_000, T0 = 1_760_000_000_000;
+const TILE: TileId = "tile_00000000000000a1", SKILL = "skl_00000000000000f1", FILE = "art_00000000000000aa", DAY = 86_400_000, T0 = 1_760_000_000_000;
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value ?? null));
 
 function fill(): UserState {
   const state = resetUser(uid);
   const model = { provider: "anthropic" as const, id: "claude-sonnet-5-5" };
   Object.assign(state.settings, {
-    profileName: "Alice", theme: "dark", themeColor: "teal", startTheme: "daylight", textSize: "large", showTechnicalDetails: true, canvas: true, start: false, tilesTurn: false, memoryEnabled: false, locale: "pt-BR",
+    profileName: "Alice", theme: "dark", themeColor: "teal", startTheme: "daylight", textSize: "large", showTechnicalDetails: true, canvas: true, start: false, tilesTurn: false, memoryEnabled: false, skillsInFileMenus: false, locale: "pt-BR",
     routing: { autoRoutingEnabled: true, preference: "private", localOnlyScope: true }, startUndo: { layout: null }, memorySearch: true, defaultModel: model, defaultThinkingEffort: "high",
     automationBudget: { maxCostMicros: 5_000_000, maxRunsPerDay: 7, resetHour: 4, timezone: "Europe/Lisbon", usedTodayCostMicros: 9, usedTodayRuns: 3, dayKey: "2026-01-02" },
-    scheduledConnectors: { gmail: true }, scheduledReads: { gmail: "allow" }, learning: { autoSuggestEnabled: true, maintenanceSuggestionsEnabled: true }, modelDisclosureProvider: "anthropic",
+    scheduledConnectors: { gmail: true }, scheduledReads: { gmail: "allow" }, modelDisclosureProvider: "anthropic",
   } satisfies Partial<Settings>);
   state.personality = { preset: "custom", tone: "direct", verbosity: "brief", formatting: "minimal", initiative: "proactive", instructions: "Always answer with a haiku." };
   state.enabledExtensions = { podcast: false };
@@ -160,14 +163,14 @@ function fill(): UserState {
   };
   state.chats = [chat,
     { ...chat, id: "chat_today", title: "Brief", projectId: null, todayRunId: "run_brief" }, { ...chat, id: "chat_task", title: "Task", projectId: null, scheduledTaskId: "sch_00000000000000b1" }];
-  const parts: ActivityPart[] = [{ type: "activity", id: "p1", tool: "tile_save", app: "memory", label: "Saved a tile", status: "done", summary: "Saved", startedAt: T0 + 2, completedAt: T0 + 3, notePaths: ["Trip.md"], tileId: TILE, trace: { args: { a: 1 }, result: "raw" } }];
+  const parts: ActivityPart[] = [{ type: "activity", id: "p1", tool: "tile_save", app: "memory", label: "Saved a tile", status: "done", summary: "Saved", startedAt: T0 + 2, completedAt: T0 + 3, notePaths: ["Trip.md"], tileId: TILE, skillReview: true, trace: { args: { a: 1 }, result: "raw" } }];
   state.messages.chat_main = [
-    { id: "m1", chatId: "chat_main", role: "user", createdAt: T0 + 1, text: "Look", viaVoice: true, attachments: [{ id: "att1", name: "a.txt", size: 2, mime: "text/plain", text: "hi" }], about: { tile: TILE, label: "2 tasks", ids: ["a", "b"] } },
+    { id: "m1", chatId: "chat_main", role: "user", createdAt: T0 + 1, text: "Look", viaVoice: true, attachments: [{ id: "att1", name: "a.txt", size: 2, mime: "text/plain", text: "hi" }], about: { tile: TILE, label: "2 tasks", ids: ["a", "b"] }, skill: { id: SKILL, version: 2, name: "Weekly summary" } },
     { id: "m2", chatId: "chat_main", role: "assistant", createdAt: T0 + 2, status: "error", truncated: true, parts, usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3 },
       model: { ...model, name: "Claude Sonnet" }, liveDelegation: { task: "Book" }, error: { title: "Stopped", detail: "It was cut off" },
       costBreakdown: { measuredCostMicros: 1, estimatedCostMicros: 0, unknownCostCalls: 0 },
       routeDecision: { selected: model, explicit: true, preference: "balanced", taskFamily: "chat", reasonCode: "explicit", reasonLabel: "Chosen", approvedDestination: "Anthropic", dataCategories: [], localOnly: false, candidatesConsidered: 1 },
-      learnedProceduresUsed: [{ id: "lp_00000000000000f1", version: 1, title: "Weekly summary", why: "You asked", revision: 1 }], scheduleApprovedUrls: ["https://example.test/"], stoppedFor: { title: "Send mail", fields: [] } },
+      scheduleApprovedUrls: ["https://example.test/"], stoppedFor: { title: "Send mail", fields: [] } },
     { id: "m3", chatId: "chat_main", role: "assistant", createdAt: T0 + 3, status: "done", liveDesktop: { steps: [{ action: "click", at: T0 + 3 }], omitted: 0 } },
   ];
   state.messages.chat_today = [{ id: "m4", chatId: "chat_today", role: "assistant", createdAt: T0, status: "done", parts: [{ type: "text", id: "p2", text: "Good morning" }] }];
@@ -211,9 +214,8 @@ function fill(): UserState {
     goals: [{ id: "goal_garden", objective: "Plan the garden", projectId: null, deadline: T0 + 90 * DAY, steps: ["Measure", "Buy seeds"], status: "waiting", createdAt: T0, updatedAt: T0 + 1, progress: "Measured", nextStep: "Buy seeds", completedSteps: 1, lastChatId: "chat_today", sources: [source], nextRunAt: T0 + DAY, actionStatus: "confirmed" }],
     assignments: { goal_garden: { scope: { projectId: null, notes: false, memory: true, accounts: [] } } },
   };
-  assert.equal(importInactiveLearnedProcedure(uid, { format: "unswitch-learned-procedure", schemaVersion: 1, procedure: {
-    title: "Weekly summary", language: "en", whenToUse: "When I ask for a weekly summary of my notes", exclusions: [], inputs: [], example: "Weekly summary please",
-    steps: [{ id: "s1", kind: "summarize", title: "Summarize", instruction: "Summarize the week in five lines", capabilityIds: [], inputRefs: [] }], requiredCapabilities: [] } }, "personal", null).ok, true);
+  state.savedSkills = [{ id: SKILL, version: 2, name: "Weekly summary", text: "Summarize my notes of the week in five lines.", state: "on", createdAt: T0, updatedAt: T0 + 1, lastUsedAt: T0 + 2, chatId: "chat_main",
+    earlier: [{ name: "Weekly summary", text: "Summarize my notes.", version: 1, savedAt: T0 }] }];
   assert.equal(createTrigger(uid, { name: "Watch list", sourceKind: "note-changed", scope: { notePath: "List.md" }, minChangedChars: 5, debounceMs: 1000, cooldownMs: 2000, maxJobsPerDay: 3, baselineContent: "a" }).ok, true);
   state.triggers!.definitions[0]!.lastFiredAt = T0;
   state.jobs = { definitions: [], occurrences: [], steps: {}, checkpoints: {}, reviews: [], effects: [], events: [], handledRequests: {}, nextEventSeq: 5 };
@@ -303,11 +305,12 @@ test("projects, memory and scheduled tasks", () => {
   check("memory", MEMORY_FATES, state => byId(state.memories));
   check("scheduled task", TASK_FATES, state => state.schedules);
 });
-test("tiles, Today, goals and watches", () => {
+test("tiles, Today, goals, watches and skills", () => {
   check("tile", TILE_FATES, state => state.tiles ?? []);
   check("Today", TODAY_FATES, state => [state.today ?? emptyToday()], emptyToday());
   check("goal", GOAL_FATES, state => state.today?.goals ?? []);
   check("watch", WATCH_FATES, state => state.triggers?.definitions ?? []);
+  check("skill", SKILL_FATES, state => state.savedSkills ?? []);
 });
 
 test("nothing that was restored can run or reach an account by itself", () => {
@@ -317,7 +320,7 @@ test("nothing that was restored can run or reach an account by itself", () => {
     assert.deepEqual(state.today?.goals.map(goal => goal.status), ["paused"]);
     assert.deepEqual(state.schedules.map(({ enabled, needsImportReview }) => ({ enabled, needsImportReview })), [{ enabled: false, needsImportReview: true }]);
     assert.deepEqual(state.triggers?.definitions.map(watch => watch.paused), [true]);
-    assert.deepEqual(state.learning?.procedures.map(({ status, needsReview }) => ({ status, needsReview })), [{ status: "disabled", needsReview: true }]);
+    assert.deepEqual(state.savedSkills?.map(skill => skill.state), ["review"]);
     assert.equal(state.settings.automationBudget?.usedTodayRuns, 0);
     assert.deepEqual(state.enabledExtensions, {});
   }
@@ -370,14 +373,14 @@ test("an import adds what is missing and keeps what was chosen here", async () =
   state.personality.tone = "neutral";
   state.pages = { tasksNote: "Mine.md" };
   const first = await importUserDataZip(uid, archive);
-  assert.deepEqual([first.tiles, first.docks, first.goals, first.workflows, first.watches, first.preferences], [1, 1, 1, 1, 1, true]);
+  assert.deepEqual([first.tiles, first.docks, first.goals, first.skills, first.watches, first.preferences], [1, 1, 1, 1, 1, true]);
   assert.deepEqual([state.settings.theme, state.settings.profileName, state.settings.themeColor, state.personality.tone, state.personality.instructions, state.pages?.tasksNote], ["light", "Bob", "teal", "neutral", "", "Mine.md"]);
   assert.match(state.settings.startLayout ?? "", new RegExp(`chat \\| large\\n${TILE} \\| wide`), "the restored tile goes after the ones that were there");
 
   const now = plain(state);
   const again = await importUserDataZip(uid, archive);
-  assert.deepEqual([again.chats, again.tiles, again.docks, again.goals, again.workflows, again.watches, again.preferences, again.skippedOther], [0, 0, 0, 0, 0, 0, false, 5]);
-  for (const key of ["tiles", "docks", "learning", "triggers", "settings"] as const) assert.deepEqual(plain(state[key]), now[key], key);
+  assert.deepEqual([again.chats, again.tiles, again.docks, again.goals, again.skills, again.watches, again.preferences, again.skippedOther], [0, 0, 0, 0, 0, 0, false, 5]);
+  for (const key of ["tiles", "docks", "savedSkills", "triggers", "settings"] as const) assert.deepEqual(plain(state[key]), now[key], key);
   assert.deepEqual(plain(state.today?.goals), now.today?.goals);
 });
 
@@ -387,7 +390,7 @@ test("a damaged archive changes nothing, and an older or newer one is handled", 
     ["tile", doc => { (doc.tiles as { content: unknown }[])[0]!.content = { type: "note" }; }],
     ["dock", doc => { (doc.docks as { panels: unknown }[])[0]!.panels = [{ type: "chat", id: "../x", revision: 1 }]; }],
     ["Today", doc => { (doc.today as { goals: { status: string }[] }).goals[0]!.status = "running"; }],
-    ["learned workflow", doc => { (doc.workflows as { workflow: unknown }[])[0]!.workflow = {}; }],
+    ["skill", doc => { (doc.skills as { text: unknown }[])[0]!.text = " "; }],
     ["watch", doc => { (doc.watches as { notePath: string }[])[0]!.notePath = "../secret.md"; }],
   ];
   for (const [what, change] of damaged) {
@@ -397,8 +400,8 @@ test("a damaged archive changes nothing, and an older or newer one is handled", 
   }
 
   empty();
-  const twice = await importUserDataZip(uid, changed(workspace, doc => { for (const key of ["tiles", "docks", "workflows", "watches"]) doc[key] = [...doc[key] as unknown[], ...doc[key] as unknown[]]; }));
-  assert.deepEqual([twice.tiles, twice.docks, twice.workflows, twice.watches], [1, 1, 1, 1], "a repeated entry is added once");
+  const twice = await importUserDataZip(uid, changed(workspace, doc => { for (const key of ["tiles", "docks", "skills", "watches"]) doc[key] = [...doc[key] as unknown[], ...doc[key] as unknown[]]; }));
+  assert.deepEqual([twice.tiles, twice.docks, twice.skills, twice.watches], [1, 1, 1, 1], "a repeated entry is added once");
 
   const state = empty();
   await importUserDataZip(uid, changed(workspace, doc => { delete doc.today; }));

@@ -64,9 +64,7 @@ namespace UnswitchLauncher
                         throw new InvalidOperationException("That folder could not be found.");
                     if ((identity.Attributes & (uint)FileAttributes.Directory) == 0)
                         throw new InvalidOperationException("Choose a folder, not a file.");
-                    StringBuilder name = new StringBuilder(4200);
-                    uint length = GetFinalPathNameByHandle(handle, name, (uint)name.Capacity, 0);
-                    string path = length > 4 && length < name.Capacity ? name.ToString().Substring(4) : "";
+                    string path = FinalPath(handle);
                     if (!DrivePathRe.IsMatch(path) || !IsLocalDrive(new DriveInfo(path.Substring(0, 1))))
                         throw new InvalidOperationException("Only folders on a drive of this computer can be shared, not network folders.");
                     return new HostFolder
@@ -76,6 +74,14 @@ namespace UnswitchLauncher
                         Id = (((ulong)identity.IndexHigh << 32) | identity.IndexLow).ToString(),
                     };
                 }
+            }
+
+            /// <summary>The location after links, short names and letter case, or nothing when Windows has none.</summary>
+            private static string FinalPath(SafeFileHandle handle)
+            {
+                StringBuilder name = new StringBuilder(4200);
+                uint length = GetFinalPathNameByHandle(handle, name, (uint)name.Capacity, 0);
+                return length > 4 && length < name.Capacity ? name.ToString().Substring(4) : "";
             }
 
             private static bool IsLocalDrive(DriveInfo drive)

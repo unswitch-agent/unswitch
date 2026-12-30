@@ -51,7 +51,7 @@ import { notifyPluginInstalled } from "@/lib/pluginUi";
 import { attempt, useApp } from "@/lib/store";
 import { SkillDetails } from "./SkillDetails";
 import { ConnectRequirement, RequirementIcon, useSkillConnections } from "./SkillConnections";
-import { LearnedWorkflowsSection } from "./LearnedWorkflowsSection";
+import { YourSkills } from "./YourSkills";
 
 type StatusFilter = "all" | "enabled" | "available";
 
@@ -182,6 +182,7 @@ export function SkillsPage() {
   const t = useT();
   const extensions = useApp((s) => s.plugins);
   const connections = useApp((s) => s.connections);
+  const savedSkills = useApp((s) => s.savedSkills);
   const [params, setParams] = useSearchParams();
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -300,6 +301,15 @@ export function SkillsPage() {
     };
   }, [baseMatched, selectedCategory, tokens]);
 
+  const yourSkills = useMemo(
+    () => savedSkills
+      .filter((skill) => tokens.every((token) => foldSearchText(`${skill.name} ${skill.text}`).includes(token)) &&
+        (status === "all" || (status === "enabled") === (skill.state === "on")))
+      .sort((a, b) => Number(b.state === "review") - Number(a.state === "review") || a.name.localeCompare(b.name)),
+    [savedSkills, status, tokens],
+  );
+  const showsYours = selectedCategory === "all" && (!filtering || yourSkills.length > 0);
+
   const allCollapsed = useMemo(
     () => skillGroups.length > 0 && skillGroups.every((g) => Boolean(collapsed[g.id])),
     [skillGroups, collapsed],
@@ -415,13 +425,14 @@ export function SkillsPage() {
           )}
         </div>
 
-        <div hidden={filtering} className="flex flex-wrap gap-x-6 gap-y-2">
-          <LearnedWorkflowsSection />
+        {showsYours && <YourSkills skills={yourSkills} searching={filtering} />}
+
+        <div hidden={filtering}>
           <SemanticSearchStrip />
         </div>
 
         {/* Empty filter state */}
-        {shownCount === 0 ? (
+        {shownCount === 0 ? showsYours ? null : (
           <EmptyState
             icon={<Search className="size-5" aria-hidden />}
             title={t("skills.noMatchTitle")}

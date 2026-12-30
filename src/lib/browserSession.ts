@@ -10,6 +10,14 @@ export function takeLaunchKeyFromHash(): string | null {
   return key;
 }
 
+/** Files that were sent from the file manager wait under this ID. It works once, in this window or in no other. */
+export function takeHandedIdFromHash(): string | null {
+  const id = /(?:^#|&)f=([a-f0-9]{32})(?:&|$)/.exec(window.location.hash)?.[1] ?? null;
+  // Next to a pairing key, the hash goes together with that key.
+  if (id && !/(?:^#|&)k=/.test(window.location.hash)) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  return id;
+}
+
 export async function redeemLaunchKey(key: string): Promise<string | null> {
   try {
     await api.openSession(key);
