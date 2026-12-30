@@ -13,11 +13,11 @@ Configure under **Skills & Plugins → Podcast → Details**:
 | **Engine** | Local Kokoro-82M (Apache-2.0) voices on this computer | ElevenLabs Text to Dialogue (`eleven_v4`) |
 | **Account needed** | None | Your own ElevenLabs account & API key |
 | **Privacy** | Script never leaves this computer | Script is sent to ElevenLabs |
-| **Languages** | English and Portuguese (Brazil) | Multilingual (including Portuguese, Spanish, etc.) |
+| **Languages** | English, French, Italian, Portuguese (Brazil) and Spanish | Multilingual (including German) |
 | **Output format** | `.mp3` | `.mp3` |
 
 ### Local Mode
-Uses the same GPL-free local Kokoro-82M voice model (with CMUdict EN and TugaPhone `pt-BR` G2P) used by Voice Mode. Stage directions such as `[laughs]` are removed. Scripts in both modes are capped at ~15 minutes.
+Uses the same GPL-free local Kokoro-82M voice model (with CMUdict EN, TugaPhone `pt-BR` and Unswitch’s French, Italian and Spanish G2P) used by Voice Mode. Stage directions such as `[laughs]` are removed. Scripts in both modes are capped at ~15 minutes.
 
 ### ElevenLabs Mode (BYOK)
 Your ElevenLabs API key is verified before saving, stored in the broker's encrypted vault (`<DATA_DIR>/broker-private/vault.enc`, protected by your OS keychain) under secret ID `elevenlabs`, sent only to ElevenLabs from the vault broker (no redirects followed), and never returned to the runtime or browser. You can set **Sensitive data check** to **Ask first** (default, showing a review card with the destination and script preview before sending) or **Always trust** directly in the plugin settings or review card. An automatic task stops when it reaches this review. Removing the key reverts automatically to standard local quality.

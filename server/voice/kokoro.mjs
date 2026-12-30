@@ -5,11 +5,24 @@
 //   - SHA-256-pinned Kokoro voice embeddings loaded directly from the local model cache
 //   - Pure-JS CMUdict English G2P (./en-g2p.mjs, ISC / Public Domain)
 //   - Pure-JS TugaPhone Brazilian Portuguese G2P (./pt-br.mjs, Apache-2.0)
+//   - Pure-JS spelling rules for French, Italian and Spanish (./fr-g2p.mjs, ./it-g2p.mjs, ./es-g2p.mjs)
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { phonemizeEnglish } from "./en-g2p.mjs";
+import { splitPunctuation } from "./g2p-shared.mjs";
 import { getPortuguesePhonemizer, isPortugueseVoice } from "./pt-br.mjs";
+import { writeOut } from "./romance-text.mjs";
+
+/** Voices named for a language that has its own spelling rules here: ff_siwis, if_sara, ef_dora. */
+const RULE_LANGUAGES = {
+  f: { language: "fr", sounds: () => import("./fr-g2p.mjs").then(rules => rules.frenchToIpa) },
+  i: { language: "it", sounds: () => import("./it-g2p.mjs").then(rules => rules.italianToIpa) },
+  e: { language: "es", sounds: () => import("./es-g2p.mjs").then(rules => rules.spanishToIpa) },
+};
+
+/** Kokoro has one French voice. For a second podcast host, the Brazilian Alex speaks with French sounds. */
+export const BORROWED_VOICES = { fm_alex: "pm_alex" };
 
 const MAX_TOKENS = 510;
 export const MAX_PHONEME_CHARS = MAX_TOKENS - 2;
@@ -27,7 +40,7 @@ export function splitSentences(text) {
     .replace(/(?<![a-z])([ap])\. (?=m\b)/gi, "$1.")
     .trim();
   if (!cleaned) return [];
-  const raw = cleaned.split(/(?<=[.!?…])\s+(?=[A-ZÀ-Ý0-9"“'(])|\n+/);
+  const raw = cleaned.split(/(?<=[.!?…])\s+(?=[A-ZÀ-Ý0-9"“'(«¿¡])|\n+/);
   const out = [];
   for (const part of raw) {
     const trimmed = part.trim();
@@ -132,7 +145,8 @@ export class LocalKokoroTTS {
     }
     const cached = this.voiceCache.get(voiceId);
     if (cached) return cached;
-    const buf = await readFile(join(this.voiceDir, `${voiceId}.bin`));
+    const file = Object.hasOwn(BORROWED_VOICES, voiceId) ? BORROWED_VOICES[voiceId] : voiceId;
+    const buf = await readFile(join(this.voiceDir, `${file}.bin`));
     const copy = new Uint8Array(buf.byteLength);
     copy.set(buf);
     const floats = new Float32Array(copy.buffer);
@@ -144,6 +158,12 @@ export class LocalKokoroTTS {
     if (isPortugueseVoice(voiceId)) {
       const phonemizePt = await getPortuguesePhonemizer();
       return phonemizePt(text);
+    }
+    if (Object.hasOwn(RULE_LANGUAGES, voiceId[0])) {
+      const { language, sounds } = RULE_LANGUAGES[voiceId[0]], toIpa = await sounds();
+      return splitPunctuation(writeOut(text, language))
+        .map(({ punct, text: part }) => punct ? part : ` ${toIpa(part)} `).join("")
+        .replace(/\s+/g, " ").replace(/\s+([;:,.!?…])/g, "$1").trim();
     }
     const accent = voiceId.startsWith("b") ? "b" : "a";
     return phonemizeEnglish(text, accent);

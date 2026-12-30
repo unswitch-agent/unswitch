@@ -41,7 +41,7 @@ const VOICE_NOTES: Record<PodcastQuality, { voice: string; length: string }> = {
     voice:
       'For the voice: it reads exactly what is written and cannot act. Carry tone in the words and punctuation ("Ha!", "Hmm...", exclamation marks). Do not write bracketed tags or stage directions such as [laughs] or (pause). Write numbers, dates and abbreviations the way they should be said when it matters.',
     length:
-      'Length and language: about five minutes unless the user asks otherwise, at roughly 140 spoken words a minute. Standard local voices natively support English and Brazilian Portuguese: write in whichever of those two languages matches the user\'s request or source, and set language to "en" or "pt-BR". If the user asks for another language, explain that standard local voices currently support English and Brazilian Portuguese, and ask whether to record in one of those or switch to hyper-realistic quality (ElevenLabs) under Skills, Podcast.',
+      'Length and language: about five minutes unless the user asks otherwise, at roughly 140 spoken words a minute. Standard local voices natively support English, Brazilian Portuguese, French, Italian and Spanish: write in whichever of those languages matches the user\'s request or source, and set language to "en", "pt-BR", "fr", "it" or "es". If the user asks for another language, explain that standard local voices currently support only those five, and ask whether to record in one of them or switch to hyper-realistic quality (ElevenLabs) under Skills, Podcast.',
   },
   hyper: {
     voice:

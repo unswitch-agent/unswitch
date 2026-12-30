@@ -23,13 +23,13 @@ test("the committed WebAssembly is the recorded build and can only ask for the t
 test("a model file that is not the pinned one is refused", t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinyasr-model-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  assert.deepEqual(Object.keys(PINNED[TINYASR_MODEL].files).sort(), [...Object.values(TINYASR_LANGUAGES), TINYASR_VAD].sort());
+  assert.deepEqual(Object.keys(PINNED[TINYASR_MODEL].files).sort(), [...new Set(Object.values(TINYASR_LANGUAGES)), TINYASR_VAD].sort());
   fs.mkdirSync(path.join(dir, TINYASR_MODEL, "models"), { recursive: true });
   fs.writeFileSync(path.join(dir, TINYASR_MODEL, TINYASR_LANGUAGES.en), "something else");
   assert.throws(() => loadTinyasr(dir, "en"), /not the one Unswitch expects/);
 });
 
-test("English and Bulgarian sentences go to tinyasr, everything else to Whisper", { timeout: 60_000 }, async t => {
+test("English, Bulgarian, French and German sentences go to tinyasr, everything else to Whisper", { timeout: 60_000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "voice-worker-"));
   const server = new URL("../server/", import.meta.url).href;
   // The real worker, with stand-ins for both recognizers. The first sample says what tinyasr makes of a clip.
@@ -72,6 +72,10 @@ test("English and Bulgarian sentences go to tinyasr, everything else to Whisper"
     ["bg", 1, false, "tinyasr bg"],
     ["pt", 1, false, "whisper pt"],
     ["es", 1, false, "whisper es"],
+    ["it", 1, false, "whisper it"],
+    ["fr", 1, false, "tinyasr fr"],
+    ["de", 1, false, "tinyasr de"],
+    ["fr", 1, true, "whisper fr"],
     ["en", 1, true, "whisper en"],
     ["bg", 1, true, "whisper bg"],
     ["en", 0, false, "whisper en"],

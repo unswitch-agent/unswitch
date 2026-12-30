@@ -17,6 +17,9 @@ export const SPEECH_LANGUAGES = [...new Set(SUPPORTED_LOCALES.map(({ code }) => 
 export const KOKORO_DEFAULT_VOICES = {
   en: "af_heart",
   "pt-BR": "pf_dora",
+  fr: "ff_siwis",
+  it: "if_sara",
+  es: "ef_dora",
 } as const satisfies Partial<Record<Locale, string>>;
 
 /** Where a sentence comes from. The server checks it before ElevenLabs gets it: a reply, the sample in Settings, or a phrase of the app itself. */

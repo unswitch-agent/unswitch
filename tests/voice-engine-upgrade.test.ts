@@ -36,7 +36,7 @@ it("after an update, only the download of the new model is announced", () => {
     truncateSync(join(models, id, name), size);
   }
   const { stage, downloadMb } = voiceStatus("en");
-  assert.deepEqual({ stage, downloadMb }, { stage: "not-downloaded", downloadMb: 73 });
+  assert.deepEqual({ stage, downloadMb }, { stage: "not-downloaded", downloadMb: 105 });
   rmSync(models, { recursive: true });
 });
 

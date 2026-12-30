@@ -3,7 +3,7 @@ export function voiceConfigKey(synthesis: boolean): string;
 export const WHISPER_MODEL: string;
 export const WHISPER_DTYPE: { readonly encoder_model: "fp32"; readonly decoder_model_merged: "q8" };
 export const TINYASR_MODEL: string;
-export const TINYASR_LANGUAGES: { readonly en: string; readonly bg: string };
+export const TINYASR_LANGUAGES: { readonly en: string; readonly bg: string; readonly fr: string; readonly de: string };
 export const TINYASR_VAD: string;
 export const KOKORO_MODEL: string;
 export const KOKORO_DTYPE: "q8";

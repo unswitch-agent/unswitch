@@ -9,6 +9,9 @@ import type { Recording, Turn } from "./types.ts";
 
 type PodcastLocale = keyof typeof PODCAST_VOICES_BY_LOCALE;
 
+/** Whether both hosts have a local voice for this language. */
+export const isPodcastLocale = (code: string): code is PodcastLocale => Object.hasOwn(PODCAST_VOICES_BY_LOCALE, code);
+
 export function hostsForLocale(locale?: string | null): Record<string, { voice: string; role: string }> {
   const voices = PODCAST_VOICES_BY_LOCALE[localVoiceLocale(locale)];
   return {
@@ -19,21 +22,36 @@ export function hostsForLocale(locale?: string | null): Record<string, { voice: 
 
 export const HOSTS = hostsForLocale("en");
 
-const PT_WORDS = /\b(?:você|vocês|não|para|isso|também|então|porque|muito|aqui|sobre|como|mais|agora|esse|essa|está|são|pode|fazer|tudo|gente|ainda|mesmo|nossa|olha|vamos|pelo|pela)\b/gi;
-const PT_DIACRITICS = /[ãõçáéíóúâêôà]/gi;
-const EN_WORDS = /\b(?:the|and|that|with|this|about|what|they|from|have|your|really|just|like|into|would|there|their|which|when|how|here|yeah|right|wait)\b/gi;
+/** Common words that tell the languages apart, and letters that only that language uses. */
+const SIGNS: Record<PodcastLocale, { words: RegExp; letters?: RegExp }> = {
+  en: { words: /\b(?:the|and|that|with|this|about|what|they|from|have|your|really|just|like|into|would|there|their|which|when|how|here|yeah|right|wait)\b/gi },
+  "pt-BR": {
+    words: /(?<!\p{L})(?:você|vocês|não|para|isso|também|então|porque|muito|aqui|sobre|como|mais|agora|esse|essa|está|são|pode|fazer|tudo|gente|ainda|mesmo|nossa|olha|vamos|pelo|pela)(?!\p{L})/giu,
+    letters: /[ãõ]/gi,
+  },
+  fr: {
+    words: /(?<!\p{L})(?:les|des|est|une|dans|pour|avec|vous|nous|mais|c’est|c'est|pas|très|aussi|qui|sur|cette|sont|plus|ça|aujourd’hui|aujourd'hui|alors|même|être|fait|bien|du)(?!\p{L})/giu,
+    letters: /[èêëœùû]/gi,
+  },
+  it: {
+    words: /(?<!\p{L})(?:il|gli|che|di|della|del|sono|è|per|non|una|questo|questa|più|anche|perché|oggi|molto|come|cosa|allora|ciao|nel|nella|dei|delle|così|abbiamo)(?!\p{L})/giu,
+    letters: /[ìò]/gi,
+  },
+  es: {
+    words: /(?<!\p{L})(?:el|los|las|que|una|para|con|pero|muy|está|más|también|cómo|como|hoy|por|del|esto|esta|entonces|porque|bueno|vamos|hay|aquí|sobre|y)(?!\p{L})/giu,
+    letters: /[ñ¿¡]/gi,
+  },
+};
 
 /** Picks the best local Kokoro locale for a podcast script, honoring an explicit choice first. */
 export function detectPodcastLocale(turns: Turn[], fallbackLocale?: string | null, explicitLanguage?: string): PodcastLocale {
   if (explicitLanguage && explicitLanguage.trim()) return localVoiceLocale(explicitLanguage);
   const sample = turns.map((t) => t.text).join(" ");
-  const ptWords = sample.match(PT_WORDS)?.length ?? 0;
-  const ptChars = sample.match(PT_DIACRITICS)?.length ?? 0;
-  const enWords = sample.match(EN_WORDS)?.length ?? 0;
-  const ptScore = ptWords + ptChars * 0.5;
-  if (ptScore >= 3 && ptScore > enWords * 1.2) return "pt-BR";
-  if (enWords >= 3 && enWords > ptScore * 1.2) return "en";
-  return localVoiceLocale(fallbackLocale);
+  const count = (sign?: RegExp) => sign ? sample.match(sign)?.length ?? 0 : 0;
+  const [best, second] = (Object.keys(SIGNS) as PodcastLocale[])
+    .map(locale => ({ locale, score: count(SIGNS[locale].words) + count(SIGNS[locale].letters) * 0.5 }))
+    .sort((a, b) => b.score - a.score);
+  return best.score >= 3 && best.score > second.score * 1.2 ? best.locale : localVoiceLocale(fallbackLocale);
 }
 
 const MAX_CHARS = 14_000;
