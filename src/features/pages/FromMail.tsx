@@ -16,7 +16,7 @@ import { timeInMail } from "./timeInMail";
 import { usePageT } from "./usePageT";
 
 /** The subject without what mail programs put before it. */
-const about = (subject: string) => subject.replace(/^(?:\s*(?:re|res|fwd?|enc|aw|wg|отг|препр)\s*(?:\[\d+\])?:)+\s*/i, "").slice(0, 300).trim() || subject.slice(0, 300);
+const about = (subject: string) => subject.replace(/^(?:\s*(?:re|res|fwd?|enc|aw|wg|tr|réf|rif|i|r|rv|отг|препр)\s*(?:\[\d+\])?:)+\s*/i, "").slice(0, 300).trim() || subject.slice(0, 300);
 const CALL = /^https:\/\/(?:[\w-]+\.)*(?:zoom\.us\/j\/|meet\.google\.com\/[a-z]|teams\.(?:microsoft|live)\.com\/(?:l\/meetup-join|meet)\/|[\w-]+\.webex\.com\/)/i;
 const callIn = ({ text, links }: OpenMessage) => [...links.map(({ href }) => href), ...text.match(/https:\/\/[^\s<>"')\]]+/g) ?? []].find(href => href.length <= 500 && CALL.test(href));
 const nextHour = () => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1); };

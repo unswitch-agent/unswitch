@@ -7,63 +7,63 @@ import { labelsForLocale } from "./messages.ts";
 export const SKILL_CATEGORIES = [
   {
     id: "documents",
-    aliases: ["documents", "documentos", "documents & design", "documentos e design", "documents & office", "documentos e office", "office", "files", "arquivos", "design"],
+    aliases: ["documents", "documentos", "documents & design", "documentos e design", "documents & office", "documentos e office", "office", "files", "arquivos", "design", "document", "dokumente", "dokument", "documenti", "documento", "bureautique", "buro", "ufficio", "oficina", "fichiers", "dateien", "file", "archivos", "gestaltung", "diseno", "grafica"],
   },
   {
     id: "notes",
-    aliases: ["notes", "notas", "knowledge", "conhecimento", "obsidian", "notes & knowledge", "notas e conhecimento"],
+    aliases: ["notes", "notas", "knowledge", "conhecimento", "obsidian", "notes & knowledge", "notas e conhecimento", "note", "notizen", "connaissances", "wissen", "conoscenza", "conocimiento"],
   },
   {
     id: "productivity",
     aliases: [
       "productivity", "produtividade", "productivity & comms", "produtividade e comunicacao",
       "email", "e-mail", "mail", "calendar", "calendario", "planning", "planejamento",
-      "communication", "comunicacao", "comms", "writing", "escrita",
+      "communication", "comunicacao", "comms", "writing", "escrita", "productivite", "produktivitat", "produttivita", "productividad", "courriel", "posta", "correo", "calendrier", "agenda", "kalender", "planification", "planung", "pianificazione", "planificacion", "kommunikation", "comunicazione", "comunicacion", "ecriture", "schreiben", "scrittura", "escritura",
     ],
   },
   {
     id: "finance",
-    aliases: ["finance", "financas", "accounting", "contabilidade", "finance & accounting", "financas e contabilidade"],
+    aliases: ["finance", "financas", "accounting", "contabilidade", "finance & accounting", "financas e contabilidade", "finances", "finanzen", "finanza", "finanzas", "comptabilite", "buchhaltung", "contabilita", "contabilidad"],
   },
   {
     id: "hr",
-    aliases: ["hr", "rh", "human resources", "human-resources", "recursos humanos", "people", "pessoas"],
+    aliases: ["hr", "rh", "human resources", "human-resources", "recursos humanos", "people", "pessoas", "ressources humaines", "personal", "personalwesen", "risorse umane", "personas"],
   },
   {
     id: "legal",
-    aliases: ["legal", "juridico", "compliance", "conformidade", "legal & compliance", "juridico e conformidade"],
+    aliases: ["legal", "juridico", "compliance", "conformidade", "legal & compliance", "juridico e conformidade", "juridique", "recht", "rechtliches", "legale", "conformite", "conformita", "cumplimiento"],
   },
   {
     id: "marketing",
-    aliases: ["marketing", "growth"],
+    aliases: ["marketing", "growth", "croissance", "wachstum", "crescita", "crecimiento", "mercadotecnia"],
   },
   {
     id: "operations",
-    aliases: ["operations", "operacoes", "ops"],
+    aliases: ["operations", "operacoes", "ops", "betrieb", "operativo", "operazioni", "operaciones", "exploitation"],
   },
   {
     id: "product",
-    aliases: ["product", "produto", "product management", "product-management", "gestao de produto", "pm"],
+    aliases: ["product", "produto", "product management", "product-management", "gestao de produto", "pm", "produit", "produkt", "prodotto", "producto", "gestion de produit", "produktmanagement", "gestione del prodotto", "gestion de producto"],
   },
   {
     id: "sales",
-    aliases: ["sales", "vendas"],
+    aliases: ["sales", "vendas", "ventes", "vertrieb", "verkauf", "vendite", "ventas"],
   },
   {
     id: "small-business",
-    aliases: ["small-business", "small business", "smb", "pequenas empresas"],
+    aliases: ["small-business", "small business", "smb", "pequenas empresas", "petites entreprises", "kleinunternehmen", "kleine unternehmen", "piccole imprese", "pmi", "pyme", "pymes", "tpe", "pme"],
   },
   {
     id: "research",
     aliases: [
       "research", "pesquisa", "изследвания", "research & health", "pesquisa e saude",
       "изследвания и здраве", "science", "ciencia", "наука", "health", "saude", "здраве",
-      "medicine", "medicina", "literature", "literatura",
+      "medicine", "medicina", "literature", "literatura", "recherche", "forschung", "ricerca", "investigacion", "sciences", "wissenschaft", "scienza", "sante", "gesundheit", "salute", "salud", "medecine", "medizin", "litterature", "literatur", "letteratura",
     ],
   },
   {
     id: "general",
-    aliases: ["general", "geral"],
+    aliases: ["general", "geral", "allgemein", "generale"],
   },
 ] as const;
 

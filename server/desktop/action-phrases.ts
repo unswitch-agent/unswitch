@@ -41,6 +41,25 @@ const localized: readonly ActionGroup[] = [
     "отмени абонамента", "прекрати абонамента", "отмяна на абонамента", "прекратяване на абонамента", "отказ от абонамент",
     "публикувай", "публикувайте", "публикуване", "внедри", "внедряване", "разположи", "разполагане", "слей", "сливане", "обедини", "обединяване",
   ]],
+  // fr
+  ["delete", ["supprimer", "suppression", "effacer", "retirer", "enlever", "vider la corbeille", "mettre à la corbeille", "placer dans la corbeille", "déplacer vers la corbeille",
+    "ne pas enregistrer", "abandonner", "annuler les modifications", "désinstaller", "écraser", "remplacer", "réinitialiser", "révoquer", "forcer à quitter", "forcer l'arrêt"]],
+  ["send", ["envoyer", "envoi", "transférer", "expédier", "payer", "acheter", "commander", "passer commande", "passer la commande", "virement", "soumettre", "publier", "déployer", "fusionner",
+    "se déconnecter", "déconnexion", "fermer la session", "éteindre l'ordinateur", "arrêter l'ordinateur", "redémarrer", "se désabonner", "se désinscrire", "résilier"]],
+  // de
+  ["delete", ["löschen", "entfernen", "papierkorb leeren", "in den papierkorb", "nicht speichern", "nicht sichern", "verwerfen", "deinstallieren", "überschreiben", "ersetzen", "zurücksetzen", "widerrufen",
+    "sofort beenden", "beenden erzwingen"]],
+  ["send", ["senden", "absenden", "abschicken", "versenden", "weiterleiten", "bezahlen", "zahlen", "kaufen", "bestellen", "überweisen", "überweisung", "übertragen", "einreichen", "veröffentlichen", "bereitstellen",
+    "zusammenführen", "abmelden", "ausloggen", "herunterfahren", "ausschalten", "neu starten", "neustart", "neustarten", "kündigen", "abbestellen"]],
+  // it
+  ["delete", ["elimina", "eliminare", "cancella", "cancellare", "rimuovi", "rimuovere", "svuota cestino", "svuota il cestino", "sposta nel cestino", "non salvare", "scarta", "annulla modifiche", "annulla le modifiche",
+    "disinstalla", "sovrascrivi", "sostituisci", "reimposta", "revoca", "forza uscita", "uscita forzata"]],
+  ["send", ["invia", "inviare", "inoltra", "spedisci", "paga", "pagare", "acquista", "acquistare", "compra", "ordina ora", "effettua ordine", "effettua l'ordine", "bonifico", "trasferisci", "pubblica", "distribuisci", "unisci",
+    "disconnetti", "esegui logout", "chiudi sessione", "spegni computer", "spegni il computer", "arresta il sistema", "riavvia", "annulla iscrizione", "annulla l'iscrizione", "disiscriviti", "annulla abbonamento", "annulla l'abbonamento"]],
+  // es
+  ["delete", ["eliminar", "elimina", "borrar", "borra", "quitar", "suprimir", "vaciar papelera", "vaciar la papelera", "mover a la papelera", "no guardar", "sobrescribir", "reemplazar", "restablecer", "revocar", "forzar salida"]],
+  ["send", ["envía", "envíe", "reenviar", "reenvía", "realizar pedido", "hacer pedido", "hacer el pedido", "transferencia", "desplegar", "fusionar", "combinar",
+    "cerrar sesión", "apagar equipo", "apagar el equipo", "apagar el ordenador", "cancelar suscripción", "cancelar la suscripción", "darse de baja", "darme de baja"]],
 ];
 
 export const DESTRUCTIVE_PHRASES: readonly string[] = english.flatMap(([, phrases]) => phrases);
@@ -61,6 +80,17 @@ export const COMMITTING_CLICK_PHRASES: readonly string[] = [
   "изтегли", "изтеглете", "изтегляне", "свали", "сваляне", "подпиши", "подписване", "туитни", "коментирай", "коментиране", "добави коментар",
   "затвори приложението", "затваряне на приложението", "напусни", "заспи", "заспиване", "спящ режим", "заключи екрана",
   "заключване на екрана", "заключи", "заключване",
+  // fr
+  "poster", "répondre", "valider la commande", "confirmer la commande", "finaliser la commande", "passer au paiement", "télécharger", "signer", "commenter",
+  "quitter", "éteindre", "mettre en veille", "suspendre l'activité", "verrouiller", "verrouiller l'écran",
+  // de
+  "posten", "antworten", "zur kasse", "bestellung bestätigen", "bestellung abschließen", "kauf abschließen", "herunterladen", "unterschreiben", "unterzeichnen", "signieren", "kommentieren",
+  "beenden", "ruhezustand", "energie sparen", "sperren", "bildschirm sperren",
+  // it
+  "rispondi", "rispondere", "vai alla cassa", "conferma ordine", "conferma l'ordine", "completa ordine", "completa l'ordine", "completa acquisto", "completa l'acquisto", "procedi all'acquisto", "scarica", "firmare", "firma ora", "commenta",
+  "esci", "spegni", "arresta", "sospendi", "metti in stop", "blocca schermo", "blocca",
+  // es
+  "responde", "tramitar pedido", "completar pedido", "completar compra", "completar la compra", "pagar ahora", "descargar", "firmar", "salir", "suspender", "reposo", "poner en reposo", "bloquear pantalla", "bloquear la pantalla",
 ];
 
 // Menu items always block. Elsewhere, distinguish system actions from labels such as
@@ -80,6 +110,19 @@ export const MENU_ACTIONS: Readonly<Record<string, "system" | "menu" | "quit" | 
   "изход": "exact", "излез": "menu", "излизане": "menu", "прекратяване на сесията": "menu", "прекрати сесията": "menu",
   "изключване на компютъра": "system", "изключи компютъра": "system", "изключи": "exact", "изключване": "exact",
   "рестартирай": "system", "рестартиране": "system", "рестарт": "system",
+  // Outside a menu these also leave a call or a page: “Quitter la réunion”. There only the bare word is the app's own command.
+  // fr
+  "quitter": "exact", "forcer à quitter": "system", "éteindre": "exact", "éteindre l'ordinateur": "system", "arrêter l'ordinateur": "system", "redémarrer": "system", "mettre en veille": "system",
+  "suspendre l'activité": "system", "verrouiller l'écran": "system", "verrouiller": "exact", "fermer la session": "menu", "se déconnecter": "menu", "déconnexion": "menu",
+  // de
+  "beenden": "exact", "sofort beenden": "system", "beenden erzwingen": "system", "herunterfahren": "system", "ausschalten": "exact", "neu starten": "system", "neustart": "system", "neustarten": "system",
+  "ruhezustand": "exact", "energie sparen": "exact", "bildschirm sperren": "system", "sperren": "exact", "abmelden": "menu", "ausloggen": "menu",
+  // it
+  "esci": "exact", "forza uscita": "system", "uscita forzata": "system", "spegni": "exact", "spegni computer": "system", "spegni il computer": "system", "arresta il sistema": "system", "arresta": "exact", "riavvia": "system",
+  "metti in stop": "system", "sospendi": "exact", "blocca schermo": "system", "disconnetti": "menu", "esegui logout": "menu", "chiudi sessione": "menu",
+  // es
+  "salir": "exact", "forzar salida": "system", "apagar equipo": "system", "apagar el equipo": "system", "apagar el ordenador": "system", "suspender": "exact", "reposo": "exact", "poner en reposo": "system",
+  "bloquear pantalla": "system", "bloquear la pantalla": "system", "cerrar sesión": "menu",
 };
 export const BLOCKED_MENU_PHRASES: readonly string[] = Object.keys(MENU_ACTIONS);
 
@@ -96,4 +139,13 @@ export const CONSENT_PHRASES: readonly string[] = [
   "изпълни", "изпълнете", "изпълнение", "стартирай", "стартиране", "отвори", "отворете", "отваряне", "инсталирай", "инсталиране",
   "активирай", "активиране", "включи", "включете", "включване", "предостави", "предоставяне", "дай достъп", "упълномощи", "упълномощаване",
   "запази", "запазете", "запазване", "запиши", "запис", "записване", "сподели", "споделете", "споделяне",
+  // fr
+  "oui", "autoriser", "permettre", "approuver", "accepter", "j'accepte", "d'accord", "confirmer", "valider", "continuer", "poursuivre", "exécuter", "lancer", "ouvrir", "installer", "activer", "accorder", "enregistrer", "partager",
+  // de
+  "ja", "erlauben", "zulassen", "genehmigen", "akzeptieren", "annehmen", "zustimmen", "einverstanden", "bestätigen", "weiter", "fortfahren", "fortsetzen", "ausführen", "starten", "öffnen", "installieren",
+  "aktivieren", "einschalten", "gewähren", "autorisieren", "speichern", "sichern", "teilen", "freigeben",
+  // it
+  "sì", "consenti", "permetti", "approva", "accetta", "accetto", "conferma", "continua", "prosegui", "procedi", "esegui", "avvia", "apri", "installa", "attiva", "concedi", "autorizza", "salva", "condividi",
+  // es
+  "sí", "aprobar", "aceptar", "acepto", "de acuerdo", "ejecutar", "activar", "habilitar", "guardar", "compartir",
 ];

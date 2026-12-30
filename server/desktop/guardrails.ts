@@ -214,8 +214,9 @@ export function matchDestructivePhrase(label: string | undefined): string | null
 /** Checks if a UI label matches a consent-style phrase (OK, Allow, Open, Install, ...). */
 export function matchConsentPhrase(label: string | undefined): string | null {
   if (!label) return null;
+  const normalized = label.replace(/[\u2018\u2019]/g, "'");
   for (const { phrase, re } of CONSENT_REGEXES) {
-    if (re.test(label)) return phrase;
+    if (re.test(normalized)) return phrase;
   }
   return null;
 }

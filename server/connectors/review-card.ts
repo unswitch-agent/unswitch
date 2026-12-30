@@ -212,7 +212,7 @@ const reviewLabels = new Set(SUPPORTED_LOCALES.flatMap(({ code }) => {
 
 function argumentLabel(key: string) {
   const visible = reviewLabel(humanise(key));
-  const reserved = /^(?:action|account|why asking|note|more|step(?: \d+)?|also|already allowed|unverified operation|privacy check|privacy|destination|tool|includes|who can see this|approved address|address in task instructions|ação|conta|motivo|nota|mais|etapa(?: \d+)?|verificação de privacidade|privacidade|destino|ferramenta|inclui|quem pode ver|endereço aprovado|endereço nas instruções da tarefa)$/iu;
+  const reserved = /^(?:action|account|why asking|note|more|step(?: \d+)?|also|already allowed|unverified operation|privacy check|privacy|destination|tool|includes|who can see this|approved address|address in task instructions|ação|conta|motivo|nota|mais|etapa(?: \d+)?|verificação de privacidade|privacidade|destino|ferramenta|inclui|quem pode ver|endereço aprovado|endereço nas instruções da tarefa|compte|remarque|plus|étape(?: \d+)?|confidentialité|destination|outil|inclut|qui peut voir|konto|grund|hinweis|notiz|mehr|schritt(?: \d+)?|datenschutz|ziel|werkzeug|enthält|wer das sehen kann|azione|account|motivo|altro|passaggio(?: \d+)?|privacy|destinazione|strumento|include|chi può vedere|aktion|acción|cuenta|más|paso(?: \d+)?|privacidad|herramienta|incluye|quién puede ver(?:lo)?)$/iu;
   const label = reserved.test(visible.trim()) || reviewLabels.has(visible.trim().toLowerCase()) ? `Argument · ${visible}` : visible;
   return label.length > 80 ? label.slice(0, 79) + "…" : label;
 }

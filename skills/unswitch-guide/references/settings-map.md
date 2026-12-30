@@ -1,4 +1,4 @@
-# Unswitch UI & Settings Map (en / pt-BR / bg)
+# Unswitch UI & Settings Map (en / pt-BR / bg / fr / de / it / es)
 
 Use these exact screen, section, and button names when guiding the user. Always reply in the user's interface language unless they ask in another language.
 
@@ -35,6 +35,47 @@ Use **Настройки → Облик → Език → Български** to
 | Settings | Настройки | | |
 
 In **Връзки**, distinguish **Първо питане** (Ask first) from **Винаги с доверие** (Always trust). A spoken **Да** or **Не** decides only the current request. Local Bulgarian playback needs a Bulgarian voice installed on the device. Without one, read the prompt and the full review on screen.
+
+## French, German, Italian and Spanish navigation and Settings
+
+The language is under **Settings → Appearance → Language**: **Français**, **Deutsch**, **Italiano** or **Español**. It also sets the assistant’s default reply language. Address people as the interface does: *vous* in French, *Sie* in German, *tu* in Italian and *tú* in Spanish.
+
+| English | French | German | Italian | Spanish |
+| --- | --- | --- | --- | --- |
+| New chat | Nouvelle discussion | Neuer Chat | Nuova chat | Chat nuevo |
+| Search | Rechercher | Suchen | Cerca | Buscar |
+| Projects | Projets | Projekte | Progetti | Proyectos |
+| Start | Accueil | Start | Inizio | Inicio |
+| Calendar | Agenda | Kalender | Calendario | Calendario |
+| Tasks | Tâches | Aufgaben | Attività | Tareas |
+| Inbox | Boîte de réception | Posteingang | Posta in arrivo | Bandeja de entrada |
+| Scheduled tasks | Tâches planifiées | Geplante Aufgaben | Attività pianificate | Tareas programadas |
+| Memory | Mémoire | Gedächtnis | Memoria | Memoria |
+| Files | Fichiers | Dateien | File | Archivos |
+| Notes | Notes | Notizen | Note | Notas |
+| Canvas | Canevas | Canvas | Canvas | Lienzo |
+| Connections | Connexions | Verbindungen | Connessioni | Conexiones |
+| Skills & Plugins | Compétences et plugins | Fähigkeiten und Plugins | Abilità e plugin | Habilidades y plugins |
+| Settings | Réglages | Einstellungen | Impostazioni | Ajustes |
+| Model | Modèle | Modell | Modello | Modelo |
+| Personality | Personnalité | Persönlichkeit | Personalità | Personalidad |
+| Notes & To-Dos | Notes et tâches | Notizen und Aufgaben | Note e cose da fare | Notas y tareas |
+| Voice | Voix | Sprache | Voce | Voz |
+| Appearance | Apparence | Darstellung | Aspetto | Apariencia |
+| Language | Langue | Sprache | Lingua | Idioma |
+| This computer | Cet ordinateur | Dieser Computer | Questo computer | Este equipo |
+| Privacy and security | Confidentialité et sécurité | Datenschutz und Sicherheit | Privacy e sicurezza | Privacidad y seguridad |
+| Help | Aide | Hilfe | Aiuto | Ayuda |
+| Advanced | Avancé | Erweitert | Avanzate | Avanzado |
+| Ask first | Demander d’abord | Erst fragen | Chiedi prima | Preguntar primero |
+| Always trust | Toujours faire confiance | Immer vertrauen | Fidati sempre | Confiar siempre |
+| Open menu | Ouvrir le menu | Menü öffnen | Apri menu | Abrir menú |
+| Keep the menu open | Garder le menu ouvert | Menü geöffnet lassen | Tieni aperto il menu | Mantener el menú abierto |
+| Hide menu | Masquer le menu | Menü ausblenden | Nascondi menu | Ocultar menú |
+| Check now | Vérifier maintenant | Jetzt prüfen | Controlla ora | Revisar ahora |
+| New goal | Nouvel objectif | Neues Ziel | Nuovo obiettivo | Objetivo nuevo |
+
+A spoken **Oui**, **Ja**, **Sì** or **Sí** approves only the current request, and **Non**, **Nein** or **No** declines it. @VOICES@
 
 ## Menu
 

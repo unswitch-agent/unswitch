@@ -110,7 +110,7 @@ export function classifyTaskLocally(
 ): TaskFamily {
   if (opts.background) return "background-aux";
   const text = request.trim().toLowerCase();
-  if (!text || /^(?:hi|hello|hey|thanks|thank you|olá|oi|obrigad[oa]|здравей|благодаря)[!.?]*$/iu.test(text)) {
+  if (!text || /^(?:hi|hello|hey|thanks|thank you|olá|oi|obrigad[oa]|здравей|благодаря|bonjour|salut|bonsoir|merci|hallo|guten (?:morgen|tag|abend)|danke|ciao|buongiorno|buonasera|grazie|hola|buenos días|buenas tardes|gracias)[!.?]*$/iu.test(text)) {
     return "greeting";
   }
   if (/spreadsheet|xlsx|docx|pdf|presentation|pptx|slides|deck|workbook|form\b/i.test(text) || opts.hasAttachments) {

@@ -59,10 +59,11 @@ export interface ReviewResult {
 }
 
 const COMMON = new Set(
-  "their them they this that with from have will would about prefers works work lives when what which were been being than then also into over more most some such only very just like does doing done make made want wants need needs every always never sobre para pelo pela".split(" "),
+  "their them they this that with from have will would about prefers works work lives when what which were been being than then also into over more most some such only very just like does doing done make made want wants need needs every always never sobre para pelo pela " +
+  "cette avec pour dans elle leur plus aussi quand sont dass diese dieser eine einen nicht seine ihre wird haben sehr auch questo questa sono della nella anche molto quando este esta pero como cuando donde tambien".split(" "),
 );
-const GREETING = /^(?:(?:hi|hello|hey)(?: there)?|good (?:morning|afternoon|evening|night)|bye|goodbye|olá|ola|oi|bom dia|boa (?:tarde|noite)|tchau|здравей(?:те)?|добро утро|добър ден|добър вечер|чао)[.!,? ]*$/iu;
-const ACK = /^(ok(ay)?|yes|yep|yeah|no|nope|sure|thanks?( you)?|thx|great|good|nice|perfect|cool|got it|go ahead|do it|send it|please do|continue|stop|cancel|never ?mind|done|sim|não|nao|beleza|valeu|obrigad[oa]|perfeito|pode fazer|pronto)[.!]*$/i;
+const GREETING = /^(?:(?:hi|hello|hey)(?: there)?|good (?:morning|afternoon|evening|night)|bye|goodbye|olá|ola|oi|bom dia|boa (?:tarde|noite)|tchau|здравей(?:те)?|добро утро|добър ден|добър вечер|чао|bonjour|bonsoir|salut|bonne (?:journée|soirée|nuit)|au revoir|hallo|guten (?:morgen|tag|abend)|gute nacht|servus|tschüss?|auf wiedersehen|ciao|salve|buongiorno|buonasera|buonanotte|arrivederci|hola|buenos días|buenas (?:tardes|noches)|adiós|hasta luego)[.!,? ]*$/iu;
+const ACK = /^(ok(ay)?|yes|yep|yeah|no|nope|sure|thanks?( you)?|thx|great|good|nice|perfect|cool|got it|go ahead|do it|send it|please do|continue|stop|cancel|never ?mind|done|sim|não|nao|beleza|valeu|obrigad[oa]|perfeito|pode fazer|pronto|oui|non|merci|parfait|d['’]accord|vas-y|c['’]est bon|continue[rz]?|ja|nein|danke(?: schön)?|bitte|perfekt|gut|passt|alles klar|mach weiter|weiter|fertig|s[iìí]|grazie|perfetto|va bene|fatto|continua|gracias|perfecto|vale|de acuerdo|hecho|adelante|sigue)[.!]*$/i;
 
 function earlierTurns(list: ChatMessage[], said: string): string[] {
   const done = list.filter((m) => m.role === "user" || m.status === "done");

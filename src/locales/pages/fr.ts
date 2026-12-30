@@ -153,7 +153,7 @@ export const pagesFr = {
   "event.guests": "Peuvent être prévenus d’un changement",
   "event.place": "Lieu",
   "event.notes": "Notes",
-  "event.calendar": "Calendrier",
+  "event.calendar": "Agenda",
   "event.endFirst": "La fin est avant le début.",
   "event.add": "Ajouter l’événement",
   "event.deleteOne": "Supprimer celui-ci",
