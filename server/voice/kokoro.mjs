@@ -21,9 +21,6 @@ const RULE_LANGUAGES = {
   e: { language: "es", sounds: () => import("./es-g2p.mjs").then(rules => rules.spanishToIpa) },
 };
 
-/** Kokoro has one French voice. For a second podcast host, the Brazilian Alex speaks with French sounds. */
-export const BORROWED_VOICES = { fm_alex: "pm_alex" };
-
 const MAX_TOKENS = 510;
 export const MAX_PHONEME_CHARS = MAX_TOKENS - 2;
 const VOICE_DIM = 256;
@@ -145,8 +142,7 @@ export class LocalKokoroTTS {
     }
     const cached = this.voiceCache.get(voiceId);
     if (cached) return cached;
-    const file = Object.hasOwn(BORROWED_VOICES, voiceId) ? BORROWED_VOICES[voiceId] : voiceId;
-    const buf = await readFile(join(this.voiceDir, `${file}.bin`));
+    const buf = await readFile(join(this.voiceDir, `${voiceId}.bin`));
     const copy = new Uint8Array(buf.byteLength);
     copy.set(buf);
     const floats = new Float32Array(copy.buffer);

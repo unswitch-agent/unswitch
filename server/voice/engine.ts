@@ -36,7 +36,7 @@ const CONFIG_KEY = VOICE_CONFIG_KEY;
 const IDLE_MS = Number(process.env[envName("VOICE_IDLE_MS")]) || 10 * 60_000;
 
 // Curated Kokoro-82M voices ordered by quality per language, aligned 1:1 with the SHA-256-pinned
-// embeddings in `server/models/pinned.mjs` (`af_heart` Grade A for English, `pf_dora` for PT-BR), plus `BORROWED_VOICES`.
+// embeddings in `server/models/pinned.mjs` (`af_heart` Grade A for English, `pf_dora` for PT-BR).
 export const VOICES: VoiceInfo[] = [
   { id: "af_heart", name: "Heart (US, warm)", locale: "en" },
   { id: "af_bella", name: "Bella (US, bright)", locale: "en" },
@@ -51,7 +51,6 @@ export const VOICES: VoiceInfo[] = [
   { id: "pm_alex", name: "Alex (PT-BR)", locale: "pt-BR" },
   { id: "pm_santa", name: "Santa (PT-BR)", locale: "pt-BR" },
   { id: "ff_siwis", name: "Siwis (FR)", locale: "fr" },
-  { id: "fm_alex", name: "Alex (FR)", locale: "fr" },
   { id: "if_sara", name: "Sara (IT)", locale: "it" },
   { id: "im_nicola", name: "Nicola (IT)", locale: "it" },
   { id: "ef_dora", name: "Dora (ES)", locale: "es" },
@@ -61,11 +60,11 @@ export const VOICES: VoiceInfo[] = [
 export const DEFAULT_VOICE = KOKORO_DEFAULT_VOICES.en;
 export const DEFAULT_VOICE_PT_BR = KOKORO_DEFAULT_VOICES["pt-BR"];
 
-/** Standard two-host Kokoro voice pairs per language, using the highest-quality pinned voices. */
+/** Standard Kokoro podcast voices per language, using the highest-quality pinned voices. Kokoro has one French voice, so French has one narrator. */
 export const PODCAST_VOICES_BY_LOCALE = {
   en: { Alex: "am_fenrir", Sam: DEFAULT_VOICE },
   "pt-BR": { Alex: "pm_alex", Sam: DEFAULT_VOICE_PT_BR },
-  fr: { Alex: "fm_alex", Sam: KOKORO_DEFAULT_VOICES.fr },
+  fr: { Alex: KOKORO_DEFAULT_VOICES.fr, Sam: KOKORO_DEFAULT_VOICES.fr },
   it: { Alex: "im_nicola", Sam: KOKORO_DEFAULT_VOICES.it },
   es: { Alex: "em_alex", Sam: KOKORO_DEFAULT_VOICES.es },
 } as const;

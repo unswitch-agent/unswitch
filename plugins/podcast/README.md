@@ -13,7 +13,7 @@ Configure under **Skills & Plugins → Podcast → Details**:
 | **Engine** | Local Kokoro-82M (Apache-2.0) voices on this computer | ElevenLabs Text to Dialogue (`eleven_v4`) |
 | **Account needed** | None | Your own ElevenLabs account & API key |
 | **Privacy** | Script never leaves this computer | Script is sent to ElevenLabs |
-| **Languages** | English, French, Italian, Portuguese (Brazil) and Spanish | Multilingual (including German) |
+| **Languages** | English, French (one narrator), Italian, Portuguese (Brazil) and Spanish | Multilingual (including German) |
 | **Output format** | `.mp3` | `.mp3` |
 
 ### Local Mode

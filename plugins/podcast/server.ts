@@ -96,7 +96,7 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
             speaker: oneOf(["Alex", "Sam"]),
             text: str({ description: "What this host says in this turn: a few sentences at most." }),
           }),
-          { description: "The conversation, in order." },
+          { description: "The conversation, in order. In French with standard local voices, every turn is Sam." },
         ),
       }),
       running: (a) => `Recording ${quote(a.title) || "the podcast"}`,
