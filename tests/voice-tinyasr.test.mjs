@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { PINNED } from "../server/models/pinned.mjs";
 import { TINYASR_LANGUAGES, TINYASR_MODEL, TINYASR_VAD } from "../server/voice/config.mjs";
 import { loadTinyasr } from "../server/voice/tinyasr.mjs";
@@ -51,7 +51,7 @@ test("English and Bulgarian sentences go to tinyasr, everything else to Whisper"
       },
       load: (url, context, next) => url.startsWith("stand-in:") ? { format: "module", source: standIns[url.slice(9)], shortCircuit: true } : next(url, context),
     });`);
-  const worker = spawn(process.execPath, ["--import", pathToFileURL(preload).href, new URL("voice/worker.mjs", server).pathname,
+  const worker = spawn(process.execPath, ["--import", pathToFileURL(preload).href, fileURLToPath(new URL("voice/worker.mjs", server)),
     JSON.stringify({ cacheDir: dir, whisperModel: "whisper", kokoroModel: null, language: "auto" })], { stdio: ["pipe", "pipe", "pipe"] });
   t.after(() => { worker.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
   let problems = "";
