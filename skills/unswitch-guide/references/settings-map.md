@@ -60,7 +60,7 @@ The language is under **Settings → Appearance → Language**: **Français**, *
 | Model | Modèle | Modell | Modello | Modelo |
 | Personality | Personnalité | Persönlichkeit | Personalità | Personalidad |
 | Notes & To-Dos | Notes et tâches | Notizen und Aufgaben | Note e cose da fare | Notas y tareas |
-| Voice | Voix | Sprache | Voce | Voz |
+| Voice | Voix | Stimme | Voce | Voz |
 | Appearance | Apparence | Darstellung | Aspetto | Apariencia |
 | Language | Langue | Sprache | Lingua | Idioma |
 | This computer | Cet ordinateur | Dieser Computer | Questo computer | Este equipo |

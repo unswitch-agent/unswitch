@@ -3374,7 +3374,7 @@ export const it = {
   "tile.words.lowest": "Più basso",
   "tile.words.nextWeek": "Settimana prossima",
   "tile.words.noDay": "Nessun giorno",
-  "tile.words.open": "Apri",
+  "tile.words.open": "Aperte",
   "tile.words.chooseGroup": "Scegli tutti: {name}",
   "tile.words.date": "Data",
   "tile.words.files": "File: {count}",
