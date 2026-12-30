@@ -71,6 +71,40 @@ describe("Settings → Notifications", () => {
   });
 });
 
+describe("the offer at the top of the window", () => {
+  const offer = () => $('section[aria-label="Notifications"]');
+
+  it("says where macOS asks before it does, and goes on to System Settings after a refusal", async t => {
+    let native = "ask";
+    t.mock.method(api, "alerts", async () => ({ native }));
+    const ordered = t.mock.method(api, "orderAlerts", async () => ({ ok: true }));
+    await open(t, { path: "/schedules" });
+    await until(offer, "it is offered");
+    assert.match(offer().textContent, /top right corner/);
+    assert.equal(ordered.mock.calls.length, 0, "macOS asks only after the press");
+    await press("Turn on");
+    await until(() => /asking now/.test(offer().textContent), "it says that macOS is asking");
+    native = "off";
+    await until(() => /still off/.test(offer().textContent), "it was refused");
+    await press("Open System Settings");
+    assert.deepEqual(ordered.mock.calls.map(call => call.arguments[0]), ["ask", "settings"]);
+  });
+
+  it("stays away after Not now, and where someone refused before", async t => {
+    let native = "off";
+    t.mock.method(api, "alerts", async () => ({ native }));
+    await open(t, { path: "/schedules" });
+    assert.equal(offer(), null, "a refusal is final");
+    native = "ask";
+    await act(async () => { window.dispatchEvent(new window.Event("focus")); });
+    await until(offer, "it is offered");
+    await press("Not now");
+    assert.equal(offer(), null);
+    await act(async () => { window.dispatchEvent(new window.Event("focus")); });
+    assert.equal(offer(), null);
+  });
+});
+
 describe("a notification", () => {
   it("shows in a browser with permission, and a click opens its page", async t => {
     permission = "granted";

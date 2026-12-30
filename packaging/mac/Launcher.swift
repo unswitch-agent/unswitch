@@ -674,17 +674,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }.resume()
     }
 
-    /// Shows the prompt of macOS. It only appears for the first answer, and does nothing after that. macOS can also refuse
-    /// without a prompt, for example because of the signature. It then still says that nobody was asked.
+    /// Shows the prompt of macOS. It only appears for the first answer, and does nothing after that. It closes after a few
+    /// seconds, so Unswitch says first where to look. macOS can also refuse without a prompt, and then still says that nobody was asked.
     private func askForNotifications() {
         notifications?.requestAuthorization(options: [.alert, .sound]) { _, error in
             if let error = error as NSError? { log.note("macOS did not allow notifications (\(error.domain) \(error.code))") }
-            DispatchQueue.main.async { self.promptRefused = error != nil }
+            DispatchQueue.main.async {
+                self.promptRefused = error != nil
+                self.waitForAlerts(self.pid, answered: true)
+            }
         }
     }
 
     /// Waits at the runtime for notifications, for as long as this one runs. Each answer comes after 20 seconds at the latest.
-    private func waitForAlerts(_ child: pid_t) {
+    /// With `answered` it only tells the runtime at once what the person chose, while another call keeps waiting.
+    private func waitForAlerts(_ child: pid_t, answered: Bool = false) {
         guard let notifications, child == pid, state == .running else { return }
         notifications.getNotificationSettings { settings in
             let status = settings.authorizationStatus
@@ -696,14 +700,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 case .denied: allowed = "off"
                 default: allowed = "on"
                 }
-                self.callLauncher("alerts", #"{"state":"\#(allowed)"}"#) { answer in
+                self.callLauncher("alerts", #"{"state":"\#(allowed)","answered":\#(answered)}"#) { answer in
                     guard let orders = alertOrders(answer) else {
+                        if answered { return }
                         return DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.waitForAlerts(child) }
                     }
                     for alert in orders.alerts { self.showAlert(alert) }
                     if orders.ask { self.askForNotifications() }
                     if orders.settings { self.openNotificationSettings() }
-                    self.waitForAlerts(child)
+                    if !answered { self.waitForAlerts(child) }
                 }
             }
         }
@@ -868,7 +873,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self.state = .running
             log.note("the runtime is up and verified")
             self.waitForAlerts(child)
-            if !background { self.askForNotifications() }
             if !self.handedWhenUp.isEmpty {
                 // The window with the files takes the place of the one that opens at the start.
                 for body in self.handedWhenUp { self.handOver(body, pairing: self.openWhenUp && !hasSessions) }

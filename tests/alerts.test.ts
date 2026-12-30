@@ -150,6 +150,8 @@ describe("the line to the Mac app", () => {
     assert.deepEqual(await (await page.request("/api/alerts")).json(), { native: "ask" });
     assert.deepEqual(await (await page.request("/api/alerts/ask", { method: "POST" })).json(), { ok: true });
     assert.deepEqual((await waits).orders, { alerts: [], ask: true, settings: false });
+    await launcher({ state: "on", answered: true });
+    assert.deepEqual(await (await page.request("/api/alerts")).json(), { native: "on" }, "the page hears at once what the person chose");
     const again = launcher({ state: "on" });
     await until(() => nativeAlerts() === "on");
     await page.request("/api/alerts/test", { method: "POST" });

@@ -16,6 +16,7 @@ const NAV_DATA_KEY = storageKey("nav.data");
 const NAV_CAPABILITIES_KEY = storageKey("nav.capabilities");
 const NAV_CONVERSATIONS_KEY = storageKey("nav.conversations");
 const VOICE_KEY = storageKey("voice");
+const ALERTS_OFFERED_KEY = storageKey("alerts.offered");
 const CONNECT_PENDING_KEY = storageKey("connectPending");
 export const REQUEST_KEY_STORAGE = storageKey("requestKey");
 
@@ -183,6 +184,7 @@ export const STORAGE_KEYS = {
   navCapabilities: NAV_CAPABILITIES_KEY,
   navConversations: NAV_CONVERSATIONS_KEY,
   voice: VOICE_KEY,
+  alertsOffered: ALERTS_OFFERED_KEY,
   connectPending: CONNECT_PENDING_KEY,
 } as const;
 

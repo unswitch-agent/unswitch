@@ -54,6 +54,7 @@ const PageCount = lazyImport(() => import("@/features/pages/PageCount"), m => m.
 const PinDialog = lazyImport(() => import("@/features/pin/PinDialog"), m => m.PinDialog);
 const PinPage = lazyImport(() => import("@/features/pin/PinPage"), m => m.PinPage);
 const PinnedBar = lazyImport(() => import("@/features/pin/PinnedBar"), m => m.PinnedBar);
+const AlertOffer = lazyImport(() => import("@/features/settings/AlertOffer"), m => m.AlertOffer);
 const KeepCurrent = lazyImport(() => import("@/features/pages/KeepCurrent"), m => m.KeepCurrent);
 
 const CHAT_DRAG_MIME = "application/x-unswitch-chat";
@@ -683,6 +684,7 @@ export function Shell() {
       <div className="menu-beside">
         <main id="main" tabIndex={-1} className="safe-t flex min-w-0 flex-1 flex-col outline-none">
           {pin && <ErrorBoundary compact resetKey={pin}><Suspense fallback={null}><PinnedBar pin={pin} /></Suspense></ErrorBoundary>}
+          {!pin && !voiceOpen && <ErrorBoundary compact resetKey="alert-offer"><Suspense fallback={null}><AlertOffer /></Suspense></ErrorBoundary>}
           <div ref={page} className="relative min-h-0 flex-1">
             {!isChat && <div className="page-corner"><NavToggle /></div>}
             <ErrorBoundary variant="view" resetKey={`${location.pathname}${location.search}`}>

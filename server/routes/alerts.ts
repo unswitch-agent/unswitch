@@ -39,6 +39,6 @@ alertLauncherRoutes.post("/launcher-alerts", async c => {
   const state = isRecord(body) ? body.state : undefined;
   if (!isRecord(body) || (state !== "none" && state !== "ask" && state !== "on" && state !== "off")) return c.json({ error: "Unknown state." }, 400);
   if (body.opened !== undefined) openAlert(uid, body.opened);
-  const orders = body.opened === undefined ? await awaitNativeOrders(state, c.req.raw.signal) : { alerts: [] };
+  const orders = body.opened === undefined ? await awaitNativeOrders(state, c.req.raw.signal, body.answered === true ? 0 : undefined) : { alerts: [] };
   return reply(c, await getBrokerClient().call<LauncherAnswer>("alerts.answer", { nonce: asked.nonce, orders }));
 });

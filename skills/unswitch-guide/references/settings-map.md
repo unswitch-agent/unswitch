@@ -138,7 +138,7 @@ Section names run across the top. Swipe, use the arrow keys or press a name. **A
    - Its notifications are in **Settings → Notifications**, with all others.
 4. **Notifications** (`Notificações`, bg `Известия`)
    - **Notify me when something needs me** (`Avisar quando algo precisar de mim`, bg `Известявай ме, когато нещо ме очаква`) is on by default. It covers approvals, scheduled tasks that stopped, background work to review, Today and Telebee calls. **Also when a reply is ready** (`Também quando uma resposta estiver pronta`, bg `И когато отговорът е готов`) is off by default. Notifications never show details.
-   - Each device needs its own permission. Press **Turn on** (`Ativar`), then **Allow** in the prompt. **Send test** (`Enviar teste`, bg `Изпращане на тест`) shows one right away.
+   - Each device needs its own permission. Unswitch offers it once at the top of the window, and here. Press **Turn on** (`Ativar`), then **Allow** in the prompt. macOS shows its prompt in the top right corner of the screen, for a few seconds. **Send test** (`Enviar teste`, bg `Изпращане на тест`) shows one right away.
    - On the Mac that runs Unswitch, the Unswitch app shows them, even without a window. It must be running in the menu bar. If they were refused, **Open System Settings** (`Abrir Ajustes do Sistema`, bg `Към „Системни настройки“`) opens the right page, because macOS asks only once.
    - Other paired computers, and Windows and Linux, show them in the browser while an Unswitch page is open. Phones and tablets do not show them.
 5. **Notes & To-Dos** (`Notas e Tarefas`)
