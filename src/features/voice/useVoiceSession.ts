@@ -313,7 +313,7 @@ export function useVoiceSession(voiceFor: string, { bar, onBar, onEnd }: { /** T
           : speechLanguage === "default"
             ? undefined
             : speechLanguage;
-      ({ text } = await transcribe(audio, abort.signal, lang));
+      ({ text } = await transcribe(audio, abort.signal, lang, mode === "decision"));
     } catch (err) {
       if (pending.current !== abort) return;
       letGo();

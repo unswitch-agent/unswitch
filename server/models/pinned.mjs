@@ -31,6 +31,14 @@ export const PINNED = {
       "tokenizer_config.json": { size: 282682, sha256: "2e036e4dbacfdeb7242c7d4ec4149f4a16e86026048f94d1637e3a8ee9c6a573" },
     },
   },
+  "TelegramMessenger/TinyASR": {
+    revision: "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    files: {
+      "models/bg-sr-hr-bs-sl-mk.tzf.gz": { size: 36792910, sha256: "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189" },
+      "models/en-ru-uk.tzf.gz": { size: 33400935, sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53" },
+      "models/silero_vad.onnx.gz": { size: 1936861, sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13" },
+    },
+  },
   "onnx-community/Kokoro-82M-v1.0-ONNX": {
     revision: "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
     files: {

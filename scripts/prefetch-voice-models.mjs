@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Downloads and SHA-256 verifies the pinned Whisper + Kokoro voice models into a target directory
+// Downloads and SHA-256 verifies the pinned Whisper, tinyasr and Kokoro voice models into a target directory
 // so installers (packaging/mac/build.sh) or local setups ship with Voice ready out of the box.
 //
 // Usage:
@@ -10,15 +10,15 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureModel, PINNED, pinnedSize } from "../server/models/pinned.mjs";
 import {
-  KOKORO_MODEL,
+  LISTENING_MODEL_IDS,
   LOCAL_SYNTHESIS,
   VOICE_MARKER_FILE,
-  WHISPER_MODEL,
+  VOICE_MODEL_IDS,
   voiceConfigKey,
 } from "../server/voice/config.mjs";
 
 const synthesis = LOCAL_SYNTHESIS && !process.argv.includes("--whisper-only");
-const modelIds = synthesis ? [WHISPER_MODEL, KOKORO_MODEL] : [WHISPER_MODEL];
+const modelIds = synthesis ? VOICE_MODEL_IDS : LISTENING_MODEL_IDS;
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 function parseArgs(argv) {

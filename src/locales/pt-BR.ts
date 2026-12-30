@@ -3461,7 +3461,7 @@ export const ptBR = {
   "settings.voice.modelOwn": "O mesmo das outras conversas",
   "settings.voice.modelQuick": "{model}, esforço baixo",
   "settings.voice.textReplies": "Respostas na tela",
-  "settings.voice.textRepliesDesc": "O Whisper transcreve o microfone neste computador. Leia as respostas na tela ou selecione o ElevenLabs para ouvi-las.",
+  "settings.voice.textRepliesDesc": "Sua fala é transcrita neste computador. Leia as respostas na tela ou selecione o ElevenLabs para ouvi-las.",
   "voice.transcriptionDownload": "Baixe cerca de {mb} MB para transcrever a fala neste computador.",
   "settings.voice.localTitle": "Kokoro (Local)",
   "settings.voice.localDesc": "Rápido, gratuito, privado e roda inteiramente neste computador. Funciona offline em português e inglês sem custo de API.",
@@ -3483,7 +3483,7 @@ export const ptBR = {
   "settings.voice.toastElevenLabs": "As respostas por voz usarão streaming do ElevenLabs.",
   "settings.voice.toastKeyRemoved": "Chave do ElevenLabs removida.",
   "settings.voice.loadError": "Não foi possível carregar as configurações de voz.",
-  "settings.voice.sttPrivacyNote": "O Modo de Voz comum usa o Whisper localmente. A Tela ao vivo experimental envia áudio do microfone ao Google Gemini.",
+  "settings.voice.sttPrivacyNote": "O Modo de Voz comum transcreve neste computador. A Tela ao vivo experimental envia áudio do microfone ao Google Gemini.",
 
   // Tarefas agendadas
   "schedules.title": "Tarefas agendadas",

@@ -24,6 +24,8 @@ Unswitch is licensed under the [MIT License](LICENSE). Packaged releases and sou
 - **Qwen3-30B-A3B-GGUF** (Apache-2.0, downloaded on demand when enabled) — https://huggingface.co/unsloth/Qwen3-30B-A3B-GGUF
 - **ONNX Runtime** (`onnxruntime-node`, MIT) — [packaging/mac/licenses/ONNXRuntime-MIT.txt](packaging/mac/licenses/ONNXRuntime-MIT.txt)
 - **Whisper** (MIT) — [packaging/mac/licenses/Whisper-MIT.txt](packaging/mac/licenses/Whisper-MIT.txt) & [packaging/mac/licenses/whisper-model-card.md](packaging/mac/licenses/whisper-model-card.md)
+- **tinyasr** (Apache-2.0; built from source as `server/voice/tinyasr.wasm`, with its English and Bulgarian models) — https://github.com/dkaraush/tinyasr & https://huggingface.co/TelegramMessenger/TinyASR
+- **Silero VAD** (MIT; used by tinyasr) — [packaging/mac/licenses/SileroVAD-MIT.txt](packaging/mac/licenses/SileroVAD-MIT.txt)
 - **Kokoro-82M** (Apache-2.0) — https://huggingface.co/hexgrad/Kokoro-82M & https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
 - **multilingual-e5-small** (MIT, downloaded on demand when enabled) — https://huggingface.co/Xenova/multilingual-e5-small
 - **cmu-pronouncing-dictionary** (ISC / CMU Pronouncing Dictionary Public Domain) — https://github.com/words/cmu-pronouncing-dictionary

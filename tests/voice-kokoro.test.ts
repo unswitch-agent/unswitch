@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { PINNED } from "../server/models/pinned.mjs";
-import { KOKORO_DTYPE, KOKORO_MODEL, LOCAL_SYNTHESIS, VOICE_CONFIG_KEY, VOICE_MODEL_IDS, WHISPER_MODEL } from "../server/voice/config.mjs";
+import { KOKORO_DTYPE, KOKORO_MODEL, LOCAL_SYNTHESIS, TINYASR_MODEL, VOICE_CONFIG_KEY, VOICE_MODEL_IDS, WHISPER_MODEL } from "../server/voice/config.mjs";
 import { normalizeEnglishText, phonemizeEnglish } from "../server/voice/en-g2p.mjs";
 import { splitSentences } from "../server/voice/kokoro.mjs";
 import { getPortuguesePhonemizer, isPortugueseVoice } from "../server/voice/pt-br.mjs";
@@ -42,7 +42,7 @@ describe("Kokoro-82M Apache-2.0 GPL-free local speech engine", () => {
   it("pins verified SHA-256 hashes for Whisper and Kokoro-82M ONNX + 12 curated voice embeddings", () => {
     assert.equal(LOCAL_SYNTHESIS, true);
     assert.equal(KOKORO_DTYPE, "q8");
-    assert.deepEqual(VOICE_MODEL_IDS, [WHISPER_MODEL, KOKORO_MODEL]);
+    assert.deepEqual(VOICE_MODEL_IDS, [WHISPER_MODEL, TINYASR_MODEL, KOKORO_MODEL]);
     assert.ok(VOICE_CONFIG_KEY.includes(KOKORO_MODEL));
     assert.equal(Object.keys(PINNED).some((k) => /qwen3-tts/i.test(k)), false, "old Qwen3-TTS pins must be removed");
 

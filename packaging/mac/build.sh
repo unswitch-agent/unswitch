@@ -8,7 +8,7 @@
 # Optional settings:
 #   NODE_BIN            explicit local Node binary (unsigned dev builds only; must match node-pin.json unless ALLOW_UNPINNED_NODE=1).
 #   NODE_TARBALL        optional local copy of the official darwin-arm64 Node tarball matching packaging/mac/node-pin.json.
-#   BUNDLE_VOICE_MODELS set to 0 to skip baking the Whisper + Kokoro voice models into the app (default: 1).
+#   BUNDLE_VOICE_MODELS set to 0 to skip baking the Whisper, tinyasr and Kokoro voice models into the app (default: 1).
 #   VOICE_MODELS_CACHE  optional directory of pre-downloaded voice models to seed from without re-downloading.
 #   SIGN_IDENTITY       a "Developer ID Application: ..." identity. Must be paired with INSTALLER_IDENTITY.
 #   INSTALLER_IDENTITY  a "Developer ID Installer: ..." identity. Must be paired with SIGN_IDENTITY.
@@ -254,7 +254,7 @@ if (removed.size > 0) {
   fs.writeFileSync(file, JSON.stringify(doc, null, 2));
 }
 JS
-cp "$MAC/licenses/Roboto-OFL.txt" "$MAC/licenses/GPL-2.0.txt" "$MAC/licenses/GPL-3.0.txt" "$MAC/licenses/LGPL-3.0.txt" "$MAC/licenses/whisper-model-card.md" "$MAC/licenses/Whisper-MIT.txt" "$MAC/licenses/ONNXRuntime-MIT.txt" "$RES/licenses/"
+cp "$MAC/licenses/Roboto-OFL.txt" "$MAC/licenses/GPL-2.0.txt" "$MAC/licenses/GPL-3.0.txt" "$MAC/licenses/LGPL-3.0.txt" "$MAC/licenses/whisper-model-card.md" "$MAC/licenses/Whisper-MIT.txt" "$MAC/licenses/SileroVAD-MIT.txt" "$MAC/licenses/ONNXRuntime-MIT.txt" "$RES/licenses/"
 cp "$STAGE/node_modules/@huggingface/transformers/LICENSE" "$RES/licenses/Apache-2.0"
 cp "$STAGE/node_modules/@img/sharp-libvips-darwin-arm64/README.md" "$RES/licenses/libvips-notices.md"
 cp "$STAGE/node_modules/@img/sharp-libvips-darwin-arm64/versions.json" "$RES/licenses/libvips-components.json"
@@ -296,6 +296,10 @@ This application bundles open-source components whose full licenses and notices 
 - Inter Variable font (SIL OFL-1.1): Inter-OFL-1.1.txt
 - Roboto font (SIL OFL-1.1): Roboto-OFL.txt
 - Whisper speech recognition model (MIT): Whisper-MIT.txt, whisper-model-card.md
+- tinyasr speech recognition, built from source, with its English and Bulgarian models (Apache-2.0): Apache-2.0
+  https://github.com/dkaraush/tinyasr
+  https://huggingface.co/TelegramMessenger/TinyASR
+- Silero VAD speech detection model, used by tinyasr (MIT): SileroVAD-MIT.txt
 - Kokoro-82M local text-to-speech model (Apache-2.0): Apache-2.0
   https://huggingface.co/hexgrad/Kokoro-82M
   https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
@@ -390,7 +394,7 @@ if [ -d "$REPO/plugins/fastforward/native/input-helper" ]; then
 fi
 
 if [ "${BUNDLE_VOICE_MODELS:-1}" != "0" ]; then
-  step "Bundling the pinned Whisper + Kokoro voice models"
+  step "Bundling the pinned Whisper, tinyasr and Kokoro voice models"
   seed_args=()
   if [ -n "${VOICE_MODELS_CACHE:-}" ]; then seed_args+=(--seed "$VOICE_MODELS_CACHE"); fi
   "$RES/runtime/node" "$REPO/scripts/prefetch-voice-models.mjs" --dir "$RES/models" ${seed_args[@]+"${seed_args[@]}"}

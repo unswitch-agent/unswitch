@@ -1,4 +1,4 @@
-// Local voice engine: Whisper for listening and Kokoro for speaking, running in a shared WorkerHost.
+// Local voice engine: Whisper and tinyasr for listening and Kokoro for speaking, running in a shared WorkerHost.
 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,6 @@ const BUNDLED_MODELS_DIR =
 /** Optional env override for Whisper language ("en", "pt", "auto", etc.). Defaults to the user's app locale. */
 const LANGUAGE_OVERRIDE = process.env[envName("VOICE_LANGUAGE")]?.trim() || "";
 
-const DOWNLOAD_MB = VOICE_DOWNLOAD_MB;
 const CONFIG_KEY = VOICE_CONFIG_KEY;
 const IDLE_MS = Number(process.env[envName("VOICE_IDLE_MS")]) || 10 * 60_000;
 
@@ -87,6 +86,8 @@ export function whisperLanguageForLocale(locale?: string | null): string {
 let stage: VoiceStage = "not-downloaded";
 let progress = 0;
 let failure: string | undefined;
+/** What the next download fetches, or the running one does. */
+let downloadMb = VOICE_DOWNLOAD_MB;
 let preparing: Promise<void> | null = null;
 let preparingSynthesis = false;
 let whisperLoaded = false;
@@ -103,7 +104,7 @@ const host = new WorkerHost({
   bundledModelsDir: BUNDLED_MODELS_DIR,
   markerFile: MARKER,
   configKey: CONFIG_KEY,
-  downloadMb: DOWNLOAD_MB,
+  downloadMb: VOICE_DOWNLOAD_MB,
   idleMs: IDLE_MS,
   onStopped: () => {
     whisperLoaded = false;
@@ -134,11 +135,12 @@ export function voiceStatus(locale?: string | null, opts: { requireSynthesis?: b
     if (preparingSynthesis) current = downloaded ? "loading" : "downloading";
     else current = downloaded ? "idle" : "not-downloaded";
   }
+  if (current === "not-downloaded") downloadMb = host.missingMb() || VOICE_DOWNLOAD_MB;
   return {
     ready: current === "ready",
     stage: current,
     progress: current === "ready" ? 1 : progress,
-    downloadMb: DOWNLOAD_MB,
+    downloadMb,
     downloaded,
     error: current === "error" ? failure : undefined,
     provider: LOCAL_SYNTHESIS ? "kokoro" : "none",
@@ -260,8 +262,8 @@ const HALLUCINATIONS = new Set([
   "please subscribe",
 ]);
 
-/** Turns a clip (mono, 16 kHz) into text. Returns an empty string for silence and noise. */
-export function transcribe(samples: Float32Array, signal?: AbortSignal, locale?: string | null, spokenLanguage?: string): Promise<{ text: string; language?: string }> {
+/** Turns a clip (mono, 16 kHz) into text. Returns an empty string for silence and noise. `answer`: it answers a card, often in one word. */
+export function transcribe(samples: Float32Array, signal?: AbortSignal, locale?: string | null, spokenLanguage?: string, answer = false): Promise<{ text: string; language?: string }> {
   return inOrder(async () => {
     // Adding the voice for speaking restarts the engine. A clip from that moment waits for it.
     if (!host.running && preparing) await preparing;
@@ -275,7 +277,7 @@ export function transcribe(samples: Float32Array, signal?: AbortSignal, locale?:
     const language = spokenLanguage ?? whisperLanguageForLocale(locale);
     let out: { text: string; language: string };
     try {
-      out = await host.call<{ text: string; language: string }>("transcribe", { samples, language }, 90_000, signal);
+      out = await host.call<{ text: string; language: string }>("transcribe", { samples, language, answer }, 90_000, signal);
     } catch (err) {
       if (signal?.aborted) return { text: "" };
       throw err;

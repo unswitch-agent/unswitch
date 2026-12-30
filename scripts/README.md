@@ -18,8 +18,9 @@ Cross-platform maintenance, testing, and contributor helper scripts (run via `ts
 | `TSX_DISABLE_CACHE=1 node --import tsx scripts/smoke-guest.mjs` | [`smoke-guest.mjs`](smoke-guest.mjs) | Boots the packaged Gondolin guest VM and exercises the host/guest policy channel end to end. |
 | `node scripts/smoke-wsl-image.mjs packaging/windows/build` | [`smoke-wsl-image.mjs`](smoke-wsl-image.mjs) | CI only: runs `smoke-guest.mjs` inside the Windows ARM64 image, in a container on a Linux ARM64 runner. |
 | `node scripts/smoke-production.mjs` | [`smoke-production.mjs`](smoke-production.mjs) | Starts the production broker + sandboxed runtime on a scratch data directory and verifies session pairing, isolation, and clean shutdown. |
-| `node scripts/prefetch-voice-models.mjs` | [`prefetch-voice-models.mjs`](prefetch-voice-models.mjs) | Pre-downloads checksum-pinned Whisper and Kokoro-82M weights into a bundle directory for macOS packaging. |
-| `node scripts/verify-installer-voice.mjs` | [`verify-installer-voice.mjs`](verify-installer-voice.mjs) | Verifies GPL-free offline voice assets (Whisper, Kokoro, CMUdict EN, TugaPhone `pt-BR`) for packaged installers. |
+| `npm run build:tinyasr` | [`build-tinyasr.mjs`](build-tinyasr.mjs) | Builds `server/voice/tinyasr.wasm` from one pinned commit. `--check` builds it again and compares. Needs the Rust toolchain of the policy kernel. |
+| `node scripts/prefetch-voice-models.mjs` | [`prefetch-voice-models.mjs`](prefetch-voice-models.mjs) | Pre-downloads checksum-pinned Whisper, tinyasr and Kokoro-82M weights into a bundle directory for macOS packaging. |
+| `node scripts/verify-installer-voice.mjs` | [`verify-installer-voice.mjs`](verify-installer-voice.mjs) | Verifies GPL-free offline voice assets (Whisper, tinyasr, Kokoro, CMUdict EN, TugaPhone `pt-BR`) for packaged installers. |
 | `tsx --no-cache scripts/evaluate-disclosure.ts` | [`evaluate-disclosure.ts`](evaluate-disclosure.ts) | Evaluates the offline disclosure reviewer against the multilingual qualification cases in [`disclosure-qualification.ts`](disclosure-qualification.ts). |
 
 ## Resetting User Data for Testing

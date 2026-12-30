@@ -1,5 +1,5 @@
 // Types shared by the voice endpoints of the local runtime (server/voice) and the voice screen
-// (src/features/voice). Whisper transcribes locally. The selected playback provider reads replies.
+// (src/features/voice). Speech is transcribed locally. The selected playback provider reads replies.
 
 import { SUPPORTED_LOCALES, type Locale } from "./brand.ts";
 import { labelsForLocale } from "./messages.ts";

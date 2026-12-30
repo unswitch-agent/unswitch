@@ -134,7 +134,7 @@ export async function getVoiceSettingsStatus(): Promise<VoiceSettingsStatus> {
  *   GET    /settings        TTS provider selection & ElevenLabs key status (shared with Podcast)
  *   PUT    /settings        save TTS provider, ElevenLabs voice, and optional API key
  *   DELETE /elevenlabs-key  remove saved ElevenLabs API key and fall back to Kokoro
- *   POST   /transcribe      audio in (WAV/PCM), { text } out (local Whisper)
+ *   POST   /transcribe      audio in (WAV/PCM), { text } out (local); ?answer=1 for the answer to a card
  *   POST   /speak           { text, voice?, provider? } in, audio/wav (Kokoro) or streamed audio/pcm|audio/mpeg (ElevenLabs) out
  */
 export const voiceRoutes = new Hono();
@@ -274,7 +274,7 @@ voiceRoutes.post("/transcribe", async (c) => {
   try {
     const language = c.req.query("language");
     if (language !== undefined && language !== "auto" && !SPEECH_LANGUAGES.includes(language)) return c.json({ error: "Unsupported speech language." }, 400);
-    const result = await transcribe(resample(audio.samples, audio.sampleRate, VOICE_SAMPLE_RATE), c.req.raw.signal, activeLocale(), language);
+    const result = await transcribe(resample(audio.samples, audio.sampleRate, VOICE_SAMPLE_RATE), c.req.raw.signal, activeLocale(), language, c.req.query("answer") === "1");
     return c.json(result);
   } catch (err) {
     console.warn("[voice] transcribe failed:", scrubLogMessage(err));

@@ -76,7 +76,7 @@ Other limits in the code:
 
 ```mermaid
 flowchart LR
-    Mic["Ordinary Voice Mode (local Whisper)"] -->|hold, cancel, redirect| Runtime
+    Mic["Ordinary Voice Mode (local transcription)"] -->|hold, cancel, redirect| Runtime
     Model["Selected model"] <--> Runtime["Runtime: tools, review cards"]
     Runtime -->|action requests| Authority["Broker: DesktopAuthority"]
     Authority --> Gate["Commit gate"]

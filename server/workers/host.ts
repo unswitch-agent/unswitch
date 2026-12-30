@@ -121,6 +121,18 @@ export class WorkerHost {
     return { dir: this.opts.modelsDir, bundled: false };
   }
 
+  /** Megabytes of pinned files that are not on this computer yet. After an update, often only one new model. */
+  missingMb(): number {
+    let bytes = 0;
+    for (const id of this.opts.modelIds) {
+      for (const [name, want] of Object.entries((PINNED as Record<string, { files: Record<string, { size: number }> }>)[id]?.files ?? {})) {
+        const here = [this.opts.modelsDir, this.opts.bundledModelsDir].some((dir) => dir && statSync(join(dir, id, name), { throwIfNoEntry: false })?.size === want.size);
+        if (!here) bytes += want.size;
+      }
+    }
+    return Math.ceil(bytes / 1_000_000);
+  }
+
   clearMarker(): void {
     rmSync(this.opts.markerFile, { force: true });
   }
