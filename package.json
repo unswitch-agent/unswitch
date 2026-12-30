@@ -150,8 +150,7 @@
     "pptxgenjs": {
       "image-size": "2.2.0",
       "https": "1.0.0"
-    },
-    "minimatch": "11.0.12"
+    }
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
