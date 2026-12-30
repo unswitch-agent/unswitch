@@ -1,5 +1,15 @@
 # Release Notes
 
+## v0.1.30
+
+- **Your own skills.** When a chat did what you wanted, choose **Save as skill** under the answer, or just ask for it. Unswitch writes a short text from the chat, and you read it, change it and press **Approve**. Nothing is kept before that. A skill skips no approval and can't hold a password, key or ID number.
+- **Start a skill where you are.** Press **Skills** in the message box or type `/`. In the Inbox, Calendar and Tasks, select messages, an event or tasks and press **Skills**: it starts at once in a new chat with what you selected.
+- **Files from your file manager.** Right-click files or folders in Finder, File Explorer, Dolphin or GNOME Files, then pick a skill or **Send to Unswitch** to write a message about them. Unswitch works on copies of files. It asks on the computer before it reads a folder, and leaves out keys, private folders and app data. On a Mac, turn the menu on under **Settings → This computer**, which used to be called **Startup**. On Windows 11, the menu is under **Show more options**.
+- **Learned workflows are now skills.** Those you saved before are under **Skills & Plugins → Your skills** with **Needs review**, and start only after you approve them.
+- **Better hearing in English and Bulgarian.** Voice Mode now uses tinyasr for sentences in these languages, still on your computer. In our test with recorded sentences, it got about 1 in 10 Bulgarian words wrong instead of 7 in 10, and English improved too. Portuguese, other languages and your answers to approval cards stay with Whisper. If you already use voice, Voice Mode asks once for 73 MB more and waits for it.
+- **Hosted Browser on Intel and AMD computers.** On Linux and Windows, setting it up stopped with "fetch failed". That is fixed. If you already have it, there is nothing to download again.
+- **The first page opens.** A page opened right after the Hosted Browser started could fail with a network error while its virtual machine was still getting ready. That no longer happens.
+
 ## v0.1.29
 
 - **Windows and Linux on ARM (preview).** Unswitch now installs on Windows PCs with a Snapdragon processor and on 64-bit ARM Linux from ready-made files. Until now the Windows installer stopped there, because releases had none for these processors. The installer also adds a firmware file that the virtual machine needs and some ARM systems leave out.
