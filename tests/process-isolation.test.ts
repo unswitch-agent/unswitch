@@ -18,7 +18,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { type Duplex, duplexPair, PassThrough } from "node:stream";
 import test from "node:test";
 import { BrokerChildHandle, BrokerClient, withProviderDispatch } from "../server/broker/client.ts";
@@ -488,6 +488,22 @@ test("Linux: a child's environment never appears on bubblewrap's command line or
   const mac = { command: "/usr/bin/sandbox-exec", args: ["-p", "x", "--", "y"], env: childEnv, engine: "macos-seatbelt" as const };
   assert.equal(hideBwrapOptions(mac, 3), mac);
   assert.equal(hideBwrapOptions(hidden, 4), hidden);
+});
+
+test("stopping bubblewrap also stops the copy of itself that does not yet end with it", async t => {
+  if (process.platform === "win32") return t.skip("Requires POSIX process groups.");
+  // The shell stands for bubblewrap and `sleep` for its copy, which holds the output pipe.
+  const child = spawnWrapped(
+    { command: "/bin/sh", args: ["-c", "sleep 15 & echo started; wait"], env: { PATH: "/usr/bin:/bin" }, engine: "linux-bwrap" },
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const closed = once(child, "close");
+  await once(child.stdout!, "data");
+  const stopped = performance.now();
+  assert.equal(child.kill("SIGKILL"), true);
+  assert.equal((await closed)[1], "SIGKILL");
+  assert.ok(performance.now() - stopped < 10_000, "the pipe must close with bubblewrap, not when its copy ends");
+  assert.equal(child.kill("SIGKILL"), false, "a finished process is not signaled again");
 });
 
 /** Runs `fn` as if on another operating system, so the "no sandbox engine here" paths can be reached on any machine. */

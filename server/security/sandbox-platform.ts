@@ -410,11 +410,29 @@ export function hideBwrapOptions(wrapped: WrappedSpawn, fd: number): WrappedSpaw
 /**
  * Starts a wrapped command. On Linux the sandbox options travel on an extra inherited pipe, added
  * after the descriptors in `stdio`; everywhere else this is a plain spawn.
+ *
+ * Bubblewrap first starts a copy of itself, which waits for it. `--die-with-parent` protects that copy only later.
+ * A signal to bubblewrap alone can leave the copy waiting forever, with the child's pipes open, so `close` never
+ * comes. Both are in one process group until then, so `kill` signals the group.
  */
 export function spawnWrapped(wrapped: WrappedSpawn, options: { cwd?: string; stdio: ("pipe" | "ignore" | "inherit" | number)[]; detached?: boolean; windowsHide?: boolean }): ChildProcess {
   const hidden = hideBwrapOptions(wrapped, options.stdio.length);
   const stdio: StdioOptions = hidden.optionsFd ? [...options.stdio, "pipe"] : options.stdio;
-  const child = spawn(hidden.command, hidden.args, { cwd: options.cwd, env: hidden.env, stdio, windowsHide: options.windowsHide, detached: options.detached });
+  const grouped = hidden.engine === "linux-bwrap";
+  const child = spawn(hidden.command, hidden.args, { cwd: options.cwd, env: hidden.env, stdio, windowsHide: options.windowsHide, detached: grouped || options.detached });
+  if (grouped) {
+    const killOne = child.kill.bind(child);
+    child.kill = (signal) => {
+      if (child.pid && child.exitCode === null && child.signalCode === null) {
+        try {
+          process.kill(-child.pid, signal ?? "SIGTERM");
+        } catch {
+          // The group is gone. killOne reports that.
+        }
+      }
+      return killOne(signal);
+    };
+  }
   if (hidden.optionsFd) {
     const pipe = child.stdio[hidden.optionsFd.fd] as NodeJS.WritableStream | null | undefined;
     pipe?.on("error", () => undefined);
