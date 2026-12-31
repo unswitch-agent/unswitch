@@ -32,7 +32,7 @@ You need the Xcode command line tools, `cmake` (to build the offline **Local pri
 NODE_BIN=/path/to/node-v22.x.y-darwin-arm64/bin/node packaging/mac/build.sh
 ```
 
-The installer bundles Whisper (MIT), tinyasr (Apache-2.0, with Silero VAD under MIT) and Kokoro-82M (Apache-2.0) with CMUdict English G2P (ISC) and TugaPhone Brazilian Portuguese G2P (Apache-2.0) for immediate offline transcription and speech playback, or users can enable ElevenLabs streaming. No GPL phonemizer or `kokoro-js` dependency is included anywhere.
+The installer bundles Whisper (MIT), tinyasr (Apache-2.0, with Silero VAD under MIT) and Kokoro-82M (Apache-2.0) with CMUdict English G2P (ISC) and TugaPhone Brazilian Portuguese G2P (Apache-2.0) for immediate offline transcription and speech playback, or users can enable ElevenLabs streaming. The Supertonic voice for French, German, Italian and Spanish (OpenRAIL-M) is not in the installer and downloads when one of these languages is used. No GPL phonemizer or `kokoro-js` dependency is included anywhere.
 
 The Node you build with is the Node that is shipped, and the native modules are installed for it.
 

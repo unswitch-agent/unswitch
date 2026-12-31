@@ -1,0 +1,34 @@
+{
+  "name": "Ricerca biomedica su PubMed e PMC",
+  "description": "Cerca su PubMed con NCBI E-utilities studi peer-reviewed, MeSH, abstract, testi PMC ad accesso aperto e dati collegati.",
+  "category": "Ricerca e salute",
+  "tags": [
+    "pubmed",
+    "ncbi",
+    "medline",
+    "pmid",
+    "mesh",
+    "biomedicina",
+    "medicina",
+    "letteratura",
+    "articoli",
+    "abstract",
+    "citazioni",
+    "evidenze",
+    "ricerca",
+    "salute"
+  ],
+  "attribution": "Adattato da Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Interroga PubMed, NCBI E-utilities e l’API PMC BioC con la lettura web integrata di Unswitch per trovare studi, leggere abstract, risolvere citazioni ed esplorare banche dati collegate, senza chiave API.",
+  "does": [
+    "Cerca con campi, termini MeSH, prossimità e filtri di evidenza tramite web_fetch",
+    "Raggruppa i PMID per sintesi JSON e abstract entro i limiti di risposta",
+    "Recupera il testo completo PMC (BioC JSON) e i collegamenti NCBI (ELink)",
+    "Verifica i termini medici, risolve le citazioni e cita gli URL PubMed esatti"
+  ],
+  "examples": [
+    "Trova revisioni sistematiche recenti su digiuno intermittente e pressione in PubMed",
+    "Recupera gli abstract dei PMID 35113657 e 31234568",
+    "Associa questa citazione a un PMID e controlla chi la cita"
+  ]
+}

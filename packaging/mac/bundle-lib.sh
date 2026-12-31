@@ -149,6 +149,10 @@ write_mac_service_names() {
   _write_service_names "$res_dir/en.lproj" "Send to Unswitch" "Run Unswitch skill…"
   _write_service_names "$res_dir/pt-BR.lproj" "Enviar para o Unswitch" "Executar habilidade do Unswitch…"
   _write_service_names "$res_dir/bg.lproj" "Изпращане до Unswitch" "Пускане на умение от Unswitch…"
+  _write_service_names "$res_dir/fr.lproj" "Envoyer à Unswitch" "Lancer une compétence Unswitch…"
+  _write_service_names "$res_dir/de.lproj" "An Unswitch senden" "Unswitch-Fähigkeit ausführen…"
+  _write_service_names "$res_dir/it.lproj" "Invia a Unswitch" "Esegui abilità di Unswitch…"
+  _write_service_names "$res_dir/es.lproj" "Enviar a Unswitch" "Ejecutar habilidad de Unswitch…"
 }
 
 _write_service_names() {
@@ -169,6 +173,10 @@ add_mac_finder_menu() {
   _write_finder_menu_names "$res_dir/en.lproj" "Send to Unswitch" "All skills…"
   _write_finder_menu_names "$res_dir/pt-BR.lproj" "Enviar para o Unswitch" "Todas as habilidades…"
   _write_finder_menu_names "$res_dir/bg.lproj" "Изпращане до Unswitch" "Всички умения…"
+  _write_finder_menu_names "$res_dir/fr.lproj" "Envoyer à Unswitch" "Toutes les compétences…"
+  _write_finder_menu_names "$res_dir/de.lproj" "An Unswitch senden" "Alle Fähigkeiten…"
+  _write_finder_menu_names "$res_dir/it.lproj" "Invia a Unswitch" "Tutte le abilità…"
+  _write_finder_menu_names "$res_dir/es.lproj" "Enviar a Unswitch" "Todas las habilidades…"
   cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

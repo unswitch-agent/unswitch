@@ -1,6 +1,6 @@
 // When an event is, as people write it. The card a chat shows for a calendar change and the broker's own card both use this.
 import { interpolate, type Variables } from "./i18n.ts";
-import { labelsForLocale } from "./messages.ts";
+import { labelsForLocale } from "./labels.ts";
 
 /** Days such as 2027-01-21, with the end on the day after, instants, or clock times when their zone is not known here. */
 export interface EventTimes {

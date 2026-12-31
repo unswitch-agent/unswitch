@@ -1,0 +1,27 @@
+{
+  "name": "Steuerunterlagen ordnen",
+  "description": "Ordnet Einnahmen, absetzbare Ausgaben, Honorare und Quartalsschätzungen zu sauberen Unterlagen für die Steuerberatung.",
+  "category": "Kleine Unternehmen",
+  "tags": [
+    "kleinunternehmen",
+    "steuern",
+    "steuerberatung",
+    "abzüge",
+    "1099",
+    "quartal",
+    "buchhaltung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Erstellt strukturierte Steuerübersichten und Listen fehlender Belege für Ihre Steuerberatung und trennt geprüfte Zahlen von offenen Punkten (keine Steuerberatung).",
+  "does": [
+    "Fasst Einnahmen und Ausgaben nach Steuerkategorien zusammen.",
+    "Meldet nicht zugeordnete Buchungen, fehlende Belege und Meldegrenzen.",
+    "Berechnet grobe Schätzungen, klar als prüfbedürftig markiert.",
+    "Erstellt geordnete Unterlagen über create_document und create_spreadsheet."
+  ],
+  "examples": [
+    "Ordne diese Ausgaben-CSV nach Steuerkategorien und zeige fehlende Angaben",
+    "Fasse meine Honorarzahlungen zusammen und liste, wer ein Formular 1099 braucht",
+    "Bereite ein Q2-Schätzblatt und eine Belegliste für die Steuerberatung vor"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Métricas de producto y crecimiento",
+  "description": "Analiza tendencias de KPI, embudos, cohortes y anomalías para hallar causas y recomendar acciones.",
+  "category": "Gestión de producto",
+  "tags": [
+    "producto",
+    "métricas",
+    "analítica",
+    "kpi",
+    "retención",
+    "embudo",
+    "cohortes"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Estructura revisiones semanales, mensuales o trimestrales: separa señal de ruido, explica subidas o caídas y las une a experimentos o arreglos.",
+  "does": [
+    "Revisa adquisición, activación, retención, ingresos e interacción.",
+    "Explica caídas y picos por segmento, plataforma, temporada y medición.",
+    "Escribe un relato claro, con gráficos mediante show_visual si ayuda.",
+    "Recomienda análisis, experimentos o arreglos por prioridad."
+  ],
+  "examples": [
+    "Revisa la activación semanal y la retención a 30 días de este CSV",
+    "¿Por qué cayó un 14 % la conversión de registros la semana pasada? Analiza las causas paso a paso",
+    "Convierte estos KPI del T3 en un memorando breve para dirección"
+  ]
+}

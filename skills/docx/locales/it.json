@@ -1,0 +1,28 @@
+{
+  "name": "Documenti Word (.docx)",
+  "description": "Crea, legge, struttura e revisiona documenti Word (.docx) con titoli, tabelle, stili e indicazioni per le revisioni.",
+  "category": "Documenti e design",
+  "tags": [
+    "word",
+    "docx",
+    "dotx",
+    "documento",
+    "memo",
+    "relazione",
+    "revisioni",
+    "ufficio"
+  ],
+  "attribution": "Adattato da Anthropic Skills (Apache 2.0)",
+  "about": "Guida la creazione e l’analisi di file Word (.docx), scegliendo tra l’esportazione integrata di Unswitch e l’ispezione OOXML/Python isolata per file complessi.",
+  "does": [
+    "Produce file Word (.docx) puliti con create_document, con titoli, tabelle e formattazione.",
+    "Estrae testo, commenti e revisioni da file .docx esistenti nella sandbox.",
+    "Applica buone pratiche OOXML per tabelle, impaginazione e revisioni, senza macro o XML non sicuro.",
+    "Salva i documenti finiti in una cartella condivisa richiesta, con files_save_artifact."
+  ],
+  "examples": [
+    "Crea una relazione Word curata che riassuma il piano di lancio del Q3",
+    "Estrai commenti e revisioni dal contratto .docx nella mia cartella condivisa",
+    "Scrivi un memo direzionale come documento Word"
+  ]
+}

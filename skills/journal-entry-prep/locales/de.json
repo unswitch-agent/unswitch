@@ -1,0 +1,28 @@
+{
+  "name": "Buchungssätze vorbereiten",
+  "description": "Bereitet ausgeglichene Buchungen für Abgrenzungen, Vorauszahlungen, Abschreibungen, Gehälter und Umsatzkorrekturen samt Belegen vor.",
+  "category": "Finanzen und Buchhaltung",
+  "tags": [
+    "finanzen",
+    "buchungssatz",
+    "abgrenzung",
+    "abschreibung",
+    "vorauszahlung",
+    "buchhaltung",
+    "soll",
+    "haben"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Entwirft Soll, Haben, Stornokennzeichen und prüfungsfeste Begründungen für wiederkehrende und Abschlussbuchungen.",
+  "does": [
+    "Entwirft ausgeglichene Buchungen für Abgrenzungen, Vorauszahlungen, Abschreibungen und Gehälter.",
+    "Prüft Soll gleich Haben, Buchungsdaten und automatische Stornos.",
+    "Dokumentiert Annahmen und Belege für die Freigabe.",
+    "Gibt Buchungslisten als Markdown-Tabelle oder Excel über create_spreadsheet aus."
+  ],
+  "examples": [
+    "Bereite die monatliche Buchung für vorausbezahlte Software aus dieser Aufstellung vor",
+    "Entwirf eine Abgrenzung über 18.500 $ für nicht berechnete Rechtskosten in Q3",
+    "Berechne die monatliche lineare Abschreibung und erstelle die Buchungstabelle"
+  ]
+}

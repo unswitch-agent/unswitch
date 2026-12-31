@@ -1,0 +1,28 @@
+{
+  "name": "PowerPoint-Präsentationen (.pptx)",
+  "description": "Gliedert, schreibt, gestaltet und liest PowerPoint-Decks (.pptx) mit kuratierten Designs, vielfältigen Layouts und Diagrammen.",
+  "category": "Dokumente und Design",
+  "tags": [
+    "powerpoint",
+    "pptx",
+    "potx",
+    "folien",
+    "deck",
+    "präsentation",
+    "pitch",
+    "office"
+  ],
+  "attribution": "Basiert auf Anthropic Skills (Apache 2.0)",
+  "about": "Macht aus Briefings, Berichten oder Rohdaten gestaltete PowerPoint-Decks (.pptx) mit Designs, vielfältigen Layouts, Diagrammen, Tabellen, KPI-Karten und Notizen und liest vorhandene Decks aus.",
+  "does": [
+    "Erstellt bearbeitbare Decks über create_presentation mit Designs, Diagrammen, Tabellen und Notizen.",
+    "Nutzt klare Erzählstruktur (Pyramidenprinzip, eine Aussage je Folie, eindeutige Handlungsaufrufe).",
+    "Kombiniert Paletten, sichere Schriften und bei Bedarf Diagramme über show_visual.",
+    "Liest Text, Tabellen und Notizen aus .pptx-Dateien in der Code-Sandbox."
+  ],
+  "examples": [
+    "Mach aus diesen Quartalszahlen ein gestaltetes Deck mit 8 Folien",
+    "Erstelle ein Pitch-Deck zu unserem neuen Produkt im Design Midnight Executive",
+    "Hole Kernpunkte und Notizen aus dem .pptx-Deck in meinem freigegebenen Ordner"
+  ]
+}

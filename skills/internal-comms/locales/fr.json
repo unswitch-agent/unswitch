@@ -1,0 +1,28 @@
+{
+  "name": "Communication interne",
+  "description": "Rédige des messages internes clairs : points 3P, newsletters, FAQ, points d’avancement, messages de direction et incidents.",
+  "category": "Productivité et communication",
+  "tags": [
+    "communication",
+    "interne",
+    "3p",
+    "newsletter",
+    "faq",
+    "annonce",
+    "avancement",
+    "direction"
+  ],
+  "attribution": "Adapté de Anthropic Skills (Apache 2.0)",
+  "about": "Met en forme la communication interne avec des modèles éprouvés : 3P (Progrès, Plans, Problèmes), newsletters, FAQ, annonces de direction et incidents.",
+  "does": [
+    "Identifie le type de message et le public avant de rédiger.",
+    "Charge le guide de format adapté (3P, newsletter, FAQ ou général).",
+    "Reprend les faits de vos e-mails, agenda, discussions, fichiers cloud ou notes connectés, ou de ce que vous collez.",
+    "Garde des messages concis, factuels, faciles à parcourir et à vérifier."
+  ],
+  "examples": [
+    "Écris un point 3P de la semaine pour l’équipe Plateforme",
+    "Rédige notre newsletter mensuelle à partir de ces faits marquants",
+    "Transforme ces changements de règles en FAQ claire pour les employés"
+  ]
+}

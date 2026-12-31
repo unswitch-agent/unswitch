@@ -30,6 +30,7 @@ assert.ok(enIpa.length > 5, "English G2P should produce IPA");
 const ptPhonemize = await ptBr.getPortuguesePhonemizer();
 const ptIpa = ptPhonemize("Bom dia! São 14h30 e custa R$ 12,50.");
 assert.ok(ptIpa.length > 5, "TugaPhone pt-BR G2P should produce IPA");
+assert.equal(existsSync(join(modelsDir, config.SUPERTONIC_MODEL)), false, "Supertonic has its own license and is downloaded on demand");
 
 const marker = JSON.parse(readFileSync(join(modelsDir, config.VOICE_MARKER_FILE), "utf8"));
 assert.equal(marker.config, config.VOICE_CONFIG_KEY);

@@ -1,0 +1,31 @@
+{
+  "name": "Documents PDF (.pdf)",
+  "description": "Remplit des formulaires PDF en gardant la mise en page. Lit, crée, fusionne et divise des PDF.",
+  "category": "Documents et design",
+  "tags": [
+    "pdf",
+    "document",
+    "extraire",
+    "tableaux",
+    "formulaires",
+    "remplir",
+    "fusionner",
+    "diviser",
+    "rapport"
+  ],
+  "attribution": "Adapté de Anthropic Skills (Apache 2.0)",
+  "about": "Unswitch lit et remplit les PDF dans un environnement isolé hors ligne. Vous recevez une copie à télécharger et l’original reste inchangé.",
+  "does": [
+    "Lit les PDF joints et parcourt les longs PDF via read_chat_file.",
+    "Lit les PDF des dossiers partagés et d’iCloud Drive via files_read et icloud_drive_read, hors ligne.",
+    "Crée des PDF propres via create_document au format « pdf ».",
+    "Remplit les champs interactifs et ajoute du texte aux blancs imprimés des pages d’origine.",
+    "Guide fusion, division, rotation et filigrane dans run_code.",
+    "Garde des PDF strictement passifs (ni JavaScript, ni Launch, OpenAction ou XFA)."
+  ],
+  "examples": [
+    "Crée un résumé PDF propre de cette proposition de projet",
+    "Extrais les tableaux de la facture PDF T4 de mon dossier partagé dans Excel",
+    "Remplis ce formulaire PDF en gardant sa mise en forme"
+  ]
+}

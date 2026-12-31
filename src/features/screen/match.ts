@@ -8,7 +8,11 @@ const FILLER = new Set(("a an the my this that one from by about with of on in a
   "o os as um uma meu minha meus minhas este esta esse essa aquele aquela do da dos das de no na nos nas em com sobre para por mensagem evento compromisso reuniao tarefa bloco aba pagina nota conversa projeto favor " +
   "mensagens eventos compromissos so somente apenas botao opcao filtro campo " +
   "от на за с със в във до по моя моят моето моите този тази това тези имейл имейла писмо писмото съобщение съобщението събитие събитието среща срещата задача задачата плочка плочката раздел раздела бележка бележката чат чата проект проекта моля " +
-  "имейли имейлите писма писмата съобщения съобщенията събития събитията само бутон бутона филтър филтъра поле полето").split(" "));
+  "имейли имейлите писма писмата съобщения съобщенията събития събитията само бутон бутона филтър филтъра поле полето " +
+  "le la les l un une des du de d mon mes ce cet cette ces celui celle au aux dans sur avec pour par message courriel evenement rendez vous reunion tache tuile onglet discussion projet s il te plait seulement bouton filtre champ " +
+  "der die das den dem des ein eine einen einem einer meine meinen meinem dieser diese dieses diesen von vom zu zum zur im am mit uber fur auf nachricht nachrichten termin termine besprechung aufgabe kachel seite notiz projekt bitte nur schalter feld " +
+  "il lo gli i uno mio mia miei mie questo questa quel quello quella del della dello dei delle degli al alla allo con su per messaggio messaggi riunione appuntamento attivita riquadro scheda progetto favore solo pulsante filtro " +
+  "el los las una unos unas mi mis esta ese esa aquel del con en mensaje mensajes correo correos cita reunion tarea mosaico pestana proyecto boton").split(" "));
 
 export const plain = (text: string) => text.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const FILLERS = new Set([...FILLER].map(plain));

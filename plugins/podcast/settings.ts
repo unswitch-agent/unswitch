@@ -20,7 +20,7 @@ export const podcastVoice = elevenLabsPlugin("podcast", {
     ...shared,
     quality: currentQuality(ctx),
     localVoiceAvailable: LOCAL_SYNTHESIS,
-    localVoiceReady: LOCAL_SYNTHESIS && voiceStatus(ctx.locale, { requireSynthesis: true }).downloaded,
+    localVoiceReady: LOCAL_SYNTHESIS && voiceStatus(ctx.locale, { requireSynthesis: true, listening: false }).downloaded,
   }),
   missingKey: "Hyper-realistic podcasts need an ElevenLabs key. Ask the user to add one in Podcast settings or switch to standard quality.",
 });

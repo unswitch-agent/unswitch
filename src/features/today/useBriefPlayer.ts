@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { TodayItem } from "@shared/types";
-import { KOKORO_DEFAULT_VOICES } from "@shared/voice";
+import { LOCAL_DEFAULT_VOICES } from "@shared/voice";
 import { toSpokenSentences } from "@shared/voice-speech";
 import { SpeechPlayer } from "@/features/voice/player";
 import { readString, STORAGE_KEYS } from "@/lib/storage";
@@ -35,7 +35,7 @@ export function useBriefPlayer(open: readonly TodayItem[]) {
     };
     try {
       const sentences = toSpokenSentences(summary, true, locale).sentences;
-      const localVoice = new Map(Object.entries(KOKORO_DEFAULT_VOICES)).get(locale);
+      const localVoice = new Map(Object.entries(LOCAL_DEFAULT_VOICES)).get(locale);
       if (!sentences.length || (!localVoice && !window.speechSynthesis?.getVoices().some(v =>
         v.localService && v.lang.split("-")[0] === locale.split("-")[0]))) return failed();
       const ctx = new AudioContext();

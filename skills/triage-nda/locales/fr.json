@@ -1,0 +1,26 @@
+{
+  "name": "Tri d’accords de confidentialité",
+  "description": "Examine vite les accords de confidentialité reçus et les classe VERT (standard), JAUNE (à modifier) ou ROUGE (alerte majeure).",
+  "category": "Juridique et conformité",
+  "tags": [
+    "juridique",
+    "nda",
+    "confidentialité",
+    "tri",
+    "accord",
+    "non-divulgation"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Contrôle les accords mutuels ou unilatéraux : réciprocité, exceptions, durée, pièges de non-sollicitation ou non-concurrence et clauses résiduelles (pas un avis juridique).",
+  "does": [
+    "Vérifie structure, définitions, exceptions, durée et droit applicable.",
+    "Repère les pièges cachés : non-concurrence, non-sollicitation, cession de PI.",
+    "Attribue VERT / JAUNE / ROUGE avec les clauses précises.",
+    "Rédige des modifications ciblées ou une note aux juristes."
+  ],
+  "examples": [
+    "Trie cet accord fournisseur : VERT, JAUNE ou ROUGE ?",
+    "Cherche dans cet accord mutuel des pièges de non-sollicitation ou de PI",
+    "Résume les clauses inhabituelles et rédige de courtes contre-propositions"
+  ]
+}

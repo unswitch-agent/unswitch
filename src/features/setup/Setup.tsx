@@ -22,6 +22,7 @@ import { ProviderList } from "@/features/models/ProviderList";
 import { ProviderSetup } from "@/features/models/ProviderSetup";
 import { NotesPreference } from "@/features/notes/NotesPreference";
 import { prepareVoice, voiceStatus } from "@/features/voice/voiceApi";
+import { VoiceTerms } from "@/features/voice/VoiceTerms";
 import { api } from "@/lib/api";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { PERSONALITY_PRESETS } from "@/lib/personality";
@@ -168,6 +169,7 @@ function VoicePreloadBar() {
           {status.stage === "error" ? t("common.tryAgain") : t("voice.download")}
         </button>
       )}
+      {needsConsent && <VoiceTerms href={status.terms} className="basis-full leading-relaxed" />}
     </div>
   );
 }

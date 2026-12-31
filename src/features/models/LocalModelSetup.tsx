@@ -1,4 +1,4 @@
-import { labelsForLocale } from "@shared/messages";
+import { labelsForLocale } from "@shared/labels";
 import {
   assessLocalHardwareRecommendation,
   type LocalHardwareTier,

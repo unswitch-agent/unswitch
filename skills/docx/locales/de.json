@@ -1,0 +1,28 @@
+{
+  "name": "Word-Dokumente (.docx)",
+  "description": "Erstellt, liest, strukturiert und überarbeitet Word-Dokumente (.docx) mit klaren Überschriften, Tabellen, Stilen und Änderungsvorschlägen.",
+  "category": "Dokumente und Design",
+  "tags": [
+    "word",
+    "docx",
+    "dotx",
+    "dokument",
+    "memo",
+    "bericht",
+    "änderungen",
+    "office"
+  ],
+  "attribution": "Basiert auf Anthropic Skills (Apache 2.0)",
+  "about": "Leitet beim Erstellen und Analysieren von Word-Dateien (.docx) an und wählt zwischen dem integrierten Word-Export und isolierter OOXML-/Python-Prüfung für komplexe Dateien.",
+  "does": [
+    "Erstellt saubere Word-Dateien (.docx) über create_document mit klarer Gliederung, Tabellen und Formatierung.",
+    "Liest Text, Kommentare und Änderungen aus vorhandenen .docx-Dateien in der Code-Sandbox.",
+    "Nutzt bewährte OOXML-Regeln für Tabellenbreiten, Seitenlayout und Änderungen, ohne Makros oder unsicheres XML.",
+    "Speichert fertige Dokumente auf Wunsch in einem freigegebenen Ordner über files_save_artifact."
+  ],
+  "examples": [
+    "Erstelle einen ausgefeilten Word-Bericht zu unserem Q3-Launchplan",
+    "Hole Kommentare und Änderungen aus dem Vertrag (.docx) in meinem freigegebenen Ordner",
+    "Entwirf ein Management-Memo als Word-Dokument"
+  ]
+}

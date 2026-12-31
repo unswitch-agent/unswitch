@@ -1,0 +1,18 @@
+{
+  "name": "Computer Use e Fast-Forward",
+  "description": "Usa le app aperte da solo (sperimentale), oppure mostra un’attività sullo schermo e l’assistente scrive la richiesta.",
+  "category": "Computer",
+  "about": "Attiva il controllo del desktop (Esc per fermare in ogni momento), la cattura Fast-Forward dallo schermo alla richiesta o i suggerimenti in linea su macOS.",
+  "does": [
+    "Usa le app aperte su macOS, Windows e Linux. Scegli Sola lettura, Chiedi per impostazione predefinita o Controllo completo. Le azioni delicate possono comunque chiedere.",
+    "Cattura il contesto delle finestre aperte con Fast-Forward (Opzione destra su macOS, Alt+Maiusc+F ovunque su Windows, Alt+Maiusc+F in Unswitch su Linux), o Esc per fermare.",
+    "Suggerisce, se vuoi, il seguito del testo in linea su macOS (Opzione+Destra per accettare).",
+    "Blocca terminali, esecutori di script, gestori di password, finestre di sicurezza e l’interfaccia di Unswitch."
+  ],
+  "examples": [
+    "Usa Fast-Forward su un PDF e un modulo aperti (Opzione destra su macOS, Alt+Maiusc+F su Windows/Linux) per scrivere la richiesta di trasferimento dei dati",
+    "Guarda la finestra del browser aperta e compila i campi di spedizione della pagina",
+    "Fai uno screenshot dell’app in primo piano con le password nascoste e spiega cosa è andato storto in quella finestra"
+  ],
+  "adds": "Aggiunge il controllo del desktop, la cattura Fast-Forward dallo schermo alla richiesta e suggerimenti di scrittura facoltativi su macOS."
+}

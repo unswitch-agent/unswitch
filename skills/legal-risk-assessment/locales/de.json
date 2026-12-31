@@ -1,0 +1,26 @@
+{
+  "name": "Rechtliche Risikobewertung",
+  "description": "Bewertet rechtliche Risiken mit einer Matrix aus Schwere und Wahrscheinlichkeit, klaren Maßnahmen und Eskalationswegen.",
+  "category": "Recht und Compliance",
+  "tags": [
+    "recht",
+    "risiko",
+    "matrix",
+    "eskalation",
+    "governance",
+    "haftung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Bietet ein wiederholbares 5×5-Raster, um Rechtsrisiken einzuordnen, Folgen zu beziffern und Optionen für Leitung und Rechtsberatung festzuhalten.",
+  "does": [
+    "Bewertet Wahrscheinlichkeit sowie finanzielle, regulatorische, betriebliche und Reputationsfolgen.",
+    "Ordnet in niedrig, mittel, hoch und kritisch ein, mit Eskalationskriterien.",
+    "Schlägt konkrete Maßnahmen vor (Vertrag, Technik, Ablauf oder Versicherung).",
+    "Erstellt ein Risikomemo für Leitung oder externe Kanzlei."
+  ],
+  "examples": [
+    "Bewerte das Rechtsrisiko dieser GPL-Abhängigkeit in unserer kommerziellen App",
+    "Bewerte das Risiko, ohne unterschriebenen AVV für einen EU-Pilotkunden zu starten",
+    "Erstelle eine Risikomatrix für den Start unseres Marktplatzes in drei neuen Ländern"
+  ]
+}

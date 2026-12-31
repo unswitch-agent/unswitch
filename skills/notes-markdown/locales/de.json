@@ -1,0 +1,28 @@
+{
+  "name": "Strukturierte Markdown- und Obsidian-Notizen",
+  "description": "Erstellt und ordnet Markdown-Notizen in Integrierten Notizen oder Obsidian: Frontmatter, Checklisten, Tabellen, Wikilinks, Callouts.",
+  "category": "Notizen und Wissen",
+  "tags": [
+    "notizen",
+    "markdown",
+    "obsidian",
+    "wikilinks",
+    "frontmatter",
+    "callouts",
+    "tags",
+    "wissensbasis"
+  ],
+  "attribution": "Basiert auf Obsidian Skills by Steph Ango (MIT)",
+  "about": "Überträgt bewährte Obsidian-Markdown-Regeln auf Integrierte Notizen und verknüpfte Vaults, ausschließlich über die isolierten Notizwerkzeuge von Unswitch.",
+  "does": [
+    "Nutzt notes_list, notes_search, notes_read, notes_write und notes_organize (nie die Shell des Computers).",
+    "Passt die Syntax an: GFM, Frontmatter und Checklisten für Integrierte Notizen, dazu Wikilinks, Callouts und Einbettungen für Obsidian.",
+    "Ordnet Notizen mit einheitlichen YAML-Eigenschaften, Tags und Ordnern.",
+    "Hält Sicherheitsregeln ein (keine Skripte, keine Tracking-Bilder, keine Änderungen in .obsidian/)."
+  ],
+  "examples": [
+    "Erstelle eine Projekt-Übersichtsnotiz mit Frontmatter, Aufgaben und Links",
+    "Ordne meine Besprechungsnotizen mit einheitlichen YAML-Eigenschaften und Tags",
+    "Formatiere diese Zusammenfassung als Obsidian-Notiz mit Callouts und Wikilinks"
+  ]
+}

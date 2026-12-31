@@ -1,0 +1,30 @@
+{
+  "name": "OpenBudget",
+  "category": "Finanza",
+  "description": "Consulta saldi, movimenti bancari e investimenti.",
+  "tags": [
+    "banca",
+    "movimenti",
+    "conti",
+    "spese",
+    "saldi",
+    "budget",
+    "investimenti",
+    "conto-titoli",
+    "posizioni"
+  ],
+  "about": "Collega i tuoi conti in OpenBudget e accedi qui. OpenBudget supporta istituti statunitensi e richiede un abbonamento dopo la prova.",
+  "does": [
+    "Elenca conti e saldi delle banche e carte collegate.",
+    "Legge i movimenti di un conto o di più conti. Puoi chiedere un periodo preciso.",
+    "Con Investor, legge posizioni, attività e categorie degli investimenti collegati e dei beni aggiunti a mano.",
+    "Chiede prima di ogni lettura per impostazione predefinita. Puoi consentire conti e investimenti separatamente."
+  ],
+  "examples": [
+    "Quali conti bancari ho collegato?",
+    "Mostra i movimenti del conto corrente della settimana scorsa.",
+    "Quali posizioni ho nei miei conti titoli?",
+    "Mostra le mie operazioni e i dividendi del mese scorso."
+  ],
+  "adds": "Accesso in sola lettura. Questo plugin non può modificare dati, fare operazioni o spostare denaro."
+}

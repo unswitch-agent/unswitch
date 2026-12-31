@@ -1,0 +1,28 @@
+{
+  "name": "Création de contenu marketing",
+  "description": "Rédige des contenus prêts à publier : articles, posts, newsletters, pages d’accueil, communiqués et études de cas.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "rédaction",
+    "blog",
+    "réseaux-sociaux",
+    "page-d-accueil",
+    "étude-de-cas",
+    "communiqué",
+    "newsletter"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Adapte sujet, public et preuves en textes nets pour chaque canal, avec accroches, appels à l’action clairs et conseils SEO pratiques.",
+  "does": [
+    "Applique les bonnes pratiques de chaque format : blog, LinkedIn, pages d’accueil, e-mails, études de cas et communiqués.",
+    "Fonde les affirmations sur des faits et preuves clients, pas sur du battage.",
+    "Propose variantes de titres, méta-descriptions et réutilisations par canal.",
+    "Respecte votre ton de marque d’après Notes, consignes de projet ou exemples collés."
+  ],
+  "examples": [
+    "Rédige une étude de cas client à partir de ces notes d’entretien et chiffres",
+    "Écris un article de lancement et trois variantes d’annonce LinkedIn",
+    "Crée accroche, avantages et FAQ pour la page de notre nouvelle offre équipe"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Prozessdokumente und SOPs",
+  "description": "Dokumentiert Abläufe als klare SOPs, Schrittfolgen, RACI-Matrizen und Verbesserungen bei Engpässen.",
+  "category": "Betrieb",
+  "tags": [
+    "betrieb",
+    "sop",
+    "prozess",
+    "raci",
+    "workflow",
+    "dokumentation",
+    "optimierung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Macht aus Kopfwissen und losen Notizen wiederholbare Standardabläufe (SOPs) mit Rollen, Entscheidungen, Übergaben und Vereinfachungen.",
+  "does": [
+    "Dokumentiert alle Schritte mit Auslösern, Eingaben, Ergebnissen, Ausnahmen und SLAs.",
+    "Erstellt eine klare RACI-Matrix, die Unklarheiten beseitigt.",
+    "Zeigt unnötige Übergaben, Genehmigungsengpässe und Vereinfachungen.",
+    "Liefert Dokumente für Notizen, Notion, Word oder PDF."
+  ],
+  "examples": [
+    "Mach aus diesen Notizen eine SOP für Erstattungen mit RACI-Tabelle",
+    "Dokumentiere unsere vierteljährliche Lieferantenaufnahme und zeige Engpässe",
+    "Schreibe eine SOP für monatliche Produktveröffentlichungen"
+  ]
+}

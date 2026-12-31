@@ -1,0 +1,28 @@
+{
+  "name": "Notas estructuradas en Markdown y Obsidian",
+  "description": "Crea y organiza notas Markdown en las Notas integradas o en bóvedas de Obsidian: frontmatter, listas, tablas, wikilinks y avisos.",
+  "category": "Notas y conocimiento",
+  "tags": [
+    "notas",
+    "markdown",
+    "obsidian",
+    "wikilinks",
+    "frontmatter",
+    "avisos",
+    "etiquetas",
+    "base-de-conocimiento"
+  ],
+  "attribution": "Adaptado de Obsidian Skills by Steph Ango (MIT)",
+  "about": "Aplica las buenas prácticas de Markdown de Obsidian tanto a las Notas integradas como a una bóveda vinculada, solo con las herramientas aisladas de Unswitch.",
+  "does": [
+    "Usa notes_list, notes_search, notes_read, notes_write y notes_organize (nunca la terminal del equipo).",
+    "Adapta la sintaxis: GFM, frontmatter y listas para las Notas integradas; wikilinks, avisos e incrustaciones para Obsidian.",
+    "Organiza notas con propiedades YAML, etiquetas y carpetas coherentes.",
+    "Cumple la seguridad de notas (sin scripts, imágenes de rastreo ni cambios en .obsidian/)."
+  ],
+  "examples": [
+    "Crea una nota central del proyecto con frontmatter, tareas y enlaces",
+    "Reorganiza mis notas de reunión con propiedades YAML y etiquetas coherentes",
+    "Da formato a este resumen como nota de Obsidian con avisos y wikilinks"
+  ]
+}

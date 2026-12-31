@@ -1,0 +1,31 @@
+{
+  "name": "Ricerca su ClinicalTrials.gov",
+  "description": "Cerca su ClinicalTrials.gov v2 studi in reclutamento, criteri di idoneità, fasi, sedi, sponsor e dettagli.",
+  "category": "Ricerca e salute",
+  "tags": [
+    "studi-clinici",
+    "clinicaltrials",
+    "nct",
+    "sperimentazioni",
+    "reclutamento",
+    "idoneità",
+    "fase",
+    "medicina",
+    "salute",
+    "ricerca",
+    "pharma"
+  ],
+  "attribution": "Adattato da Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Interroga l’API REST v2 pubblica di ClinicalTrials.gov per trovare studi, filtrare per patologia, intervento, stato, fase, età o luogo e leggere criteri e protocolli, senza chiave API.",
+  "does": [
+    "Cerca studi in reclutamento e conclusi tramite l’API v2 con web_fetch",
+    "Controlla il numero di risultati prima di scorrere elenchi compatti",
+    "Recupera riassunto e criteri di inclusione di uno studio dal codice NCT",
+    "Collega ogni studio citato a ClinicalTrials.gov e non inventa mai codici o criteri"
+  ],
+  "examples": [
+    "Trova studi di fase 3 in reclutamento sulla fibrosi cistica nei bambini",
+    "Mostra i criteri di idoneità di NCT04886804",
+    "Conta gli studi sul diabete in reclutamento a New York"
+  ]
+}

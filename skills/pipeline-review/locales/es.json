@@ -1,0 +1,27 @@
+{
+  "name": "Revisión del pipeline y previsión",
+  "description": "Revisa la salud del pipeline: cobertura, antigüedad, riesgos de retraso, previsiones Commit y Best Case y escenarios.",
+  "category": "Ventas",
+  "tags": [
+    "ventas",
+    "pipeline",
+    "previsión",
+    "cobertura",
+    "cuota",
+    "crm",
+    "ingresos"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Convierte una hoja, un CSV o un CRM conectado en un diagnóstico honesto: falta de cobertura, oportunidades paradas, riesgos de previsión y prioridades.",
+  "does": [
+    "Evalúa distribución por etapa, cobertura de cuota, antigüedad y fechas aplazadas.",
+    "Redacta previsiones Commit / Best Case / Pipeline basadas en pruebas.",
+    "Simula qué pasa si se retrasan las grandes y calcula el pipeline de reemplazo.",
+    "Destaca las 3–5 oportunidades que atender esta semana."
+  ],
+  "examples": [
+    "Audita nuestro CSV del T3: cobertura, oportunidades paradas y fechas en riesgo",
+    "Redacta mi previsión Commit / Best Case para la reunión de dirección de mañana",
+    "Calcula nuestra brecha de cuota si las dos mayores se van al próximo trimestre"
+  ]
+}

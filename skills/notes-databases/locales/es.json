@@ -1,0 +1,28 @@
+{
+  "name": "Seguimientos en notas y Obsidian Bases",
+  "description": "Crea seguimientos y tablas en las Notas integradas o vistas de Obsidian Bases en YAML dentro de tu bóveda.",
+  "category": "Notas y conocimiento",
+  "tags": [
+    "bases",
+    "obsidian-bases",
+    "seguimiento",
+    "base-de-datos",
+    "tabla",
+    "kanban",
+    "notas",
+    "obsidian"
+  ],
+  "attribution": "Adaptado de Obsidian Skills by Steph Ango (MIT)",
+  "about": "Extiende Obsidian Bases para organizar proyectos, lecturas, tareas y colecciones como seguimientos en Markdown en las Notas integradas o como bloques YAML en una bóveda de Obsidian.",
+  "does": [
+    "Crea tablas de índice y estado con frontmatter mediante notes_write (con exportación opcional a Excel vía create_spreadsheet).",
+    "Escribe bloques ```base YAML válidos en notas .md: filtros, fórmulas, vistas de tabla/tarjetas/lista/kanban, orden y resúmenes.",
+    "Sigue las reglas de comillas YAML, cálculo Duration y propiedades note.* para que las vistas funcionen.",
+    "Respeta las reglas de archivos de Unswitch (bloques base en notas .md, no archivos .base)."
+  ],
+  "examples": [
+    "Crea una lista de lectura en mis Notas con estado, autor y puntuación",
+    "Crea una vista kanban y de tabla de Obsidian Bases en Projects/Dashboard.md agrupada por estado",
+    "Prepara un seguimiento de tareas con fórmulas de retraso para mi bóveda de Obsidian"
+  ]
+}

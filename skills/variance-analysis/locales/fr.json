@@ -1,0 +1,27 @@
+{
+  "name": "Analyse des écarts",
+  "description": "Décompose les écarts budget/réel et entre périodes en effets prix, volume, mix, effectifs et charges.",
+  "category": "Finance et comptabilité",
+  "tags": [
+    "finance",
+    "écart",
+    "budget",
+    "réel",
+    "fp&a",
+    "cascade",
+    "marges"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Ventile les écarts de revenus, marge, effectifs et charges en causes chiffrées, avec seuils de matérialité et texte prêt pour la direction.",
+  "does": [
+    "Décompose revenus et coûts en effets prix, volume, taux et mix.",
+    "Sépare effectifs, salaires, calendrier et départs.",
+    "Applique des seuils pour montrer ce qui explique vraiment l’écart.",
+    "Rédige un commentaire concis et, si besoin, une cascade ou un tableur."
+  ],
+  "examples": [
+    "Analyse l’écart de charges T3 budget/réel de ce tableur",
+    "Décompose la baisse de marge brute du mois en prix, volume et mix",
+    "Explique pour la direction pourquoi les revenus dépassent la prévision de 8 %"
+  ]
+}

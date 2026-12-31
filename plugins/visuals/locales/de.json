@@ -1,0 +1,18 @@
+{
+  "name": "Visualisierungen",
+  "description": "Erstellt interaktive Diagramme, Antwortkarten, Zeitleisten und Schaubilder im Chat und im Sprachmodus.",
+  "category": "Visualisierungen",
+  "about": "Lässt den Assistenten interaktive Diagramme, Entscheidungs- und Entwurfskarten, Änderungsübersichten, belegte Ergebnisse und Schaubilder im Chat und im Sprachmodus zeigen.",
+  "does": [
+    "Zeichnet interaktive Diagramme (Linien, gleitende Durchschnitte, Kerzen, Balken, Ringe, Anzeigen).",
+    "Erstellt klare Änderungsübersichten, Empfehlungen, Entscheidungsformulare, E-Mail-Entwürfe und belegte Ergebnisse.",
+    "Zeigt Visualisierungen live im Sprachmodus und spricht dabei das Wichtigste.",
+    "Exportiert Visualisierungen als PDF oder als Markdown-+-SVG-Archiv (.zip)."
+  ],
+  "examples": [
+    "Zeichne den AAPL-Kurs mit gleitenden Durchschnitten über 50 und 200 Tage",
+    "Zeig als ChangeSummary-Karte, was sich in meinen Wochenzahlen geändert hat",
+    "Hilf mir mit einer Empfehlungskarte, zwischen diesen drei Optionen zu wählen"
+  ],
+  "adds": "Fügt interaktive Diagramme, Antwortkarten, Zeitleisten und Schaubilder mit PDF- und ZIP-Export hinzu."
+}

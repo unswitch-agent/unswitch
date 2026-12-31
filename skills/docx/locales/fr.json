@@ -1,0 +1,28 @@
+{
+  "name": "Documents Word (.docx)",
+  "description": "Crée, lit, structure et révise des documents Word (.docx) avec titres, tableaux, styles et marques de révision.",
+  "category": "Documents et design",
+  "tags": [
+    "word",
+    "docx",
+    "dotx",
+    "document",
+    "note",
+    "rapport",
+    "révisions",
+    "bureautique"
+  ],
+  "attribution": "Adapté de Anthropic Skills (Apache 2.0)",
+  "about": "Guide la création et l’analyse de fichiers Word (.docx) : export intégré d’Unswitch ou inspection OOXML/Python isolée pour les fichiers existants complexes.",
+  "does": [
+    "Produit des fichiers Word (.docx) propres via create_document, avec titres, tableaux et mise en forme.",
+    "Extrait texte, commentaires et modifications suivies de fichiers .docx dans l’environnement isolé.",
+    "Applique les bonnes pratiques OOXML : largeurs de tableaux, mise en page et révisions, sans macros ni XML dangereux.",
+    "Enregistre les documents finis dans un dossier partagé que vous demandez, via files_save_artifact."
+  ],
+  "examples": [
+    "Crée un rapport Word soigné qui résume notre plan de lancement T3",
+    "Extrais les commentaires et révisions du contrat .docx de mon dossier partagé",
+    "Rédige une note de direction en document Word"
+  ]
+}

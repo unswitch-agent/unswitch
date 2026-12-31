@@ -1,0 +1,25 @@
+{
+  "name": "Mensajes de prospección",
+  "description": "Redacta correos de prospección breves y personalizados y secuencias de seguimiento basadas en el contexto real de la cuenta.",
+  "category": "Ventas",
+  "tags": [
+    "ventas",
+    "prospección",
+    "correo-en-frío",
+    "secuencia",
+    "seguimiento"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Escribe mensajes humanos y relevantes, ligados a un hecho concreto o una prioridad, sin plantillas de spam, y espera tu aprobación antes de enviar.",
+  "does": [
+    "Ancla cada mensaje en un hecho real, una prioridad del puesto o un dato verificable.",
+    "Mantiene los correos cortos, fáciles de leer y con una sola petición sencilla.",
+    "Crea seguimientos en los que cada mensaje aporta un ángulo nuevo, no un simple recordatorio.",
+    "Prepara borradores para tu revisión y nunca envía sin tu confirmación."
+  ],
+  "examples": [
+    "Redacta un correo breve a la dirección financiera de Acme tras su Serie B",
+    "Escribe 3 seguimientos para quien descargó nuestro informe comparativo",
+    "Reescribe este borrador para que suene natural, concreto y con menos de 90 palabras"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "Tri de la boîte de réception",
+  "description": "Trie les nouveaux e-mails : à répondre, à remettre à plus tard, à lire seulement.",
+  "category": "Productivité et communication",
+  "tags": [
+    "e-mail",
+    "boîte-de-réception",
+    "messagerie",
+    "tri",
+    "réponses"
+  ],
+  "about": "Une routine pour venir vite à bout d’une boîte de réception. Au lieu d’une longue liste d’objets, trois groupes courts, avec la raison du classement et une prochaine étape pour ce qui vous attend.",
+  "does": [
+    "Lit vos e-mails non lus et récents. N’ouvre pas les pièces jointes sans votre demande.",
+    "Regroupe les messages : à répondre, peut attendre, à lire seulement.",
+    "Pour chaque message à traiter, dit qui attend, ce qui est demandé et pour quand.",
+    "Propose de rédiger des réponses. Rien n’est envoyé, archivé ni supprimé sans votre accord."
+  ],
+  "examples": [
+    "Trie ma boîte de réception",
+    "À quoi dois-je répondre aujourd’hui ?",
+    "Trie les e-mails de ce matin et rédige les deux réponses les plus urgentes"
+  ]
+}

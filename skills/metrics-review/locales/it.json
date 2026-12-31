@@ -1,0 +1,27 @@
+{
+  "name": "Metriche di prodotto e crescita",
+  "description": "Analizza tendenze KPI, funnel, coorti e anomalie per trovare le cause e consigliare azioni.",
+  "category": "Gestione del prodotto",
+  "tags": [
+    "prodotto",
+    "metriche",
+    "analisi",
+    "kpi",
+    "fidelizzazione",
+    "funnel",
+    "coorti"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Struttura revisioni settimanali, mensili o trimestrali: separa segnale e rumore, spiega picchi o cali e collega i risultati a test o correzioni.",
+  "does": [
+    "Esamina acquisizione, attivazione, fidelizzazione, ricavi e coinvolgimento.",
+    "Spiega cali e picchi per segmento, piattaforma, stagionalità e tracciamento.",
+    "Scrive un racconto chiaro, con grafici tramite show_visual se utile.",
+    "Consiglia analisi, esperimenti o correzioni per priorità."
+  ],
+  "examples": [
+    "Esamina attivazione settimanale e fidelizzazione a 30 giorni da questo CSV",
+    "Perché le iscrizioni sono calate del 14% la settimana scorsa? Analizza le cause passo passo",
+    "Trasforma questi KPI del Q3 in un memo conciso per la direzione"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "name": "Documents et présentations",
+  "description": "Crée des documents Word, PDF, classeurs Excel et présentations PowerPoint à télécharger.",
+  "category": "Documents et design",
+  "tags": [
+    "bureautique",
+    "word",
+    "docx",
+    "excel",
+    "xlsx",
+    "powerpoint",
+    "pptx",
+    "pdf",
+    "diapositives",
+    "tableur"
+  ],
+  "about": "Permet à l’assistant de vous remettre un fichier fini plutôt qu’un long message. Documents, tableurs et présentations apparaissent dans la discussion, à ouvrir, lire et enregistrer.",
+  "does": [
+    "Rédige briefs, plans, notes de service et notes.",
+    "Crée des tableurs à partir de listes et comparaisons, avec de vraies colonnes et lignes.",
+    "Assemble des présentations avec un titre et quelques points par diapositive.",
+    "Affiche chaque fichier dans la discussion avec un aperçu. Les fichiers restent sur cet ordinateur."
+  ],
+  "examples": [
+    "Rédige un plan d’une page pour le lancement",
+    "Fais un tableur qui compare ces trois fournisseurs",
+    "Transforme ceci en cinq diapositives"
+  ]
+}

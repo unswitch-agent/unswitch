@@ -1,0 +1,27 @@
+{
+  "name": "Kampagnenplanung",
+  "description": "Erstellt ein vollständiges Kampagnenbriefing mit Zielen, Zielgruppe, Botschaften, Kanälen, Zeitplan und KPIs.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "kampagne",
+    "launch",
+    "gtm",
+    "kanäle",
+    "kalender",
+    "kpis"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Macht aus Produktstart, Saisonaktion oder Nachfrageziel ein umsetzbares Kampagnenbriefing mit Botschaften, Kanaltaktik und Messplan.",
+  "does": [
+    "Legt Kampagnenziele, ICP-Segmente und zentrale Nutzenversprechen fest.",
+    "Plant Kanäle, Materialliste und einen Launch-Kalender Woche für Woche.",
+    "Bestimmt Früh- und Spätindikatoren, Budgetverteilung und Risikominderung.",
+    "Liefert ein klares Briefing oder einen Word-/PDF-Plan samt Excel-Kalender."
+  ],
+  "examples": [
+    "Erstelle einen 6-Wochen-Launchplan für unsere neue mobile App",
+    "Erstelle ein Q4-Leadgen-Briefing für Finanzverantwortliche im Mittelstand",
+    "Mach aus diesen Launch-Notizen einen Kanalplan und Redaktionskalender"
+  ]
+}

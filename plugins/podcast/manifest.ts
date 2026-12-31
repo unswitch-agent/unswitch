@@ -32,7 +32,7 @@ export const PODCAST_MANIFEST: BuiltInPluginManifest = {
     "Turn my unread email into a five-minute podcast",
     "Explain this report as a ten-minute conversation for a general audience",
   ],
-  adds: "Lets the assistant record podcast episodes locally with Kokoro or via your ElevenLabs key.",
+  adds: "Lets the assistant record podcast episodes on this computer or via your ElevenLabs key.",
   locales: loadPluginLocales(import.meta.url),
 };
 
@@ -41,7 +41,7 @@ const VOICE_NOTES: Record<PodcastQuality, { voice: string; length: string }> = {
     voice:
       'For the voice: it reads exactly what is written and cannot act. Carry tone in the words and punctuation ("Ha!", "Hmm...", exclamation marks). Do not write bracketed tags or stage directions such as [laughs] or (pause). Write numbers, dates and abbreviations the way they should be said when it matters.',
     length:
-      'Length and language: about five minutes unless the user asks otherwise, at roughly 140 spoken words a minute. Standard local voices natively support English and Brazilian Portuguese: write in whichever of those two languages matches the user\'s request or source, and set language to "en" or "pt-BR". If the user asks for another language, explain that standard local voices currently support English and Brazilian Portuguese, and ask whether to record in one of those or switch to hyper-realistic quality (ElevenLabs) under Skills, Podcast.',
+      'Length and language: about five minutes unless the user asks otherwise, at roughly 140 spoken words a minute. Standard local voices natively support English, Brazilian Portuguese, French, German, Italian and Spanish: write in whichever of those languages matches the user\'s request or source, and set language to "en", "pt-BR", "fr", "de", "it" or "es". If the user asks for another language, explain that standard local voices currently support only those six, and ask whether to record in one of them or switch to hyper-realistic quality (ElevenLabs) under Skills, Podcast.',
   },
   hyper: {
     voice:

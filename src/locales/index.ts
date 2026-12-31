@@ -1,13 +1,17 @@
 // Pure catalog registry for the UI, locale audit and tests. No store or React dependency.
 import { BRAND, SUPPORTED_LOCALES, type Locale } from "../../shared/brand.ts";
 import { interpolate, type Variables } from "../../shared/i18n.ts";
-import { labelVariables } from "../../shared/messages.ts";
+import { labelVariables, loadLabels } from "../../shared/labels.ts";
 import type { MessageKey, Messages } from "./en.ts";
 import { startup } from "./en/startup.ts";
 
 const loaders = {
   en: async () => ({ ...startup, ...(await import("./en/later.ts")).later }),
   bg: async () => (await import("./bg.ts")).bg,
+  fr: async () => (await import("./fr.ts")).fr,
+  de: async () => (await import("./de.ts")).de,
+  it: async () => (await import("./it.ts")).it,
+  es: async () => (await import("./es.ts")).es,
   "pt-BR": async () => (await import("./pt-BR.ts")).ptBR,
 } satisfies Record<Locale, () => Promise<Messages>>;
 
@@ -22,7 +26,7 @@ export async function loadCatalog(locale: Locale): Promise<void> {
   if (hasCatalog(locale)) return;
   let loading = pending.get(locale);
   if (!loading) {
-    loading = loaders[locale]().then(catalog => {
+    loading = Promise.all([loaders[locale](), loadLabels(locale)]).then(([catalog]) => {
       catalogs[locale] = catalog;
     }).finally(() => pending.delete(locale));
     pending.set(locale, loading);

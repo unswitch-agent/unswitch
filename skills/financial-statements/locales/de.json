@@ -1,0 +1,27 @@
+{
+  "name": "Finanzberichte",
+  "description": "Erstellt Gewinn- und Verlustrechnungen, Bilanzen und Kapitalflussrechnungen mit Periodenvergleich und Abweichungskommentar.",
+  "category": "Finanzen und Buchhaltung",
+  "tags": [
+    "finanzen",
+    "guv",
+    "gewinn-und-verlustrechnung",
+    "bilanz",
+    "kapitalfluss",
+    "gaap",
+    "berichte"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Gliedert GAAP-konforme Abschlüsse aus Saldenlisten, Tabellen oder verbundener Buchhaltung mit Zwischensummen, Periodenvergleichen und Management-Kommentar.",
+  "does": [
+    "Erstellt GuV, Bilanz und Kapitalflussrechnung aus Dateien oder Buchhaltungsdaten.",
+    "Berechnet Margen, Veränderungen und Plan-Ist-Vergleiche.",
+    "Prüft die Bilanzgleichungen (Aktiva = Passiva, Ergebnis zur Kapitalflussrechnung).",
+    "Liefert Word-/PDF-Berichte oder Excel-Mappen über create_document und create_spreadsheet."
+  ],
+  "examples": [
+    "Erstelle eine Q3-GuV mit Abweichungen aus dieser Saldenliste (CSV)",
+    "Vergleiche die Bilanzen von Q2 und Q3 mit Hinweisen zu Kennzahlen",
+    "Entwirf eine Finanzübersicht für die Leitung aus unseren monatlichen GuV-Zahlen"
+  ]
+}

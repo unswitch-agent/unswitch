@@ -1,0 +1,26 @@
+{
+  "name": "Gestione delle obiezioni",
+  "description": "Affronta le obiezioni dei clienti: individua la vera preoccupazione e scrive risposte calme e documentate.",
+  "category": "Vendite",
+  "tags": [
+    "vendite",
+    "obiezione",
+    "trattativa",
+    "prezzi",
+    "concorrenza",
+    "risposta"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Aiuta a scomporre obiezioni su prezzo, tempi, concorrenza, sicurezza o status quo con domande diagnostiche, risposte brevi e prove a supporto.",
+  "does": [
+    "Distingue il rifiuto di superficie (“troppo caro”, “non ora”) dalla vera preoccupazione.",
+    "Propone di riconoscere, chiarire e rispondere, senza sembrare difensivi o insistenti.",
+    "Fornisce spunti rapidi a voce e risposte scritte pronte per email.",
+    "Segnala dove servono prove reali, calcoli di ROI o documenti di sicurezza."
+  ],
+  "examples": [
+    "Un cliente dice che costiamo il 30% più del concorrente B: aiutami a rispondere con calma",
+    "Come gestisco “vogliamo aspettare il prossimo trimestre” a metà trattativa?",
+    "Scrivi un’email sui dubbi del cliente su residenza dei dati e tempi di avvio"
+  ]
+}

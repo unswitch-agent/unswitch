@@ -1,0 +1,26 @@
+{
+  "name": "Auditoría SEO y visibilidad",
+  "description": "Audita SEO de páginas, intención, huecos de contenido, estructura y claridad para búsquedas con IA, con arreglos por prioridad.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "seo",
+    "palabras-clave",
+    "búsqueda",
+    "auditoría",
+    "seo-técnico"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Evalúa páginas, borradores o exportaciones de búsqueda: palabras clave, encabezados, metadatos, enlaces internos, técnica y respuestas directas.",
+  "does": [
+    "Revisa títulos, metadescripciones, jerarquía, enlaces internos e intención.",
+    "Identifica palabras clave y contenidos que faltan.",
+    "Comprueba la claridad para buscadores clásicos y respuestas de IA.",
+    "Entrega un plan ordenado por impacto y esfuerzo."
+  ],
+  "examples": [
+    "Audita el SEO de https://example.com/pricing y sugiere arreglos de título y texto",
+    "Revisa este borrador: intención, encabezados y enlaces internos",
+    "Prioriza mejoras SEO rápidas de esta exportación de Search Console"
+  ]
+}

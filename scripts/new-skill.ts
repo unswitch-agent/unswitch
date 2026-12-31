@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import "../server/env.ts";
 import { BRAND, SUPPORTED_LOCALES, type Locale } from "../shared/brand.ts";
-import { labelsForLocale } from "../shared/messages.ts";
+import { labelsForLocale } from "../shared/labels.ts";
 import { parseFrontmatter } from "../server/core/frontmatter.ts";
 import { USER_SKILLS_DIR } from "../server/core/skills.ts";
 

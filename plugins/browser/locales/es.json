@@ -1,0 +1,19 @@
+{
+  "name": "Navegador aislado",
+  "description": "Navegador Chromium interactivo en una VM desechable para apps JS, formularios y sitios con acceso o control en vivo.",
+  "category": "Web",
+  "about": "El Navegador aislado cifra cookies y datos de sitios para mantener tu sesión en los sitios aprobados. Gestiónalos en Ajustes → Navegador.",
+  "does": [
+    "Ejecuta Chromium sin ventana, con su propio aislamiento de Linux, en una VM Gondolin desechable de solo lectura.",
+    "Transmite una vista supervisada en vivo en el equipo y el móvil, con toma de control, pausa por presencia y parada inmediata.",
+    "Aprueba acciones habituales para una sesión o guárdalas para un sitio. Permite los recursos de terceros por separado.",
+    "Aplica a cada solicitud las protecciones web de los conectores y los bloqueos de las Reglas web.",
+    "Adjunta archivos con aprobación y rellena por tu cuenta los accesos guardados durante la toma de control."
+  ],
+  "examples": [
+    "Abre https://example.com en el navegador aislado y revisa la tabla con filtros interactivos",
+    "Usa una calculadora de precios pública que requiera JavaScript y resume los resultados",
+    "Abre una página pública de reservas y pásame el control si aparece una comprobación antibots"
+  ],
+  "adds": "Añade herramientas browser_* supervisadas para apps web interactivas y sitios que requieren acceso o toma de control."
+}

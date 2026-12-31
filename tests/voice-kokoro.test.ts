@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { PINNED } from "../server/models/pinned.mjs";
-import { KOKORO_DTYPE, KOKORO_MODEL, LOCAL_SYNTHESIS, TINYASR_MODEL, VOICE_CONFIG_KEY, VOICE_MODEL_IDS, WHISPER_MODEL } from "../server/voice/config.mjs";
+import { KOKORO_DTYPE, KOKORO_MODEL, LOCAL_SYNTHESIS, SUPERTONIC_LANGUAGES, TINYASR_MODEL, VOICE_CONFIG_KEY, VOICE_MODEL_IDS, WHISPER_MODEL } from "../server/voice/config.mjs";
 import { normalizeEnglishText, phonemizeEnglish } from "../server/voice/en-g2p.mjs";
-import { splitSentences } from "../server/voice/kokoro.mjs";
+import { splitSentences } from "../server/voice/sentences.mjs";
 import { getPortuguesePhonemizer, isPortugueseVoice } from "../server/voice/pt-br.mjs";
 import { PODCAST_VOICES_BY_LOCALE, VOICES, voiceStatus } from "../server/voice/engine.ts";
 import { DEFAULT_ELEVENLABS_VOICE, ELEVENLABS_VOICES } from "../server/voice/elevenlabs.ts";
@@ -49,7 +49,7 @@ describe("Kokoro-82M Apache-2.0 GPL-free local speech engine", () => {
     const kokoro = PINNED[KOKORO_MODEL as keyof typeof PINNED];
     assert.ok(kokoro, "Kokoro-82M ONNX model must be pinned");
     const voiceFiles = Object.keys(kokoro.files).filter((f) => f.startsWith("voices/") && f.endsWith(".bin"));
-    assert.equal(voiceFiles.length, 12, "all 12 curated EN + pt-BR voice embeddings must be SHA-256 pinned");
+    assert.equal(voiceFiles.length, 12, "all 12 curated voice embeddings must be SHA-256 pinned");
     for (const expected of ["voices/af_heart.bin", "voices/am_fenrir.bin", "voices/pf_dora.bin", "voices/pm_alex.bin"]) {
       assert.ok(expected in kokoro.files, `expected ${expected} to be pinned`);
     }
@@ -113,7 +113,8 @@ describe("Kokoro-82M Apache-2.0 GPL-free local speech engine", () => {
       .filter((f) => f.startsWith("voices/") && f.endsWith(".bin"))
       .map((f) => f.slice("voices/".length, -".bin".length))
       .sort();
-    const catalogVoiceIds = VOICES.map((v) => v.id).sort();
+    const supertonicIds = SUPERTONIC_LANGUAGES.flatMap((language) => [`${language}_f1`, `${language}_m1`]);
+    const catalogVoiceIds = VOICES.map((v) => v.id).filter((id) => !supertonicIds.includes(id)).sort();
     assert.deepEqual(catalogVoiceIds, pinnedVoiceIds, "VOICES catalog must match SHA-256 pinned Kokoro embeddings 1:1");
 
     const enStatus = voiceStatus("en");
@@ -123,21 +124,21 @@ describe("Kokoro-82M Apache-2.0 GPL-free local speech engine", () => {
     assert.equal(enStatus.voice, "af_heart");
     assert.equal(ptStatus.voice, "pf_dora");
 
-    assert.equal(enStatus.voices.length, 12);
+    assert.equal(enStatus.voices.length, 20);
     assert.equal(enStatus.voices[0].locale, "en");
     assert.equal(enStatus.voices[0].id, "af_heart");
     assert.ok(enStatus.voices.filter((v) => v.locale === "en").length >= 6);
-    assert.ok(enStatus.voices.every((v) => v.id !== "local-device" && (v.locale === "en" || v.locale === "pt-BR")));
+    assert.ok(enStatus.voices.every((v) => v.id !== "local-device" && (v.locale ?? "") in PODCAST_VOICES_BY_LOCALE));
     assert.equal(ptStatus.voices[0].locale, "pt-BR");
     assert.equal(ptStatus.voices[0].id, "pf_dora");
     assert.ok(ptStatus.voices.filter((v) => v.locale === "pt-BR").length >= 2);
-    assert.ok(ptStatus.voices.every((v) => v.id !== "local-device" && (v.locale === "en" || v.locale === "pt-BR")));
+    assert.ok(ptStatus.voices.every((v) => v.id !== "local-device" && (v.locale ?? "") in PODCAST_VOICES_BY_LOCALE));
 
     // Standardized podcast host voices (local Kokoro + ElevenLabs) must come from the canonical voice catalogs.
-    for (const loc of ["en", "pt-BR"] as const) {
+    for (const loc of ["en", "pt-BR", "fr", "de", "it", "es"] as const) {
       const pair = PODCAST_VOICES_BY_LOCALE[loc];
-      assert.ok(pinnedVoiceIds.includes(pair.Alex), `podcast ${loc} Alex voice must be pinned`);
-      assert.ok(pinnedVoiceIds.includes(pair.Sam), `podcast ${loc} Sam voice must be pinned`);
+      assert.ok(VOICES.some((v) => v.id === pair.Alex && v.locale === loc), `podcast ${loc} Alex voice must be in the catalog`);
+      assert.ok([...pinnedVoiceIds, ...supertonicIds].includes(pair.Sam), `podcast ${loc} Sam voice must be pinned`);
       assert.notEqual(pair.Alex, pair.Sam);
     }
     const elevenIds = new Set(ELEVENLABS_VOICES.map((v) => v.id));
@@ -155,6 +156,11 @@ describe("Kokoro-82M Apache-2.0 GPL-free local speech engine", () => {
       detectPodcastLocale([{ speaker: "Alex", text: "Olá pessoal, hoje vamos falar sobre produtividade e tarefas para você." }], "en"),
       "pt-BR",
     );
+    for (const [locale, text] of [
+      ["fr", "Bonjour à tous, aujourd’hui nous parlons de la réunion et des tâches qui sont prêtes pour vous."],
+      ["it", "Ciao a tutti, oggi parliamo della riunione e delle cose che sono pronte per il cliente."],
+      ["es", "Hola a todos, hoy hablamos de la reunión y de las tareas que están listas para el cliente."],
+    ]) assert.equal(detectPodcastLocale([{ speaker: "Alex", text }], "en"), locale);
     assert.equal(
       detectPodcastLocale([{ speaker: "Alex", text: "Today we are talking about how to plan your week with clarity." }], "pt-BR"),
       "en",

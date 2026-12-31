@@ -1,0 +1,27 @@
+{
+  "name": "Gehaltsabrechnung vorbereiten",
+  "description": "Summiert Zeiten (regulär, Überstunden, Urlaub), meldet Auffälligkeiten und erstellt ein Prüfblatt vor der Abrechnung.",
+  "category": "Kleine Unternehmen",
+  "tags": [
+    "kleinunternehmen",
+    "gehaltsabrechnung",
+    "zeiterfassung",
+    "überstunden",
+    "urlaub",
+    "personal",
+    "kmu"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Bereitet Stunden einer Periode aus CSVs, Tabellen oder Notizen vor und prüft Überstundengrenzen, Urlaubskonten, fehlende Einträge und Abweichungen.",
+  "does": [
+    "Summiert reguläre, Überstunden-, Doppel- und Urlaubs-/Krankheitsstunden je Person.",
+    "Meldet fehlende Einträge, ungewöhnliche Stunden und Änderungen zur Vorperiode.",
+    "Trennt Festgehalt und Stundenlohn und listet Korrekturen und Erstattungen.",
+    "Liefert eine Prüfmappe, die immer Sie oder Ihr Lohnbüro vor der Abgabe kontrollieren."
+  ],
+  "examples": [
+    "Summiere reguläre, Über- und Urlaubsstunden aus dieser CSV und zeige Auffälligkeiten",
+    "Vergleiche die Stunden mit der Vorperiode und markiere Abweichungen über 15 %",
+    "Erstelle Prüfliste und Excel-Blatt für meine 12 Beschäftigten"
+  ]
+}

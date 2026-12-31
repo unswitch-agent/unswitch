@@ -1,0 +1,27 @@
+{
+  "name": "Analyse des rémunérations",
+  "description": "Analyse grilles salariales, compa-ratios, position sur le marché et scénarios d’acquisition d’actions.",
+  "category": "Ressources humaines",
+  "tags": [
+    "rh",
+    "rémunération",
+    "salaire",
+    "actions",
+    "grilles",
+    "comparaison",
+    "package"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Compare la rémunération totale (fixe, prime, actions, compa-ratio et équité interne) à partir de vos grilles ou de données de marché.",
+  "does": [
+    "Calcule compa-ratio, position dans la grille et rémunération annuelle totale.",
+    "Modélise des attributions d’actions (RSU ou options) selon le calendrier et la valorisation.",
+    "Compare attentes des candidats ou salaires actuels aux grilles internes.",
+    "Exporte des tableaux clairs dans la discussion ou en Excel."
+  ],
+  "examples": [
+    "Compare ces deux offres de Senior PM : fixe, prime et RSU sur 4 ans",
+    "Calcule les compa-ratios de ce CSV et signale les risques de tassement salarial",
+    "Modélise trois scénarios d’options pour un premier ingénieur"
+  ]
+}

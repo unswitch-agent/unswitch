@@ -1,0 +1,27 @@
+{
+  "name": "Guías operativas (runbooks)",
+  "description": "Crea o actualiza runbooks repetibles con requisitos, verificaciones exactas, gestión de fallos y reversión.",
+  "category": "Operaciones",
+  "tags": [
+    "operaciones",
+    "runbook",
+    "guía",
+    "guardia",
+    "incidente",
+    "reversión",
+    "procedimiento"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Crea runbooks breves que cualquiera del equipo puede seguir bajo presión: comprobaciones, pasos numerados, validación y reversión.",
+  "does": [
+    "Pone requisitos, accesos y advertencias al principio.",
+    "Escribe pasos numerados y claros con el resultado esperado.",
+    "Incluye resolución de fallos, reversión y contactos de escalado.",
+    "Se guarda en Notas o como documento."
+  ],
+  "examples": [
+    "Escribe un runbook para nuestra exportación mensual de facturación",
+    "Convierte estas notas del incidente en un runbook de guardia con reversión",
+    "Revisa nuestro procedimiento de restauración y añade las comprobaciones que falten"
+  ]
+}

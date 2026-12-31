@@ -1,0 +1,26 @@
+{
+  "name": "Inserimento dei nuovi assunti",
+  "description": "Crea checklist prima dell’ingresso, programmi per la prima settimana e piani a 30/60/90 giorni adatti a ruolo ed esperienza.",
+  "category": "Risorse umane",
+  "tags": [
+    "risorse-umane",
+    "inserimento",
+    "nuovo-assunto",
+    "30-60-90",
+    "checklist",
+    "persone"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Trasforma data di inizio e ruolo in un piano pratico per preparazione, prima settimana e 30/60/90 giorni, con tappe e responsabili.",
+  "does": [
+    "Prepara checklist per IT, accessi, tutor e benvenuto prima del primo giorno.",
+    "Propone un programma equilibrato per la prima settimana e le persone da incontrare.",
+    "Definisce tappe di apprendimento, risultati e autonomia a 30/60/90 giorni.",
+    "Salva il piano come documento o nota."
+  ],
+  "examples": [
+    "Crea un piano a 30/60/90 giorni per un ruolo Staff Backend Engineer da remoto da lunedì",
+    "Scrivi la checklist della prima settimana e la guida per il tutor di un Account Executive",
+    "Scrivi un’email di benvenuto e il programma del primo giorno per chi guiderà le operazioni"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "Isolierter Browser",
+  "description": "Interaktiver Chromium-Browser in einer Wegwerf-VM für JS-Apps, Formulare und Websites mit Anmeldung oder Live-Steuerung.",
+  "category": "Web",
+  "about": "Der Isolierte Browser verschlüsselt Cookies und Websitedaten, damit Sie auf genehmigten Websites angemeldet bleiben. Verwalten Sie sie unter Einstellungen → Browser.",
+  "does": [
+    "Führt Chromium ohne Fenster mit eigener Linux-Sandbox in einer schreibgeschützten Wegwerf-VM von Gondolin aus.",
+    "Überträgt eine überwachte Live-Ansicht auf Computer und Handy, mit Übernahme, Anwesenheitspause und sofortigem Stopp.",
+    "Genehmigen Sie Routineaktionen für eine Sitzung oder speichern Sie sie für eine Website. Ressourcen Dritter erlauben Sie separat.",
+    "Setzt bei jeder Anfrage den Webschutz der Konnektoren und Sperren aus den Webregeln durch.",
+    "Hängen Sie Dateien nach Genehmigung an und füllen Sie gespeicherte Anmeldungen während der Übernahme selbst aus."
+  ],
+  "examples": [
+    "Öffne https://example.com im isolierten Browser und prüfe die interaktive Filtertabelle",
+    "Nutze einen öffentlichen Preisrechner, der JavaScript braucht, und fasse die Ergebnisse zusammen",
+    "Öffne eine öffentliche Buchungssuche und übergib mir die Steuerung, wenn eine Bot-Prüfung erscheint"
+  ],
+  "adds": "Fügt überwachte browser_*-Werkzeuge für interaktive Web-Apps und Websites mit Anmeldung oder Live-Übernahme hinzu."
+}

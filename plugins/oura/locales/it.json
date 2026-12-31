@@ -1,0 +1,18 @@
+{
+  "name": "Oura Ring",
+  "description": "Legge Readiness, fasi del sonno, attività, battito, stress, resilienza, SpO2 e VO2 max da Oura.",
+  "category": "Salute e fitness",
+  "about": "La connessione a Oura parte direttamente da questo computer, senza servizi intermedi. I dati approvati vanno al fornitore di IA che hai scelto e restano nella cronologia locale delle chat.",
+  "does": [
+    "Recupera i punteggi giornalieri di Readiness, Sonno e Attività.",
+    "Legge fasi, efficienza, battito e HRV di ogni notte.",
+    "Elenca allenamenti, sessioni e sintesi del battito diurno.",
+    "Segue stress diurno, resilienza, SpO2, VO2 max ed etichette."
+  ],
+  "examples": [
+    "Come sono stati i punteggi Oura di Readiness e Sonno negli ultimi 7 giorni?",
+    "Confronta sonno profondo, REM e HRV di questa settimana con la scorsa",
+    "Traccia Readiness, stress diurno e resilienza degli ultimi 30 giorni"
+  ],
+  "adds": "Aggiunge sei strumenti di salute Oura Ring in sola lettura."
+}

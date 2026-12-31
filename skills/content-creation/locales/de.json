@@ -1,0 +1,28 @@
+{
+  "name": "Marketinginhalte erstellen",
+  "description": "Schreibt kanalfertige Inhalte: Blogartikel, Social Posts, Newsletter, Landingpages, Pressemitteilungen und Fallstudien.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "texten",
+    "blog",
+    "social-media",
+    "landingpage",
+    "fallstudie",
+    "pressemitteilung",
+    "newsletter"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Macht aus Thema, Zielgruppe und Belegen klare Texte je Kanal, mit starken Einstiegen, eindeutigen CTAs und praktischen SEO-Tipps.",
+  "does": [
+    "Wendet Best Practices je Format an: Blog, LinkedIn, Landingpages, E-Mails, Fallstudien und Pressemitteilungen.",
+    "Stützt Aussagen auf Produktfakten und Kundenbelege statt auf Hype.",
+    "Liefert Titelvarianten, Meta-Beschreibungen und Ideen zur Wiederverwendung.",
+    "Trifft Ihren Markenton aus Notizen, Projektanweisungen oder eingefügten Beispielen."
+  ],
+  "examples": [
+    "Entwirf eine Kunden-Fallstudie aus diesen Interviewnotizen und Zahlen",
+    "Schreibe einen Launch-Artikel und drei LinkedIn-Varianten",
+    "Erstelle Hero-, Nutzen- und FAQ-Texte für unseren neuen Team-Tarif"
+  ]
+}

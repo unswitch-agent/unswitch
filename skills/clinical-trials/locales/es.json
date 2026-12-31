@@ -1,0 +1,32 @@
+{
+  "name": "Búsqueda en ClinicalTrials.gov",
+  "description": "Busca en ClinicalTrials.gov v2 ensayos que reclutan, criterios de elegibilidad, fases, lugares, promotores y detalles.",
+  "category": "Investigación y salud",
+  "tags": [
+    "ensayos-clínicos",
+    "clinicaltrials",
+    "nct",
+    "ensayos",
+    "reclutamiento",
+    "elegibilidad",
+    "fase",
+    "medicina",
+    "salud",
+    "investigación",
+    "estudios",
+    "farmacia"
+  ],
+  "attribution": "Adaptado de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Consulta la API REST v2 pública de ClinicalTrials.gov para encontrar estudios, filtrar por enfermedad, intervención, estado, fase, edad o lugar y ver criterios y protocolos, sin clave API.",
+  "does": [
+    "Busca ensayos en reclutamiento y finalizados con la API v2 mediante web_fetch",
+    "Comprueba el número de resultados antes de recorrer listas compactas",
+    "Obtiene el resumen y los criterios de inclusión de un estudio por su ID NCT",
+    "Enlaza cada estudio citado con ClinicalTrials.gov y nunca inventa ID ni criterios"
+  ],
+  "examples": [
+    "Busca ensayos de fase 3 que recluten para fibrosis quística en niños",
+    "Muestra los criterios de elegibilidad de NCT04886804",
+    "Cuenta los ensayos sobre diabetes que reclutan en Nueva York"
+  ]
+}

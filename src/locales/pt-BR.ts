@@ -1,7 +1,7 @@
 // Brazilian Portuguese (pt-BR) UI message catalog.
 // Strictly typed against `Messages` from `en.ts` so every key is guaranteed present.
 
-import { labels as runtime } from "../../shared/locales/pt-BR.ts";
+import { labels as runtime } from "../../shared/locales/labels/pt-BR.ts";
 import { mail } from "../../shared/locales/mail/pt-BR.ts";
 import { voice } from "../../shared/locales/voice/pt-BR.ts";
 
@@ -1176,7 +1176,7 @@ export const ptBR = {
   "podcast.recordingOff": "Gravação de podcasts desativada",
   "podcast.installerDesc": "Para gravar um podcast nesta instalação, selecione o ElevenLabs. O roteiro é enviado ao serviço.",
   "podcast.standardTitle": "Qualidade padrão",
-  "podcast.standardDesc": "Gravado offline neste computador com as vozes Kokoro integradas (português e inglês). Gratuito e privado.",
+  "podcast.standardDesc": "Gravado offline neste computador (português, alemão, espanhol, francês, inglês e italiano). Gratuito e privado.",
   "podcast.standardDownloadNote": " A voz é baixada uma única vez na primeira vez em que você abre o modo de voz.",
   "podcast.hyperTitle": "Qualidade hiper-realista",
   "podcast.hyperDesc": "O ElevenLabs v4 interpreta a conversa inteira, em 90+ idiomas. Usa sua chave e seus créditos. Os roteiros são enviados para a ElevenLabs.",
@@ -2663,6 +2663,8 @@ export const ptBR = {
   "voice.startErrorFallback": "Algo deu errado ao preparar o modo de voz.",
   "voice.localTitle": "A voz roda neste computador",
   "voice.localBody": "Baixa cerca de {mb} MB uma única vez. Depois disso, sua voz e as respostas em áudio funcionam aqui neste computador.",
+  "voice.terms": "Esta voz tem uma licença com regras de uso. Ao baixar, você concorda com elas.",
+  "voice.termsLink": "Ler a licença",
   "voice.download": "Baixar",
   "voice.downloadingTitle": "Baixando modelos de voz",
   "voice.gettingReadyTitle": "Preparando a voz",
@@ -3534,8 +3536,8 @@ export const ptBR = {
   "settings.voice.textReplies": "Respostas na tela",
   "settings.voice.textRepliesDesc": "Sua fala é transcrita neste computador. Leia as respostas na tela ou selecione o ElevenLabs para ouvi-las.",
   "voice.transcriptionDownload": "Baixe cerca de {mb} MB para transcrever a fala neste computador.",
-  "settings.voice.localTitle": "Kokoro (Local)",
-  "settings.voice.localDesc": "Rápido, gratuito, privado e roda inteiramente neste computador. Funciona offline em português e inglês sem custo de API.",
+  "settings.voice.localTitle": "Voz local",
+  "settings.voice.localDesc": "Rápido, gratuito, privado e só neste computador. Fala português, alemão, espanhol, francês, inglês e italiano.",
   "settings.voice.localReady": "Pronto neste computador",
   "settings.voice.localNotDownloaded": "Os modelos locais de voz ainda não foram baixados.",
   "settings.voice.localDownloadStarted": "Baixando os modelos locais de voz em segundo plano…",
@@ -3550,7 +3552,7 @@ export const ptBR = {
   "settings.voice.getElevenKey": "Obter chave no ElevenLabs",
   "settings.voice.sharedKeyHint": "Salva no cofre e compartilhada com Podcasts, Comédia Stand-up e Música. Se restringir a chave, ative Text to Speech ou Music.",
   "settings.voice.useElevenLabs": "Usar ElevenLabs na Voz",
-  "settings.voice.toastLocal": "As respostas por voz usarão Kokoro localmente.",
+  "settings.voice.toastLocal": "As respostas por voz usarão a voz local.",
   "settings.voice.toastElevenLabs": "As respostas por voz usarão streaming do ElevenLabs.",
   "settings.voice.toastKeyRemoved": "Chave do ElevenLabs removida.",
   "settings.voice.loadError": "Não foi possível carregar as configurações de voz.",

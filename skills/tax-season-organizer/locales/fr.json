@@ -1,0 +1,27 @@
+{
+  "name": "Préparation des impôts",
+  "description": "Classe revenus, dépenses déductibles, prestataires et acomptes trimestriels dans un dossier prêt pour le comptable.",
+  "category": "Petites entreprises",
+  "tags": [
+    "petites-entreprises",
+    "impôts",
+    "comptable",
+    "déductions",
+    "1099",
+    "trimestriel",
+    "comptabilité"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prépare résumés et listes de pièces manquantes pour votre comptable, en séparant chiffres vérifiés et points à examiner (pas un conseil fiscal).",
+  "does": [
+    "Résume revenus et dépenses par catégorie fiscale.",
+    "Signale opérations non classées, reçus manquants et seuils de déclaration.",
+    "Calcule des estimations approximatives, signalées comme à vérifier.",
+    "Produit un dossier via create_document et create_spreadsheet."
+  ],
+  "examples": [
+    "Classe ce CSV de dépenses par catégorie et signale ce qui manque pour mon comptable",
+    "Résume mes paiements aux prestataires et dis qui a besoin d’un formulaire 1099",
+    "Prépare une feuille d’acompte T2 et une liste de documents"
+  ]
+}

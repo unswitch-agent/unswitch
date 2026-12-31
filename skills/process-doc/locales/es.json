@@ -1,0 +1,27 @@
+{
+  "name": "Procesos y procedimientos",
+  "description": "Documenta procesos en procedimientos claros, flujos paso a paso, matrices RACI y mejoras de cuellos de botella.",
+  "category": "Operaciones",
+  "tags": [
+    "operaciones",
+    "procedimiento",
+    "proceso",
+    "raci",
+    "flujo",
+    "documentación",
+    "optimización"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Convierte conocimiento informal y notas sueltas en procedimientos repetibles con roles, decisiones, traspasos y simplificaciones.",
+  "does": [
+    "Documenta cada paso con disparadores, entradas, salidas, excepciones y SLA.",
+    "Crea una matriz RACI clara para evitar ambigüedades.",
+    "Destaca traspasos sobrantes, cuellos de aprobación y simplificaciones.",
+    "Genera documentos para Notas, Notion, Word o PDF."
+  ],
+  "examples": [
+    "Convierte estas notas en un procedimiento de reembolsos con tabla RACI",
+    "Documenta el alta trimestral de proveedores y destaca los cuellos de botella",
+    "Escribe un procedimiento para publicar las versiones mensuales"
+  ]
+}

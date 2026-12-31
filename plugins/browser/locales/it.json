@@ -1,0 +1,19 @@
+{
+  "name": "Browser isolato",
+  "description": "Browser Chromium interattivo in una VM usa e getta per app JS, moduli e siti con accesso o controllo dal vivo.",
+  "category": "Web",
+  "about": "Il Browser isolato cifra cookie e dati dei siti per tenerti collegato ai siti approvati. Gestiscili in Impostazioni → Browser.",
+  "does": [
+    "Esegue Chromium senza finestra, con la propria sandbox Linux, in una VM Gondolin usa e getta di sola lettura.",
+    "Trasmette una vista dal vivo supervisionata su computer e telefono, con presa di controllo, pausa di presenza e stop immediato.",
+    "Approva le azioni di routine per una sessione o salvale per un sito. Consenti le risorse di terze parti separatamente.",
+    "Applica a ogni richiesta le protezioni web dei connettori e i blocchi delle Regole web.",
+    "Allega file con approvazione e inserisci tu stesso gli accessi salvati durante la presa di controllo."
+  ],
+  "examples": [
+    "Apri https://example.com nel browser isolato ed esamina la tabella con filtri interattivi",
+    "Usa un calcolatore di prezzi pubblico che richiede JavaScript e riassumi i risultati",
+    "Apri una pagina pubblica di ricerca prenotazioni e passami il controllo se appare una verifica anti-bot"
+  ],
+  "adds": "Aggiunge strumenti browser_* supervisionati per app web interattive e siti che richiedono accesso o presa di controllo."
+}

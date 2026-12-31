@@ -1,0 +1,28 @@
+{
+  "name": "Comunicazione interna",
+  "description": "Scrive aggiornamenti interni chiari: report 3P, newsletter, FAQ, stati di avanzamento, note della direzione e comunicazioni sugli incidenti.",
+  "category": "Produttività e comunicazione",
+  "tags": [
+    "comunicazione",
+    "interna",
+    "3p",
+    "newsletter",
+    "faq",
+    "annuncio",
+    "stato",
+    "direzione"
+  ],
+  "attribution": "Adattato da Anthropic Skills (Apache 2.0)",
+  "about": "Imposta le comunicazioni interne con modelli collaudati per 3P (Progressi, Piani, Problemi), newsletter, FAQ, annunci e incidenti.",
+  "does": [
+    "Individua tipo di comunicazione e pubblico prima di scrivere.",
+    "Carica la guida di formato adatta (3P, newsletter, FAQ o generale).",
+    "Prende i fatti da email, calendario, chat, file cloud o note collegati, o da ciò che incolli.",
+    "Mantiene gli aggiornamenti concisi, fattuali e pronti da verificare."
+  ],
+  "examples": [
+    "Scrivi un aggiornamento 3P della settimana per il team Platform",
+    "Scrivi la newsletter mensile a partire da questi punti",
+    "Trasforma queste modifiche alle regole in FAQ chiare per i dipendenti"
+  ]
+}

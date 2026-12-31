@@ -1,0 +1,27 @@
+{
+  "name": "Planification de sprint",
+  "description": "Cadre un sprint selon la capacité réelle, fixe des objectifs nets, estime les tâches et signale reports et dépendances.",
+  "category": "Gestion de produit",
+  "tags": [
+    "produit",
+    "sprint",
+    "agile",
+    "scrum",
+    "backlog",
+    "capacité",
+    "planification"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforme un backlog et les disponibilités (congés et support compris) en engagement réaliste, avec objectifs clairs et marges.",
+  "does": [
+    "Calcule la capacité nette : congés, jours fériés, réunions et marge pour bugs.",
+    "Propose 1 à 3 objectifs nets plutôt qu’une pile de tickets.",
+    "Signale tâches trop grosses, blocages et dépendances.",
+    "Produit un plan prêt pour le lancement d’équipe."
+  ],
+  "examples": [
+    "Planifie 2 semaines pour 5 ingénieurs (un absent 3 jours) avec ce backlog",
+    "Lis ces 18 tickets et dis quoi retirer ou scinder pour le sprint 14",
+    "Rédige objectifs et liste de risques à partir de nos notes"
+  ]
+}

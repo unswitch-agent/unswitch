@@ -68,7 +68,9 @@ export class TalkOver {
 
 /** Said to show that one is listening, and not to say something. */
 const NODS = new Set(("mm|mhm|mm hmm|hmm|uh huh|aha|ah|oh|ok|okay|yeah|yep|right|i see|got it|sure|" +
-  "uhum|aham|ta|ta bom|certo|entendi|sei|isso|" + "да|аха|ъхъ|добре|ясно|разбирам|така").split("|").map(plain));
+  "uhum|aham|ta|ta bom|certo|entendi|sei|isso|" + "да|аха|ъхъ|добре|ясно|разбирам|така|" +
+  "hum|euh|oui|ouais|d accord|daccord|je vois|compris|bien sur|tres bien|ja|genau|klar|alles klar|verstehe|stimmt|ach so|gut|" +
+  "si|capito|ho capito|va bene|bene|esatto|vale|claro|entiendo|entendido|ya|ya veo|de acuerdo|muy bien").split("|").map(plain));
 
 /** Whether what was heard over the assistant's voice means nothing to it: a noise, a nod, or its own words. */
 export function saysNothing(text: string, saying: string): boolean {

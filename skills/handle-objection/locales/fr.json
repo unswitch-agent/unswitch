@@ -1,0 +1,26 @@
+{
+  "name": "Réponse aux objections",
+  "description": "Traite les objections d’acheteurs : cerne la vraie inquiétude et rédige des réponses calmes, appuyées sur des preuves.",
+  "category": "Ventes",
+  "tags": [
+    "ventes",
+    "objection",
+    "négociation",
+    "prix",
+    "concurrence",
+    "réponse"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Aide à décortiquer les objections de prix, délai, concurrence, sécurité ou statu quo : questions de diagnostic, réponses orales concises et preuves de suivi.",
+  "does": [
+    "Distingue le refus de surface (« trop cher », « pas maintenant ») de l’inquiétude réelle.",
+    "Propose de valider, clarifier puis répondre, sans être défensif ni insistant.",
+    "Fournit arguments oraux rapides et réponses écrites prêtes pour l’e-mail.",
+    "Signale où il faut de vraies preuves, un calcul de ROI ou des documents de sécurité."
+  ],
+  "examples": [
+    "Un prospect dit que nous sommes 30 % plus chers que le concurrent B : aide-moi à répondre calmement",
+    "Comment répondre à « nous préférons attendre le prochain trimestre » en milieu de négociation ?",
+    "Rédige un e-mail sur les inquiétudes de localisation des données et de délai de mise en place"
+  ]
+}

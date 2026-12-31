@@ -1,0 +1,15 @@
+{
+  "name": "Telegram",
+  "category": "Messagerie",
+  "description": "Associe un bot Telegram privé pour discuter par écrit. Lecture facultative des nouveaux messages reçus par le bot.",
+  "about": "Utilisez un jeton BotFather dédié. Seule la discussion privée associée peut lancer une demande. Les approbations restent dans l’application.",
+  "does": [
+    "Répond aux messages texte du compte associé tant que cet ordinateur fonctionne.",
+    "Avec la collecte activée, demande par défaut avant de lire les messages récents de groupes, de canaux ou du mode Secrétaire."
+  ],
+  "examples": [
+    "Quelles discussions Telegram ont de nouveaux messages ?",
+    "Résume les dernières publications du canal de mon projet."
+  ],
+  "adds": "Aucun historique de messagerie personnelle. Votre bot ne voit que les messages que Telegram lui remet."
+}

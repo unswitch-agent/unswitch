@@ -1,0 +1,24 @@
+{
+  "name": "Preparar reuniones",
+  "description": "Crea un resumen de una página antes de una reunión con la invitación, los correos recientes y los archivos relacionados.",
+  "category": "Productividad y comunicación",
+  "tags": [
+    "calendario",
+    "reunión",
+    "resumen",
+    "preparación",
+    "agenda"
+  ],
+  "about": "Una página para llegar a la reunión sabiendo de qué va. Reúne la invitación, los correos recientes con los asistentes y los archivos compartidos, y acaba con las preguntas abiertas.",
+  "does": [
+    "Encuentra la reunión en tu calendario y lee la invitación y los asistentes.",
+    "Busca correos recientes con esas personas sobre el mismo tema.",
+    "Escribe el resumen: propósito, asistentes, lo último dicho, decisiones y preguntas abiertas.",
+    "Lo guarda como documento cuando pasa de unas líneas."
+  ],
+  "examples": [
+    "Prepárame para mi reunión de las 14:00",
+    "Ponme al día para la llamada de mañana con el cliente",
+    "¿Qué debo saber antes de la revisión del presupuesto?"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "Anrufzusammenfassung und Nachfassen",
+  "description": "Macht aus Transkript oder Notizen eines Verkaufsgesprächs eine Zusammenfassung, einen E-Mail-Entwurf und eine Aufgabenliste.",
+  "category": "Vertrieb",
+  "tags": [
+    "vertrieb",
+    "anrufzusammenfassung",
+    "transkript",
+    "nachfassen",
+    "notizen"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Erfasst bestätigte Zusagen, Probleme, Einwände und nächste Schritte eines Kundengesprächs und erstellt eine interne Zusammenfassung samt E-Mail-Entwurf.",
+  "does": [
+    "Erfasst bestätigte Probleme, Entscheidungskriterien, Beteiligte, Risiken und datierte Zusagen.",
+    "Entwirft eine klare E-Mail, die nur wiedergibt, was wirklich besprochen wurde.",
+    "Erstellt ein knappes internes Update und auf Wunsch eine Checkliste für Notizen oder CRM.",
+    "Wartet auf Ihre ausdrückliche Genehmigung, bevor E-Mails gesendet oder externe Daten geändert werden."
+  ],
+  "examples": [
+    "Fasse dieses Transkript zusammen und entwirf eine Follow-up-E-Mail an den Kunden",
+    "Hole Einwände, Beteiligte und datierte nächste Schritte aus diesen Gesprächsnotizen",
+    "Mach aus dieser Demo-Zusammenfassung ein internes Slack-Update und einen Kundenentwurf"
+  ]
+}

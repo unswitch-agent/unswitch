@@ -1,0 +1,26 @@
+{
+  "name": "Verkaufsgespräch vorbereiten",
+  "description": "Erstellt vor dem Gespräch ein Kundenbriefing mit Kontext, Teilnehmenden, Deal-Stand, Fragen und Agenda.",
+  "category": "Vertrieb",
+  "tags": [
+    "vertrieb",
+    "vorbereitung",
+    "bedarfsanalyse",
+    "termin",
+    "kunde",
+    "gespräch"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Bereitet Sie mit einem einseitigen Plan auf Kundengespräche vor: Teilnehmende, Vorgeschichte, Ziel, gute Fragen und gewünschte nächste Schritte.",
+  "does": [
+    "Holt Kontext aus Kalender, E-Mails, Notizen, Transkripten oder CRM.",
+    "Zeigt Teilnehmende, Zusagen, offene Einwände und Deal-Phase.",
+    "Entwirft ein klares Ziel, eine Agenda mit Zeiten und passende Fragen.",
+    "Nennt fehlenden Kontext, statt zu raten."
+  ],
+  "examples": [
+    "Bereite mich auf das Gespräch um 15 Uhr mit Northwind Health vor",
+    "Erstelle ein Briefing aus diesen E-Mails und Deal-Notizen",
+    "Schlage 6 gute Fragen und eine Agenda für die Demo morgen vor"
+  ]
+}

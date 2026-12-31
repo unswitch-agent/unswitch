@@ -1,0 +1,27 @@
+{
+  "name": "États financiers",
+  "description": "Prépare comptes de résultat, bilans et tableaux de flux de trésorerie avec comparaisons entre périodes et commentaires d’écarts.",
+  "category": "Finance et comptabilité",
+  "tags": [
+    "finance",
+    "résultat",
+    "compte-de-résultat",
+    "bilan",
+    "flux-de-trésorerie",
+    "gaap",
+    "rapports"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Structure des états financiers alignés sur les GAAP à partir de balances, tableurs ou comptabilités connectées, avec sous-totaux, comparaisons et commentaires de direction.",
+  "does": [
+    "Établit compte de résultat, bilan et flux de trésorerie à partir de fichiers ou données comptables.",
+    "Calcule marges, évolutions et comparaisons budget/réel.",
+    "Vérifie les égalités comptables (actif = passif + capitaux propres, résultat vers trésorerie).",
+    "Produit des rapports Word/PDF ou classeurs Excel via create_document et create_spreadsheet."
+  ],
+  "examples": [
+    "Établis le compte de résultat T3 et les écarts à partir de cette balance CSV",
+    "Compare les bilans T2 et T3 avec des notes sur les ratios clés",
+    "Rédige une synthèse financière à partir de nos résultats mensuels"
+  ]
+}

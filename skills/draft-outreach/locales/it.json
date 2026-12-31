@@ -1,0 +1,25 @@
+{
+  "name": "Messaggi di prospezione",
+  "description": "Scrive email di prospezione concise e personalizzate e sequenze di follow-up basate sul contesto reale dell’azienda.",
+  "category": "Vendite",
+  "tags": [
+    "vendite",
+    "prospezione",
+    "email-a-freddo",
+    "sequenza",
+    "follow-up"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Scrive messaggi umani e pertinenti, legati a un evento concreto o a una priorità, senza modelli da spam, e aspetta la tua approvazione prima dell’invio.",
+  "does": [
+    "Àncora ogni messaggio a un evento reale, una priorità o un fatto verificabile.",
+    "Mantiene le email brevi, leggibili e con una sola richiesta semplice.",
+    "Crea follow-up in cui ogni messaggio aggiunge uno spunto nuovo, non un semplice promemoria.",
+    "Prepara bozze da verificare e non invia mai senza la tua conferma."
+  ],
+  "examples": [
+    "Scrivi una breve email alla direzione finanziaria di Acme dopo il loro Series B",
+    "Scrivi 3 follow-up per chi ha scaricato il nostro report di benchmark",
+    "Riscrivi questa bozza in modo naturale, specifico e sotto le 90 parole"
+  ]
+}

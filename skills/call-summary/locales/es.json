@@ -1,0 +1,25 @@
+{
+  "name": "Resumen de llamada y seguimiento",
+  "description": "Convierte la transcripción o las notas de una llamada de ventas en un resumen estructurado, un borrador de correo y una lista de acciones.",
+  "category": "Ventas",
+  "tags": [
+    "ventas",
+    "resumen-de-llamada",
+    "transcripción",
+    "seguimiento",
+    "notas"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Extrae compromisos verificados, problemas, objeciones y próximos pasos de una llamada, y genera un resumen interno y un borrador de correo para revisar.",
+  "does": [
+    "Extrae problemas confirmados, criterios de decisión, interesados, riesgos y compromisos con fecha.",
+    "Redacta un correo claro que refleja solo lo que se habló de verdad.",
+    "Genera un informe interno breve y, si quieres, una lista para Notas o el CRM.",
+    "Espera tu aprobación expresa antes de enviar correos o modificar registros externos."
+  ],
+  "examples": [
+    "Resume esta transcripción y redacta un correo de seguimiento para el cliente",
+    "Extrae objeciones, interesados y próximos pasos con fecha de estas notas",
+    "Convierte este resumen de la demo en un mensaje interno de Slack y un borrador para el cliente"
+  ]
+}

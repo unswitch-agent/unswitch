@@ -1,0 +1,27 @@
+{
+  "name": "Revue des indicateurs produit et croissance",
+  "description": "Analyse tendances KPI, entonnoirs, cohortes et anomalies pour trouver les causes et recommander des actions.",
+  "category": "Gestion de produit",
+  "tags": [
+    "produit",
+    "indicateurs",
+    "analytique",
+    "kpi",
+    "rétention",
+    "entonnoir",
+    "cohortes"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Structure des revues hebdomadaires, mensuelles ou trimestrielles : sépare signal et bruit, explique hausses et baisses et relie les constats à des tests ou corrections.",
+  "does": [
+    "Passe en revue acquisition, activation, rétention, revenus et engagement.",
+    "Explique chutes et pics par segment, plateforme, saison et suivi.",
+    "Rédige un récit clair, avec graphiques via show_visual si utile.",
+    "Recommande analyses, tests ou corrections par priorité."
+  ],
+  "examples": [
+    "Examine l’activation hebdomadaire et la rétention à 30 jours dans ce CSV",
+    "Pourquoi les inscriptions ont-elles baissé de 14 % la semaine dernière ? Analyse les causes pas à pas",
+    "Transforme ces KPI du T3 en note concise pour la direction"
+  ]
+}

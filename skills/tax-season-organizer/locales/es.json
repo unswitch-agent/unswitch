@@ -1,0 +1,27 @@
+{
+  "name": "Organizador fiscal",
+  "description": "Organiza ingresos, gastos deducibles, pagos a colaboradores y estimaciones trimestrales en un dossier para tu asesoría.",
+  "category": "Pequeñas empresas",
+  "tags": [
+    "pequeñas-empresas",
+    "impuestos",
+    "asesoría",
+    "deducciones",
+    "1099",
+    "trimestral",
+    "contabilidad"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prepara resúmenes y listas de documentos que faltan para tu asesoría, separando cifras verificadas de puntos por revisar (no es asesoría fiscal).",
+  "does": [
+    "Resume ingresos y gastos por categoría fiscal.",
+    "Señala movimientos sin clasificar, recibos que faltan y umbrales de declaración.",
+    "Calcula estimaciones aproximadas, marcadas como por verificar.",
+    "Genera un dossier con create_document y create_spreadsheet."
+  ],
+  "examples": [
+    "Clasifica este CSV de gastos en categorías deducibles y señala lo que falta",
+    "Resume mis pagos a colaboradores y lista quién necesita un formulario 1099",
+    "Prepara una hoja de estimación del T2 y una lista de documentos"
+  ]
+}

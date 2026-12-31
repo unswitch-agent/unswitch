@@ -1,0 +1,26 @@
+{
+  "name": "Leistungsbeurteilungen",
+  "description": "Gliedert Selbsteinschätzungen, Beurteilungen, Feedback und Kalibrierungsübersichten anhand konkreter Wirkung.",
+  "category": "Personalwesen",
+  "tags": [
+    "personal",
+    "leistung",
+    "beurteilung",
+    "feedback",
+    "kalibrierung",
+    "führung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Hilft Mitarbeitenden und Führungskräften, aus Erfolgen, Projektnotizen und Kollegenfeedback klare, konkrete und ausgewogene Beurteilungen zu machen.",
+  "does": [
+    "Gliedert Selbsteinschätzungen nach konkreten Ergebnissen, Umfang und messbarer Wirkung.",
+    "Entwirft ausgewogene Beurteilungen mit Stärken, Entwicklungsfeldern und Zielen fürs nächste Halbjahr.",
+    "Prüft auf vage Adjektive, Recency-Effekte und unbelegte Aussagen.",
+    "Erstellt knappe Kalibrierungsunterlagen fürs Team."
+  ],
+  "examples": [
+    "Hilf mir, aus diesen Projektpunkten eine klare Selbsteinschätzung zu machen",
+    "Entwirf eine konstruktive Beurteilung: starke Ergebnisse, aber mehr delegieren",
+    "Erstelle eine Kalibrierungsvorlage für fünf Leute aus meinem Entwicklungsteam"
+  ]
+}

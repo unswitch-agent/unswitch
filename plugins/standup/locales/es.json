@@ -1,0 +1,25 @@
+{
+  "name": "Monólogos de comedia",
+  "description": "Convierte cualquier tema, documento o informe en un monólogo de comedia ingenioso grabado con ElevenLabs.",
+  "category": "Audio",
+  "tags": [
+    "monólogos",
+    "comedia",
+    "humor",
+    "audio",
+    "elevenlabs"
+  ],
+  "about": "Convierte notas, artículos o novedades del día en un monólogo interpretado con tu clave API compartida de ElevenLabs.",
+  "does": [
+    "Lee texto pegado, adjuntos, carpetas compartidas o apps conectadas que permitas.",
+    "Escribe un monólogo ingenioso, limpio y con contenido, basado en tus fuentes.",
+    "Usa las etiquetas expresivas de ElevenLabs v4 para un ritmo y reacciones naturales.",
+    "Entrega un MP3 para escuchar y descargar, con un guion legible."
+  ],
+  "examples": [
+    "Convierte este artículo en un monólogo de comedia",
+    "Haz un monólogo sobre mis correos sin leer",
+    "Ríete de estas notas del proyecto en un monólogo limpio de 3 minutos"
+  ],
+  "adds": "Permite al asistente grabar monólogos de comedia con tu clave compartida de ElevenLabs."
+}

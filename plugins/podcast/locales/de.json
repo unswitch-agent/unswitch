@@ -1,0 +1,18 @@
+{
+  "name": "Podcast",
+  "description": "Macht aus jedem Inhalt ein lebhaftes Audiogespräch mit zwei Stimmen zum Anhören.",
+  "category": "Audio",
+  "about": "Macht aus Artikeln, Notizen oder ungelesenen E-Mails eine Audiofolge mit zwei Stimmen, lokal oder mit ElevenLabs aufgenommen.",
+  "does": [
+    "Liest eingefügten Text, Dateien, freigegebene Ordner oder verbundene Apps, die Sie erlauben.",
+    "Schreibt ein lebhaftes Gespräch für zwei Stimmen auf Basis Ihrer Quellen.",
+    "Nennt alles, was aus der Quelle nicht gelesen werden konnte.",
+    "Liefert Audio zum Abspielen und Herunterladen (standardmäßig etwa 5 Minuten)."
+  ],
+  "examples": [
+    "Mach einen Podcast über diesen Artikel",
+    "Mach aus meinen ungelesenen E-Mails einen fünfminütigen Podcast",
+    "Erkläre diesen Bericht als zehnminütiges Gespräch für ein breites Publikum"
+  ],
+  "adds": "Lässt den Assistenten Podcastfolgen lokal oder über Ihren ElevenLabs-Schlüssel aufnehmen."
+}

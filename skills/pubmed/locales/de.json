@@ -1,0 +1,34 @@
+{
+  "name": "Biomedizinische Suche in PubMed und PMC",
+  "description": "Durchsucht PubMed über NCBI E-utilities nach begutachteten Studien, MeSH, Abstracts, freien PMC-Volltexten und verknüpften Daten.",
+  "category": "Forschung und Gesundheit",
+  "tags": [
+    "pubmed",
+    "ncbi",
+    "medline",
+    "pmid",
+    "mesh",
+    "biomedizin",
+    "medizin",
+    "literatur",
+    "artikel",
+    "abstracts",
+    "zitate",
+    "evidenz",
+    "forschung",
+    "gesundheit"
+  ],
+  "attribution": "Basiert auf Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Fragt PubMed, NCBI E-utilities und die PMC-BioC-API mit dem integrierten Web-Lesen ab, um Studien zu finden, Abstracts zu lesen, Zitate zuzuordnen und verknüpfte Datenbanken zu erkunden, ohne API-Schlüssel.",
+  "does": [
+    "Sucht mit Feldkürzeln, MeSH-Begriffen, Nähesuche und Evidenzfiltern über web_fetch",
+    "Bündelt PMIDs für kompakte JSON-Übersichten und Abstracts innerhalb der Antwortgrenzen",
+    "Ruft freie PMC-Volltexte (BioC JSON) und NCBI-Verknüpfungen (ELink) ab",
+    "Prüft medizinische Schreibweisen, ordnet Zitate zu und nennt genaue PubMed-URLs"
+  ],
+  "examples": [
+    "Finde neue systematische Übersichten zu Intervallfasten und Blutdruck in PubMed",
+    "Hole die Abstracts zu den PMIDs 35113657 und 31234568",
+    "Ordne dieses Zitat einer PubMed-ID zu und prüfe, wer es zitiert"
+  ]
+}

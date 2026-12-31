@@ -1,0 +1,28 @@
+{
+  "name": "Revisión de contratos",
+  "description": "Revisa contratos cláusula por cláusula según tus reglas o el mercado, señala riesgos y redacta cambios sugeridos.",
+  "category": "Legal y cumplimiento",
+  "tags": [
+    "legal",
+    "contrato",
+    "cambios",
+    "msa",
+    "saas",
+    "responsabilidad",
+    "indemnidad",
+    "acuerdo"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Revisa de forma estructurada contratos con proveedores, clientes y socios: gravedad del riesgo, impacto y redacciones alternativas (no es asesoría legal).",
+  "does": [
+    "Revisa límites, indemnidad, propiedad intelectual, datos, terminación, renovación y pagos.",
+    "Compara cláusulas con tus reglas en Notas/archivos o con referencias claramente indicadas.",
+    "Clasifica por gravedad (VERDE / AMARILLO / ROJO) con impacto en lenguaje claro.",
+    "Redacta cambios listos para copiar y posiciones de repliegue para tus abogados."
+  ],
+  "examples": [
+    "Revisa este contrato SaaS desde el lado del cliente y señala cláusulas de alto riesgo",
+    "Compara responsabilidad y propiedad intelectual con nuestras reglas en Notas",
+    "Sugiere cambios para la renovación automática y la indemnidad sin límite"
+  ]
+}

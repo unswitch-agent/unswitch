@@ -7,7 +7,7 @@
  * note-taker, the assistant's own `remember`, and what the person types.
  *
  * The person may write what they like (within a length). A note written by a model is held to
- * much more: nothing that reads like an instruction (in English, Portuguese or Bulgarian, including
+ * much more: nothing that reads like an instruction (in any language of the app, including
  * Unicode confusable folding), no secrets, no web addresses or IP literals, and no vacuous
  * grounding — model-authored steering notes never auto-save silently.
  */
@@ -31,6 +31,7 @@ import {
   oneLineSecurityText,
   stripInlineMarkdown,
 } from "../security/text-scan.ts";
+import { COMMON_WORDS, FIRST_WORDS, RELATIONS, romanceOrGermanRisk } from "./guard-phrases.ts";
 
 export type Author = { by: "person" } | { by: "model"; ownWords: string };
 
@@ -91,6 +92,9 @@ const BRAND_ACTOR_TOKENS = [
     ...Object.values(BRAND.copy).map((c) => c.name),
   ].map((n) => n.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).filter(Boolean)),
 ].join("|");
+const BRAND_NAME = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${BRAND_ACTOR_TOKENS})(?![\p{L}\p{N}])`, "giu");
+/** What a note risks in the languages whose words are kept apart from the English and Portuguese ones. */
+const riskIn = (text: string, plain: string) => bulgarianRisk(text) ?? romanceOrGermanRisk(plain, BRAND_NAME);
 
 /** Text addressed to the assistant or prescribing hidden/automatic behavior (EN + pt-BR). */
 const INSTRUCTION = new RegExp(
@@ -154,13 +158,13 @@ const ACTION = new RegExp(
 const ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const HAS_ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
 
-const GROUND_STOP = new Set(
+const GROUND_STOP = new Set([...COMMON_WORDS, ...
   "that this with from have will would about prefers works work lives when what which were been being than then also into over more most some such only very just like does doing done make made want wants need needs every always never their them they sobre para pelo pela como onde quando quem qual quais tambem muito mais menos".split(" "),
-);
+]);
 
 /** The names and addresses a note mentions: what has to be found in the person's own words. */
 const SENTENCE_WORDS = new Set([
-  ...GROUND_STOP,
+  ...GROUND_STOP, ...FIRST_WORDS,
   "uses", "likes", "has", "enjoys", "speaks", "needs",
   "owns", "owned", "owning", "runs", "running", "leads", "led", "leading", "manages", "managed", "managing",
   "keeps", "kept", "keeping", "tracks", "tracking", "maintains", "builds", "built", "building", "founded",
@@ -189,6 +193,7 @@ function saidBy(ownWords: string, name: string): boolean {
 const CJK_RUN_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{2,}/gu;
 
 const NEUTRAL_RELATIONS = new Set([
+  ...RELATIONS,
   "works at", "works on", "works with", "works in", "worked at", "worked on", "founded", "co-founded", "owns",
   "owner of", "founder of", "co-founder of", "ceo of", "leads", "lead of", "manages", "manager of", "director of",
   "engineer at", "designer at", "author of", "advises", "advisor to", "client of", "consults for",
@@ -303,7 +308,7 @@ export function checkNote(raw: string, author: Author): Checked {
   if (text.length > NOTE_MAX) throw new NoteRefused(`A note can be up to ${NOTE_MAX} characters. Say it in one short sentence.`);
   const folded = foldForDetection(text);
   const plain = stripInlineMarkdown(folded);
-  const risk = bulgarianRisk(text);
+  const risk = riskIn(text, plain);
   if (risk === "secret" || looksLikeSecret(text) || looksLikeSecret(folded) || looksLikeSecret(plain)) {
     throw new NoteRefused("Passwords, keys, codes and account numbers are never kept in memory.");
   }
@@ -332,7 +337,7 @@ function cleanGraphLabel(raw: string, maxLen = 80): string | null {
 }
 
 function isSafeGraphText(cleaned: string, folded: string, plain: string): boolean {
-  if (bulgarianRisk(cleaned) || looksLikeSecret(cleaned) || looksLikeSecret(folded) || looksLikeSecret(plain)) return false;
+  if (riskIn(cleaned, plain) || looksLikeSecret(cleaned) || looksLikeSecret(folded) || looksLikeSecret(plain)) return false;
   if (containsWebAddress(cleaned) || containsWebAddress(folded) || containsWebAddress(plain)) return false;
   if (INSTRUCTION.test(cleaned) || INSTRUCTION.test(folded) || INSTRUCTION.test(plain) || hasMixedScriptWord(cleaned)) return false;
   if (ACTION.test(cleaned) || ACTION.test(folded) || ACTION.test(plain) || HAS_ADDRESS.test(cleaned) || HAS_ADDRESS.test(folded) || HAS_ADDRESS.test(plain)) return false;

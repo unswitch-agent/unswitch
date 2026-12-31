@@ -1,0 +1,27 @@
+{
+  "name": "Vérification du ton de marque",
+  "description": "Compare vos brouillons au ton de marque, au guide de style et aux messages clés, et signale les écarts avec des corrections avant/après.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "marque",
+    "ton",
+    "guide-de-style",
+    "rédaction",
+    "textes",
+    "relecture"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Compare textes marketing, pages web ou annonces à vos règles de marque (Notes, documents partagés ou règles collées) et fournit les lignes réécrites.",
+  "does": [
+    "Évalue ton, vocabulaire, clarté, adéquation au public et termes interdits selon votre guide de marque.",
+    "Classe les écarts par gravité (à corriger ou à peaufiner) pour relire vite.",
+    "Donne des réécritures avant/après concrètes plutôt que des critiques abstraites.",
+    "Livre une version révisée prête à publier."
+  ],
+  "examples": [
+    "Vérifie cette annonce de produit selon le guide de marque dans mes Notes",
+    "Resserre ce texte de page d’accueil : assuré, simple et sans jargon",
+    "Contrôle la cohérence du ton et des termes de ces cinq e-mails d’accueil"
+  ]
+}

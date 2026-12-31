@@ -25,7 +25,7 @@ server/engine/                 server/connectors/
   ├── server/tiles/            Saved tiles, their schedules and the assistant's tile tools
   ├── server/files/            Sandboxed local folder access + worker
   ├── server/memory/           Note store, injection guard, notetaker, semantic recall
-  ├── server/voice/            Local Whisper & tinyasr STT, Kokoro-82M TTS (Apache-2.0, GPL-free) engine + worker
+  ├── server/voice/            Local Whisper & tinyasr STT, Kokoro-82M and Supertonic 3 TTS (GPL-free) engine + workers
   ├── server/local-llm/        Offline GGUF chat model runner (`llama-server`, hardware fit)
   ├── server/disclosure/       Deterministic disclosure pre-checks & offline llama.cpp 4B reviewer
   ├── server/egress/           Isolated HTTP & mail byte-relay workers, pinned sockets, signed approvals
@@ -65,7 +65,7 @@ shared/                Shared brand config, i18n, WAV encoder, and TypeScript ty
 | `schedules/` | Scheduled task persistence, cron evaluation, and unattended run engine (`store.ts`, `runner.ts`, `tools.ts`) |
 | `tools/` | Built-in assistant tools (artifacts, chat search, web search/fetch) |
 | `memory/` | Memory CRUD & history (`store.ts`), prompt-injection guard (`guard.ts`), post-turn extractor (`notetaker.ts`), blended keyword + semantic recall (`recall.ts`, `search.ts`, `index-worker.mjs`) |
-| `voice/` | Local Whisper, tinyasr and Kokoro-82M worker manager (`engine.ts`, `worker.mjs`, `tinyasr.mjs`, `kokoro.mjs`), GPL-free English CMUdict & Brazilian Portuguese TugaPhone G2P (`en-g2p.mjs`, `pt-br.mjs`, `pt-br-g2p.mjs`), ElevenLabs client (`elevenlabs.ts`), and PCM/WAV/MP3 utilities (`wav.ts`, `mp3.ts`) |
+| `voice/` | Local Whisper, tinyasr and Kokoro-82M worker manager (`engine.ts`, `worker.mjs`, `tinyasr.mjs`, `kokoro.mjs`), Supertonic for French, German, Italian and Spanish in a worker of its own (`supertonic-host.ts`, `supertonic-worker.mjs`, `supertonic.mjs`, with figures written out by `written-out.mjs`), GPL-free English CMUdict & Brazilian Portuguese TugaPhone G2P (`en-g2p.mjs`, `pt-br.mjs`, `pt-br-g2p.mjs`), ElevenLabs client (`elevenlabs.ts`), and PCM/WAV/MP3 utilities (`wav.ts`, `mp3.ts`) |
 | `workers/` | Shared sandboxed child-process host (`host.ts`, `runtime.mjs`, `worker-frame.mjs`, `framing.mjs`) used by voice and memory search |
 | `models/` | Checksum-pinned ML model manifest (`pinned.mjs`), shared provider/ZDR/Pi model registries & stream diagnostics (`pi-models.ts`, `google-models.ts`, `openrouter-models.ts`, `stream-errors.ts`, `failure-classification.ts`), download lock helpers (`weights-lock.ts`), and broker-proxied verified download client (`download-adapter.ts`, `download-client.ts`) |
 | `routes/` | Domain route modules (`session`, `settings`, `providers`, `chats`, `connections`, `mcp`, `folders`, `notes`, `schedules`, `skills`, `memory`, `projects`, `artifacts`, `pages`, `tiles`, `docks`, `today`, `jobs`, `triggers`, `saved-skills`, `live-desktop`, `screen`, `uploads`, `system` and others) + shared validation helpers |

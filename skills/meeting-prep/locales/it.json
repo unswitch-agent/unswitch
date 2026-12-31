@@ -1,0 +1,24 @@
+{
+  "name": "Preparazione riunioni",
+  "description": "Crea un brief di una pagina prima di una riunione da invito, messaggi recenti e file collegati.",
+  "category": "Produttività e comunicazione",
+  "tags": [
+    "calendario",
+    "riunione",
+    "brief",
+    "preparazione",
+    "ordine-del-giorno"
+  ],
+  "about": "Una pagina per entrare in riunione sapendo di cosa si parla. Raccoglie invito, email recenti con i partecipanti e file condivisi, e termina con le domande aperte.",
+  "does": [
+    "Trova la riunione nel calendario e legge invito e partecipanti.",
+    "Cerca scambi recenti con quelle persone sullo stesso argomento.",
+    "Scrive il brief: scopo, partecipanti, ultimi scambi, decisioni e domande aperte.",
+    "Lo salva come documento quando supera poche righe."
+  ],
+  "examples": [
+    "Preparami per la riunione delle 14",
+    "Aggiornami sulla chiamata di domani con il cliente",
+    "Cosa devo sapere prima della revisione del budget?"
+  ]
+}

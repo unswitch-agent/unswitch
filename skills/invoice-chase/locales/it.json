@@ -1,0 +1,27 @@
+{
+  "name": "Solleciti per fatture scadute",
+  "description": "Analizza le fatture scadute per anzianità e scrive solleciti cortesi adatti a ogni cliente.",
+  "category": "Piccole imprese",
+  "tags": [
+    "piccole-imprese",
+    "fatture",
+    "crediti",
+    "recupero",
+    "scadute",
+    "solleciti",
+    "cassa"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Esamina i crediti aperti (da CSV, fogli, email o contabilità), indica chi sollecitare per primo e scrive messaggi su misura da approvare.",
+  "does": [
+    "Raggruppa le fatture per fascia (1–15, 16–30, 31–60, oltre 60 giorni) e importo.",
+    "Adatta il tono alla storia del cliente, dal promemoria gentile al sollecito fermo.",
+    "Segnala contestazioni o pagamenti parziali prima di scrivere un sollecito.",
+    "Presenta ogni bozza da verificare e non invia mai senza approvazione."
+  ],
+  "examples": [
+    "Leggi questo CSV e scrivi solleciti per chi è oltre 15 giorni di ritardo",
+    "Scrivi un primo promemoria cortese per la fattura n. 1042 (3.400 $, 10 giorni di ritardo) a un cliente storico",
+    "Ordina i miei crediti scaduti per impatto e prepara un piano per questa settimana"
+  ]
+}

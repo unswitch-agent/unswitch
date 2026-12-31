@@ -1,0 +1,18 @@
+{
+  "name": "Garmin Connect",
+  "description": "Legge allenamenti, sonno, HRV, Body Battery, dati giornalieri, VO2 max e peso da Garmin.",
+  "category": "Salute e fitness",
+  "about": "La connessione a Garmin parte direttamente da questo computer, senza servizi intermedi. I dati approvati vanno al fornitore di IA che hai scelto e restano nella cronologia locale delle chat.",
+  "does": [
+    "Elenca gli allenamenti recenti con passo, distanza, frequenza cardiaca e dislivello.",
+    "Recupera passi, battito a riposo, calorie, stress e idratazione del giorno.",
+    "Legge fasi del sonno, stato HRV e recupero Body Battery.",
+    "Segue VO2 max e peso fino a 90 giorni."
+  ],
+  "examples": [
+    "Come sono andate le mie corse questa settimana su Garmin?",
+    "Confronta sonno, HRV e Body Battery degli ultimi 7 giorni",
+    "Traccia volume di allenamento settimanale e VO2 max degli ultimi 30 giorni"
+  ],
+  "adds": "Aggiunge sei strumenti di salute Garmin Connect in sola lettura."
+}

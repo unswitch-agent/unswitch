@@ -1,0 +1,26 @@
+{
+  "name": "Monatsabschluss steuern",
+  "description": "Plant und verfolgt den Monatsabschluss mit Aufgabenfolge, Abhängigkeiten, Verantwortlichen und Engpasswarnungen.",
+  "category": "Finanzen und Buchhaltung",
+  "tags": [
+    "finanzen",
+    "abschluss",
+    "monatsende",
+    "buchhaltung",
+    "checkliste",
+    "kalender"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Ordnet den Abschluss von der Vorbereitung über Abstimmungen und Abweichungsprüfungen bis zur Freigabe, damit nichts untergeht.",
+  "does": [
+    "Erstellt einen Tag-für-Tag-Kalender (AT-2 bis AT+5 und mehr) mit Verantwortlichen und Abhängigkeiten.",
+    "Verfolgt kritische Blocker bei Kreditoren, Debitoren, Gehältern, Abgrenzungen und Abstimmungen.",
+    "Fasst den Fortschritt zusammen und meldet überfällige Abhängigkeiten früh.",
+    "Passt sich Ihrer vorhandenen Übersicht in Notizen, Tabellen oder verbundenen Tools an."
+  ],
+  "examples": [
+    "Erstelle eine 5-Tage-Checkliste für den Monatsabschluss einer SaaS-Firma mit 40 Leuten",
+    "Prüfe unsere Abschlussnotizen und zeige, was die Freigabe blockiert",
+    "Mach aus diesen Aufgaben eine nach Abhängigkeiten geordnete Excel-Liste"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Seguimiento de facturas vencidas",
+  "description": "Analiza facturas vencidas por antigüedad y redacta recordatorios amables adaptados a cada cliente.",
+  "category": "Pequeñas empresas",
+  "tags": [
+    "pequeñas-empresas",
+    "facturas",
+    "cobros",
+    "recobro",
+    "vencidas",
+    "recordatorios",
+    "caja"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Revisa tus cobros pendientes (de CSV, hoja, correo o contabilidad), prioriza a quién contactar y redacta mensajes a medida para tu aprobación.",
+  "does": [
+    "Agrupa por tramo (1–15, 16–30, 31–60, más de 60 días) e importe.",
+    "Ajusta el tono al historial del cliente, del recordatorio suave al aviso firme.",
+    "Señala disputas o pagos parciales antes de redactar un recordatorio.",
+    "Presenta cada borrador para tu revisión y nunca envía sin aprobación expresa."
+  ],
+  "examples": [
+    "Revisa este CSV y redacta recordatorios para quienes superen 15 días de retraso",
+    "Escribe un primer recordatorio amable de la factura n.º 1042 (3400 $, 10 días vencida) para un cliente de años",
+    "Ordena mis cobros vencidos por impacto y prepara un plan para esta semana"
+  ]
+}

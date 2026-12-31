@@ -3,7 +3,7 @@
 
 import type { Part } from "./types.ts";
 
-/** Standalone stop/cancel utterances across en, pt-BR, and bg. */
+/** Standalone stop/cancel utterances in every language of the app. */
 const STOP_PHRASES = new Set([
   // English
   "stop",
@@ -40,6 +40,16 @@ const STOP_PHRASES = new Set([
   "моля спри",
   "спри моля",
   "отмени",
+  // French (fr)
+  "arrête", "arrete", "arrêtez", "arretez", "arrêter", "arrête ça", "arrête-toi", "arrête tout", "arrête maintenant", "arrête s'il te plaît", "arrêtez s'il vous plaît",
+  "stoppe", "annule", "annulez", "annuler", "annule ça", "ça suffit",
+  // German (de)
+  "stopp", "stoppe", "stoppen", "stopp jetzt", "sofort stopp", "bitte stopp", "stopp bitte", "anhalten", "halt an", "aufhören", "hör auf", "hören sie auf",
+  "abbrechen", "abbruch", "brich ab", "brich das ab",
+  // Italian (it)
+  "ferma", "fermati", "fermo", "ferma tutto", "fermalo", "fermati subito", "alt", "basta", "basta così", "smetti", "smettila", "interrompi", "annulla", "annullare",
+  // Spanish (es)
+  "para ya", "para eso", "para todo", "por favor para", "para por favor", "páralo", "detente", "detén", "deténgase", "deténlo", "alto", "cancélalo", "cancela eso", "ya basta",
 ]);
 
 /** Common non-speech Whisper artifacts emitted on background noise, silence, or media audio. */
@@ -53,7 +63,8 @@ function normalizePhrase(raw: string): string {
     .trim()
     .normalize("NFC")
     .toLowerCase()
-    .replace(/^[.,!?;:…"'«»“”‘’\-\s]+|[.,!?;:…"'«»“”‘’\-\s]+$/gu, "")
+    .replace(/^[.,!?;:…"'«»„“”‘’¡¿\-\s]+|[.,!?;:…"'«»„“”‘’\-\s]+$/gu, "")
+    .replace(/’/g, "'")
     .replace(/\s+/g, " ");
 }
 
@@ -66,7 +77,7 @@ export function isNoiseTranscript(raw: string): boolean {
   return cleaned.length === 0;
 }
 
-/** True only for explicit standalone stop/cancel commands across English, Portuguese, and Bulgarian. */
+/** True only for explicit standalone stop/cancel commands, in any language of the app. */
 export function isVoiceStopCommand(raw: string): boolean {
   const phrase = normalizePhrase(raw);
   if (!phrase) return false;

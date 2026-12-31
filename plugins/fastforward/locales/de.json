@@ -1,0 +1,18 @@
+{
+  "name": "Computer Use und Fast-Forward",
+  "description": "Bedient offene Apps automatisch (experimentell), oder Sie zeigen eine Aufgabe und der Assistent entwirft den Prompt.",
+  "category": "Desktop",
+  "about": "Schalten Sie die Desktop-Steuerung (Esc stoppt jederzeit), die Fast-Forward-Aufnahme vom Bildschirm zum Prompt oder Inline-Vorschläge unter macOS ein.",
+  "does": [
+    "Nutzt offene Apps unter macOS, Windows und Linux. Wählen Sie Nur lesen, Standardmäßig fragen oder Volle Kontrolle. Heikle Aktionen können trotzdem nachfragen.",
+    "Erfasst den Kontext offener Fenster mit Fast-Forward (rechte Wahltaste unter macOS, Alt+Umschalt+F überall unter Windows, Alt+Umschalt+F in Unswitch unter Linux), Esc stoppt.",
+    "Schlägt unter macOS auf Wunsch Textfortsetzungen direkt in der Zeile vor (Wahltaste+Rechts zum Übernehmen).",
+    "Sperrt Terminals, Skript-Starter, Passwortmanager, Sicherheitsdialoge und die eigene Oberfläche von Unswitch."
+  ],
+  "examples": [
+    "Nutze Fast-Forward mit einem offenen PDF und Formular (rechte Wahltaste unter macOS, Alt+Umschalt+F unter Windows/Linux), um einen Übertragungs-Prompt zu entwerfen",
+    "Sieh dir mein offenes Browserfenster an und fülle die Lieferfelder der aktuellen Seite aus",
+    "Mach ein Bildschirmfoto der vordersten App mit verdeckten Passwortfeldern und erkläre, was in dem Dialog schiefging"
+  ],
+  "adds": "Fügt Desktop-Steuerung, Fast-Forward-Aufnahme vom Bildschirm zum Prompt und optionale Schreibvorschläge unter macOS hinzu."
+}

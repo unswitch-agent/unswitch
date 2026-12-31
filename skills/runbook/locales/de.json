@@ -1,0 +1,27 @@
+{
+  "name": "Betriebshandbücher (Runbooks)",
+  "description": "Erstellt oder aktualisiert wiederholbare Runbooks mit Voraussetzungen, genauen Prüfungen, Fehlerbehandlung und Rollback.",
+  "category": "Betrieb",
+  "tags": [
+    "betrieb",
+    "runbook",
+    "playbook",
+    "bereitschaft",
+    "vorfall",
+    "rollback",
+    "verfahren"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Baut knappe Runbooks, denen jede Person im Team unter Druck folgen kann: Vorprüfungen, nummerierte Schritte, Kontrolle und Rollback.",
+  "does": [
+    "Stellt Voraussetzungen, Zugänge und Warnungen an den Anfang.",
+    "Schreibt eindeutige, nummerierte Schritte mit erwarteten Ergebnissen.",
+    "Enthält Fehlersuche, Rollback-Schritte und Eskalationskontakte.",
+    "Speichert in Notizen oder als Dokument."
+  ],
+  "examples": [
+    "Schreibe ein Runbook für unseren monatlichen Abrechnungsexport",
+    "Mach aus diesen Vorfallnotizen ein Bereitschafts-Runbook mit Rollback",
+    "Prüfe unser Verfahren zur Wiederherstellung und ergänze fehlende Kontrollen"
+  ]
+}

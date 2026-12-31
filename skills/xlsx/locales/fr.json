@@ -1,0 +1,28 @@
+{
+  "name": "Tableurs Excel (.xlsx)",
+  "description": "Crée, nettoie, analyse et modélise des tableurs Excel (.xlsx) et fichiers CSV/TSV, avec structure, formules et formats soignés.",
+  "category": "Documents et design",
+  "tags": [
+    "excel",
+    "xlsx",
+    "tableur",
+    "csv",
+    "tsv",
+    "modèle-financier",
+    "formules",
+    "bureautique"
+  ],
+  "attribution": "Adapté de Anthropic Skills (Apache 2.0)",
+  "about": "Guide création de tableurs, nettoyage, analyse et modélisation financière, avec le générateur Excel d’Unswitch et Python isolé (openpyxl/pandas) pour les classeurs existants.",
+  "does": [
+    "Crée des classeurs avec entrées modifiables, formules, pourcentages, montants et dates mis en forme.",
+    "Lit, nettoie, rapproche et analyse des fichiers .xlsx, .csv et .tsv dans l’environnement isolé.",
+    "Applique des règles claires : hypothèses séparées, formules cohérentes, unités et aucune erreur.",
+    "Respecte les conventions des classeurs existants."
+  ],
+  "examples": [
+    "Crée un comparatif Excel de ces quatre fournisseurs cloud",
+    "Nettoie et résume le CSV des ventes de mon dossier partagé",
+    "Crée un budget Excel qui recalcule le pourcentage de chaque catégorie quand je change un montant"
+  ]
+}

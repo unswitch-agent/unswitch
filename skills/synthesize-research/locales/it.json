@@ -1,0 +1,27 @@
+{
+  "name": "Sintesi della ricerca utenti",
+  "description": "Sintetizza interviste, sondaggi e feedback in temi, frequenze, citazioni attribuite e raccomandazioni per priorità.",
+  "category": "Gestione del prodotto",
+  "tags": [
+    "prodotto",
+    "ricerca",
+    "interviste",
+    "feedback",
+    "ux",
+    "spunti",
+    "scoperta"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Condensa trascrizioni, ticket o sondaggi in temi documentati, separando schemi ricorrenti da episodi isolati.",
+  "does": [
+    "Raggruppa gli appunti in temi con frequenze e segmenti.",
+    "Conserva citazioni testuali con la fonte, senza inventarne.",
+    "Distingue richieste esplicite, bisogni reali e cause.",
+    "Traduce gli spunti in raccomandazioni e domande da verificare."
+  ],
+  "examples": [
+    "Sintetizza queste 8 interviste in temi e raccomandazioni",
+    "Analizza questo CSV di 200 commenti NPS per segmento e problema",
+    "Crea una pagina di sintesi sull’usabilità dell’onboarding per la direzione"
+  ]
+}

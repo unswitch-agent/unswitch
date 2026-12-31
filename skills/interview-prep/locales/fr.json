@@ -1,0 +1,27 @@
+{
+  "name": "Entretiens et grilles d’évaluation",
+  "description": "Conçoit des parcours d’entretien structurés : questions comportementales, relances et barèmes de notation.",
+  "category": "Ressources humaines",
+  "tags": [
+    "rh",
+    "embauche",
+    "entretien",
+    "évaluation",
+    "barème",
+    "recrutement",
+    "questions"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Crée des guides d’entretien cohérents et attentifs aux biais, liés aux compétences du poste, pour évaluer chacun sur des critères observables.",
+  "does": [
+    "Répartit les exigences du poste en étapes distinctes, sans questions redondantes.",
+    "Écrit des questions comportementales, relances et repères de réponses fortes ou faibles.",
+    "Crée des grilles prêtes pour la mise en commun du jury.",
+    "Réunit le tout dans un document Word/PDF ou une note."
+  ],
+  "examples": [
+    "Prépare 4 étapes d’entretien et une grille pour un poste de Senior Product Designer",
+    "Écris des questions et barèmes pour un premier poste d’Engineering Manager",
+    "Crée un guide de présélection technique de 45 minutes à partir de cette fiche de poste"
+  ]
+}

@@ -18,7 +18,7 @@ export const skillBlock = ({ name, text }: Pick<SavedSkill, "name" | "text">): s
 export const loadedSkill = ({ text }: Pick<SavedSkill, "text">): string => `${text}\n\n---\n${CHECK_FIRST} ${NO_PERMISSION}`;
 
 /** How people call a skill in the languages of the app. */
-const SAYS_SKILL = /(?<!\p{L})(?:skills?|habilidades?|умени(?:е|ето|я|ята))(?!\p{L})/iu;
+const SAYS_SKILL = /(?<!\p{L})(?:skills?|habilidad(?:es?)?|compétences?|fähigkeit(?:en)?|abilità|умени(?:е|ето|я|ята))(?!\p{L})/iu;
 const MAX_NAMED = 40;
 const spaced = (text: string) => ` ${foldSearchText(text).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 

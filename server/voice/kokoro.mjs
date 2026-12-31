@@ -10,6 +10,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { phonemizeEnglish } from "./en-g2p.mjs";
 import { getPortuguesePhonemizer, isPortugueseVoice } from "./pt-br.mjs";
+import { splitSentences } from "./sentences.mjs";
 
 const MAX_TOKENS = 510;
 export const MAX_PHONEME_CHARS = MAX_TOKENS - 2;
@@ -18,52 +19,6 @@ const SAMPLE_RATE = 24_000;
 const PAUSE_SAMPLES = Math.floor(SAMPLE_RATE * 0.14);
 
 const VOICE_ID_RE = /^[a-z]{2}_[a-z0-9_]+$/;
-
-/** Splits long prose into sentences so every chunk stays well within Kokoro's 510-token window. */
-export function splitSentences(text) {
-  const cleaned = String(text ?? "")
-    .replace(/\s+/g, " ")
-    // Keep spaced time markers like "7 A. M." together until phonemization.
-    .replace(/(?<![a-z])([ap])\. (?=m\b)/gi, "$1.")
-    .trim();
-  if (!cleaned) return [];
-  const raw = cleaned.split(/(?<=[.!?…])\s+(?=[A-ZÀ-Ý0-9"“'(])|\n+/);
-  const out = [];
-  for (const part of raw) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    if (trimmed.length <= 260) {
-      out.push(trimmed);
-      continue;
-    }
-    // Further split very long sentences on clause boundaries, then whitespace / hard slices if unpunctuated.
-    const clauses = trimmed.split(/(?<=[,;:])\s+/);
-    const pushBounded = (chunk) => {
-      let rest = [...chunk.trim()];
-      while (rest.length > 260) {
-        const window = rest.slice(0, 260);
-        const space = window.lastIndexOf(" ");
-        const cut = space > 60 ? space : 260;
-        const piece = rest.slice(0, cut).join("").trim();
-        if (piece) out.push(piece);
-        rest = [...rest.slice(cut).join("").trim()];
-      }
-      const tail = rest.join("").trim();
-      if (tail) out.push(tail);
-    };
-    let buf = "";
-    for (const clause of clauses) {
-      if (buf && buf.length + clause.length + 1 > 260) {
-        pushBounded(buf);
-        buf = clause;
-      } else {
-        buf = buf ? `${buf} ${clause}` : clause;
-      }
-    }
-    if (buf) pushBounded(buf);
-  }
-  return out;
-}
 
 /** Splits post-G2P phoneme strings so expanded numbers/dates/acronyms never exceed Kokoro's 510-token window. */
 export function splitPhonemeChunks(phonemes, maxChars = MAX_PHONEME_CHARS) {

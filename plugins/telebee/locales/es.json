@@ -1,0 +1,16 @@
+{
+  "name": "Telebee",
+  "category": "Mensajes",
+  "description": "Hace llamadas, configura la respuesta a las entrantes y avisa de llamadas, con permisos de consulta limitados.",
+  "about": "Conéctate con Telebee OAuth (recomendado) o una clave API. Las llamadas salientes, los cambios y las respuestas en vivo siempre requieren aprobación.",
+  "does": [
+    "Prepara y hace llamadas salientes estructuradas tras una revisión única en la app.",
+    "Configura instrucciones de respuesta por grupo de contactos y avisa de las llamadas recibidas.",
+    "Consultas en vivo opcionales de solo lectura (horas libres/ocupadas y notas integradas elegidas), desactivadas por defecto."
+  ],
+  "examples": [
+    "Llama a Example Dental y pregunta si tienen hueco este viernes por la tarde.",
+    "Configura Telebee para contestar las llamadas y tomar mensajes claros por mí."
+  ],
+  "adds": "Sin puertos abiertos. Las consultas en vivo están desactivadas por defecto y respetan estrictamente tus Conexiones y permisos guardados."
+}

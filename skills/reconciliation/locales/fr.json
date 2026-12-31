@@ -1,0 +1,27 @@
+{
+  "name": "Rapprochement de comptes",
+  "description": "Rapproche comptes généraux, relevés bancaires, auxiliaires ou exports de paiement et distingue décalages et vrais écarts.",
+  "category": "Finance et comptabilité",
+  "tags": [
+    "finance",
+    "rapprochement",
+    "banque",
+    "grand-livre",
+    "comptabilité",
+    "audit",
+    "écarts"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Guide des rapprochements structurés : égalité des soldes, classement des écarts par ancienneté et cause, et corrections à vérifier.",
+  "does": [
+    "Compare les soldes du grand livre à la banque, aux auxiliaires ou aux paiements.",
+    "Distingue décalages normaux (dépôts en transit, chèques non encaissés) et vraies erreurs.",
+    "Signale les écarts anciens et propose des écritures de correction à vérifier.",
+    "Produit un état de rapprochement prêt à valider ou exporter."
+  ],
+  "examples": [
+    "Rapproche ce relevé bancaire CSV et notre export de trésorerie",
+    "Cherche l’origine de l’écart de 4 200 $ entre l’auxiliaire clients et le grand livre",
+    "Prépare une liste de rapprochement pour la trésorerie et les produits différés"
+  ]
+}

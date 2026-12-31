@@ -1,0 +1,27 @@
+{
+  "name": "Procédures et modes opératoires",
+  "description": "Documente vos processus : modes opératoires, étapes, matrices RACI et améliorations des goulots.",
+  "category": "Opérations",
+  "tags": [
+    "opérations",
+    "mode-opératoire",
+    "processus",
+    "raci",
+    "flux",
+    "documentation",
+    "optimisation"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforme savoir informel et notes éparses en procédures reproductibles, avec rôles, décisions, passages de relais et simplifications.",
+  "does": [
+    "Documente chaque étape : déclencheurs, entrées, sorties, exceptions et SLA.",
+    "Établit une matrice RACI claire pour lever les ambiguïtés.",
+    "Relève passages inutiles, goulots d’approbation et simplifications possibles.",
+    "Produit des documents pour Notes, Notion, Word ou PDF."
+  ],
+  "examples": [
+    "Transforme ces notes en procédure de remboursement avec tableau RACI",
+    "Documente l’intégration trimestrielle des fournisseurs et relève les goulots",
+    "Écris une procédure pour publier les versions mensuelles du produit"
+  ]
+}

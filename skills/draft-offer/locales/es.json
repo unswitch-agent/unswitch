@@ -1,0 +1,26 @@
+{
+  "name": "Redacción de cartas de oferta",
+  "description": "Redacta cartas de oferta claras y cercanas y resúmenes de compensación, con marcadores explícitos para revisión legal.",
+  "category": "Recursos humanos",
+  "tags": [
+    "rrhh",
+    "oferta",
+    "carta-de-oferta",
+    "contratación",
+    "selección",
+    "compensación"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Compone cartas con puesto, fecha de inicio, salario/bonus/acciones, beneficios y condiciones, y señala lo que RR. HH. o legal debe verificar.",
+  "does": [
+    "Reúne los datos esenciales: puesto, responsable, fecha, lugar, compensación, consolidación.",
+    "Redacta una carta cercana y un resumen legible de la compensación total.",
+    "Marca claramente las cláusulas propias de cada país para que se verifiquen.",
+    "Genera una carta en Word o PDF con create_document."
+  ],
+  "examples": [
+    "Redacta una oferta para Jordan Lee como Senior Frontend Engineer desde el 4 de mayo",
+    "Crea un resumen de compensación total para acompañar esta oferta",
+    "Convierte estas condiciones aprobadas en una plantilla de oferta en Word"
+  ]
+}

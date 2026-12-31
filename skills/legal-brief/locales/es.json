@@ -1,0 +1,27 @@
+{
+  "name": "Informe legal y estado de proveedores",
+  "description": "Compila informes legales estructurados: resumen diario, investigación de un tema, estado de contratos o incidentes.",
+  "category": "Legal y cumplimiento",
+  "tags": [
+    "legal",
+    "informe",
+    "proveedor",
+    "contratos",
+    "renovaciones",
+    "resumen",
+    "incidente"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Reúne correos, notas, contratos y eventos relevantes (o contexto pegado) en un informe legal breve con asuntos abiertos, plazos de renovación y próximos pasos.",
+  "does": [
+    "Elabora resúmenes diarios, informes por tema o estados de contratos con proveedores.",
+    "Sigue renovaciones, plazos de aviso, DPA/NDA que faltan y aprobaciones abiertas.",
+    "Separa los hechos verificados de las preguntas que debe confirmar un abogado.",
+    "Entrega un informe breve o un documento descargable."
+  ],
+  "examples": [
+    "Resume el estado de nuestros contratos activos y renovaciones con Acme Corp",
+    "Prepara un breve informe legal sobre estas tres incidencias contractuales",
+    "Redacta un informe interno del incidente legal con esta cronología"
+  ]
+}

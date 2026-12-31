@@ -1,0 +1,27 @@
+{
+  "name": "Pianificazione di campagne",
+  "description": "Crea un brief di campagna completo: obiettivi, pubblico, messaggi chiave, canali, tempi e KPI.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "campagna",
+    "lancio",
+    "gtm",
+    "canali",
+    "calendario",
+    "kpi"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Trasforma un lancio, una promozione stagionale o un obiettivo di domanda in un brief pronto da eseguire, con messaggi, tattiche per canale e misurazione.",
+  "does": [
+    "Definisce obiettivi, segmenti ICP e proposte di valore.",
+    "Pianifica canali, elenco dei materiali e calendario di lancio settimanale.",
+    "Stabilisce KPI anticipatori e consuntivi, ripartizione del budget e contromisure ai rischi.",
+    "Produce un brief chiaro o un piano Word/PDF con calendario Excel."
+  ],
+  "examples": [
+    "Crea un piano di lancio di 6 settimane per la nostra nuova app mobile",
+    "Prepara un brief di lead generation per il Q4 rivolto ai responsabili finanziari di medie imprese",
+    "Trasforma questi appunti sul lancio in un piano canali e un calendario dei contenuti"
+  ]
+}

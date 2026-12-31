@@ -1,0 +1,28 @@
+{
+  "name": "Suivis en notes et Obsidian Bases",
+  "description": "Crée des suivis et tableaux dans les Notes intégrées, ou des vues Obsidian Bases en YAML dans un coffre Obsidian.",
+  "category": "Notes et connaissances",
+  "tags": [
+    "bases",
+    "obsidian-bases",
+    "suivi",
+    "base-de-données",
+    "tableau",
+    "kanban",
+    "notes",
+    "obsidian"
+  ],
+  "attribution": "Adapté de Obsidian Skills by Steph Ango (MIT)",
+  "about": "Étend l’idée d’Obsidian Bases : projets, lectures, tâches et collections en suivis Markdown dans les Notes intégrées, ou en blocs YAML Obsidian Bases dans un coffre.",
+  "does": [
+    "Crée des tableaux d’index et de suivi avec frontmatter via notes_write (export Excel possible avec create_spreadsheet).",
+    "Écrit des blocs ```base YAML valides dans des notes .md : filtres, formules, vues tableau/cartes/liste/kanban, tris et synthèses.",
+    "Respecte les règles de guillemets YAML, de calcul Duration et de propriétés note.* pour un affichage correct.",
+    "Respecte les règles de fichiers d’Unswitch (blocs base dans des notes .md, pas de fichiers .base)."
+  ],
+  "examples": [
+    "Crée une liste de lecture dans mes Notes avec statut, auteur et note",
+    "Crée une vue kanban et tableau Obsidian Bases dans Projects/Dashboard.md, groupée par statut",
+    "Prépare un suivi de tâches avec formules de retard pour mon coffre Obsidian"
+  ]
+}

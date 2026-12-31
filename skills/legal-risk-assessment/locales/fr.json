@@ -1,0 +1,26 @@
+{
+  "name": "Évaluation des risques juridiques",
+  "description": "Évalue et note l’exposition juridique avec une matrice gravité × probabilité, des mesures claires et des seuils d’escalade.",
+  "category": "Juridique et conformité",
+  "tags": [
+    "juridique",
+    "risque",
+    "matrice",
+    "escalade",
+    "gouvernance",
+    "exposition"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Offre un cadre 5×5 reproductible pour classer les risques juridiques, chiffrer l’exposition et documenter les options pour la direction et les juristes.",
+  "does": [
+    "Évalue probabilité et gravité financière, réglementaire, opérationnelle et de réputation.",
+    "Classe en risque faible, moyen, élevé ou critique, avec critères d’escalade.",
+    "Propose des mesures concrètes (contrat, technique, procédure ou assurance).",
+    "Produit une note de risque pour la direction ou un cabinet externe."
+  ],
+  "examples": [
+    "Évalue le risque d’utiliser cette dépendance GPL dans notre app commerciale",
+    "Note l’exposition d’un lancement sans DPA signé pour un client pilote de l’UE",
+    "Établis une matrice de risques pour ouvrir notre place de marché dans trois pays"
+  ]
+}

@@ -1,5 +1,5 @@
 // English for everything behind the first screen. It loads right after startup, and no page opens without it.
-import { labels as runtime } from "../../../shared/locales/en.ts";
+import { labels as runtime } from "../../../shared/locales/labels/en.ts";
 
 export const later = {
   // Today
@@ -749,7 +749,7 @@ export const later = {
   "podcast.recordingOff": "Podcast recording off",
   "podcast.installerDesc": "To record a podcast in this installation, select ElevenLabs. It receives the podcast script.",
   "podcast.standardTitle": "Standard quality",
-  "podcast.standardDesc": "Recorded offline on this computer with built-in Kokoro voices (English and Portuguese). Free and private.",
+  "podcast.standardDesc": "Recorded offline on this computer (English, French, German, Italian, Portuguese and Spanish). Free and private.",
   "podcast.standardDownloadNote": " The voice is downloaded once, the first time you open voice mode.",
   "podcast.hyperTitle": "Hyper-realistic quality",
   "podcast.hyperDesc": "ElevenLabs v4 performs the whole conversation, in 90+ languages. Uses your API key and credits. Scripts are sent to ElevenLabs.",
@@ -1982,6 +1982,8 @@ export const later = {
   "voice.startErrorFallback": "Something went wrong while getting voice ready.",
   "voice.localTitle": "Voice runs on this computer",
   "voice.localBody": "Downloads about {mb} MB once. Voice transcription and spoken replies then run privately on this computer.",
+  "voice.terms": "This voice has a license with rules of use. By downloading it, you accept them.",
+  "voice.termsLink": "Read the license",
   "voice.download": "Download",
   "voice.downloadingTitle": "Downloading voice",
   "voice.gettingReadyTitle": "Getting voice ready",
@@ -2772,8 +2774,8 @@ export const later = {
   "settings.voice.textReplies": "On-screen replies",
   "settings.voice.textRepliesDesc": "Your speech is transcribed on this computer. Read replies on screen, or select ElevenLabs for spoken replies.",
   "voice.transcriptionDownload": "Download about {mb} MB to transcribe speech on this computer.",
-  "settings.voice.localTitle": "Kokoro (Local)",
-  "settings.voice.localDesc": "Fast, free, private, and runs entirely on this computer. Works offline in English and Portuguese with zero API cost.",
+  "settings.voice.localTitle": "Local voice",
+  "settings.voice.localDesc": "Fast, free, private, and runs entirely on this computer. Speaks English, French, German, Italian, Portuguese and Spanish.",
   "settings.voice.localReady": "Ready on this computer",
   "settings.voice.localNotDownloaded": "Local voice models are not downloaded yet.",
   "settings.voice.localDownloadStarted": "Downloading local voice models in the background…",
@@ -2788,7 +2790,7 @@ export const later = {
   "settings.voice.getElevenKey": "Get key in ElevenLabs",
   "settings.voice.sharedKeyHint": "Stored encrypted in your vault and shared with Podcasts, Standup Comedy, and Music. Enable Text to Speech or Music if restricted.",
   "settings.voice.useElevenLabs": "Use ElevenLabs for Voice",
-  "settings.voice.toastLocal": "Voice replies will use Kokoro locally.",
+  "settings.voice.toastLocal": "Voice replies will use the local voice.",
   "settings.voice.toastElevenLabs": "Voice replies will stream with ElevenLabs.",
   "settings.voice.toastKeyRemoved": "ElevenLabs key removed.",
   "settings.voice.loadError": "Could not load voice settings.",

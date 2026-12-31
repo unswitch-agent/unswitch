@@ -1,0 +1,27 @@
+{
+  "name": "Vergütungsanalyse",
+  "description": "Analysiert Gehaltsbänder, Compa-Ratios, Marktposition und Vesting-Szenarien.",
+  "category": "Personalwesen",
+  "tags": [
+    "personal",
+    "vergütung",
+    "gehalt",
+    "beteiligung",
+    "gehaltsbänder",
+    "benchmarking",
+    "gesamtvergütung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Vergleicht die Gesamtvergütung aus Grundgehalt, Bonus, Beteiligung, Compa-Ratio und interner Fairness anhand Ihrer Bänder oder Marktdaten.",
+  "does": [
+    "Berechnet Compa-Ratio, Position im Band und jährliche Gesamtvergütung.",
+    "Modelliert Beteiligungen (RSUs oder Optionen) über Vesting-Pläne und Bewertungsszenarien.",
+    "Vergleicht Gehaltswünsche oder aktuelle Gehälter mit internen Bändern.",
+    "Gibt klare Vergleichstabellen im Chat oder als Excel aus."
+  ],
+  "examples": [
+    "Vergleiche diese zwei Senior-PM-Angebote mit Grundgehalt, Bonus und RSUs über 4 Jahre",
+    "Berechne Compa-Ratios aus dieser Gehalts-CSV und markiere Risiken der Gehaltsstauchung",
+    "Modelliere drei Optionsszenarien für eine Einstellung im Gründungsteam der Entwicklung"
+  ]
+}

@@ -10,7 +10,7 @@ import { LOCAL_SYNTHESIS } from "../../server/voice/config.mjs";
 import { deleteElevenLabsKey, withElevenLabsEnrollment } from "../../server/voice/elevenlabs.ts";
 import { finishRecording } from "../../server/voice/elevenlabs-recording.ts";
 import { recordWithElevenLabs } from "./elevenlabs.ts";
-import { detectPodcastLocale, prepareScript, recordPodcastLocally } from "./local.ts";
+import { detectPodcastLocale, isPodcastLocale, prepareScript, recordPodcastLocally } from "./local.ts";
 import { PODCAST_MANIFEST, podcastInstructions } from "./manifest.ts";
 import { cleanPerformedText, cleanSpokenText } from "./sanitize.ts";
 import { currentQuality, podcastVoice } from "./settings.ts";
@@ -28,7 +28,7 @@ function reviewedScript(args: Record<string, unknown>, defaultLocale: string, qu
       }
       explicitLanguage = args.language.trim();
     } else {
-      if (args.language !== "en" && args.language !== "pt-BR") throw new Error("Choose English or Portuguese.");
+      if (typeof args.language !== "string" || !isPodcastLocale(args.language)) throw new Error("Choose English, French, German, Italian, Portuguese or Spanish.");
       explicitLanguage = args.language;
     }
   }
@@ -88,7 +88,7 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
         language: opt(
           str({
             description:
-              'Language code of the script: "en" or "pt-BR" for standard local voices, or any BCP-47 language code (e.g. "es", "fr") in hyper-realistic ElevenLabs mode.',
+              'Language code of the script: "en", "pt-BR", "fr", "de", "it" or "es" for standard local voices, or any BCP-47 language code (e.g. "nl") in hyper-realistic ElevenLabs mode.',
           }),
         ),
         turns: arr(

@@ -1,0 +1,18 @@
+{
+  "name": "Podcast",
+  "description": "Trasforma qualsiasi contenuto in una vivace conversazione audio a due voci da ascoltare.",
+  "category": "Audio",
+  "about": "Trasforma articoli, note o email non lette in un episodio audio a due voci, registrato in locale o con ElevenLabs.",
+  "does": [
+    "Legge testo incollato, file, cartelle condivise o app connesse che consenti.",
+    "Scrive una conversazione vivace a due voci basata sulle tue fonti.",
+    "Segnala ciò che non è stato possibile leggere nella fonte.",
+    "Produce audio da ascoltare e scaricare (circa 5 minuti per impostazione predefinita)."
+  ],
+  "examples": [
+    "Fai un podcast su questo articolo",
+    "Trasforma le mie email non lette in un podcast di cinque minuti",
+    "Spiega questo report in una conversazione di dieci minuti per un pubblico generico"
+  ],
+  "adds": "Permette all’assistente di registrare podcast in locale o con la tua chiave ElevenLabs."
+}

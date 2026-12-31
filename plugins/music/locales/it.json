@@ -1,0 +1,25 @@
+{
+  "name": "Generatore di musica",
+  "description": "Crea canzoni originali o brani strumentali da qualsiasi richiesta o fonte con ElevenLabs Music.",
+  "category": "Audio",
+  "tags": [
+    "musica",
+    "canzone",
+    "testo",
+    "audio",
+    "elevenlabs"
+  ],
+  "about": "Scrive testi e stili musicali originali, o indicazioni strumentali, e compone MP3 di qualità da studio con la tua chiave API ElevenLabs condivisa (serve un piano ElevenLabs a pagamento).",
+  "does": [
+    "Legge testo incollato, allegati, cartelle condivise o app connesse che consenti.",
+    "Trasforma appunti, brief o idee in canzoni originali facili da ricordare.",
+    "Compone MP3 cantati o strumentali con ElevenLabs Music.",
+    "Produce audio da ascoltare e scaricare, con stile e testo."
+  ],
+  "examples": [
+    "Scrivi una canzone allegra per studiare che riassuma questi appunti",
+    "Componi una calda bossa nova sulla settimana che mi aspetta",
+    "Crea un brano lo-fi strumentale di 60 secondi per concentrarmi"
+  ],
+  "adds": "Permette all’assistente di comporre canzoni e brani strumentali originali con la tua chiave ElevenLabs condivisa."
+}

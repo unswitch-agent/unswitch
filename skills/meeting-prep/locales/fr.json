@@ -1,0 +1,24 @@
+{
+  "name": "Préparation de réunion",
+  "description": "Rédige un brief d’une page avant une réunion à partir de l’invitation, des échanges récents et des fichiers liés.",
+  "category": "Productivité et communication",
+  "tags": [
+    "agenda",
+    "réunion",
+    "synthèse",
+    "préparation",
+    "ordre-du-jour"
+  ],
+  "about": "Une page pour arriver en réunion en sachant de quoi il s’agit. Elle réunit l’invitation, les e-mails récents avec les participants et les fichiers partagés, et finit par les questions ouvertes.",
+  "does": [
+    "Trouve la réunion dans votre agenda et lit l’invitation et ses participants.",
+    "Cherche les échanges récents avec ces personnes sur le même sujet.",
+    "Rédige le brief : but, participants, derniers échanges, décisions et questions ouvertes.",
+    "L’enregistre en document s’il dépasse quelques lignes."
+  ],
+  "examples": [
+    "Prépare-moi pour ma réunion de 14 h",
+    "Fais-moi un point sur l’appel de demain avec le client",
+    "Que dois-je savoir avant la revue de budget ?"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Analisi degli scostamenti",
+  "description": "Scompone gli scostamenti tra budget, consuntivo e periodi in prezzo, volume, mix, organico e costi operativi.",
+  "category": "Finanza e contabilità",
+  "tags": [
+    "finanza",
+    "scostamento",
+    "budget",
+    "consuntivo",
+    "fp&a",
+    "cascata",
+    "margini"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Suddivide scostamenti di ricavi, margini, organico e costi in cause quantificate, con soglie di rilevanza e commento per la direzione.",
+  "does": [
+    "Scompone ricavi e costi in effetti prezzo, volume, tasso e mix.",
+    "Separa organico, retribuzioni, tempi e uscite.",
+    "Applica soglie per evidenziare ciò che spiega davvero lo scarto.",
+    "Scrive un commento conciso e, se serve, una cascata o un foglio."
+  ],
+  "examples": [
+    "Analizza lo scostamento dei costi operativi Q3 da questo foglio",
+    "Scomponi il calo del margine lordo del mese in prezzo, volume e mix",
+    "Spiega alla direzione perché i ricavi hanno superato la previsione dell’8%"
+  ]
+}

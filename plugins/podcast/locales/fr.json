@@ -1,0 +1,18 @@
+{
+  "name": "Podcast",
+  "description": "Transforme tout contenu en conversation audio animée à deux voix, à écouter.",
+  "category": "Audio",
+  "about": "Transforme articles, notes ou e-mails non lus en épisode audio à deux voix, enregistré en local ou avec ElevenLabs.",
+  "does": [
+    "Lit texte collé, fichiers, dossiers partagés ou applications connectées que vous autorisez.",
+    "Écrit une conversation vivante à deux voix fondée sur vos sources.",
+    "Signale ce qui n’a pas pu être lu dans la source.",
+    "Fournit l’audio à écouter et télécharger (environ 5 minutes par défaut)."
+  ],
+  "examples": [
+    "Fais un podcast sur cet article",
+    "Transforme mes e-mails non lus en podcast de cinq minutes",
+    "Explique ce rapport en dix minutes de conversation pour le grand public"
+  ],
+  "adds": "Permet à l’assistant d’enregistrer des podcasts en local ou avec votre clé ElevenLabs."
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Preparazione di scritture contabili",
+  "description": "Prepara scritture bilanciate per ratei, risconti, ammortamenti, stipendi e rettifiche dei ricavi, con documentazione.",
+  "category": "Finanza e contabilità",
+  "tags": [
+    "finanza",
+    "scrittura-contabile",
+    "ratei",
+    "ammortamento",
+    "risconti",
+    "contabilità",
+    "dare",
+    "avere"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Scrive dare, avere, indicatori di storno e motivazioni pronte per la revisione, per scritture ricorrenti e di fine periodo.",
+  "does": [
+    "Scrive registrazioni bilanciate per ratei, risconti, ammortamenti e stipendi.",
+    "Verifica dare uguale ad avere, date e storni automatici.",
+    "Documenta ipotesi e prove per l’approvazione.",
+    "Esporta le scritture in tabelle Markdown o Excel con create_spreadsheet."
+  ],
+  "examples": [
+    "Prepara la scrittura mensile per il software prepagato da questo prospetto",
+    "Scrivi un rateo di 18.500 $ per spese legali non fatturate del Q3",
+    "Calcola l’ammortamento lineare mensile e crea la scrittura"
+  ]
+}

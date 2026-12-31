@@ -155,6 +155,9 @@ describe("broker spawn policy", () => {
       "the worker's model, dtype, and folder are broker-pinned",
     );
     noSecrets(out.env);
+    const supertonic = sanitizeSpawnProfile({ kind: "ml-worker", workerPath: path.resolve("server/voice/supertonic-worker.mjs"), configJson: JSON.stringify({ model: "m", cacheDir: "/", extra: 1 }), cacheDir: models }, ctx);
+    assert.equal(supertonic.kind, "ml-worker");
+    if (supertonic.kind === "ml-worker") assert.deepEqual(JSON.parse(supertonic.configJson), { cacheDir: models, model: "Supertone/supertonic-3" });
 
     refused({ kind: "ml-worker", workerPath: voice, configJson: "{}", cacheDir: models, offline: false }, /offline confinement/);
     refused({ kind: "ml-worker", workerPath: "/tmp/evil.mjs", configJson: "{}", cacheDir: models, offline: true }, /own voice and memory/);

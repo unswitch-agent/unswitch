@@ -1,0 +1,28 @@
+{
+  "name": "Proposte e gare d’appalto",
+  "description": "Trasforma appunti, trascrizioni o requisiti di gara in una proposta strutturata, delimitata e con prezzi.",
+  "category": "Piccole imprese",
+  "tags": [
+    "piccole-imprese",
+    "proposta",
+    "gara",
+    "preventivo",
+    "prezzi",
+    "ambito",
+    "bando",
+    "vendite"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Converte appunti confusi o bandi formali in una proposta convincente e chiara: sintesi, ambito, risultati, esclusioni, tempi e prezzi trasparenti.",
+  "does": [
+    "Ricava obiettivi, vincoli, risultati e criteri di valutazione.",
+    "Valuta in fretta se partecipare e mappa i requisiti obbligatori.",
+    "Struttura ambito, ipotesi, scadenze di pagamento e fasce di prezzo.",
+    "Genera una proposta Word o PDF con create_document."
+  ],
+  "examples": [
+    "Trasforma questi appunti in una proposta con tre fasce di prezzo",
+    "Leggi questo bando PDF, mappa i requisiti obbligatori e prepara lo schema di risposta",
+    "Crea una proposta PDF con tappe, esclusioni e condizioni di pagamento"
+  ]
+}

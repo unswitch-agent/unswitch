@@ -1,0 +1,28 @@
+{
+  "name": "Vom Ablauf zur Fähigkeit",
+  "description": "Speichert, was ein Chat getan hat, als wiederverwendbare Fähigkeit oder baut einen Fähigkeitenordner mit Leitfäden.",
+  "category": "Allgemein",
+  "tags": [
+    "ablauf",
+    "fähigkeit",
+    "fähigkeiten-ersteller",
+    "eigene-fähigkeit",
+    "vorlage",
+    "automatisierung",
+    "wiederverwendbar",
+    "produktivität"
+  ],
+  "attribution": "Basiert auf Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Öffnet eine Prüfung, in der Sie eine aus diesem Chat geschriebene Fähigkeit lesen, ändern und genehmigen. Braucht der Ablauf eigene Leitfäden, plant er mit Ihnen einen Ordner.",
+  "does": [
+    "Öffnet die Prüfung einer aus diesem Chat geschriebenen Fähigkeit, die Sie am Bildschirm genehmigen",
+    "Plant mit Ihnen einen Ordner, wenn Checklisten, Vorlagen oder Leitfäden nötig sind",
+    "Prüft vorhandene Fähigkeiten und Verbindungen, um Doppeltes zu vermeiden",
+    "Liefert kopierfertige SKILL.md und Dateien mit sicheren Speicherschritten"
+  ],
+  "examples": [
+    "Speichere diesen Chat als Fähigkeit",
+    "Mach aus diesem Recherche- und Zusammenfassungsablauf eine eigene Fähigkeit",
+    "Hilf mir, eine Fähigkeit mit Checkliste und Vorlage für den Wochenbericht zu entwerfen"
+  ]
+}

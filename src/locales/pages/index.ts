@@ -5,6 +5,10 @@ import { type PageWords, pagesEn } from "./en.ts";
 const loaders = {
   en: async () => pagesEn,
   bg: async () => (await import("./bg.ts")).pagesBg,
+  fr: async () => (await import("./fr.ts")).pagesFr,
+  de: async () => (await import("./de.ts")).pagesDe,
+  it: async () => (await import("./it.ts")).pagesIt,
+  es: async () => (await import("./es.ts")).pagesEs,
   "pt-BR": async () => (await import("./pt-BR.ts")).pagesPtBR,
 } satisfies Record<Locale, () => Promise<PageWords>>;
 

@@ -1,0 +1,28 @@
+{
+  "name": "Fábrica de temas",
+  "description": "Aplica 10 paletas y combinaciones de fuentes profesionales (o un tema propio) a diapositivas, documentos, gráficos y HTML.",
+  "category": "Documentos y diseño",
+  "tags": [
+    "tema",
+    "colores",
+    "paleta",
+    "tipografía",
+    "fuentes",
+    "estilo",
+    "diseño",
+    "diapositivas"
+  ],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Ofrece 10 temas listos con paletas hexadecimales, fuentes y consejos de público, y un proceso para crear uno a medida.",
+  "does": [
+    "Presenta 10 temas con su ambiente y usos ideales.",
+    "Da colores exactos y fuentes combinadas para títulos y texto.",
+    "Aplica el tema elegido en todo, con buen contraste.",
+    "Crea un tema propio si ninguno encaja."
+  ],
+  "examples": [
+    "Sugiere tres temas para la presentación del T4 y aplica el que elija",
+    "Aplica el tema Ocean Depths a esta página HTML",
+    "Crea paleta y fuentes para una marca de café sostenible"
+  ]
+}

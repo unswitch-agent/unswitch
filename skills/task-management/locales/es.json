@@ -1,0 +1,29 @@
+{
+  "name": "Tareas y listas de pendientes",
+  "description": "Escribe, ordena y reorganiza listas en el formato que lee la página Tareas, y convierte correos, eventos y notas en tareas.",
+  "category": "Productividad y comunicación",
+  "tags": [
+    "tareas",
+    "pendientes",
+    "lista",
+    "vencimientos",
+    "compromisos",
+    "acciones",
+    "seguimientos",
+    "notas"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Enseña al asistente el formato que entienden Tareas, Notas y Obsidian, para que cada tarea aparezca con fecha, grupo y estado. También convierte listas existentes y encuentra tareas en correo, calendario y notas.",
+  "does": [
+    "Escribe tareas como casillas con fechas y grupos, en la nota que muestra la página Tareas.",
+    "Ofrece ordenar listas sin casillas ni fechas y muestra la versión nueva antes de cambiar la nota.",
+    "Encuentra compromisos y peticiones en correos, eventos y notas, y añade los que elijas.",
+    "Enlaza una tarea con su correo de origen, para que Tareas pueda abrirlo.",
+    "Dice qué va tarde, qué vence y a quién esperas."
+  ],
+  "examples": [
+    "¿Qué tengo hoy y qué estoy esperando?",
+    "Ordena mi nota de pendientes para que funcione en la página Tareas",
+    "Busca tareas en los correos de esta semana y añade las que elija"
+  ]
+}

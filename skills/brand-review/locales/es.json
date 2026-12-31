@@ -1,0 +1,27 @@
+{
+  "name": "Revisión de la voz de marca",
+  "description": "Contrasta borradores con la voz de marca, la guía de estilo y los mensajes clave, y señala desvíos con ediciones de antes y después.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "marca",
+    "voz",
+    "guía-de-estilo",
+    "edición",
+    "textos",
+    "revisión"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Compara borradores de marketing, textos web o anuncios con tus pautas de marca (de Notas, documentos compartidos o reglas pegadas) y da las líneas reescritas.",
+  "does": [
+    "Evalúa tono, vocabulario, claridad, encaje con el público y términos prohibidos según tu guía de marca.",
+    "Ordena los desvíos por gravedad (imprescindible o detalle) para revisar rápido.",
+    "Da reescrituras concretas de antes y después en lugar de críticas abstractas.",
+    "Entrega una versión revisada lista para publicar."
+  ],
+  "examples": [
+    "Revisa este anuncio de producto con la guía de marca de mis Notas",
+    "Ajusta el texto de esta landing para que suene seguro y sencillo, sin palabras de moda",
+    "Revisa que estos cinco correos de bienvenida usen un tono y términos coherentes"
+  ]
+}

@@ -1,4 +1,4 @@
-// Turns English and Bulgarian sentences into text with tinyasr, inside the offline voice worker.
+// Turns English, Bulgarian, French and German sentences into text with tinyasr, inside the offline voice worker.
 // scripts/build-tinyasr.mjs builds tinyasr.wasm.
 
 import { createHash } from "node:crypto";

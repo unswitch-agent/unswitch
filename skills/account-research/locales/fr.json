@@ -1,0 +1,26 @@
+{
+  "name": "Recherche de comptes et prospects",
+  "description": "Étudie une entreprise et ses contacts clés : modèle, actualités, priorités probables, adéquation à l’ICP et angles d’approche.",
+  "category": "Ventes",
+  "tags": [
+    "ventes",
+    "recherche",
+    "prospection",
+    "compte",
+    "icp",
+    "entreprise"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Combine la recherche web publique avec vos notes, fichiers ou contextes CRM/e-mail connectés pour produire un dossier concis et sourcé avant une prise de contact ou une réunion.",
+  "does": [
+    "Résume le modèle économique, la taille, les actualités, les recrutements et les priorités stratégiques.",
+    "Évalue honnêtement l’adéquation à l’ICP et relie les difficultés probables à vos arguments de valeur.",
+    "Présente les contacts clés et propose des entrées en matière personnalisées.",
+    "Cite de vraies sources et dit clairement quand une information n’a pas été trouvée."
+  ],
+  "examples": [
+    "Étudie Acme Logistics et dis-moi si elle correspond à notre ICP et quelles sont ses priorités",
+    "Prépare un dossier d’une page sur la direction des opérations avant ma prise de contact",
+    "Résume les actualités, levées de fonds et lancements de ces trois comptes cibles"
+  ]
+}

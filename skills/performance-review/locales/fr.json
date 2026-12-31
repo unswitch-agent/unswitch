@@ -1,0 +1,26 @@
+{
+  "name": "Évaluations de performance",
+  "description": "Structure autoévaluations, évaluations de responsables, retours utiles et synthèses de calibrage fondées sur un impact précis.",
+  "category": "Ressources humaines",
+  "tags": [
+    "rh",
+    "performance",
+    "évaluation",
+    "retour",
+    "calibrage",
+    "management"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Aide employés et responsables à transformer réalisations, notes de projet et avis de collègues en évaluations claires, précises et équilibrées.",
+  "does": [
+    "Structure l’autoévaluation autour de résultats concrets et mesurables.",
+    "Rédige des évaluations équilibrées : forces, progrès et objectifs du semestre.",
+    "Repère adjectifs vagues, biais de récence et affirmations sans preuve.",
+    "Prépare des dossiers de calibrage concis pour l’équipe."
+  ],
+  "examples": [
+    "Aide-moi à transformer ces points en autoévaluation annuelle claire",
+    "Rédige une évaluation constructive : bons résultats, mais délégation à améliorer",
+    "Crée un modèle de synthèse de calibrage pour cinq ingénieurs"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Lienzos visuales y mapas mentales",
+  "description": "Crea y edita tableros JSON Canvas para Obsidian y carpetas compartidas, o mapas mentales y esquemas para las Notas integradas.",
+  "category": "Notas y conocimiento",
+  "tags": [
+    "canvas",
+    "json-canvas",
+    "mapa-mental",
+    "diagrama-de-flujo",
+    "diagrama",
+    "obsidian",
+    "notas",
+    "visual"
+  ],
+  "attribution": "Adaptado de Obsidian Skills by Steph Ango (MIT)",
+  "about": "Escribe archivos JSON Canvas 1.0 (.canvas) válidos con nodos, grupos y conexiones en una bóveda de Obsidian o carpeta editable, y con las Notas integradas usa mapas mentales en Markdown o gráficos.",
+  "does": [
+    "Crea archivos .canvas válidos con ID hexadecimales únicos de 16 caracteres, espaciado, grupos y conexiones verificadas.",
+    "Cumple las reglas de seguridad de Unswitch (solo nodos de texto, archivo y grupo; sin enlaces externos ni scripts).",
+    "Para las Notas integradas crea mapas mentales en Markdown con notes_write (y show_visual si está activo).",
+    "Valida estructura JSON, escapes y coordenadas antes de escribir."
+  ],
+  "examples": [
+    "Crea un mapa mental .canvas del lanzamiento del T3 en mi bóveda de Obsidian",
+    "Dibuja nuestro flujo de bienvenida al producto y guarda un esquema en mis Notas integradas",
+    "Añade un grupo de hito nuevo y nodos conectados a mi Roadmap.canvas"
+  ]
+}

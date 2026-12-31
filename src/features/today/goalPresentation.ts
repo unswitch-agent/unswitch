@@ -1,6 +1,6 @@
 import type { BackgroundGoal } from "@shared/types";
 
-const NEXT_STEP_PREFIX_RE = /^(?:next step|next|próximo passo|proximo passo|следваща стъпка|remaining|waiting on)\s*:\s*(.+)$/i;
+const NEXT_STEP_PREFIX_RE = /^(?:next step|next|próximo passo|proximo passo|следваща стъпка|étape suivante|prochaine étape|nächster schritt|prossimo passo|passaggio successivo|siguiente paso|próximo paso|remaining|waiting on)\s*:\s*(.+)$/i;
 
 function singleLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();

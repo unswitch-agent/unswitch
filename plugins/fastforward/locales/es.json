@@ -1,0 +1,18 @@
+{
+  "name": "Computer Use y Fast-Forward",
+  "description": "Maneja apps abiertas (experimental), o muestra una tarea en pantalla para que el asistente redacte la petición.",
+  "category": "Escritorio",
+  "about": "Activa el control del escritorio (Esc para detenerlo cuando quieras), la captura Fast-Forward de pantalla a petición o las sugerencias en línea de macOS.",
+  "does": [
+    "Usa apps abiertas en macOS, Windows y Linux. Elige Solo lectura, Preguntar por defecto o Control total. Las acciones sensibles pueden preguntar igualmente.",
+    "Captura el contexto de las ventanas abiertas con Fast-Forward (Opción derecha en macOS, Alt+Mayús+F en todo Windows, Alt+Mayús+F en Unswitch en Linux), o Esc para detener.",
+    "Sugiere, si quieres, cómo seguir el texto en línea en macOS (Opción+Derecha para aceptar).",
+    "Bloquea terminales, ejecutores de scripts, gestores de contraseñas, diálogos de seguridad y la propia interfaz de Unswitch."
+  ],
+  "examples": [
+    "Usa Fast-Forward con un PDF y un formulario abiertos (Opción derecha en macOS, Alt+Mayús+F en Windows/Linux) para redactar la petición de traspaso de datos",
+    "Mira mi ventana del navegador y rellena los campos de envío de la página actual",
+    "Haz una captura de la app en primer plano con las contraseñas ocultas y explica qué falló en ese diálogo"
+  ],
+  "adds": "Añade control del escritorio, captura Fast-Forward de pantalla a petición y sugerencias de escritura opcionales en macOS."
+}

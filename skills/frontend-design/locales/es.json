@@ -1,0 +1,28 @@
+{
+  "name": "Diseño de interfaces",
+  "description": "Crea interfaces distintivas y pensadas, con colores, tipografía, estructura y textos UX claros.",
+  "category": "Documentos y diseño",
+  "tags": [
+    "interfaz",
+    "frontend",
+    "diseño",
+    "css",
+    "web",
+    "tipografía",
+    "maquetación",
+    "ux"
+  ],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Guía la dirección estética, tipografía, sobriedad y textos de interfaz en webs, landings, paneles y maquetas.",
+  "does": [
+    "Basa cada diseño en el tema, el público y el objetivo reales.",
+    "Planifica un sistema compacto (4–6 colores, escala tipográfica, idea de estructura) y lo critica antes de programar.",
+    "Evita clichés genéricos (tarjetas idénticas, antetítulos en MAYÚSCULAS, degradados gratuitos).",
+    "Construye interfaces adaptables y accesibles con textos claros y activos."
+  ],
+  "examples": [
+    "Diseña una landing limpia y distintiva para nuestra panadería local",
+    "Ayúdame a planificar tipografía, colores y estructura de un panel de analítica",
+    "Critica esta maqueta y sugiere mejoras concretas de jerarquía y textos"
+  ]
+}

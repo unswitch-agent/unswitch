@@ -1,0 +1,26 @@
+{
+  "name": "Gestione della chiusura mensile",
+  "description": "Pianifica e segue la chiusura mensile con sequenza delle attività, dipendenze, responsabili e avvisi sui blocchi.",
+  "category": "Finanza e contabilità",
+  "tags": [
+    "finanza",
+    "chiusura",
+    "fine-mese",
+    "contabilità",
+    "checklist",
+    "calendario"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Organizza la chiusura dai cut-off iniziali a riconciliazioni, analisi degli scostamenti e approvazione finale, senza dimenticare nulla.",
+  "does": [
+    "Crea un calendario giorno per giorno (da G-2 a G+5 e oltre) con responsabili e dipendenze.",
+    "Segue i blocchi critici su fornitori, clienti, stipendi, ratei e riconciliazioni.",
+    "Riassume l’avanzamento e segnala presto le dipendenze in ritardo.",
+    "Si adatta al tuo sistema attuale in Note, fogli o strumenti collegati."
+  ],
+  "examples": [
+    "Crea una checklist di chiusura in 5 giorni lavorativi per un’azienda SaaS di 40 persone",
+    "Leggi le note sulla chiusura e segnala cosa blocca l’approvazione",
+    "Trasforma queste attività in un foglio Excel ordinato per dipendenze"
+  ]
+}

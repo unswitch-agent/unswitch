@@ -1,0 +1,28 @@
+{
+  "name": "Excel-Tabellen (.xlsx)",
+  "description": "Erstellt, bereinigt, analysiert und modelliert Excel-Tabellen (.xlsx) und CSV/TSV mit solider Struktur, Formeln und Zahlenformaten.",
+  "category": "Dokumente und Design",
+  "tags": [
+    "excel",
+    "xlsx",
+    "tabelle",
+    "csv",
+    "tsv",
+    "finanzmodell",
+    "formeln",
+    "office"
+  ],
+  "attribution": "Basiert auf Anthropic Skills (Apache 2.0)",
+  "about": "Leitet Tabellenerstellung, Datenbereinigung, Analyse und Finanzmodelle an und verbindet den integrierten Excel-Generator mit isolierter Python-Analyse (openpyxl/pandas).",
+  "does": [
+    "Erstellt Mappen mit bearbeitbaren Eingaben, Formeln und formatierten Prozenten, Beträgen und Daten.",
+    "Liest, bereinigt, gleicht ab und analysiert .xlsx-, .csv- und .tsv-Dateien in der Sandbox.",
+    "Nutzt klare Regeln: getrennte Annahmen, einheitliche Formeln, Einheiten und keine Formelfehler.",
+    "Bewahrt die Konventionen vorhandener Mappen."
+  ],
+  "examples": [
+    "Erstelle eine Excel-Tabelle zum Vergleich dieser vier Cloud-Anbieter",
+    "Bereinige und fasse die Verkaufs-CSV in meinem freigegebenen Ordner zusammen",
+    "Erstelle ein Excel-Budget, das Prozente je Kategorie neu berechnet, wenn ich einen Betrag ändere"
+  ]
+}

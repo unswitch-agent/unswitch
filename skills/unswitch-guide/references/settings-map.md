@@ -1,4 +1,4 @@
-# Unswitch UI & Settings Map (en / pt-BR / bg)
+# Unswitch UI & Settings Map (en / pt-BR / bg / fr / de / it / es)
 
 Use these exact screen, section, and button names when guiding the user. Always reply in the user's interface language unless they ask in another language.
 
@@ -35,6 +35,47 @@ Use **Настройки → Облик → Език → Български** to
 | Settings | Настройки | | |
 
 In **Връзки**, distinguish **Първо питане** (Ask first) from **Винаги с доверие** (Always trust). A spoken **Да** or **Не** decides only the current request. Local Bulgarian playback needs a Bulgarian voice installed on the device. Without one, read the prompt and the full review on screen.
+
+## French, German, Italian and Spanish navigation and Settings
+
+The language is under **Settings → Appearance → Language**: **Français**, **Deutsch**, **Italiano** or **Español**. It also sets the assistant’s default reply language. Address people as the interface does: *vous* in French, *Sie* in German, *tu* in Italian and *tú* in Spanish.
+
+| English | French | German | Italian | Spanish |
+| --- | --- | --- | --- | --- |
+| New chat | Nouvelle discussion | Neuer Chat | Nuova chat | Chat nuevo |
+| Search | Rechercher | Suchen | Cerca | Buscar |
+| Projects | Projets | Projekte | Progetti | Proyectos |
+| Start | Accueil | Start | Inizio | Inicio |
+| Calendar | Agenda | Kalender | Calendario | Calendario |
+| Tasks | Tâches | Aufgaben | Attività | Tareas |
+| Inbox | Boîte de réception | Posteingang | Posta in arrivo | Bandeja de entrada |
+| Scheduled tasks | Tâches planifiées | Geplante Aufgaben | Attività pianificate | Tareas programadas |
+| Memory | Mémoire | Gedächtnis | Memoria | Memoria |
+| Files | Fichiers | Dateien | File | Archivos |
+| Notes | Notes | Notizen | Note | Notas |
+| Canvas | Canevas | Canvas | Canvas | Lienzo |
+| Connections | Connexions | Verbindungen | Connessioni | Conexiones |
+| Skills & Plugins | Compétences et plugins | Fähigkeiten und Plugins | Abilità e plugin | Habilidades y plugins |
+| Settings | Réglages | Einstellungen | Impostazioni | Ajustes |
+| Model | Modèle | Modell | Modello | Modelo |
+| Personality | Personnalité | Persönlichkeit | Personalità | Personalidad |
+| Notes & To-Dos | Notes et tâches | Notizen und Aufgaben | Note e cose da fare | Notas y tareas |
+| Voice | Voix | Stimme | Voce | Voz |
+| Appearance | Apparence | Darstellung | Aspetto | Apariencia |
+| Language | Langue | Sprache | Lingua | Idioma |
+| This computer | Cet ordinateur | Dieser Computer | Questo computer | Este equipo |
+| Privacy and security | Confidentialité et sécurité | Datenschutz und Sicherheit | Privacy e sicurezza | Privacidad y seguridad |
+| Help | Aide | Hilfe | Aiuto | Ayuda |
+| Advanced | Avancé | Erweitert | Avanzate | Avanzado |
+| Ask first | Demander d’abord | Erst fragen | Chiedi prima | Preguntar primero |
+| Always trust | Toujours faire confiance | Immer vertrauen | Fidati sempre | Confiar siempre |
+| Open menu | Ouvrir le menu | Menü öffnen | Apri menu | Abrir menú |
+| Keep the menu open | Garder le menu ouvert | Menü geöffnet lassen | Tieni aperto il menu | Mantener el menú abierto |
+| Hide menu | Masquer le menu | Menü ausblenden | Nascondi menu | Ocultar menú |
+| Check now | Vérifier maintenant | Jetzt prüfen | Controlla ora | Revisar ahora |
+| New goal | Nouvel objectif | Neues Ziel | Nuovo obiettivo | Objetivo nuevo |
+
+A spoken **Oui**, **Ja**, **Sì** or **Sí** approves only the current request, and **Non**, **Nein** or **No** declines it. Each of the four languages has a local voice, a woman or a man, which Voice Mode offers to download once (about 400 MB). Its license has rules of use, shown beside **Download**.
 
 ## Menu
 
@@ -145,9 +186,9 @@ Section names run across the top. Swipe, use the arrow keys or press a name. **A
    - Switch notes workspace between Unswitch built-in Notes and an Obsidian vault folder. Notion is no longer a place for notes; someone who had chosen it now has built-in Notes, and their Notion pages are untouched.
    - If a vault is unavailable, check that its folder is accessible on this computer. Select **Reconnect vault** and confirm the folder on the host if prompted. Settings shows whether Unswitch could read the folder. Use **Change vault** if it moved.
 6. **Voice** (`Voz`)
-   - Choose local **Kokoro** voices or **ElevenLabs** streaming voices, set voice ID/API key (automatically shared with **Podcast**, **Standup Comedy**, and **Music Generator**), preview voice, and configure ElevenLabs **Sensitive data check**.
+   - Choose the **Local voice** or **ElevenLabs** streaming voices, set voice ID/API key (automatically shared with **Podcast**, **Standup Comedy**, and **Music Generator**), preview voice, and configure ElevenLabs **Sensitive data check**.
    - **Model for new voice chats** (`Modelo para novas conversas por voz`, bg `Модел за нови гласови чатове`): **Same as other chats** (`O mesmo das outras conversas`, bg `Същият като в другите чатове`) or a quick model at low effort, such as **Gemini Helium, low effort** (`Gemini Helium, esforço baixo`, bg `Gemini Helium, ниско усилие`). It comes from the provider of your default model where that one has a quick model. It is there once a provider with a quick model is connected. Chats that exist keep their model.
-   - **Spoken language** follows the interface by default. Speech becomes text on this computer: tinyasr hears English and Bulgarian sentences, Whisper hears Portuguese, other languages and answers to approval cards. Someone who used voice before tinyasr was added is asked once to download about 73 MB more. The local Kokoro voices and standard podcast voices support English and Brazilian Portuguese. For other languages, local playback uses a matching offline device voice when available. Otherwise read the text on screen.
+   - **Spoken language** follows the interface by default. Speech becomes text on this computer: tinyasr hears English, Bulgarian, French and German sentences, Whisper hears Portuguese, Spanish, Italian, other languages and answers to approval cards. After an update that adds languages or voices, Voice Mode asks once to download what is missing. The local voices and standard podcasts support English, Brazilian Portuguese, French, German, Italian and Spanish. For other languages, such as Bulgarian, local playback uses a matching offline device voice when available. Otherwise read the text on screen.
    - **Voice Mode** (`Voz`, bg `Глас`) fills the window in a chat and is a bar at the bottom of any other page. **Shrink to a bar** (`Reduzir a uma barra`, bg `Свиване в лента`) and **Fill the window** (`Ocupar a janela`, bg `На целия прозорец`) switch between them.
 7. **Appearance** (`Aparência`)
    - **Theme** (`Tema`, bg `Тема`; below), **Light or dark** (`Claro ou escuro`, bg `Светла или тъмна`: System / Light / Dark), **Theme color** (below), **Text size** (Small / Default / Large), **Language** (`Idioma`), and display name. Choose the interface language here or during Setup. It also sets the default language for replies, skills and plugins.

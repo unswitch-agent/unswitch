@@ -1,0 +1,24 @@
+{
+  "name": "Bilan de la semaine",
+  "description": "Résume la semaine (e-mails, agenda, notes) et propose les priorités de la suivante.",
+  "category": "Productivité et communication",
+  "tags": [
+    "planification",
+    "hebdomadaire",
+    "bilan",
+    "priorités",
+    "agenda"
+  ],
+  "about": "Un court regard en arrière et en avant, comme un vendredi après-midi. Lit votre agenda et vos e-mails et en tire ce qui est fait, ce qui reste ouvert et par quoi commencer la semaine prochaine.",
+  "does": [
+    "Lit l’agenda de la semaine et les échanges où vous étiez actif.",
+    "Liste ce qui est fini, encore ouvert ou repoussé.",
+    "Regarde la semaine suivante et signale conflits et jours sans temps libre.",
+    "Propose trois à cinq priorités, à modifier."
+  ],
+  "examples": [
+    "Fais mon bilan de la semaine",
+    "Qu’ai-je fini cette semaine, et que reste-t-il ?",
+    "Planifie la semaine prochaine avec ce qui reste de celle-ci"
+  ]
+}

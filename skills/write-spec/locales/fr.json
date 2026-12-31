@@ -1,0 +1,27 @@
+{
+  "name": "Spécifications et PRD",
+  "description": "Rédige des PRD nets : problème, objectifs, hors périmètre, récits utilisateur, niveaux P0/P1/P2 et mesures.",
+  "category": "Gestion de produit",
+  "tags": [
+    "produit",
+    "prd",
+    "spécification",
+    "exigences",
+    "récits-utilisateur",
+    "fonction",
+    "pm"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforme un problème, une demande ou une idée en PRD clair, prêt pour l’ingénierie, avec périmètre, critères d’acceptation et résultats mesurables.",
+  "does": [
+    "Clarifie d’emblée problème, profils visés et hors périmètre.",
+    "Répartit en indispensable (P0), souhaitable (P1) et futur (P2), avec critères.",
+    "Définit mesures de succès, cas limites et questions ouvertes.",
+    "S’exporte en note ou en document Word/PDF."
+  ],
+  "examples": [
+    "Écris un PRD pour des dossiers d’équipe avec droits par rôle",
+    "Transforme ces demandes clients en spécification avec P0/P1",
+    "Aide-moi à définir objectifs, hors périmètre et critères pour l’import CSV"
+  ]
+}

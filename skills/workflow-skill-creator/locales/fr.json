@@ -1,0 +1,28 @@
+{
+  "name": "D’une discussion à une compétence",
+  "description": "Enregistre ce qu’a fait une discussion comme compétence à relancer, ou crée un dossier de compétence avec des guides.",
+  "category": "Général",
+  "tags": [
+    "processus",
+    "compétence",
+    "créateur-de-compétences",
+    "personnalisé",
+    "modèle",
+    "automatisation",
+    "réutilisable",
+    "productivité"
+  ],
+  "attribution": "Adapté de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Ouvre une vérification où vous lisez, modifiez et approuvez une compétence écrite depuis cette discussion. Si le processus exige ses propres guides, il prépare un dossier avec vous.",
+  "does": [
+    "Ouvre la vérification d’une compétence écrite depuis cette discussion, à approuver à l’écran",
+    "Prépare un dossier avec vous si le processus exige listes, modèles ou guides",
+    "Vérifie compétences et connexions existantes pour ne pas faire de doublon",
+    "Fournit SKILL.md et fichiers prêts à copier, avec étapes d’enregistrement sûres"
+  ],
+  "examples": [
+    "Enregistre cette discussion comme compétence",
+    "Fais de ce processus de recherche et résumé une compétence Unswitch",
+    "Aide-moi à concevoir une compétence avec liste et modèle pour le rapport hebdomadaire"
+  ]
+}

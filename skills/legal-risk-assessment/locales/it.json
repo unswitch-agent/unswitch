@@ -1,0 +1,26 @@
+{
+  "name": "Valutazione dei rischi legali",
+  "description": "Valuta l’esposizione legale con una matrice gravità per probabilità, contromisure chiare e percorsi di escalation.",
+  "category": "Legale e conformità",
+  "tags": [
+    "legale",
+    "rischio",
+    "matrice",
+    "escalation",
+    "governance",
+    "esposizione"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Offre uno schema 5×5 ripetibile per classificare i rischi legali, quantificare l’esposizione e documentare le opzioni per direzione e legali.",
+  "does": [
+    "Valuta probabilità e gravità finanziaria, normativa, operativa e reputazionale.",
+    "Classifica in rischio basso, medio, alto o critico con criteri di escalation.",
+    "Propone contromisure concrete (contratto, tecnica, procedura o assicurazione).",
+    "Produce un memo sui rischi per la direzione o legali esterni."
+  ],
+  "examples": [
+    "Valuta il rischio di usare questa dipendenza GPL nella nostra app commerciale",
+    "Valuta l’esposizione di un lancio senza DPA firmato per un cliente pilota UE",
+    "Crea una matrice dei rischi per lanciare il marketplace in tre nuovi Paesi"
+  ]
+}

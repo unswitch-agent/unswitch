@@ -1,0 +1,27 @@
+{
+  "name": "Presentazioni PowerPoint (.pptx)",
+  "description": "Struttura, scrive, progetta ed estrae presentazioni PowerPoint (.pptx) con temi curati, layout ricchi e grafici.",
+  "category": "Documenti e design",
+  "tags": [
+    "powerpoint",
+    "pptx",
+    "potx",
+    "diapositive",
+    "presentazione",
+    "pitch",
+    "ufficio"
+  ],
+  "attribution": "Adattato da Anthropic Skills (Apache 2.0)",
+  "about": "Trasforma brief, relazioni o dati in presentazioni PowerPoint (.pptx) curate con temi, layout vari, grafici, tabelle, schede KPI e note, ed estrae contenuti da quelle esistenti.",
+  "does": [
+    "Crea presentazioni modificabili con create_presentation, con temi, grafici, tabelle e note.",
+    "Applica una struttura narrativa efficace (principio della piramide, un messaggio per diapositiva, inviti chiari).",
+    "Abbina palette, font sicuri e grafici con show_visual quando serve.",
+    "Legge testo, tabelle e note da file .pptx nella sandbox."
+  ],
+  "examples": [
+    "Trasforma questi risultati trimestrali in 8 diapositive curate",
+    "Crea un pitch del nuovo prodotto con il tema Midnight Executive",
+    "Estrai punti chiave e note dalla presentazione .pptx nella mia cartella condivisa"
+  ]
+}

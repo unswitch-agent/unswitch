@@ -1,0 +1,28 @@
+{
+  "name": "Préparation d’écritures comptables",
+  "description": "Prépare des écritures équilibrées (charges à payer, charges constatées d’avance, amortissements, paie, produits) avec justificatifs.",
+  "category": "Finance et comptabilité",
+  "tags": [
+    "finance",
+    "écriture-comptable",
+    "charges-à-payer",
+    "amortissement",
+    "prépayé",
+    "comptabilité",
+    "débits",
+    "crédits"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Rédige débits, crédits, indicateurs d’extourne et justifications prêtes pour l’audit, pour les écritures récurrentes ou de fin de période.",
+  "does": [
+    "Rédige des écritures équilibrées : charges à payer, étalement, amortissement et paie.",
+    "Vérifie l’égalité débit/crédit, les dates et les extournes automatiques.",
+    "Documente hypothèses et justificatifs pour la validation.",
+    "Exporte les écritures en tableaux Markdown ou Excel via create_spreadsheet."
+  ],
+  "examples": [
+    "Prépare l’écriture mensuelle d’étalement des logiciels prépayés à partir de ce tableau",
+    "Rédige une écriture de 18 500 $ pour des honoraires juridiques T3 non facturés",
+    "Calcule l’amortissement linéaire mensuel et prépare l’écriture"
+  ]
+}

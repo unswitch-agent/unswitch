@@ -1,0 +1,26 @@
+{
+  "name": "Smistamento NDA",
+  "description": "Esamina in fretta gli NDA ricevuti e li classifica VERDE (standard), GIALLO (da modificare) o ROSSO (gravi criticità).",
+  "category": "Legale e conformità",
+  "tags": [
+    "legale",
+    "nda",
+    "riservatezza",
+    "smistamento",
+    "accordo",
+    "non-divulgazione"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Controlla NDA reciproci e unilaterali: reciprocità, eccezioni, durata, trappole di non concorrenza o non sollecitazione e clausole residuali (non è consulenza legale).",
+  "does": [
+    "Controlla struttura, definizioni, eccezioni, durata e legge applicabile.",
+    "Trova trappole nascoste: non concorrenza, non sollecitazione, cessione di PI.",
+    "Assegna VERDE / GIALLO / ROSSO con riferimenti alle clausole.",
+    "Scrive modifiche mirate o note per i legali."
+  ],
+  "examples": [
+    "Esamina questo NDA di un fornitore: VERDE, GIALLO o ROSSO?",
+    "Cerca in questo NDA reciproco trappole su non sollecitazione o PI",
+    "Riassumi le clausole non standard e scrivi brevi controproposte"
+  ]
+}

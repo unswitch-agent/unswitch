@@ -1,0 +1,25 @@
+{
+  "name": "Riepilogo chiamate e follow-up",
+  "description": "Trasforma la trascrizione o gli appunti di una chiamata di vendita in un riepilogo strutturato, una bozza di email e un elenco di azioni.",
+  "category": "Vendite",
+  "tags": [
+    "vendite",
+    "riepilogo-chiamata",
+    "trascrizione",
+    "follow-up",
+    "appunti"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Ricava impegni verificati, problemi, obiezioni e prossimi passi da una chiamata e produce un riepilogo interno e una bozza di email da verificare.",
+  "does": [
+    "Ricava problemi confermati, criteri di decisione, persone coinvolte, rischi e impegni con data.",
+    "Scrive un’email chiara che riflette solo ciò che si è detto davvero.",
+    "Produce un aggiornamento interno conciso e, se vuoi, una checklist per Note o CRM.",
+    "Aspetta la tua approvazione prima di inviare email o modificare dati esterni."
+  ],
+  "examples": [
+    "Riassumi questa trascrizione e scrivi un’email di follow-up al cliente",
+    "Ricava obiezioni, persone coinvolte e prossimi passi con data da questi appunti",
+    "Trasforma questo riepilogo della demo in un messaggio Slack interno e una bozza per il cliente"
+  ]
+}

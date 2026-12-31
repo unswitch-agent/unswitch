@@ -1,0 +1,25 @@
+{
+  "name": "Stand-up-Comedy",
+  "description": "Macht aus Thema, Dokument oder Briefing eine pointierte Stand-up-Nummer, aufgenommen mit ElevenLabs.",
+  "category": "Audio",
+  "tags": [
+    "stand-up",
+    "comedy",
+    "humor",
+    "audio",
+    "elevenlabs"
+  ],
+  "about": "Macht aus Notizen, Artikeln oder Tagesmeldungen eine vorgetragene Stand-up-Nummer über Ihren gemeinsamen ElevenLabs-API-Schlüssel.",
+  "does": [
+    "Liest eingefügten Text, Anhänge, freigegebene Ordner oder verbundene Apps, die Sie erlauben.",
+    "Schreibt eine pointierte, saubere und inhaltsreiche Nummer auf Basis Ihrer Quellen.",
+    "Nutzt die Ausdrucks-Tags von ElevenLabs v4 für natürliches Timing und Reaktionen.",
+    "Liefert ein MP3 zum Abspielen und Herunterladen samt lesbarem Skript."
+  ],
+  "examples": [
+    "Mach aus diesem Artikel eine Stand-up-Nummer",
+    "Mach eine Stand-up-Nummer über meine ungelesenen E-Mails",
+    "Nimm diese Projektnotizen in einer sauberen 3-Minuten-Nummer aufs Korn"
+  ],
+  "adds": "Lässt den Assistenten mit Ihrem gemeinsamen ElevenLabs-Schlüssel Stand-up-Nummern aufnehmen."
+}

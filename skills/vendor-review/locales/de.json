@@ -1,0 +1,27 @@
+{
+  "name": "Anbieter bewerten",
+  "description": "Bewertet neue Anbieter oder Verlängerungen mit Gesamtkosten, gewichteter Punktzahl, Risikoprüfung und klarer Empfehlung.",
+  "category": "Betrieb",
+  "tags": [
+    "betrieb",
+    "anbieter",
+    "einkauf",
+    "ausschreibung",
+    "tco",
+    "verlängerung",
+    "vergleich"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Gliedert sachliche Anbietervergleiche: Gesamtkosten, Eignung, Sicherheit/Compliance, Wechselkosten und Empfehlung.",
+  "does": [
+    "Erstellt gewichtete Bewertungen zu Funktionen, Zuverlässigkeit, Support und Sicherheit.",
+    "Vergleicht Gesamtkosten über 1 und 3 Jahre (Lizenzen, Einführung, Mehrverbrauch).",
+    "Bewertet Abhängigkeit, Migrationsaufwand und Risiken.",
+    "Empfiehlt Kauf, Verlängerung oder Wechsel, auf Wunsch mit Excel-Vergleich."
+  ],
+  "examples": [
+    "Vergleiche diese drei Lohnanbieter nach 3-Jahres-Kosten, Funktionen und Einführungsrisiko",
+    "Sollen wir Anbieter X mit 15 % Aufschlag verlängern oder wechseln? Erstelle eine Matrix",
+    "Erstelle eine gewichtete Bewertungstabelle aus diesen Ausschreibungsantworten"
+  ]
+}

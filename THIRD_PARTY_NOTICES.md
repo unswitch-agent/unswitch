@@ -24,9 +24,10 @@ Unswitch is licensed under the [MIT License](LICENSE). Packaged releases and sou
 - **Qwen3-30B-A3B-GGUF** (Apache-2.0, downloaded on demand when enabled) — https://huggingface.co/unsloth/Qwen3-30B-A3B-GGUF
 - **ONNX Runtime** (`onnxruntime-node`, MIT) — [packaging/mac/licenses/ONNXRuntime-MIT.txt](packaging/mac/licenses/ONNXRuntime-MIT.txt)
 - **Whisper** (MIT) — [packaging/mac/licenses/Whisper-MIT.txt](packaging/mac/licenses/Whisper-MIT.txt) & [packaging/mac/licenses/whisper-model-card.md](packaging/mac/licenses/whisper-model-card.md)
-- **tinyasr** (Apache-2.0; built from source as `server/voice/tinyasr.wasm`, with its English and Bulgarian models) — https://github.com/dkaraush/tinyasr & https://huggingface.co/TelegramMessenger/TinyASR
+- **tinyasr** (Apache-2.0; built from source as `server/voice/tinyasr.wasm`, with its English, Bulgarian, French and German models) — https://github.com/dkaraush/tinyasr & https://huggingface.co/TelegramMessenger/TinyASR
 - **Silero VAD** (MIT; used by tinyasr) — [packaging/mac/licenses/SileroVAD-MIT.txt](packaging/mac/licenses/SileroVAD-MIT.txt)
 - **Kokoro-82M** (Apache-2.0) — https://huggingface.co/hexgrad/Kokoro-82M & https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
+- **Supertonic 3** (BigScience OpenRAIL-M, downloaded on demand for French, German, Italian and Spanish speech; not in any installer) — [packaging/mac/licenses/Supertonic-3-OpenRAIL-M.txt](packaging/mac/licenses/Supertonic-3-OpenRAIL-M.txt) & https://huggingface.co/Supertone/supertonic-3. Whoever uses or passes on this model must keep to the use restrictions in paragraph 5 and Attachment A of that license. `server/voice/supertonic.mjs` follows the inference steps of the MIT-licensed sample code at https://github.com/supertone-inc/supertonic (Copyright (c) 2025 Supertone Inc.)
 - **multilingual-e5-small** (MIT, downloaded on demand when enabled) — https://huggingface.co/Xenova/multilingual-e5-small
 - **cmu-pronouncing-dictionary** (ISC / CMU Pronouncing Dictionary Public Domain) — https://github.com/words/cmu-pronouncing-dictionary
 - **TugaPhone & orthography2ipa** (Apache-2.0) — https://github.com/TigreGotico/tugaphone & https://github.com/TigreGotico/orthography2ipa

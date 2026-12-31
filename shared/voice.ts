@@ -2,23 +2,25 @@
 // (src/features/voice). Speech is transcribed locally. The selected playback provider reads replies.
 
 import { SUPPORTED_LOCALES, type Locale } from "./brand.ts";
-import { labelsForLocale } from "./messages.ts";
+import { labelsForLocale } from "./labels.ts";
 import type { DisclosurePolicy, VoiceTtsProvider } from "./types/policy-primitives.ts";
 
 export type { VoiceTtsProvider };
 
 /** Public, fixed Settings sample. It contains no conversation or user-supplied content. */
-export const VOICE_PREVIEW_TEXT = Object.fromEntries(
-  SUPPORTED_LOCALES.map(({ code }) => [code, labelsForLocale(code)["speech.preview"]]),
-);
+export const voicePreviewText = (locale: Locale): string => labelsForLocale(locale)["speech.preview"];
 
-// Whisper accepts language codes, independently of the smaller set of bundled Kokoro voices.
+// Whisper accepts language codes, independently of the smaller set of local voices.
 export const SPEECH_LANGUAGES = [...new Set(SUPPORTED_LOCALES.map(({ code }) => new Intl.Locale(code).language))];
 
-/** Only these locales have both a bundled Kokoro voice and a matching phonemizer. */
-export const KOKORO_DEFAULT_VOICES = {
+/** The languages spoken on this computer: English and Portuguese by Kokoro, the others by Supertonic. */
+export const LOCAL_DEFAULT_VOICES = {
   en: "af_heart",
   "pt-BR": "pf_dora",
+  fr: "fr_f1",
+  de: "de_f1",
+  it: "it_f1",
+  es: "es_f1",
 } as const satisfies Partial<Record<Locale, string>>;
 
 /** Where a sentence comes from. The server checks it before ElevenLabs gets it: a reply, the sample in Settings, or a phrase of the app itself. */
@@ -43,7 +45,7 @@ export interface ElevenLabsPluginStatus {
 export interface VoiceInfo {
   id: string;
   name: string;
-  /** Locale for locale-specific Kokoro voices; omitted for multilingual cloud voices (ElevenLabs). */
+  /** Locale for locale-specific local voices; omitted for multilingual cloud voices (ElevenLabs). */
   locale?: Locale;
 }
 
@@ -61,6 +63,8 @@ export interface VoiceStatus {
   progress: number;
   /** Honest estimate of the one-time download, in megabytes. */
   downloadMb: number;
+  /** The license of a voice that is still to download, when it has rules the person must accept. */
+  terms?: string;
   /** True once the models are on disk, so preparing needs no network and no consent. */
   downloaded: boolean;
   error?: string;
@@ -88,6 +92,7 @@ export interface VoiceSettingsStatus {
     available: boolean;
     downloaded: boolean;
     ready: boolean;
+    terms?: string;
     voices: VoiceInfo[];
   };
 }

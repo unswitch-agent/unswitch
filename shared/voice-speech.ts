@@ -5,7 +5,7 @@
 // What is not: tables, code, addresses of links, and long lists. When something was left out, one
 // closing sentence says the details are on screen.
 
-import { labelsForLocale } from "./messages.ts";
+import { labelsForLocale } from "./labels.ts";
 
 export function detailsNotice(locale?: string | null): string {
   return labelsForLocale(locale)["speech.details"];

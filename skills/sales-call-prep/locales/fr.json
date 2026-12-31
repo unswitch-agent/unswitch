@@ -1,0 +1,26 @@
+{
+  "name": "Préparation d’appel commercial",
+  "description": "Rédige un brief avant appel : contexte du compte, participants, état de l’affaire, questions et ordre du jour.",
+  "category": "Ventes",
+  "tags": [
+    "ventes",
+    "préparation",
+    "découverte",
+    "réunion",
+    "compte",
+    "client"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Vous prépare à un appel client avec un plan d’une page : participants, historique, objectif, bonnes questions et prochaines étapes souhaitées.",
+  "does": [
+    "Réunit agenda, e-mails, notes, transcriptions ou CRM connecté.",
+    "Présente participants, engagements, objections et étape de l’affaire.",
+    "Rédige un objectif net, un ordre du jour minuté et des questions adaptées.",
+    "Signale ce qui manque au lieu de deviner."
+  ],
+  "examples": [
+    "Prépare-moi pour mon appel de 15 h avec Northwind Health",
+    "Fais un brief à partir de ces e-mails et notes d’affaire",
+    "Propose 6 questions de découverte et un ordre du jour pour la démo de demain"
+  ]
+}

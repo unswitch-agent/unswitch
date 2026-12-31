@@ -1,0 +1,27 @@
+{
+  "name": "Relance de factures impayées",
+  "description": "Analyse les factures en retard par ancienneté et rédige des relances polies adaptées à chaque client.",
+  "category": "Petites entreprises",
+  "tags": [
+    "petites-entreprises",
+    "factures",
+    "créances",
+    "recouvrement",
+    "retard",
+    "relances",
+    "trésorerie"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Examine vos créances (CSV, tableur, e-mail ou comptabilité), indique qui relancer d’abord et rédige des messages adaptés à approuver.",
+  "does": [
+    "Regroupe les retards par tranche (1–15, 16–30, 31–60, 60+ jours) et par montant.",
+    "Adapte le ton à l’historique du client, du rappel léger à la relance ferme.",
+    "Signale litiges et paiements partiels avant de rédiger une relance.",
+    "Présente chaque brouillon à vérifier, sans jamais envoyer sans approbation."
+  ],
+  "examples": [
+    "Lis ce CSV de factures et rédige des relances au-delà de 15 jours de retard",
+    "Écris un premier rappel poli pour la facture n° 1042 (3 400 $, 10 jours de retard) à un client fidèle",
+    "Classe mes impayés par impact et prépare un plan de relance pour cette semaine"
+  ]
+}

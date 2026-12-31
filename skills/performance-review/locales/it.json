@@ -1,0 +1,26 @@
+{
+  "name": "Valutazioni delle prestazioni",
+  "description": "Struttura autovalutazioni, valutazioni dei responsabili, feedback utili e sintesi di calibrazione basate su impatti concreti.",
+  "category": "Risorse umane",
+  "tags": [
+    "risorse-umane",
+    "prestazioni",
+    "valutazione",
+    "feedback",
+    "calibrazione",
+    "gestione"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Aiuta dipendenti e responsabili a trasformare risultati, note di progetto e pareri dei colleghi in valutazioni chiare, specifiche ed equilibrate.",
+  "does": [
+    "Struttura l’autovalutazione su risultati concreti e misurabili.",
+    "Scrive valutazioni equilibrate con punti di forza, aree di crescita e obiettivi del prossimo semestre.",
+    "Individua aggettivi vaghi, effetto recenza o affermazioni senza prove.",
+    "Prepara schede di calibrazione concise per il team."
+  ],
+  "examples": [
+    "Aiutami a trasformare questi punti in un’autovalutazione annuale chiara",
+    "Scrivi una valutazione costruttiva: ottimi risultati, ma delega da migliorare",
+    "Crea un modello di calibrazione per cinque persone del mio team tecnico"
+  ]
+}

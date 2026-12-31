@@ -1,0 +1,28 @@
+{
+  "name": "Relecture de contrat",
+  "description": "Relit les contrats clause par clause selon vos règles ou les usages du marché, signale les risques et propose des modifications.",
+  "category": "Juridique et conformité",
+  "tags": [
+    "juridique",
+    "contrat",
+    "modifications",
+    "msa",
+    "saas",
+    "responsabilité",
+    "indemnisation",
+    "accord"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Relit de façon structurée les contrats fournisseurs, clients et partenaires : gravité des risques, effet sur l’activité et formulations de repli (pas un avis juridique).",
+  "does": [
+    "Examine plafonds, indemnités, PI, données, résiliation, renouvellement et paiement.",
+    "Compare les clauses à vos règles (Notes, fichiers) ou à des références signalées comme telles.",
+    "Classe par gravité (VERT / JAUNE / ROUGE) avec un effet expliqué simplement.",
+    "Rédige des modifications prêtes à copier et des positions de repli pour vos juristes."
+  ],
+  "examples": [
+    "Relis ce contrat SaaS du point de vue client et signale les clauses à risque",
+    "Compare responsabilité et PI de ce contrat à nos règles dans Notes",
+    "Propose une rédaction pour le renouvellement automatique et l’indemnité sans plafond"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Lavagne visive e mappe mentali",
+  "description": "Crea e modifica lavagne JSON Canvas (.canvas) per vault Obsidian e cartelle condivise, o mappe mentali e schemi per le Note integrate.",
+  "category": "Note e conoscenze",
+  "tags": [
+    "canvas",
+    "json-canvas",
+    "mappa-mentale",
+    "diagramma-di-flusso",
+    "schema",
+    "obsidian",
+    "note",
+    "visivo"
+  ],
+  "attribution": "Adattato da Obsidian Skills by Steph Ango (MIT)",
+  "about": "Scrive file JSON Canvas 1.0 (.canvas) validi con nodi, gruppi e collegamenti in un vault Obsidian o in una cartella scrivibile, e con le Note integrate usa mappe mentali Markdown o grafici.",
+  "does": [
+    "Crea file .canvas validi con ID esadecimali unici di 16 caratteri, spaziature, gruppi e collegamenti verificati.",
+    "Rispetta le regole di sicurezza di Unswitch (solo nodi testo, file e gruppo; nessun link esterno o script).",
+    "Per le Note integrate crea mappe mentali Markdown con notes_write (e show_visual se attivo).",
+    "Verifica struttura JSON, escape e coordinate prima di scrivere."
+  ],
+  "examples": [
+    "Crea una mappa mentale .canvas del lancio Q3 nel mio vault Obsidian",
+    "Disegna il percorso di onboarding del prodotto e salva uno schema nelle Note integrate",
+    "Aggiungi un gruppo per una nuova milestone e nodi collegati al mio Roadmap.canvas"
+  ]
+}

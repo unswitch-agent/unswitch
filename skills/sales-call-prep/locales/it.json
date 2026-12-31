@@ -1,0 +1,26 @@
+{
+  "name": "Preparazione chiamate di vendita",
+  "description": "Crea un brief prima della chiamata: contesto, partecipanti, stato della trattativa, domande e agenda.",
+  "category": "Vendite",
+  "tags": [
+    "vendite",
+    "preparazione",
+    "scoperta",
+    "riunione",
+    "cliente",
+    "chiamata"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Ti prepara a una chiamata con un piano di una pagina: partecipanti, storia, obiettivo, domande mirate e prossimi passi.",
+  "does": [
+    "Raccoglie contesto da calendario, email, note, trascrizioni o CRM.",
+    "Descrive partecipanti, impegni, obiezioni aperte e fase.",
+    "Scrive un obiettivo chiaro, un’agenda con i tempi e domande su misura.",
+    "Segnala ciò che manca invece di indovinare."
+  ],
+  "examples": [
+    "Preparami per la chiamata delle 15 con Northwind Health",
+    "Crea un brief da queste email e note sulla trattativa",
+    "Suggerisci 6 domande e un’agenda per la demo di domani"
+  ]
+}

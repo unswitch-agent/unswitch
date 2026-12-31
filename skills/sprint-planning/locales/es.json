@@ -1,0 +1,27 @@
+{
+  "name": "Planificación de sprints",
+  "description": "Dimensiona un sprint según la capacidad real, fija metas claras, estima tareas y señala arrastres y dependencias.",
+  "category": "Gestión de producto",
+  "tags": [
+    "producto",
+    "sprint",
+    "ágil",
+    "scrum",
+    "backlog",
+    "capacidad",
+    "planificación"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Convierte el backlog y la disponibilidad (con vacaciones y soporte) en un compromiso realista con metas claras y márgenes.",
+  "does": [
+    "Calcula la capacidad neta con vacaciones, festivos, reuniones y margen para errores.",
+    "Propone de 1 a 3 metas claras en lugar de un montón de tickets.",
+    "Señala tareas demasiado grandes, bloqueos y dependencias.",
+    "Genera un plan listo para arrancar."
+  ],
+  "examples": [
+    "Planifica 2 semanas para 5 personas (una falta 3 días) con este backlog",
+    "Revisa estos 18 tickets y sugiere qué quitar o dividir para el sprint 14",
+    "Redacta metas y una lista de riesgos con nuestras notas"
+  ]
+}

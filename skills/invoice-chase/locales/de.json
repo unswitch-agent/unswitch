@@ -1,0 +1,27 @@
+{
+  "name": "Überfällige Rechnungen nachfassen",
+  "description": "Analysiert überfällige Rechnungen nach Alter und entwirft höfliche, zum Kunden passende Zahlungserinnerungen.",
+  "category": "Kleine Unternehmen",
+  "tags": [
+    "kleinunternehmen",
+    "rechnungen",
+    "forderungen",
+    "mahnung",
+    "überfällig",
+    "erinnerungen",
+    "liquidität"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prüft offene Forderungen (aus CSV, Tabelle, E-Mail oder Buchhaltung), priorisiert, wer zuerst erinnert wird, und entwirft passende Nachrichten zur Genehmigung.",
+  "does": [
+    "Gruppiert Rückstände nach Alter (1–15, 16–30, 31–60, über 60 Tage) und Betrag.",
+    "Passt den Ton an die Kundenhistorie an, vom sanften Hinweis bis zur klaren Mahnung.",
+    "Zeigt strittige Rechnungen und Teilzahlungen vor einer Erinnerung an.",
+    "Legt jeden Entwurf zur Prüfung vor und sendet nie ohne ausdrückliche Genehmigung."
+  ],
+  "examples": [
+    "Prüfe diese Rechnungs-CSV und entwirf Erinnerungen für alle über 15 Tage Verzug",
+    "Schreibe eine höfliche erste Erinnerung zu Rechnung Nr. 1042 (3.400 $, 10 Tage überfällig) an langjährige Kundschaft",
+    "Ordne meine überfälligen Forderungen nach Wirkung und plane das Nachfassen dieser Woche"
+  ]
+}

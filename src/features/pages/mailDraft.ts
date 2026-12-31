@@ -82,7 +82,7 @@ const who = ({ from, address }: PageMessage) => address && address !== from ? `$
 export function answerDraft(row: PageMessage, message: OpenMessage, account: PageAccount, all: boolean, t: PageT, locale: string): MailDraft {
   const { to, cc } = answerTo(row, message, all);
   return {
-    key: `${all ? "all" : "one"} ${row.id}`, account, to: to.map(sendable).join(", "), cc: cc.map(sendable).join(", "), bcc: "", subject: titled(row.subject, "Re:", /^(?:re|res|отг)\s*(?:\[\d+\])?:/i),
+    key: `${all ? "all" : "one"} ${row.id}`, account, to: to.map(sendable).join(", "), cc: cc.map(sendable).join(", "), bcc: "", subject: titled(row.subject, "Re:", /^(?:re|res|aw|rif|réf|отг)\s*(?:\[\d+\])?:/i),
     start: `${linesHtml(`\n\n${t("write.quote", { date: when(row.at, locale), name: row.from })}`)}<blockquote>${quote(message)}</blockquote>`, ...(message.messageId ? { answers: message.messageId } : {}),
   };
 }

@@ -1,0 +1,26 @@
+{
+  "name": "Gestion de la clôture mensuelle",
+  "description": "Planifie et suit la clôture mensuelle : ordre des tâches, dépendances, responsables et alertes de blocage.",
+  "category": "Finance et comptabilité",
+  "tags": [
+    "finance",
+    "clôture",
+    "fin-de-mois",
+    "comptabilité",
+    "liste",
+    "calendrier"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Organise la clôture, des arrêts préalables aux rapprochements, revues d’écarts et validation finale, pour ne rien oublier.",
+  "does": [
+    "Établit un calendrier jour par jour (J-2 à J+5 et plus) avec responsables et dépendances.",
+    "Suit les blocages critiques : fournisseurs, clients, paie, charges à payer et rapprochements.",
+    "Résume l’avancement et signale tôt les dépendances en retard.",
+    "S’adapte à votre suivi existant dans Notes, tableurs ou outils connectés."
+  ],
+  "examples": [
+    "Crée une liste de clôture en 5 jours ouvrés pour une société SaaS de 40 personnes",
+    "Lis nos notes de clôture et signale ce qui bloque la validation",
+    "Transforme ces tâches en suivi Excel ordonné par dépendances"
+  ]
+}

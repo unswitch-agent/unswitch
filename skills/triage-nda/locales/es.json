@@ -1,0 +1,26 @@
+{
+  "name": "Clasificar acuerdos de confidencialidad",
+  "description": "Revisa rápido los NDA recibidos y los clasifica en VERDE (estándar), AMARILLO (requiere cambios) o ROJO (alertas graves).",
+  "category": "Legal y cumplimiento",
+  "tags": [
+    "legal",
+    "nda",
+    "confidencialidad",
+    "clasificación",
+    "acuerdo",
+    "no-divulgación"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Revisa NDA mutuos y unilaterales: reciprocidad, excepciones, plazo, trampas de no competencia o no captación y cláusulas residuales (no es asesoría legal).",
+  "does": [
+    "Comprueba estructura, definiciones, excepciones, vigencia y ley aplicable.",
+    "Detecta trampas ocultas: no competencia, no captación, cesión de propiedad intelectual.",
+    "Asigna VERDE / AMARILLO / ROJO con referencias a las cláusulas.",
+    "Redacta cambios concretos o notas para tus abogados."
+  ],
+  "examples": [
+    "Revisa este NDA de un proveedor: ¿VERDE, AMARILLO o ROJO?",
+    "Busca en este NDA mutuo trampas de no captación o de propiedad intelectual",
+    "Resume las cláusulas no estándar y redacta contrapropuestas breves"
+  ]
+}

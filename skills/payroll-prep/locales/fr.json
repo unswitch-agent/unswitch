@@ -1,0 +1,27 @@
+{
+  "name": "Préparation de la paie",
+  "description": "Additionne les heures (normales, supplémentaires, congés), signale les anomalies et prépare une fiche de vérification avant la paie.",
+  "category": "Petites entreprises",
+  "tags": [
+    "petites-entreprises",
+    "paie",
+    "heures",
+    "heures-supplémentaires",
+    "congés",
+    "rh",
+    "tpe"
+  ],
+  "attribution": "Adapté de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prépare et contrôle les heures de la période à partir de CSV, tableurs ou notes : seuils d’heures supplémentaires, congés, pointages manquants et écarts.",
+  "does": [
+    "Totalise heures normales, supplémentaires, doubles et congés par personne.",
+    "Signale saisies manquantes, heures inhabituelles et écarts avec la période précédente.",
+    "Sépare salaires fixes et horaires, et liste ajustements et remboursements.",
+    "Produit un classeur de contrôle, toujours vérifié par vous ou votre prestataire avant l’envoi."
+  ],
+  "examples": [
+    "Totalise heures normales, supplémentaires et congés de ce CSV et signale les anomalies",
+    "Compare les heures à la période précédente et relève les écarts de plus de 15 %",
+    "Crée une liste de contrôle et un tableau Excel pour mes 12 employés"
+  ]
+}

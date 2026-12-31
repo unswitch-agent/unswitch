@@ -1,0 +1,18 @@
+{
+  "name": "Oura Ring",
+  "description": "Liest Readiness, Schlafphasen, Aktivität, Herzfrequenz, Stress, Resilienz, SpO2 und VO2max von Oura.",
+  "category": "Gesundheit und Fitness",
+  "about": "Die Verbindung zu Oura läuft direkt von diesem Computer aus, ohne Zwischendienst. Genehmigte Daten gehen an den gewählten KI-Anbieter und werden im lokalen Chatverlauf gespeichert.",
+  "does": [
+    "Ruft die Tageswerte Readiness, Schlaf und Aktivität ab.",
+    "Liest Schlafphasen, Effizienz, Herzfrequenz und HRV jeder Nacht.",
+    "Listet Trainings, Einheiten und Herzfrequenz-Übersichten des Tages.",
+    "Verfolgt Tagesstress, Resilienz, SpO2, VO2max und Tags."
+  ],
+  "examples": [
+    "Wie waren meine Oura-Werte für Readiness und Schlaf in den letzten 7 Tagen?",
+    "Vergleiche Tiefschlaf, REM und HRV dieser Woche mit der letzten",
+    "Zeichne Readiness, Tagesstress und Resilienz der letzten 30 Tage"
+  ],
+  "adds": "Fügt sechs Oura-Ring-Gesundheitswerkzeuge nur zum Lesen hinzu."
+}

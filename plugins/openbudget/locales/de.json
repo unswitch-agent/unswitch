@@ -1,0 +1,30 @@
+{
+  "name": "OpenBudget",
+  "category": "Finanzen",
+  "description": "Salden, Bankumsätze und Geldanlagen ansehen.",
+  "tags": [
+    "bank",
+    "umsätze",
+    "konten",
+    "ausgaben",
+    "salden",
+    "budget",
+    "geldanlagen",
+    "depot",
+    "bestände"
+  ],
+  "about": "Verknüpfen Sie Ihre Konten in OpenBudget und melden Sie sich hier an. OpenBudget unterstützt US-Institute und erfordert nach der Testphase ein Abo.",
+  "does": [
+    "Listet Konten und Salden Ihrer verknüpften Banken und Karten.",
+    "Liest Umsätze eines Kontos oder mehrerer. Sie können nach einem bestimmten Zeitraum fragen.",
+    "Liest mit Investor Bestände, Aktivitäten und Kategorien verknüpfter Anlagen und manuell hinzugefügter Vermögenswerte.",
+    "Fragt standardmäßig vor jedem Lesen. Konten und Anlagen können Sie getrennt erlauben."
+  ],
+  "examples": [
+    "Welche Bankkonten habe ich verknüpft?",
+    "Zeig mir die Umsätze meines Girokontos von letzter Woche.",
+    "Welche Positionen halte ich in meinen Depots?",
+    "Zeig mir meine Käufe, Verkäufe und Dividenden vom letzten Monat."
+  ],
+  "adds": "Nur Lesezugriff. Dieses Plugin kann keine Daten ändern, keine Aufträge erteilen und kein Geld bewegen."
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Preparazione degli stipendi",
+  "description": "Somma le ore (ordinarie, straordinarie, ferie), segnala anomalie e prepara un foglio di verifica prima delle paghe.",
+  "category": "Piccole imprese",
+  "tags": [
+    "piccole-imprese",
+    "stipendi",
+    "ore",
+    "straordinari",
+    "ferie",
+    "risorse-umane",
+    "pmi"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prepara e controlla le ore del periodo da CSV, fogli o note: soglie di straordinario, ferie, timbrature mancanti e variazioni.",
+  "does": [
+    "Totalizza ore ordinarie, straordinarie, doppie e ferie/malattia per persona.",
+    "Segnala voci mancanti, ore insolite e differenze dal periodo precedente.",
+    "Separa fissi e orari ed elenca rettifiche e rimborsi.",
+    "Produce una cartella di verifica, sempre controllata da te o dal consulente prima dell’invio."
+  ],
+  "examples": [
+    "Totalizza ore ordinarie, straordinari e ferie da questo CSV e segnala anomalie",
+    "Confronta le ore con il periodo precedente ed evidenzia scostamenti oltre il 15%",
+    "Crea una checklist di verifica e un foglio Excel per i miei 12 dipendenti"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Notes Markdown et Obsidian structurées",
+  "description": "Crée et organise des notes Markdown dans les Notes intégrées ou un coffre Obsidian : frontmatter, cases, tableaux, wikiliens et encadrés.",
+  "category": "Notes et connaissances",
+  "tags": [
+    "notes",
+    "markdown",
+    "obsidian",
+    "wikiliens",
+    "frontmatter",
+    "encadrés",
+    "étiquettes",
+    "base-de-connaissances"
+  ],
+  "attribution": "Adapté de Obsidian Skills by Steph Ango (MIT)",
+  "about": "Applique les bonnes pratiques du Markdown d’Obsidian aux Notes intégrées comme à un coffre lié, uniquement avec les outils de notes isolés d’Unswitch.",
+  "does": [
+    "Utilise notes_list, notes_search, notes_read, notes_write et notes_organize (jamais le shell de l’ordinateur).",
+    "Adapte la syntaxe à votre espace : GFM, frontmatter et cases pour les Notes intégrées ; wikiliens, encadrés et inclusions pour Obsidian.",
+    "Range les notes avec propriétés YAML, étiquettes et dossiers cohérents.",
+    "Respecte la sécurité des notes (ni scripts, ni images de suivi, ni modifications dans .obsidian/)."
+  ],
+  "examples": [
+    "Crée une note centrale de projet avec frontmatter, tâches et liens",
+    "Réorganise mes notes de réunion avec des propriétés YAML et étiquettes cohérentes",
+    "Mets ce résumé de recherche en note Obsidian avec encadrés et wikiliens"
+  ]
+}

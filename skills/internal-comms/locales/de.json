@@ -1,0 +1,28 @@
+{
+  "name": "Interne Kommunikation",
+  "description": "Entwirft klare interne Updates: 3P-Berichte, Firmen-Newsletter, FAQ, Statusmeldungen, Leitungsnotizen und Störungsmeldungen.",
+  "category": "Produktivität und Kommunikation",
+  "tags": [
+    "kommunikation",
+    "intern",
+    "3p",
+    "newsletter",
+    "faq",
+    "ankündigung",
+    "status",
+    "leitung"
+  ],
+  "attribution": "Basiert auf Anthropic Skills (Apache 2.0)",
+  "about": "Formatiert interne Mitteilungen mit bewährten Vorlagen für 3P (Fortschritt, Pläne, Probleme), Newsletter, FAQ, Ankündigungen und Störungen.",
+  "does": [
+    "Klärt Art der Mitteilung und Zielgruppe vor dem Schreiben.",
+    "Lädt die passende Formatvorlage (3P, Newsletter, FAQ oder allgemein).",
+    "Holt Fakten aus verbundenen E-Mails, Kalender, Chat, Cloud-Dateien oder Notizen oder aus Ihrem eingefügten Text.",
+    "Hält Updates knapp, sachlich, überfliegbar und prüfbereit."
+  ],
+  "examples": [
+    "Schreibe ein 3P-Update der letzten Woche für das Plattform-Team",
+    "Entwirf unseren monatlichen Newsletter aus diesen Highlights",
+    "Mach aus diesen Richtlinienänderungen klare FAQ-Antworten für Mitarbeitende"
+  ]
+}

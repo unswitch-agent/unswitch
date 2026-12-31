@@ -1,0 +1,29 @@
+{
+  "name": "Documenti e presentazioni",
+  "description": "Crea documenti Word, PDF, cartelle Excel e presentazioni PowerPoint da scaricare.",
+  "category": "Documenti e design",
+  "tags": [
+    "ufficio",
+    "word",
+    "docx",
+    "excel",
+    "xlsx",
+    "powerpoint",
+    "pptx",
+    "pdf",
+    "diapositive",
+    "foglio-di-calcolo"
+  ],
+  "about": "L’assistente può consegnarti un file finito invece di un lungo messaggio. Documenti, fogli e presentazioni appaiono in chat, da aprire, leggere e salvare.",
+  "does": [
+    "Scrive documenti come brief, piani, memo e appunti.",
+    "Crea fogli di calcolo da elenchi e confronti, con vere colonne e righe.",
+    "Compone presentazioni con un titolo e pochi punti per diapositiva.",
+    "Mostra ogni file in chat con un’anteprima. I file restano su questo computer."
+  ],
+  "examples": [
+    "Scrivi un piano di una pagina per il lancio",
+    "Crea un foglio che confronti questi tre fornitori",
+    "Trasforma questo in cinque diapositive"
+  ]
+}

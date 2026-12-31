@@ -1,0 +1,26 @@
+{
+  "name": "Gestión del cierre mensual",
+  "description": "Planifica y sigue el cierre mensual con orden de tareas, dependencias, responsables y alertas de bloqueos.",
+  "category": "Finanzas y contabilidad",
+  "tags": [
+    "finanzas",
+    "cierre",
+    "fin-de-mes",
+    "contabilidad",
+    "lista",
+    "calendario"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Organiza el cierre desde los cortes previos hasta conciliaciones, revisión de variaciones y visto bueno final, sin que se escape nada.",
+  "does": [
+    "Crea un calendario día a día (de D-2 a D+5 o más) con responsables y dependencias.",
+    "Sigue bloqueos críticos en pagos, cobros, nóminas, devengos y conciliaciones.",
+    "Resume el avance y avisa pronto de dependencias atrasadas.",
+    "Se adapta a tu seguimiento actual en Notas, hojas o herramientas conectadas."
+  ],
+  "examples": [
+    "Crea una lista de cierre en 5 días hábiles para una empresa SaaS de 40 personas",
+    "Revisa nuestras notas del cierre y señala qué bloquea el visto bueno",
+    "Convierte estas tareas en un seguimiento de Excel ordenado por dependencias"
+  ]
+}

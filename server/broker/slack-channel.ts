@@ -3,6 +3,7 @@
 // Tokens and enrollment live solely inside the encrypted vault (`SLACK_CHANNEL_VAULT_KEY`).
 
 import { randomBytes } from "node:crypto";
+import type { Locale } from "../../shared/brand.ts";
 import {
   isValidSlackAppToken,
   isValidSlackBotToken,
@@ -342,7 +343,7 @@ export class BrokerSlackChannel {
     text: unknown,
     signal?: AbortSignal,
     notice?: SlackNoticeKind,
-    locale: "en" | "pt-BR" | "bg" = "en",
+    locale: Locale = "en",
     review?: (channel: string, text: string) => Promise<void>,
   ): Promise<{ ok: true; ts: string }> {
     await authorizeProviderSend();

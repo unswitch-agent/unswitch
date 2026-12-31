@@ -1,0 +1,27 @@
+{
+  "name": "Produkt- und Wachstumskennzahlen",
+  "description": "Analysiert KPI-Trends, Funnel, Kohorten und Auffälligkeiten, findet Ursachen und empfiehlt Maßnahmen.",
+  "category": "Produktmanagement",
+  "tags": [
+    "produkt",
+    "kennzahlen",
+    "analyse",
+    "kpi",
+    "bindung",
+    "funnel",
+    "kohorten"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Gliedert Wochen-, Monats- oder Quartalsreviews: trennt Signal von Rauschen, erklärt Sprünge und verbindet Erkenntnisse mit Tests oder Korrekturen.",
+  "does": [
+    "Prüft systematisch Akquise, Aktivierung, Bindung, Umsatz und Nutzung.",
+    "Erklärt Einbrüche und Sprünge nach Segment, Plattform, Saison und Tracking.",
+    "Schreibt klare Berichte, bei Bedarf mit Diagrammen über show_visual.",
+    "Empfiehlt priorisierte Analysen, Experimente oder Korrekturen."
+  ],
+  "examples": [
+    "Prüfe unsere wöchentliche Aktivierung und 30-Tage-Bindung aus dieser CSV",
+    "Warum sank die Anmelderate letzte Woche um 14 %? Analysiere die Ursachen Schritt für Schritt",
+    "Mach aus diesen Q3-KPIs ein knappes Memo für die Leitung"
+  ]
+}

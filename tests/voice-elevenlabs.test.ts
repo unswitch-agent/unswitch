@@ -1,7 +1,7 @@
 // Which sentences ElevenLabs gets when it is the chosen voice, and which ones stay on this computer.
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
-import { labelsForLocale } from "../shared/messages.ts";
+import { labelsForLocale } from "../shared/labels.ts";
 import { SUPPORTED_LOCALES } from "../shared/brand.ts";
 import type { ApprovalPart, Chat } from "../shared/types.ts";
 import { toSpokenSentences } from "../shared/voice-speech.ts";

@@ -1,0 +1,27 @@
+{
+  "name": "Abweichungsanalyse",
+  "description": "Zerlegt Plan-Ist- und Periodenabweichungen in Preis-, Mengen-, Mix-, Personal- und Kosteneffekte.",
+  "category": "Finanzen und Buchhaltung",
+  "tags": [
+    "finanzen",
+    "abweichung",
+    "budget",
+    "ist",
+    "fp&a",
+    "wasserfall",
+    "margen"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Gliedert Abweichungen bei Umsatz, Marge, Personal und Betriebskosten in messbare Treiber mit Wesentlichkeitsgrenzen und leitungsreifem Text.",
+  "does": [
+    "Zerlegt Umsatz und Kosten in Preis-, Mengen-, Satz- und Mixeffekte.",
+    "Trennt Personalstärke, Vergütung, Zeitpunkt und Fluktuation.",
+    "Nutzt Schwellen, um die wirklich erklärenden Treiber zu zeigen.",
+    "Schreibt knappe Kommentare und auf Wunsch Wasserfalltabellen."
+  ],
+  "examples": [
+    "Analysiere unsere OpEx-Abweichung in Q3 (Plan/Ist) aus dieser Tabelle",
+    "Zerlege den Rückgang der Bruttomarge in Preis, Menge und Mix",
+    "Schreibe einen Kommentar, warum der Umsatz die Prognose um 8 % übertraf"
+  ]
+}

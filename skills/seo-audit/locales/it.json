@@ -1,0 +1,26 @@
+{
+  "name": "Audit SEO e visibilità",
+  "description": "Analizza SEO on-page, intento, lacune nei contenuti, struttura e chiarezza per la ricerca IA, con correzioni per priorità.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "seo",
+    "parole-chiave",
+    "ricerca",
+    "audit",
+    "seo-tecnico"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Valuta pagine, bozze o export di ricerca su parole chiave, titoli, meta tag, link interni, tecnica e risposte dirette.",
+  "does": [
+    "Esamina titoli, meta description, gerarchia, link interni e intento.",
+    "Individua parole chiave e contenuti mancanti di valore.",
+    "Controlla la chiarezza per motori classici e risposte IA.",
+    "Consegna un piano ordinato per impatto e impegno."
+  ],
+  "examples": [
+    "Analizza la SEO di https://example.com/pricing e proponi correzioni a titolo e testi",
+    "Rivedi questa bozza per intento, titoli e link interni",
+    "Ordina i miglioramenti SEO rapidi da questo export di Search Console"
+  ]
+}

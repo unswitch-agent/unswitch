@@ -1,0 +1,28 @@
+{
+  "name": "Frontend-Design",
+  "description": "Gestaltet eigenständige, durchdachte Oberflächen mit bewussten Farb-Tokens, Typografie, Layout und klaren UX-Texten.",
+  "category": "Dokumente und Design",
+  "tags": [
+    "ui",
+    "frontend",
+    "design",
+    "css",
+    "web",
+    "typografie",
+    "layout",
+    "ux"
+  ],
+  "attribution": "Basiert auf Anthropic Skills (Apache 2.0)",
+  "about": "Leitet Ästhetik, Typografie, zurückhaltendes Layout und Oberflächentexte für Websites, Landingpages, Dashboards und Entwürfe an.",
+  "does": [
+    "Gründet jeden Entwurf auf Thema, Publikum und Zweck.",
+    "Plant ein kompaktes Designsystem (4–6 Farben, Schriftskala, Layoutidee) und prüft es vor dem Coden.",
+    "Vermeidet generische UI-Klischees (Einheitskarten, unnötige GROSSBUCHSTABEN, grundlose Verläufe).",
+    "Baut responsive, zugängliche Oberflächen mit klaren, aktiven Texten."
+  ],
+  "examples": [
+    "Gestalte eine klare, eigenständige Landingpage für unsere Bäckerei",
+    "Hilf mir bei Typografie, Farben und Layout für ein Analyse-Dashboard",
+    "Kritisiere diesen UI-Entwurf und schlage Verbesserungen bei Hierarchie und Text vor"
+  ]
+}

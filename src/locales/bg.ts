@@ -1,7 +1,7 @@
 // Bulgarian (bg) UI message catalog.
 // Strictly typed against `Messages` from `en.ts` so every key is guaranteed present.
 
-import { labels as runtime } from "../../shared/locales/bg.ts";
+import { labels as runtime } from "../../shared/locales/labels/bg.ts";
 import { mail } from "../../shared/locales/mail/bg.ts";
 import { voice } from "../../shared/locales/voice/bg.ts";
 
@@ -1176,7 +1176,7 @@ export const bg = {
   "podcast.recordingOff": "Записът на подкасти е изключен",
   "podcast.installerDesc": "За да запишете подкаст в тази инсталация, изберете ElevenLabs. Той получава сценария на подкаста.",
   "podcast.standardTitle": "Стандартно качество",
-  "podcast.standardDesc": "Записва се офлайн на този компютър с вградените гласове на Kokoro (английски и португалски). Безплатно и поверително.",
+  "podcast.standardDesc": "Записва се офлайн на този компютър: английски, френски, немски, италиански, португалски, испански. Безплатно и поверително.",
   "podcast.standardDownloadNote": " Гласът се изтегля еднократно, първия път, когато отворите гласовия режим.",
   "podcast.hyperTitle": "Хиперреалистично качество",
   "podcast.hyperDesc": "ElevenLabs v4 изпълнява целия разговор на над 90 езика. Използва вашия ключ и кредити. Сценариите се изпращат до ElevenLabs.",
@@ -2663,6 +2663,8 @@ export const bg = {
   "voice.startErrorFallback": "Нещо се обърка при подготовката на гласовия режим.",
   "voice.localTitle": "Гласовият режим работи на този компютър",
   "voice.localBody": "Еднократно изтегляне на около {mb} MB. След това транскрипцията и гласовите отговори работят поверително на този компютър.",
+  "voice.terms": "Този глас има лиценз с правила за употреба. Като го изтеглите, ги приемате.",
+  "voice.termsLink": "Прочетете лиценза",
   "voice.download": "Изтегляне",
   "voice.downloadingTitle": "Изтегляне на гласовия модул",
   "voice.gettingReadyTitle": "Подготвяне на гласовия режим",
@@ -3534,8 +3536,8 @@ export const bg = {
   "settings.voice.textReplies": "Отговори на екрана",
   "settings.voice.textRepliesDesc": "Говорът ви се транскрибира на този компютър. Четете отговорите на екрана или изберете ElevenLabs за изговорени отговори.",
   "voice.transcriptionDownload": "Изтеглете около {mb} MB, за да транскрибирате говор на този компютър.",
-  "settings.voice.localTitle": "Kokoro (локално)",
-  "settings.voice.localDesc": "Бързо, безплатно, поверително и изцяло на този компютър. Работи офлайн на английски и португалски без разходи за API.",
+  "settings.voice.localTitle": "Локален глас",
+  "settings.voice.localDesc": "Бързо, безплатно и поверително, само тук. Говори английски, френски, немски, италиански, португалски и испански.",
   "settings.voice.localReady": "Готово на този компютър",
   "settings.voice.localNotDownloaded": "Локалните гласови модели все още не са изтеглени.",
   "settings.voice.localDownloadStarted": "Локалните гласови модели се изтеглят във фонов режим…",
@@ -3550,7 +3552,7 @@ export const bg = {
   "settings.voice.getElevenKey": "Вземане на ключ от ElevenLabs",
   "settings.voice.sharedKeyHint": "Пази се шифрован в хранилището ви и се споделя с Подкасти, Стендъп комедия и Музика. При ограничен ключ включете Text to Speech или Music.",
   "settings.voice.useElevenLabs": "Използване на ElevenLabs за гласа",
-  "settings.voice.toastLocal": "Гласовите отговори ще използват Kokoro локално.",
+  "settings.voice.toastLocal": "Гласовите отговори ще използват локалния глас.",
   "settings.voice.toastElevenLabs": "Гласовите отговори ще се предават поточно чрез ElevenLabs.",
   "settings.voice.toastKeyRemoved": "Ключът за ElevenLabs е премахнат.",
   "settings.voice.loadError": "Настройките за глас не можаха да се заредят.",

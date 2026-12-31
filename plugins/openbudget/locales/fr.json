@@ -1,0 +1,30 @@
+{
+  "name": "OpenBudget",
+  "category": "Finance",
+  "description": "Consultez soldes, opérations bancaires et placements.",
+  "tags": [
+    "banque",
+    "opérations",
+    "comptes",
+    "dépenses",
+    "soldes",
+    "budget",
+    "placements",
+    "courtage",
+    "positions"
+  ],
+  "about": "Reliez vos comptes dans OpenBudget, puis connectez-vous ici. OpenBudget prend en charge les établissements américains et exige un abonnement après l’essai.",
+  "does": [
+    "Liste comptes et soldes de vos banques et cartes reliées.",
+    "Lit les opérations d’un compte ou de plusieurs. Vous pouvez demander une période précise.",
+    "Avec Investor, lit positions, activité et catégories des placements reliés et des actifs ajoutés à la main.",
+    "Demande avant chaque lecture par défaut. Vous pouvez autoriser comptes et placements séparément."
+  ],
+  "examples": [
+    "Quels comptes bancaires ai-je reliés ?",
+    "Montre les opérations de mon compte courant de la semaine dernière.",
+    "Quelles positions ai-je dans mes comptes de courtage ?",
+    "Montre mes transactions et dividendes du mois dernier."
+  ],
+  "adds": "Accès en lecture seule. Ce plugin ne peut ni modifier de données, ni passer d’ordres, ni déplacer d’argent."
+}

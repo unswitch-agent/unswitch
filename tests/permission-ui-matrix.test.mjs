@@ -16,6 +16,10 @@ test("each locale explains default exceptions, switch direction and the separate
     en: [/by default/i, /unless|except/i, /allow .*without asking/i, /action permissions unchanged/i],
     "pt-BR": [/por padrão/i, /salvo|exceto/i, /permiti.*sem perguntar/i, /mantém as permissões de ações/i],
     bg: [/по подразбиране/i, /освен/i, /разрешите без питане/i, /запазва разрешенията за действия/i],
+    fr: [/par défaut/i, /sauf si/i, /autoriser sans demander/i, /les autorisations d’action .*restent/i],
+    de: [/standardmäßig/i, /außer/i, /ohne Nachfrage zu erlauben/i, /bleiben Aktionsberechtigungen .*bestehen/i],
+    it: [/di norma/i, /a meno che/i, /consentirla senza chiedere/i, /restano i permessi delle azioni/i],
+    es: [/por defecto/i, /salvo que/i, /permitirlo sin preguntar/i, /siguen los permisos de acciones/i],
   };
   for (const { code } of SUPPORTED_LOCALES) {
     await loadCatalog(code);

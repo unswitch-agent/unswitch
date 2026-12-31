@@ -1,0 +1,27 @@
+{
+  "name": "Interviewplanung und Bewertungsbögen",
+  "description": "Entwirft strukturierte Interviewrunden mit kompetenzbasierten Fragen, Nachfragen und Bewertungsrastern.",
+  "category": "Personalwesen",
+  "tags": [
+    "personal",
+    "einstellung",
+    "interview",
+    "bewertungsbogen",
+    "raster",
+    "recruiting",
+    "fragen"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Erstellt einheitliche, vorurteilsbewusste Leitfäden, die an Rollenkompetenzen hängen, damit alle nach beobachtbaren Kriterien bewerten.",
+  "does": [
+    "Verteilt Anforderungen auf klare Interviewstufen ohne doppelte Fragen.",
+    "Schreibt Verhaltensfragen mit Nachfragen und klaren Merkmalen starker und schwacher Antworten.",
+    "Baut Bewertungsbögen für die Abstimmung im Auswahlteam.",
+    "Bündelt alles als Word-/PDF-Dokument oder Notiz."
+  ],
+  "examples": [
+    "Erstelle einen 4-stufigen Interviewplan mit Bewertungsbogen für Senior Product Design",
+    "Schreibe Verhaltensfragen und Raster für eine erste Engineering-Manager-Rolle",
+    "Erstelle aus dieser Stellenbeschreibung einen 45-Minuten-Leitfaden fürs Fachgespräch"
+  ]
+}

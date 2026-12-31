@@ -1,0 +1,26 @@
+{
+  "name": "Vertriebsansprache entwerfen",
+  "description": "Entwirft knappe, persönliche Akquise-E-Mails und mehrstufige Follow-ups auf Basis echten Kundenkontexts.",
+  "category": "Vertrieb",
+  "tags": [
+    "vertrieb",
+    "ansprache",
+    "kaltakquise",
+    "akquise",
+    "sequenz",
+    "nachfassen"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Schreibt menschliche, relevante Nachrichten zu einem konkreten Anlass statt Spam-Vorlagen und wartet vor dem Senden auf Ihre Genehmigung.",
+  "does": [
+    "Verankert jede Nachricht in einem echten Anlass, einer Priorität oder einer überprüfbaren Tatsache.",
+    "Hält E-Mails kurz, überfliegbar und auf eine einfache Handlungsaufforderung konzentriert.",
+    "Baut Follow-ups, bei denen jede Nachricht etwas Neues bringt statt nur nachzuhaken.",
+    "Bereitet Entwürfe zur Prüfung vor und sendet nie ohne Ihre Bestätigung."
+  ],
+  "examples": [
+    "Entwirf eine kurze Kalt-E-Mail an die Finanzleitung von Acme nach deren Series B",
+    "Schreibe eine 3-stufige Sequenz für jemanden, der unseren Benchmark-Bericht geladen hat",
+    "Schreibe diesen Entwurf natürlich, konkret und unter 90 Wörtern um"
+  ]
+}

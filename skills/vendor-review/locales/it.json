@@ -1,0 +1,27 @@
+{
+  "name": "Valutazione dei fornitori",
+  "description": "Valuta nuovi fornitori o rinnovi con costo totale, punteggi ponderati, rischi e raccomandazioni chiare.",
+  "category": "Operazioni",
+  "tags": [
+    "operazioni",
+    "fornitore",
+    "acquisti",
+    "gara",
+    "tco",
+    "rinnovo",
+    "confronto"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Struttura confronti obiettivi: costo totale, adeguatezza, sicurezza e conformità, costo del cambio e raccomandazione finale.",
+  "does": [
+    "Crea una griglia ponderata su funzioni, affidabilità, supporto e sicurezza.",
+    "Confronta il costo totale a 1 e 3 anni (licenze, avvio, extra).",
+    "Valuta dipendenza, impegno di migrazione e rischi.",
+    "Consiglia se acquistare, rinnovare o sostituire, con Excel se vuoi."
+  ],
+  "examples": [
+    "Confronta questi tre fornitori di paghe: costo a 3 anni, funzioni e rischi",
+    "Rinnoviamo il fornitore X con un aumento del 15% o cambiamo? Crea una matrice",
+    "Crea una griglia ponderata da queste risposte alla gara"
+  ]
+}

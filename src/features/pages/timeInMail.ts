@@ -1,15 +1,15 @@
 // Finds a day and time in the words of an email, so a new event can start with them. It knows the usual ways to write one in
 // the app's languages and reads nothing into the rest. The person always sees the words it went by, and decides.
 import { at } from "@unswitch/cards/tiles";
-import { SUPPORTED_LOCALES } from "@shared/brand";
+import { SUPPORTED_LOCALES } from "../../../shared/brand.ts";
 
 export interface FoundTime { start: Date; end?: Date; whole: boolean; words: string }
 
 const MAX = 20_000, DAY = 86_400_000;
 const plain = (word: string) => word.toLowerCase().replace(/\.$/, "");
 const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** Short names of Portuguese months that are ordinary words in English. */
-const WORDS = new Set(["set", "out", "ago"]);
+/** Short names of Portuguese and Italian months that are ordinary words in English. */
+const WORDS = new Set(["set", "out", "ago", "gen", "mag"]);
 /** Names as each language writes them, with the number they stand for. */
 function names(count: number, date: (index: number) => Date, options: Intl.DateTimeFormatOptions[]) {
   const found = new Map<string, number>();
@@ -23,19 +23,19 @@ function names(count: number, date: (index: number) => Date, options: Intl.DateT
 const MONTHS = names(12, index => new Date(Date.UTC(2026, index, 15)), [{ month: "long" }, { month: "short" }]);
 /** 4 January 2026 is a Sunday. Short names are too often something else. */
 const WEEKDAYS = names(7, index => new Date(Date.UTC(2026, 0, 4 + index)), [{ weekday: "long" }]);
-const TOMORROW = ["tomorrow", "amanhã", "утре"], TODAY = ["today", "hoje", "днес", "tonight"];
+const TOMORROW = ["tomorrow", "amanhã", "утре", "demain", "morgen", "domani", "mañana"], TODAY = ["today", "hoje", "днес", "tonight", "aujourd'hui", "aujourd’hui", "ce soir", "heute", "oggi", "stasera", "hoy"];
 const any = (words: Iterable<string>) => `(?:${[...words].sort((a, b) => b.length - a.length).map(escaped).join("|")})`;
 
 /** An hour, and after it minutes, a half of the day, or a word for “hours”. */
-const CLOCK = String.raw`(\d{1,2})(?:(?::|h|\.)([0-5]\d)(?!\d|[.:/]\d))?\s*(?:([ap]\.?m\b\.?)|(h(?:oras)?\b|ч\.?(?!\p{L})))?`;
+const CLOCK = String.raw`(\d{1,2})(?:(?::|\s?[hH](?:\s(?=\d))?|\.)([0-5]\d)(?!\d|[.:/]\d))?\s*(?:([ap]\.?\s?m\b\.?)|(h(?:oras|eures?|s)?\b|Uhr\b|ore\b|ч\.?(?!\p{L})))?`;
 const ZONE = String.raw`(?:\s*(?:UTC|GMT|[A-Z]{2,4}T)\b(?:[+-]\d{1,2})?)?`;
 const BEFORE = String.raw`(?<![\p{L}\d.:/-])`;
 const SINGLE = new RegExp(BEFORE + CLOCK + ZONE, "gu");
-const RANGE = new RegExp(String.raw`${BEFORE}${CLOCK}\s*(?:-|–|—|to|until|till|às|as|a|até|до)\s*${CLOCK}${ZONE}`, "gu");
+const RANGE = new RegExp(String.raw`${BEFORE}${CLOCK}\s*(?:-|–|—|to|until|till|às|as|a|até|до|à|bis|alle|fino alle|a las|hasta las)\s*${CLOCK}${ZONE}`, "gu");
 const YEAR = String.raw`(?:,?\s+(?:de\s+)?(\d{4})(?!\d))?`;
 const DATES: [RegExp, (parts: string[], sent: Date) => Date | undefined][] = [
   [/(?<![\d-])(\d{4})-(\d\d)-(\d\d)(?!\d)/gu, ([, year, month, day]) => real(Number(year), Number(month) - 1, Number(day))],
-  [new RegExp(String.raw`(?<![\p{L}\d.:/])(\d{1,2})(?:st|nd|rd|th|º|\.)?\s+(?:de\s+|of\s+)?(${any(MONTHS.keys())})\.?(?!\p{L})${YEAR}`, "giu"), ([, day, month = "", year], sent) => named(Number(day), month, year, sent)],
+  [new RegExp(String.raw`(?<![\p{L}\d.:/])(\d{1,2})(?:st|nd|rd|th|er|º|\.)?\s+(?:de\s+|of\s+)?(${any(MONTHS.keys())})\.?(?!\p{L})${YEAR}`, "giu"), ([, day, month = "", year], sent) => named(Number(day), month, year, sent)],
   [new RegExp(String.raw`(?<!\p{L})(${any(MONTHS.keys())})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?![\d:])${YEAR}`, "giu"), ([, month = "", day, year], sent) => named(Number(day), month, year, sent)],
   // Which of the two is the month is only certain when the other can't be one.
   [/(?<![\d./])(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/gu, ([, first, second, year]) => Number(first) > 12 ? real(Number(year), Number(second) - 1, Number(first)) : Number(second) > 12 || first === second ? real(Number(year), Number(first) - 1, Number(second)) : undefined],
@@ -86,8 +86,8 @@ function clocksIn(text: string): Clock[] {
 /** Only what the sender wrote now: an answer also carries what it answers, with dates of its own. */
 function ownWords(text: string): string {
   const lines = text.slice(0, MAX).split("\n");
-  const quoted = lines.findIndex((line, index) => /^\s*(?:>|-{3,}|_{8,})/.test(line) || /(?:wrote|escreveu|написа):\s*$/i.test(line)
-    || /^\s*\*?(?:from|de|от)\s*:/i.test(line) && /^\s*\*?(?:sent|date|to|enviad|data|para|изпратен|дата|до)/i.test(lines[index + 1] ?? ""));
+  const quoted = lines.findIndex((line, index) => /^\s*(?:>|-{3,}|_{8,})/.test(line) || /(?:wrote|escreveu|написа|a écrit|schrieb.{0,80}|ha scritto|escribió)\s*:\s*$/i.test(line)
+    || /^\s*\*?(?:from|de|от|von|da)\s*:/i.test(line) && /^\s*\*?(?:sent|date|to|enviad|data|para|изпратен|дата|до|envoyé|objet|à\s*:|gesendet|datum|an\s*:|inviato|a\s*:|fecha)/i.test(lines[index + 1] ?? ""));
   return (quoted < 0 ? lines : lines.slice(0, quoted)).join("\n");
 }
 

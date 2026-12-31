@@ -1,0 +1,26 @@
+{
+  "name": "Operatives Risikoregister",
+  "description": "Erfasst, bewertet und verfolgt Betriebsrisiken mit Wahrscheinlichkeit, Auswirkung, Verantwortlichen, Frühwarnzeichen und Maßnahmen.",
+  "category": "Betrieb",
+  "tags": [
+    "betrieb",
+    "risiko",
+    "risikoregister",
+    "maßnahmen",
+    "kontinuität",
+    "planung"
+  ],
+  "attribution": "Basiert auf Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Erstellt und pflegt praktische Risikoregister für Starts, Migrationen, Lieferketten oder Betrieb, mit konkreten Maßnahmen und Auslösern.",
+  "does": [
+    "Zeigt technische, betriebliche, Lieferanten-, Personal- und Terminrisiken auf.",
+    "Bewertet jedes Risiko nach Wahrscheinlichkeit und Auswirkung.",
+    "Legt Vorbeugung, Notfallpläne, Warnsignale und Verantwortliche fest.",
+    "Gibt eine klare Tabelle oder Excel-Liste aus."
+  ],
+  "examples": [
+    "Erstelle ein Risikoregister für unseren Lagerumzug",
+    "Was kann beim Umstieg des Abrechnungssystems schiefgehen? Bewerte jedes Risiko",
+    "Mach aus diesen Bedenken eine priorisierte Risikotabelle mit Verantwortlichen"
+  ]
+}

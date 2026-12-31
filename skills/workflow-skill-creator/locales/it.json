@@ -1,0 +1,28 @@
+{
+  "name": "Da un flusso a un’abilità",
+  "description": "Salva ciò che ha fatto una chat come abilità da riusare, o crea una cartella con guide di riferimento.",
+  "category": "Generale",
+  "tags": [
+    "flusso",
+    "abilità",
+    "creatore-di-abilità",
+    "personalizzata",
+    "modello",
+    "automazione",
+    "riutilizzabile",
+    "produttività"
+  ],
+  "attribution": "Adattato da Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Apre una verifica in cui leggi, modifichi e approvi un’abilità scritta da questa chat. Se il processo richiede guide proprie, pianifica con te una cartella.",
+  "does": [
+    "Apre la verifica di un’abilità scritta da questa chat, da approvare sullo schermo",
+    "Pianifica con te una cartella quando servono checklist, modelli o guide",
+    "Controlla abilità e connessioni esistenti per non duplicarle",
+    "Fornisce SKILL.md e file pronti da copiare, con passaggi sicuri per salvarli"
+  ],
+  "examples": [
+    "Salva questa chat come abilità",
+    "Trasforma questo processo di ricerca e sintesi in un’abilità Unswitch",
+    "Aiutami a progettare un’abilità con checklist e modello per il report settimanale"
+  ]
+}

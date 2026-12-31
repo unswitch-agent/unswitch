@@ -36,6 +36,7 @@ export const PINNED = {
     files: {
       "models/bg-sr-hr-bs-sl-mk.tzf.gz": { size: 36792910, sha256: "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189" },
       "models/en-ru-uk.tzf.gz": { size: 33400935, sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53" },
+      "models/fr-de.tzf.gz": { size: 32274593, sha256: "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226" },
       "models/silero_vad.onnx.gz": { size: 1936861, sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13" },
     },
   },
@@ -58,6 +59,20 @@ export const PINNED = {
       "voices/pf_dora.bin": { size: 522240, sha256: "3da7b5b2d91847ebf5646f57631af6ececae3c29a89cd300f06edf9aa6cfe9ee" },
       "voices/pm_alex.bin": { size: 522240, sha256: "0175c753f59c54e7fd5a995bedef0c5ff2fb67e0043dd3dcb2ae74ec2acbeb2a" },
       "voices/pm_santa.bin": { size: 522240, sha256: "8b012db3185778afe2e45a62cbad69db73021774fe68dda634bcc748a982eede" },
+    },
+  },
+  "Supertone/supertonic-3": {
+    revision: "3cadd1ee6394adea1bd021217a0e650ede09a323",
+    files: {
+      "LICENSE": { size: 15007, sha256: "0d944a9110fed9a9602d60e0423a272903e7bd21ab060490774efc77c2275e9f" },
+      "onnx/duration_predictor.onnx": { size: 3700147, sha256: "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db" },
+      "onnx/text_encoder.onnx": { size: 36416150, sha256: "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff" },
+      "onnx/tts.json": { size: 8253, sha256: "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09" },
+      "onnx/unicode_indexer.json": { size: 277676, sha256: "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f" },
+      "onnx/vector_estimator.onnx": { size: 256534781, sha256: "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c" },
+      "onnx/vocoder.onnx": { size: 101424195, sha256: "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba" },
+      "voice_styles/F1.json": { size: 292046, sha256: "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2" },
+      "voice_styles/M1.json": { size: 291748, sha256: "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b" },
     },
   },
   "Xenova/multilingual-e5-small": {

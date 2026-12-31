@@ -1,0 +1,26 @@
+{
+  "name": "Redazione di lettere di offerta",
+  "description": "Scrive lettere di assunzione chiare e cordiali e riepiloghi retributivi, con segnaposto espliciti per la verifica legale.",
+  "category": "Risorse umane",
+  "tags": [
+    "risorse-umane",
+    "offerta",
+    "lettera-di-offerta",
+    "assunzione",
+    "selezione",
+    "retribuzione"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Compone lettere con ruolo, data di inizio, base/bonus/azioni, benefit e condizioni, segnalando ciò che HR o legali devono verificare.",
+  "does": [
+    "Raccoglie i dati essenziali: titolo, responsabile, data, sede, retribuzione, maturazione.",
+    "Scrive una lettera cordiale e un riepilogo leggibile della retribuzione totale.",
+    "Segna chiaramente le clausole specifiche del Paese da far verificare.",
+    "Produce una lettera Word o PDF con create_document."
+  ],
+  "examples": [
+    "Scrivi un’offerta per Jordan Lee come Senior Frontend Engineer dal 4 maggio",
+    "Crea un riepilogo della retribuzione totale da allegare a questa offerta",
+    "Trasforma queste condizioni approvate in un modello di offerta Word"
+  ]
+}

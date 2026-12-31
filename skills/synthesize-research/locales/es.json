@@ -1,0 +1,27 @@
+{
+  "name": "Síntesis de investigación de usuarios",
+  "description": "Sintetiza entrevistas, encuestas y comentarios en temas, frecuencias, citas atribuidas y recomendaciones por prioridad.",
+  "category": "Gestión de producto",
+  "tags": [
+    "producto",
+    "investigación",
+    "entrevistas",
+    "comentarios",
+    "ux",
+    "hallazgos",
+    "descubrimiento"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Condensa transcripciones, tickets o encuestas en temas con pruebas, separando patrones repetidos de anécdotas aisladas.",
+  "does": [
+    "Agrupa notas en temas con frecuencias y segmentos.",
+    "Conserva citas literales con su fuente, sin inventar ninguna.",
+    "Distingue peticiones de necesidades reales y causas.",
+    "Traduce los hallazgos en recomendaciones y preguntas por validar."
+  ],
+  "examples": [
+    "Sintetiza estas 8 entrevistas en temas y recomendaciones",
+    "Analiza este CSV de 200 comentarios NPS por segmento y problema",
+    "Crea una página de resultados sobre la usabilidad de la bienvenida para dirección"
+  ]
+}

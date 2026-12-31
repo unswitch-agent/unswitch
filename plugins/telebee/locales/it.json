@@ -1,0 +1,16 @@
+{
+  "name": "Telebee",
+  "category": "Messaggi",
+  "description": "Fa telefonate, configura le risposte alle chiamate in arrivo e avvisa delle chiamate, con permessi di lettura limitati.",
+  "about": "Collegati con Telebee OAuth (consigliato) o una chiave API. Chiamate in uscita, modifiche e risposte dal vivo richiedono sempre approvazione.",
+  "does": [
+    "Prepara ed effettua chiamate in uscita strutturate dopo una verifica una tantum nell’app.",
+    "Configura le istruzioni di risposta per gruppo di contatti e avvisa delle chiamate ricevute.",
+    "Consultazioni dal vivo facoltative in sola lettura (orari liberi/occupati e note integrate scelte), disattivate per impostazione predefinita."
+  ],
+  "examples": [
+    "Chiama Example Dental e chiedi se hanno posto venerdì pomeriggio.",
+    "Configura Telebee per rispondere alle chiamate e prendere messaggi chiari per me."
+  ],
+  "adds": "Nessuna porta aperta. Le consultazioni dal vivo sono disattivate per impostazione predefinita e rispettano le tue Connessioni e i permessi salvati."
+}

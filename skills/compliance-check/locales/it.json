@@ -1,0 +1,28 @@
+{
+  "name": "Controllo di conformità",
+  "description": "Esamina una funzione, una campagna o un processo con fornitori per trovare lacune su privacy, normativa e regole interne.",
+  "category": "Legale e conformità",
+  "tags": [
+    "legale",
+    "conformità",
+    "gdpr",
+    "ccpa",
+    "lgpd",
+    "privacy",
+    "normativa",
+    "dpa"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Esegue una verifica strutturata prima del lancio su protezione dei dati (GDPR, CCPA, LGPD), consenso, conservazione, condivisione con terzi e approvazioni (non è consulenza legale).",
+  "does": [
+    "Mappa flussi di dati personali o sensibili, luoghi di archiviazione e sub-responsabili.",
+    "Segnala norme applicabili su privacy, marketing, IA o settore e i consensi richiesti.",
+    "Produce un elenco di correzioni per priorità e i responsabili dell’approvazione.",
+    "Evidenzia le incognite che richiedono un legale qualificato."
+  ],
+  "examples": [
+    "Controlla la conformità privacy del nostro piano per registrare le sessioni",
+    "Quali aspetti di GDPR e LGPD riguardano questa nuova esportazione di dati dei clienti?",
+    "Prepara una checklist di conformità per la prossima campagna email"
+  ]
+}

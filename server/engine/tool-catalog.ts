@@ -36,6 +36,24 @@ const LOCAL_GROUPS: readonly ToolGroup[] = [
   ["calendar", /^(mac|icloud|caldav)_calendar_/, /calendar|calendá|meeting|event|schedule|agenda|\bbook\b|availability|reuni|compromisso|календар|срещ/iu],
 ];
 
+/** The same hints in French, German, Italian and Spanish. A group shown for nothing costs little, and a missing one costs a step. */
+const MORE_HINTS: Readonly<Record<string, RegExp>> = {
+  documents: /rapport|pr[ée]sentation|diapo|tableur|feuille de calcul|classeur|dokument|bericht|pr[äa]sentation|folien|tabelle|relazione|presentazione|foglio|documento|informe|presentaci[óo]n|diapositiva|hoja de c[áa]lculo/iu,
+  pdf_forms: /formulaire|remplir|ausf[üu]llen|modul[oi]\b|compila|rellen/iu,
+  notes: /notiz|[àa] faire|t[âa]ches?\b|aufgabe|appunt|attivit[àa]|cose da fare|tarea|pendiente/iu,
+  tiles: /\btuiles?\b|accueil|onglet|t[âa]ches?\b|bo[îi]te de r[ée]ception|calendrier|agenda|kachel|startseite|aufgabe|posteingang|kalender|riquadr|pagina iniziale|\binizio\b|scheda|attivit[àa]|posta in arrivo|calendario|mosaico|\binicio\b|pesta[ñn]a|tarea|bandeja de entrada/iu,
+  schedules: /planifi|programm|rappel|chaque|tous les|toutes les|quotidien|hebdo|jeden|jede |t[äa]glich|w[öo]chentlich|geplant|erinner|pianific|promemoria|ricord|ogni|settiman|programa|recu[ée]rda|recordatorio|cada|todos los|todas las|semanal/iu,
+  memory_map: /m[ée]moire|oubli|souvien|retien|rappelle-toi|pr[ée]f[èée]r|vergiss|vergess|merk|ged[äa]chtnis|bevorzug|dimentic|ricord|preferi|olvid|recu[ée]rd|prefier/iu,
+  today: /aujourd|objectif|suivi|heute|\bziele?\b|\boggi\b|obiettiv|\bhoy\b|objetivo/iu,
+  files_archive: /pr[ée]c[ée]dent|derni[èe]re fois|historique|vorherig|letztes mal|fr[üu]her|verlauf|precedent|ultima volta|cronologia|[úu]ltima vez|historial/iu,
+  media: /graphique|sch[ée]ma|diagramm|schaubild|grafik|grafic|gr[áa]fic|p[óo]dcast/iu,
+  skill_review: /comp[ée]tence|f[äa]higkeit|abilit[àa]|habilidad/iu,
+  code: /programme|berechn|rechne|programmier|programma|codice|c[óo]digo|programa/iu,
+  mail: /courriel|courrier|bo[îi]te de r[ée]ception|envo[iy]|r[ée]pon|brouillon|pi[èe]ces? jointe|nachricht|posteingang|\bpost\b|send|antwort|entwurf|anhang|posta\b|messaggi|invi[ao]|rispon|bozza|allegat|correo|mensaje|bandeja|env[íi]|respon|borrador|adjunt/iu,
+  mail_actions: /envo[iy]|r[ée]pon|brouillon|supprim|corbeille|archiv|d[ée]plac|pi[èe]ces? jointe|send|antwort|entwurf|l[öo]sch|papierkorb|verschieb|anhang|invi[ao]|rispon|bozza|elimin|cancell|cestino|spost|allegat|env[íi]|respon|borr|papelera|mueve|adjunt/iu,
+  calendar: /calendrier|rendez-vous|r[ée]union|[ée]v[ée]nement|disponib|kalender|termin|besprechung|treffen|verf[üu]gbar|calendario|appuntament|riunione|\bevent[oi]\b|\bcitas?\b|reuni[óo]n/iu,
+};
+
 export class ToolCatalog {
   private readonly loaded = new Set<string>();
   private readonly revealed = new Set<string>();
@@ -43,7 +61,7 @@ export class ToolCatalog {
 
   constructor(request: string, opts?: { localModel?: boolean }) {
     this.groups = opts?.localModel ? LOCAL_GROUPS : BASE_GROUPS;
-    for (const [group, , hint] of this.groups) if (hint.test(request)) this.loaded.add(group);
+    for (const [group, , hint] of this.groups) if (hint.test(request) || MORE_HINTS[group]?.test(request)) this.loaded.add(group);
   }
 
   groupForTool(name: string): string | undefined {

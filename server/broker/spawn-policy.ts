@@ -30,7 +30,7 @@ import { MAX_EXTRA_RESTRICTIONS } from "../files/sandbox/types.ts";
 import { DATA_DIR } from "../store/data-dir.ts";
 import { brokerDirectory } from "../store/private.ts";
 import { EMBEDDING_DTYPE, EMBEDDING_ENGINE, EMBEDDING_MODEL } from "../memory/config.mjs";
-import { KOKORO_DTYPE, KOKORO_MODEL, WHISPER_DTYPE, WHISPER_MODEL } from "../voice/config.mjs";
+import { KOKORO_DTYPE, KOKORO_MODEL, SUPERTONIC_MODEL, WHISPER_DTYPE, WHISPER_MODEL } from "../voice/config.mjs";
 import {
   AGENT_DESKTOP_ENV,
   AGENT_DESKTOP_PATH,
@@ -64,6 +64,7 @@ const FILE_WORKER = fileURLToPath(new URL("../files/worker.mjs", import.meta.url
 const DOCUMENT_WORKER = fileURLToPath(new URL("../documents/worker.mjs", import.meta.url));
 const ML_WORKERS = {
   voice: fileURLToPath(new URL("../voice/worker.mjs", import.meta.url)),
+  supertonic: fileURLToPath(new URL("../voice/supertonic-worker.mjs", import.meta.url)),
   memory: fileURLToPath(new URL("../memory/index-worker.mjs", import.meta.url)),
 } as const;
 
@@ -309,7 +310,7 @@ export function sanitizeSpawnProfile(raw: unknown, ctx: SpawnPolicyContext): App
                   : 0.1,
               engine: EMBEDDING_ENGINE,
             }
-          : {
+          : which === "supertonic" ? { cacheDir, model: SUPERTONIC_MODEL } : {
               cacheDir,
               whisperModel: WHISPER_MODEL,
               whisperDtype: WHISPER_DTYPE,

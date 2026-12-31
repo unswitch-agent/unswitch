@@ -1,0 +1,27 @@
+{
+  "name": "Organizzazione fiscale",
+  "description": "Organizza ricavi, spese deducibili, compensi e acconti trimestrali in un dossier pronto per il commercialista.",
+  "category": "Piccole imprese",
+  "tags": [
+    "piccole-imprese",
+    "tasse",
+    "commercialista",
+    "deduzioni",
+    "1099",
+    "trimestrale",
+    "contabilità"
+  ],
+  "attribution": "Adattato da Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prepara riepiloghi e liste di documenti mancanti per il commercialista, separando cifre verificate e punti da esaminare (non è consulenza fiscale).",
+  "does": [
+    "Riassume entrate e spese per categoria fiscale.",
+    "Segnala movimenti non classificati, ricevute mancanti e soglie di dichiarazione.",
+    "Calcola stime approssimative, indicate come da verificare.",
+    "Produce un dossier con create_document e create_spreadsheet."
+  ],
+  "examples": [
+    "Classifica questo CSV di spese per categoria e segnala i dati mancanti",
+    "Riassumi i pagamenti ai collaboratori ed elenca chi ha bisogno di un modulo 1099",
+    "Prepara un foglio per l’acconto Q2 e una lista di documenti"
+  ]
+}

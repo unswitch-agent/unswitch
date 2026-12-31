@@ -1,0 +1,26 @@
+{
+  "name": "Investigación de cuentas y clientes potenciales",
+  "description": "Investiga una empresa y sus contactos clave: modelo de negocio, noticias, prioridades, encaje con el ICP y enfoques de acercamiento.",
+  "category": "Ventas",
+  "tags": [
+    "ventas",
+    "investigación",
+    "prospección",
+    "cuenta",
+    "icp",
+    "empresa"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Combina la búsqueda web pública con notas, archivos o contexto de CRM/correo conectado para crear un dossier breve y documentado antes de contactar o reunirse.",
+  "does": [
+    "Resume modelo de negocio, tamaño, noticias, señales de contratación y prioridades estratégicas.",
+    "Evalúa con honestidad el encaje con el ICP y relaciona los problemas probables con argumentos de valor.",
+    "Describe los contactos clave y sugiere aperturas de conversación a medida.",
+    "Cita fuentes reales y dice claramente cuando no encontró un dato."
+  ],
+  "examples": [
+    "Investiga Acme Logistics y dime cuánto encaja con nuestro ICP y qué prioridades tiene",
+    "Prepara un dossier de una página sobre la dirección de operaciones antes de contactar",
+    "Resume noticias, financiación y lanzamientos de estas tres cuentas objetivo"
+  ]
+}

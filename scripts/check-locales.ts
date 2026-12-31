@@ -32,7 +32,8 @@ import { en } from "../src/locales/en.ts";
 import { hasCatalog, uiCatalog, uiLabels } from "../src/locales/index.ts";
 import { pageWords } from "../src/locales/pages/index.ts";
 import { pagesEn } from "../src/locales/pages/en.ts";
-import { labelVariables, RUNTIME_CATALOGS } from "../shared/messages.ts";
+import { labelVariables } from "../shared/labels.ts";
+import { RUNTIME_CATALOGS } from "../shared/messages.ts";
 import { auditCatalog } from "./locale-audit.ts";
 import { auditSkillConnectionCopy, auditSkillRequirements } from "./skill-connection-audit.ts";
 

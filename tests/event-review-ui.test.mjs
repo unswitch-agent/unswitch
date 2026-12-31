@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
-import { labelsForLocale } from "../shared/messages.ts";
+import { labelsForLocale } from "../shared/labels.ts";
 import { translate } from "../src/locales/index.ts";
 
 const times = { start: "2037-01-22T13:00:00.000Z", end: "2037-01-22T13:45:00.000Z" }, later = { start: "2037-01-26T13:00:00.000Z", end: "2037-01-26T13:45:00.000Z" };

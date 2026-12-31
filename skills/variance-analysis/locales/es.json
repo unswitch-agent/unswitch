@@ -1,0 +1,27 @@
+{
+  "name": "Análisis de variaciones",
+  "description": "Descompone variaciones entre presupuesto, real y periodos en precio, volumen, mezcla, plantilla y gastos.",
+  "category": "Finanzas y contabilidad",
+  "tags": [
+    "finanzas",
+    "variación",
+    "presupuesto",
+    "real",
+    "fp&a",
+    "cascada",
+    "márgenes"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Desglosa variaciones de ingresos, margen, plantilla y gastos en causas cuantificadas, con umbrales de materialidad y texto para dirección.",
+  "does": [
+    "Descompone ingresos y costes en efectos de precio, volumen, tasa y mezcla.",
+    "Separa plantilla, salarios, tiempos y bajas.",
+    "Aplica umbrales para destacar lo que de verdad explica la diferencia.",
+    "Escribe un comentario breve y, si quieres, tablas en cascada."
+  ],
+  "examples": [
+    "Analiza la variación de gastos del T3 con esta hoja",
+    "Descompón la caída del margen bruto del mes en precio, volumen y mezcla",
+    "Explica a dirección por qué los ingresos superaron la previsión en un 8 %"
+  ]
+}
