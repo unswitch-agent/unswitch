@@ -4,6 +4,7 @@ import { PassThrough } from "node:stream";
 import { describe, it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createAssistantMessageEventStream, normalizeContext, type Api, type AssistantMessage, type Message, type Model } from "@earendil-works/pi-ai";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
 import { browserBridge } from "../plugins/browser/session-bridge.ts";
 import { browserTools } from "../plugins/browser/tools.ts";
@@ -41,7 +42,6 @@ import { RunSession } from "../server/engine/session.ts";
 import { _setCatalogSemanticProviderForTest } from "../server/memory/search.ts";
 import { addMemory } from "../server/memory/store.ts";
 import { APP_IDENTITY } from "../server/models/pi-models.ts";
-import { buildGoogleProvider } from "../server/models/google-models.ts";
 import { chatRoutes } from "../server/routes/chats.ts";
 import { settingsRoutes } from "../server/routes/settings.ts";
 import { LOCAL_USER, messagesForStorage, resetUser, subscribe, user } from "../server/store/db.ts";
@@ -472,7 +472,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
       } else if (frame.op === "reply") fake.sendFrame("P", { op: "done" });
     });
     fake.sendRaw("UNSWITCH-GUEST/1");
-    const models = buildGoogleProvider().getModels();
+    const models = googleProvider().getModels();
     const model = models.find(m => m.id === "gemini-helium");
     const hydrogen = models.find(m => m.id === "gemini-4-hydrogen");
     assert.ok(model && hydrogen);
@@ -537,7 +537,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
         spawnSandboxed: async () => fake,
       } as unknown as BrokerClientType);
       const original = makeModel();
-      const helium = buildGoogleProvider().getModels().find(m => m.id === "gemini-helium");
+      const helium = googleProvider().getModels().find(m => m.id === "gemini-helium");
       assert.ok(helium);
       const task = "Visit the portal twice";
       const session = new RunSession(LOCAL_USER, chat, original, browserTools(), { requestText: task });

@@ -34,7 +34,7 @@ test("each locale explains default exceptions, switch direction and the separate
 
 test("every app exposes one positive control per eligible grant and no control for a blocked or implicit grant", async t => {
   const { window } = new JSDOM('<div id="root"></div>', { url: "https://ui.example.test" });
-  for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "HTMLButtonElement", "Node", "Event", "getComputedStyle", "localStorage"]) {
+  for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "HTMLButtonElement", "Node", "MutationObserver", "Event", "getComputedStyle", "localStorage"]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;

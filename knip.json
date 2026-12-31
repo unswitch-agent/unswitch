@@ -39,7 +39,7 @@
     "@earendil-works/gondolin"
   ],
   "ignoreBinaries": ["cc", "cmake", "bwrap", "swiftc", "icacls", "pwsh"],
-  "ignoreUnresolved": ["./framing.mjs", "./sdk.mjs"],
+  "ignoreUnresolved": ["./framing.mjs", "./sdk.mjs", "./tests/setup-env.mjs", "./tests/disposable-keyring.mjs"],
   "ignoreExportsUsedInFile": true,
   "paths": {
     "@/*": ["src/*"],

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeContext, type Message, type ToolResultMessage } from "@earendil-works/pi-ai";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { withBrowserContinuation } from "../server/engine/browser-continuation.ts";
-import { buildGoogleProvider } from "../server/models/google-models.ts";
 
 function result(toolCallId: string, toolName: string, text: string): ToolResultMessage {
   return { role: "toolResult", toolCallId, toolName, content: [{ type: "text", text }], isError: false, timestamp: 3 };
@@ -40,7 +40,7 @@ test("the browser handoff is stable for review, keeps history intact and respect
 });
 
 test("Google receives the whole prior batch before the handoff and Helium's own signed calls after it", async () => {
-  const provider = buildGoogleProvider();
+  const provider = googleProvider();
   const model = provider.getModels().find(m => m.id === "gemini-helium");
   assert.ok(model);
   const requests: Request[] = [];

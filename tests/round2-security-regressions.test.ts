@@ -33,7 +33,7 @@ import { RunMount } from "../server/files/run-mount.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { isClaudeCodeLinked, syncClaudeCodeLinkedFromBroker, unlinkClaudeCode } from "../server/engine/claude-code/auth.ts";
 import { completeClaudeCode, runClaudeCode, runClaudeCodeTurn } from "../server/engine/claude-code/runner.ts";
-import { buildGoogleProvider, EXTRA_GOOGLE_MODELS } from "../server/models/google-models.ts";
+import { GOOGLE_HELIUM_ID } from "../server/models/google-models.ts";
 import { APP_IDENTITY, createPiModels } from "../server/models/pi-models.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import type { Chat, WebPermission } from "../shared/types.ts";
@@ -435,13 +435,10 @@ describe("Round 2 security & coherence regression suite", () => {
       assert.ok(profile.includes("[bB][rR][oO][kK][eE][rR]-[pP][rR][iI][vV][aA][tT][eE]"));
     }
 
-    // google-models & pi-models register expected providers and extra Gemini 4 models.
-    assert.ok(EXTRA_GOOGLE_MODELS.length >= 3);
-    const google = buildGoogleProvider();
-    assert.equal(google.id, "google");
+    // pi-models registers the expected providers, and Pi's catalog has the Gemini models the app names.
     const piModels = createPiModels(new EncryptedVaultStore(mkdtempSync(join(tmpdir(), "unswitch-pimodels-"))));
     assert.ok(APP_IDENTITY.userAgent);
-    assert.ok(piModels.getModel("google", "gemini-4-neon"));
+    for (const id of ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", GOOGLE_HELIUM_ID]) assert.ok(piModels.getModel("google", id), id);
     const providerIds = piModels.getProviders().map((p) => p.id);
     assert.ok(providerIds.includes("anthropic"));
     assert.ok(providerIds.includes("openai"));
