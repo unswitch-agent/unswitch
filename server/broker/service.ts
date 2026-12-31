@@ -640,7 +640,7 @@ export class BrokerServer {
 
     const desktopHandled = await dispatchDesktopAndPermissionsRpc(method, params, ctx.abort.signal, {
       dataDir: this.dataDir,
-      hostPermissions: this.hostPermissions,
+      hostPermissions: this.hostPermissions, launched: this.sessions.launched,
       desktopAuthority: this.desktopAuthority,
       spawner: this.spawner,
       winHostBridge: this.winHostBridge,

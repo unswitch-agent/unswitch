@@ -50,7 +50,7 @@ const CLOSED_IN_HOME = [
   "AppData/Roaming/Claude",
   // Files the computer runs by itself: a change here is a program that runs later without being asked.
   ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile", ".config/fish",
-  ".gitconfig", "Library/LaunchAgents",
+  ".gitconfig", "Library/LaunchAgents", ".config/autostart",
   // What was typed in a terminal.
   ".zsh_history", ".bash_history",
   // Browsers, mail and messages.

@@ -1,5 +1,9 @@
 # Release Notes
 
+## Unreleased
+
+- **Start when you log in** now works on Windows and Linux. Turn it on in **Settings → This computer** and confirm on that computer, or run `unswitch autostart on` on Linux. On a Mac, use Login Items in System Settings.
+
 ## v0.1.33
 
 - **Pair your phone with Unswitch on Windows.** Unswitch said that Tailscale wasn't installed, even with its Windows app running and HTTPS turned on. It now uses that app, so you don't need Tailscale inside WSL. Sign in to it on the PC, then make a link under **Settings → Privacy and security**. This is new on Windows, so please report it if a phone can't connect.

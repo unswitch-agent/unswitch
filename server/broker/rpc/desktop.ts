@@ -8,6 +8,7 @@ import { locateAgentDesktopOnHost } from "../../desktop/agent-desktop-parse.ts";
 import { validateLocalLlmUrl } from "../../desktop/guardrails.ts";
 import { browse, browseRoot, verifyFolder } from "../../files/picker.ts";
 import { guestAvailable } from "../../guest/launch.ts";
+import { type AutostartDeps, readAutostart, setAutostart } from "../autostart.ts";
 import { requireChildVolume } from "../child-volumes.ts";
 import type { DesktopAuthority } from "../desktop-authority.ts";
 import { desktopEraseFilter, eraseDesktopScopes } from "../desktop-state.ts";
@@ -21,6 +22,8 @@ import type { WindowsFolders } from "../windows-folders.ts";
 
 export interface DesktopRpcDeps {
   dataDir: string;
+  /** Started by the installed launcher or CLI, not by `npm start`, a service or a container. */
+  launched: boolean;
   hostPermissions: HostPermissions;
   desktopAuthority: DesktopAuthority;
   spawner: BrokerSpawner;
@@ -217,6 +220,18 @@ export async function dispatchDesktopAndPermissionsRpc(
       return { handled: true, result: await deps.spawner.eraseClaudeData(params) };
     case "sandbox.codeStatus":
       return { handled: true, result: guestAvailable() };
+    case "system.autostart":
+    case "system.setAutostart": {
+      const autostart: AutostartDeps = {
+        launched: deps.launched,
+        bridge: deps.winHostBridge,
+        confirmAutostart: () => deps.hostPermissions.confirmAutostart(),
+      };
+      return {
+        handled: true,
+        result: await (method === "system.autostart" ? readAutostart(autostart) : setAutostart(params.enabled, autostart)),
+      };
+    }
     case "permissions.folder": {
       const mode = params.mode;
       if (typeof params.path !== "string" || (mode !== null && mode !== "read" && mode !== "write")) {

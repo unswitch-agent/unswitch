@@ -3,10 +3,10 @@ import path from "node:path";
 import { brandCopy, envName } from "../../shared/brand.ts";
 import type { AutostartStatus } from "../../shared/types.ts";
 
-// Start-at-login status for the installed Mac app. Under the enforced macOS process sandbox,
-// the runtime cannot modify ~/Library/LaunchAgents, so Login Items are managed in System Settings.
+// Start-at-login status where Unswitch does not write the startup entry itself: on a Mac, Login Items are managed
+// in System Settings. On Windows and Linux, `server/broker/autostart.ts` answers for the installed app instead.
 
-const NOT_INSTALLED = "Start at login is available in the installed Mac app.";
+const NOT_INSTALLED = "Start at login is available in the installed app.";
 
 export function autostartStatus(): AutostartStatus {
   const given = process.env[envName("APP_PATH")];
