@@ -300,20 +300,29 @@ namespace UnswitchLauncher
                 if (!string.IsNullOrEmpty(session)) psi.EnvironmentVariables["AGENT_DESKTOP_SESSION"] = session;
 
                 ActiveDesktopProc tracked = new ActiveDesktopProc { JobHandle = IntPtr.Zero, Scope = scope ?? "" };
+                lock (procLock) activeProcs[reqId] = tracked;
+                try { return RunToEnd(psi, tracked, stdinB64, timeoutMs, maxBytes, true); }
+                finally { lock (procLock) activeProcs.Remove(reqId); }
+            }
+
+            /// <summary>Runs a confined program, and returns its exit code and what it wrote.</summary>
+            private Dictionary<string, object> RunToEnd(ProcessStartInfo psi, ActiveDesktopProc tracked, string stdinB64, int timeoutMs, int maxBytes, bool desktop)
+            {
                 System.Threading.Timer timer = null;
                 byte[] stdoutBytes = new byte[0];
                 byte[] stderrBytes = new byte[0];
                 bool outOverflow = false;
                 bool errOverflow = false;
 
-                lock (procLock) activeProcs[reqId] = tracked;
                 try
                 {
                     using (var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable))
                     using (var output = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
                     using (var errors = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
                     {
-                    Process proc = StartDesktopRestricted(psi, tracked, input, output, errors);
+                    Process proc = desktop
+                        ? StartDesktopRestricted(psi, tracked, input, output, errors)
+                        : StartConfined(psi, tracked, input, output, errors);
                     timer = new System.Threading.Timer(delegate
                     {
                         tracked.TimedOut = true;
@@ -363,7 +372,6 @@ namespace UnswitchLauncher
                 finally
                 {
                     if (timer != null) timer.Dispose();
-                    lock (procLock) activeProcs.Remove(reqId);
                     TerminateDesktopProc(tracked);
                     if (tracked.Process != null) tracked.Process.Dispose();
                 }

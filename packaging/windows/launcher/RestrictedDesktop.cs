@@ -101,6 +101,13 @@ namespace UnswitchLauncher
                 using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent())
                     if (new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
                         throw new InvalidOperationException("Run Unswitch as a standard user.");
+                return StartConfined(psi, tracked, input, output, errors);
+            }
+
+            /// <summary>Starts a program without privileges, with only these three pipes, in a job that ends with the launcher.</summary>
+            private Process StartConfined(ProcessStartInfo psi, ActiveDesktopProc tracked,
+                AnonymousPipeServerStream input, AnonymousPipeServerStream output, AnonymousPipeServerStream errors)
+            {
                 IntPtr token = IntPtr.Zero, restricted = IntPtr.Zero, env = IntPtr.Zero, handles = IntPtr.Zero;
                 StartupInfoEx si = new StartupInfoEx();
                 CreatedProcess child = new CreatedProcess();
@@ -141,7 +148,7 @@ namespace UnswitchLauncher
                         if (tracked.Cancelled) throw new OperationCanceledException();
                         tracked.Process = Process.GetProcessById(child.Id);
                         tracked.JobHandle = CreateKillOnCloseJob(tracked.Process);
-                        if (tracked.JobHandle == IntPtr.Zero) throw new InvalidOperationException("Desktop confinement failed.");
+                        if (tracked.JobHandle == IntPtr.Zero) throw new InvalidOperationException("Process confinement failed.");
                         RequireNative(ResumeThread(child.Thread) == 1);
                         running = true;
                         return tracked.Process;

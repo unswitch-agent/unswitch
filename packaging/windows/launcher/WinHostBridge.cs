@@ -399,6 +399,7 @@ namespace UnswitchLauncher
                 StopHotkeyWatch();
                 StopEscapeWatch();
                 KillActiveDesktopProcs(null, null);
+                TerminateDesktopProc(forwarder);
                 try { obsQueueSignal.Close(); } catch { }
             }
 
@@ -586,6 +587,18 @@ namespace UnswitchLauncher
                         string scope = args.ContainsKey("scope") ? args["scope"] as string : null;
                         KillActiveDesktopProcs(reqId, scope);
                         SendReply(id, true, new Dictionary<string, object> { { "ok", true } });
+                    }
+                    else if (op == "tailscale_locate")
+                    {
+                        SendReply(id, true, new Dictionary<string, object> { { "installed", FindTailscale() != null } });
+                    }
+                    else if (op == "tailscale_exec")
+                    {
+                        SendReply(id, true, ExecTailscale(args));
+                    }
+                    else if (op == "tailscale_forward")
+                    {
+                        SendReply(id, true, ForwardTailscale(args));
                     }
                     else if (op == "lookup_app")
                     {

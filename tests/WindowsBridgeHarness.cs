@@ -32,6 +32,9 @@ public static class BridgeHarness
         UnswitchLauncher.Program.PickedFiles.Add(args.Skip(2));
         Type handlerType = typeof(UnswitchLauncher.Program).GetNestedType("WinHostBridgeHandler", BindingFlags.NonPublic);
         if (handlerType == null) return 3;
+        // In place of the folder where Tailscale's Windows app is installed.
+        string tailscale = Environment.GetEnvironmentVariable("HARNESS_TAILSCALE");
+        if (tailscale != null) handlerType.GetField("tailscaleFolder", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, tailscale);
         object outLock = new object();
         Action<string> writeLine = delegate(string line)
         {

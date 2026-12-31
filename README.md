@@ -129,6 +129,8 @@ Windows automatically refreshes the managed WSL guest from the signed release ar
 
 Windows on ARM64, such as a PC with a Snapdragon processor, needs v0.1.29 or newer. Earlier releases have no prebuilt image for it, and their installer reports a missing `wsl-arm64` asset. Prebuilt files for Linux ARM64 also start with v0.1.29.
 
+Pairing a phone from Windows needs a version newer than v0.1.32 and [Tailscale's Windows app](https://tailscale.com/download/windows), installed for the computer and signed in. You don't need Tailscale inside WSL. Up to v0.1.32, Unswitch says that Tailscale isn't installed even when it is.
+
 When you reinstall while Unswitch is running, the installer restarts it in the background and verifies the new build and file worker. This also applies when the version number stays the same. A stopped app stays stopped. On macOS and Linux, `unswitch status` shows whether the running build matches the installed one.
 
 On Linux and Windows, setup adds about 570 MB for local models when it finds a supported NVIDIA graphics card (GTX 16, RTX 20 or newer, driver 580 or newer). To skip it on Linux, set `UNSWITCH_SKIP_GPU=1` for the install command. On Windows, run `$env:UNSWITCH_SKIP_GPU = '1'` first.
@@ -194,7 +196,7 @@ npm start
 | **Calendar, Inbox & Tasks pages** | Choose which connected calendars and mailboxes to show. Search and open mail, reply with attachments, and turn a message into a task or an event. Events can repeat. **Tasks** shows the checkboxes of your to-do note. |
 | **Notes & Scheduled Tasks** | Use built-in Markdown **Notes** or connect an Obsidian vault, and turn any workflow into a recurring **Scheduled task** (Computer Use always stays off in schedules; actions needing approval pause with **Needs approval**). |
 | **Custom MCP (Advanced)** | Attach remote `https://`/loopback Streamable HTTP or offline guest stdio MCP servers under **Settings → Advanced → Custom MCP servers**. |
-| **Remote Phone/Tablet Access** | Generate a 60-second **Tailscale HTTPS** pairing link and QR code (`https://<machine>.<tailnet>.ts.net:<port>`) under **Settings → Privacy and security** or the macOS menu bar (**Generate Pairing Link…**). Live Desktop, and signing in to Oura, OpenBudget and Telebee, require the browser on the host computer. |
+| **Remote Phone/Tablet Access** | Generate a 60-second **Tailscale HTTPS** pairing link and QR code (`https://<machine>.<tailnet>.ts.net:<port>`) under **Settings → Privacy and security** or the macOS menu bar (**Generate Pairing Link…**). On Windows, it uses Tailscale’s Windows app. Live Desktop, and signing in to Oura, OpenBudget and Telebee, require the browser on the host computer. |
 
 See [docs/connecting-apps.md](docs/connecting-apps.md) for app permissions, [docs/memory-and-voice.md](docs/memory-and-voice.md) for memory & voice, and [SECURITY.md](SECURITY.md) for the full threat model.
 

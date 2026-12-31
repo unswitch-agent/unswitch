@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isValidTailscaleHostname } from "../security/lan-address.ts";
@@ -18,6 +19,7 @@ import {
   type TailscaleCliResult,
   type TailscaleParsedStatus,
 } from "./tailscale-cli.ts";
+import type { WinHostBridge } from "./win-host-bridge.ts";
 
 export {
   buildTailscaleCliEnv,
@@ -79,6 +81,8 @@ export interface TailscaleHttpsManagerOptions {
   webPort?: number;
   httpsPort?: number;
   proxySecret: string;
+  /** Tailscale runs on Windows when this process runs in WSL. The launcher there reaches it. */
+  windows?: Pick<WinHostBridge, "hasTailscale" | "runTailscale" | "forwardTailscale">;
   allowLoopbackForTest?: boolean;
   findBinary?: () => string | null;
   runCli?: (binary: string, args: string[], timeoutMs: number) => Promise<TailscaleCliResult>;
@@ -144,7 +148,8 @@ export class TailscaleHttpsManager {
   private readonly httpsPort?: number;
   private readonly proxySecret: string;
   private readonly allowLoopbackForTest: boolean;
-  private readonly findBinary: () => string | null;
+  private readonly windows?: TailscaleHttpsManagerOptions["windows"];
+  private readonly findBinary: () => string | null | Promise<string | null>;
   private readonly runCli: (binary: string, args: string[], timeoutMs: number) => Promise<TailscaleCliResult>;
   private readonly openMacApp: (appPath: string) => Promise<boolean>;
   private readonly now: () => number;
@@ -172,8 +177,15 @@ export class TailscaleHttpsManager {
     this.httpsPort = opts.httpsPort;
     this.proxySecret = opts.proxySecret;
     this.allowLoopbackForTest = opts.allowLoopbackForTest === true && process.env.NODE_ENV === "test";
-    this.findBinary = opts.findBinary ?? (() => findTailscaleBinary());
-    this.runCli = opts.runCli ?? defaultRunTailscaleCli;
+    const windows = this.windows = opts.windows;
+    // Without an answer from the launcher, Tailscale may still be installed. Only its own "no" asks to install it.
+    this.findBinary = windows
+      ? async () => (await windows.hasTailscale().catch(() => true)) ? "tailscale.exe" : null
+      : opts.findBinary ?? (() => findTailscaleBinary());
+    this.runCli = windows
+      ? (_binary, args, timeoutMs) => windows.runTailscale(args, timeoutMs)
+        .catch((err: unknown) => ({ code: null, stdout: "", stderr: "", errorMessage: String(err) }))
+      : opts.runCli ?? defaultRunTailscaleCli;
     this.openMacApp = opts.openMacApp ?? defaultOpenMacTailscaleApp;
     this.now = opts.now ?? (() => Date.now());
     this.onConfigChange = opts.onConfigChange;
@@ -334,7 +346,7 @@ export class TailscaleHttpsManager {
     }
 
     const detail = `${cli.stderr}\n${cli.stdout}\n${cli.errorMessage ?? ""}`.trim();
-    if (/access denied|check prefs|operator/i.test(detail)) {
+    if (!this.windows && /access denied|check prefs|operator/i.test(detail)) {
       return {
         ok: false,
         code: "operator_required",
@@ -375,14 +387,18 @@ export class TailscaleHttpsManager {
 
   private async startProxy(hostname: string, bundle: TailscaleCertBundle, tailscaleIps: string[]): Promise<void> {
     if (this.closing) return;
-    const bindAddresses = this.allowLoopbackForTest ? ["127.0.0.1"] : tailscaleIps;
+    const { windows } = this;
+    const bindAddresses = windows || this.allowLoopbackForTest ? ["127.0.0.1"] : tailscaleIps;
     if (!bindAddresses.length) {
       throw new Error("No active Tailscale IP address found on this machine.");
     }
     const desiredKey = bindAddresses.join(",");
-    if (this.proxy && this.proxy.bindAddressesKey === desiredKey) {
-      this.proxy.updateCert(hostname, bundle.certPem, bundle.keyPem);
-      this.persistActiveHttpsPort(hostname, bundle, this.proxy.port);
+    const openOnWindows = windows && ((port: number) =>
+      windows.forwardTailscale(port, hostname, createHash("sha256").update(new X509Certificate(bundle.certPem).raw).digest("hex")));
+    const running = this.proxy?.bindAddressesKey === desiredKey ? this.proxy : null;
+    running?.updateCert(hostname, bundle.certPem, bundle.keyPem);
+    if (running && (!openOnWindows || await openOnWindows(running.port).catch(() => false))) {
+      this.persistActiveHttpsPort(hostname, bundle, running.port);
       this.clearBootRetry();
       this.notifyConfigChange();
       return;
@@ -392,8 +408,9 @@ export class TailscaleHttpsManager {
       await this.proxy.close().catch(() => undefined);
       this.proxy = null;
     }
-    const explicitPort = prevPort ?? this.httpsPort;
-    const preferredPort = explicitPort === undefined ? this.persistedHttpsPort() : undefined;
+    // Another program on Windows may have taken the port meanwhile. The next free one is then better than none.
+    const explicitPort = windows ? this.httpsPort : prevPort ?? this.httpsPort;
+    const preferredPort = explicitPort === undefined ? prevPort ?? this.persistedHttpsPort() : undefined;
     const proxy = await startLanHttpsProxy({
       runtimePort: this.runtimePort,
       webPort: this.webPort,
@@ -405,8 +422,16 @@ export class TailscaleHttpsManager {
       certPem: bundle.certPem,
       keyPem: bundle.keyPem,
       bindAddresses,
+      ...(openOnWindows ? { openOnWindows } : {}),
       signInReturn: this.signInReturn,
       ...(this.allowLoopbackForTest ? { allowLoopbackForTest: true } : {}),
+    }).catch((err: unknown) => {
+      if (windows && prevPort !== undefined) {
+        // Tailscale may only be restarting. Paired phones need the listener back.
+        this.notifyConfigChange();
+        this.scheduleBootRetry();
+      }
+      throw err;
     });
     if (this.closing) return proxy.close();
     this.proxy = proxy;
@@ -423,7 +448,7 @@ export class TailscaleHttpsManager {
 
   private async refreshIfNeeded(): Promise<void> {
     if (this.closing || !this.proxy) return;
-    const binary = this.findBinary();
+    const binary = await this.findBinary();
     if (!binary) return;
     const parsed = await this.queryStatus(binary, 4000);
     if (
@@ -489,7 +514,7 @@ export class TailscaleHttpsManager {
 
   private async runBootAttempt(): Promise<void> {
     if (this.closing || this.proxy) return;
-    const binary = this.findBinary();
+    const binary = await this.findBinary();
     if (!binary) return;
     const shouldRetryIfUnavailable = this.hasCachedConfig() || Boolean(this.hasPairedRemoteSessions?.());
     try {
@@ -528,7 +553,7 @@ export class TailscaleHttpsManager {
         hostname: this.proxy.hostname(),
       };
     }
-    const binary = this.findBinary();
+    const binary = await this.findBinary();
     if (!binary) {
       return {
         ready: false,
@@ -592,7 +617,7 @@ export class TailscaleHttpsManager {
   }
 
   private async runPrepare(): Promise<TailscalePrepareResult> {
-    const binary = this.findBinary();
+    const binary = await this.findBinary();
     if (!binary) {
       return {
         ready: false,
