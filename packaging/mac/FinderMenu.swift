@@ -17,7 +17,7 @@ import FinderSync
 
     override func menu(for kind: FIMenuKind) -> NSMenu? {
         guard kind == .contextualMenuForItems else { return nil }
-        let found = finderMenuSkills(Self.port().flatMap { Self.ask($0, FinderPort.skills) })
+        let found = finderMenuSkills(FinderPort.open().flatMap { FinderPort.ask($0, FinderPort.skills) })
         shown = found.shown
         let list = NSMenu(title: "Unswitch")
         func add(_ title: String, _ tag: Int) {
@@ -44,28 +44,12 @@ import FinderSync
 
     /// When Unswitch is closed, macOS starts it, and it takes the files as soon as it listens.
     static func hand(_ message: Data) {
-        for wait in 0..<60 {
-            if let port = port() {
-                _ = ask(port, FinderPort.files, message)
-                return
-            }
-            if wait == 0 {
-                // Unswitch.app/Contents/PlugIns/UnswitchFinder.appex
-                let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-                NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
-            }
-            Thread.sleep(forTimeInterval: 0.5)
+        let port = FinderPort.reach {
+            // Unswitch.app/Contents/PlugIns/UnswitchFinder.appex
+            let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
         }
-    }
-
-    static func port() -> CFMessagePort? {
-        CFMessagePortCreateRemote(nil, FinderPort.name as CFString)
-    }
-
-    static func ask(_ port: CFMessagePort, _ message: Int32, _ data: Data = Data()) -> Data? {
-        var answer: Unmanaged<CFData>?
-        let result = CFMessagePortSendRequest(port, message, data as CFData, 0.5, 1, CFRunLoopMode.defaultMode.rawValue, &answer)
-        return result == kCFMessagePortSuccess ? answer?.takeRetainedValue() as Data? : nil
+        if let port { _ = FinderPort.ask(port, FinderPort.files, message) }
     }
 
     private static func text(_ key: String) -> String {

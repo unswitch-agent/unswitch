@@ -68,6 +68,22 @@ switch ($Command.ToLowerInvariant()) {
             throw 'Repair the Windows launcher before starting Unswitch. It is required to unlock your storage.'
         }
     }
+    'send' {
+        # Text from another command only arrives whole through unswitch.cmd.
+        if ($Rest -contains '--text') { throw 'In PowerShell, use unswitch.cmd send --text.' }
+        & (Join-Path $scriptDir 'unswitch.cmd') send @Rest
+        exit $LASTEXITCODE
+    }
+    'skills' {
+        # The names that File Explorer shows, last used first.
+        $menu = 'HKCU:\Software\Classes\Unswitch.Menu\shell'
+        foreach ($entry in @(Get-ChildItem -LiteralPath $menu -ErrorAction SilentlyContinue | Sort-Object PSChildName)) {
+            $line = (Get-ItemProperty -LiteralPath (Join-Path $entry.PSPath 'command')).'(default)'
+            if ($line -cmatch ' --skill ((?:skl|lp)_[a-f0-9]{16}) ') {
+                Write-Output ('{0}  {1}' -f $Matches[1], $entry.GetValue('MUIVerb').Replace('&&', '&'))
+            }
+        }
+    }
     'stop' {
         & $wslExe -d Unswitch -u unswitch --exec /usr/bin/pkill -TERM -f 'server/boot.mjs' 2>$null
         Write-Host 'Stopped Unswitch.'

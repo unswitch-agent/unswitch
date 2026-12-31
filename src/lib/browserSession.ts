@@ -10,9 +10,14 @@ export function takeLaunchKeyFromHash(): string | null {
   return key;
 }
 
-/** Files that were sent from the file manager wait under this ID. It works once, in this window or in no other. */
+/** In front of the ID of something that was shared on this phone, and never went over the computer. */
+export const SHARED_PREFIX = "shared=";
+export const isShared = (id: string): boolean => id.startsWith(SHARED_PREFIX);
+
+/** What was sent from elsewhere on this device waits under this ID. It works once, in this window or in no other. */
 export function takeHandedIdFromHash(): string | null {
-  const id = /(?:^#|&)f=([a-f0-9]{32})(?:&|$)/.exec(window.location.hash)?.[1] ?? null;
+  const [, handed, shared] = /(?:^#|&)(?:f=([a-f0-9]{32})|(shared=(?:[a-f0-9]{32}|lost)))(?:&|$)/.exec(window.location.hash) ?? [];
+  const id = handed ?? shared ?? null;
   // Next to a pairing key, the hash goes together with that key.
   if (id && !/(?:^#|&)k=/.test(window.location.hash)) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
   return id;

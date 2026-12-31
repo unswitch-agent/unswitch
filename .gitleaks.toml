@@ -49,3 +49,8 @@ paths = ['''(^|/)tests/(health-permissions\.test\.ts|health-permissions-ui\.test
 regexTarget = "secret"
 regexes = ['''^(garmin-ui-key-123456|garmin-sched-key-9999|podcast-s3-key)$''']
 
+# Without a path: together with one, gitleaks 8.30 leaves out the whole file, whatever the condition says.
+[[allowlists]]
+description = "Example from RFC 8291, published in the standard"
+regexTarget = "secret"
+regexes = ['''^BTBZMqHH6r4Tts7J_aSIgg$''']

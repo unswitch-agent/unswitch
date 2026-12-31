@@ -39,6 +39,11 @@ namespace UnswitchLauncher
             private readonly List<HandedRequest> handedWaiting = new List<HandedRequest>();
             private System.Threading.Timer handedTimer;
             private bool pairHanded;
+            private readonly ToolStripMenuItem skillsItem = new ToolStripMenuItem("Run Skill");
+            private readonly ToolStripMenuItem shortcutsItem = new ToolStripMenuItem("Keyboard Shortcuts");
+            private ToolStripItem screenPartItem;
+            private ShortcutWindow shortcuts;
+            private bool choosingPart;
 
             public TrayContext(bool background, HandedRequest handed)
             {
@@ -52,6 +57,15 @@ namespace UnswitchLauncher
                 ContextMenuStrip menu = new ContextMenuStrip();
                 menu.Items.Add("Open Unswitch", null, delegate { OpenAction(); });
                 menu.Items.Add("New Window", null, delegate { OpenNewWindowAction(); });
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add(skillsItem);
+                screenPartItem = menu.Items.Add("Capture Part of the Screen...", null, delegate { CapturePart(); });
+                shortcutsItem.ToolTipText = "Ctrl+Alt+Shift+U runs a skill on the selected text. Ctrl+Alt+Shift+S captures part of the screen.";
+                shortcutsItem.Click += delegate { ToggleShortcuts(); };
+                menu.Items.Add(shortcutsItem);
+                menu.Items.Add(new ToolStripSeparator());
+                FillSkills();
+                menu.Opening += delegate { FillSkills(); };
                 menu.Items.Add("Pair Browser", null, delegate { PairBrowserAction(); });
                 menu.Items.Add(statusItem);
                 menu.Items.Add(new ToolStripSeparator());
@@ -69,9 +83,85 @@ namespace UnswitchLauncher
                 };
                 trayIcon.DoubleClick += delegate { OpenAction(); };
 
+                if (ShortcutChoice.On) SetShortcuts(true);
                 StartPipeListener();
                 StartRuntime();
                 if (handed != null) CollectHanded(handed);
+            }
+
+            private void FillSkills()
+            {
+                skillsItem.DropDownItems.Clear();
+                foreach (KeyValuePair<string, string> skill in FileMenu.Skills)
+                {
+                    string id = skill.Key;
+                    // Without anything to work on. The skill asks for what it needs.
+                    skillsItem.DropDownItems.Add(FileMenu.MenuText(skill.Value), null, delegate { StartHanded(new HandedRequest { Skill = id }); });
+                }
+                if (skillsItem.DropDownItems.Count > 0) skillsItem.DropDownItems.Add(new ToolStripSeparator());
+                skillsItem.DropDownItems.Add("All Skills...", null, delegate { StartHanded(new HandedRequest { Choose = true }); });
+            }
+
+            private void StartHanded(HandedRequest request)
+            {
+                CollectHanded(request);
+                if (state == "stopped") StartRuntime();
+            }
+
+            /// <summary>Off until the person turns them on here.</summary>
+            private void ToggleShortcuts()
+            {
+                bool on = shortcuts == null;
+                SetShortcuts(on);
+                if (on && shortcuts == null)
+                {
+                    trayIcon.ShowBalloonTip(8000, "Unswitch", "Another app already uses Ctrl+Alt+Shift+U or Ctrl+Alt+Shift+S.", ToolTipIcon.Warning);
+                    return;
+                }
+                try { ShortcutChoice.On = on; }
+                catch (IOException) { NoteLog("could not keep the choice of keyboard shortcuts"); }
+                catch (UnauthorizedAccessException) { NoteLog("could not keep the choice of keyboard shortcuts"); }
+            }
+
+            private void SetShortcuts(bool on)
+            {
+                if (shortcuts != null) shortcuts.Dispose();
+                shortcuts = on ? ShortcutWindow.Open(PressedShortcut) : null;
+                shortcutsItem.Checked = shortcuts != null;
+                ((ToolStripMenuItem)screenPartItem).ShortcutKeyDisplayString = shortcuts != null ? "Ctrl+Alt+Shift+S" : "";
+                if (on && shortcuts == null) NoteLog("another app uses a keyboard shortcut of Unswitch");
+            }
+
+            private void PressedShortcut(int id)
+            {
+                if (id == ShortcutWindow.ScreenPart)
+                {
+                    CapturePart();
+                    return;
+                }
+                // The app in front may take a moment to say what is selected.
+                Thread reader = new Thread(delegate() { StartHanded(new HandedRequest { Text = WinHostBridgeHandler.SelectedText(), Choose = true }); }) { IsBackground = true };
+                reader.Start();
+            }
+
+            private void CapturePart()
+            {
+                if (choosingPart) return;
+                choosingPart = true;
+                // Not with this menu in the picture.
+                System.Windows.Forms.Timer soon = new System.Windows.Forms.Timer { Interval = 250 };
+                soon.Tick += delegate
+                {
+                    soon.Dispose();
+                    try
+                    {
+                        byte[] picture = ScreenPartForm.Ask();
+                        if (picture != null) StartHanded(new HandedRequest { Picture = PickedPicture.Keep(picture), Choose = true });
+                    }
+                    catch (Exception ex) { NoteLog("could not capture a part of the screen: " + ex.GetType().Name); }
+                    finally { choosingPart = false; }
+                };
+                soon.Start();
             }
 
             private void NoteLog(string text)
@@ -122,6 +212,7 @@ namespace UnswitchLauncher
                 }
             }
 
+            /// <summary>A connection brings one line and nothing after it.</summary>
             private static string ReadPipeLineBounded(NamedPipeServerStream server, int maxBytes, int timeoutMs)
             {
                 byte[] buf = new byte[maxBytes];
@@ -131,7 +222,7 @@ namespace UnswitchLauncher
                 {
                     int remaining = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
                     if (remaining <= 0) break;
-                    IAsyncResult ar = server.BeginRead(buf, total, 1, null, null);
+                    IAsyncResult ar = server.BeginRead(buf, total, Math.Min(64 * 1024, maxBytes - total), null, null);
                     if (!ar.AsyncWaitHandle.WaitOne(remaining))
                     {
                         try { server.Disconnect(); } catch { }
@@ -139,8 +230,8 @@ namespace UnswitchLauncher
                     }
                     int read = server.EndRead(ar);
                     if (read <= 0) break;
-                    if (buf[total] == (byte)'\n') break;
                     total += read;
+                    if (buf[total - 1] == (byte)'\n') break;
                 }
                 return Encoding.UTF8.GetString(buf, 0, total).Trim();
             }
@@ -421,14 +512,14 @@ namespace UnswitchLauncher
                 }
             }
 
-            /// <summary>One press in File Explorer arrives as a message for each file, so this waits until no more come.</summary>
+            /// <summary>One press in File Explorer arrives as a message for each file, so with files this waits until no more come.</summary>
             private void CollectHanded(HandedRequest request)
             {
                 lock (handedLock)
                 {
                     request.AddTo(handedWaiting);
                     if (handedTimer == null) handedTimer = new System.Threading.Timer(delegate { SendHanded(); }, null, Timeout.Infinite, Timeout.Infinite);
-                    handedTimer.Change(700, Timeout.Infinite);
+                    handedTimer.Change(request.Paths.Count > 0 ? 700 : 0, Timeout.Infinite);
                 }
             }
 

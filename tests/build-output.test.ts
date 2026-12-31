@@ -97,4 +97,9 @@ test("assets are sent compressed to browsers that accept it, and the compiled se
   assert.equal((await pinned.json()).start_url, "/app/notes/");
   assert.equal((await get("/app/other/manifest.webmanifest")).status, 404);
   assert.match(await (await get("/app/notes/chat/c1")).text(), /<title>App/, "every address of a pinned view is the app");
+
+  const form = new FormData();
+  form.append("files", new File(["private"], "photo.jpg"));
+  const shared = await server.request("/app/start/shared", { method: "POST", body: form });
+  assert.deepEqual([shared.status, shared.headers.get("location"), await shared.text()], [303, "/app/start/#shared=lost", ""], "without the worker, the window asks to share again");
 });

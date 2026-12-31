@@ -4,6 +4,8 @@
 // the managed `Unswitch` WSL 2 distro, verifies loopback readiness
 // via `/internal/launcher-pair`, and opens Chromium `--app=` (with default browser fallback).
 using System;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
@@ -54,6 +56,11 @@ namespace UnswitchLauncher
                 catch (Exception) { Environment.ExitCode = 78; }
                 return;
             }
+            if (args.Length > 0 && args[0] == "--command")
+            {
+                Environment.ExitCode = AnswerCommand(args);
+                return;
+            }
             HandedRequest handed = HandedRequest.FromArguments(args);
             if (handed == null && args.Length > 0 && args[0] == "--send") return;
             bool background = false;
@@ -79,7 +86,53 @@ namespace UnswitchLauncher
             }
         }
 
-        private static void SignalExistingInstance(string line, int waitMs)
+        /// <summary>
+        /// `unswitch send` starts this program next to the one that runs, or starts that one first. It passes the message on and
+        /// ends. 64 means that the arguments are wrong, 69 that Unswitch did not answer.
+        /// </summary>
+        private static int AnswerCommand(string[] args)
+        {
+            HandedRequest request = HandedRequest.FromCommand(args, ReadSentText);
+            if (request == null) return 64;
+            bool alone;
+            using (new Mutex(false, "Local\\" + PipeName, out alone)) { }
+            if (alone)
+            {
+                try { using (Process.Start(Application.ExecutablePath, "--background")) { } }
+                catch (System.ComponentModel.Win32Exception) { return 69; }
+            }
+            return SignalExistingInstance("SEND " + request.ToLine() + "\n", 30000) ? 0 : 69;
+        }
+
+        /// <summary>The standard input. A little more than what goes along shows that there was more.</summary>
+        private static string ReadSentText()
+        {
+            byte[] bytes = new byte[48 * 1024 + 4];
+            int count = 0;
+            try
+            {
+                using (Stream input = Console.OpenStandardInput())
+                {
+                    int read;
+                    while (count < bytes.Length && (read = input.Read(bytes, count, bytes.Length - count)) > 0) count += read;
+                }
+            }
+            catch (IOException) { }
+            return DecodeSentText(bytes, count, count == bytes.Length);
+        }
+
+        /// <summary>UTF-8, or what a command window writes when it is not that. A letter in the middle of a cut is left out.</summary>
+        internal static string DecodeSentText(byte[] bytes, int count, bool cut)
+        {
+            for (int less = 0; less < (cut ? 4 : 1); less++)
+            {
+                try { return new UTF8Encoding(false, true).GetString(bytes, 0, count - less); }
+                catch (DecoderFallbackException) { }
+            }
+            return Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage).GetString(bytes, 0, count);
+        }
+
+        private static bool SignalExistingInstance(string line, int waitMs)
         {
             try
             {
@@ -89,11 +142,13 @@ namespace UnswitchLauncher
                     byte[] msg = Encoding.UTF8.GetBytes(line);
                     client.Write(msg, 0, msg.Length);
                     client.Flush();
+                    return true;
                 }
             }
             catch
             {
                 // Best effort; existing tray may be closing.
+                return false;
             }
         }
     }

@@ -3,6 +3,7 @@
 // with the runtime it spawned on 127.0.0.1 to mint a single-use 60-second browser pairing link.
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import CoreImage
 import CryptoKit
 import Darwin
@@ -364,8 +365,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var handedWhenUp: [String] = []
     /// Where the menu in Finder reaches this launcher, for as long as it is held here.
     private var finderPort: CFMessagePort?
-    /// The skills for the menu in Finder, as the runtime last gave them.
+    /// The skills for the menus, as the runtime last gave them.
     private var menuSkills: Data?
+    /// The menus of this app that list the skills. They are filled while they open.
+    private let skillMenus = NSHashTable<NSMenu>.weakObjects()
+    private let shortcutsItem = NSMenuItem(title: "Keyboard Shortcuts", action: #selector(toggleShortcuts), keyEquivalent: "")
+    private var hotKeys: [EventHotKeyRef] = []
+    private var hotKeyHandler: EventHandlerRef?
+    private var capturing = false
     private let menuSkillsLock = NSLock()
     private var focusInFlight = false
     private var quitting = false
@@ -441,6 +448,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.autoenablesItems = false
         menu.addItem(withTitle: "Open Unswitch", action: #selector(openApp), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Window", action: #selector(openNewWindow), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        addSkillEntries(to: menu, keys: true)
+        shortcutsItem.target = self
+        menu.addItem(shortcutsItem)
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Pair Browser…", action: #selector(pairBrowser), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Generate Pairing Link…", action: #selector(generatePairingLink), keyEquivalent: "").target = self
         statusLine.isEnabled = false
@@ -452,6 +464,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.addItem(withTitle: "Quit Unswitch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
+        acceptDrops(on: item)
+        clearPictures()
+        setShortcuts(UserDefaults.standard.bool(forKey: Self.shortcutsKey))
 
         DistributedNotificationCenter.default().addObserver(
             self,
@@ -755,16 +770,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// Finder's "Send to Unswitch". Any program in the login session can call a service, so this fills in a message for the
+    /// "Send to Unswitch" under Services, for files in Finder and for selected text and links in other apps. Any program in the login session can call a service, so this fills in a message for the
     /// person to send, and never creates a pairing link for a runtime that is up.
     @objc func sendToUnswitch(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
-        send(pickedPaths(pasteboard))
+        send(picked(pasteboard))
     }
 
-    /// Finder's "Run Unswitch skill…". The skills are listed in the window. A list opened here, at the pointer, stayed invisible
+    /// "Run Unswitch skill…" under Services. The skills are listed in the window. A list opened here, at the pointer, stayed invisible
     /// on macOS 27 when Finder had asked for it.
     @objc func runUnswitchSkill(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
-        send(pickedPaths(pasteboard), choose: true)
+        send(picked(pasteboard, choose: true))
     }
 
     /// The Unswitch menu in Finder asks and sends here.
@@ -784,17 +799,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// and then the list is the one it gave last.
     private func answerFinder(_ message: Int32, _ data: Data?) -> Data? {
         if message == FinderPort.files, let data, let picked = try? JSONDecoder().decode(PickedInFinder.self, from: data) {
-            DispatchQueue.main.async { self.send(picked.paths, skill: picked.skill, choose: picked.choose) }
+            DispatchQueue.main.async { self.send(handedFilesBody(paths: picked.paths, text: picked.text, skill: picked.skill, choose: picked.choose)) }
             return Data("ok".utf8)
         }
         guard message == FinderPort.skills else { return nil }
         let answered = DispatchSemaphore(value: 0)
-        DispatchQueue.main.async {
-            self.callLauncher("skills") { list in
-                if let list { self.menuSkillsLock.withLock { self.menuSkills = Data(list.utf8) } }
-                answered.signal()
-            }
-        }
+        DispatchQueue.main.async { self.askForSkills { answered.signal() } }
         _ = answered.wait(timeout: .now() + 0.5)
         return menuSkillsLock.withLock { menuSkills }
     }
@@ -811,13 +821,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NSUpdateDynamicServices()
     }
 
-    private func pickedPaths(_ pasteboard: NSPasteboard) -> [String] {
-        let found = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL] ?? []
-        return found.compactMap { $0.filePathURL?.path }
+    private func askForSkills(_ done: @escaping () -> Void = {}) {
+        callLauncher("skills") { list in
+            if let list { self.menuSkillsLock.withLock { self.menuSkills = Data(list.utf8) } }
+            done()
+        }
     }
 
-    private func send(_ paths: [String], skill: String? = nil, choose: Bool = false) {
-        guard let body = handedFilesBody(paths: paths, skill: skill, choose: choose) else { return }
+    /// Files if there are any. Finder also offers their names as text, and a link comes with its title.
+    private func picked(_ pasteboard: NSPasteboard, choose: Bool = false) -> String? {
+        let found = pasteboard.readObjects(forClasses: [NSURL.self]) as? [NSURL] ?? []
+        let paths = found.compactMap { $0.isFileURL ? $0.filePathURL?.path : nil }
+        if !paths.isEmpty { return handedFilesBody(paths: paths, choose: choose) }
+        let links = found.compactMap(\.absoluteString), text = pasteboard.string(forType: .string)
+        guard !links.isEmpty || text?.isEmpty == false else { return nil }
+        return handedFilesBody(paths: [], text: links.isEmpty ? text : nil, links: links, choose: choose)
+    }
+
+    private func send(_ body: String?) {
+        guard let body else { return }
         ensureDockPresence()
         if state == .running { return handOver(body, pairing: false) }
         handedWhenUp.append(body)
@@ -1680,6 +1702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.autoenablesItems = false
         let newWin = menu.addItem(withTitle: "New Window", action: #selector(openNewWindow), keyEquivalent: "")
         newWin.target = self
+        addSkillEntries(to: menu, keys: false)
         let pair = menu.addItem(withTitle: "Pair Browser…", action: #selector(pairBrowser), keyEquivalent: "")
         pair.target = self
         let copyPair = menu.addItem(withTitle: "Generate Pairing Link…", action: #selector(generatePairingLink), keyEquivalent: "")
@@ -1713,10 +1736,179 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 }
 
+// MARK: - Skills from the menu bar, the Dock, a shortcut, and a part of the screen
+
+extension AppDelegate: NSMenuDelegate, NSWindowDelegate {
+    private static let shortcutsKey = "keyboardShortcuts"
+    private static let pickKey: UInt32 = 1, screenKey: UInt32 = 2
+    private var picturesDir: String { brokerPrivateDir + "/pictures" }
+
+    private func addSkillEntries(to menu: NSMenu, keys: Bool) {
+        let skills = NSMenuItem(title: "Run Skill", action: nil, keyEquivalent: ""), list = NSMenu(title: "Run Skill")
+        list.autoenablesItems = false
+        list.delegate = self
+        // The Dock makes its menu anew each time and asks no delegate. The menu before it is gone by then.
+        skillMenus.add(list)
+        fill(list)
+        skills.submenu = list
+        menu.addItem(skills)
+        let part = menu.addItem(withTitle: "Capture Part of the Screen…", action: #selector(capturePart), keyEquivalent: keys ? "s" : "")
+        part.target = self
+        if keys { part.keyEquivalentModifierMask = [.control, .option, .command] }
+        askForSkills { for list in self.skillMenus.allObjects { self.fill(list) } }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        askForSkills { self.fill(menu) }
+    }
+
+    private func fill(_ list: NSMenu) {
+        let found = finderMenuSkills(menuSkillsLock.withLock { menuSkills })
+        list.removeAllItems()
+        for skill in found.shown {
+            let entry = list.addItem(withTitle: skill.name, action: #selector(startSkill(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = skill.id
+        }
+        if !found.shown.isEmpty { list.addItem(.separator()) }
+        list.addItem(withTitle: "All Skills…", action: #selector(chooseSkill), keyEquivalent: "").target = self
+    }
+
+    /// Without anything to work on. The skill asks for what it needs.
+    @objc private func startSkill(_ entry: NSMenuItem) {
+        guard let id = entry.representedObject as? String else { return }
+        send(handedFilesBody(paths: [], skill: id))
+    }
+
+    @objc private func chooseSkill() {
+        send(handedFilesBody(paths: [], choose: true))
+    }
+
+    /// Files, text and links dropped on the icon in the menu bar. The window of the icon passes them on to its delegate.
+    private func acceptDrops(on item: NSStatusItem) {
+        item.button?.window?.registerForDraggedTypes([.fileURL, .URL, .string])
+        item.button?.window?.delegate = self
+    }
+
+    @objc func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+
+    @objc func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let body = picked(sender.draggingPasteboard, choose: true) else { return false }
+        send(body)
+        return true
+    }
+
+    // MARK: Shortcuts
+
+    /// Off until the person turns them on here. No page can do that.
+    @objc private func toggleShortcuts() {
+        let on = hotKeys.isEmpty
+        UserDefaults.standard.set(on, forKey: Self.shortcutsKey)
+        setShortcuts(on)
+        // Without this permission the shortcut opens the skills without the selected text.
+        if on, !hotKeys.isEmpty { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
+    }
+
+    private func setShortcuts(_ on: Bool) {
+        for key in hotKeys { UnregisterEventHotKey(key) }
+        hotKeys = []
+        defer { shortcutsItem.state = hotKeys.isEmpty ? .off : .on }
+        shortcutsItem.toolTip = "⌃⌥⌘U runs a skill on the selected text. ⌃⌥⌘S captures part of the screen."
+        guard on, !quiet else { return }
+        if hotKeyHandler == nil {
+            var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            InstallEventHandler(GetApplicationEventTarget(), { _, event, info in
+                var key = EventHotKeyID()
+                guard let info, GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                let launcher = Unmanaged<AppDelegate>.fromOpaque(info).takeUnretainedValue()
+                DispatchQueue.main.async { launcher.pressed(key.id) }
+                return noErr
+            }, 1, &pressed, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandler)
+        }
+        for (code, id) in [(kVK_ANSI_U, Self.pickKey), (kVK_ANSI_S, Self.screenKey)] {
+            var key: EventHotKeyRef?
+            let made = RegisterEventHotKey(UInt32(code), UInt32(controlKey | optionKey | cmdKey), EventHotKeyID(signature: 0x554E5357, id: id), GetApplicationEventTarget(), 0, &key)
+            if made == noErr, let key { hotKeys.append(key) } else { log.note("another app uses a keyboard shortcut of Unswitch (\(made))") }
+        }
+    }
+
+    private func pressed(_ id: UInt32) {
+        if id == Self.screenKey { return capturePart() }
+        send(handedFilesBody(paths: [], text: selectedText(), choose: true))
+    }
+
+    /// The selection of the app in front, read once because the person pressed the shortcut. Never from a password field, or while
+    /// an app protects what is typed.
+    private func selectedText() -> String? {
+        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid(),
+              !Self.neverRead().contains(front.bundleIdentifier ?? "") else { return nil }
+        let app = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        guard let focused = read(app, kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let element = focused as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        guard read(element, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return nil }
+        return read(element, kAXSelectedTextAttribute) as? String
+    }
+
+    /// Password managers and the like, from the list that Computer Use keeps as well. Without the list, nothing is read.
+    private static func neverRead() -> Set<String> {
+        guard let data = fm.contents(atPath: appDir + "/shared/desktop-guardrails.json"),
+              let lists = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let apps = lists["defaultBlockedBundleIds"] as? [String] else { return [NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""] }
+        return Set(apps)
+    }
+
+    // MARK: Part of the screen
+
+    /// macOS draws the crosshair and takes the picture. Only the chosen part is ever written, to the private folder of the vault
+    /// process, which deletes it as it reads it. Escape leaves nothing.
+    @objc private func capturePart() {
+        guard !capturing else { return }
+        guard CGPreflightScreenCaptureAccess() else {
+            _ = CGRequestScreenCaptureAccess()
+            return
+        }
+        guard ensurePrivateDir(brokerPrivateDir), ensurePrivateDir(picturesDir) else { return log.note("no private folder for a picture of the screen") }
+        let id = randomHex(bytes: 16), file = "\(picturesDir)/\(id).png"
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        tool.arguments = ["-i", "-x", "-o", "-t", "png", file]
+        tool.standardInput = FileHandle.nullDevice
+        tool.standardOutput = FileHandle.nullDevice
+        tool.standardError = FileHandle.nullDevice
+        tool.terminationHandler = { _ in
+            DispatchQueue.main.async {
+                self.capturing = false
+                if fm.fileExists(atPath: file) { self.send(handedFilesBody(paths: [], picture: id, choose: true)) }
+            }
+        }
+        do {
+            try tool.run()
+            capturing = true
+        } catch { log.note("could not capture a part of the screen") }
+    }
+
+    /// Pictures that nobody took, for example because Unswitch ended first.
+    private func clearPictures() {
+        for name in (try? fm.contentsOfDirectory(atPath: picturesDir)) ?? [] where name.hasSuffix(".png") {
+            try? fm.removeItem(atPath: "\(picturesDir)/\(name)")
+        }
+    }
+}
+
 // One copy at a time. A second launch asks the already-running launcher to open the app address (without pairing).
 @main
 enum UnswitchLauncherMain {
     static func main() {
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.first == "--send" || arguments.first == "--skills" { exit(answerCommand(arguments)) }
         if NSRunningApplication.runningApplications(withBundleIdentifier: identifier).contains(where: { $0.processIdentifier != getpid() }) {
             if !background {
                 DistributedNotificationCenter.default().postNotificationName(reopenNotification, object: nil, userInfo: nil, deliverImmediately: true)
@@ -1729,5 +1921,30 @@ enum UnswitchLauncherMain {
         NSApplication.shared.delegate = delegate
         NSApplication.shared.setActivationPolicy(shouldUseRegularActivationPolicy(background: background) ? .regular : .accessory)
         NSApplication.shared.run()
+    }
+
+    /// `unswitch send` and `unswitch skills` start this program next to the one that runs. It passes the message on and ends.
+    private static func answerCommand(_ arguments: [String]) -> Int32 {
+        let asked = SentFromCommand.read(arguments) {
+            // One byte more than what goes along, so that the launcher sees that there was more.
+            guard let data = try? FileHandle.standardInput.read(upToCount: 48 * 1024 + 4) else { return nil }
+            return String(decoding: data, as: UTF8.self)
+        }
+        guard let asked else { return 64 }
+        let port = FinderPort.reach {
+            let quietly = NSWorkspace.OpenConfiguration()
+            quietly.arguments = ["--background"]
+            quietly.activates = false
+            if !quiet { NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: quietly) }
+        }
+        guard let port else { return 69 }
+        switch asked {
+        case .skills:
+            guard let list = FinderPort.ask(port, FinderPort.skills, wait: 3) else { return 69 }
+            FileHandle.standardOutput.write(list + Data("\n".utf8))
+        case .send(let picked):
+            guard let message = try? JSONEncoder().encode(picked), FinderPort.ask(port, FinderPort.files, message, wait: 3) != nil else { return 69 }
+        }
+        return 0
     }
 }

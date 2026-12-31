@@ -1,10 +1,10 @@
 // Notifications: what the page in Settings shows and does, and the line on which the Mac app waits for them.
 import { Hono } from "hono";
-import type { NativeAlerts } from "../../shared/alerts.ts";
+import type { AlertsHere } from "../../shared/alerts.ts";
 import { isRecord } from "../../shared/record.ts";
-import { alertSeen, awaitNativeOrders, nativeAlerts, openAlert, orderNative, raiseAlert } from "../alerts/index.ts";
+import { alertSeen, awaitNativeOrders, nativeAlerts, openAlert, orderNative, raiseAlert, tellPhones } from "../alerts/index.ts";
 import { getBrokerClient } from "../broker/client.ts";
-import { resolveRequestOrigin } from "../security/gate.ts";
+import { commitSignedBrokerAction, resolveRequestOrigin, verifiedSessionId } from "../security/gate.ts";
 import { LOCAL_USER } from "../store/db.ts";
 import { reply, signed, type LauncherAnswer } from "./launcher-message.ts";
 
@@ -12,13 +12,25 @@ const uid = LOCAL_USER;
 export const alertRoutes = new Hono();
 
 /** Only a window on the Mac itself hears about the Mac app. Any other shows its own notifications. */
-alertRoutes.get("/alerts", c => {
+alertRoutes.get("/alerts", async c => {
   c.header("Cache-Control", "no-store");
-  return c.json({ native: resolveRequestOrigin(c).isHttps ? "none" : nativeAlerts() } satisfies { native: NativeAlerts });
+  const here = await getBrokerClient().call<Omit<AlertsHere, "native">>("alerts.phone", { session: verifiedSessionId(c) });
+  return c.json({ native: resolveRequestOrigin(c).isHttps ? "none" : nativeAlerts(), ...here } satisfies AlertsHere);
 });
-alertRoutes.post("/alerts/test", c => {
-  raiseAlert(uid, "test", "/settings");
-  return c.json({ ok: true });
+/** A phone tests its own notifications, and nothing else hears of it. */
+alertRoutes.post("/alerts/test", async c => {
+  const session = verifiedSessionId(c), told = session ? await tellPhones(uid, "test", "/settings", session) : "none";
+  if (told === "none") raiseAlert(uid, "test", "/settings");
+  return c.json({ ok: told !== "failed" });
+});
+/** The broker reads the signed request itself and keeps the address with the pairing of this phone. */
+alertRoutes.post("/alerts/phone", async c => {
+  try {
+    await commitSignedBrokerAction(c, true);
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ error: "Could not change the notifications of this device." }, 400);
+  }
 });
 alertRoutes.post("/alerts/ask", c => c.json({ ok: !resolveRequestOrigin(c).isHttps && orderNative("ask") }));
 alertRoutes.post("/alerts/settings", c => c.json({ ok: !resolveRequestOrigin(c).isHttps && orderNative("settings") }));

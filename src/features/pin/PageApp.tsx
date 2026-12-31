@@ -1,9 +1,10 @@
 import { useLocation } from "react-router";
 import { pinHome } from "@shared/pins";
 import { pageAt, usePinApps } from "@/app/places";
+import { usePhone } from "@/lib/phone";
 import { usePin } from "@/lib/pinned";
 import { useApp } from "@/lib/store";
-import { useHeldOffer, useManifest, useNewWindow } from "./useInstall";
+import { useHeldOffer, useManifest, useNewWindow, useShareMenu } from "./useInstall";
 
 /**
  * Tells the browser which app the open page is, so that the browser's own menu pins it as the pin beside the tabs does. A page
@@ -19,5 +20,7 @@ export function PageApp() {
   useManifest(pinning ? null : app);
   useNewWindow(pin || pinning || !app ? null : app.pin, pathname + search);
   useHeldOffer();
+  useShareMenu(pin);
+  usePhone();
   return null;
 }

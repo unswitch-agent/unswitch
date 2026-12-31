@@ -72,6 +72,27 @@ Terminal=false
 StartupNotify=true
 StartupWMClass=unswitch
 Categories=Utility;Office;Network;
+Actions=skills;screen;
+
+[Desktop Action skills]
+Name=All skills…
+Name[bg]=Всички умения…
+Name[de]=Alle Fähigkeiten…
+Name[es]=Todas las habilidades…
+Name[fr]=Toutes les compétences…
+Name[it]=Tutte le abilità…
+Name[pt_BR]=Todas as habilidades…
+Exec="${ESCAPED_BIN_PATH}" send --choose
+
+[Desktop Action screen]
+Name=Capture part of the screen
+Name[bg]=Снимка на част от екрана
+Name[de]=Teil des Bildschirms aufnehmen
+Name[es]=Capturar parte de la pantalla
+Name[fr]=Capturer une partie de l’écran
+Name[it]=Cattura una parte dello schermo
+Name[pt_BR]=Capturar parte da tela
+Exec="${ESCAPED_BIN_PATH}" send --screen --choose
 DESKTOP
 chmod 0644 "$DESKTOP_FILE"
 

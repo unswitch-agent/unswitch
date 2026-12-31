@@ -62,6 +62,13 @@ async function draw(icon: PinIcon, full: boolean) {
   await sharp(Buffer.from(svg)).png({ compressionLevel: 9, palette: true, quality: 95 }).toFile(`public/app-icons/${icon}${full ? "-full" : ""}.png`);
 }
 
+/** The small sign that Android puts in its status bar. It only looks at the shape, and paints that in its own color. */
+async function drawBadge() {
+  const shape = await sharp("public/logo-symbol.png").trim().resize(88, 88, { fit: "contain", background: "#0000" }).extractChannel("alpha").toBuffer();
+  await sharp({ create: { width: 88, height: 88, channels: 3, background: "#fff" } }).joinChannel(shape).extend({ top: 4, bottom: 4, left: 4, right: 4, background: "#fff0" })
+    .png({ compressionLevel: 9 }).toFile("public/app-icons/badge.png");
+}
+
 mkdirSync("public/app-icons", { recursive: true });
-await Promise.all(PIN_ICONS.flatMap(icon => [draw(icon, false), draw(icon, true)]));
-console.log(`Drew ${PIN_ICONS.length * 2} pictures in public/app-icons`);
+await Promise.all([...PIN_ICONS.flatMap(icon => [draw(icon, false), draw(icon, true)]), drawBadge()]);
+console.log(`Drew ${PIN_ICONS.length * 2 + 1} pictures in public/app-icons`);

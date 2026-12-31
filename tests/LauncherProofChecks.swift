@@ -123,6 +123,24 @@ struct LauncherProofChecks {
         precondition(handedFilesBody(paths: ["/a"], choose: true) == #"{"choose":true,"paths":["/a"]}"#)
         precondition(handedFilesBody(paths: ["/a"], skill: "skl_0123456789abcdef") == #"{"paths":["/a"],"skill":"skl_0123456789abcdef"}"#)
         precondition(handedFilesBody(paths: []) == nil)
+        precondition(handedFilesBody(paths: [], text: "", links: []) == nil)
+        precondition(handedFilesBody(paths: [], text: "Обща \"сума\"\n12 €", choose: true) == #"{"choose":true,"text":"Обща \"сума\"\n12 €"}"#)
+        precondition(handedFilesBody(paths: [], links: ["https://example.com/a"]) == #"{"links":["https://example.com/a"]}"#)
+        precondition(handedFilesBody(paths: [], picture: handed, choose: true) == #"{"choose":true,"picture":"\#(handed)"}"#)
+        precondition(handedFilesBody(paths: [], skill: "skl_0123456789abcdef") == #"{"skill":"skl_0123456789abcdef"}"#)
+        let long = try! JSONSerialization.jsonObject(with: Data(handedFilesBody(paths: ["/a"], text: String(repeating: "€", count: 20_000))!.utf8)) as! [String: Any]
+        precondition((long["text"] as! String).utf8.count == 48 * 1024 && long["cut"] as? Bool == true, "cut at a whole letter")
+        precondition(long["paths"] == nil && long["more"] as? Int == 1, "text and locations share the room")
+
+        // 9c. What the `unswitch` command asks the app for
+        let sent = { (arguments: [String]) in SentFromCommand.read(arguments, input: { "Total" }) }
+        precondition(sent(["--skills"]) == .skills)
+        precondition(sent(["--send", "--skill", "skl_0123456789abcdef", "--", "/a", "--choose"]) == .send(PickedInFinder(paths: ["/a", "--choose"], skill: "skl_0123456789abcdef")))
+        precondition(sent(["--send", "--text", "--choose"]) == .send(PickedInFinder(paths: [], text: "Total", choose: true)))
+        for bad in [[], ["--background"], ["--send"], ["--send", "--"], ["--send", "/a"], ["--send", "--skill"], ["--send", "--skill", "skl_0123456789ABCDEF", "--", "/a"], ["--skills", "x"]] {
+            precondition(sent(bad) == nil, "\(bad)")
+        }
+        precondition(SentFromCommand.read(["--send", "--text"], input: { nil }) == nil)
         let twelve = (0..<12).map { MenuSkill(id: "skl_\($0)", name: "Умение \($0)") }
         let listed = finderMenuSkills(try! JSONEncoder().encode(twelve))
         precondition(listed.shown == Array(twelve.prefix(10)) && listed.more, "the last ten, and a way to the rest")

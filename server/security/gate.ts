@@ -331,6 +331,7 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
       /^\/api\/providers\/[\w-]+\/verify$/.test(pathname) ||
       /^\/api\/chats\/[\w-]+\/messages$/.test(pathname) ||
       pathname === "/api/reset" ||
+      pathname === "/api/alerts/phone" ||
       pathname === "/api/permissions/dispatch" ||
       pathname === "/api/plugins/telebee/groups" ||
       pathname === "/api/settings/browser-logins" ||

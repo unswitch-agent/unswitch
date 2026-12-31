@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { Hono } from "hono";
-import type { AppAlert } from "../shared/alerts.ts";
+import type { AlertsHere, AppAlert } from "../shared/alerts.ts";
 import type { ServerEvent } from "../shared/types.ts";
 import type { TestBrokerHarness } from "./helpers/broker-harness.ts";
 import type { PairedTestBrowser } from "./helpers/signed-request.ts";
@@ -147,11 +147,12 @@ describe("the line to the Mac app", () => {
   it("carries the test and the wish to be asked from Settings", async () => {
     const waits = launcher({ state: "ask" });
     await until(() => nativeAlerts() === "ask");
-    assert.deepEqual(await (await page.request("/api/alerts")).json(), { native: "ask" });
+    const native = async () => (await (await page.request("/api/alerts")).json() as AlertsHere).native;
+    assert.equal(await native(), "ask");
     assert.deepEqual(await (await page.request("/api/alerts/ask", { method: "POST" })).json(), { ok: true });
     assert.deepEqual((await waits).orders, { alerts: [], ask: true, settings: false });
     await launcher({ state: "on", answered: true });
-    assert.deepEqual(await (await page.request("/api/alerts")).json(), { native: "on" }, "the page hears at once what the person chose");
+    assert.equal(await native(), "on", "the page hears at once what the person chose");
     const again = launcher({ state: "on" });
     await until(() => nativeAlerts() === "on");
     await page.request("/api/alerts/test", { method: "POST" });

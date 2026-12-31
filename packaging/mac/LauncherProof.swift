@@ -83,16 +83,28 @@ func alertOrders(_ answer: String?) -> AlertOrders? {
     return AlertOrders(alerts: orders.alerts.filter { isAlertPath($0.path) }, ask: orders.ask, settings: orders.settings)
 }
 
-/// The locations picked in Finder, as the runtime expects them. A message holds 48 KB of them; what comes after is only counted.
-func handedFilesBody(paths: [String], skill: String? = nil, choose: Bool = false) -> String? {
+/// What was picked, as the runtime expects it (`offer` in server/broker/handed-files.ts). A message holds 48 KB of text and
+/// locations. Text beyond that is cut at a whole letter, and further locations are only counted.
+func handedFilesBody(paths: [String], text: String? = nil, links: [String] = [], picture: String? = nil, skill: String? = nil, choose: Bool = false) -> String? {
     var room = 48 * 1024
+    let selected = text ?? ""
+    let kept = selected.prefix { letter in
+        room -= String(letter).utf8.count
+        return room >= 0
+    }
+    room = max(room, 0)
     let sent = paths.prefix { path in
         room -= path.utf8.count
         return room >= 0
     }
-    guard !sent.isEmpty else { return nil }
-    var body: [String: Any] = ["paths": Array(sent)]
+    guard !sent.isEmpty || !kept.isEmpty || !links.isEmpty || picture != nil || skill != nil || choose else { return nil }
+    var body: [String: Any] = [:]
+    if !sent.isEmpty { body["paths"] = Array(sent) }
     if sent.count < paths.count { body["more"] = paths.count - sent.count }
+    if !kept.isEmpty { body["text"] = String(kept) }
+    if kept.endIndex < selected.endIndex { body["cut"] = true }
+    if !links.isEmpty { body["links"] = Array(links.prefix(20)) }
+    if let picture { body["picture"] = picture }
     if let skill { body["skill"] = skill }
     if choose { body["choose"] = true }
     guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes, .sortedKeys]) else { return nil }
@@ -112,6 +124,26 @@ enum FinderPort {
     static let skills: Int32 = 1
     /// Hands over `PickedInFinder`. Any answer means that the launcher has it.
     static let files: Int32 = 2
+
+    static func open() -> CFMessagePort? {
+        CFMessagePortCreateRemote(nil, name as CFString)
+    }
+
+    static func ask(_ port: CFMessagePort, _ message: Int32, _ data: Data = Data(), wait: CFTimeInterval = 1) -> Data? {
+        var answer: Unmanaged<CFData>?
+        let result = CFMessagePortSendRequest(port, message, data as CFData, 0.5, wait, CFRunLoopMode.defaultMode.rawValue, &answer)
+        return result == kCFMessagePortSuccess ? answer?.takeRetainedValue() as Data? : nil
+    }
+
+    /// Asks again for half a minute while the launcher starts, after `start` was called once to start it.
+    static func reach(start: () -> Void) -> CFMessagePort? {
+        for wait in 0..<60 {
+            if let port = open() { return port }
+            if wait == 0 { start() }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return nil
+    }
 }
 
 struct MenuSkill: Codable, Equatable {
@@ -121,8 +153,44 @@ struct MenuSkill: Codable, Equatable {
 
 struct PickedInFinder: Codable, Equatable {
     var paths: [String]
+    var text: String?
     var skill: String?
     var choose = false
+}
+
+/// What `Unswitch --send` and `Unswitch --skills` ask for. The `unswitch` command starts the program of the app this way, because
+/// only that can use the port.
+enum SentFromCommand: Equatable {
+    case skills
+    case send(PickedInFinder)
+
+    /// Reads `--skills`, or `--send [--skill ID] [--choose] [--text] -- FILES`. With `--text`, the text is on the standard input,
+    /// because every program can read the arguments of another one. Nil for anything else.
+    static func read(_ arguments: [String], input: () -> String?) -> SentFromCommand? {
+        if arguments == ["--skills"] { return .skills }
+        guard arguments.first == "--send" else { return nil }
+        var picked = PickedInFinder(paths: []), rest = arguments.dropFirst()
+        while let option = rest.popFirst(), option != "--" {
+            switch option {
+            case "--choose": picked.choose = true
+            case "--text":
+                guard let text = input() else { return nil }
+                picked.text = text
+            case "--skill":
+                guard let id = rest.popFirst(), isSkillId(id) else { return nil }
+                picked.skill = id
+            default: return nil
+            }
+        }
+        picked.paths = rest.filter { !$0.isEmpty }
+        return picked.paths.isEmpty && picked.text == nil && picked.skill == nil && !picked.choose ? nil : .send(picked)
+    }
+}
+
+func isSkillId(_ id: String) -> Bool {
+    guard let prefix = ["skl_", "lp_"].first(where: id.hasPrefix) else { return false }
+    let rest = id.dropFirst(prefix.count).utf8
+    return rest.count == 16 && rest.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
 }
 
 /// The entries of the menu below "Send to Unswitch". As on the other systems, it has the ten skills used last, and a way to the

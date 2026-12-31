@@ -16,6 +16,7 @@ import type { BrowserAuthority } from "../browser-authority.ts";
 import { applyBrowserLogin } from "../browser-logins.ts";
 import type { BrowserSessions } from "../browser-sessions.ts";
 import { isPageChange } from "../page-changes.ts";
+import { readPhonePush } from "../web-push.ts";
 import { isPermissionAnswer, MAX_PERMISSION_ANSWER_BYTES } from "../../../shared/dispatch-permissions.ts";
 import type { TransactionReview } from "../transaction.ts";
 import { LiveOwnerLeases } from "../live-owner-leases.ts";
@@ -341,6 +342,13 @@ export class BrokerSignedActionGate {
             pathname === "/api/plugins/browser/fill-login", JSON.parse(raw));
           return {};
         };
+      } else if (pathname === "/api/alerts/phone") {
+        // Only the phone itself says where its notifications go, for itself alone.
+        const sessionId = verified.sessionId, asked = signedJson();
+        if (!sessionId || !isRecord(asked)) return { valid: false, extended: false };
+        const push = asked.push === null ? null : readPhonePush(asked.push);
+        if (push === undefined) return verifiedPublic;
+        deferredAction = () => { this.deps.sessions.setPhone(sessionId, push); return {}; };
       } else if (pathname === "/api/reset") {
         const raw = params.signedBody as string;
         let okResetBody = raw.trim() === "";

@@ -8,6 +8,7 @@ import { useSceneTheme } from "@/features/scene/sceneContext";
 import { modKey } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
+import { SHARE_PIN } from "@shared/pins";
 import { usePin } from "@/lib/pinned";
 import { useApp } from "@/lib/store";
 import { useVoiceCovers } from "@/lib/voiceLayout";
@@ -684,7 +685,7 @@ export function Shell() {
       <div className="menu-beside">
         <main id="main" tabIndex={-1} className="safe-t flex min-w-0 flex-1 flex-col outline-none">
           {pin && <ErrorBoundary compact resetKey={pin}><Suspense fallback={null}><PinnedBar pin={pin} /></Suspense></ErrorBoundary>}
-          {!pin && !voiceOpen && <ErrorBoundary compact resetKey="alert-offer"><Suspense fallback={null}><AlertOffer /></Suspense></ErrorBoundary>}
+          {(!pin || pin === SHARE_PIN) && !voiceOpen && <ErrorBoundary compact resetKey="alert-offer"><Suspense fallback={null}><AlertOffer /></Suspense></ErrorBoundary>}
           <div ref={page} className="relative min-h-0 flex-1">
             {!isChat && <div className="page-corner"><NavToggle /></div>}
             <ErrorBoundary variant="view" resetKey={`${location.pathname}${location.search}`}>

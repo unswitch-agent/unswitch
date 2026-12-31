@@ -2,10 +2,11 @@
 
 import path from "node:path";
 import { envName, type Locale, normalizeLocale } from "../../../shared/brand.ts";
-import type { BrowserSessions } from "../browser-sessions.ts";
+import type { WebPushDeps } from "../web-push.ts";
 import { BrokerAlerts } from "./alerts.ts";
 import { linuxDesktop, type MenuSkill, menuSkills, windowsMenu, writeLinuxMenus } from "../file-menu.ts";
-import { HandedFiles, windowsSource } from "../handed-files.ts";
+import { PICTURES_FOLDER } from "../../../shared/file-menus.mjs";
+import { HandedFiles, picturesIn, windowsPictures, windowsSource } from "../handed-files.ts";
 import { finderMenu } from "../mac-ui.ts";
 import type { WinHostBridge } from "../win-host-bridge.ts";
 
@@ -13,9 +14,10 @@ export class BrokerHandedFiles {
   private readonly files: HandedFiles;
   private readonly alerts: BrokerAlerts;
 
-  constructor(private readonly deps: { dataDir: string; sessions: BrowserSessions; winHostBridge?: WinHostBridge }) {
-    this.files = new HandedFiles(deps.winHostBridge && windowsSource(deps.winHostBridge));
-    this.alerts = new BrokerAlerts(deps.sessions);
+  constructor(private readonly deps: WebPushDeps & { winHostBridge?: WinHostBridge }) {
+    const launcher = deps.winHostBridge;
+    this.files = new HandedFiles(launcher && windowsSource(launcher), Date.now, launcher ? windowsPictures(launcher) : picturesIn(path.join(deps.dataDir, PICTURES_FOLDER)));
+    this.alerts = new BrokerAlerts(deps);
   }
 
   clear(): void {

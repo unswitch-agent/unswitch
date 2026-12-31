@@ -1,6 +1,7 @@
 import { LauncherNonces } from "../security/launcher-nonce.ts";
 import { parseTailscaleHttpsOrigin } from "../security/lan-address.ts";
 import { sameSecret } from "./protocol.ts";
+import type { PhonePush } from "../../shared/alerts.ts";
 import { brandCopy, browserRequestText, browserWrapText, listenerProofText, ownPorts } from "../../shared/brand.ts";
 import { createCipheriv, createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { BROWSER_SESSIONS_KEY, EncryptedVaultStore } from "../store/credentials.ts";
@@ -27,6 +28,8 @@ export interface StoredBrowserSession {
   lastSeenAt: number;
   expiresAt: number;
   label: string;
+  /** Set while this phone shows notifications. `gone` once its push service said that the address is no longer valid. */
+  push?: PhonePush & { gone?: true };
 }
 
 const HEX_TOKEN = /^[a-f0-9]{64}$/;
@@ -211,6 +214,23 @@ export class BrowserSessions {
   /** True while the given session id is still live (not expired or revoked). */
   hasLiveSession(sessionId: string): boolean {
     return this.loadSessions().some((s) => s.id === sessionId);
+  }
+
+  /** The paired phones that show notifications. */
+  phones(): { id: string; push: PhonePush & { gone?: true } }[] {
+    return this.loadSessions().flatMap(({ id, push }) => push ? [{ id, push }] : []);
+  }
+
+  /** Turns them on for one phone, or off. A phone that paired anew keeps its address, so an older pairing with it lets go. */
+  setPhone(sessionId: string, push: PhonePush | null): void {
+    if (this.vault.locked || !this.hasLiveSession(sessionId)) throw new Error("This device is not paired.");
+    this.saveSessions(this.loadSessions().map(({ push: old, ...session }) =>
+      session.id === sessionId ? { ...session, ...(push ? { push } : {}) } : { ...session, ...(old && old.endpoint !== push?.endpoint ? { push: old } : {}) }));
+  }
+
+  phoneGone(sessionId: string, endpoint: string): void {
+    if (this.vault.locked || !this.phones().some(({ id, push }) => id === sessionId && push.endpoint === endpoint)) return;
+    this.saveSessions(this.loadSessions().map(session => session.id === sessionId && session.push ? { ...session, push: { ...session.push, gone: true } } : session));
   }
 
   /** Browser data survives re-pairing. The transport key belongs to just this proof and challenge. */

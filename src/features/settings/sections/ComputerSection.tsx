@@ -2,7 +2,9 @@ import type { AutostartStatus } from "@shared/types";
 import { useEffect, useState } from "react";
 import { Button, Card, SettingRow, StatusPill, Switch } from "@/design/ui";
 import { api } from "@/lib/api";
+import { deviceOf } from "@/features/pin/device";
 import { useT } from "@/lib/i18n";
+import { isOnHost } from "@/lib/onHost";
 import { attempt, useApp } from "@/lib/store";
 import { useFocusReload } from "@/lib/useFocusReload";
 import { Section } from "./SectionFrame";
@@ -44,6 +46,7 @@ export function ComputerSection() {
       )}
       <FinderMenu />
       <FileMenuSkills />
+      <Shortcuts />
     </Section>
   );
 }
@@ -64,6 +67,14 @@ function FinderMenu() {
       </SettingRow>
     </Card>
   );
+}
+
+/** Reads what is selected in other apps, so only the person at the computer turns it on, outside of any page. */
+function Shortcuts() {
+  const t = useT();
+  const { system } = deviceOf(navigator);
+  if (!isOnHost() || system !== "mac" && system !== "windows" && system !== "linux") return null;
+  return <Card><SettingRow stack title={t("settings.shortcuts.title")} description={t(`settings.shortcuts.${system}`)} /></Card>;
 }
 
 /** Windows and Linux have the menu without being asked. The person decides whether it names the skills, because the names are kept on the disk for it. */

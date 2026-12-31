@@ -10,7 +10,7 @@ import type { LocalLlmStatus } from "../../shared/local-llm.ts";
 // Also exports `apiRequest` so frontend plugin panels can call their `/api/plugins/<id>/*` routes.
 
 import type { Dock, DockChange, DockSummary } from "../../shared/docks.ts";
-import type { NativeAlerts } from "../../shared/alerts.ts";
+import type { AlertsHere, PhonePush } from "../../shared/alerts.ts";
 import type { Handed } from "../../shared/handed-files.ts";
 import type { ExportedSkill, SavedSkill, ShownSkill, SkillDraft, SkillStart, SkillText } from "../../shared/saved-skills.ts";
 import type { ScreenReply } from "../../shared/screen.ts";
@@ -563,14 +563,16 @@ export const api = {
   deleteSkill: (id: string) => apiRequest<{ ok: boolean }>("DELETE", `/saved-skills/${encodeURIComponent(id)}`),
   earlierSkills: (id: string) => apiRequest<{ earlier: NonNullable<SavedSkill["earlier"]> }>("GET", `/saved-skills/${encodeURIComponent(id)}/earlier`),
   exportSkill: (id: string) => apiRequest<ExportedSkill>("GET", `/saved-skills/${encodeURIComponent(id)}/export`),
-  /** What was sent from the file manager under this ID. It can be asked for once. */
-  alerts: () => apiRequest<{ native: NativeAlerts }>("GET", "/alerts"),
+  alerts: () => apiRequest<AlertsHere>("GET", "/alerts"),
+  /** Where this phone gets notifications, or nothing to turn them off. */
+  phoneAlerts: (push: PhonePush | null) => apiRequest<{ ok: boolean }>("POST", "/alerts/phone", { push }),
   testAlert: () => apiRequest<{ ok: boolean }>("POST", "/alerts/test"),
   /** Has the Mac app ask macOS, or open the page in System Settings. */
   orderAlerts: (order: "ask" | "settings") => apiRequest<{ ok: boolean }>("POST", `/alerts/${order}`),
   alertSeen: (id: string) => apiRequest<{ ok: boolean }>("POST", `/alerts/${encodeURIComponent(id)}/seen`),
   finderMenu: () => apiRequest<{ menu: "on" | "off" | null }>("GET", "/finder-menu"),
   openFinderMenu: () => apiRequest<{ opened: boolean }>("POST", "/finder-menu"),
+  /** What was sent from the file manager under this ID. It can be asked for once. */
   takeHanded: (id: string) => apiRequest<Handed>("POST", `/handed/${encodeURIComponent(id)}`),
   handedFile: async (id: string, index: number, signal?: AbortSignal) => {
     const res = await apiFetch(`/api/handed/${encodeURIComponent(id)}/${index}`, { signal });

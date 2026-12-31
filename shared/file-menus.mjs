@@ -3,6 +3,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+/** Inside the data folder. A launcher leaves a picture of the screen here for the vault process, which deletes it as it reads it. */
+export const PICTURES_FOLDER = "broker-private/pictures";
+
 /** Stands in every file made here. Without it, a script belongs to the person and stays. */
 export const MADE_HERE = "Made by Unswitch. It is replaced whenever your skills change.";
 
