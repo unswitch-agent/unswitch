@@ -1,5 +1,15 @@
 # Release Notes
 
+## v0.1.33
+
+- **Pair your phone with Unswitch on Windows.** Unswitch said that Tailscale wasn't installed, even with its Windows app running and HTTPS turned on. It now uses that app, so you don't need Tailscale inside WSL. Sign in to it on the PC, then make a link under **Settings → Privacy and security**. This is new on Windows, so please report it if a phone can't connect.
+- **Notifications on phones and tablets.** They now arrive while Unswitch is closed on the phone, as long as your computer is awake and online. Press **Turn on** on the phone, under **Settings → Notifications**. On an iPhone or iPad, first add Unswitch to the Home Screen and open it from there. Google, Apple or Mozilla deliver them, depending on the browser. They are encrypted, and say that something waits, not what it is.
+- **Start a skill from any other app.** On a Mac, right-click selected text or a link and look under **Services** for **Send to Unswitch** or **Run Unswitch skill…**. The Unswitch icon in the Mac's menu bar and in the Windows tray has **Run Skill** and **Capture Part of the Screen…**. On Linux, both are in the app menu. Nothing is sent before you pick a skill or press Send.
+- **Keyboard shortcuts for both.** They are off until you turn them on, because one of them reads the text you selected in other apps. Use **Keyboard Shortcuts** in the menu of the Unswitch icon, or `unswitch shortcuts on` on Linux with KDE or GNOME. Password fields and password managers are never read on a Mac or on Windows.
+- **Share to Unswitch on Android.** Pin **Start** as an app in Chrome, and Unswitch is in the share menu of your other apps. If you pinned it before, uninstall that app and pin it again. iPhones don't allow this.
+- **From the command line.** `unswitch send` now also works on Mac and Windows, and takes text with `--text`. `unswitch skills` lists your skills.
+- **The assistant doesn't interrupt itself on Android.** Voice Mode could take its own voice from the loudspeaker for yours, stop, and even send it as your next message. The microphone now stays off while it speaks. To interrupt a reply on Android, tap instead of talking. Computers and iPhones work as before.
+
 ## v0.1.32
 
 - **French, German, Italian and Spanish.** The whole app now comes in these four languages too, seven in all: every page, the approval cards, and the names and descriptions of the built-in skills and plugins. Choose yours in setup or under **Settings → Appearance**.
