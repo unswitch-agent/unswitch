@@ -39,7 +39,8 @@ public static class BridgeHarness
             return WindowsConfirmChecks.Run(new IntPtr(long.Parse(args[1])), args[2], args[3]);
         }
         if (args.Length < 2) return 2;
-        if (args.Length > 2) RedirectCurrentUser(args[2]);
+        string registry = Environment.GetEnvironmentVariable("HARNESS_REGISTRY");
+        if (registry != null) RedirectCurrentUser(registry);
         // Without a byte order mark: .NET would also send it to every program the launcher starts, ahead of the text to type.
         Console.InputEncoding = new System.Text.UTF8Encoding(false);
         Console.OutputEncoding = System.Text.Encoding.UTF8;

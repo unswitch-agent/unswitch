@@ -173,7 +173,7 @@ test("the Windows launcher writes, reads and removes its own sign-in entry", { t
   const current = `HKCU\\${root}\\Software\\Microsoft\\Windows\\CurrentVersion`;
   const reg = (...args: string[]) => execFileSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32\\reg.exe"), args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   const secret = "autostart-launcher-secret-0123456789";
-  const launcher = spawn(harness, [secret, path.join(dir, "Unswitch"), root], { stdio: ["pipe", "pipe", "inherit"] });
+  const launcher = spawn(harness, [secret, path.join(dir, "Unswitch")], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, HARNESS_REGISTRY: root } });
   const bridge = new WinHostBridge({ secret, input: launcher.stdout, output: launcher.stdin });
   t.after(async () => {
     bridge.close();
