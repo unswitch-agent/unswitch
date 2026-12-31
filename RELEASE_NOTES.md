@@ -1,5 +1,12 @@
 # Release Notes
 
+## v0.1.32
+
+- **French, German, Italian and Spanish.** The whole app now comes in these four languages too, seven in all: every page, the approval cards, and the names and descriptions of the built-in skills and plugins. Choose yours in setup or under **Settings → Appearance**.
+- **Talk in them as well.** Voice Mode understands the four new languages and answers in a woman's or a man's voice, on your computer. You can approve with **Oui**, **Ja**, **Sì** or **Sí**. Standard podcasts work in them too, with two hosts. The voices are a download of about 400 MB, which starts only when you choose **Download**. The link beside that button shows their rules of use.
+- **More for everyone who uses voice.** French and German sentences are heard by tinyasr, which made less than half as many word errors as Whisper in our test. If you already use voice, Voice Mode may ask once for about 32 MB more, whichever language you speak.
+- **All your unread mail.** **Unread** in the Inbox only looked through the newest messages on screen. It now lists every unread message kept on this computer, 200 at a time, and its number counts all of them. It works in folders and together with a search. For Gmail and Outlook through Composio, folders still filter only what is listed.
+
 ## v0.1.31
 
 - **Notifications from Unswitch on your Mac.** The Mac app now tells you when something needs you, even with no window open: an approval, a scheduled task that stopped, background work to review, Today and Telebee calls. Press **Turn on** in the line at the top of the window, or under **Settings → Notifications**. macOS then asks once, for a few seconds, in a corner of the screen, so look there. If you miss it, allow Unswitch in System Settings under **Notifications**.
