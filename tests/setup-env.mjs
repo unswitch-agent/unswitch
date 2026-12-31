@@ -28,7 +28,16 @@ delete process.env.UNSWITCH_MASTER_KEY;
 // tsx is already loaded here, so this test process keeps its transform cache, which starts files much faster.
 // The app always runs without that cache, and so does every process a test starts. The process that only
 // starts the test files has no NODE_TEST_CONTEXT and must not pass this on to them.
-if (process.env.NODE_TEST_CONTEXT) process.env.TSX_DISABLE_CACHE = "1";
+if (process.env.NODE_TEST_CONTEXT) {
+  process.env.TSX_DISABLE_CACHE = "1";
+  // A file whose tests passed can still fail to exit, and CI would wait for its own limit without naming the file.
+  // Node 24 does not apply --test-timeout to a whole file.
+  const minutes = Number(process.env.TEST_FILE_MINUTES ?? 10);
+  setTimeout(() => {
+    console.error(`${process.argv[1]} did not exit within ${minutes} minutes. Still open: ${process.getActiveResourcesInfo().join(", ")}`);
+    process.exit(1);
+  }, minutes * 60_000).unref();
+}
 await import("./disposable-keyring.mjs");
 
 process.on("exit", () => {

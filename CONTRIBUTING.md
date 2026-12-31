@@ -120,7 +120,7 @@ Building the CUDA archive for NVIDIA cards takes almost an hour. A release there
 
 ### How CI runs the tests
 
-CI splits `npm test` into shards that run at the same time: three on Linux and Windows, two on macOS, where fewer runners are available. `scripts/run-tests.mjs` deals the test files out in name order. To repeat one shard locally, run `TEST_SHARD=2/3 npm test`. A shard cannot finish before its longest file, so split a file that takes more than about a minute.
+CI splits `npm test` into shards that run at the same time: three on Linux and Windows, two on macOS, where fewer runners are available. `scripts/run-tests.mjs` deals the test files out in name order. To repeat one shard locally, run `TEST_SHARD=2/3 npm test`. A shard cannot finish before its longest file, so split a file that takes more than about a minute. A file that has not exited after 10 minutes is stopped, and the log names it and what it still had open.
 
 `main` takes changes through a merge queue. When a pull request is ready, choose **Merge when ready**. GitHub then runs CI on the pull request together with the latest `main` and anything ahead of it in the queue, and merges it if every required check passes. There is no need to update the branch first. A pull request that fails there leaves the queue, and its page links to the failed run.
 

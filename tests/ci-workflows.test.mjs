@@ -440,6 +440,21 @@ test("the shards of each platform run every test file exactly once", () => {
   for (const invalid of ["", "0/3", "4/3", "1", "1/0", "a/b", "1/3 "]) assert.throws(() => shardFiles(all, invalid), /TEST_SHARD/, invalid);
 });
 
+test("a test file that never exits is stopped and named before its CI step runs out of time", t => {
+  const steps = Object.values(jobs).flatMap(job => job.steps ?? []).filter(step => step.run === "npm test");
+  assert.equal(steps.length, 3);
+  for (const step of steps) assert.ok(step["timeout-minutes"] >= 20, step.name);
+
+  const file = join(fixture(t), "stuck.test.mjs");
+  writeFileSync(file, 'import { it } from "node:test"; it("passes", () => { setInterval(() => {}, 1000); });');
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+  const run = spawnSync(process.execPath, ["--import", "./tests/setup-env.mjs", "--test", "--test-reporter=tap", file],
+    { encoding: "utf8", env: { ...env, TEST_FILE_MINUTES: "0.03" }, timeout: 30_000 });
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stdout, /^ok 1 - passes$/m);
+  assert.match(run.stdout, /stuck\.test\.mjs did not exit within 0\.03 minutes\. Still open: .*Timeout/);
+});
+
 test("test files keep the transform cache and the processes they start do not", () => {
   // tsx reads the setting once, when it loads. setup-env.mjs runs after that.
   assert.equal(process.env.TSX_DISABLE_CACHE, "1");
