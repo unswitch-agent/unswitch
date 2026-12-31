@@ -677,6 +677,16 @@ namespace UnswitchLauncher
                         bool ready = active ? StartObservationWatch(args) : StopObservationWatch();
                         SendReply(id, true, new Dictionary<string, object> { { "ready", ready } });
                     }
+                    else if (op == "autostart_status")
+                    {
+                        SendReply(id, true, new Dictionary<string, object> { { "enabled", IsStartupEnabled() } });
+                    }
+                    else if (op == "autostart_set")
+                    {
+                        if (!args.ContainsKey("enabled") || !(args["enabled"] is bool)) throw new ArgumentException("Invalid startup setting.");
+                        SetStartup((bool)args["enabled"]);
+                        SendReply(id, true, new Dictionary<string, object> { { "enabled", IsStartupEnabled() } });
+                    }
                     else if (op == "window_opacity")
                     {
                         double opacity = 1.0;

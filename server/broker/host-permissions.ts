@@ -1146,6 +1146,21 @@ export class HostPermissions {
       done();
     }
   }
+  /** Startup is not a stored grant, but its prompt follows the same rules: one at a time, limited, and never answered by automation. */
+  async confirmAutostart(): Promise<void> {
+    if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
+    this.changing = true;
+    let done!: () => void;
+    this.pendingChange = new Promise<void>(resolve => { done = resolve; });
+    try {
+      await this.invalidate();
+      await this.requestConfirmation(`Start ${brandCopy().name} in the background each time you log in to this computer?`);
+    } finally {
+      this.changing = false;
+      this.pendingChange = null;
+      done();
+    }
+  }
   async driveAccess(mode: Grant["mode"] | null) {
     await this.change(async () => {
       const drives = this.state.folders.filter(g => g.source === "icloud");

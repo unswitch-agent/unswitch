@@ -760,12 +760,12 @@ export const api = {
   updateSchedule: (id: string, patch: Partial<ScheduledTaskInput>) =>
     apiRequest<ScheduledTask>("PATCH", `/schedules/${encodeURIComponent(id)}`, patch),
   deleteSchedule: (id: string) => apiRequest<{ ok: boolean }>("DELETE", `/schedules/${encodeURIComponent(id)}`),
-  runScheduleNow: (id: string) =>
-    apiRequest<{ task: ScheduledTask; chat: Chat }>("POST", `/schedules/${encodeURIComponent(id)}/run`),
+  runScheduleNow: (id: string) => apiRequest<{ task: ScheduledTask; chat: Chat }>("POST", `/schedules/${encodeURIComponent(id)}/run`),
   saveSchedulePermission: (id: string, chatId: string, permissionId: string, evidence: StopEvidence) =>
     apiRequest<{ ok: true }>("POST", `/schedules/${encodeURIComponent(id)}/permission`, { chatId, permissionId, via: "click", ...evidence }),
 
   autostart: () => apiRequest<AutostartStatus>("GET", "/system/autostart"),
+  setAutostart: (enabled: boolean) => apiRequest<AutostartStatus>("POST", "/system/autostart", { enabled }),
   checkUpdate: () => apiRequest<UpdateCheckResult>("POST", "/system/check-update", {}),
 
   importData: async (file: File | Blob | ArrayBuffer): Promise<DataImportResponse> => {

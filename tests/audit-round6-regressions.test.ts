@@ -374,19 +374,21 @@ describe("Round-6 broker, path-boundary & tombstone hardening", () => {
     assert.equal(typeof downloads.open, "function");
   });
 
-  it("R6-D-2: POST /api/system/autostart is removed (404) while GET /api/system/autostart remains read-only", async () => {
+  it("R6-D-2: /api/system/autostart changes nothing by itself: without the broker there is no startup entry to write", async () => {
     const getRes = await systemRoutes.request("/system/autostart");
     assert.equal(getRes.status, 200);
     const body = (await getRes.json()) as { available: boolean; enabled: boolean };
     assert.equal(body.available, false);
     assert.equal(body.enabled, false);
 
-    const postRes = await systemRoutes.request("/system/autostart", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled: true }),
-    });
-    assert.equal(postRes.status, 404);
+    for (const enabled of [true, "true", undefined]) {
+      const postRes = await systemRoutes.request("/system/autostart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      assert.equal(postRes.status, 400);
+    }
   });
 });
 

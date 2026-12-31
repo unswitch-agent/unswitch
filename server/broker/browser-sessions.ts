@@ -74,6 +74,11 @@ export class BrowserSessions {
     this.getHttpsOrigin = options?.getHttpsOrigin;
   }
 
+  /** The installed launcher or command line started this app, not `npm start`, a service or a container. */
+  get launched() {
+    return this.launcherSecret !== null;
+  }
+
   /** True when `origin` matches this machine's active Tailscale HTTPS origin. */
   isAllowedHttpsOrigin(origin: string): boolean {
     const active = this.getHttpsOrigin?.()?.trim();

@@ -21,6 +21,7 @@ import {
 import { HANDOVERS } from "./handover.mjs";
 import { setShortcuts } from "./linux-desktop.mjs";
 import { linuxDataHome, removeFileMenus } from "../shared/file-menus.mjs";
+import { linuxAutostart } from "../shared/linux-autostart.mjs";
 import { sendControlCommand, runSupervisor } from "./supervisor.mjs";
 import { checkForUpdate, performUpdate, refreshInstalledIcon } from "./updater.mjs";
 
@@ -343,6 +344,7 @@ Commands:
                                     Check for or install updates
   icon install | remove             Create or remove the native OS application icon
   browser [app|default]             Use standalone app window (app) or OS default browser
+  autostart [on|off]                Start Unswitch when you log in (Linux; elsewhere, see Settings -> This computer)
   storage backup NEW_DIR            Create and verify an encrypted backup while stopped
   storage verify BACKUP             Verify all files with the recovery code
   storage restore BACKUP NEW_DIR     Recover into a new profile with permissions reset
@@ -649,6 +651,26 @@ export async function runCli(argv = process.argv.slice(2)) {
       return 0;
     }
 
+    case "autostart": {
+      if (process.platform !== "linux" || process.env.UNSWITCH_WSL_HOST === "1") {
+        console.error("Open Unswitch and go to Settings -> This computer.");
+        return 1;
+      }
+      const entry = linuxAutostart({ dataRoot });
+      const choice = parsed.subcommand;
+      if (choice !== undefined && choice !== "on" && choice !== "off") {
+        console.error("Usage: unswitch autostart [on|off]");
+        return 1;
+      }
+      if (choice === "on" && !entry.available()) {
+        console.error("Start at login needs Unswitch installed, in folders without quotes, backslashes or $ in their names.");
+        return 1;
+      }
+      if (choice) entry.set(choice === "on");
+      console.log(entry.enabled() ? "on" : "off");
+      return 0;
+    }
+
     case "storage": {
       const [action, ...paths] = parsed.args;
       const args = [action ?? "", ...paths.map(p => path.resolve(p))];
@@ -683,6 +705,7 @@ export async function runCli(argv = process.argv.slice(2)) {
         const dataHome = linuxDataHome(process.env, os.homedir());
         removeFileMenus(dataHome);
         setShortcuts(false, { command: "", dataHome });
+        linuxAutostart({ dataRoot }).set(false);
       }
       const shim = path.join(binDir(), process.platform === "win32" ? "unswitch.cmd" : "unswitch");
       fs.rmSync(shim, { force: true });

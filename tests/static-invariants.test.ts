@@ -357,7 +357,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
         'async function again(msg) { await confirmOnHostPrompt(msg); }',
         'const show = hostConfirmBridge;',
       ],
-      "server/connectors/fixture.ts": ['import { confirmOnHostPrompt as show } from "../broker/host-permissions.ts";', 'host.confirmDesktop(msg);'],
+      "server/connectors/fixture.ts": ['import { confirmOnHostPrompt as show } from "../broker/host-permissions.ts";', 'host.confirmDesktop(msg);', 'host.confirmAutostart();'],
       "plugins/fixture/server.ts": ['spawn("/usr/bin/zenity", args);', 'const ask = host.confirmTransaction;'],
       "plugins/fixture/client.tsx": ['window.confirm("allow?");', 'globalThis["prompt"]("allow?");', 'const { alert: show } = window;'],
       "src/features/chat/Parts.tsx": ['<Modal><ApprovalCardBody part={card} /></Modal>;', 'confirm("allow?");', 'const again = window.confirm;', 'dialog.showModal();'],

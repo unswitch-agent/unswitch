@@ -14,6 +14,7 @@ export function ComputerSection() {
   const t = useT();
   const [status, setStatus] = useState<AutostartStatus | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
+  const [changingTo, setChangingTo] = useState<boolean | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -32,16 +33,25 @@ export function ComputerSection() {
     };
   }, []);
 
-  const description = status?.code
+  const change = async (enabled: boolean) => {
+    setChangingTo(enabled);
+    const next = await attempt(() => api.setAutostart(enabled));
+    if (next) setStatus(next);
+    setChangingTo(null);
+  };
+
+  const description = status?.available ? t(changingTo ? "settings.startup.confirming" : "settings.startup.hint") : status?.code
     ? t(`settings.startup.reason.${status.code}`)
     : (status?.reason ?? (checkFailed ? t("settings.startup.checkError") : t("settings.startup.checking")));
 
   return (
     <Section title={t("settings.nav.computer")} description={t("settings.computer.desc")} voice="ask">
       <Card className="divide-y divide-line">
-        <SettingRow stack title={t("settings.startup.title")} description={description} />
+        <SettingRow stack={!status?.available} title={t("settings.startup.title")} description={description}>
+          {status?.available && <Switch checked={status.enabled} disabled={changingTo !== null} onChange={next => void change(next)} label={t("settings.startup.title")} />}
+        </SettingRow>
       </Card>
-      {status && (!status.code || status.code === "not-installed") && (
+      {status && !status.available && (!status.code || status.code === "not-installed") && (
         <p className="text-[0.875rem] text-ink-3">{t("settings.startup.cliNote")}</p>
       )}
       <FinderMenu />

@@ -224,6 +224,10 @@ switch ($Command.ToLowerInvariant()) {
         Remove-Item -Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Unswitch.lnk') -Force -ErrorAction SilentlyContinue
         $desktop = [Environment]::GetFolderPath('Desktop')
         if ($desktop) { Remove-Item -Path (Join-Path $desktop 'Unswitch.lnk') -Force -ErrorAction SilentlyContinue }
+        # Stop starting at sign-in, and forget the matching choice in Windows Settings.
+        foreach ($key in @('Run', 'Explorer\StartupApproved\Run')) {
+            Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\$key" -Name 'Unswitch' -ErrorAction SilentlyContinue
+        }
         # Remove %LOCALAPPDATA%\Unswitch\bin from User PATH cleanly.
         try {
             $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')

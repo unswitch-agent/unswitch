@@ -186,9 +186,9 @@ export interface Settings {
 
 export type AutostartReasonCode = "not-installed" | "invalid-location" | "translocated" | "managed-in-macos";
 
-/** Whether the installed Mac app starts by itself when the person logs in. */
+/** Whether the installed app starts by itself when the person logs in. */
 export interface AutostartStatus {
-  /** False anywhere but when in-app toggle is supported. */
+  /** True where Settings can change it: the installed Windows and Linux apps. */
   available: boolean;
   enabled: boolean;
   /** Structured status code so the UI can render localized guidance. */

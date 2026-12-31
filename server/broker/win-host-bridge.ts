@@ -761,6 +761,16 @@ export class WinHostBridge {
     };
   }
 
+  /** Whether Windows starts the launcher when this user signs in. */
+  async autostartEnabled(): Promise<boolean> {
+    const res = await this.call("autostart_status", {}, { timeoutMs: 5_000 });
+    return res.enabled === true;
+  }
+
+  async setAutostart(enabled: boolean): Promise<void> {
+    await this.call("autostart_set", { enabled }, { timeoutMs: 5_000 });
+  }
+
   async setWindowOpacity(opacity: number): Promise<boolean> {
     const clamped = Number.isFinite(opacity) ? Math.max(0.2, Math.min(1, opacity)) : 1;
     const res = await this.call("window_opacity", { opacity: clamped }, { timeoutMs: 3_000 });
