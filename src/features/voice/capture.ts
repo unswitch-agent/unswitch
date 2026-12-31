@@ -134,6 +134,9 @@ export class MicCapture {
     }
   }
 
+  /** Someone is talking right now. */
+  get hearing(): boolean { return this.listening && this.vad.speaking; }
+
   /** What is about to be played, so that its echo isn't taken for the person. */
   compareWith(source: AudioBufferSourceNode): void {
     if (this.worklet && this.hearsOver) source.connect(this.worklet, 0, 1);
@@ -158,15 +161,21 @@ export class MicCapture {
   setListening(on: boolean, modeOrDecision: boolean | ListenMode = "conversation"): void {
     const mode: ListenMode =
       modeOrDecision === true ? "decision" : modeOrDecision === false ? "conversation" : modeOrDecision;
-    const vad = mode === "decision" ? this.decisionVad : mode === "barge-in" ? this.bargeInVad : mode === "over" ? this.overVad : this.conversationVad;
-    if (on === this.listening && vad === this.vad && mode === this.mode) return;
+    const vad = mode === "decision" ? this.decisionVad : mode === "barge-in" ? this.bargeInVad : mode === "over" && this.hearsOver ? this.overVad : this.conversationVad;
+    if (on === this.listening && vad === this.vad) {
+      if (mode === this.mode) return;
+      // Where nothing is heard over the assistant's voice, both modes listen alike, and someone who is talking is heard out.
+      this.mode = mode;
+      if (on && vad.speaking && "onUtterance" in this.events) this.events.onSpeechStart?.(mode);
+      return;
+    }
     this.vad.reset();
     this.listening = on;
     this.mode = mode;
     this.vad = vad;
     this.generation++;
     this.downsampler = new Downsampler(this.ctx.sampleRate);
-    this.speakerDownsampler = on && (mode === "over" || mode === "barge-in" && "onPlaybackSamples" in this.events)
+    this.speakerDownsampler = on && (vad === this.overVad || mode === "barge-in" && "onPlaybackSamples" in this.events)
       ? new Downsampler(this.ctx.sampleRate) : undefined;
     this.updateSource();
     if (!on && "onLevel" in this.events) this.events.onLevel(0, false);

@@ -7,6 +7,8 @@ import type { SpeechPlayer } from "./player";
 
 /** A turn that was stopped takes a moment to end, and what is said next starts a new one. */
 const ENDS_MS = 4_000, LOOK_AGAIN = 40;
+/** The window hears a moment after the server that a turn has begun. */
+const BEGINS_MS = 1_000;
 
 export function useTalkOver(player: RefObject<SpeechPlayer | null>, capture: RefObject<MicCapture | null>) {
   const [over, setOver] = useState(false);
@@ -36,8 +38,12 @@ export function useNotStuck(stuck: boolean, goOn: () => void): void {
   useEffect(() => { if (stuck) goOn(); }, [stuck, goOn]);
 }
 
-export async function turnEnded(chatId: string | null, signal: AbortSignal): Promise<void> {
-  for (const end = Date.now() + ENDS_MS; chatId && !signal.aborted && Date.now() < end; await new Promise(done => setTimeout(done, LOOK_AGAIN))) {
-    if (!useApp.getState().chats.find(({ id }) => id === chatId)?.running) return;
-  }
+/** `begun`: a message was sent just now, and its turn may not show here yet. */
+export async function turnEnded(chatId: string | null, signal: AbortSignal, begun = false): Promise<void> {
+  const running = () => !!useApp.getState().chats.find(({ id }) => id === chatId)?.running;
+  const until = async (ready: () => boolean, patience: number) => {
+    for (const end = Date.now() + patience; chatId && !signal.aborted && !ready() && Date.now() < end;) await new Promise(done => setTimeout(done, LOOK_AGAIN));
+  };
+  if (begun) await until(running, BEGINS_MS);
+  await until(() => !running(), ENDS_MS);
 }

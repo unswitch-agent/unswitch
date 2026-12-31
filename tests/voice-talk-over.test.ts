@@ -63,15 +63,19 @@ it("opens the microphone over the voice only where the two can be told apart, an
   const calm: Moment = { open: true, busy: false, card: false, decisionBusy: false, connect: false, speaking: false, overVoice: true, over: false, running: false, awaitingReply: false, desktopRunning: false, bargeInMuted: false };
   const mode = (more: Partial<Moment>) => listenModeFor({ ...calm, ...more });
   assert.equal(mode({}), "conversation");
-  assert.equal(mode({ awaitingReply: true }), null);
+  // What someone says after a short pause belongs to what they said before it.
+  for (const more of [{ busy: true }, { awaitingReply: true }]) assert.equal(mode(more), "over", "nothing that is said is lost");
+  assert.equal(mode({ busy: true, speaking: true, overVoice: false }), null);
+  assert.equal(mode({ card: true, busy: true }), null, "an approval is answered once");
   assert.equal(mode({ running: true }), "over");
   assert.equal(mode({ running: true, speaking: true }), "over");
   assert.equal(mode({ speaking: true, overVoice: false }), null, "as before, where the browser can't tell");
   assert.equal(mode({ over: true, speaking: true, overVoice: false }), "over", "someone who has begun is heard out");
   assert.equal(mode({ card: true }), "decision");
   for (const more of [{ speaking: true }, { decisionBusy: true }]) assert.equal(mode({ card: true, over: true, ...more }), null);
-  for (const more of [{ open: false }, { busy: true }, { connect: true }, { desktopRunning: true, bargeInMuted: true }]) assert.equal(mode({ running: true, over: true, ...more }), null, JSON.stringify(more));
+  for (const more of [{ open: false }, { connect: true }, { desktopRunning: true, bargeInMuted: true }]) assert.equal(mode({ running: true, over: true, ...more }), null, JSON.stringify(more));
   assert.equal(mode({ running: true, desktopRunning: true }), "barge-in");
+  for (const more of [{ busy: true }, { awaitingReply: true }]) assert.equal(mode({ running: true, desktopRunning: true, ...more }), null);
   assert.equal(mode({ running: true, desktopRunning: true, speaking: true }), "over");
 });
 
