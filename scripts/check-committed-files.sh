@@ -36,7 +36,7 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   tests/browser-storage.test.ts tests/connector-completeness.test.ts \
   tests/connector-read-workflow.test.ts tests/office-artifacts.test.ts \
   tests/web-permissions.test.ts \
-  public/voice-capture-worklet.js \
+  public/voice-capture-worklet.js public/phone-worker.js \
   server/files/notes-roots.ts server/voice/kokoro.mjs server/voice/kokoro.d.mts \
   server/voice/en-g2p.mjs server/voice/en-g2p.d.mts server/voice/pt-br.mjs server/voice/pt-br.d.mts \
   server/voice/pt-br-g2p.mjs server/voice/pt-br-g2p.d.mts server/voice/tugaphone-ptbr-data.json \

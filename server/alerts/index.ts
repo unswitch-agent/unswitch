@@ -1,14 +1,16 @@
 // Notifications for what needs the person. Every paired window hears of each one. The Mac app fetches its own, and shows them
-// even without a window. While it can, the windows on that Mac stay quiet.
+// even without a window. While it can, the windows on that Mac stay quiet. Phones that turned them on get them through the
+// push service of their browser, which only the broker writes to (server/broker/web-push.ts).
 import type { AlertKind, AppAlert, NativeAlerts } from "../../shared/alerts.ts";
 import { isAlertPath } from "../../shared/alerts.ts";
 import { translator } from "../../shared/messages.ts";
 import { shouldSuppressNotification } from "../../shared/notification-dedup.ts";
+import { getBrokerClient } from "../broker/client.ts";
 import { emit, findChat, newId, user } from "../store/db.ts";
 
 /** The Mac app asks again right after each answer, so a longer silence means that it is gone. */
 const NATIVE_GONE_MS = 45_000;
-/** A window that already shows the page says so in this time, and then the Mac app shows nothing. */
+/** A window that already shows the page says so in this time, and then neither the Mac app nor a phone shows anything. */
 const SEEN_MS = 1_500;
 /** Nothing that waited longer than this is still news. */
 const STALE_MS = 60_000;
@@ -22,6 +24,8 @@ let recent: { key: string; at: number }[] = [];
 let native: { state: NativeAlerts; at: number } | undefined;
 let ask = false, settings = false;
 const wakes = new Set<() => void>();
+/** What the phones hear shortly, unless a window shows it. */
+const forPhones = new Map<string, NodeJS.Timeout>();
 const wake = () => { for (const fn of wakes) fn(); };
 
 export function nativeAlerts(now = Date.now()): NativeAlerts {
@@ -50,6 +54,16 @@ export function raiseAlert(userId: string, kind: AlertKind, path: string, now = 
     wake();
   }
   emit(userId, { type: "alert", alert, native: shown });
+  // A test is for the device it was sent from.
+  if (kind !== "test") forPhones.set(alert.id, setTimeout(() => {
+    forPhones.delete(alert.id);
+    void tellPhones(userId, kind, path).catch(() => undefined);
+  }, SEEN_MS).unref());
+}
+
+/** Tells every phone, or the one of this session. "none" when there is none to tell. */
+export async function tellPhones(userId: string, kind: AlertKind, path: string, session?: string): Promise<"none" | "sent" | "failed"> {
+  return getBrokerClient().call("alerts.tellPhones", { kind, path, locale: user(userId).settings.locale, ...(session === undefined ? {} : { session }) });
 }
 
 /** Something in this chat waits for the person. Today says so for its own chats. */
@@ -61,6 +75,8 @@ export function alertForChat(userId: string, chatId: string): void {
 /** A window already shows it. */
 export function alertSeen(id: string): void {
   waiting = waiting.filter(item => item.alert.id !== id);
+  clearTimeout(forPhones.get(id));
+  forPhones.delete(id);
 }
 
 export function orderNative(order: "ask" | "settings"): boolean {

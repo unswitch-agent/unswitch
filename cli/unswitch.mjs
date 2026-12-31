@@ -18,6 +18,8 @@ import {
   resolveAppRoot,
   resolvePinnedNode,
 } from "./paths.mjs";
+import { HANDOVERS } from "./handover.mjs";
+import { setShortcuts } from "./linux-desktop.mjs";
 import { linuxDataHome, removeFileMenus } from "../shared/file-menus.mjs";
 import { sendControlCommand, runSupervisor } from "./supervisor.mjs";
 import { checkForUpdate, performUpdate, refreshInstalledIcon } from "./updater.mjs";
@@ -40,7 +42,7 @@ export function parseCliArgs(argv) {
       break;
     }
     if (tok === "--background" || tok === "--foreground" || tok === "--check" || tok === "--json" || tok === "--from-source" ||
-        tok === "--print" || tok === "--choose" || tok === "--purge-data" || tok === "--force" || tok === "-f" || tok === "--help" || tok === "-h") {
+        tok === "--print" || tok === "--choose" || tok === "--text" || tok === "--selection" || tok === "--screen" || tok === "--purge-data" || tok === "--force" || tok === "-f" || tok === "--help" || tok === "-h") {
       flags[tok.replace(/^-+/, "")] = true;
     } else if (tok.startsWith("--browser=")) {
       flags.browser = tok.slice("--browser=".length);
@@ -301,21 +303,13 @@ export function resetMacPrivacyPermissions(opts = {}) {
   return { attempted: true, reset, failed };
 }
 
-/** What a message to the runtime can hold with room to spare. Files beyond that are only counted. */
-const MAX_SENT_BYTES = 48 * 1024;
-
-/** Full locations, because the file manager may start this command in the folder that is open. */
-export function sendBody({ args, flags }, cwd = process.cwd()) {
-  const paths = [];
-  let room = MAX_SENT_BYTES;
-  for (const name of args) {
-    const full = path.resolve(cwd, name);
-    room -= Buffer.byteLength(full);
-    if (room < 0) break;
-    paths.push(full);
-  }
-  const more = args.length - paths.length;
-  return JSON.stringify({ paths, ...(more ? { more } : {}), ...(flags.skill ? { skill: flags.skill } : {}), ...(flags.choose ? { choose: true } : {}) });
+/** The program inside the Mac app takes what is sent and starts the app when it is not running. Null without the app. */
+function askMacApp(args, text = "") {
+  const app = process.platform === "darwin" ? macAppPath() : null;
+  if (!app) return null;
+  const done = spawnSync(path.join(app, "Contents/MacOS/Unswitch"), args, { input: text, encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout: 60_000 });
+  if (done.error || done.status !== 0) throw new Error("Unswitch did not answer. Open the app and try again.");
+  return done.stdout;
 }
 
 function linuxDesktopPaths(home = os.homedir(), env = process.env) {
@@ -339,8 +333,11 @@ Commands:
   restart                           Restart the running Unswitch runtime
   status                            Show installed version, live build and file worker readiness
   logs [-f]                         Show launcher status (or follow with -f)
-  send [--skill ID] [--choose] -- FILES
-                                    Put files in a new message, or start a skill with them
+  send [--skill ID] [--choose] [--text] -- FILES
+                                    Put files, or text from another command, in a new message, or start a skill with them
+  send --selection | --screen       The same with the selected text or a part of the screen (Linux)
+  skills                            List your skills and their IDs
+  shortcuts [on|off]                Keyboard shortcuts for both of these (Linux)
   pair [--print]                    Mint a single-use pairing URL
   update [--check] [--version TAG] [--from-source]
                                     Check for or install updates
@@ -451,17 +448,12 @@ export async function runCli(argv = process.argv.slice(2)) {
       return 0;
     }
 
-    case "send": {
-      if (!parsed.args.length) throw new Error("Usage: unswitch send [--skill ID] [--choose] -- FILES");
-      const existing = await sendControlCommand(sockPath, { cmd: "status" }, 800).catch(() => null);
-      if (process.platform !== "linux" && !existing?.ok) {
-        throw new Error("On this computer, right-click the files in the file manager instead.");
-      }
-      if (existing?.state !== "running") {
-        await startDetachedSupervisor({ background: true, dataRoot, logPath, sockPath, appRoot, nodeBin });
-      }
-      const sent = await sendControlCommand(sockPath, { cmd: "send", body: sendBody(parsed) }, 45_000);
-      if (!sent?.ok) throw new Error(sent?.error ?? "These files could not be handed over.");
+    case "send":
+    case "skills":
+    case "shortcuts": {
+      const start = () => startDetachedSupervisor({ background: true, dataRoot, logPath, sockPath, appRoot, nodeBin });
+      const said = await HANDOVERS[parsed.command](parsed, { sockPath, dataRoot, command: path.join(binDir(), "unswitch"), start, askMacApp });
+      if (said) console.log(said);
       return 0;
     }
 
@@ -687,7 +679,11 @@ export async function runCli(argv = process.argv.slice(2)) {
       }
       const tccResult = resetMacPrivacyPermissions();
       await runCli(["icon", "remove"]);
-      if (process.platform === "linux") removeFileMenus(linuxDataHome(process.env, os.homedir()));
+      if (process.platform === "linux") {
+        const dataHome = linuxDataHome(process.env, os.homedir());
+        removeFileMenus(dataHome);
+        setShortcuts(false, { command: "", dataHome });
+      }
       const shim = path.join(binDir(), process.platform === "win32" ? "unswitch.cmd" : "unswitch");
       fs.rmSync(shim, { force: true });
       if (fs.existsSync(installRoot)) {

@@ -558,6 +558,10 @@ namespace UnswitchLauncher
                     {
                         SendReply(id, true, ReadHandedFile(args));
                     }
+                    else if (op == "read_handed_picture")
+                    {
+                        SendReply(id, true, ReadHandedPicture(args));
+                    }
                     else if (op == "file_menu")
                     {
                         WriteFileMenu(args);

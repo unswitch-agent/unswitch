@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import type { Context, Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { pinManifest } from "../shared/pins.ts";
+import { pinManifest, SHARE_PATH, SHARE_PIN, pinBase } from "../shared/pins.ts";
 import { COMPILED_FOLDER } from "./compiled.mjs";
 
 function statSignature(st: Stats): string {
@@ -60,6 +60,12 @@ export function registerProductionStatic(app: Hono, distDir = "dist"): boolean {
     return manifest
       ? c.body(JSON.stringify(manifest), 200, { "Content-Type": "application/manifest+json", "Cache-Control": "no-store" })
       : c.text("Not found.", 404, { "Cache-Control": "no-store" });
+  });
+
+  // Only arrives while the worker of the installed app is missing (public/phone-worker.js). Nothing of it is read or kept.
+  app.post(SHARE_PATH, async c => {
+    await c.req.raw.body?.cancel();
+    return c.redirect(`${pinBase(SHARE_PIN)}/#shared=lost`, 303);
   });
 
   app.use("/*", serveStatic({ root: distDir, precompressed: true }));

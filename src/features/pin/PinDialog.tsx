@@ -1,6 +1,6 @@
 import { Check, Copy, Link2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { pinBase, pinHome, pinIconPath } from "@shared/pins";
+import { pinBase, pinHome, pinIconPath, SHARE_PIN } from "@shared/pins";
 import type { StartTab } from "@shared/start-layout";
 import { type PinApp, usePinApps } from "@/app/places";
 import { Button, LinkButton, Modal, Spinner } from "@/design/ui";
@@ -87,6 +87,7 @@ function OnePin({ app }: { app: PinApp }) {
         : done ? keep && <p className="mt-6 text-[0.9375rem]">{t(keep)}</p> : (
           <ol className="pin-steps" aria-label={t("pin.steps")}>{steps.map((step, index) => <li key={index}><div>{step}</div></li>)}</ol>
         )}
+      {!waiting && device.system === "android" && pin === SHARE_PIN && <p className="mt-6 text-[0.9375rem] text-ink-2">{t("pin.share", { name })}</p>}
     </Modal>
   );
 }

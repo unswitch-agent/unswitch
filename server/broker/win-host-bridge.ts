@@ -532,6 +532,13 @@ export class WinHostBridge {
     return Buffer.from(b64, "base64");
   }
 
+  /** A part of the picture that someone just took of their screen, and the size of all of it. The launcher forgets it with the last part. */
+  async readHandedPicture(id: string, offset: number, length: number): Promise<{ part: Buffer; bytes: number }> {
+    const { b64, bytes } = await this.call("read_handed_picture", { id, offset, length }, { timeoutMs: 30_000 });
+    if (typeof b64 !== "string" || typeof bytes !== "number") throw new Error("This picture could not be read.");
+    return { part: Buffer.from(b64, "base64"), bytes };
+  }
+
   /** The names in the file menu, last used first. Windows reads them from its own settings. */
   async setFileMenu(menu: { send: string; all: string; skills: readonly { id: string; name: string }[] }): Promise<void> {
     await this.call("file_menu", menu, { timeoutMs: 15_000 });

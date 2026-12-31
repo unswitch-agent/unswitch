@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: December 26, 2026
+Last updated: December 30, 2026
 
 This policy covers the Unswitch app and the website [www.unswitch.com](https://www.unswitch.com/).
 
@@ -47,6 +47,7 @@ Unswitch sends data straight from your computer to the services below. Each one 
 | **ElevenLabs** | Text to be spoken, or descriptions of music | Only if you choose it for voices or music |
 | **Other plugins and custom servers** you turn on | What the plugin needs for your request | When you use them |
 | **Tailscale** | Connection details for your devices | Only if you use Unswitch from a phone or another computer |
+| **Push services** of browser makers: Google, Apple or Mozilla | An address for your phone, and when a notification was sent. The text is encrypted for your phone and only says that something waits | Only if you turn on notifications on a phone or tablet |
 | **Download sites**: GitHub, Hugging Face, Node.js, Alpine Linux, npm and PyPI | A request for the file or package | When you install or update Unswitch, check for updates, add a local model or optional component, or the assistant needs a package to run code |
 | **OpenRouter** | A request for its public list of models, with the app’s name and version | When you open the OpenRouter setup or use its models |
 

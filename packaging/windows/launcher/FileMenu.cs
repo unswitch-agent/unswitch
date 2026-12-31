@@ -1,5 +1,6 @@
-// The Unswitch menu in File Explorer: its entries in the registry of the person's own account, what an entry hands to the
-// launcher that is running, and the few files the vault process may look at because someone just picked them there.
+// The Unswitch menu in File Explorer: its entries in the registry of the person's own account, what an entry or the
+// `unswitch send` command hands to the launcher that is running, and the few files the vault process may look at because
+// someone just picked them there.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -16,18 +17,28 @@ namespace UnswitchLauncher
     {
         private static readonly Regex SkillIdRe = new Regex("^(?:skl|lp)_[a-f0-9]{16}$");
 
-        /// <summary>What one entry was pressed for. File Explorer starts it once for each selected file.</summary>
+        /// <summary>What was picked, and what for. File Explorer starts an entry once for each selected file.</summary>
         internal sealed class HandedRequest
         {
             /// <summary>What a message to the runtime can hold with room to spare. Files beyond that are only counted.</summary>
             private const int MaxSentBytes = 48 * 1024;
-            public const int MaxLineBytes = 160 * 1024;
+            /// <summary>The message is JSON inside JSON, and this writer turns some letters into six characters.</summary>
+            private const int MaxEscapedBytes = 200 * 1024;
+            public const int MaxLineBytes = 400 * 1024;
             public readonly List<string> Paths = new List<string>();
+            public string Text = "";
+            /// <summary>A part of the screen that `PickedPicture` holds.</summary>
+            public string Picture = "";
             public string Skill = "";
             public bool Choose;
 
-            /// <summary>Reads `--send [--skill ID] [--choose] -- PATH`. Null for anything else.</summary>
-            public static HandedRequest FromArguments(string[] args)
+            private bool IsEmpty { get { return Paths.Count == 0 && Text.Length == 0 && Picture.Length == 0 && Skill.Length == 0 && !Choose; } }
+
+            /// <summary>
+            /// Reads `--send [--skill ID] [--choose] [--text] -- PATHS`. Null for anything else. With `--text`, the text is on the
+            /// standard input, because every program can read the arguments of another one.
+            /// </summary>
+            public static HandedRequest FromArguments(string[] args, Func<string> readText = null)
             {
                 if (args.Length == 0 || args[0] != "--send") return null;
                 HandedRequest request = new HandedRequest();
@@ -35,16 +46,40 @@ namespace UnswitchLauncher
                 for (; at < args.Length && args[at] != "--"; at++)
                 {
                     if (args[at] == "--choose") request.Choose = true;
+                    else if (args[at] == "--text" && readText != null) request.Text = readText() ?? "";
                     else if (args[at] == "--skill" && at + 1 < args.Length && SkillIdRe.IsMatch(args[at + 1])) request.Skill = args[++at];
                     else return null;
                 }
                 for (at++; at < args.Length; at++) if (args[at].Length > 0) request.Paths.Add(args[at]);
-                return request.Paths.Count > 0 ? request : null;
+                return request.IsEmpty ? null : request;
+            }
+
+            /// <summary>
+            /// Reads `--command send [--skill ID] [--choose] [--text] [--] PATHS`, as `unswitch.cmd` passes it on. PowerShell drops
+            /// the `--`, and a location can be relative to the folder the command runs in.
+            /// </summary>
+            public static HandedRequest FromCommand(string[] args, Func<string> readText)
+            {
+                if (args.Length < 3 || args[0] != "--command" || !string.Equals(args[1], "send", StringComparison.OrdinalIgnoreCase)) return null;
+                List<string> sent = new List<string> { "--send" };
+                int at = 2;
+                for (; at < args.Length && args[at].StartsWith("--", StringComparison.Ordinal) && args[at] != "--"; at++)
+                {
+                    sent.Add(args[at]);
+                    if (args[at] == "--skill" && at + 1 < args.Length) sent.Add(args[++at]);
+                }
+                sent.Add("--");
+                if (at < args.Length && args[at] == "--") at++;
+                try { for (; at < args.Length; at++) if (args[at].Length > 0) sent.Add(Path.GetFullPath(args[at])); }
+                catch (ArgumentException) { return null; }
+                catch (NotSupportedException) { return null; }
+                catch (PathTooLongException) { return null; }
+                return FromArguments(sent.ToArray(), readText);
             }
 
             public string ToLine()
             {
-                return new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "paths", Paths }, { "skill", Skill }, { "choose", Choose } });
+                return new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "paths", Paths }, { "text", Text }, { "skill", Skill }, { "choose", Choose } });
             }
 
             public static HandedRequest FromLine(string line)
@@ -63,15 +98,16 @@ namespace UnswitchLauncher
                     if (!SkillIdRe.IsMatch(skill)) return null;
                     request.Skill = skill;
                 }
+                request.Text = (sent.ContainsKey("text") ? sent["text"] as string : null) ?? "";
                 request.Choose = sent.ContainsKey("choose") && sent["choose"] is bool && (bool)sent["choose"];
-                return request.Paths.Count > 0 ? request : null;
+                return request.IsEmpty ? null : request;
             }
 
             /// <summary>Adds the files to those that arrived for the same entry, or starts a new group.</summary>
             public void AddTo(List<HandedRequest> waiting)
             {
                 HandedRequest same = waiting.Find(delegate(HandedRequest other) { return other.Skill == Skill && other.Choose == Choose; });
-                if (same == null) waiting.Add(this);
+                if (same == null || Text.Length > 0 || Picture.Length > 0) waiting.Add(this);
                 else same.Paths.AddRange(Paths);
             }
 
@@ -79,14 +115,26 @@ namespace UnswitchLauncher
             public string ToBody()
             {
                 List<string> sent = new List<string>();
-                int room = MaxSentBytes;
+                int room = MaxSentBytes, end = 0;
+                for (int escaped = 0; end < Text.Length;)
+                {
+                    int letter = char.IsSurrogatePair(Text, end) ? 2 : 1, size = Encoding.UTF8.GetByteCount(Text.Substring(end, letter));
+                    escaped += Text[end] < ' ' || "<>&'\"\\\u0085\u2028\u2029".IndexOf(Text[end]) >= 0 ? 7 : size;
+                    if (size > room || escaped > MaxEscapedBytes) break;
+                    room -= size;
+                    end += letter;
+                }
                 foreach (string path in Paths)
                 {
                     room -= Encoding.UTF8.GetByteCount(path);
                     if (room < 0) break;
                     sent.Add(path);
                 }
-                Dictionary<string, object> body = new Dictionary<string, object> { { "paths", sent } };
+                Dictionary<string, object> body = new Dictionary<string, object>();
+                if (sent.Count > 0) body["paths"] = sent;
+                if (end > 0) body["text"] = Text.Substring(0, end);
+                if (end < Text.Length) body["cut"] = true;
+                if (Picture.Length > 0) body["picture"] = Picture;
                 if (sent.Count < Paths.Count) body["more"] = Paths.Count - sent.Count;
                 if (Skill.Length > 0) body["skill"] = Skill;
                 if (Choose) body["choose"] = true;
@@ -103,6 +151,8 @@ namespace UnswitchLauncher
             public const string ClassesKey = @"Software\Classes";
             private const string MenuKey = "Unswitch.Menu";
             private static readonly string[] Kinds = new string[] { "*", "Directory" };
+            /// <summary>The same skills, for the menu of the icon next to the clock.</summary>
+            public static volatile List<KeyValuePair<string, string>> Skills = new List<KeyValuePair<string, string>>();
 
             /// <summary>A single `&amp;` underlines the next letter, and a name that starts with `@` would be read from a file.</summary>
             public static string MenuText(string name)
@@ -256,6 +306,15 @@ namespace UnswitchLauncher
                 }
             }
 
+            /// <summary>One part of the picture that was just taken. It is forgotten with its last part.</summary>
+            private static Dictionary<string, object> ReadHandedPicture(Dictionary<string, object> args)
+            {
+                int offset = ClampInt(args["offset"], 0, 0, int.MaxValue), length = ClampInt(args["length"], 0, 0, MaxPartBytes), bytes;
+                byte[] part = PickedPicture.Read(args.ContainsKey("id") ? args["id"] as string : null, offset, length, out bytes);
+                if (part == null) throw new InvalidOperationException("This picture is not here anymore.");
+                return new Dictionary<string, object> { { "b64", Convert.ToBase64String(part) }, { "bytes", bytes } };
+            }
+
             private static void WriteFileMenu(Dictionary<string, object> args)
             {
                 List<KeyValuePair<string, string>> skills = new List<KeyValuePair<string, string>>();
@@ -267,6 +326,7 @@ namespace UnswitchLauncher
                     string name = skill != null && skill.ContainsKey("name") ? skill["name"] as string : null;
                     if (!string.IsNullOrEmpty(id) && !string.IsNullOrEmpty(name)) skills.Add(new KeyValuePair<string, string>(id, name));
                 }
+                FileMenu.Skills = skills;
                 string send = args.ContainsKey("send") ? args["send"] as string : null;
                 string all = args.ContainsKey("all") ? args["all"] as string : null;
                 using (RegistryKey classes = Registry.CurrentUser.CreateSubKey(FileMenu.ClassesKey))

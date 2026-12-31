@@ -18,6 +18,7 @@ import {
   validateLaunchUrl,
   writeBrowserPreference,
 } from "../cli/browser.mjs";
+import { sendBody } from "../cli/handover.mjs";
 import { buildIcoFromPngs, generateIcoFile } from "../cli/ico.mjs";
 import {
   binDir,
@@ -44,7 +45,6 @@ import {
   removeMacAppIcons,
   resetMacPrivacyPermissions,
   runCli,
-  sendBody,
   verifyRuntimePidOwner,
 } from "../cli/unswitch.mjs";
 import {
@@ -346,8 +346,9 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.ok(long.paths.length > 64);
     assert.equal(long.paths.length + long.more, 2_000);
     assert.equal(long.choose, true);
+    assert.deepEqual(JSON.parse(sendBody({ args: [], flags: {}, text: "€".repeat(20_000) })), { paths: [], text: "€".repeat(16_384), cut: true });
     for (const hasSessions of [true, false]) {
-      const { dataRoot, start } = fixtureSupervisor(t, file => writeFixtureRuntime(file, { hasSessions }));
+      const { dir, dataRoot, start } = fixtureSupervisor(t, file => writeFixtureRuntime(file, { hasSessions }));
       const opened = [], sup = await start({ openBrowser: url => { opened.push(url); } });
       // The files arrive in a new window, long as their names may be together.
       const large = JSON.stringify({ paths: Array.from({ length: 200 }, (_, at) => `/home/alice/${"щ".repeat(100)}${at}`) });
@@ -356,6 +357,17 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       assert.match(opened.join(), new RegExp(`^http://localhost:${sup.port}/#${hasSessions ? "" : "k=[a-f0-9]{64}&"}f=f{32}$`));
       assert.doesNotThrow(() => validateLaunchUrl(opened[0]));
       assert.deepEqual(await sendControlCommand(sup.socketPath, { cmd: "skills" }), { ok: true, skills: [{ id: "skl_0123456789abcdef", name: "Умение" }] });
+      // The same from a terminal or a script, with text from another command.
+      const command = (...args) => promisify(execFile)(process.execPath, [path.join(REPO_ROOT, "cli/unswitch.mjs"), ...args], { env: { PATH: process.env.PATH, HOME: dir, UNSWITCH_HOME: dir, UNSWITCH_DATA_DIR: dataRoot } });
+      assert.equal((await command("skills")).stdout, "skl_0123456789abcdef  Умение\n");
+      const sending = command("send", "--text", "--choose");
+      sending.child.stdin.end("Обща сума\n");
+      await sending;
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataRoot, "sent.json"), "utf8")), { paths: [], text: "Обща сума\n", choose: true });
+      const empty = command("send", "--text");
+      empty.child.stdin.end(" \n");
+      await assert.rejects(empty, /There is no text to send/);
+      await assert.rejects(command("send"), /Usage: unswitch send/);
       assert.equal((await sendControlCommand(sup.socketPath, { cmd: "send" })).ok, false);
       await sup.stop();
     }
@@ -647,6 +659,8 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.match(desktop, /Exec="\/usr\/local\/bin\/unswitch" open/);
     assert.match(desktop, /StartupWMClass=unswitch/);
     assert.match(desktop, /Icon=unswitch/);
+    assert.match(desktop, /\[Desktop Action skills\]\n(?:Name.*\n)+Exec="\/usr\/local\/bin\/unswitch" send --choose\n/);
+    assert.match(desktop, /\[Desktop Action screen\]\n(?:Name.*\n)+Exec="\/usr\/local\/bin\/unswitch" send --screen --choose\n/);
 
     if (process.platform === "darwin") {
       // macOS non-swiftc shell fallback check + plutil + Info.plist + install-root.txt
@@ -799,6 +813,19 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.deepEqual(await sent(), { paths: ["/Users/alice/a.pdf", "/Users/alice/b"], skill: "skl_0123456789abcdef" });
     await finder("all", "/Users/alice/a.pdf");
     assert.deepEqual(await sent(), { paths: ["/Users/alice/a.pdf"], choose: true });
+
+    // The command starts the program of the app, which passes everything on to the one that runs.
+    fs.symlinkSync(path.dirname(app), path.join(dir, "Unswitch.app"));
+    const command = (...args) => run(process.execPath, [path.join(REPO_ROOT, "cli/unswitch.mjs"), ...args], { cwd: dir, env: { ...env, HOME: dir, UNSWITCH_SYSTEM_APPS_DIR: dir, UNSWITCH_HOME: root, UNSWITCH_DATA_DIR: data } });
+    assert.equal((await command("skills")).stdout, "skl_0123456789abcdef  Умение\n");
+    await command("send", "--skill", "skl_0123456789abcdef", "--", "Фактура.pdf", "--choose");
+    assert.deepEqual(await sent(), { paths: [path.join(dir, "Фактура.pdf"), path.join(dir, "--choose")], skill: "skl_0123456789abcdef" });
+    const text = command("send", "--text", "--choose");
+    text.child.stdin.end("Total: 12 €\n");
+    await text;
+    assert.deepEqual(await sent(), { text: "Total: 12 €\n", choose: true });
+    await assert.rejects(command("send", "--skill", "rm -rf", "--", "a"), /Unswitch did not answer/);
+    await assert.rejects(command("send", "--screen"), /use the Unswitch icon in the menu bar/);
   });
 
   it("S5: keeps pairing credentials out of browser argv across OSes and reads hasSessions on check", async (t) => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { TILE_TYPES } from "@unswitch/cards/tiles";
-import { ownPath, PIN_ICONS, PIN_VIEWS, pinBase, pinHome, pinIconPath, pinIn, pinManifest, pinManifestPath } from "../shared/pins.ts";
+import { ownPath, PIN_ICONS, PIN_VIEWS, pinBase, pinHome, pinIconPath, pinIn, pinManifest, pinManifestPath, SHARE_PATH } from "../shared/pins.ts";
 import { isAppTab } from "../shared/start-layout.ts";
 import { BUILT_IN_TILES } from "../shared/tiles.ts";
 import { deviceOf, howToKeep, howToPin, signsInAgain } from "../src/features/pin/device.ts";
@@ -53,6 +53,23 @@ describe("pinned views", () => {
       { src: "/app-icons/calendar-full.png", purpose: "maskable", sizes: "512x512", type: "image/png" },
     ]);
     assert.match(JSON.stringify(manifestAt(pinManifestPath({ pin: TILE, name: "Garden", icon: "chart" }))), /app-icons\/chart\.png/);
+  });
+
+  it("put only Start in the share menu of a phone, and only when it is asked to", () => {
+    const start = (share?: boolean) => manifestAt(pinManifestPath({ pin: "start", name: "Unswitch", icon: "start", share }));
+    assert.equal(start()?.share_target, undefined);
+    assert.ok(start()?.launch_handler);
+    const shared = start(true);
+    assert.deepEqual(shared?.share_target, {
+      action: "/app/start/shared", method: "POST", enctype: "multipart/form-data",
+      params: { title: "title", text: "text", url: "url", files: [{ name: "files", accept: ["*/*"] }] },
+    });
+    assert.equal(shared?.launch_handler, undefined, "it would show the open window and lose what was shared");
+    assert.equal(shared?.id, start()?.id, "it stays the same app, so one that is installed is updated");
+    assert.ok(SHARE_PATH.startsWith(String(shared?.scope)));
+    const calendar = manifestAt("/app/calendar/manifest.webmanifest?name=Calendar&icon=calendar&share=1");
+    assert.deepEqual([calendar?.share_target, !!calendar?.launch_handler], [undefined, true]);
+    assert.ok(!pinManifestPath({ pin: "calendar", name: "Calendar", icon: "calendar", share: true }).includes("share"));
   });
 
   it("take nothing from the address but a short name and a picture there is", () => {

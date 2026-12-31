@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
-import { pinBase, pinIconPath, pinManifestPath } from "@shared/pins";
+import { pinBase, pinIconPath, pinManifestPath, SHARE_PIN } from "@shared/pins";
 import type { PinApp } from "@/app/places";
+import { phoneWorker } from "@/lib/phone";
+import { useApp } from "@/lib/store";
+import { deviceOf } from "./device";
 
 /** Chrome and Edge answer in a few hundredths of a second. After this, the person gets the steps instead. */
 const LONGEST_WAIT_MS = 1_500;
@@ -10,7 +13,7 @@ const isOffer = (event: Event): event is InstallOffer => "prompt" in event && ty
 
 /** Tells the browser which app this page is, for as long as it is asked to. */
 export function useManifest(app: PinApp | null) {
-  const manifest = app && pinManifestPath(app), icon = app && pinIconPath(app.icon, "full");
+  const manifest = app && pinManifestPath({ ...app, share: deviceOf(navigator).system === "android" }), icon = app && pinIconPath(app.icon, "full");
   useEffect(() => {
     if (!manifest || !icon) return;
     const links = [["manifest", manifest], ["apple-touch-icon", icon]].map(([rel = "", href = ""]) => Object.assign(document.createElement("link"), { rel, href }));
@@ -44,6 +47,18 @@ export function useInstall(app: PinApp | null) {
     return outcome === "accepted";
   };
   return { ready: !!offer, waiting: waiting && !offer, install };
+}
+
+/** On Android the installed app stands in the share menu. A worker takes what is shared, and has to be there before that. */
+export function useShareMenu(pin: string | undefined) {
+  useEffect(() => {
+    if (pin !== SHARE_PIN || deviceOf(navigator).system !== "android" || !("serviceWorker" in navigator)) return;
+    // What an earlier window never took would stay on the phone. This window takes its own by the ID in its address.
+    if (!useApp.getState().handedId && !window.location.hash.includes("shared=")) void import("@/features/files/shared").then(({ forgetShared }) => forgetShared(""));
+    phoneWorker().catch(() => {
+      // Without it, the server answers and the window says to share again. The next start tries once more.
+    });
+  }, [pin]);
 }
 
 /** Chrome on Android would otherwise put its offer on top of the page by itself, again for each one. */

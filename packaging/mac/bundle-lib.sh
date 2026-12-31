@@ -81,11 +81,11 @@ write_mac_info_plist() {
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>Unswitch uses Accessibility to inspect and operate desktop apps when Computer Use is enabled and to read focused text fields for on-device ghost-text completions.</string>
+	<string>Unswitch uses Accessibility to inspect and operate desktop apps when Computer Use is enabled and to read focused text fields for on-device ghost-text completions. The keyboard shortcut for skills reads the text you selected.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Unswitch uses Calendar to read events and save changes you approve on a connected calendar.</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Unswitch observes the active window on demand in memory (RAM only, never saved to disk) after you press Right Option to start watching, and captures individual screenshots with secure password fields masked when Computer Use is enabled.</string>
+	<string>Unswitch observes the active window on demand in memory (RAM only, never saved to disk) after you press Right Option to start watching, captures individual screenshots with secure password fields masked when Computer Use is enabled, and takes a picture of the part of the screen you select.</string>
 	<key>NSInputMonitoringUsageDescription</key>
 	<string>Unswitch uses Input Monitoring for the Right Option Fast-Forward hotkey, hardware Escape abort during Computer Use, and optional on-device ghost-text completions.</string>
 	<key>NSAppleEventsUsageDescription</key>
@@ -115,6 +115,12 @@ write_mac_info_plist() {
 			<array>
 				<string>public.item</string>
 			</array>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+				<string>public.url</string>
+			</array>
 		</dict>
 		<dict>
 			<key>NSMenuItem</key>
@@ -132,6 +138,12 @@ write_mac_info_plist() {
 			<array>
 				<string>public.item</string>
 			</array>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+				<string>public.url</string>
+			</array>
 		</dict>
 	</array>
 </dict>
@@ -142,7 +154,7 @@ PLIST
   fi
 }
 
-# Names the two Finder entries of Info.plist in the languages of Unswitch. macOS picks by its own language.
+# Names the two entries of Services of Info.plist in the languages of Unswitch. macOS picks by its own language.
 # Usage: write_mac_service_names <resources_dir>
 write_mac_service_names() {
   local res_dir="$1"

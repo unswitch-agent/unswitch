@@ -572,7 +572,7 @@ export async function runSupervisor(opts = {}) {
             logger.note("could not open a window for files from the file manager");
           }
         }
-        conn.end(JSON.stringify(opened ? { ok: true } : { ok: false, error: "These files could not be handed over." }) + "\n");
+        conn.end(JSON.stringify(opened ? { ok: true } : { ok: false, error: "This could not be handed over." }) + "\n");
         return;
       }
       if (msg?.cmd === "pair") {

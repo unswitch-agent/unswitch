@@ -33,9 +33,14 @@ export function ownPath(pathname: string): string {
   return pin ? pathname.slice(pinBase(pin).length) || "/" : pathname;
 }
 
+/** Where Android's share menu sends things. It is inside Start, which is all of Unswitch. See public/phone-worker.js. */
+export const SHARE_PIN = "start";
+export const SHARE_PATH = `${pinBase(SHARE_PIN)}/shared`;
+
 export const pinIconPath = (icon: PinIcon, full?: "full") => `/app-icons/${icon}${full ? "-full" : ""}.png`;
-export const pinManifestPath = ({ pin, name, icon }: { pin: string; name: string; icon: PinIcon }) =>
-  `${pinBase(pin)}/${MANIFEST}?${new URLSearchParams({ name, icon })}`;
+/** `share` asks for an app that also stands in the share menu of the phone. */
+export const pinManifestPath = ({ pin, name, icon, share }: { pin: string; name: string; icon: PinIcon; share?: boolean }) =>
+  `${pinBase(pin)}/${MANIFEST}?${new URLSearchParams({ name, icon, ...(share && pin === SHARE_PIN ? { share: "1" } : {}) })}`;
 
 /**
  * What the browser reads to install a view. It asks for this without a sign-in, so the name comes along in the address and
@@ -52,7 +57,15 @@ export function pinManifest(url: URL): Record<string, unknown> | undefined {
   return {
     id: home, name, short_name: name, start_url: home, scope: home, display: "standalone", background_color: "#164189",
     icons: [{ src: pinIconPath(icon), purpose: "any", ...picture }, { src: pinIconPath(icon, "full"), purpose: "maskable", ...picture }],
-    // Opening it again shows the window that is there. Loading that window anew could lose what is being written in it.
-    launch_handler: { client_mode: ["focus-existing", "auto"] },
+    ...(pin === SHARE_PIN && url.searchParams.get("share") === "1" ? {
+      share_target: {
+        action: SHARE_PATH, method: "POST", enctype: "multipart/form-data",
+        params: { title: "title", text: "text", url: "url", files: [{ name: "files", accept: ["*/*"] }] },
+      },
+    } : {
+      // Opening it again shows the window that is there. Loading that window anew could lose what is being written in it.
+      // Together with the share menu this would lose what was shared, and Android shows the open window by itself.
+      launch_handler: { client_mode: ["focus-existing", "auto"] },
+    }),
   };
 }

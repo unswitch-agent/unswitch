@@ -1,3 +1,4 @@
+export const PICTURES_FOLDER: string;
 export const MADE_HERE: string;
 export function linuxDataHome(env: NodeJS.ProcessEnv, home: string): string;
 export function fileMenuPlaces(dataHome: string): { kde: string; extension: string; scripts: string };

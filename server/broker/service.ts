@@ -81,7 +81,7 @@ export interface BrokerServerOptions {
   confirmHostPermission?: (message: string) => Promise<void>;
   /** Test-only: loopback/mock base URL override for ElevenLabs proxy tests. */
   elevenLabsBaseUrl?: string;
-  /** Test-only: fetch implementation for Garmin/Oura/ElevenLabs proxies and the Claude Code gateway. */
+  /** Test-only: fetch implementation for Garmin/Oura/ElevenLabs proxies, the Claude Code gateway and push services. */
   providerFetch?: typeof fetch;
   /** Test-only (NODE_ENV=test): fetch implementation for Telebee broker tests. */
   telebeeFetch?: typeof fetch;
@@ -358,7 +358,7 @@ export class BrokerServer {
       opts.confirmHostPermission,
       undefined, { getHttpsOrigin: () => this.activeHttpsOrigin() },
     );
-    this.handed = new BrokerHandedFiles({ dataDir: this.dataDir, sessions: this.sessions, winHostBridge: this.winHostBridge });
+    this.handed = new BrokerHandedFiles({ dataDir: this.dataDir, vault: this.vault, sessions: this.sessions, winHostBridge: this.winHostBridge, fetch: fixtureFetch, blocked: (url, method) => this.webPolicy.webRule({ url, method }) === "deny" });
     if (this.tailscale) {
       this.tailscale.setHasPairedRemoteSessions(() => this.sessions.hasRemoteSessions());
       this.tailscale.setOnConfigChange((cfg) => this.notifyLanProxyConfig(cfg));

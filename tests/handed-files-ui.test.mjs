@@ -20,7 +20,7 @@ let arrivals = 0;
 async function arrive(t, handed, state = {}) {
   const id = (++arrivals).toString(16).padStart(32, "0");
   const sent = [], asked = [], shared = [];
-  const files = (handed.files ?? []).map((name, index) => ({ index, name, bytes: name.length }));
+  const files = (handed.files ?? []).map((given, index) => typeof given === "string" ? { index, name: given, bytes: given.length } : { index, name: "", bytes: 0, ...given });
   t.mock.method(api, "takeHanded", async id => { asked.push(id); return { folders: [], left: [], ...handed, files }; });
   t.mock.method(api, "handedFile", state.handedFile ?? (async (_id, index) => new window.Blob([files[index].name])));
   t.mock.method(api, "addFolder", state.addFolder ?? (async (path, mode) => { shared.push([path, mode]); return []; }));
@@ -59,6 +59,27 @@ describe("files from the file manager", () => {
     await until(() => sent.length, "the chat starts");
     assert.deepEqual(sent, [{ chatId: null, text: "Folder: /home/alice/Bills", files: ["invoice.pdf"], skill: { id: SKILL.id, version: 3 } }]);
     assert.deepEqual(shared, [], "a folder that is shared already keeps the access it has");
+  });
+
+  it("names selected text and a part of the screen, and writes links into the message", async t => {
+    const { sent } = await arrive(t, { files: [{ from: "selection" }, { from: "screen" }], links: ["https://example.com/rates", "javascript:alert(1)"] });
+    await until(() => chips().length, "both are in the message");
+    assert.ok(chips()[0].includes("Selected text.txt") && chips()[1].includes("Part of the screen.png"), chips().join());
+    assert.deepEqual([box().value, sent], ["https://example.com/rates", []]);
+  });
+
+  it("says that long text was cut before it goes on", async t => {
+    await arrive(t, { files: [{ from: "selection" }], cut: true });
+    await until(dialog, "it says so first");
+    assert.match(dialog().textContent, /Selected text.*Only the first part/);
+    await act(async () => named("Go on without them", dialog()).click());
+    await until(() => chips().length, "the first part is in the message");
+  });
+
+  it("starts a skill without anything when it was picked alone", async t => {
+    const { sent } = await arrive(t, { skill: SKILL.id });
+    await until(() => sent.length, "the chat starts");
+    assert.deepEqual(sent, [{ chatId: null, text: "", files: [], skill: { id: SKILL.id, version: 3 } }]);
   });
 
   it("lists the skills for the files, and starts the one that is picked", async t => {

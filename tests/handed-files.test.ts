@@ -10,13 +10,13 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import { Hono } from "hono";
 import type { HandedSource, Seen } from "../server/broker/handed-files.ts";
 import { MAX_CONNECTOR_FILE_BYTES } from "../shared/connector-files.ts";
-import { type Handed, MAX_HANDED, MAX_LEFT_NAMED } from "../shared/handed-files.ts";
+import { type Handed, MAX_HANDED, MAX_HANDED_TEXT_BYTES, MAX_LEFT_NAMED } from "../shared/handed-files.ts";
 import type { TestBrokerHarness } from "./helpers/broker-harness.ts";
 import type { PairedTestBrowser } from "./helpers/signed-request.ts";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-handed-data-"));
 process.env.UNSWITCH_DATA_DIR = dataDir;
-const { HANDED_PART_BYTES, HandedFiles, windowsSource } = await import("../server/broker/handed-files.ts");
+const { HANDED_PART_BYTES, HandedFiles, picturesIn, windowsPictures, windowsSource } = await import("../server/broker/handed-files.ts");
 const { bringMacFile, macWindowAddress } = await import("../server/broker/mac-ui.ts");
 const { startTestBroker } = await import("./helpers/broker-harness.ts");
 const { pairTestBrowser } = await import("./helpers/signed-request.ts");
@@ -91,6 +91,51 @@ describe("what was picked in the file manager", () => {
     assert.equal(files.take(untaken, "window"), undefined);
   });
 
+  it("carries selected text and links without a file, and only addresses of web pages", async () => {
+    const files = new HandedFiles();
+    const id = await offer(files, { text: "Total\r\n12,00\u0000 \u{e0041}€ 🧾", links: ["https://example.com/rates", "https://example.com/rates", " http://example.org ", "javascript:alert(1)", "file:///etc/passwd", "https://alice:secret@example.com/", "example.com", 7] });
+    const got = files.take(id, "window"), text = Buffer.from("Total\n12,00 € 🧾");
+    assert.deepEqual(got, { files: [{ index: 0, name: "", bytes: text.length, from: "selection" }], folders: [], left: [], links: ["https://example.com/rates", "http://example.org/"] });
+    assert.deepEqual(await files.read(id, "window", 0, 0), text);
+    assert.equal((await files.read(id, "window", 0, text.length)).length, 0);
+    await assert.rejects(files.read(id, "other window", 0, 0));
+    await assert.rejects(files.read(id, "window", 1, 0));
+    const address = await offer(files, { text: " https://example.com/a?b=1\n" });
+    assert.deepEqual(files.take(address, "window"), { files: [], folders: [], left: [], links: ["https://example.com/a?b=1"] }, "an address on its own is a link");
+    assert.equal(files.take(await offer(files, { text: "first part", cut: true }), "window")?.cut, true, "the launcher says that it cut the text");
+    for (const nothing of [{ text: " \n\u0007" }, { links: ["javascript:alert(1)"] }, { text: 7, links: "https://example.com" }, { paths: [] }]) assert.equal(await files.offer(JSON.stringify(nothing)), undefined);
+  });
+
+  it("cuts long text at a whole letter and says so", async () => {
+    const files = new HandedFiles(), id = await offer(files, { text: `a${"€".repeat(MAX_HANDED_TEXT_BYTES)}` });
+    const got = files.take(id, "window"), data = await files.read(id, "window", 0, 0);
+    assert.equal(got?.cut, true);
+    assert.ok(data.length <= MAX_HANDED_TEXT_BYTES && data.length > MAX_HANDED_TEXT_BYTES - 3);
+    assert.doesNotMatch(data.toString(), /\ufffd/);
+  });
+
+  it("opens a skill or the list of skills with nothing at all", async () => {
+    const files = new HandedFiles(), skill = "skl_0123456789abcdef", empty = { files: [], folders: [], left: [] };
+    assert.deepEqual(files.take(await offer(files, { skill }), "window"), { ...empty, skill });
+    assert.deepEqual(files.take(await offer(files, { choose: true }), "window"), { ...empty, choose: true });
+    assert.equal(await files.offer(JSON.stringify({ skill: "../../etc" })), undefined);
+  });
+
+  it("takes a picture of the screen once, and leaves nothing of it on the disk", { skip }, async () => {
+    const pictures = path.join(folder, "pictures"), files = new HandedFiles(undefined, Date.now, picturesIn(pictures));
+    const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("fixture")]), [good, other, linked, gone] = ["a", "b", "c", "d"].map(letter => letter.repeat(32));
+    const kept = put(`pictures/${good}.png`, png);
+    const id = await offer(files, { picture: good, paths: [put("beside.txt", "beside")] });
+    assert.equal(fs.existsSync(kept), false);
+    assert.deepEqual(files.take(id, "window")?.files, [{ index: 0, name: "", bytes: png.length, from: "screen" }, { index: 1, name: "beside.txt", bytes: 6 }]);
+    assert.deepEqual(await files.read(id, "window", 0, 0), png);
+    assert.equal((await files.read(id, "window", 1, 0)).toString(), "beside");
+    put(`pictures/${other}.png`, "not a picture");
+    fs.symlinkSync(put("elsewhere.png", png), path.join(pictures, `${linked}.png`));
+    for (const picture of [good, other, linked, gone, "../elsewhere", undefined]) assert.equal(await files.offer(JSON.stringify({ picture })), undefined, String(picture));
+    assert.ok(fs.existsSync(path.join(folder, "elsewhere.png")));
+  });
+
   it("never reads what took the place of a file that was checked", { skip }, async () => {
     const files = new HandedFiles(), note = put("swapped.txt", "first");
     const changed = await offer(files, { paths: [note] });
@@ -157,6 +202,21 @@ describe("what was picked in the file manager", () => {
   it("takes nothing from a message it can't read", async () => {
     const files = new HandedFiles();
     for (const body of ["", "{}", "[]", '{"paths":[]}', '{"paths":[1,""]}', '{"paths":"/tmp"}', `{"paths":["${folder}"],"skill":"rm -rf"}`]) assert.equal(await files.offer(body), undefined, body);
+  });
+
+  it("fetches a picture of the screen from the launcher on Windows, in parts", async () => {
+    const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(HANDED_PART_BYTES + 5, 1)]), held = "ab".repeat(16);
+    const asked: number[] = [], files = new HandedFiles(undefined, Date.now, windowsPictures({
+      async readHandedPicture(id: string, offset: number, length: number) {
+        if (id !== held) throw new Error("gone");
+        asked.push(offset);
+        return { part: png.subarray(offset, offset + length), bytes: png.length };
+      },
+    }));
+    const id = await offer(files, { picture: held, choose: true });
+    assert.deepEqual(files.take(id, "window")?.files, [{ index: 0, name: "", bytes: png.length, from: "screen" }]);
+    assert.deepEqual(asked, [0, HANDED_PART_BYTES]);
+    assert.equal(await files.offer(JSON.stringify({ picture: "cd".repeat(16) })), undefined, "a picture that is gone");
   });
 
   it("asks the launcher on Windows, and judges both the location and where it leads", async () => {

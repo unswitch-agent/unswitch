@@ -1,9 +1,10 @@
-// Notifications in this browser: for paired computers, and for the Mac itself while its app can't show them.
+// Notifications in this browser: for paired computers, and for the Mac itself while its app can't show them. Phones show
+// them for closed pages too, which takes a push service (phone.ts).
 import type { AppAlert } from "@shared/alerts";
 import { api } from "./api";
 import { BASE } from "./pinned";
 
-/** What this browser allows. Phones only show notifications of pages that are closed, which needs a push service. */
+/** What this browser lets an open page show. Phones let none. */
 export function browserAlerts(): "none" | "ask" | "on" | "off" {
   if (typeof Notification === "undefined" || !window.isSecureContext || window.matchMedia("(pointer: coarse)").matches) return "none";
   return Notification.permission === "granted" ? "on" : Notification.permission === "denied" ? "off" : "ask";
@@ -12,7 +13,7 @@ export function browserAlerts(): "none" | "ask" | "on" | "off" {
 const onHost = () => ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 const lookingAt = (path: string) => document.visibilityState === "visible" && document.hasFocus() && window.location.pathname === BASE + path;
 
-function goTo(path: string) {
+export function goTo(path: string) {
   if (window.location.pathname === BASE + path) return;
   window.history.pushState({}, "", BASE + path);
   window.dispatchEvent(new PopStateEvent("popstate"));
@@ -20,7 +21,8 @@ function goTo(path: string) {
 
 export function showAlert(alert: AppAlert, native: boolean): void {
   if (alert.kind !== "test" && lookingAt(alert.path)) {
-    if (native) void api.alertSeen(alert.id).catch(() => undefined);
+    // Neither the Mac app nor a phone needs to show it then.
+    void api.alertSeen(alert.id).catch(() => undefined);
     return;
   }
   if ((native && onHost()) || browserAlerts() !== "on") return;

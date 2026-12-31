@@ -6,6 +6,7 @@ import { type Left, useHanded } from "./handed";
 const WHY = {
   private: "files.why.private", missing: "files.why.missing", large: "files.why.large", many: "files.why.many", folder: "files.why.folder",
   kind: "files.why.kind", declined: "files.why.declined", failed: "files.why.failed", online: "files.why.online",
+  long: "files.why.long",
 } as const satisfies Record<Left["why"], string>;
 
 export function HandedFiles({ id }: { id: string }) {

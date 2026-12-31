@@ -1,15 +1,17 @@
-// Files and folders that someone sent from the file manager of this computer.
+// What someone sent from elsewhere on this computer: files and folders from the file manager, selected text, links, or a part
+// of the screen.
 //
-// Only the launcher can offer them: it signs the locations with the secret of this start, which neither a page nor the
+// Only the launcher can offer them: it signs the message with the secret of this start, which neither a page nor the
 // runtime knows. Every location is checked here, by its name and again by where it really leads. What the page gets is an ID.
-// It works once, for a minute, in a paired window on this computer, and leads to copies of these files and nothing else.
+// It works once, for a minute, in a paired window on this computer, and leads to copies of these things and nothing else.
+// Text and pictures are kept in memory only.
 
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { open, realpath, stat } from "node:fs/promises";
+import { open, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { MAX_CONNECTOR_FILE_BYTES } from "../../shared/connector-files.ts";
-import { type Handed, isHandedId, type LeftOut, MAX_HANDED, MAX_HANDED_BYTES, MAX_LEFT_NAMED } from "../../shared/handed-files.ts";
+import { type Handed, type HandedFile, handedText, isHandedId, type LeftOut, MAX_HANDED, MAX_HANDED_BYTES, MAX_LEFT_NAMED, webLinks } from "../../shared/handed-files.ts";
 import { isRecord } from "../../shared/record.ts";
 import { isSkillId } from "../../shared/saved-skills.ts";
 import { fromWindowsPath, toWindowsPath } from "../../shared/windows-paths.ts";
@@ -90,12 +92,51 @@ export function windowsSource(launcher: Pick<WinHostBridge, "seeHandedFile" | "r
   };
 }
 
-interface Batch { until: number; owner?: string; seen: Seen[]; folders: { name: string; path: string }[]; left: Handed["left"]; more: number; skill?: string; choose?: true }
+/** Hands out a picture of the screen once. The launcher took it a moment ago and gave it this ID. */
+export type TakePicture = (id: string) => Promise<Buffer | undefined>;
+
+const PNG = Buffer.from("89504e470d0a1a0a", "hex");
+
+/** The launcher leaves a picture in this private folder. It is gone from the disk before anything is done with it. */
+export function picturesIn(folder: string): TakePicture {
+  return async id => {
+    const file = path.join(folder, `${id}.png`);
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined);
+    if (!handle) return;
+    try {
+      await rm(file);
+      const info = await handle.stat();
+      return info.isFile() && info.size <= MAX_CONNECTOR_FILE_BYTES ? await handle.readFile() : undefined;
+    } finally {
+      await handle.close();
+    }
+  };
+}
+
+/** On Windows the launcher keeps the picture in its own memory, and this process has no drive to find it on. */
+export function windowsPictures(launcher: Pick<WinHostBridge, "readHandedPicture">): TakePicture {
+  return async id => {
+    const parts: Buffer[] = [];
+    for (let got = 0, bytes = 1; got < bytes;) {
+      const next = await launcher.readHandedPicture(id, got, HANDED_PART_BYTES).catch(() => undefined);
+      if (!next?.part.length || next.bytes > MAX_CONNECTOR_FILE_BYTES) return;
+      parts.push(next.part);
+      got += next.part.length;
+      bytes = next.bytes;
+    }
+    return Buffer.concat(parts);
+  };
+}
+
+/** Something that was never a file of the person's, and is only kept here. */
+interface Loose { from: NonNullable<HandedFile["from"]>; data: Buffer }
+
+interface Batch { until: number; owner?: string; loose: Loose[]; links: string[]; cut?: true; seen: Seen[]; folders: { name: string; path: string }[]; left: Handed["left"]; more: number; skill?: string; choose?: true }
 
 export class HandedFiles {
   private readonly batches = new Map<string, Batch>();
 
-  constructor(private readonly source: HandedSource = disk, private readonly now: () => number = Date.now) {}
+  constructor(private readonly source: HandedSource = disk, private readonly now: () => number = Date.now, private readonly takePicture?: TakePicture) {}
 
   private live(id: string): Batch | undefined {
     for (const [key, batch] of this.batches) if (batch.until <= this.now()) this.batches.delete(key);
@@ -106,15 +147,24 @@ export class HandedFiles {
   async offer(body: string): Promise<string | undefined> {
     let raw: unknown;
     try { raw = JSON.parse(body); } catch { return; }
-    if (!isRecord(raw) || !Array.isArray(raw.paths)) return;
-    const asked = [...new Set(raw.paths.filter(item => typeof item === "string" && item !== ""))] as string[];
-    if (!asked.length || raw.skill !== undefined && !isSkillId(raw.skill)) return;
-    const batch: Batch = { until: 0, seen: [], folders: [], left: [], more: Number.isSafeInteger(raw.more) ? Math.max(0, Number(raw.more)) : 0, ...(isSkillId(raw.skill) ? { skill: raw.skill } : {}), ...(raw.choose === true ? { choose: true as const } : {}) };
-    let bytes = 0;
+    if (!isRecord(raw) || raw.skill !== undefined && !isSkillId(raw.skill)) return;
+    const asked = Array.isArray(raw.paths) ? [...new Set(raw.paths.filter(item => typeof item === "string" && item !== ""))] as string[] : [];
+    const selected = handedText(raw.text), alone = selected && !/\s/.test(selected.text.trim()) ? webLinks([selected.text]) : [];
+    // An address that was selected as text is a link as well.
+    const text = alone.length ? undefined : selected, links = webLinks([...(Array.isArray(raw.links) ? raw.links : []), ...alone]);
+    const picture = isHandedId(raw.picture) ? await this.takePicture?.(raw.picture) : undefined;
+    const loose: Loose[] = [
+      ...(text ? [{ from: "selection" as const, data: Buffer.from(text.text) }] : []),
+      ...(picture?.subarray(0, PNG.length).equals(PNG) ? [{ from: "screen" as const, data: picture }] : []),
+    ];
+    // A skill that was picked in a menu, or the list of them, can also start with nothing at all.
+    if (!asked.length && !loose.length && !links.length && raw.skill === undefined && raw.choose !== true) return;
+    const batch: Batch = { until: 0, loose, links, ...(text && (text.cut || raw.cut === true) ? { cut: true as const } : {}), seen: [], folders: [], left: [], more: Number.isSafeInteger(raw.more) ? Math.max(0, Number(raw.more)) : 0, ...(isSkillId(raw.skill) ? { skill: raw.skill } : {}), ...(raw.choose === true ? { choose: true as const } : {}) };
+    let bytes = loose.reduce((sum, item) => sum + item.data.length, 0);
     for (const location of asked) {
       const name = location.split(/[\\/]/).filter(Boolean).at(-1) ?? location;
       const leave = (why: LeftOut) => { batch.left.push({ name: hasUnsafePathChars(name) ? "?" : name.slice(0, 255), why }); };
-      if (batch.seen.length + batch.folders.length >= MAX_HANDED) { if (batch.left.length < MAX_LEFT_NAMED) leave("many"); else batch.more++; continue; }
+      if (loose.length + batch.seen.length + batch.folders.length >= MAX_HANDED) { if (batch.left.length < MAX_LEFT_NAMED) leave("many"); else batch.more++; continue; }
       if (hasUnsafePathChars(location) || this.source.closed(location)) { leave("private"); continue; }
       const seen = await this.source.look(location).catch(() => undefined);
       if (!seen) leave("missing");
@@ -142,16 +192,22 @@ export class HandedFiles {
     batch.owner = String(session);
     batch.until = this.now() + FETCH_MS;
     return {
-      files: batch.seen.map((seen, index) => ({ index, name: path.basename(seen.path), bytes: seen.bytes })),
-      folders: batch.folders, left: batch.left, ...(batch.more ? { more: batch.more } : {}), ...(batch.skill ? { skill: batch.skill } : {}), ...(batch.choose ? { choose: true as const } : {}),
+      files: [
+        ...batch.loose.map(({ from, data }, index) => ({ index, name: "", bytes: data.length, from })),
+        ...batch.seen.map((seen, at) => ({ index: batch.loose.length + at, name: path.basename(seen.path), bytes: seen.bytes })),
+      ],
+      folders: batch.folders, left: batch.left, ...(batch.links.length ? { links: batch.links } : {}), ...(batch.cut ? { cut: true as const } : {}), ...(batch.more ? { more: batch.more } : {}), ...(batch.skill ? { skill: batch.skill } : {}), ...(batch.choose ? { choose: true as const } : {}),
     };
   }
 
   /** The next part of a file, for the window that took it. `signal` ends the wait for a file that is online only. */
   async read(id: unknown, session: unknown, index: unknown, offset: unknown, signal?: AbortSignal): Promise<Buffer> {
     const batch = isHandedId(id) ? this.live(id) : undefined, at = Number(offset);
-    const seen = batch && batch.owner !== undefined && batch.owner === session ? batch.seen[Number(index)] : undefined;
-    if (!seen || !Number.isSafeInteger(at) || at < 0) throw new Error("This file is not here anymore.");
+    const mine = batch && batch.owner !== undefined && batch.owner === session ? batch : undefined, place = Number(index);
+    const loose = mine?.loose[place], seen = mine?.seen[place - mine.loose.length];
+    if (!loose && !seen || !Number.isSafeInteger(at) || at < 0) throw new Error("This file is not here anymore.");
+    if (loose) return loose.data.subarray(at, at + HANDED_PART_BYTES);
+    if (!seen) throw new Error("This file is not here anymore.");
     if (seen.online) {
       const enough = AbortSignal.timeout(FETCH_MS);
       await this.source.bring?.(seen, signal ? AbortSignal.any([signal, enough]) : enough);

@@ -1,6 +1,7 @@
 import { Button, Card, SettingRow, StatusPill, Switch } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { renewPhone } from "@/lib/phone";
 import { attempt, useApp } from "@/lib/store";
 import { useAlertPermission } from "@/lib/useAlertPermission";
 import { Section } from "./SectionFrame";
@@ -10,13 +11,18 @@ export function NotificationsSection() {
   const t = useT();
   const on = useApp(state => state.settings.alerts !== false);
   const replies = useApp(state => state.settings.alertReplies === true);
-  const { here, state, asking, ask, openSettings } = useAlertPermission();
+  const { here, state, asking, ask, turnOff, openSettings } = useAlertPermission();
   const patch = useApp.getState().patchSettings;
   const test = () => void attempt(async () => {
-    await api.testAlert();
+    if (!(await api.testAlert()).ok) {
+      // Perhaps the address of this phone is old. Then the next try has a new one.
+      void renewPhone().catch(() => undefined);
+      throw new Error(t("settings.alerts.testFailed"));
+    }
     useApp.getState().toast(t("settings.alerts.sent"), "ok");
   });
-  const status = state === "none" ? "settings.alerts.browser.none" : asking && here === "mac" ? "settings.alerts.mac.asking" : `settings.alerts.${here}.${state}` as const;
+  const status = state === "ios" ? "settings.alerts.phone.ios" : state === "none" ? here === "phone" ? "settings.alerts.phone.none" : "settings.alerts.browser.none"
+    : asking && here === "mac" ? "settings.alerts.mac.asking" : `settings.alerts.${here}.${state}` as const;
 
   return (
     <Section title={t("settings.nav.notifications")} description={t("settings.alerts.desc")} voice="ask">
@@ -30,7 +36,8 @@ export function NotificationsSection() {
       </Card>
       <Card className="divide-y divide-line">
         <SettingRow title={t(`settings.alerts.${here}`)} description={t(status)}>
-          {state === "on" ? <StatusPill tone="ok">{t("common.on")}</StatusPill>
+          {state === "on" && here === "phone" ? <Button size="sm" onClick={() => void turnOff()}>{t("common.turnOff")}</Button>
+            : state === "on" ? <StatusPill tone="ok">{t("common.on")}</StatusPill>
             : state === "ask" ? <Button size="sm" disabled={asking} onClick={() => void ask()}>{t("common.turnOn")}</Button>
               : here === "mac" ? <Button size="sm" onClick={openSettings}>{t("settings.alerts.open")}</Button> : null}
         </SettingRow>
