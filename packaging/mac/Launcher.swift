@@ -370,6 +370,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// The menus of this app that list the skills. They are filled while they open.
     private let skillMenus = NSHashTable<NSMenu>.weakObjects()
     private let shortcutsItem = NSMenuItem(title: "Keyboard Shortcuts", action: #selector(toggleShortcuts), keyEquivalent: "")
+    /// In the menu bar. It names its shortcut only while that works.
+    private var screenPartItem: NSMenuItem?
     private var hotKeys: [EventHotKeyRef] = []
     private var hotKeyHandler: EventHandlerRef?
     private var capturing = false
@@ -449,7 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.addItem(withTitle: "Open Unswitch", action: #selector(openApp), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Window", action: #selector(openNewWindow), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        addSkillEntries(to: menu, keys: true)
+        screenPartItem = addSkillEntries(to: menu)
         shortcutsItem.target = self
         menu.addItem(shortcutsItem)
         menu.addItem(.separator())
@@ -1702,7 +1704,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.autoenablesItems = false
         let newWin = menu.addItem(withTitle: "New Window", action: #selector(openNewWindow), keyEquivalent: "")
         newWin.target = self
-        addSkillEntries(to: menu, keys: false)
+        addSkillEntries(to: menu)
         let pair = menu.addItem(withTitle: "Pair Browser…", action: #selector(pairBrowser), keyEquivalent: "")
         pair.target = self
         let copyPair = menu.addItem(withTitle: "Generate Pairing Link…", action: #selector(generatePairingLink), keyEquivalent: "")
@@ -1743,7 +1745,8 @@ extension AppDelegate: NSMenuDelegate, NSWindowDelegate {
     private static let pickKey: UInt32 = 1, screenKey: UInt32 = 2
     private var picturesDir: String { brokerPrivateDir + "/pictures" }
 
-    private func addSkillEntries(to menu: NSMenu, keys: Bool) {
+    /// Returns the entry that captures a part of the screen.
+    @discardableResult private func addSkillEntries(to menu: NSMenu) -> NSMenuItem {
         let skills = NSMenuItem(title: "Run Skill", action: nil, keyEquivalent: ""), list = NSMenu(title: "Run Skill")
         list.autoenablesItems = false
         list.delegate = self
@@ -1752,10 +1755,11 @@ extension AppDelegate: NSMenuDelegate, NSWindowDelegate {
         fill(list)
         skills.submenu = list
         menu.addItem(skills)
-        let part = menu.addItem(withTitle: "Capture Part of the Screen…", action: #selector(capturePart), keyEquivalent: keys ? "s" : "")
+        let part = menu.addItem(withTitle: "Capture Part of the Screen…", action: #selector(capturePart), keyEquivalent: "")
         part.target = self
-        if keys { part.keyEquivalentModifierMask = [.control, .option, .command] }
+        part.keyEquivalentModifierMask = [.control, .option, .command]
         askForSkills { for list in self.skillMenus.allObjects { self.fill(list) } }
+        return part
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -1812,6 +1816,7 @@ extension AppDelegate: NSMenuDelegate, NSWindowDelegate {
     private func setShortcuts(_ on: Bool) {
         for key in hotKeys { UnregisterEventHotKey(key) }
         hotKeys = []
+        screenPartItem?.keyEquivalent = ""
         defer { shortcutsItem.state = hotKeys.isEmpty ? .off : .on }
         shortcutsItem.toolTip = "⌃⌥⌘U runs a skill on the selected text. ⌃⌥⌘S captures part of the screen."
         guard on, !quiet else { return }
@@ -1830,7 +1835,12 @@ extension AppDelegate: NSMenuDelegate, NSWindowDelegate {
         for (code, id) in [(kVK_ANSI_U, Self.pickKey), (kVK_ANSI_S, Self.screenKey)] {
             var key: EventHotKeyRef?
             let made = RegisterEventHotKey(UInt32(code), UInt32(controlKey | optionKey | cmdKey), EventHotKeyID(signature: 0x554E5357, id: id), GetApplicationEventTarget(), 0, &key)
-            if made == noErr, let key { hotKeys.append(key) } else { log.note("another app uses a keyboard shortcut of Unswitch (\(made))") }
+            guard made == noErr, let key else {
+                log.note("another app uses a keyboard shortcut of Unswitch (\(made))")
+                continue
+            }
+            hotKeys.append(key)
+            if id == Self.screenKey { screenPartItem?.keyEquivalent = "s" }
         }
     }
 
