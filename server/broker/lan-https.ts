@@ -35,6 +35,11 @@ export interface StartLanHttpsProxyOptions {
   certPem: string;
   keyPem: string;
   bindAddresses: string[];
+  /**
+   * For a system without a Tailscale address of its own, which is WSL. The listener then stays on 127.0.0.1, and this has
+   * Tailscale on Windows pass connections on to its port. False when that port is taken there.
+   */
+  openOnWindows?: (port: number) => Promise<boolean>;
   /** Answers the one callback address of a sign-in started on a paired device. */
   signInReturn?: SignInReturn;
   /** How long a request may pause before all of it has arrived. */
@@ -89,7 +94,7 @@ function listenOnAddress(server: https.Server, host: string, port: number): Prom
 }
 
 /**
- * Starts the broker-owned TLS reverse proxy bound strictly to the host's Tailscale interface IP(s),
+ * Starts the broker-owned TLS reverse proxy bound strictly to the host's Tailscale interface IP(s), or in WSL to 127.0.0.1,
  * serving a real Tailscale-provisioned Let's Encrypt certificate for `<node>.<tailnet>.ts.net`.
  */
 export async function startLanHttpsProxy(opts: StartLanHttpsProxyOptions): Promise<LanHttpsProxy> {
@@ -97,14 +102,14 @@ export async function startLanHttpsProxy(opts: StartLanHttpsProxyOptions): Promi
   if (!isValidTailscaleHostname(currentHostname)) {
     throw new TypeError("Invalid Tailscale hostname.");
   }
-  const bindAddresses = opts.bindAddresses.map((addr) => addr.trim()).filter(Boolean);
+  const bindAddresses = opts.openOnWindows ? ["127.0.0.1"] : opts.bindAddresses.map((addr) => addr.trim()).filter(Boolean);
   if (!bindAddresses.length) {
     throw new Error("At least one Tailscale bind address is required.");
   }
-  const allowLoopback = opts.allowLoopbackForTest === true && process.env.NODE_ENV === "test";
+  const allowLoopback = opts.openOnWindows !== undefined || (opts.allowLoopbackForTest === true && process.env.NODE_ENV === "test");
   for (const addr of bindAddresses) {
-    const isTestLoopback = allowLoopback && (addr === "127.0.0.1" || addr === "::1");
-    if (!isTestLoopback && !isTailscaleIpv4(addr) && !isTailscaleIpv6(addr)) {
+    const isAllowedLoopback = allowLoopback && (addr === "127.0.0.1" || addr === "::1");
+    if (!isAllowedLoopback && !isTailscaleIpv4(addr) && !isTailscaleIpv6(addr)) {
       throw new RangeError(`Refusing non-Tailscale bind address: ${addr}`);
     }
   }
@@ -263,7 +268,11 @@ export async function startLanHttpsProxy(opts: StartLanHttpsProxyOptions): Promi
     while (true) {
       const primary = createTrackedServer();
       try {
-        boundPort = await listenOnAddress(primary, primaryBindAddress, candidate);
+        const port = await listenOnAddress(primary, primaryBindAddress, candidate);
+        if (opts.openOnWindows && !(await opts.openOnWindows(port))) {
+          throw Object.assign(new Error(`Another program on Windows uses port ${port}.`), { code: "EADDRINUSE" });
+        }
+        boundPort = port;
         servers.push(primary);
         lastErr = undefined;
         break;

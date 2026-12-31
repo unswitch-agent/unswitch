@@ -211,6 +211,7 @@ export async function runBrokerSupervisor(): Promise<void> {
     webPort: PROD ? undefined : WEB_PORT,
     ...(explicitHttpsPort !== undefined ? { httpsPort: explicitHttpsPort } : {}),
     proxySecret: lanProxySecret,
+    ...(winHostBridge ? { windows: winHostBridge } : {}),
   });
   const broker = new BrokerServer({
     dataDir,

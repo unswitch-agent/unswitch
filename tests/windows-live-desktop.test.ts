@@ -12,10 +12,10 @@ import { desktopCommand } from "../server/broker/desktop-command.ts";
 import { buildGeminiLiveSetupMessage } from "../server/broker/gemini-live-protocol.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
 import { BrokerServer } from "../server/broker/service.ts";
-import { signWinHostReply, WIN_HOST_PREFIX, WinHostBridge, type WinHostRequestFrame } from "../server/broker/win-host-bridge.ts";
 import { LIVE_DESKTOP_FUNCTION_DECLARATIONS } from "../server/desktop/live-stream-tools.ts";
 import { LIVE_TARGET_NOTICES } from "../server/desktop/window-title.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
+import { connectLauncher, type LauncherCall } from "./helpers/windows-launcher.ts";
 
 test("Windows launcher checks firewall and inherited pipes and assigns the restricted helper before resuming", () => {
   const source = (name: string) => fs.readFileSync(new URL("../packaging/windows/" + name, import.meta.url), "utf8");
@@ -52,30 +52,6 @@ const CONTROL = {
   ok: true, app: "EXCEL.exe", pid: 5510, windowTitle: "Budget.xlsx - Excel", focused: true, dialogOpen: false, defaultButtonLabel: "",
   focusedRole: "AXTextField", focusedIsSecure: false, focusedId: "5510.42", focusedText: "none", focusedLabel: "Message",
 };
-
-type LauncherCall = { op: string; args: Record<string, unknown> };
-
-/** A bridge to a simulated launcher that records each signed request and signs its answer. */
-function connectLauncher(calls: LauncherCall[], answer: (op: string, args: Record<string, unknown>) => Promise<object>): WinHostBridge {
-  const secret = "win-live-fixture-secret-0123456789";
-  const [input, output] = [new PassThrough(), new PassThrough()];
-  let pending = "";
-  output.on("data", (chunk: Buffer) => {
-    pending += chunk.toString("utf8");
-    const lines = pending.split("\n");
-    pending = lines.pop() ?? "";
-    for (const line of lines.filter((item) => item.startsWith(WIN_HOST_PREFIX))) {
-      const frame = JSON.parse(line.slice(WIN_HOST_PREFIX.length)) as WinHostRequestFrame;
-      const args = JSON.parse(frame.body) as Record<string, unknown>;
-      calls.push({ op: frame.op, args });
-      void answer(frame.op, args).then((reply) => {
-        const body = JSON.stringify(reply);
-        input.write(JSON.stringify({ type: "reply", id: frame.id, ok: true, body, mac: signWinHostReply(secret, frame.id, true, body) }) + "\n");
-      });
-    }
-  });
-  return new WinHostBridge({ secret, input, output });
-}
 
 async function setup(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usw-win-live-"));

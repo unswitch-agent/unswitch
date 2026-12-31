@@ -273,7 +273,7 @@ namespace UnswitchLauncher
                 pipeThread.Start();
             }
 
-            private static bool IsPortFree(int candidate)
+            internal static bool IsPortFree(int candidate)
             {
                 try
                 {

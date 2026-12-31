@@ -263,6 +263,7 @@ namespace UnswitchLauncher
                 SecurityIdentifier currentUser = WindowsIdentity.GetCurrent().User;
                 if (currentUser == null) return false;
 
+                // Not Modify or FullControl. They include reading, which every account may do in Program Files.
                 FileSystemRights writeMask =
                     FileSystemRights.WriteData |
                     FileSystemRights.AppendData |
@@ -270,8 +271,8 @@ namespace UnswitchLauncher
                     FileSystemRights.WriteExtendedAttributes |
                     FileSystemRights.ChangePermissions |
                     FileSystemRights.TakeOwnership |
-                    FileSystemRights.Modify |
-                    FileSystemRights.FullControl;
+                    FileSystemRights.Delete |
+                    FileSystemRights.DeleteSubdirectoriesAndFiles;
 
                 FileSecurity fileAcl = File.GetAccessControl(fullPath);
                 if (!AreAccessRulesTrusted(fileAcl.GetAccessRules(true, true, typeof(SecurityIdentifier)), currentUser, writeMask))

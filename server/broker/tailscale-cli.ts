@@ -78,14 +78,12 @@ export function findTailscaleBinary(
         ]
       : platform === "linux"
         ? ["/usr/bin/tailscale", "/usr/local/bin/tailscale"]
-        : platform === "win32"
-          ? ["C:\\Program Files\\Tailscale\\tailscale.exe"]
-          : [];
+        : [];
 
   if (existsFn === fs.existsSync && !isExecFn) {
     return resolveTrustedExecutable(candidates, {
       requireTrustedOwner: true,
-      allowedBasenames: new Set(["tailscale", "tailscale.exe"]),
+      allowedBasenames: new Set(["tailscale"]),
     });
   }
 

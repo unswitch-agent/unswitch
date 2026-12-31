@@ -588,6 +588,29 @@ export class WinHostBridge {
     await this.call("agent_desktop_kill", filter, { timeoutMs: 3_000 });
   }
 
+  async hasTailscale(): Promise<boolean> {
+    return (await this.call("tailscale_locate", {}, { timeoutMs: 5_000 })).installed === true;
+  }
+
+  /** The launcher refuses every command that pairing doesn't need. */
+  async runTailscale(args: string[], timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
+    const { code, stdoutB64, stderrB64 } = await this.call("tailscale_exec", { args, timeoutMs }, { timeoutMs: timeoutMs + 5_000 });
+    const text = (value: unknown) => typeof value === "string" ? Buffer.from(value, "base64").toString("utf8") : "";
+    return { code: typeof code === "number" ? code : 1, stdout: text(stdoutB64), stderr: text(stderrB64) };
+  }
+
+  /**
+   * Has Tailscale on Windows pass connections on to the same port in WSL, for as long as the launcher runs. False when
+   * another program on Windows has that port. The launcher first checks that this certificate answers there.
+   */
+  async forwardTailscale(port: number, hostname: string, certSha256: string): Promise<boolean> {
+    const { state, detail } = await this.call("tailscale_forward", { port, hostname, certSha256 }, { timeoutMs: 60_000 });
+    if (state === "ready") return true;
+    if (state === "port_taken") return false;
+    if (state === "unreachable") throw new Error("Windows can't reach Unswitch in WSL. Restart Unswitch and try again.");
+    throw new Error(typeof detail === "string" && detail ? detail : "Tailscale on Windows did not pass connections on.");
+  }
+
   async lookupApp(input: string): Promise<{ app: string; bundleId: string } | null> {
     const res = await this.call("lookup_app", { input }, { timeoutMs: 5_000 });
     if (typeof res.app === "string" && res.app && typeof res.bundleId === "string" && res.bundleId) {
