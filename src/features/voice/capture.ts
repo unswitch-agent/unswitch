@@ -1,6 +1,7 @@
 // Microphone capture for voice mode: microphone -> 16 kHz mono -> voice activity detection.
 // Local voice receives finished clips. Live Desktop opts into generation-scoped streaming frames.
 
+import { deviceOf } from "../pin/device.ts";
 import { TalkOver } from "./talkOver.ts";
 import { Downsampler, Vad } from "./vad.ts";
 
@@ -35,6 +36,14 @@ interface StreamingCaptureEvents {
 }
 
 const WORKLET_URL = "/voice-capture-worklet.js?v=4";
+
+/** Android also says that it takes the loudspeaker out. But only on Windows, Mac and Linux does Chrome do that itself, for all it plays.
+ * On Android it is left to the phone, and so much of the voice can stay that it is taken for the person, and the assistant interrupts itself. */
+function leavesEcho(): boolean {
+  const { system } = deviceOf(navigator);
+  // A tablet that asks for desktop pages says that it is Linux, and only its touch screen tells.
+  return system === "android" || system === "linux" && !!globalThis.matchMedia?.("(pointer: coarse)").matches;
+}
 
 export class MicCapture {
   private stream: MediaStream | null = null;
@@ -115,11 +124,11 @@ export class MicCapture {
     }
   }
 
-  /** Whether the browser says that it takes the loudspeaker out of this microphone, and what is played can be compared with it. */
+  /** Whether the browser takes the loudspeaker out of this microphone, as far as it can be believed, and what is played can be compared with it. */
   get hearsOver(): boolean {
     try {
       const tracks = this.stream?.getAudioTracks(), aec = tracks?.length === 1 ? tracks[0]?.getSettings?.().echoCancellation : false;
-      return !!this.worklet && (aec === true || aec === "all");
+      return !!this.worklet && (aec === true || aec === "all") && !leavesEcho();
     } catch {
       return false; // A browser that can't tell counts as one that doesn't.
     }

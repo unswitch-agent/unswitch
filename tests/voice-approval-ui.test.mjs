@@ -68,6 +68,25 @@ test("audio captured during playback or before a card change is discarded at the
   assert.equal(capture.hearsOver, true);
   capture.compareWith(source);
   assert.deepEqual(connected, [[tap, 0, 1]], "what is played goes to the second input");
+
+  // Android says so too, and still lets the voice through. A tablet that asks for desktop pages says that it is Linux.
+  const linux = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
+  const on = (userAgent, coarse) => {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: userAgent });
+    globalThis.matchMedia = query => ({ matches: coarse && query === "(pointer: coarse)" });
+  };
+  const oldMatch = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+  const asBefore = () => { delete navigator.userAgent; if (oldMatch) Object.defineProperty(globalThis, "matchMedia", oldMatch); else delete globalThis.matchMedia; };
+  t.after(asBefore);
+  for (const phone of ["Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36", linux]) {
+    on(phone, true);
+    assert.equal(capture.hearsOver, false, phone);
+    capture.compareWith(source);
+    assert.equal(connected.length, 1, "nothing is compared where nobody listens");
+  }
+  on(linux, false);
+  assert.equal(capture.hearsOver, true, "a computer with Linux takes it out");
+  asBefore();
   const noise = seed => Float32Array.from({ length: 16384 }, (_, i) => 0.25 * Math.sin(i * i * seed / 90_000 + Math.sin(i / 70)));
   const played = noise(1), feed = (mic, speaker) => { queued.length = 0; for (let i = 0; i < mic.length; i += 2048) processor.process([[mic.slice(i, i + 2048)], [speaker.slice(i, i + 2048)]]); for (const data of queued) tap.port.onmessage({ data }); };
   capture.setListening(true, "over");
