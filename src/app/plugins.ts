@@ -4,6 +4,7 @@
 
 import "@plugins/browser/client";
 import "@plugins/fastforward/client";
+import "@plugins/hosted-apps/client";
 import "@plugins/visuals/client";
 import { loadPluginSettings } from "@/lib/pluginUi";
 

@@ -1,7 +1,7 @@
 import { type BuiltInConnectorId, type ModelDisclosureCategory } from "./types/settings.ts";
 
 /** Canonical registry of built-in code-backed plugin IDs. */
-export const PLUGIN_IDS = ["podcast", "standup", "music", "visuals", "fastforward", "browser", "garmin", "oura", "openbudget", "telegram", "slack-channel", "telebee", "shop", "next-clicks"] as const;
+export const PLUGIN_IDS = ["podcast", "standup", "music", "visuals", "fastforward", "browser", "garmin", "oura", "openbudget", "telegram", "slack-channel", "telebee", "shop", "next-clicks", "hosted-apps"] as const;
 export type PluginId = (typeof PLUGIN_IDS)[number];
 
 /** Ordered built-in capability toggles shown under Scheduled access (after `BUILT_IN_CONNECTOR_IDS`). */
@@ -33,7 +33,8 @@ export type BuiltInScheduleId = (typeof BUILT_IN_SCHEDULE_IDS)[number];
 export type ScheduledCapabilityId = BuiltInConnectorId | BuiltInScheduleId;
 
 export interface PluginCapabilityMeta {
-  scheduledId: BuiltInScheduleId;
+  /** Its row under Scheduled task access, or null for a plugin that never works in a scheduled task and has none. */
+  scheduledId: BuiltInScheduleId | null;
   defaultScheduled: boolean;
   lockedOffScheduled: boolean;
   modelDisclosureCategory: ModelDisclosureCategory | null;
@@ -140,6 +141,13 @@ export const PLUGIN_CAPABILITY_META = {
     lockedOffScheduled: false,
     modelDisclosureCategory: "tools",
     externalDestination: true,
+  },
+  "hosted-apps": {
+    scheduledId: null,
+    defaultScheduled: false,
+    lockedOffScheduled: true,
+    modelDisclosureCategory: null,
+    externalDestination: false,
   },
 } as const satisfies Record<PluginId, PluginCapabilityMeta>;
 

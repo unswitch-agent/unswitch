@@ -2,7 +2,7 @@ import { PendingPermission } from "@/features/chat/DispatchPermissions";
 import { ErrorBoundary, lazyImport, OverlayErrorBoundary } from "@/design/ErrorBoundary";
 import { Wordmark } from "@/design/icons";
 import { cn, Dot, IconButton, StatusPill, useDialogFocus } from "@/design/ui";
-import { PluginSidePanels } from "@/lib/pluginUi";
+import { PluginSidePanels, usePluginPages } from "@/lib/pluginUi";
 import { ProjectMark } from "@/features/projects/shared";
 import { useSceneTheme } from "@/features/scene/sceneContext";
 import { modKey } from "@/lib/format";
@@ -459,6 +459,7 @@ function ProjectsNav() {
 }
 
 function Sidebar({ drawer }: { drawer?: boolean }) {
+  const pluginPages = usePluginPages();
   const canvas = useApp((s) => s.settings.canvas === true);
   const start = useApp((s) => s.settings.start !== false);
   const { count: waiting } = useWaiting();
@@ -581,6 +582,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
                 ) : undefined
               }
             />
+            {pluginPages.map(({ id, path, name, Icon }) => <NavItem key={id} to={`/${path}`} icon={<Icon className="size-5" />} label={name} />)}
             {canvas && <NavItem to="/canvas" icon={<PanelsTopLeft className="size-5" />} label={t("nav.canvas")} />}
             <NavItem to="/files" icon={<Files className="size-5" />} label={t("nav.files")} />
             <NavItem to="/notes" icon={<NotebookPen className="size-5" />} label={t("nav.notes")} />

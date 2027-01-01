@@ -30,6 +30,8 @@ export interface SavedTile {
   instructionsAfterReading?: { private?: boolean; untrusted?: boolean };
   /** What the assistant wrote after it read something. Nothing follows it until the person has read it and saved it. */
   proposed?: { instructions: string; private?: boolean; untrusted?: boolean };
+  /** The plugin that fills this tile and draws its page while it is on. Otherwise it is a tile like any other. */
+  plugin?: string;
   /** The type the person chose. The assistant keeps to it. Left out, the assistant picks what suits the content. */
   look?: TileType;
   /** Where the content came from. The file is also the full view, for as long as it exists. */

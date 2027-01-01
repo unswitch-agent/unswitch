@@ -7,6 +7,7 @@ import { type CalendarSource, type OpenMessage, type PageAccount, pageEvents, ty
 import type { MailPlace } from "../../shared/page-changes.ts";
 import { accountPageOf, type SavedTile } from "../../shared/tiles.ts";
 import { formatAccountLabel } from "../../shared/format.ts";
+import { hasActiveExtension } from "../core/plugins.ts";
 import { sourceForAccount } from "../connectors/access.ts";
 import { credentialFinding } from "../disclosure/precheck.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
@@ -130,6 +131,7 @@ export async function pageContext(userId: string, about: ChatAbout): Promise<Pag
     throw error;
   }
   const on = `This message was written on the page of ${tile.id}.`;
+  if (tile.plugin && hasActiveExtension(userId, tile.plugin)) return { about, evidence: [], text: `[${on} The ${tile.plugin} plugin fills it, so if this is about that tile, look at it and change it with that plugin's tools.]` };
   const seen = await look(userId, tile, about).catch((): Seen => ({ what: "What was open there could not be looked up just now.", from: "", parts: [] }));
   if (!seen) return { about, evidence: [], text: `[${on} If it is about that tile, look at it with tile_read first.]` };
   // A password or key in there would stop the whole message. The rest is still of use.

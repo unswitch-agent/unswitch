@@ -17,6 +17,7 @@ import type { BuiltInPluginManifest } from "../server/core/plugins.ts";
 import { seedConnections } from "../server/store/seed.ts";
 import { BROWSER_MANIFEST } from "../plugins/browser/manifest.ts";
 import { FASTFORWARD_MANIFEST } from "../plugins/fastforward/manifest.ts";
+import { HOSTED_APPS_MANIFEST } from "../plugins/hosted-apps/manifest.ts";
 import { GARMIN_MANIFEST } from "../plugins/garmin/manifest.ts";
 import { MUSIC_MANIFEST } from "../plugins/music/manifest.ts";
 import { OURA_MANIFEST } from "../plugins/oura/manifest.ts";
@@ -55,6 +56,7 @@ const PLUGIN_MANIFESTS: Record<PluginId, BuiltInPluginManifest> = {
   "next-clicks": NEXT_CLICKS_MANIFEST,
   openbudget: OPENBUDGET_MANIFEST,
   shop: SHOP_MANIFEST,
+  "hosted-apps": HOSTED_APPS_MANIFEST,
 };
 
 function isNonEmptyStringArray(value: unknown): value is string[] {

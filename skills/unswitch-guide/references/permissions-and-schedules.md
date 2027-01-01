@@ -56,6 +56,8 @@ Calendar watches need an initial authorized read after creation and another read
 | **Computer Use and Fast-Forward** / *Controle do computador e Fast-Forward* | **Always Off (locked)** | Cannot be turned on for scheduled tasks; desktop automation requires a person present in an interactive chat. |
 | **Hosted Browser** / *Navegador Isolado* | **Always Off (locked)** | Cannot be turned on for scheduled tasks; disposable browser supervision requires a person present in an interactive chat. |
 
+The experiment **Apps** (**Settings → Experimental**) has no row here. Apps run only while a person uses them, and scheduled tasks can't make or change them.
+
 ### Shared Folders in Scheduled Tasks (`Shared folders` / `Pastas compartilhadas`)
 
 - Each folder shared under **Settings → Privacy and security → Folders on this computer** also appears under **Connections → Scheduled task access → Shared folders** with an independent permission for scheduled runs:

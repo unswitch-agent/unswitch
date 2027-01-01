@@ -47,6 +47,7 @@ const STATE_FATES: Fates<UserState> = {
   projects: SAME, memories: ["same", "changed: not in use until reviewed"], memorySuggestions: ["same", "changed: marked as from outside"], graph: ["same", "changed: with new ids"], artifacts: SAME, docks: SAME, personality: SAME,
   settings: both("changed: see SETTINGS_FATES"),
   tiles: ["same", "changed: without the conversation that updates it"],
+  hostedApps: ["same", "left out: an experiment, and the tile stays with what it showed last"],
   today: both("changed: off, without accounts, and goals paused"),
   savedSkills: both("changed: off until reviewed"), schedules: both("changed: off until reviewed"), triggers: both("changed: paused"),
   pages: both("changed: only the note Tasks is kept in, without what was read from accounts"),
@@ -109,7 +110,7 @@ const TASK_FATES: Fates<ScheduledTask> = {
 };
 const TILE_FATES: Fates<SavedTile> = {
   id: SAME, title: SAME, content: SAME, instructions: SAME, instructionsAfterReading: SAME, proposed: SAME, look: SAME, chatId: SAME, artifactId: SAME, createdAt: SAME, updatedAt: SAME, updatedBy: SAME, revision: SAME,
-  updateChatId: ["same", "left out: only matters while it updates"],
+  updateChatId: ["same", "left out: only matters while it updates"], plugin: ["same", "left out: what the plugin keeps for it is not in this copy"],
 };
 const HELD = both("left out: nothing waits or runs after a restore");
 const TODAY_FATES: Fates<TodayData> = {
@@ -200,8 +201,9 @@ function fill(): UserState {
   state.scheduleEvidence = { sch_00000000000000b1: { tokens: ["t"], sources: ["gmail"], metadata: [], incomplete: false } };
   state.tiles = [{
     id: TILE, title: "Steps", content: { type: "note", text: "walk" }, instructions: "Show my steps", instructionsAfterReading: { private: true }, proposed: { instructions: "Show my sleep", untrusted: true }, look: "note",
-    chatId: "chat_main", artifactId: FILE, updateChatId: "chat_main", createdAt: T0, updatedAt: T0 + 1, updatedBy: "assistant", revision: 3,
+    chatId: "chat_main", artifactId: FILE, updateChatId: "chat_main", createdAt: T0, updatedAt: T0 + 1, updatedBy: "assistant", revision: 3, plugin: "hosted-apps",
   }];
+  state.hostedApps = { [TILE]: { about: "Counts steps", code: "export default {}", data: { steps: 1 }, screen: [], versions: [] } };
   state.tileEvidence = { [TILE]: { tokens: ["t"], sources: ["gmail"], metadata: [], incomplete: false } };
   state.settings.startLayout = `# Start\n\n\`\`\`tabs\nstart\n\`\`\`\n\n\`\`\`wall\nchat | medium\n${TILE} | wide\n\`\`\`\n`;
   state.pages = { tasksNote: "Home/To do.md", inbox: [] };

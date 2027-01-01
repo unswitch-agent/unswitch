@@ -1,0 +1,7 @@
+{
+  "name": "Applis",
+  "description": "Décrivez une petite appli, comme un suivi d’habitudes ou une calculatrice, et Unswitch la crée pour vous.",
+  "category": "Expériences",
+  "about": "Chaque appli tourne dans une petite VM Linux hors ligne. Elle n’utilise que ce que vous y saisissez, et a une tuile et une page.",
+  "adds": "Permet à l’assistant de créer et de modifier de petites applis pour vous."
+}

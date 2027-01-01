@@ -1,10 +1,9 @@
 import "./tiles.css";
-import { tasksInOrder, type TaskStatus, TILE_CATALOG, type TileContent } from "@unswitch/cards/tiles";
+import { tasksInOrder, type TaskStatus, type TileContent } from "@unswitch/cards/tiles";
 import { TileView } from "@unswitch/cards/tiles/react";
 import { Check, Clock, LayoutGrid, ListChecks, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
 import { type FormEvent, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { readStart, STARTER_LAYOUT, writeStart } from "@shared/start-layout";
 import { accountPageOf, isBuiltInTile, isEmptyTile, type SavedTile, scheduleForTile, type TileId, typeOfTile } from "@shared/tiles";
 import { ErrorBoundary, lazyImport } from "@/design/ErrorBoundary";
 import { Button, EmptyState, IconButton, Notice, Page, Spinner, TextInput } from "@/design/ui";
@@ -25,9 +24,11 @@ import { useScheduleSummary } from "@/features/schedules/scheduleSummary";
 import { api } from "@/lib/api";
 import { relativeTimeMidSentence } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
+import { usePluginPages } from "@/lib/pluginUi";
 import { useScreenPart } from "@/lib/screenParts";
 import { useApp } from "@/lib/store";
 import { useMedia } from "@/lib/useMedia";
+import { AddToStart } from "./AddToStart";
 import { HeadButton } from "./HeadButton";
 import { changeTile, setStatus, TYPE_ICONS, useTileName, useTileProgress } from "./savedTiles";
 import { TileDetails } from "./TileDetails";
@@ -170,19 +171,11 @@ function Upkeep({ tile, onOpen }: { tile: SavedTile; onOpen: () => void }) {
   );
 }
 
-/** Puts a tile on Start without leaving its page. */
-function AddToStart({ tile }: { tile: SavedTile }) {
-  const t = useT();
-  const start = useApp(s => s.settings.start !== false);
-  const file = useApp(s => s.settings.startLayout);
-  const layout = file ? readStart(file) : STARTER_LAYOUT;
-  if (!start || !layout || layout.tiles.some(item => item.name === tile.id)) return null;
-  const add = () => useApp.getState().patchSettings({ startLayout: writeStart({ ...layout, tiles: [...layout.tiles, { name: tile.id, size: TILE_CATALOG[tile.content.type].startsAt }] }) });
-  return <HeadButton icon={<LayoutGrid className="size-4" aria-hidden />} onClick={() => void add()}>{t("tile.addToStart")}</HeadButton>;
-}
-
 /** A tile with a page to itself. Calendar, Tasks and Inbox are this page too. Each one starts with nothing chosen. */
-export const TilePage = ({ id }: { id: TileId }) => <OneTile key={id} id={id} />;
+export function TilePage({ id }: { id: TileId }) {
+  const tile = useApp(s => s.tiles.find(item => item.id === id)), plugin = usePluginPages().find(item => item.id === tile?.plugin);
+  return tile && plugin ? <Suspense fallback={<Spinner />}><plugin.Tile key={id} tile={tile} /></Suspense> : <OneTile key={id} id={id} />;
+}
 
 function OneTile({ id }: { id: TileId }) {
   const t = useT(), words = usePageT(), locale = useLocale();

@@ -9,7 +9,7 @@ import { api, ApiError } from "@/lib/api";
 import { isOnHost } from "@/lib/onHost";
 import { guardPendingDrafts } from "@/lib/browserData";
 import { proofMarker } from "@/lib/browserProof";
-import { PluginGlobalOverlays } from "@/lib/pluginUi";
+import { PluginGlobalOverlays, usePluginPages } from "@/lib/pluginUi";
 import { useSceneTheme } from "@/features/scene/sceneContext";
 import { keepLook, REQUEST_KEY_STORAGE, STORAGE_KEYS, writeString } from "@/lib/storage";
 import { useApp } from "@/lib/store";
@@ -222,6 +222,7 @@ export function App() {
   const pairingError = useApp((s) => s.pairingError);
   const hasData = useApp((s) => s.runtime !== null);
   const canvas = useApp((s) => s.settings.canvas === true);
+  const pluginPages = usePluginPages();
   const completed = useApp((s) => s.setup.completed);
   const plugins = useApp((s) => s.plugins);
   const connectApp = useApp((s) => s.connectApp);
@@ -272,6 +273,7 @@ export function App() {
             <Route path="chat/:chatId" element={<ChatPage />} />
             <Route path="projects/:projectId" element={<Suspense fallback={<PageFallback />}><ProjectPage /></Suspense>} />
             <Route path="canvas/:dockId" element={canvas ? <Suspense fallback={<PageFallback />}><DockPage /></Suspense> : <Navigate to="/canvas" replace />} />
+            {pluginPages.map(({ id, path, Page }) => <Route key={id} path={path} element={<Suspense fallback={<PageFallback />}><Page /></Suspense>} />)}
             <Route path="settings" element={<Suspense fallback={<PageFallback />}><SettingsPage /></Suspense>} />
             {/* Start and every page that can be a tab beside it. An address that is none of them goes to a new chat. */}
             <Route path="*" element={<Suspense fallback={<PageFallback />}><Hub /></Suspense>} />
