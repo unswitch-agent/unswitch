@@ -3244,7 +3244,7 @@ export const it = {
   "start.kinds.own": "Integrati",
   "connections.why.imapMail": "Gratis e privato: la posta va direttamente tra questo computer e il tuo fornitore. Gmail richiede una password per le app.",
   "connections.why.macCalendar": "Gratis e privato: legge ciò che Calendario di Apple ha già su questo Mac, inclusi Google e Outlook.",
-  "connections.why.caldavCalendar": "Gratis e privato: va direttamente al server del tuo calendario. Funziona con Google, Outlook, iCloud e altri.",
+  "connections.why.icloudCalendar": "Gratis e privato: va direttamente ai tuoi calendari iCloud. Ti serve una password specifica per app di Apple.",
   "pages.showHere": "Mostra qui",
   "pages.showAll": "Mostra tutti ({count})",
   "pages.showAgain": "Mostra di nuovo",

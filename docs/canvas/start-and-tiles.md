@@ -163,7 +163,7 @@ Setup and the page recommend what is free and stays between this computer and th
 
 | | First | Then | Last |
 | --- | --- | --- | --- |
-| **Calendar** | Mac Calendar, or CalDAV on other computers | iCloud Calendar | Google Calendar and Outlook through Composio |
+| **Calendar** | Mac Calendar, or iCloud Calendar on other computers | CalDAV | Google Calendar and Outlook through Composio |
 | **Mail** | IMAP / SMTP | iCloud, Proton and Yahoo Mail | Gmail and Outlook through Composio |
 
 Someone who already connected Google or Outlook through Composio keeps that connection. **Show here** is a permission for the page and never a second sign-in, so Unswitch needs no OAuth client of its own for it.

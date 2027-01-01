@@ -93,7 +93,9 @@ describe("the Mac app", () => {
   it("stays quiet while Unswitch is in front on that Mac, and not because of another device", async () => {
     const waits = awaitNativeOrders("on", never, 4_000);
     const here = chat(), onPhone = chat(), nowhere = chat();
-    for (const where of [here, onPhone, nowhere]) raiseAlert(LOCAL_USER, "approval", where);
+    // Raised at the same moment, so the Mac app gets them in one answer.
+    const now = Date.now();
+    for (const where of [here, onPhone, nowhere]) raiseAlert(LOCAL_USER, "approval", where, now);
     const id = (where: string) => heard.flatMap(event => event.type === "alert" && event.alert.path === where ? [event.alert.id] : [])[0] ?? "";
     alertHeld(id(here), { mac: true, session: "one" });
     alertHeld(id(onPhone), { mac: false, session: "two" });
