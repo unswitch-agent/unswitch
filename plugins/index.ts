@@ -5,6 +5,7 @@ import { PLUGIN_IDS, type PluginId } from "../shared/capabilities.ts";
 import { registerPlugin, type BuiltInHarnessPlugin } from "../server/core/plugins.ts";
 import { browserPlugin } from "./browser/server.ts";
 import { fastForwardPlugin } from "./fastforward/server.ts";
+import { hostedAppsPlugin } from "./hosted-apps/server.ts";
 import { garminPlugin } from "./garmin/server.ts";
 import { musicPlugin } from "./music/server.ts";
 import { ouraPlugin } from "./oura/server.ts";
@@ -33,6 +34,7 @@ export const SERVER_PLUGINS = {
   openbudget: openBudgetPlugin,
   shop: shopPlugin,
   "next-clicks": nextClicksPlugin,
+  "hosted-apps": hostedAppsPlugin,
 } as const satisfies Record<PluginId, BuiltInHarnessPlugin>;
 
 let registered = false;

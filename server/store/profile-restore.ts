@@ -37,6 +37,7 @@ function reviewedState(original: SavedState): SavedState {
   clean.disclosureEvidence = original.disclosureEvidence;
   clean.scheduleEvidence = original.scheduleEvidence;
   clean.tiles = original.tiles;
+  clean.hostedApps = original.hostedApps;
   clean.tileEvidence = original.tileEvidence;
   // The panels are in files of their own, and only this list says that they exist.
   clean.docks = original.docks;

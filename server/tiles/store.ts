@@ -7,6 +7,7 @@ import { isRecord } from "../../shared/record.ts";
 import { isAppTab, isAppTile, MAX_TABS, readStart, STARTER_LAYOUT, startsAt, type StartLayout, type StartTab, type StartTile, writeStart } from "../../shared/start-layout.ts";
 import { accountPageOf, BUILT_IN_TILES, isBuiltInTile, isTileId, MAX_TILE_INSTRUCTIONS, MAX_TILE_TITLE, MAX_TILES, type SavedTile, type TileId, type TileSource } from "../../shared/tiles.ts";
 import type { Artifact, Chat } from "../../shared/types.ts";
+import { hasActiveExtension } from "../core/plugins.ts";
 import { chatDisclosureEvidence } from "../disclosure/model-transfer.ts";
 import { matchingPrivateTokens } from "../disclosure/precheck.ts";
 import { emit, findChat, newId, save, user, type UserState } from "../store/db.ts";
@@ -51,11 +52,11 @@ export function parseContent(value: unknown): TileContent {
 }
 
 /** What private words the tile copied from a conversation. The conversation can be deleted later, so this is kept with the tile. */
-function recordEvidence(state: UserState, tile: SavedTile, chat: Chat) {
+function recordEvidence(state: UserState, tile: SavedTile, chat: Chat, more = "") {
   const evidence = chatDisclosureEvidence(state, chat, true);
   (state.tileEvidence ??= {})[tile.id] = {
     sources: [...chat.privateSources ?? []], metadata: [...chat.modelMetadataSources ?? []],
-    tokens: matchingPrivateTokens([tile.title, tile.instructions ?? "", tile.proposed?.instructions ?? "", tileToMarkdown(tile.content)], evidence.privateTokens ?? []),
+    tokens: matchingPrivateTokens([tile.title, tile.instructions ?? "", tile.proposed?.instructions ?? "", tileToMarkdown(tile.content), more], evidence.privateTokens ?? []),
     incomplete: !evidence.allowed(),
   };
 }
@@ -81,6 +82,10 @@ export interface TileChange {
   /** What the writer last read. A different number means someone changed the tile since. */
   revision?: number;
   by: SavedTile["updatedBy"];
+  /** The plugin that fills the tile. While it is on, nothing else does. */
+  plugin?: string;
+  /** More words that came from the conversation and are kept with the tile, such as what the plugin made it from. */
+  alsoHolds?: string;
 }
 
 /** Calendar, Inbox and Tasks show the person's accounts and note. Only a task they typed while the note was away waits here. */
@@ -98,6 +103,7 @@ export function saveTile(userId: string, id: string | undefined, change: TileCha
   const before = id === undefined ? undefined : readTile(state, id);
   if (before && change.revision !== undefined && change.revision !== before.revision) throw new TileError("stale", "The tile changed since it was read. Read it again first.");
   if (before) refuseOnPage(before.id, change);
+  if (before?.plugin && change.plugin !== before.plugin && hasActiveExtension(userId, before.plugin) && (change.content || change.instructions !== undefined || change.look)) throw new TileError("denied", `The ${before.plugin} plugin fills this tile. Change it with that plugin's tools.`);
   const content = change.content ?? before?.content;
   const title = change.title === undefined ? before?.title ?? "" : clean(change.title, MAX_TILE_TITLE);
   if (!content) throw new TileError("invalid", "Say what the tile shows.");
@@ -121,13 +127,13 @@ export function saveTile(userId: string, id: string | undefined, change: TileCha
     id: fresh, title, content,
     ...(instructions ? { instructions } : {}),
     ...(instructions && after && (after.private || after.untrusted) ? { instructionsAfterReading: { private: after.private, untrusted: after.untrusted } } : {}),
-    ...(proposed ? { proposed } : {}), ...(look ? { look } : {}),
+    ...(proposed ? { proposed } : {}), ...(look ? { look } : {}), ...(change.plugin ?? before?.plugin ? { plugin: change.plugin ?? before?.plugin } : {}),
     ...(chatId ? { chatId } : {}), ...(artifactId ? { artifactId } : {}), ...(updateChatId ? { updateChatId } : {}),
     createdAt: before?.createdAt || now, updatedAt: shown ? now : before?.updatedAt ?? now,
     updatedBy: shown ? change.by : before?.updatedBy ?? change.by,
     revision: (before?.revision ?? 0) + 1,
   };
-  if (change.chat) recordEvidence(state, tile, change.chat);
+  if (change.chat) recordEvidence(state, tile, change.chat, change.alsoHolds);
   const at = saved.findIndex(item => item.id === tile.id);
   if (at < 0) saved.push(tile);
   else saved[at] = tile;
@@ -255,6 +261,7 @@ export function deleteTile(userId: string, id: string): void {
   const tile = readTile(state, id);
   if (isBuiltInTile(tile.id)) throw new TileError("denied", "That page is part of the app.");
   takeOut(state, tile.id);
+  delete state.hostedApps?.[tile.id];
   save();
   emit(userId, { type: "tile.removed", id: tile.id });
   changeStart(userId, layout => ({ tabs: layout.tabs.filter(tab => tab !== tile.id), tiles: layout.tiles.filter(item => item.name !== tile.id) }));

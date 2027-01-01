@@ -10,12 +10,13 @@ import type { SecurityRuleViolation } from "./security-ast-rules.ts";
 // Classify every new plugin, including plugins that do not read accounts.
 // A tool cannot opt out of a registered reader's gate by setting readsPrivateData to false.
 type PrivateReader = "chat-policy" | "split-policy";
-type Family = PrivateReader | "health" | "desktop" | "browser" | "generation" | "channel" | "commerce";
+type Family = PrivateReader | "own-data" | "health" | "desktop" | "browser" | "generation" | "channel" | "commerce";
 const pluginFamilies = {
   telegram: "chat-policy", openbudget: "split-policy", telebee: "chat-policy",
   "slack-channel": "channel",
   shop: "commerce",
   garmin: "health", oura: "health",
+  "hosted-apps": "own-data",
   fastforward: "desktop", "next-clicks": "desktop", browser: "browser",
   music: "generation", podcast: "generation", standup: "generation", visuals: "generation",
 } as const satisfies { [P in PluginId]: P extends ReadPolicyPlugin ? PrivateReader : Exclude<Family, PrivateReader> };
@@ -541,6 +542,11 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
         // Dedicated DM channel reply tool sends only to the enrolled owner DM with noAlways review.
         if (file === "plugins/slack-channel/chat.ts" && tool === "slack_channel_owner_reply" && isPublic && (review || field(obj, "outboundDisclosure"))) return;
         fail("Channel plugins may only expose a reviewed owner reply tool or register a private read policy.");
+      } else if (family === "own-data") {
+        // Only what the plugin itself keeps on this computer, which belongs to the tile it fills.
+        if (literal(field(obj, "app")) !== "tiles" || present(field(obj, "outboundDisclosure")) || present(field(obj, "targetIdentity")) || field(obj, "readsUntrustedExternal")?.kind !== ts.SyntaxKind.FalseKeyword) {
+          fail("These tools work with the plugin's own tiles only. Classify a plugin that reaches anything else as another family.");
+        }
       } else if (family === "commerce") {
         if (!isPublic || field(obj, "readsUntrustedExternal")?.kind !== ts.SyntaxKind.TrueKeyword) {
           return fail("Commerce plugins must explicitly declare readsPrivateData: false and readsUntrustedExternal: true.");

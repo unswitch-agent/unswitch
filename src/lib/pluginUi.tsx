@@ -12,7 +12,8 @@ import { useT } from "./i18n";
 // custom artifact renderers, composer actions/banners, and SSE event handlers without core
 // UI components importing any plugin directly.
 
-import type { Artifact, ArtifactKind, ArtifactPart, Attachment } from "@shared/types";
+import type { Artifact, ArtifactKind, ArtifactPart, Attachment, Plugin } from "@shared/types";
+import type { SavedTile } from "@shared/tiles";
 import { type ComponentType, Suspense, useState } from "react";
 
 const panels = new Map<string, ComponentType>();
@@ -118,6 +119,30 @@ export function registerGlobalOverlay(pluginId: string, Component: ComponentType
 
 export function registerSidePanel(pluginId: string, Component: ComponentType<SidePanelSlotProps>): void {
   sidePanels.set(pluginId, Component);
+}
+
+export interface PluginPages {
+  /** The address of its own page, which is in the menu under the plugin's name, such as `apps`. */
+  path: string;
+  Icon: ComponentType<{ className?: string }>;
+  Page: ComponentType;
+  /** Draws the page of a tile that names this plugin. */
+  Tile: ComponentType<{ tile: SavedTile }>;
+}
+const pages = new Map<string, PluginPages>();
+
+/** Gives a plugin a page in the menu, and the pages of its tiles. Load both with `lazyImport`. */
+export function registerPluginPages(pluginId: string, own: PluginPages): void {
+  pages.set(pluginId, own);
+}
+
+/** The pages of the plugins that are on. */
+export function usePluginPages(): (PluginPages & Pick<Plugin, "id" | "name">)[] {
+  const plugins = useApp(s => s.plugins);
+  return plugins.flatMap(({ id, name, state }) => {
+    const own = state === "ready" ? pages.get(id) : undefined;
+    return own ? [{ id, name, ...own }] : [];
+  });
 }
 
 export { registerPluginEventHandler } from "./pluginEvents";
