@@ -129,7 +129,7 @@ it("Google Calendar and Microsoft mail still accept somebody who comes back afte
 });
 
 it("every sign-in opens its port in one place, which sets the wait and the port", () => {
-  const files = ["server", "plugins"].flatMap(dir => readdirSync(dir, { recursive: true, encoding: "utf8" }).map(name => `${dir}/${name}`))
+  const files = ["server", "plugins"].flatMap(dir => readdirSync(dir, { recursive: true, encoding: "utf8" }).map(name => `${dir}/${name.replaceAll("\\", "/")}`))
     .filter(name => /\.(?:ts|tsx|mjs)$/.test(name) && !name.includes("node_modules"));
   const open = files.filter(name => /OAuthCallbackServer\.listen|listenForLoopbackSignIn|startOAuthCallbackServer/.test(readFileSync(name, "utf8")));
   assert.deepEqual(open, ["server/broker/sign-in-listener.ts"]);
