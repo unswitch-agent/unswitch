@@ -13,6 +13,8 @@
 - **Uninstalling removes only Unswitch.** With an installation in a folder of your choice, `unswitch uninstall` could delete your own files in that folder, or remove another installation. It now removes what Unswitch put there, and only from the installation that the command belongs to. Another installation keeps its app and its macOS permissions. If something is in the way, you read why before anything changes.
 - **Stopped means stopped.** `unswitch stop` now waits until Unswitch has ended, and never stops another program by mistake. If it can't tell, a restart, update or uninstall doesn't go on.
 - **Keyboard shortcuts on Linux.** `unswitch shortcuts off` now turns them off on both KDE and GNOME, and tells you if GNOME didn't save the change. Our guide said that password fields are never read, but on Linux Unswitch can't tell where the selected text came from. So select the text right before you press the keys.
+- **Windows PCs without WSL.** Unswitch needs WSL 2, and the installer used to stop if it was missing. It now offers to install it. Windows asks for administrator permission and usually has to restart. When you sign in again, the installation continues by itself.
+- **Windows PCs with an ARM processor.** The installer could take such a PC for an ordinary one and stop with "Exec format error". It now asks Windows which processor it has. If a first installation fails, it also removes what it had added to WSL, so you can simply try again. If you already saw that error and Unswitch never opened on that PC, run `wsl --unregister Unswitch` there once before you install again.
 
 ## v0.1.33
 

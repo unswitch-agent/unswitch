@@ -1099,7 +1099,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.match(installPs1, /install\s+-m\s+0755\s+-o\s+root\s+-g\s+root\s+"\$node_root\/bin\/node"\s+\/usr\/bin\/node/);
     assert.match(installPs1, /--terminate\s+Unswitch/);
     assert.match(installPs1, /if\s*\(-not\s+\$needWslImport\)[\s\S]*pkill/);
-    assert.match(installPs1, /if\s*\(\$createdNewWslDistro\)[\s\S]*--unregister\s+Unswitch/);
+    assert.match(installPs1, /if \(\$createdNewWslDistro -and -not \$WslRootfs -and -not \$LocalRepo\) \{ Remove-FailedWslImport \}/);
     assert.match(installPs1, /\$assetStage\s*=\s*Join-Path\s+\$appData/);
     assert.match(installPs1, /rustup toolchain install 1\.95\.0 --profile minimal --no-self-update/);
     assert.match(installPs1, /appendWindowsPath=false/);

@@ -125,6 +125,8 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 
 </details>
 
+Unswitch needs WSL 2 on Windows. If it is missing, installers from v0.1.34 on offer to install it. Windows then asks for administrator permission and usually has to restart. The installation continues when you sign in again.
+
 Windows automatically refreshes the managed WSL guest from the signed release archive when needed. Use the verified Windows installer with `-FromSource -Version $tag` only if no prebuilt guest archive exists for your architecture. Source builds require a local toolchain.
 
 Windows on ARM64, such as a PC with a Snapdragon processor, needs v0.1.29 or newer. Earlier releases have no prebuilt image for it, and their installer reports a missing `wsl-arm64` asset. Prebuilt files for Linux ARM64 also start with v0.1.29.
