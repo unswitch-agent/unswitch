@@ -66,6 +66,7 @@ const ML_WORKERS = {
   voice: fileURLToPath(new URL("../voice/worker.mjs", import.meta.url)),
   supertonic: fileURLToPath(new URL("../voice/supertonic-worker.mjs", import.meta.url)),
   memory: fileURLToPath(new URL("../memory/index-worker.mjs", import.meta.url)),
+  clicks: fileURLToPath(new URL("../../plugins/next-clicks/model-worker.mjs", import.meta.url)),
 } as const;
 
 const MAX_GRANTS = 64;
@@ -310,7 +311,7 @@ export function sanitizeSpawnProfile(raw: unknown, ctx: SpawnPolicyContext): App
                   : 0.1,
               engine: EMBEDDING_ENGINE,
             }
-          : which === "supertonic" ? { cacheDir, model: SUPERTONIC_MODEL } : {
+          : which === "supertonic" ? { cacheDir, model: SUPERTONIC_MODEL } : which === "clicks" ? { cacheDir } : {
               cacheDir,
               whisperModel: WHISPER_MODEL,
               whisperDtype: WHISPER_DTYPE,

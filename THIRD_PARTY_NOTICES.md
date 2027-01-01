@@ -28,6 +28,7 @@ Unswitch is licensed under the [MIT License](LICENSE). Packaged releases and sou
 - **Silero VAD** (MIT; used by tinyasr) — [packaging/mac/licenses/SileroVAD-MIT.txt](packaging/mac/licenses/SileroVAD-MIT.txt)
 - **Kokoro-82M** (Apache-2.0) — https://huggingface.co/hexgrad/Kokoro-82M & https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
 - **Supertonic 3** (BigScience OpenRAIL-M, downloaded on demand for French, German, Italian and Spanish speech; not in any installer) — [packaging/mac/licenses/Supertonic-3-OpenRAIL-M.txt](packaging/mac/licenses/Supertonic-3-OpenRAIL-M.txt) & https://huggingface.co/Supertone/supertonic-3. Whoever uses or passes on this model must keep to the use restrictions in paragraph 5 and Attachment A of that license. `server/voice/supertonic.mjs` follows the inference steps of the MIT-licensed sample code at https://github.com/supertone-inc/supertonic (Copyright (c) 2025 Supertone Inc.)
+- **Beveridge-Large-C** (Apache-2.0, downloaded on demand for the Next-click hints experiment; `plugins/next-clicks/beveridge.onnx.gz` is its graph, converted to ONNX without the weights) — https://huggingface.co/sathiskumarjothi0/Beveridge-Large-C
 - **multilingual-e5-small** (MIT, downloaded on demand when enabled) — https://huggingface.co/Xenova/multilingual-e5-small
 - **cmu-pronouncing-dictionary** (ISC / CMU Pronouncing Dictionary Public Domain) — https://github.com/words/cmu-pronouncing-dictionary
 - **TugaPhone & orthography2ipa** (Apache-2.0) — https://github.com/TigreGotico/tugaphone & https://github.com/TigreGotico/orthography2ipa

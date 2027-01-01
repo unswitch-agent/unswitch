@@ -15,6 +15,7 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
     private let ghost = GhostTextEngine()
     private let computerUseOverlay = ComputerUseOverlay()
     private let observationOverlay = ComputerUseOverlay()
+    private let nextClicks = NextClicks()
     private let hitTestQueue = DispatchQueue(label: "unswitch.fastforward.hittest", qos: .userInitiated)
     private var pruneTimer: Timer?
     private var frontRefreshTimer: Timer?
@@ -101,10 +102,12 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
                 self.bumpObservationTimeout()
             }
             self.ghost.handleKeystroke(keyCode: keyCode, flags: flags)
+            self.nextClicks.typed()
         }
         eventTap.onMouseClick = { [weak self] point in
             guard let self else { return }
             self.ghost.dismiss()
+            self.nextClicks.clicked(at: point)
             if self.observing && self.config.promptPrepEnabled && !self.config.paused {
                 self.refreshFrontmost()
                 self.recorder.noteClick(at: point)
@@ -137,6 +140,7 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        eventTap.onNextClick = { [weak self] number in self?.nextClicks.press(number) }
         eventTap.onClipboardShortcut = { [weak self] beforeChangeCount in
             self?.handleClipboardCapture(beforeChangeCount: beforeChangeCount)
         }
@@ -216,6 +220,7 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
         _ = restoreUnswitchWindows(bringToFront: false)
         eventTap.stop()
         ghost.dismiss()
+        nextClicks.stop()
 
         let hardExit = DispatchWorkItem {
             if let id = replyId {
@@ -250,6 +255,7 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
         recorder.stop(clearBuffer: true)
         eventTap.stop()
         ghost.dismiss()
+        nextClicks.stop()
     }
 
     @objc private func appActivated(_ note: Notification) {
@@ -679,6 +685,7 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
         recorder.setMaxScreens(next.recorderScreens)
         recorder.setOwnPorts(next.ownPorts ?? [])
         ghost.configure(next)
+        nextClicks.configure(next)
         refreshFrontmost()
 
         let computerUseOn = (next.computerUseEnabled ?? false) && !next.paused
@@ -689,7 +696,7 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
             _ = restoreUnswitchWindows(bringToFront: false)
         }
 
-        let needTap = computerUseOn || (!next.paused && (next.ghostTextEnabled || next.promptPrepEnabled))
+        let needTap = computerUseOn || (!next.paused && (next.ghostTextEnabled || next.promptPrepEnabled || next.nextClicks))
         if needTap {
             eventTap.start()
         } else {
@@ -782,7 +789,7 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
                 let isPermitted: (String) -> Bool = { kind in
                     switch kind {
                     case "accessibility", "input-monitoring":
-                        return policy.desktop || policy.prompt || policy.ghost
+                        return policy.desktop || policy.prompt || policy.ghost || policy.clicks == true
                     case "screen-recording":
                         return policy.desktop || policy.prompt
                     default:
@@ -923,6 +930,9 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
                 await self.stopObservation(clearBuffer: true)
                 if let id = replyId { StdoutEmitter.send(["reply": id, "ok": true]) }
             }
+
+        case "next_clicks_show":
+            nextClicks.show(screen: cmd.screen ?? 0, picks: cmd.picks ?? [])
 
         case "quit":
             shutdownAndExit(replyId: cmd.id)
@@ -1082,7 +1092,7 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
             return []
         }
         var kinds: [String] = []
-        if policy.desktop || policy.prompt || policy.ghost {
+        if policy.desktop || policy.prompt || policy.ghost || policy.clicks == true {
             kinds.append("accessibility")
             kinds.append("input-monitoring")
         }

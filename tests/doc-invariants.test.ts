@@ -249,6 +249,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       "slack-channel": /Slack DM/,
       telebee: /Telebee/,
       shop: /Shop/,
+      "next-clicks": /Next-click hints/,
     };
     for (const pluginId of PLUGIN_IDS) {
       assert.match(

@@ -16,7 +16,7 @@ const pluginFamilies = {
   "slack-channel": "channel",
   shop: "commerce",
   garmin: "health", oura: "health",
-  fastforward: "desktop", browser: "browser",
+  fastforward: "desktop", "next-clicks": "desktop", browser: "browser",
   music: "generation", podcast: "generation", standup: "generation", visuals: "generation",
 } as const satisfies { [P in PluginId]: P extends ReadPolicyPlugin ? PrivateReader : Exclude<Family, PrivateReader> };
 

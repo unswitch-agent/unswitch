@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Settings → Experimental** is a new place for early ideas. It is off by default. Turn on **Show experiments** to see what there is to try, and choose each one yourself. Experiments may change or disappear in any update.
+- **Next-click hints (experiment, Mac).** Record your clicks, and Unswitch numbers the controls you will probably click next. Hold right Option and press the number. Recording has its own switch, and everything stays encrypted on your Mac.
 - **Start when you log in** now works on Windows and Linux. Turn it on in **Settings → This computer** and confirm on that computer, or run `unswitch autostart on` on Linux. On a Mac, use Login Items in System Settings.
 
 ## v0.1.33
