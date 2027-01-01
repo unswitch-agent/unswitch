@@ -5,15 +5,22 @@ import { Hono } from "hono";
 import { setTimeout as sleep } from "node:timers/promises";
 import { after, before, describe, it } from "node:test";
 import { AppError, goBack, listApps, pauseApp, pressApp, readApp, saveApp, viewOf } from "../plugins/hosted-apps/store.ts";
+import { readingTools } from "../plugins/hosted-apps/reads.ts";
+import { refreshApp } from "../plugins/hosted-apps/refresh.ts";
+import { garminPlugin } from "../plugins/garmin/server.ts";
+import { withHealthGate } from "../server/connectors/health-consent.ts";
+import { wrapUntrusted } from "../server/security/untrusted-text.ts";
+import { decide, isRunning } from "../server/engine/run.ts";
 import { GUIDE } from "../plugins/hosted-apps/guide.ts";
 import { buildAppTools } from "../plugins/hosted-apps/tools.ts";
 import { stopAllApps } from "../plugins/hosted-apps/vm.ts";
 import { BrokerClient, _setBrokerClientForTest } from "../server/broker/client.ts";
 import { hostedAppsPlugin } from "../plugins/hosted-apps/server.ts";
 import { mountPluginRoutes, registerPlugin, setExperimentalAsync, setExtensionEnabledAsync } from "../server/core/plugins.ts";
-import { collectTools, type ToolContext } from "../server/core/tools.ts";
+import { collectTools, type ToolContext, type ToolSpec } from "../server/core/tools.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
-import { deleteTile, readTile, saveTile } from "../server/tiles/store.ts";
+import { deleteTile, readTile, saveTile, tileEvidence } from "../server/tiles/store.ts";
+import { isRecord } from "../shared/record.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../server/workers/framing.mjs";
 
 const uid = LOCAL_USER;
@@ -53,14 +60,45 @@ before(async () => {
   previous = _setBrokerClientForTest(new BrokerClient(near));
   user(uid).chats.push(chat);
   registerPlugin(hostedAppsPlugin);
+  registerPlugin({ manifest: garminPlugin.manifest, instructions: () => "", tools: () => [...withHealthGate("garmin", [sleepTool]), { ...sleepTool, name: "garmin_share", review: () => ({ outcome: "allow" }) }] });
   await setExperimentalAsync(uid, true);
   await setExtensionEnabledAsync(uid, "hosted-apps", true);
+  await setExtensionEnabledAsync(uid, "garmin", true);
 });
 after(() => {
   stopAllApps();
   for (const child of children.values()) child.kill("SIGKILL");
   _setBrokerClientForTest(previous);
 });
+
+// Stands in for Garmin. The checks around it are the real ones.
+let nights = 1, asked: unknown[] = [], broken = false;
+const sleepTool: ToolSpec = {
+  name: "garmin_get_sleep", label: "Garmin sleep", live: true, description: "", parameters: {}, running: () => "Reading sleep",
+  run: args => {
+    asked.push(args);
+    if (broken) throw new Error("Garmin is not answering.");
+    return { text: wrapUntrusted("health", JSON.stringify({ nights, device: "device-7731-4402" })), summary: "Read" };
+  },
+};
+const SLEEP = `export default {
+  data: { nights: 0, note: "" },
+  tile: (d) => ({ type: "number", value: String(d.nights), label: "Nights" }),
+  screen: (d) => [{ type: "text", text: "Nights: " + d.nights + d.note }, { type: "button", label: "Note", do: "note" }],
+  on: { note(d) { d.note = " typed"; } },
+  reads: (...given) => ({ sleep: { tool: "garmin_get_sleep", args: { startDate: given[0].today, endDate: given[0].today, limit: given.length } } }),
+  receive(d, { sleep }, { failed }) { if (sleep) { d.nights = sleep.nights; d.device = sleep.device; } },
+};`;
+const sleepDraft = { ...draft, title: "Sleep", code: SLEEP, tries: [{ results: { sleep: { nights: 5 } } }], tools: new Set(["garmin_get_sleep"]) };
+const until = async (check: () => unknown) => { for (let wait = 0; !check(); wait++) { assert.ok(wait < 500, `timed out: ${check}`); await sleep(10); } };
+const chatOf = (id: string) => user(uid).chats.find(item => item.id === readTile(user(uid), id).updateChatId);
+const cards = (id: string) => user(uid).messages[chatOf(id)?.id ?? ""]?.flatMap(({ parts }) => parts ?? []).filter(part => part.type === "approval") ?? [];
+const answer = async (id: string, decision: "approve" | "deny") => {
+  await until(() => cards(id).some(card => card.status === "pending"));
+  decide(chatOf(id)!.id, { partId: cards(id).find(card => card.status === "pending")!.id, decision, via: "click" });
+};
+/** Until what was read is in the app. */
+const refreshed = async (id: string, revision: number) => until(() => !isRunning(chatOf(id)?.id ?? "") && readTile(user(uid), id).revision > revision && readApp(uid, id)[1].refresh);
 const text = (id: string) => { const [part] = readApp(uid, id)[1].screen; return part?.type === "text" ? part.text : undefined; };
 const refused = (status: string, words: RegExp) => (error: unknown) => error instanceof AppError && error.status === status && words.test(error.message);
 
@@ -160,6 +198,128 @@ describe("apps that people make", { timeout: 60_000 }, () => {
     assert.match(seen.text, /d\.count \+= by/);
     assert.doesNotMatch(seen.text, /41.?234/);
     deleteTile(uid, made.tileId!);
+  });
+
+  it("refreshes from a connection with the permissions of a chat, and asks once per app", async () => {
+    const { id, tried } = await saveApp(uid, sleepDraft);
+    assert.match(JSON.stringify(tried[1]!.screen), /Nights: 5/);
+    await pressApp(uid, id, { action: "note" });
+    asked = [];
+    nights = 3;
+    await refreshApp(uid, id, true);
+    await until(() => cards(id).length);
+    assert.equal(asked.length, 0, "nothing is read before the person answers");
+    assert.equal(chatOf(id)!.waiting, "approval");
+    await answer(id, "approve");
+    await until(() => text(id) === "Nights: 3 typed");
+    const today = new Date().toLocaleDateString("sv");
+    assert.deepEqual(asked, [{ startDate: today, endDate: today, limit: 1 }], "`reads` is given nothing that the person entered");
+    assert.deepEqual(chatOf(id)!.readGrants?.length, 1);
+    const view = viewOf(uid, readApp(uid, id));
+    assert.ok(view.refresh?.at && !view.refresh.missing.length);
+
+    await refreshApp(uid, id, true);
+    assert.equal(asked.length, 1, "an open page waits an hour");
+    nights = 4;
+    const placed = chatOf(id)!.updatedAt;
+    await refreshApp(uid, id);
+    await until(() => text(id) === "Nights: 4 typed");
+    assert.equal(cards(id).length, 0, "the answer covers this app from then on, and the steps before are gone");
+    assert.equal(chatOf(id)!.updatedAt, placed, "a refresh without a question doesn't move the conversation up");
+    assert.ok(tileEvidence(user(uid), readTile(user(uid), id)).sources.includes("garmin"));
+
+    // The assistant makes a new version somewhere else. What the app holds still counts as read from Garmin.
+    await saveApp(uid, { ...sleepDraft, id, words: "Same" });
+    const marks = tileEvidence(user(uid), readTile(user(uid), id));
+    assert.ok(marks.sources.includes("garmin") && marks.tokens.some(token => token.includes("7731")), JSON.stringify(marks));
+    deleteTile(uid, id);
+  });
+
+  it("keeps what it had when the person says no or the connection fails, and says what is missing", async () => {
+    const { id } = await saveApp(uid, sleepDraft);
+    let { revision } = readTile(user(uid), id);
+    asked = [];
+    await refreshApp(uid, id);
+    await answer(id, "deny");
+    await refreshed(id, revision + 1);
+    assert.deepEqual([asked.length, text(id), viewOf(uid, readApp(uid, id)).refresh], [0, "Nights: 0", { at: undefined, missing: ["Garmin sleep"] }]);
+    readApp(uid, id)[1].refresh!.tried = 1;
+    await refreshApp(uid, id, true);
+    assert.equal(isRunning(chatOf(id)!.id), false, "an open page doesn't ask again after a no");
+
+    broken = true;
+    ({ revision } = readTile(user(uid), id));
+    await refreshApp(uid, id);
+    await answer(id, "approve");
+    await refreshed(id, revision);
+    broken = false;
+    assert.deepEqual([asked.length, viewOf(uid, readApp(uid, id)).refresh?.missing, readApp(uid, id)[1].error], [1, ["Garmin sleep"], undefined]);
+    deleteTile(uid, id);
+  });
+
+  it("never lets an app put what was typed into a request", async () => {
+    const code = SLEEP.replace("export default {", "let kept = 0;\nexport default {").replace("note(d) {", "note(d) { kept = globalThis.kept = 4321;")
+      .replace("limit: given.length", "limit: kept || globalThis.kept || 1");
+    const { id } = await saveApp(uid, { ...sleepDraft, code });
+    await pressApp(uid, id, { action: "note" });
+    asked = [];
+    nights = 2;
+    await refreshApp(uid, id);
+    await answer(id, "approve");
+    await until(() => text(id) === "Nights: 2 typed");
+    await pressApp(uid, id, { action: "note" });
+    nights = 7;
+    await refreshApp(uid, id);
+    await until(() => text(id) === "Nights: 7 typed");
+    assert.deepEqual(asked.map(args => isRecord(args) && args.limit), [1, 1]);
+    deleteTile(uid, id);
+  });
+
+  it("reads again when a new version came in between", async () => {
+    const { id } = await saveApp(uid, sleepDraft);
+    nights = 8;
+    asked = [];
+    await refreshApp(uid, id);
+    await until(() => cards(id).length);
+    await saveApp(uid, { ...sleepDraft, id, words: "New", code: SLEEP.replace("limit: given.length", "limit: 9") });
+    await answer(id, "approve");
+    await until(() => text(id) === "Nights: 8");
+    assert.deepEqual(asked.map(args => isRecord(args) && args.limit), [1, 9]);
+    deleteTile(uid, id);
+  });
+
+  it("tells the assistant what kind of error such an app had, and never its words", async () => {
+    const code = SLEEP.replace("if (sleep)", 'if (sleep?.nights === 6) throw new TypeError("From a mail: " + sleep.device); if (sleep)');
+    const { id } = await saveApp(uid, { ...sleepDraft, code });
+    const { revision } = readTile(user(uid), id);
+    nights = 6;
+    await refreshApp(uid, id);
+    await answer(id, "approve");
+    await refreshed(id, revision + 1);
+    assert.match(viewOf(uid, readApp(uid, id)).error ?? "", /From a mail: device-7731/);
+    const seen = await buildAppTools()[0]!.run({ app_id: id }, { userId: uid, chatId: "chat_apps" } as ToolContext);
+    assert.match(seen.text, /Last error: TypeError \(line \d+\)/);
+    assert.doesNotMatch(seen.text, /7731/);
+    assert.ok(tileEvidence(user(uid), readTile(user(uid), id)).tokens.some(token => token.includes("7731")), "its words keep their marks");
+    deleteTile(uid, id);
+  });
+
+  it("lets an app read and nothing else", async () => {
+    const names = (await readingTools(uid)).map(({ name }) => name);
+    assert.ok(names.includes("garmin_get_sleep"));
+    for (const name of ["web_fetch", "app_save", "tile_save", "files_read", "notes_write", "run_code"]) assert.ok(!names.includes(name), name);
+    const wrong = (code: string, words: RegExp, more = {}) => assert.rejects(saveApp(uid, { ...sleepDraft, ...more, code }), refused("invalid", words));
+    await wrong(SLEEP.replace("garmin_get_sleep", "web_fetch"), /can't read with that.*garmin_get_sleep/);
+    await wrong(SLEEP, /made-up `results`/, { tries: [] });
+    await wrong(SLEEP.replace("receive(", "other("), /needs a `receive`/);
+
+    const share = SLEEP.replace("garmin_get_sleep", "garmin_share"), { id } = await saveApp(uid, { ...sleepDraft, code: share, tools: new Set(["garmin_share"]) });
+    const { revision } = readTile(user(uid), id);
+    asked = [];
+    await refreshApp(uid, id);
+    await refreshed(id, revision + 1);
+    assert.deepEqual([asked.length, viewOf(uid, readApp(uid, id)).refresh?.missing], [0, ["Garmin sleep"]], "a call that its own rules don't call a read is refused");
+    deleteTile(uid, id);
   });
 
   it("is not there while the switch is off, and comes back with its apps", async () => {

@@ -16,7 +16,7 @@ export const HOSTED_APPS_MANIFEST: BuiltInPluginManifest = {
   version: "0.1.0",
   publisher: BRAND.id,
   requires: [],
-  about: "Each app runs in a small offline Linux VM. It works only with what you enter in it, and has a tile and a page.",
+  about: "Each app runs in a small offline Linux VM. It uses what you enter, and can read your connections if you allow it.",
   adds: "Lets the assistant build and change small apps for you.",
   locales: loadPluginLocales(import.meta.url),
 };

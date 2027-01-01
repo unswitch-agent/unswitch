@@ -4,7 +4,7 @@ import { interpolate } from "@shared/i18n";
 import { useLocale } from "@/lib/i18n";
 
 const en = {
-  lead: "Small apps you describe and Unswitch builds. They work only with what you enter.",
+  lead: "Small apps you describe and Unswitch builds. They use what you enter, and can read your connections if you allow it.",
   ask: "What should the app do?",
   example: "Count how much water I drink each day",
   make: "Build it",
@@ -31,10 +31,14 @@ const en = {
   removeBody: "The app and everything entered in it will be deleted.",
   starting: "Starting…",
   choose: "Choose…",
+  missing: "Could not read {names}",
+  why: "See what happened",
+  asks: "This app wants to read from a connection.",
+  answer: "See the question",
 };
 type Words = Record<keyof typeof en, string>;
 const ptBR: Words = {
-  lead: "Pequenos apps que você descreve e o Unswitch cria. Eles usam só o que você digita neles.",
+  lead: "Pequenos apps que você descreve e o Unswitch cria. Eles usam o que você digita e podem ler suas conexões, se você permitir.",
   ask: "O que o app deve fazer?",
   example: "Contar quanta água eu bebo por dia",
   make: "Criar",
@@ -61,9 +65,13 @@ const ptBR: Words = {
   removeBody: "O app e tudo o que foi digitado nele serão excluídos.",
   starting: "Iniciando…",
   choose: "Escolha…",
+  missing: "Não foi possível ler {names}",
+  why: "Ver o que houve",
+  asks: "Este app quer ler uma das suas conexões.",
+  answer: "Ver a pergunta",
 };
 const bg: Words = {
-  lead: "Малки приложения, които вие описвате, а Unswitch създава. Работят само с това, което въвеждате.",
+  lead: "Малки приложения, които вие описвате, а Unswitch създава. Използват това, което въвеждате, и могат да четат връзките ви, ако разрешите.",
   ask: "Какво да прави приложението?",
   example: "Да брои колко вода пия всеки ден",
   make: "Създаване",
@@ -90,9 +98,13 @@ const bg: Words = {
   removeBody: "Приложението и всичко въведено в него ще се изтрият.",
   starting: "Стартиране…",
   choose: "Изберете…",
+  missing: "Не може да се прочете: {names}",
+  why: "Вижте какво стана",
+  asks: "Това приложение иска да чете от ваша връзка.",
+  answer: "Вижте въпроса",
 };
 const fr: Words = {
-  lead: "De petites applis que vous décrivez et qu’Unswitch crée. Elles n’utilisent que ce que vous y saisissez.",
+  lead: "De petites applis que vous décrivez et qu’Unswitch crée. Elles utilisent vos saisies et peuvent lire vos connexions, si vous l’autorisez.",
   ask: "Que doit faire l’appli ?",
   example: "Compter l’eau que je bois chaque jour",
   make: "Créer",
@@ -119,9 +131,13 @@ const fr: Words = {
   removeBody: "L’appli et tout ce qui y a été saisi seront supprimés.",
   starting: "Démarrage…",
   choose: "Choisir…",
+  missing: "Lecture impossible : {names}",
+  why: "Voir ce qui s’est passé",
+  asks: "Cette appli veut lire l’une de vos connexions.",
+  answer: "Voir la question",
 };
 const de: Words = {
-  lead: "Kleine Apps, die Sie beschreiben und Unswitch baut. Sie arbeiten nur mit dem, was Sie eingeben.",
+  lead: "Kleine Apps, die Sie beschreiben und Unswitch baut. Sie nutzen Ihre Eingaben und können Ihre Verbindungen lesen, wenn Sie es erlauben.",
   ask: "Was soll die App tun?",
   example: "Zählen, wie viel Wasser ich am Tag trinke",
   make: "Bauen",
@@ -148,9 +164,13 @@ const de: Words = {
   removeBody: "Die App und alles, was darin eingegeben wurde, wird gelöscht.",
   starting: "Wird gestartet…",
   choose: "Auswählen…",
+  missing: "Nicht gelesen: {names}",
+  why: "Ansehen, was passiert ist",
+  asks: "Diese App möchte aus einer Verbindung lesen.",
+  answer: "Zur Frage",
 };
 const it: Words = {
-  lead: "Piccole app che descrivi e che Unswitch crea. Usano solo ciò che inserisci.",
+  lead: "Piccole app che descrivi e che Unswitch crea. Usano ciò che inserisci e possono leggere le tue connessioni, se lo permetti.",
   ask: "Che cosa deve fare l’app?",
   example: "Contare quanta acqua bevo ogni giorno",
   make: "Crea",
@@ -177,9 +197,13 @@ const it: Words = {
   removeBody: "L’app e tutto ciò che vi è stato inserito verranno eliminati.",
   starting: "Avvio…",
   choose: "Scegli…",
+  missing: "Impossibile leggere {names}",
+  why: "Vedi cosa è successo",
+  asks: "Questa app vuole leggere una delle tue connessioni.",
+  answer: "Vedi la domanda",
 };
 const es: Words = {
-  lead: "Pequeñas apps que describes y que Unswitch crea. Solo usan lo que escribes en ellas.",
+  lead: "Pequeñas apps que describes y que Unswitch crea. Usan lo que escribes y pueden leer tus conexiones, si lo permites.",
   ask: "¿Qué debe hacer la app?",
   example: "Contar cuánta agua bebo cada día",
   make: "Crear",
@@ -206,6 +230,10 @@ const es: Words = {
   removeBody: "Se borrarán la app y todo lo que se escribió en ella.",
   starting: "Iniciando…",
   choose: "Elige…",
+  missing: "No se pudo leer {names}",
+  why: "Ver qué pasó",
+  asks: "Esta app quiere leer una de tus conexiones.",
+  answer: "Ver la pregunta",
 };
 const WORDS: Record<Locale, Words> = { en, "pt-BR": ptBR, bg, fr, de, it, es };
 

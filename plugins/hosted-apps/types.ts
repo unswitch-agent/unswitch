@@ -49,6 +49,8 @@ export interface AppView {
   /** The screen is the last one that worked, and this is what went wrong since. */
   error?: string;
   paused?: true;
+  /** Only for an app that reads from connections: when it last got something, and what it could not read then. */
+  refresh?: { at?: number; missing: string[] };
   /** Newest first. The first one is in use. */
   versions: AppVersion[];
 }

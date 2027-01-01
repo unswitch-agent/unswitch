@@ -36,6 +36,7 @@ import { canBecomeSkill } from "../../shared/saved-skills.ts";
 import { checkedDraftDigest } from "./validators.ts";
 import { admitAutomation, usdToMicros } from "./budget.ts";
 import { classifyTaskLocally, recordRouteTrialOutcome, selectPermittedRoute, routeCandidates } from "./routing.ts";
+import type { ToolSpec } from "../core/tools.ts";
 import { toolsFor } from "../tools/resolve.ts";
 import { closeGuest } from "./guest-session.ts";
 import { codeSession } from "./code-session.ts";
@@ -856,6 +857,39 @@ async function executeTurn(
       .catch((err) => console.warn("[memory] note-taking skipped:", scrubLogMessage(err)));
   }
   return session.current;
+}
+
+/**
+ * Lets the app itself use tools in a chat, without a model. Each call goes through the same checks and cards as one
+ * from the assistant. The answer is undefined when the chat was busy, or when its turn could not be saved.
+ */
+export async function runWithoutModel(
+  userId: string, chat: Chat, { name, specs, work }: { name: string; specs: ToolSpec[]; work: (session: RunSession) => Promise<void> },
+): Promise<RunSession | undefined> {
+  if (isResetting() || liveChatReserved(chat.id) || runs.has(chat.id)) return undefined;
+  const turn: StartedTurn = {};
+  try {
+    return await withChatDispatch(chat.id, async () => {
+      const session = new RunSession(userId, chat, { provider: "none", id: "none", name }, specs, { quiet: true });
+      let resolveDone = () => {};
+      const done = new Promise<void>(resolve => { resolveDone = resolve; });
+      const run = turn.run = { userId, session, done, resolveDone };
+      runs.set(chat.id, run);
+      session.begin();
+      try { await raceWithStop(session, work(session)); } catch (error) {
+        if (!session.stopped) throw error;
+      } finally {
+        if (runs.get(chat.id) === run) runs.delete(chat.id);
+        notifyPluginsRunEnd(chat.id);
+        resolveDone();
+      }
+      session.finish(session.stopped ? "stopped" : "done");
+      return session;
+    });
+  } catch (error) {
+    failTurn(turn.run, userId, chat, error);
+    return undefined;
+  }
 }
 
 /** Run exactly one model-authored proposal. Its screenshot and task prompt never enter user history. */

@@ -52,24 +52,30 @@ export function updateTileNow(userId: string, id: string, first?: string): Saved
   const text = first ?? tileRequest(tile, locale);
   const task = first ? undefined : scheduleForTile(tile.id, state.schedules);
   if (task && !task.needsImportReview) return saveTile(userId, tile.id, { by: "person", updateChatId: runScheduledTaskNow(userId, task.id, { manual: true }).chat.id });
-  const evidence = tileEvidence(state, tile);
-  const written = tile.instructionsAfterReading;
-  const now = Date.now();
-  const chat: Chat = {
-    id: newId("chat"), title: tileName(tile, locale), projectId: null, model: null, pinned: false, memoryPaused: false,
-    createdAt: now, updatedAt: now, preview: "", running: false, waiting: null,
-    // Instructions written after reading something keep the limits of the conversation they came from.
-    untrustedContentRead: written?.untrusted === true,
-    privateSources: written?.private ? evidence.sources.slice() : [],
-    ...(written?.private ? { modelMetadataSources: evidence.metadata.slice() } : {}),
-  };
-  if (written?.private) (state.disclosureEvidence ??= {})[chat.id] = { tokens: evidence.tokens.map(token => [token, null]), results: [], overflow: evidence.incomplete, incomplete: evidence.incomplete };
-  state.chats.unshift(chat);
-  state.messages[chat.id] = [];
-  state.transcripts[chat.id] = [];
-  emit(userId, { type: "chat.upsert", chat: { ...chat } });
+  // Instructions written after reading something keep the limits of the conversation they came from.
+  const chat = chatForTile(userId, tile, tile.instructionsAfterReading);
   const next = saveTile(userId, tile.id, { by: "person", updateChatId: chat.id });
   const started = sendMessage(userId, chat.id, { text });
   if (!started.ok) throw new TileError("invalid", started.error);
   return next;
+}
+
+/** A conversation that fills a tile. `after` says what the tile's words were written after reading, and the conversation starts with the same limits. */
+export function chatForTile(userId: string, tile: SavedTile, after?: SavedTile["instructionsAfterReading"]): Chat {
+  const state = user(userId), { locale } = state.settings;
+  const evidence = tileEvidence(state, tile);
+  const now = Date.now();
+  const chat: Chat = {
+    id: newId("chat"), title: tileName(tile, locale), projectId: null, model: null, pinned: false, memoryPaused: false,
+    createdAt: now, updatedAt: now, preview: "", running: false, waiting: null,
+    untrustedContentRead: after?.untrusted === true,
+    privateSources: after?.private ? evidence.sources.slice() : [],
+    ...(after?.private ? { modelMetadataSources: evidence.metadata.slice() } : {}),
+  };
+  if (after?.private) (state.disclosureEvidence ??= {})[chat.id] = { tokens: evidence.tokens.map(token => [token, null]), results: [], overflow: evidence.incomplete, incomplete: evidence.incomplete };
+  state.chats.unshift(chat);
+  state.messages[chat.id] = [];
+  state.transcripts[chat.id] = [];
+  emit(userId, { type: "chat.upsert", chat: { ...chat } });
+  return chat;
 }

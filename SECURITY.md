@@ -239,6 +239,7 @@ The assistant can make, fill and arrange [tiles](server/tiles/tools.ts) without 
 - A scheduled run can only change the contents of the tiles its task names.
 - Outside channels and Live delegation don't get the tile tools. The tools say what a Calendar, Inbox or Tasks page is for, never what is on it.
 - The readable export leaves tiles out.
+- An [app](plugins/hosted-apps/README.md) (an experiment) can only refresh data through the assistant's reading tools. Each call goes through `RunSession.gate()` in a conversation of the app's own, with the same permissions and cards. The app's code runs offline and never receives a connection.
 
 #### Review cards and standing grants
 

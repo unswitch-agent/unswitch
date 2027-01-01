@@ -265,6 +265,8 @@ export interface RunSessionOptions {
   promptContentOverride?: string;
   /** Optional server-internal callback fired when this run pauses/resumes on any approval or connect card (used by Live Desktop delegation). */
   onPromptWaiting?: LivePromptListener;
+  /** The app started this by itself. The chat keeps its place in the list unless the person was asked something. */
+  quiet?: boolean;
   /** Server-owned proposal, with no user intent or prior conversation in the delegated model input. */
   liveDelegation?: { task: string };
   /** Strictly narrowing isolation for untrusted external triggers (e.g., Telebee inbound). Can only remove tools and ambient context. */
@@ -372,6 +374,7 @@ export class RunSession {
   private userWaitMs = 0;
   private userWaitListeners = new Set<(waiting: boolean) => void>();
   private readonly onPromptWaiting?: LivePromptListener;
+  private readonly quiet: boolean;
 
   get info(): ModelInfo { return this.activeModel; }
 
@@ -419,6 +422,7 @@ export class RunSession {
       if (this.task) this.taskRevision = permissionRevision(this.task);
     }
     this.onPromptWaiting = options.onPromptWaiting;
+    this.quiet = options.quiet === true;
     this.privateSources = new Set(chat.privateSources ?? []);
     this.modelMetadataSources = new Set(chat.modelMetadataSources ?? []);
     const retained = this.state.disclosureEvidence?.[chat.id];
@@ -1040,7 +1044,16 @@ export class RunSession {
     if (!this.isLive()) return;
     this.list.push(this.current);
     emit(this.userId, { type: "message.upsert", chatId: this.chatId, message: this.current });
-    touchChat(this.userId, this.chat, { running: true, waiting: null, updatedAt: Date.now() });
+    touchChat(this.userId, this.chat, { running: true, waiting: null, ...this.changedAt() });
+  }
+
+  /** Whether this turn showed the person a card. */
+  get asked(): boolean {
+    return this.cardsShown > 0;
+  }
+
+  private changedAt(): { updatedAt?: number } {
+    return this.quiet && !this.asked ? {} : { updatedAt: Date.now() };
   }
 
   /** Start a new answer after steering or an approved model change, preserving prior attribution. */
@@ -3308,7 +3321,7 @@ export class RunSession {
     touchChat(this.userId, this.chat, {
       running: false,
       waiting: null,
-      updatedAt: Date.now(),
+      ...this.changedAt(),
       preview: (lastText?.text ?? this.chat.preview).replace(/[#*_`>|-]/g, "").replace(/\s+/g, " ").trim().slice(0, 120),
     });
   }
