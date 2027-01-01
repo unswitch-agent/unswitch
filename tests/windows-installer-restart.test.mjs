@@ -132,7 +132,7 @@ $X64 = [System.Runtime.InteropServices.Architecture]::X64
 });
 
 test("install.ps1 removes its own failed import, also when nothing in it can start, and never a profile", { skip: !hasPowerShell }, () => {
-  const remove = installer.slice(installer.indexOf("function Remove-FailedWslImport"), installer.indexOf("$assetStage = ''"));
+  const remove = installer.slice(installer.indexOf("function Remove-FailedWslImport"), installer.indexOf("# After a restart, Windows starts this copy"));
   const rollback = installer.match(/^    \} catch \{\r?\n        # Only roll back a verified import[\s\S]+?^    \}/m)[0];
   function run({ created = true, rootfs = "", repo = "", keys = false, probe = 1, unregister = 0 } = {}) {
     return execFileSync(ps, ["-NoProfile", "-NonInteractive", "-Command", `
