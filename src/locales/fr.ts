@@ -3244,7 +3244,7 @@ export const fr = {
   "start.kinds.own": "Intégrées",
   "connections.why.imapMail": "Gratuit et privé : le courrier circule directement entre cet ordinateur et votre fournisseur. Gmail exige un mot de passe d’app.",
   "connections.why.macCalendar": "Gratuit et privé : lit ce que Calendrier d’Apple contient déjà sur ce Mac, y compris les agendas Google et Outlook.",
-  "connections.why.caldavCalendar": "Gratuit et privé : va directement au serveur de votre agenda. Fonctionne avec Google, Outlook, iCloud et d’autres.",
+  "connections.why.icloudCalendar": "Gratuit et privé : va directement à vos agendas iCloud. Il vous faut un mot de passe pour application d’Apple.",
   "pages.showHere": "Afficher ici",
   "pages.showAll": "Tout afficher ({count})",
   "pages.showAgain": "Afficher à nouveau",

@@ -2492,7 +2492,7 @@ export const later = {
   "start.kinds.own": "Built in",
   "connections.why.imapMail": "Free and private: mail goes straight between this computer and your provider. Gmail needs an app password.",
   "connections.why.macCalendar": "Free and private: reads what Apple Calendar on this Mac already has, including Google and Outlook calendars.",
-  "connections.why.caldavCalendar": "Free and private: goes straight to your calendar’s own server. Works with Google, Outlook, iCloud and others.",
+  "connections.why.icloudCalendar": "Free and private: goes straight to your iCloud calendars. You need an app-specific password from Apple.",
   "pages.showHere": "Show here",
   "pages.showAll": "Show all {count}",
   "pages.showAgain": "Show it again",

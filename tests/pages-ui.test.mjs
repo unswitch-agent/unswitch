@@ -55,7 +55,7 @@ beforeEach(() => window.localStorage.clear());
 
 describe("the Calendar page", () => {
   it("offers what is free and private first when nothing is connected", async t => {
-    for (const [mac, first] of [[true, "Mac Calendar"], [false, "CalDAV"]]) await t.test(first, async t => {
+    for (const [mac, first] of [[true, "Mac Calendar"], [false, "iCloud Calendar"]]) await t.test(first, async t => {
       const { refresh } = await calendar(t, { mac, connections: connections() });
       await until(() => all("#main li").some(row => row.textContent.includes("Recommended")) && !!named("Connect Mac Calendar") === mac, "the choices settled");
       const rows = all("#main li").filter(row => row.textContent.endsWith("Connect"));
@@ -63,9 +63,17 @@ describe("the Calendar page", () => {
       assert.equal(rows.filter(row => row.textContent.includes("Recommended")).length, 1);
       assert.match(rows.at(-1).textContent, /^Outlook/);
       await press(`Connect ${first}`);
-      assert.equal(app.getState().connectApp, mac ? "mac-calendar" : "caldav-calendar");
+      assert.equal(app.getState().connectApp, mac ? "mac-calendar" : "icloud-calendar");
       assert.equal(refresh.mock.callCount(), 0, "nothing to read yet");
     });
+  });
+
+  it("offers CalDAV without recommending it, even when it comes first", async t => {
+    await calendar(t, { mac: false, connections: connections().map(conn => conn.app === "icloud-calendar" ? { ...conn, uninstalled: true } : conn) });
+    await until(() => named("Connect CalDAV") && !named("Connect Mac Calendar"), "the choices settled");
+    const rows = all("#main li").filter(row => row.textContent.endsWith("Connect"));
+    assert.match(rows[0].textContent, /^CalDAV/);
+    assert.doesNotMatch(main(), /Recommended/);
   });
 
   it("offers the calendars that are connected already, and reads one only after the person says to show it", async t => {
@@ -1712,8 +1720,8 @@ describe("setup", () => {
     await act(async () => wait(10));
     return all("li").filter(row => row.textContent.endsWith("Connect")).map(row => row.textContent);
   };
-  it("recommends IMAP for mail, and Mac Calendar or CalDAV for the calendar", async t => {
-    for (const [name, mac, first, last] of [["email", true, "IMAP / SMTP", "Outlook"], ["calendar", true, "Mac Calendar", "Outlook"], ["calendar", false, "CalDAV", "Outlook"]]) {
+  it("recommends IMAP for mail, and Mac Calendar or iCloud for the calendar", async t => {
+    for (const [name, mac, first, last] of [["email", true, "IMAP / SMTP", "Outlook"], ["calendar", true, "Mac Calendar", "Outlook"], ["calendar", false, "iCloud Calendar", "Outlook"]]) {
       await t.test(`${name}, ${mac ? "on" : "off"} a Mac`, async t => {
         const rows = await step(t, name, mac);
         assert.ok(rows[0].startsWith(`${first}Recommended`), rows[0]);
