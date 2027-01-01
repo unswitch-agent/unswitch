@@ -343,6 +343,13 @@ it("renders stage/hint ErrorNote links, ScheduleApprovalNote in MessageView, pt-
     });
     assert.equal(retriedChatId, "chat-sched-timeout");
 
+    // Once something else was asked in the task's chat, that is what runs again, as a chat message.
+    const asked = { [startupErrorMessage.chatId]: [{ role: "user" }, { role: "assistant" }, { role: "user" }, startupErrorMessage] };
+    await act(async () => { useApp.setState({ messages: asked }); });
+    const labels = [...document.querySelectorAll('[role="alert"] button')].map((b) => b.textContent?.trim());
+    assert.deepEqual(labels, [en["common.tryAgain"]]);
+    await act(async () => { useApp.setState({ messages: {} }); });
+
     // Folder pin wait inside MemoryRouter + pt-BR locale
     const folderMessage = {
       id: "msg-folder-wait",

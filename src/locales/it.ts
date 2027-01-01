@@ -4035,6 +4035,7 @@ export const it = {
   "schedules.edits.blocked": "Le modifiche sono bloccate.",
   "schedules.edits.unconfirmed": "Le modifiche di routine restano in pausa finché non le confermi in Modifiche, nei dettagli dell’app.",
   "schedules.unconfirmed": "In pausa finché non confermi. Scegli Consenti sempre qui, o sulla scheda dopo Esegui ora.",
+  "schedules.unconfirmedAllow": "In pausa finché non confermi Consenti sempre per gli account collegati ora.",
   "schedules.savedPermissions": "Anche i permessi salvati in chat valgono qui.",
   "schedules.noPermission": "Pronto. Le esecuzioni automatiche vanno in pausa solo se una modifica richiede la tua verifica.",
   "schedules.folderRules": "Ogni cartella ha la sua regola in Cartelle condivise.",

@@ -4,6 +4,9 @@
 
 - **Settings → Experimental** is a new place for early ideas. It is off by default. Turn on **Show experiments** to see what there is to try, and choose each one yourself. Experiments may change or disappear in any update.
 - **Start when you log in** now works on Windows and Linux. Turn it on in **Settings → This computer** and confirm on that computer, or run `unswitch autostart on` on Linux. On a Mac, use Login Items in System Settings.
+- **Messages in a scheduled task's chat** now follow your chat permissions, as the guide already said. They no longer use what you allowed for the task alone, and they don't change the task's status. **Try again** repeats only that message.
+- **Run manually now** in a task's chat uses the permissions and web addresses that the task has now. If the task was deleted, or its instructions or project changed, Unswitch says so and runs nothing.
+- **Scheduled task access stays off when you turn it off**, even if saving fails at that moment. If you connect another account after choosing **Always allow**, the row now says that runs pause, and has a **Confirm** button.
 - **Computer Use: final steps are confirmed on the computer.** When Unswitch detects that a click or key would send, delete, pay or publish something in another app, only a click on that computer now approves it. A paired phone shows the request and can decline it. Other approvals still work on the phone.
 - **Live Desktop keeps its questions to itself.** When a task that Live handed on needs a permission, only the tab that started Live shows what it is about and can answer. Sound and screen sharing pause meanwhile. Other tabs and phones only see that something waits.
 

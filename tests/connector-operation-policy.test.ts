@@ -2052,6 +2052,8 @@ it("skips sensitivity review under Always trust while preserving send approvals,
   const directSent: unknown[] = [];
   t.mock.method(broker.client, "call", async (method: string, params: { input: string }) => {
     if (method === "disclosure.assess") return "high";
+    // A card that waits also tells the phones, which is not a mail transfer.
+    if (method === "alerts.tellPhones") return "none";
     directSent.push(params);
     assert.fail("A refused mail transfer reached the provider");
   });

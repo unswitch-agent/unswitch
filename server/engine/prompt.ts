@@ -99,9 +99,9 @@ export interface NotesInMind {
 }
 
 /** The notes to put in front of the model for this request. Empty when memory is off or paused for the chat. */
-export async function notesFor(state: UserState, userId: string, chat: Chat, request: string, unattended?: boolean): Promise<NotesInMind> {
+export async function notesFor(state: UserState, userId: string, chat: Chat, request: string, scheduled = isScheduledRun(chat)): Promise<NotesInMind> {
   if (chat.todayRunId && !liveTodayScope(state, chat)?.memory) return { always: [], relevant: [] };
-  if (!state.settings.memoryEnabled || chat.memoryPaused || (isScheduledRun(chat, unattended) && !canScheduleConnector(state, "memory"))) return { always: [], relevant: [] };
+  if (!state.settings.memoryEnabled || chat.memoryPaused || (scheduled && !canScheduleConnector(state, "memory"))) return { always: [], relevant: [] };
   return {
     always: alwaysNotes(userId, chat.projectId),
     relevant: await recallMemories(userId, request, chat.projectId, 8, { withoutAlways: true }),
@@ -118,6 +118,7 @@ export function buildSystemPrompt(
     externalChat?: boolean;
     restrictedExternal?: { notice: string };
     unattended?: boolean;
+    scheduled?: boolean;
     localModel?: boolean;
     ocrModel?: string;
     recordPrivate?: (source: string, evidence?: string) => void;
@@ -134,7 +135,7 @@ export function buildSystemPrompt(
   const lang = localeInfo(locale);
   const project = chat.projectId ? state.projects.find((p) => p.id === chat.projectId) : undefined;
   const personality: Personality = { ...state.personality, ...project?.personality };
-  const scheduled = isScheduledRun(chat, options.unattended);
+  const scheduled = options.scheduled ?? isScheduledRun(chat, options.unattended);
   const scope = chat.todayRunId ? liveTodayScope(state, chat) : undefined;
   if (chat.todayRunId && !scope) throw new Error(message(locale, "today.review"));
   const allowed = (id: string) => !scheduled || (canScheduleConnector(state, id) && (!scope || todayConnector(scope, id)));
@@ -481,7 +482,7 @@ export function buildSystemPrompt(
         "# This turn is a scheduled task",
         options.unattended
           ? "This task is running automatically in the background without live user interaction—no one is here to answer follow-up questions or confirm steps."
-          : "This conversation belongs to a scheduled task (started manually via Run now or continued in chat). Execute every requested step end-to-end rather than stopping partway through to ask for confirmation in text.",
+          : "This conversation belongs to a scheduled task (started manually with Run now, or run again from its chat). Execute every requested step end-to-end rather than stopping partway through to ask for confirmation in text.",
         "- Pursue and complete every step requested in the task prompt in this run, regardless of conversational style settings. Do not stop partway through to ask the user in text whether they really want to proceed, confirm an action (such as sending an email, sharing, or saving), or pause to suggest next steps.",
         options.unattended
           ? "- Call the required tools directly with your best draft. Never hesitate or self-censor out of caution about approvals: Unswitch enforces permissions automatically—allowed actions will execute, and any action or data transfer requiring human approval will stop the run cleanly and record what needed attention under Scheduled tasks."
@@ -552,7 +553,7 @@ export function buildTurnContext(
     browserProgress?: TurnRequest["browserProgress"];
     dock?: TurnRequest["dock"];
     screen?: TurnRequest["screen"];
-    unattended?: boolean;
+    scheduled?: boolean;
     relevantMemories?: readonly Memory[];
     suggestedSkills?: readonly { id: string; description: string; source: ExtensionSource }[];
     namedSkills?: readonly SavedSkill[];
@@ -561,7 +562,7 @@ export function buildTurnContext(
 ): TurnContextResult {
   const now = options.now ?? new Date();
   const locale = state.settings.locale;
-  const scheduled = isScheduledRun(chat, options.unattended);
+  const scheduled = options.scheduled ?? isScheduledRun(chat);
   const allowed = (id: string) => !scheduled || canScheduleConnector(state, id);
   const memoryOn = state.settings.memoryEnabled && !chat.memoryPaused && allowed("memory") &&
     (!chat.todayRunId || liveTodayScope(state, chat)?.memory);
@@ -647,6 +648,7 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
       externalChat: true,
       restrictedExternal: { notice: session.restrictedExternal.notice },
       unattended: session.unattended,
+      scheduled: session.scheduled,
       recordSections: (sections) => session.recordSystemSections(sections),
     });
     session.recordTurnContext("", []);
@@ -654,9 +656,9 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
   }
   // A skill may have been picked without typing anything. Its name then says what this is about.
   const topic = [session.skillName, request].filter(Boolean).join("\n");
-  const notes = await notesFor(state, userId, chat, topic, session.unattended);
+  const { scheduled } = session;
+  const notes = await notesFor(state, userId, chat, topic, scheduled);
   session.recordPromptMemories([...notes.always, ...notes.relevant]);
-  const scheduled = isScheduledRun(chat, session.unattended);
   const suggested = chat.todayRunId ? undefined : await suggestSkillsForTurn(userId, topic, { scheduled });
   // Someone else may write in an external chat, and nobody is there to answer in the others.
   const named = scheduled || session.externalChat || chat.externalOrigin || session.unattended || chat.todayRunId ? [] : skillsNamed(state.savedSkills, request);
@@ -668,6 +670,7 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
     ocrModel: localModel ? undefined : session.info.name,
     externalChat: session.externalChat,
     unattended: session.unattended,
+    scheduled,
     recordPrivate,
     recordMetadata: (text, owner) => session.recordPromptMetadata(text, owner),
     recordConnectedAccountId: id => session.recordConnectedAccountId(id),
@@ -678,7 +681,7 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
     browserProgress,
     dock,
     screen: voice ? screen : undefined,
-    unattended: session.unattended,
+    scheduled,
     relevantMemories: notes.relevant,
     suggestedSkills: suggested?.matches,
     namedSkills: named,

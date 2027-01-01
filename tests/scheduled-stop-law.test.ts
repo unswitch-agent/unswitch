@@ -9,6 +9,7 @@ import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { it, type TestContext } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { registerBuiltInPlugins, SERVER_PLUGINS } from "../plugins/index.ts";
 import { getBrokerClient, withProviderDispatch } from "../server/broker/client.ts";
 import { BrokerComposio } from "../server/broker/composio.ts";
@@ -365,9 +366,21 @@ it("a permission that covers a task covers it on every engine and however it was
   const step = async (session: RunSession) => { await session.callTool("step", tool, args); return null; };
   await run(task, step);
   const chatId = task.lastRunChatId!;
+  let cards = 0;
+  const answer = async (session: RunSession) => {
+    let ended = false;
+    const call = session.callTool("step", tool, args).finally(() => { ended = true; });
+    for (; !ended; await nextTurn()) {
+      const card = session.current.parts?.find(part => part.type === "approval" && part.status === "pending");
+      if (card && session.decide({ partId: card.id, decision: "approve", via: "click" })) cards++;
+    }
+    await call;
+    return null;
+  };
   for (const start of [() => sendMessage(uid, chatId, { text: "And the week before?" }), () => retry(uid, chatId)]) {
     sent = prompts.length = 0;
-    await run(task, step, () => assert.deepEqual(start(), { ok: true }));
+    await run(task, answer, () => assert.deepEqual(start(), { ok: true }));
+    assert.equal(cards, 1, "the app asks once, as in any other chat");
     assert.deepEqual([sent, prompts.length], [0, 1], "the vault asks the person");
   }
 });

@@ -6,7 +6,7 @@ import { withChatDispatch } from "../broker/client.ts";
 import { randomBytes } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { messagePlainText } from "../../shared/chat.ts";
+import { isFollowUp, messagePlainText } from "../../shared/chat.ts";
 import { MAX_ATTACHED_CHARS, MAX_ATTACHMENT_CHARS, MAX_ATTACHMENTS } from "../../shared/connector-files.ts";
 import { message, translator } from "../../shared/messages.ts";
 import { buildVoiceRedirectPrompt, summarizeCompletedDesktopSteps } from "../../shared/voice-barge-in.ts";
@@ -92,8 +92,8 @@ function notifyRunCompleted(info: RunCompletedInfo): void {
 
 // Only the scheduler owns admission for retries. It must reserve before any history
 // changes, and must be able to refuse without the engine swallowing the refusal.
-// It returns how to run the task's own prompt again under that task's permissions.
-type ChatRetryListener = (info: { userId: string; chatId: string }) => (<T>(work: () => T) => T) | undefined;
+// It is asked only when a chat's first request runs again, and returns how a task's own request runs under that task's permissions.
+type ChatRetryListener = (info: { userId: string; chatId: string }) => { approvedUrls?: string[]; run: <T>(work: () => T) => T } | undefined;
 let beforeRetry: ChatRetryListener | undefined;
 export function onChatRetry(listener: ChatRetryListener): void {
   beforeRetry = listener;
@@ -529,7 +529,8 @@ export function retry(userId: string, chatId: string, added: Pick<RunSessionOpti
   if (!lastUser) return { ok: false, status: 400, error: "There is nothing to retry." };
   let asTask: ReturnType<ChatRetryListener>;
   try {
-    asTask = beforeRetry?.({ userId, chatId });
+    // A message typed into the task's chat afterwards stays a chat message. Trying it again does not touch the task.
+    if (!isFollowUp(list)) asTask = beforeRetry?.({ userId, chatId });
   } catch (error) {
     return { ok: false, status: 409, error: error instanceof Error ? error.message : "Could not reserve a scheduled run." };
   }
@@ -583,14 +584,14 @@ export function retry(userId: string, chatId: string, added: Pick<RunSessionOpti
     chat,
     { type: retryType, request: lastUser.text ?? "", content: retryContent, voice: lastUser.viaVoice },
     {
-      approvedUrls: lastUser.scheduleApprovedUrls,
+      // The task may have lost an address since this run.
+      approvedUrls: asTask ? asTask.approvedUrls : lastUser.scheduleApprovedUrls,
       ...added,
       ...(deferRetryPdf ? { deferredAttachments: true } : retryEvidence ? { attachmentEvidence: retryEvidence } : {}),
     },
     deferRetryPdf ? retryAttachments : undefined,
   );
-  // A message typed into the task's chat afterwards stays a chat message.
-  void (asTask && lastUser === list.find(m => m.role === "user") ? asTask(again) : again());
+  void (asTask ? asTask.run(again) : again());
   return { ok: true };
 }
 
@@ -651,7 +652,7 @@ async function executeTurn(
   const chatId = chat.id;
   let ref: ModelRef | null | undefined = opts.liveDelegation ? LIVE_DELEGATE_MODEL : effectiveChatModel(state, chat);
   let info = ref ? modelInfoFor(ref) : { provider: "none", id: "none", name: "No model" };
-  const session = new RunSession(userId, chat, info, [], { ...opts, requestText: mode.request });
+  const session = new RunSession(userId, chat, info, [], { ...opts, requestText: mode.request, followUp: isFollowUp(state.messages[chatId] ?? []) });
   let resolveDone = () => {};
   const done = new Promise<void>((resolve) => {
     resolveDone = resolve;
@@ -727,7 +728,7 @@ async function executeTurn(
         for (const spec of session.restrictedExternal.onlyTools) session.specs.set(spec.name, spec);
         return;
       }
-      const next = await toolsFor(userId, session.liveDelegation ? { ...chat, memoryPaused: true } : chat, { unattended: session.unattended });
+      const next = await toolsFor(userId, session.liveDelegation ? { ...chat, memoryPaused: true } : chat, { scheduled: session.scheduled });
       if (workspace && (!session.scheduled || canScheduleTool(state, workspace.tool))) next.push(workspace.tool);
       session.specs.clear();
       for (const spec of next) {
@@ -826,7 +827,7 @@ async function executeTurn(
       localOnly: Boolean(ref && isLocalOnlyProvider(ref.provider)),
       locale: state.settings.locale,
       phase: session.phaseSnapshot(), failedRequest, credentialPlace: session.credentialPlace,
-      task: chat.todayRunId ? "today" : chat.scheduledTaskId ? "schedule" : undefined,
+      task: chat.todayRunId ? "today" : chat.scheduledTaskId && session.scheduled ? "schedule" : undefined,
     });
     session.finish("error", friendly);
     notifyRunCompleted({ userId, chatId, status: "error", error: friendly.detail });

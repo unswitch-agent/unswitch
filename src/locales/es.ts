@@ -4035,6 +4035,7 @@ export const es = {
   "schedules.edits.blocked": "Los cambios están bloqueados.",
   "schedules.edits.unconfirmed": "Los cambios habituales se pausan hasta que los confirmes en Cambios, en los detalles de esta app.",
   "schedules.unconfirmed": "En pausa hasta que confirmes. Elige Permitir siempre aquí o en la tarjeta tras Ejecutar ahora.",
+  "schedules.unconfirmedAllow": "En pausa hasta que confirmes Permitir siempre para las cuentas conectadas ahora.",
   "schedules.savedPermissions": "Los permisos que guardaste en el chat también se aplican aquí.",
   "schedules.noPermission": "Listo para usar. Las ejecuciones automáticas solo se pausan si un cambio necesita tu revisión.",
   "schedules.folderRules": "Cada carpeta tiene su propia regla en Carpetas compartidas.",

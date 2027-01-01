@@ -4035,6 +4035,7 @@ export const fr = {
   "schedules.edits.blocked": "Les modifications sont bloquées.",
   "schedules.edits.unconfirmed": "Les modifications courantes attendent votre confirmation sous Modifications, dans les détails de cette application.",
   "schedules.unconfirmed": "En pause jusqu’à votre confirmation. Choisissez Toujours autoriser ici, ou sur la carte après Exécuter maintenant.",
+  "schedules.unconfirmedAllow": "En pause jusqu’à ce que vous confirmiez Toujours autoriser pour les comptes connectés maintenant.",
   "schedules.savedPermissions": "Les autorisations enregistrées en discussion s’appliquent aussi ici.",
   "schedules.noPermission": "Prêt. Les exécutions automatiques ne se mettent en pause que si une modification doit être vérifiée.",
   "schedules.folderRules": "Chaque dossier a sa propre règle dans Dossiers partagés.",

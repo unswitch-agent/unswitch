@@ -20,10 +20,10 @@ import "../tiles/tools.ts";
 export async function toolsFor(
   userId: string,
   chat?: { id?: string; memoryPaused?: boolean; scheduledTaskId?: string; todayRunId?: string },
-  opts?: { unattended?: boolean },
+  opts?: { unattended?: boolean; scheduled?: boolean },
 ): Promise<ToolSpec[]> {
   const state = user(userId);
-  const scheduled = isScheduledRun(chat, opts?.unattended);
+  const scheduled = opts?.scheduled ?? isScheduledRun(chat, opts?.unattended);
   const runChat = chat?.todayRunId ? state.chats.find(c => c.id === chat.id && c.todayRunId === chat.todayRunId) : undefined;
   const scope = runChat && liveTodayScope(state, runChat);
   if (chat?.todayRunId && !scope) return [];

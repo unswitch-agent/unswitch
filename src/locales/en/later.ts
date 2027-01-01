@@ -3200,6 +3200,7 @@ export const later = {
   "schedules.edits.blocked": "Changes are blocked.",
   "schedules.edits.unconfirmed": "Routine edits pause until you confirm them under Changes in this app’s details.",
   "schedules.unconfirmed": "Runs pause until you confirm this choice. Choose Always allow here, or on the card after Run now.",
+  "schedules.unconfirmedAllow": "Runs pause until you confirm Always allow for the accounts connected now.",
   "schedules.savedPermissions": "Permissions you saved in chat also apply here.",
   "schedules.noPermission": "Ready to use. Automatic runs pause only if a change needs your review.",
   "schedules.folderRules": "Each folder has its own rule under Shared folders.",
