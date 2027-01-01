@@ -116,9 +116,10 @@ export class WebPush {
     return { phone: !push ? "off" : push.gone ? "renew" : "on", base: push?.base ?? "", key: identity(this.deps.vault)?.key ?? "" };
   }
 
-  /** Tells one phone, or all of them. The text is made here, so that nothing else can be written into it. */
-  async tell({ kind, path, locale, session }: Record<string, unknown>): Promise<"none" | "sent" | "failed"> {
-    const phones = this.deps.sessions.phones().filter(({ id, push }) => !push.gone && (session === undefined || id === session));
+  /** Tells one phone, or all of them except some. The text is made here, so that nothing else can be written into it. */
+  async tell({ kind, path, locale, session, except }: Record<string, unknown>): Promise<"none" | "sent" | "failed"> {
+    const phones = this.deps.sessions.phones().filter(({ id, push }) =>
+      !push.gone && (session === undefined || id === session) && !(Array.isArray(except) && except.includes(id)));
     if (!phones.length || !isAlertKind(kind) || !isAlertPath(path)) return "none";
     const t = translator(normalizeLocale(typeof locale === "string" ? locale : undefined));
     const sent = await Promise.all(phones.map(({ id, push }) =>

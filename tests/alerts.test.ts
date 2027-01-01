@@ -19,7 +19,7 @@ const { pairTestBrowser } = await import("./helpers/signed-request.ts");
 const gate = await import("../server/security/gate.ts");
 const { alertLauncherRoutes, alertRoutes } = await import("../server/routes/alerts.ts");
 const { sessionRoutes } = await import("../server/routes/session.ts");
-const { alertSeen, awaitNativeOrders, nativeAlerts, orderNative, raiseAlert } = await import("../server/alerts/index.ts");
+const { alertHeld, alertSeen, awaitNativeOrders, nativeAlerts, orderNative, raiseAlert } = await import("../server/alerts/index.ts");
 const { LOCAL_USER, subscribe, user } = await import("../server/store/db.ts");
 const { emptyToday } = await import("../server/today/store.ts");
 
@@ -90,6 +90,27 @@ describe("the Mac app", () => {
     assert.deepEqual((await waits).alerts.map(alert => alert.path), [shown]);
   });
 
+  it("stays quiet while Unswitch is in front on that Mac, and not because of another device", async () => {
+    const waits = awaitNativeOrders("on", never, 4_000);
+    const here = chat(), onPhone = chat(), nowhere = chat();
+    for (const where of [here, onPhone, nowhere]) raiseAlert(LOCAL_USER, "approval", where);
+    const id = (where: string) => heard.flatMap(event => event.type === "alert" && event.alert.path === where ? [event.alert.id] : [])[0] ?? "";
+    alertHeld(id(here), { mac: true, session: "one" });
+    alertHeld(id(onPhone), { mac: false, session: "two" });
+    assert.deepEqual((await waits).alerts.map(alert => alert.path), [onPhone, nowhere]);
+  });
+
+  it("shows the next one again once nobody says that Unswitch is in front", async () => {
+    const first = awaitNativeOrders("on", never, 2_000);
+    raiseAlert(LOCAL_USER, "approval", chat());
+    assert.ok(heard[0]?.type === "alert");
+    alertHeld(heard[0].alert.id, { mac: true });
+    assert.deepEqual((await first).alerts, []);
+    const waits = awaitNativeOrders("on", never, 4_000), later = chat();
+    raiseAlert(LOCAL_USER, "approval", later);
+    assert.deepEqual((await waits).alerts.map(alert => alert.path), [later]);
+  });
+
   it("leaves it to the browser while macOS does not allow it, or once it is gone", async () => {
     await awaitNativeOrders("off", never, 1);
     raiseAlert(LOCAL_USER, "approval", chat());
@@ -157,6 +178,17 @@ describe("the line to the Mac app", () => {
     await until(() => nativeAlerts() === "on");
     await page.request("/api/alerts/test", { method: "POST" });
     assert.deepEqual((await again).orders?.alerts.map(({ body, path }) => ({ body, path })), [{ body: "Notifications work on this device.", path: "/settings" }]);
+  });
+
+  it("hears from a window on the Mac that Unswitch is in front there", async () => {
+    const waits = launcher({ state: "on" });
+    await until(() => nativeAlerts() === "on");
+    const held = chat(), shown = chat();
+    raiseAlert(LOCAL_USER, "approval", held);
+    raiseAlert(LOCAL_USER, "approval", shown);
+    assert.ok(heard[0]?.type === "alert");
+    assert.equal((await page.request(`/api/alerts/${heard[0].alert.id}/held`, { method: "POST" })).status, 200);
+    assert.deepEqual((await waits).orders?.alerts.map(({ path }) => path), [shown]);
   });
 
   it("has a window show the page after a click", async () => {

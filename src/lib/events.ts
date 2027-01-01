@@ -39,7 +39,7 @@ import { BASE } from "./pinned";
 import { dispatchPluginEvent } from "./pluginEvents";
 import { screenRequested } from "./screenEvents";
 import { resetBrowserData } from "./storage";
-import type { SkillReview } from "./storeDefaults";
+import type { ShowToast, SkillReview } from "./storeDefaults";
 
 export interface EventSlice {
   pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
@@ -76,6 +76,7 @@ export interface EventSlice {
   skillReview: SkillReview | null;
   notesVersion: number;
   dockRevisions: Record<string, number>;
+  toast: ShowToast;
 }
 
 function upsertMessage(list: ChatMessage[] | undefined, message: ChatMessage): ChatMessage[] {
@@ -368,7 +369,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       set({ savedSkills: event.savedSkills });
       return;
     case "alert":
-      showAlert(event.alert, event.native);
+      void showAlert(event.alert, event.native, (text, open) => get().toast(text, "neutral", undefined, open));
       return;
     case "alert.open":
       openFromMac(event.path);

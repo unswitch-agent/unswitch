@@ -569,7 +569,7 @@ export const api = {
   testAlert: () => apiRequest<{ ok: boolean }>("POST", "/alerts/test"),
   /** Has the Mac app ask macOS, or open the page in System Settings. */
   orderAlerts: (order: "ask" | "settings") => apiRequest<{ ok: boolean }>("POST", `/alerts/${order}`),
-  alertSeen: (id: string) => apiRequest<{ ok: boolean }>("POST", `/alerts/${encodeURIComponent(id)}/seen`),
+  answerAlert: (id: string, how: "seen" | "held") => apiRequest<{ ok: boolean }>("POST", `/alerts/${encodeURIComponent(id)}/${how}`),
   finderMenu: () => apiRequest<{ menu: "on" | "off" | null }>("GET", "/finder-menu"),
   openFinderMenu: () => apiRequest<{ opened: boolean }>("POST", "/finder-menu"),
   /** What was sent from the file manager under this ID. It can be asked for once. */

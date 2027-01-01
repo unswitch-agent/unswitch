@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createECDH } from "node:crypto";
 import { before, beforeEach, describe, it } from "node:test";
 import { act } from "react";
-import { $, api, app, applyServerEvent, named, open, press, until, visit, window } from "./helpers/app-ui.mjs";
+import { $, api, app, applyServerEvent, named, open, press, until, visit, wait, window } from "./helpers/app-ui.mjs";
 
 before(() => import("../src/features/settings/SettingsPage.tsx"));
 
@@ -226,35 +226,179 @@ describe("the offer at the top of the window", () => {
 });
 
 describe("a notification", () => {
-  it("shows in a browser with permission, and a click opens its page", async t => {
-    permission = "granted";
+  /** The windows of one browser share these. Each alert below stands for one more window that hears of it. */
+  function sharedLocks(t) {
+    const held = new Set();
+    Object.defineProperty(window.navigator, "locks", { configurable: true, value: { request: async (name, options, run) => {
+      if (held.has(name)) return run(null);
+      held.add(name);
+      try { return await run({ name }); } finally { held.delete(name); }
+    } } });
+    t.after(() => { delete window.navigator.locks; });
+  }
+  const focus = (t, on) => t.mock.method(document, "hasFocus", () => on);
+  const visible = (t, value) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value });
+    t.after(() => { delete document.visibilityState; });
+  };
+  /** What the server hears, in two lists. */
+  const server = t => {
+    const told = { seen: [], held: [] };
+    t.mock.method(api, "answerAlert", async (id, how) => { told[how].push(id); return { ok: true }; });
+    return told;
+  };
+  const notes = () => app.getState().toasts.map(toast => toast.text);
+  /** As long as a window waits for another one that is in front. */
+  const late = () => act(async () => wait(1_100));
+  beforeEach(() => { permission = "granted"; });
+
+  it("shows while another app is in front, and a click opens its page", async t => {
+    focus(t, false);
+    const { seen, held } = server(t);
     await open(t, { path: "/today" });
     await alert("/chat/c1");
+    await late();
     assert.deepEqual(shown.map(({ title, body }) => ({ title, body })), [{ title: "Unswitch", body: "Something needs your approval." }]);
+    assert.deepEqual([seen, held, notes()], [[], [], []]);
     await act(async () => shown[0].onclick());
     assert.equal(window.location.pathname, "/chat/c1");
     assert.ok(shown[0].closed);
   });
 
   it("leaves it to the Mac app on that Mac, and stays quiet without permission", async t => {
-    permission = "granted";
+    focus(t, false);
+    const { seen, held } = server(t);
     await open(t, { path: "/today" });
     await alert("/chat/c1", true);
     permission = "denied";
     await alert("/chat/c2");
+    await late();
+    assert.equal(shown.length, 0);
+    assert.deepEqual([seen, held], [[], []], "the Mac app shows it");
+  });
+
+  it("stays away from any page of Unswitch in front, which says it and opens it instead", async t => {
+    focus(t, true);
+    const { seen, held } = server(t);
+    await open(t, { path: "/today" });
+    await alert("/chat/c1", true);
+    await alert("/chat/c2");
+    await late();
+    assert.equal(shown.length, 0);
+    assert.deepEqual([seen, held], [[], ["alert_/chat/c1", "alert_/chat/c2"]], "the Mac app and this phone hear that");
+    assert.deepEqual(notes(), ["Something needs your approval.", "Something needs your approval."]);
+    await press("Open", $("[data-toast]"));
+    assert.equal(window.location.pathname, "/chat/c1");
+    assert.equal(notes().length, 1);
+  });
+
+  it("does the same in a view that was pinned as an app of its own", async t => {
+    visit("http://localhost/app/start/today");
+    focus(t, true);
+    const { showAlert } = await import("../src/lib/alerts.ts"), { held } = server(t), said = [];
+    await showAlert({ id: "alert_pinned", kind: "task", title: "Unswitch", body: "A scheduled task stopped and needs you.", path: "/chat/c1" }, true, text => said.push(text));
+    assert.deepEqual([held, said, shown.length], [["alert_pinned"], ["A scheduled task stopped and needs you."], 0]);
+  });
+
+  it("is not even said on the page it is about", async t => {
+    focus(t, true);
+    const { seen, held } = server(t);
+    await open(t, { path: "/today" });
+    await alert("/today", true, "today");
+    await alert("/today", false, "today");
+    assert.deepEqual([seen, held], [["alert_/today", "alert_/today"], []], "a phone needs to hear that too");
+    assert.deepEqual([shown.length, notes()], [0, []]);
+  });
+
+  it("is said by the one window in front, whichever of them hears of it first", async t => {
+    sharedLocks(t);
+    server(t);
+    await open(t, { path: "/today" });
+    const state = focus(t, false);
+    await alert("/chat/c1");
+    state.mock.mockImplementation(() => true);
+    await alert("/chat/c1");
+    state.mock.mockImplementation(() => false);
+    await alert("/chat/c1");
+    await late();
+    assert.deepEqual([shown.length, notes()], [0, ["Something needs your approval."]]);
+  });
+
+  it("shows once when none of several windows is in front, also after the one in front closed", async t => {
+    sharedLocks(t);
+    server(t);
+    const state = focus(t, true);
+    await open(t, { path: "/today" });
+    await alert("/chat/c1");
+    assert.equal(shown.length, 0);
+    state.mock.mockImplementation(() => false);
+    for (let windows = 0; windows < 3; windows++) await alert("/chat/c2");
+    await late();
+    assert.deepEqual(shown.map(({ tag }) => tag), ["alert_/chat/c2"]);
+  });
+
+  it("still shows when a window is only visible, hidden behind a locked screen, or can't ask the others", async t => {
+    const state = focus(t, false), { held } = server(t);
+    await open(t, { path: "/today" });
+    visible(t, "visible");
+    await alert("/chat/c1");
+    await late();
+    assert.equal(shown.length, 1, "visible beside another app");
+    visible(t, "hidden");
+    state.mock.mockImplementation(() => true);
+    await alert("/chat/c2");
+    await late();
+    assert.equal(shown.length, 2, "the browser still names a focus, and nobody sees the window");
+    state.mock.mockImplementation(() => false);
+    Object.defineProperty(window.navigator, "locks", { configurable: true, value: { request: async () => { throw new Error("SecurityError"); } } });
+    t.after(() => { delete window.navigator.locks; });
+    await alert("/chat/c3");
+    await late();
+    assert.equal(shown.length, 3);
+    assert.deepEqual(held, []);
+  });
+
+  it("is held back for a person who comes to Unswitch in that moment", async t => {
+    const state = focus(t, false), { held } = server(t);
+    await open(t, { path: "/today" });
+    await alert("/chat/c1", true);
+    state.mock.mockImplementation(() => true);
+    await act(async () => { window.dispatchEvent(new window.Event("focus")); });
+    assert.deepEqual([held, notes()], [["alert_/chat/c1"], ["Something needs your approval."]]);
+    await late();
     assert.equal(shown.length, 0);
   });
 
-  it("is not needed for a page in front of the person, and the Mac app hears that", async t => {
-    permission = "granted";
-    t.mock.method(document, "hasFocus", () => true);
-    const seen = t.mock.method(api, "alertSeen", async () => ({ ok: true }));
+  it("says nothing new on a device that shows no notifications", async t => {
+    focus(t, true);
+    server(t);
+    permission = "default";
     await open(t, { path: "/today" });
-    await alert("/today", true, "today");
-    assert.deepEqual(seen.mock.calls[0].arguments, ["alert_/today"]);
-    await alert("/today", false, "today");
-    assert.equal(seen.mock.callCount(), 2, "a phone needs to hear that too");
-    assert.equal(shown.length, 0);
+    await alert("/chat/c1");
+    assert.deepEqual(notes(), []);
+  });
+
+  it("as a test, shows in front of the person who sent it", async t => {
+    focus(t, true);
+    const { seen, held } = server(t);
+    await open(t, { path: "/settings" });
+    await alert("/settings", false, "test");
+    assert.deepEqual([shown.length, notes(), seen, held], [1, [], [], []]);
+  });
+
+  it("waits in the window until the person is back at the computer", async t => {
+    focus(t, true);
+    server(t);
+    await open(t, { path: "/today" });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    await alert("/chat/c1");
+    await act(async () => t.mock.timers.tick(60 * 60_000));
+    assert.equal(notes().length, 1, "nobody was there to read it");
+    await act(async () => { window.dispatchEvent(new window.Event("pointermove")); });
+    await act(async () => t.mock.timers.tick(9_000));
+    assert.equal(notes().length, 1);
+    await act(async () => t.mock.timers.tick(2_000));
+    assert.equal(notes().length, 0);
   });
 
   it("clicked on the Mac, opens in the window that came to the front", async t => {

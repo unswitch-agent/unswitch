@@ -1577,7 +1577,7 @@ export const later = {
   "settings.nav.appearance": "Appearance",
   "settings.nav.computer": "This computer",
   "settings.nav.notifications": "Notifications",
-  "settings.alerts.desc": "{brand} can tell you when something needs you. Notifications never show details.",
+  "settings.alerts.desc": "{brand} can tell you when something needs you, without details. While you use {brand}, you see it in the window instead.",
   "settings.alerts.title": "Notify me when something needs me",
   "settings.alerts.hint": "Approvals, scheduled tasks that stopped, work to review, Today and calls.",
   "settings.alerts.replies": "Also when a reply is ready",
