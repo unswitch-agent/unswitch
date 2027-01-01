@@ -9,6 +9,7 @@
 ## Built-in Plugins
 
 - **[`plugins/podcast/`](podcast/README.md)** — Records two-host audio episodes from any source material using local voices or your own ElevenLabs API key (with an outbound disclosure review before sending scripts to ElevenLabs).
+- **[`plugins/next-clicks/`](next-clicks/README.md)** — An experiment: numbers the controls you will probably click next on a Mac, from recorded clicks and an offline decision model.
 - **[`plugins/standup/`](standup/README.md)** — Records performed standup comedy acts from any source material using ElevenLabs Text-to-Dialogue (`eleven_v4`) and the shared ElevenLabs API key from Settings → Voice (ElevenLabs only, no Kokoro option).
 - **[`plugins/music/`](music/README.md)** — Composes original songs and instrumental tracks using ElevenLabs Music (`music_v2_5`) and the shared ElevenLabs API key from Settings → Voice (paid ElevenLabs plan required; no Kokoro option).
 - **[`plugins/visuals/`](visuals/README.md)** — Renders validated interactive charts, diagrams, KPI cards, timelines, and progress meters in both chat and live Voice Mode, with vector PDF and Markdown + SVG `.zip` export.

@@ -499,7 +499,7 @@ jobs:
           swiftc -warnings-as-errors -typecheck -parse-as-library -application-extension -target arm64-apple-macos14.0 packaging/mac/FinderMenu.swift packaging/mac/LauncherProof.swift
           swiftc -warnings-as-errors packaging/mac/LauncherProof.swift tests/LauncherProofChecks.swift -o "$RUNNER_TEMP/check-launcher-proof"
           "$RUNNER_TEMP/check-launcher-proof"
-          swiftc -warnings-as-errors plugins/fastforward/native/Protocol.swift plugins/fastforward/native/EventTap.swift \
+          swiftc -warnings-as-errors plugins/fastforward/native/Protocol.swift plugins/fastforward/native/NextClicks.swift plugins/fastforward/native/EventTap.swift \
             plugins/fastforward/native/GhostTextEngine.swift plugins/fastforward/native/GhostOverlay.swift \
             plugins/fastforward/native/ContextRecorder.swift plugins/fastforward/native/ComputerUseOverlay.swift \
             plugins/fastforward/native/RecorderWindowTarget.swift tests/NativePolicyChecks.swift \

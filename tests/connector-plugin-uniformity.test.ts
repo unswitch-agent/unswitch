@@ -215,7 +215,7 @@ it("every plugin has an explicit permission owner and each saved choice is scope
       }
       assert.equal(hooks.isTrusted(state, target), false, id);
     } else {
-      const dedicated: Record<typeof id, boolean> = { browser: true, fastforward: true, "slack-channel": true, visuals: false };
+      const dedicated: Record<typeof id, boolean> = { browser: true, fastforward: true, "slack-channel": true, "next-clicks": true, visuals: false };
       assert.ok(Object.hasOwn(dedicated, id), "Missing permission coverage for " + id);
       assert.equal(PLUGIN_CAPABILITY_META[id].lockedOffScheduled, dedicated[id], id);
       assert.equal(plugin.disclosure, undefined, id);
