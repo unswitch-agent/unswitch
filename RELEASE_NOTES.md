@@ -4,6 +4,9 @@
 
 - **Settings → Experimental** is a new place for early ideas. It is off by default. Turn on **Show experiments** to see what there is to try, and choose each one yourself. Experiments may change or disappear in any update.
 - **Start when you log in** now works on Windows and Linux. Turn it on in **Settings → This computer** and confirm on that computer, or run `unswitch autostart on` on Linux. On a Mac, use Login Items in System Settings.
+- **Uninstalling removes only Unswitch.** With an installation in a folder of your choice, `unswitch uninstall` could delete your own files in that folder, or remove another installation. It now removes what Unswitch put there, and only from the installation that the command belongs to. Another installation keeps its app and its macOS permissions. If something is in the way, you read why before anything changes.
+- **Stopped means stopped.** `unswitch stop` now waits until Unswitch has ended, and never stops another program by mistake. If it can't tell, a restart, update or uninstall doesn't go on.
+- **Keyboard shortcuts on Linux.** `unswitch shortcuts off` now turns them off on both KDE and GNOME, and tells you if GNOME didn't save the change. Our guide said that password fields are never read, but on Linux Unswitch can't tell where the selected text came from. So select the text right before you press the keys.
 
 ## v0.1.33
 

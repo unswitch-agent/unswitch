@@ -36,17 +36,8 @@ import {
   sendControlCommand,
   verifyLauncherReplyProof,
 } from "../cli/supervisor.mjs";
-import {
-  MAC_PRIVACY_BUNDLE_IDS,
-  MAC_PRIVACY_TCC_SERVICES,
-  isSafeRemovalPath,
-  macAppPath,
-  parseCliArgs,
-  removeMacAppIcons,
-  resetMacPrivacyPermissions,
-  runCli,
-  verifyRuntimePidOwner,
-} from "../cli/unswitch.mjs";
+import { MAC_PRIVACY_TCC_SERVICES, removeMacAppIcons, resetMacPrivacyPermissions } from "../cli/uninstall.mjs";
+import { macAppPath, parseCliArgs, runCli } from "../cli/unswitch.mjs";
 import {
   assertSafeTarArchive,
   compareSemver,
@@ -477,17 +468,6 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.deepEqual(platformReleaseAssets("linux", "x64"), ["app", "guest-linux-x64", "helpers-linux-x64"]);
     assert.deepEqual(platformReleaseAssets("win32", "x64"), ["app", "wsl-x64"]);
 
-    // Uninstall path guard rejects root, home, and shared OS directories.
-    assert.equal(isSafeRemovalPath("/", { platform: "darwin", home: "/Users/alice" }), false);
-    assert.equal(isSafeRemovalPath("/Users/alice", { platform: "darwin", home: "/Users/alice" }), false);
-    assert.equal(isSafeRemovalPath("/Applications", { platform: "darwin", home: "/Users/alice" }), false);
-    assert.equal(isSafeRemovalPath("/Users/alice/Library/Application Support", { platform: "darwin", home: "/Users/alice" }), false);
-    assert.equal(isSafeRemovalPath("/Users/alice/.local/lib", { platform: "darwin", home: "/Users/alice" }), false);
-    assert.equal(isSafeRemovalPath("C:\\", { platform: "win32", home: "C:\\Users\\alice", env: { LOCALAPPDATA: "C:\\Users\\alice\\AppData\\Local" } }), false);
-    assert.equal(isSafeRemovalPath("C:\\Users\\alice\\AppData\\Local", { platform: "win32", home: "C:\\Users\\alice", env: { LOCALAPPDATA: "C:\\Users\\alice\\AppData\\Local" } }), false);
-    assert.equal(isSafeRemovalPath("/Users/alice/.local/lib/unswitch", { platform: "darwin", home: "/Users/alice" }), true);
-    assert.equal(isSafeRemovalPath("/Users/alice/Library/Application Support/Unswitch", { platform: "darwin", home: "/Users/alice" }), true);
-
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-upd-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     // Isolate default OS storage roots so a developer's real encrypted profile never leaks into release fixtures.
@@ -706,9 +686,10 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       assert.match(plist, /NSScreenCaptureUsageDescription/);
       assert.match(plist, /NSAppleEventsUsageDescription/);
 
-      // removeMacAppIcons removes both system and home copies cleanly
-      const removedRes = removeMacAppIcons({ home: macHome, systemAppsDir: sysAppsWritable });
-      assert.equal(removedRes.notRemoved.length, 0);
+      // Both the system and the home copy go, but only with the installation that made them.
+      const copies = [path.join(sysAppsWritable, "Unswitch.app"), appDest];
+      assert.deepEqual(removeMacAppIcons(macHome, { home: macHome, systemAppsDir: sysAppsWritable }), { removed: [], notRemoved: [], others: copies });
+      assert.deepEqual(removeMacAppIcons(instRoot, { home: macHome, systemAppsDir: sysAppsWritable }), { removed: copies, notRemoved: [], others: [] });
       assert.equal(fs.existsSync(path.join(sysAppsWritable, "Unswitch.app")), false);
       assert.equal(fs.existsSync(appDest), false);
 
@@ -957,14 +938,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.equal(isValidReleaseVersion("1.2.3-rc.10"), true);
     assert.equal(isValidReleaseVersion("1.2.3;id"), false);
 
-    // 2. I5: PID ownership verification before fallback stop
-    assert.deepEqual(verifyRuntimePidOwner(1), { owned: false });
-    assert.deepEqual(verifyRuntimePidOwner(99999, { platform: "linux", expectedUid: 1000, execFileSync: () => "1000 99999 /usr/bin/python3 -m http.server\n" }), { owned: false });
-    assert.deepEqual(verifyRuntimePidOwner(99999, { platform: "linux", expectedUid: 1000, execFileSync: () => "0 99999 /usr/bin/node /opt/unswitch/app/current/server/boot.mjs\n" }), { owned: false });
-    assert.deepEqual(verifyRuntimePidOwner(4242, { platform: "darwin", expectedUid: 501, execFileSync: () => "501 4242 /usr/local/bin/node --disable-sigusr1 server/boot.mjs\n" }), { owned: true, pgid: 4242, isGroupLeader: true });
-    assert.deepEqual(verifyRuntimePidOwner(4242, { platform: "darwin", expectedUid: 501, execFileSync: () => "501 1000 /usr/local/bin/node --disable-sigusr1 server/boot.mjs\n" }), { owned: true, pgid: 1000, isGroupLeader: false });
-
-    // 3. I5: stage-before-stop update skips stop on network failure and keeps current intact on --force same-version
+    // 2. I5: stage-before-stop update skips stop on network failure and keeps current intact on --force same-version
     const updTmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-i5-"));
     t.after(() => fs.rmSync(updTmp, { recursive: true, force: true }));
     let beforePublishCalls = 0;
@@ -1427,68 +1401,17 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     }
   });
 
-  it("resets macOS TCC privacy permissions cleanly on uninstall using validated bundle IDs", () => {
-    const calls = [];
-    const resAll = resetMacPrivacyPermissions({
-      platform: "darwin",
-      execFileSync: (bin, args) => {
-        calls.push([bin, args]);
-        return "";
-      },
-    });
-    assert.deepEqual(MAC_PRIVACY_BUNDLE_IDS, ["com.unswitch.app"]);
-    assert.equal(resAll.attempted, true);
-    assert.deepEqual(resAll.reset, ["com.unswitch.app:All"]);
-    assert.deepEqual(resAll.failed, []);
-    assert.deepEqual(calls, [["/usr/bin/tccutil", ["reset", "All", "com.unswitch.app"]]]);
-
-    // When `reset All` throws, falls back to individual privacy services cleanly.
-    const fbCalls = [];
-    const resFallback = resetMacPrivacyPermissions({
-      platform: "darwin",
-      execFileSync: (bin, args) => {
-        fbCalls.push([bin, args]);
-        if (args[1] === "All" || args[1] === "AppleEvents") throw new Error("tccutil failed");
-        return "";
-      },
-    });
-    assert.equal(resFallback.attempted, true);
-    assert.deepEqual(resFallback.reset, [
-      "com.unswitch.app:Accessibility",
-      "com.unswitch.app:ScreenCapture",
-      "com.unswitch.app:ListenEvent",
-    ]);
-    assert.deepEqual(resFallback.failed, ["com.unswitch.app:AppleEvents"]);
-    assert.equal(fbCalls.length, 1 + MAC_PRIVACY_TCC_SERVICES.length);
-
-    // Non-macOS skips tccutil completely.
-    const linuxCalls = [];
-    assert.deepEqual(
-      resetMacPrivacyPermissions({ platform: "linux", execFileSync: (...a) => linuxCalls.push(a) }),
-      { attempted: false, reset: [], failed: [] },
-    );
-    assert.deepEqual(linuxCalls, []);
-
-    // Rejects empty / malformed bundle IDs so global `tccutil reset All` is impossible.
-    const invalidCalls = [];
-    assert.deepEqual(
-      resetMacPrivacyPermissions({
-        platform: "darwin",
-        bundleIds: ["", "   ", "not-a-bundle", "com.foo..bar", "com.foo;rm -rf /"],
-        execFileSync: (...a) => invalidCalls.push(a),
-      }),
-      { attempted: false, reset: [], failed: [] },
-    );
-    assert.deepEqual(invalidCalls, []);
-
-    // Verify `cli/unswitch.mjs` uninstall calls resetMacPrivacyPermissions before `icon remove`.
-    const cliSrc = fs.readFileSync(path.join(REPO_ROOT, "cli/unswitch.mjs"), "utf8");
-    const uninstallBlock = cliSrc.slice(cliSrc.indexOf('case "uninstall":'));
-    assert.ok(
-      uninstallBlock.indexOf("resetMacPrivacyPermissions()") > 0 &&
-        uninstallBlock.indexOf("resetMacPrivacyPermissions()") < uninstallBlock.indexOf('runCli(["icon", "remove"])'),
-      "uninstall must reset macOS privacy permissions before removing Unswitch.app",
-    );
+  it("takes only Unswitch out of the macOS privacy lists, one by one when macOS refuses all at once", () => {
+    const asked = [], answer = refused => (program, [verb, service, app]) => {
+      asked.push(service);
+      assert.deepEqual([program, verb, app], ["/usr/bin/tccutil", "reset", "com.unswitch.app"]);
+      if (refused.includes(service)) throw new Error("tccutil failed");
+    };
+    assert.equal(resetMacPrivacyPermissions(answer([])), true);
+    assert.deepEqual(asked.splice(0), ["All"]);
+    assert.equal(resetMacPrivacyPermissions(answer(["All", "Accessibility"])), true);
+    assert.deepEqual(asked.splice(0), ["All", ...MAC_PRIVACY_TCC_SERVICES]);
+    assert.equal(resetMacPrivacyPermissions(answer(["All", ...MAC_PRIVACY_TCC_SERVICES])), false);
   });
 
   it("rejects hardlinks, device nodes, escaping/chained symlinks, and CWD release-policy execution", () => {

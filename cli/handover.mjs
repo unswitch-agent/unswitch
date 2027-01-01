@@ -93,7 +93,7 @@ async function shortcuts({ subcommand: wanted }, { command }) {
   if (wanted === undefined) return shortcutsOn(dataHome) ? "on" : "off";
   if (wanted !== "on" && wanted !== "off") throw new Error("Usage: unswitch shortcuts [on|off]");
   if (!setShortcuts(wanted === "on", { command, dataHome })) throw new Error("This works on KDE and GNOME. Elsewhere, give a key to: unswitch send --selection --choose");
-  return wanted === "on" ? "Ctrl+Alt+Shift+U opens your skills with the selected text. Ctrl+Alt+Shift+S captures a part of the screen." : "The keyboard shortcuts are off.";
+  return wanted === "on" ? "Ctrl+Alt+Shift+U opens your skills with the selected text. Ctrl+Alt+Shift+S captures a part of the screen. Linux gives Unswitch whatever was selected last, in any app, so select the text right before you press the keys." : "The keyboard shortcuts are off.";
 }
 
 /** Each returns what to print, if anything. */

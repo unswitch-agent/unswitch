@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { samePlace } from "./paths.mjs";
 
 /** The version of the complete Node.js in `dir`, or null. A link could lead to a build that something else replaces. */
 function versionIn(dir) {
@@ -49,18 +50,24 @@ export async function pinnedNode({ installRoot, pins, platform, arch, workDir, d
 const QUOTED = "'(?:[^']|'\\\\'')*'";
 const SHIM = new RegExp(`^(#!/bin/sh\\nexec )(${QUOTED})( --disable-sigusr1 (${QUOTED}) "\\$@"\\n)$`);
 
+/** The installation that an `unswitch` command starts, or null when there is none or somebody else wrote it. */
+export function shimInstall(shim) {
+  if (!fs.lstatSync(shim, { throwIfNoEntry: false })?.isFile()) return null;
+  const entry = SHIM.exec(fs.readFileSync(shim, "utf8"))?.[4];
+  return entry ? path.resolve(entry.slice(1, -1).replaceAll("'\\''", "'"), "../../..") : null;
+}
+
 /**
  * Makes the `unswitch` command that install.sh wrote start the Node.js in runtime/node. An older one can name a Node.js
  * from the PATH. Leaves a command alone that somebody else wrote or that belongs to another installation.
  */
 export function updateShim(shim, installRoot) {
   const nodeBin = path.join(installRoot, "runtime", "node", "bin", "node");
-  if (!fs.existsSync(nodeBin) || !fs.lstatSync(shim, { throwIfNoEntry: false })?.isFile()) return;
-  const [, start, node, rest, entry] = SHIM.exec(fs.readFileSync(shim, "utf8")) ?? [];
-  if (!entry) return;
-  const root = path.resolve(entry.slice(1, -1).replaceAll("'\\''", "'"), "../../..");
+  const root = shimInstall(shim);
+  if (!root || !fs.existsSync(nodeBin) || !samePlace(root, installRoot)) return;
+  const [, start, node, rest] = SHIM.exec(fs.readFileSync(shim, "utf8"));
   const wanted = "'" + nodeBin.replaceAll("'", "'\\''") + "'";
-  if (node === wanted || !fs.existsSync(root) || fs.realpathSync(root) !== fs.realpathSync(installRoot)) return;
+  if (node === wanted) return;
   const next = shim + ".staging." + process.pid;
   fs.writeFileSync(next, start + wanted + rest, { mode: 0o755 });
   fs.renameSync(next, shim);
