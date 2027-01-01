@@ -33,16 +33,16 @@ if ($WslRootfs) {
     $WslRootfs = (Resolve-Path -LiteralPath $WslRootfs).Path
 }
 
-$arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq [System.Runtime.InteropServices.Architecture]::Arm64) { 'arm64' } else { 'x64' }
+# On an ARM PC, .NET before version 7 can answer X64, and Windows PowerShell has such a version.
+# Windows itself keeps the real processor type for the whole computer.
+function Get-WindowsArch([string] $Machine, [string] $Reported) {
+    if (@($Machine, $Reported) -contains 'ARM64') { return 'arm64' }
+    return 'x64'
+}
+$arch = Get-WindowsArch ([Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')) ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)
 $wslExe = Join-Path $env:SystemRoot 'System32\wsl.exe'
 if (-not (Test-Path $wslExe)) {
-    throw 'WSL 2 is required to run Unswitch securely on Windows. Install WSL 2 via: wsl --install --no-distribution (then reboot and re-run this script).'
-}
-try {
-    & $wslExe --status > $null 2>&1
-    if ($LASTEXITCODE -ne 0) { throw 'WSL status nonzero' }
-} catch {
-    throw 'WSL 2 is not enabled yet. Run `wsl --install --no-distribution` in an Administrator terminal, reboot Windows, and re-run this script.'
+    throw 'Unswitch needs WSL 2, and this version of Windows does not have it. Install the latest Windows updates, then run the install command again.'
 }
 
 $explicitReleaseBase = -not [string]::IsNullOrWhiteSpace($ReleaseBase)
@@ -1288,8 +1288,96 @@ function Test-ExistingWindowsKeys {
     })
 }
 
+function Remove-FailedWslImport {
+    # Ask whether a profile exists, not whether it is missing: if no program of the image can start, WSL exits with 1, as `test` does.
+    if (Test-ExistingWindowsKeys) { return }
+    $found = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'root', '--exec', '/usr/bin/test', '-e', '/home/unswitch/.local/share/unswitch')
+    if ($found.ExitCode -eq 0) { return }
+    $removed = Invoke-WslCapture @('--unregister', 'Unswitch')
+    if ($removed.ExitCode -eq 0) {
+        Write-Host "==> Removed the unfinished 'Unswitch' WSL 2 distribution"
+    } else {
+        Write-Warning "The unfinished 'Unswitch' WSL 2 distribution is still there. Before you try again, run: wsl --unregister Unswitch"
+    }
+}
+
+# After a restart, Windows starts this copy of the installer once (see Register-SetupAfterRestart).
+$continueFile = Join-Path $appData 'continue-setup.ps1'
+$resumed = $PSCommandPath -and (Split-Path -Leaf $PSCommandPath) -eq 'continue-setup.ps1'
+
+function Test-WslReady {
+    try { & $wslExe --status > $null 2>&1 } catch { return $false }
+    # Until the restart that completes its installation, WSL reports success, but the service that runs WSL 2 is missing.
+    return $LASTEXITCODE -eq 0 -and [bool](Get-Service -Name 'vmcompute' -ErrorAction SilentlyContinue)
+}
+
+function Read-YesNo([string] $Question) {
+    # Never take silence for a yes if nobody can see the question or answer it.
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false }
+    while ($true) {
+        $answer = "$(Read-Host "$Question (y/n)")".Trim()
+        if ($answer -in @('y', 'yes')) { return $true }
+        if ($answer -in @('n', 'no')) { return $false }
+    }
+}
+
+function Register-SetupAfterRestart {
+    if (-not $PSCommandPath -or $LocalRepo -or $WslRootfs -or $explicitReleaseBase) { return $false }
+    $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $command = "`"$shell`" -NoProfile -ExecutionPolicy Bypass -NoExit -File `"$continueFile`""
+    if ($Version) { $command += " -Version $Version" }
+    if ($FromSource) { $command += ' -FromSource' }
+    if ($NoDesktopShortcut) { $command += ' -NoDesktopShortcut' }
+    # Windows ignores longer RunOnce commands.
+    if ($command.Length -gt 260) { return $false }
+    Copy-Item -LiteralPath $PSCommandPath -Destination $continueFile -Force
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+    if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key | Out-Null }
+    Set-ItemProperty -LiteralPath $key -Name 'UnswitchSetup' -Value $command
+    return $true
+}
+
+# Returns false if Windows has to restart first.
+function Initialize-Wsl {
+    if (Test-WslReady) { return $true }
+    if ($resumed) {
+        throw 'WSL 2 is still not ready. In the Start menu, choose Restart, not Shut down. If that does not help, turn on virtualization in the BIOS or UEFI settings of this PC. Then run the install command again.'
+    }
+    $manual = 'To install it yourself, run `wsl --install --no-distribution` in an Administrator terminal, restart Windows, and run the install command again.'
+    Write-Host 'Unswitch needs WSL 2, a part of Windows that runs Linux programs. It is not ready on this PC.'
+    if (-not (Read-YesNo 'Install it now? Windows will ask for administrator permission, and the PC may have to restart.')) {
+        throw "Unswitch needs WSL 2. $manual"
+    }
+    Write-Host '==> Installing WSL 2 in a new window. This can take a few minutes.'
+    try {
+        $setup = Start-Process -FilePath $wslExe -ArgumentList '--install --no-distribution' -Verb RunAs -Wait -PassThru
+    } catch {
+        throw "WSL 2 was not installed, because Windows did not get administrator permission. $manual"
+    }
+    if ($setup.ExitCode -notin @($null, 0, 3010)) { throw "WSL 2 could not be installed (exit $($setup.ExitCode)). $manual" }
+    if (Test-WslReady) { return $true }
+
+    $next = if (Register-SetupAfterRestart) { 'The installation of Unswitch continues when you sign in again.' } else { 'After that, run the install command again.' }
+    Write-Host "WSL 2 is installed, and Windows has to restart to turn it on. $next"
+    if (Read-YesNo 'Restart now? Save your work in other apps first.') {
+        try { Restart-Computer -ErrorAction Stop } catch { Write-Warning 'Windows did not restart. Choose Restart in the Start menu.' }
+    } else {
+        Write-Host 'When you are ready, choose Restart in the Start menu, not Shut down.'
+    }
+    return $false
+}
+
 $assetStage = ''
 try {
+    if ($resumed) {
+        Remove-Item -LiteralPath $continueFile -Force -ErrorAction SilentlyContinue
+        Write-Host '==> Continuing the installation of Unswitch'
+        # Wi-Fi may still be connecting right after signing in.
+        foreach ($attempt in 1..30) {
+            try { [void][Net.Dns]::GetHostEntry('github.com'); break } catch { Start-Sleep -Seconds 2 }
+        }
+    }
+    if (-not (Initialize-Wsl)) { return }
     $existingDistros = ((& $wslExe -l -q 2>$null) -replace '\x00', '') -replace '^\uFEFF', '' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
     if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the registered WSL distributions. No profile was created.' }
     $needWslImport = $existingDistros -notcontains 'Unswitch'
@@ -1537,14 +1625,9 @@ test -s /usr/lib/ipxe/qemu/efi-virtio.rom
         # Verify WSL distribution isolation & guest status
         Assert-WslGondolinReady 'Unswitch WSL 2 isolation readiness check failed'
     } catch {
-        if ($createdNewWslDistro) {
-            # Only roll back a verified, fresh bootstrap with no local profile.
-            # Never remove an orphaned disk or a user-supplied root filesystem.
-            if (-not $WslRootfs -and -not $LocalRepo -and -not (Test-ExistingWindowsKeys)) {
-                $empty = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'root', '--exec', '/usr/bin/test', '!', '-e', '/home/unswitch/.local/share/unswitch')
-                if ($empty.ExitCode -eq 0) { & $wslExe --unregister Unswitch 2>$null }
-            }
-        }
+        # Only roll back a verified import of this run with no local profile.
+        # Never remove an orphaned disk or a user-supplied root filesystem.
+        if ($createdNewWslDistro -and -not $WslRootfs -and -not $LocalRepo) { Remove-FailedWslImport }
         throw
     }
 
