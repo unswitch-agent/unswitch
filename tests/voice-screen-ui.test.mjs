@@ -525,6 +525,102 @@ describe("talking over the assistant", () => {
   });
 });
 
+describe("hearing everything that is said", () => {
+  const chat = { id: "c1", title: "Inbox", preview: "", createdAt: now, updatedAt: now, projectId: null, running: false };
+  /** A phone, where the microphone is closed while the assistant's voice is heard. `turned` is given what the next clip is turned into. */
+  async function phone(t, more = {}) {
+    t.mock.getter(MicCapture.prototype, "hearsOver", () => false);
+    let talking = false;
+    t.mock.getter(MicCapture.prototype, "hearing", () => talking);
+    const talked = await talk(t, { chats: [chat], ...more }), waiting = [], normal = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", (url, init) => new URL(url, "http://localhost").pathname === "/api/voice/transcribe"
+      ? new Promise(done => waiting.push(text => done(Response.json({ text })))) : normal(url, init));
+    await until(() => talked.capture().listening, "the microphone is open");
+    const begin = async () => { await act(async () => wait(30)); assert.equal(talked.capture().listening, true, "it listens"); await act(async () => { talking = true; talked.capture().events.onSpeechStart(talked.capture().mode); }); };
+    const pause = () => act(async () => { talking = false; void talked.capture().events.onUtterance(new Float32Array(16_000), talked.capture().mode); });
+    const nothing = () => act(async () => { talking = false; talked.capture().events.onSpeechDiscard(talked.capture().mode); });
+    const turned = async text => { await until(() => waiting.length, `a clip is there for “${text}”`); await act(async () => { waiting.shift()(text); }); };
+    return { ...talked, begin, pause, nothing, turned };
+  }
+
+  it("goes on listening while it turns speech into text, and sends one message", async t => {
+    const { begin, pause, turned, sent } = await phone(t);
+    await begin(); await pause();
+    await begin();
+    await turned("Write to Ana");
+    await act(async () => wait(50));
+    assert.deepEqual(sent, [], "the person is still talking");
+    await pause();
+    await turned("and ask her about Friday.");
+    await until(() => sent.length, "it is sent");
+    assert.deepEqual(sent.map(({ text }) => text), ["Write to Ana and ask her about Friday."]);
+  });
+
+  it("keeps a sentence that ends before the one before it is turned into text", async t => {
+    const { begin, pause, turned, sent } = await phone(t);
+    await begin(); await pause();
+    await begin(); await pause();
+    await turned("Write to Ana");
+    await turned("and ask her about Friday.");
+    await until(() => sent.length, "it is sent");
+    assert.deepEqual(sent.map(({ text }) => text), ["Write to Ana and ask her about Friday."]);
+  });
+
+  it("sends what it has when only a noise or a nod follows", async t => {
+    for (const nod of [undefined, "Okay."]) await t.test(nod ?? "a noise", async t => {
+      const { begin, pause, nothing, turned, sent } = await phone(t);
+      await begin(); await pause();
+      await begin();
+      await turned("What is new?");
+      if (nod) { await pause(); await turned(nod); } else await nothing();
+      await until(() => sent.length, "it is sent");
+      assert.deepEqual(sent.map(({ text }) => text), ["What is new?"]);
+    });
+  });
+
+  it("hears more while it waits for the reply, and stops the turn that has only begun", async t => {
+    const stop = t.mock.method(api, "stop", async () => { app.setState({ chats: [chat] }); return { ok: true }; });
+    const { begin, pause, turned, sent } = await phone(t);
+    await begin(); await pause();
+    await turned("Write to Ana");
+    await until(() => sent.length === 1, "it is sent");
+    await begin();
+    // The server says a moment later that the turn has begun.
+    await act(async () => { app.setState({ chats: [{ ...chat, running: true }] }); });
+    await pause();
+    await turned("No, to Bo.");
+    await until(() => sent.length === 2, "the rest is sent too");
+    assert.equal(sent[1].text, "No, to Bo.");
+    assert.equal(stop.mock.callCount(), 1);
+  });
+
+  it("keeps what is said while the first message makes its chat", async t => {
+    t.mock.method(api, "stop", async () => ({ ok: true }));
+    const { begin, pause, turned, sent } = await phone(t, { voiceFor: "new", path: "/", loaded: { c1: true } });
+    await begin(); await pause();
+    await turned("Plan a trip");
+    await begin();
+    await until(() => app.getState().voiceFor === "c1", "the chat is there");
+    await pause();
+    await turned("to Lisbon in May.");
+    await until(() => sent.length === 2, "the rest is sent too");
+    assert.deepEqual(sent.map(({ chatId, text }) => [chatId, text]), [[null, "Plan a trip"], ["c1", "to Lisbon in May."]]);
+  });
+
+  it("forgets it when the microphone is turned off", async t => {
+    const { begin, pause, turned, sent } = await phone(t);
+    await begin(); await pause();
+    await begin();
+    await turned("Write to Ana");
+    await press("Mute microphone");
+    await press("Turn microphone on");
+    await begin(); await pause();
+    await turned("What is new?");
+    await until(() => sent.length, "it is sent");
+    assert.deepEqual(sent.map(({ text }) => text), ["What is new?"]);
+  });
+});
+
 describe("a permission that is asked for while voice is a bar", () => {
   const permission = { id: "p1", provider: "ElevenLabs", purpose: "Speech synthesis", category: "Text", chatId: "c1" };
   const chat = { id: "c1", title: "Voice", createdAt: now, updatedAt: now, projectId: null, running: false };

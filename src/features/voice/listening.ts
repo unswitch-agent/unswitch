@@ -24,12 +24,12 @@ export interface Moment {
 }
 
 export function listenModeFor(now: Moment): ListenMode | null {
-  if (!now.open || now.busy) return null;
-  if (now.card) return now.decisionBusy || now.speaking ? null : "decision";
+  if (!now.open) return null;
+  if (now.card) return now.busy || now.decisionBusy || now.speaking ? null : "decision";
   if (now.connect || now.desktopRunning && now.bargeInMuted) return null;
   if (now.over) return "over";
   if (now.speaking) return now.overVoice ? "over" : null;
-  if (now.desktopRunning) return now.awaitingReply ? null : "barge-in";
-  if (now.running) return "over";
-  return now.awaitingReply ? null : "conversation";
+  if (now.desktopRunning) return now.busy || now.awaitingReply ? null : "barge-in";
+  // People pause in the middle of a sentence, so it goes on listening while it deals with the beginning.
+  return now.busy || now.awaitingReply || now.running ? "over" : "conversation";
 }
