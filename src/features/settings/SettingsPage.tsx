@@ -1,4 +1,4 @@
-import { Bell, CircleHelp, Cpu, Globe, List, type LucideIcon, Monitor, NotebookPen, Palette, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Volume2 } from "lucide-react";
+import { Bell, CircleHelp, Cpu, FlaskConical, Globe, List, type LucideIcon, Monitor, NotebookPen, Palette, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Volume2 } from "lucide-react";
 import type { ComponentType } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Pivot } from "@/design/Pivot";
@@ -9,6 +9,7 @@ import { AdvancedSection } from "./sections/AdvancedSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
 import { BrowserSection } from "./sections/BrowserSection";
 import { ComputerSection } from "./sections/ComputerSection";
+import { ExperimentalSection } from "./sections/ExperimentalSection";
 import { HelpSection } from "./sections/HelpSection";
 import { ModelSection } from "./sections/ModelSection";
 import { NotesSection } from "./sections/NotesSection";
@@ -17,7 +18,7 @@ import { PersonalitySection } from "./sections/PersonalitySection";
 import { PrivacySection } from "./sections/PrivacySection";
 import { VoiceSection } from "./sections/VoiceSection";
 
-type SectionId = "model" | "personality" | "today" | "notifications" | "notes" | "voice" | "appearance" | "computer" | "privacy" | "browser" | "help" | "advanced";
+type SectionId = "model" | "personality" | "today" | "notifications" | "notes" | "voice" | "appearance" | "computer" | "privacy" | "browser" | "help" | "experimental" | "advanced";
 
 const SECTIONS: { id: SectionId; labelKey: MessageKey; icon: LucideIcon; page: ComponentType }[] = [
   { id: "model", labelKey: "settings.nav.model", icon: Cpu, page: ModelSection },
@@ -31,6 +32,7 @@ const SECTIONS: { id: SectionId; labelKey: MessageKey; icon: LucideIcon; page: C
   { id: "browser", labelKey: "browser.site.title", icon: Globe, page: BrowserSection },
   { id: "privacy", labelKey: "settings.nav.privacy", icon: ShieldCheck, page: PrivacySection },
   { id: "help", labelKey: "settings.nav.help", icon: CircleHelp, page: HelpSection },
+  { id: "experimental", labelKey: "settings.nav.experimental", icon: FlaskConical, page: ExperimentalSection },
   { id: "advanced", labelKey: "settings.nav.advanced", icon: SlidersHorizontal, page: AdvancedSection },
 ];
 

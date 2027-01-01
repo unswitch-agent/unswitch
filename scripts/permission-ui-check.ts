@@ -45,7 +45,7 @@ const byHand = new Set([
   "src/features/today/TodaySettings.tsx", "src/features/skills/ElevenLabsPluginSettings.tsx", "src/lib/pluginUi.tsx",
 ]);
 /** A settings page is closed to voice unless it says otherwise, and these never may. */
-const closedSections = new Set(["PrivacySection.tsx", "AdvancedSection.tsx", "BrowserSection.tsx"].map(name => "src/features/settings/sections/" + name));
+const closedSections = new Set(["PrivacySection.tsx", "AdvancedSection.tsx", "BrowserSection.tsx", "ExperimentalSection.tsx"].map(name => "src/features/settings/sections/" + name));
 
 function unwrap(expr: ts.Expression): ts.Expression {
   while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr)) expr = expr.expression;

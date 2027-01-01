@@ -49,7 +49,7 @@ before(async () => {
   routes = new Hono().route("/api", (await import("../../server/routes/settings.ts")).settingsRoutes);
   globalThis.fetch = async (url, init = {}) => {
     const { pathname } = new URL(url, "http://localhost");
-    return ["/api/settings", "/api/setup"].includes(pathname) ? routes.request(pathname, { method: init.method, headers: { "content-type": "application/json" }, body: init.body }) : Response.json({ error: "Not part of this test" }, { status: 404 });
+    return ["/api/settings", "/api/settings/experimental", "/api/setup"].includes(pathname) ? routes.request(pathname, { method: init.method, headers: { "content-type": "application/json" }, body: init.body }) : Response.json({ error: "Not part of this test" }, { status: 404 });
   };
   ({ Tooltip } = await import("radix-ui"));
   ({ MemoryRouter } = await import("react-router"));

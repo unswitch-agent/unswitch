@@ -180,7 +180,9 @@ function SemanticSearchStrip() {
  */
 export function SkillsPage() {
   const t = useT();
-  const extensions = useApp((s) => s.plugins);
+  const catalog = useApp((s) => s.plugins);
+  // Experiments have a page of their own in Settings.
+  const extensions = useMemo(() => catalog.filter((item) => !item.experimental), [catalog]);
   const connections = useApp((s) => s.connections);
   const savedSkills = useApp((s) => s.savedSkills);
   const [params, setParams] = useSearchParams();

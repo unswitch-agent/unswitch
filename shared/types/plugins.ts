@@ -53,6 +53,8 @@ export interface Plugin {
   adds?: string;
   /** True when this plugin registers a custom settings panel in the UI. */
   hasSettings?: boolean;
+  /** An idea being tried out. It is listed under Settings → Experimental and only while that is on. */
+  experimental?: boolean;
   /** True when this enabled plugin still needs user configuration (for example an API key). */
   needsSetup?: boolean;
 }

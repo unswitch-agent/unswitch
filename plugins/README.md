@@ -100,6 +100,16 @@ If your plugin needs custom configuration controls inside its Details modal:
 2. In `plugins/<id>/client.tsx`, call `registerPluginSettings("<id>", MySettingsComponent)` from `@/lib/pluginUi`.
 3. In [`src/app/plugins.ts`](../src/app/plugins.ts), add `loadPluginSettings("<id>", () => import("@plugins/<id>/client"))`, so the screen loads when it is opened. Import the client directly only if the plugin also draws something outside its settings.
 
+## Experiments
+
+Build an idea that may be thrown away as a plugin with `experimental: true` in its manifest. **Settings → Experimental** is off by default, and while it is off the plugin isn't in the catalog, has no tools or instructions, isn't mentioned to the assistant, and its routes answer only `DELETE` and `allowDisabledPostPaths`. While it is on, the plugin is listed there with a switch of its own, which starts off whatever `defaultEnabled` says, and with its settings panel below.
+
+- **Keep everything in `plugins/<id>/`.** The slots in [`src/lib/pluginUi.tsx`](../src/lib/pluginUi.tsx) draw only for a plugin that is ready. Where core code has to know about the experiment, ask `hasActiveExtension(userId, "<id>")` on the server, or look for it with `state === "ready"` in the store's `plugins` in the browser. Both are false while the switch is off. Don't add another setting.
+- **Start and stop in `onToggle`.** It also runs for an experiment that was on when the main switch changes, so it has to stop anything in the background. Hooks for chats and tool calls run for every plugin, on or off, so check there too.
+- **Lock scheduled tasks** with `lockedOffScheduled: true` unless the idea is about them.
+
+To remove one, delete its folder and its entries in `shared/capabilities.ts`, `plugins/index.ts` and `src/app/plugins.ts`, and follow what `npm run check` still reports. Add its ID to `RETIRED_PLUGIN_IDS` in [`server/store/retired-plugins.ts`](../server/store/retired-plugins.ts), which clears saved choices and settings from existing profiles. To keep one, remove `experimental: true`.
+
 ## Registering a Plugin
 
 1. Export your `HarnessPlugin` from `plugins/<id>/server.ts`.

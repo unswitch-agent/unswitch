@@ -28,7 +28,7 @@ The frontend is a React 19 + Vite + Tailwind CSS v4 single-page application desi
 | `features/skills/` | Unified **Skills & Plugins** page and details modal (rendering `<PluginSettingsSlot />` for plugins with settings) |
 | `features/projects/` | Optional project workspaces (Chats, Files, Instructions, Project Memory) |
 | `features/memory/` | Memory list, visual entity/relationship map, and local SQLite and `Xenova/multilingual-e5-small` semantic search toggle |
-| `features/settings/` | Settings, with its sections as pages side by side: Model, Personality, Today, Notes & To-Dos, Voice, Appearance (theme, text size, language, Open on Start, Canvas), This computer (starting at login and the menu for files), Browser, Privacy (including optional offline **Local privacy check** `DisclosureModel.tsx`), Help, and **Advanced** (Custom MCP servers, export, reset) |
+| `features/settings/` | Settings, with its sections as pages side by side: Model, Personality, Today, Notes & To-Dos, Voice, Appearance (theme, text size, language, Open on Start, Canvas), This computer (starting at login and the menu for files), Browser, Privacy (including optional offline **Local privacy check** `DisclosureModel.tsx`), Help, Experimental (plugins marked `experimental`), and **Advanced** (Custom MCP servers, export, reset) |
 | `features/voice/` | Local voice mode, full screen or as a bar below the page (`VoiceMode`, `VoiceBar`, `useVoiceSession`, `VoiceOrb`, `VoiceSetup`, `VoiceCards`), speech detection (`vad.ts`), interrupting a reply by talking (`talkOver.ts`, `useTalkOver.ts`), and Live Desktop (`useLiveDesktop.ts`) |
 
 ## Key Conventions

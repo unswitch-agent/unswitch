@@ -62,6 +62,7 @@ const SETTINGS_FATES: Fates<Settings> = {
   profileName: SAME, theme: SAME, themeColor: SAME, startTheme: SAME, textSize: SAME, showTechnicalDetails: SAME, canvas: SAME, start: SAME, tilesTurn: SAME, startLayout: SAME, memoryEnabled: SAME, skillsInFileMenus: SAME, alerts: SAME, alertReplies: SAME,
   locale: ["same", "left out: the language of this installation stays"],
   routing: both("changed: only that nothing but local models may be used"), automationBudget: both("changed: the limits, without what was used today"),
+  experimental: both("left out: experiments are off until the person turns them on again"),
   startUndo: both("left out: only offered right after the assistant arranged Start"),
   memorySearch: both("left out: needs a model downloaded to this computer"),
   notes: both("left out: an Obsidian vault is a folder on one computer"),
