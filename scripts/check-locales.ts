@@ -23,6 +23,7 @@ import { OURA_MANIFEST } from "../plugins/oura/manifest.ts";
 import { TELEGRAM_MANIFEST } from "../plugins/telegram/manifest.ts";
 import { SLACK_CHANNEL_MANIFEST } from "../plugins/slack-channel/manifest.ts";
 import { TELEBEE_MANIFEST } from "../plugins/telebee/manifest.ts";
+import { NEXT_CLICKS_MANIFEST } from "../plugins/next-clicks/manifest.ts";
 import { OPENBUDGET_MANIFEST } from "../plugins/openbudget/manifest.ts";
 import { SHOP_MANIFEST } from "../plugins/shop/manifest.ts";
 import { PODCAST_MANIFEST } from "../plugins/podcast/manifest.ts";
@@ -51,6 +52,7 @@ const PLUGIN_MANIFESTS: Record<PluginId, BuiltInPluginManifest> = {
   telegram: TELEGRAM_MANIFEST,
   "slack-channel": SLACK_CHANNEL_MANIFEST,
   telebee: TELEBEE_MANIFEST,
+  "next-clicks": NEXT_CLICKS_MANIFEST,
   openbudget: OPENBUDGET_MANIFEST,
   shop: SHOP_MANIFEST,
 };

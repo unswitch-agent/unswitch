@@ -43,7 +43,8 @@ function samePin(a: FolderPin, b: FolderPin) {
 function unchangedPin(before: FolderPin, after: FolderPin) {
   return before.dev === after.dev && matchesPin(before, after);
 }
-export type ObserverPermissions = { prompt: boolean; typed: boolean; ghost: boolean; endpoint: string };
+/** `clicks` belongs to the next-clicks experiment. The policy kernel does not know it, so an intersection always drops it. */
+export type ObserverPermissions = { prompt: boolean; typed: boolean; ghost: boolean; endpoint: string; clicks?: boolean };
 const noObserver = (): ObserverPermissions => ({ prompt: false, typed: false, ghost: false, endpoint: "" });
 export type DesktopSettings = { enabled: boolean; readOnly?: boolean; fullControl?: boolean; commitGate?: boolean; physical?: boolean; liveStreaming?: boolean; blocked?: string[] };
 export type HostCapabilities = {
@@ -1067,6 +1068,7 @@ export class HostPermissions {
     if (!next.ghost && observer?.endpoint) throw new Error("Enable Ghost Text before choosing a completion service.");
     if (!next.prompt) next.typed = false;
     if (!next.ghost) next.endpoint = "";
+    if (!next.clicks) delete next.clicks;
     const resuming = this.state.paused === true && !paused;
     const enabled = desktop?.enabled ?? this.state.desktop;
     if (!enabled && desktop?.physical) throw new Error("Enable Computer Use before allowing physical input.");
@@ -1085,7 +1087,7 @@ export class HostPermissions {
     const old = this.desktopPolicy;
     if (!this.policySavePending && paused === (this.state.paused === true) && enabled === this.state.desktop && physical === old.physical && readOnly === old.readOnly && fullControl === old.fullControl && commitGate === old.commitGate && liveStreaming === old.liveStreaming &&
         blocked.length === old.blocked.length && blocked.every((id, i) => id === old.blocked[i]) &&
-        next.prompt === previous.prompt && next.typed === previous.typed && next.ghost === previous.ghost && next.endpoint === previous.endpoint) return;
+        next.prompt === previous.prompt && next.typed === previous.typed && next.ghost === previous.ghost && next.endpoint === previous.endpoint && next.clicks === previous.clicks) return;
     await this.change(async () => {
       this.observerRevision++;
       await this.stopObservers();
@@ -1115,6 +1117,7 @@ export class HostPermissions {
       if (next.prompt && (resuming || !previous.prompt)) powers.push("Keep recent window text and redacted images in memory for prompt preparation.");
       if (next.typed && (resuming || !previous.typed)) powers.push("Include recent clipboard cues (and typed cues when Inline Ghost-Text Writer is also enabled) in prompt preparation.");
       if (next.ghost && (resuming || !previous.ghost)) powers.push("Read the active text field and insert completions you accept.");
+      if (next.clicks && (resuming || !previous.clicks)) powers.push("Next-click hints: record which buttons and links you click, with the app, window title and names of the other visible controls. Stays encrypted on this computer. Press a suggested control when you use its shortcut.");
       if (next.endpoint && (resuming || next.endpoint !== previous.endpoint)) powers.push("Send completion context to the local service at " + displayPath(next.endpoint));
       if (powers.length) await this.requestConfirmation(`Allow ${brandCopy().name} to use these features on this computer?\n\n` + powers.join("\n"));
       return { ...this.state, paused, desktop: enabled, readOnly, fullControl, commitGate, physical, liveStreaming, liveConsentVersion: liveStreaming ? LIVE_CONSENT_VERSION : undefined, blocked: [...blocked], observer: next };

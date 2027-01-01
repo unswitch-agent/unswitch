@@ -1,7 +1,7 @@
 import { type BuiltInConnectorId, type ModelDisclosureCategory } from "./types/settings.ts";
 
 /** Canonical registry of built-in code-backed plugin IDs. */
-export const PLUGIN_IDS = ["podcast", "standup", "music", "visuals", "fastforward", "browser", "garmin", "oura", "openbudget", "telegram", "slack-channel", "telebee", "shop"] as const;
+export const PLUGIN_IDS = ["podcast", "standup", "music", "visuals", "fastforward", "browser", "garmin", "oura", "openbudget", "telegram", "slack-channel", "telebee", "shop", "next-clicks"] as const;
 export type PluginId = (typeof PLUGIN_IDS)[number];
 
 /** Ordered built-in capability toggles shown under Scheduled access (after `BUILT_IN_CONNECTOR_IDS`). */
@@ -77,6 +77,13 @@ export const PLUGIN_CAPABILITY_META = {
     modelDisclosureCategory: "tools",
     externalDestination: false,
     desktopModelGrant: true,
+  },
+  "next-clicks": {
+    scheduledId: "desktop",
+    defaultScheduled: false,
+    lockedOffScheduled: true,
+    modelDisclosureCategory: null,
+    externalDestination: false,
   },
   browser: {
     scheduledId: "browser",

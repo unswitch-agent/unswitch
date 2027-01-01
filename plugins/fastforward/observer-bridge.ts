@@ -24,7 +24,7 @@ import {
 } from "./core/desktop-observer.ts";
 import { parseCaptureTimings, type CaptureTimingBreakdown } from "../../server/desktop/telemetry.ts";
 import { isKeyframeTrigger, type ActivityEvent, type Episode, type RecordedScreen } from "./core/episode.ts";
-import type { FastForwardSettings, NativePermissions } from "./settings.ts";
+import { DEFAULT_FASTFORWARD_SETTINGS, type FastForwardSettings, type NativePermissions } from "./settings.ts";
 
 export { selectFallbackWindows, type FallbackEpisodeResult };
 
@@ -223,6 +223,24 @@ export class NativeObserverBridge {
     return Boolean(this.child && !this.child.killed && this.child.exitCode === null);
   }
 
+  /** What the next-clicks experiment wants from the helper, or null while it is off. It runs even when Fast-Forward is off. */
+  private nextClicks: { hints: boolean; onEvent: (event: Record<string, unknown>) => void } | null = null;
+
+  async setNextClicks(want: { hints: boolean; onEvent: (event: Record<string, unknown>) => void } | null): Promise<void> {
+    this.nextClicks = want;
+    const { enabled, settings } = this.lastSync ?? { enabled: false, settings: DEFAULT_FASTFORWARD_SETTINGS };
+    await this.sync(enabled, settings);
+  }
+
+  showNextClicks(screen: number, picks: { index: number; confirm: boolean }[]): void {
+    if (!this.isRunning || !this.nextClicks?.hints) return;
+    this.child!.stdin.write(encodeJsonLine({ cmd: "next_clicks_show", screen, picks }));
+  }
+
+  private wanted(enabled: boolean, settings: FastForwardSettings): boolean {
+    return (enabled && this.needsHelper(settings)) || (process.platform === "darwin" && this.nextClicks !== null);
+  }
+
   private needsHelper(settings: FastForwardSettings): boolean {
     return (
       process.platform === "darwin" &&
@@ -238,7 +256,7 @@ export class NativeObserverBridge {
     return this.enqueueLifecycle(async () => {
       // Skip superseded intermediate sync calls so a late sync(true) never restarts after sync(false).
       if (epoch !== this.syncEpoch) return;
-      if (!enabled || !this.needsHelper(settings)) {
+      if (!this.wanted(enabled, settings)) {
         await this.stopLocked();
         return;
       }
@@ -255,9 +273,11 @@ export class NativeObserverBridge {
       const obsHint = t("plugin.fastforward.toReview");
       await this.call("configure", {
         config: {
-          computerUseEnabled: settings.computerUseEnabled,
-          promptPrepEnabled: settings.promptPrepEnabled,
-          ghostTextEnabled: settings.ghostTextEnabled,
+          computerUseEnabled: enabled && settings.computerUseEnabled,
+          promptPrepEnabled: enabled && settings.promptPrepEnabled,
+          ghostTextEnabled: enabled && settings.ghostTextEnabled,
+          nextClicks: this.nextClicks !== null,
+          nextClickHints: this.nextClicks?.hints === true,
           paused: settings.paused,
           hotkey: settings.hotkey,
           recorderScreens: settings.recorderScreens,
@@ -320,6 +340,7 @@ export class NativeObserverBridge {
           return;
         }
         if (msg.event === "ready") return finish(true);
+        if (typeof msg.event === "string" && msg.event.startsWith("next_clicks_")) return this.nextClicks?.onEvent(msg);
         if (msg.event === "hotkey_triggered") return this.onHotkey?.();
         if (msg.event === "hotkey_test_detected") {
           return this.onHotkeyTestDetected?.({
@@ -386,7 +407,7 @@ export class NativeObserverBridge {
         }
         if (!this.stopping) {
           this.onOverlayLost?.(this.computerUseCue.label);
-          if (wasCurrentChild && this.lastSync?.enabled && this.needsHelper(this.lastSync.settings)) {
+          if (wasCurrentChild && this.lastSync && this.wanted(this.lastSync.enabled, this.lastSync.settings)) {
             const now = Date.now();
             this.crashTimestamps = this.crashTimestamps.filter((ts) => now - ts < 60_000);
             if (this.crashTimestamps.length < 4 && !this.restartTimer) {
@@ -396,7 +417,7 @@ export class NativeObserverBridge {
                 this.restartTimer = null;
                 if (this.stopping || this.isRunning) return;
                 const saved = this.lastSync;
-                if (!saved?.enabled || !this.needsHelper(saved.settings)) return;
+                if (!saved || !this.wanted(saved.enabled, saved.settings)) return;
                 void this.sync(saved.enabled, saved.settings).catch(() => undefined);
               }, delay);
               this.restartTimer.unref();

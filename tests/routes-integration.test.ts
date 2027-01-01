@@ -82,7 +82,8 @@ describe("end-to-end API routes integration", () => {
     const plugins = boot.plugins.filter((p) => p.kind === "plugin");
     assert.equal(skills.length, 65);
     assert.ok(skills.every((s) => s.source === "built-in"));
-    assert.deepEqual(plugins.map(p => p.id).sort(), [...PLUGIN_IDS].sort());
+    const { SERVER_PLUGINS } = await import("../plugins/index.ts");
+    assert.deepEqual(plugins.map(p => p.id).sort(), PLUGIN_IDS.filter(id => !("experimental" in SERVER_PLUGINS[id].manifest)).sort(), "experiments are left out while they are off");
     const bank = plugins.find(p => p.id === "openbudget")!;
     assert.equal(bank.source, "built-in");
     assert.equal(bank.hasSettings, true);

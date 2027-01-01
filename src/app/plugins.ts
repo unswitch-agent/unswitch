@@ -9,6 +9,7 @@ import { loadPluginSettings } from "@/lib/pluginUi";
 
 loadPluginSettings("garmin", () => import("@plugins/garmin/client"));
 loadPluginSettings("music", () => import("@plugins/music/client"));
+loadPluginSettings("next-clicks", () => import("@plugins/next-clicks/client"));
 loadPluginSettings("openbudget", () => import("@plugins/openbudget/client"));
 loadPluginSettings("telegram", () => import("@plugins/telegram/client"));
 loadPluginSettings("slack-channel", () => import("@plugins/slack-channel/client"));

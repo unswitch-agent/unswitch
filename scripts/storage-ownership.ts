@@ -17,6 +17,7 @@ const writers = new Set([
   "store/sealed-blobs.ts",
   "store/sealed-vector-cache.ts",
   "store/sealed-mail-cache.ts",
+  "store/next-clicks.ts", // Recorded clicks of an experiment: kept 30 days, and not in backups.
   "broker/child-volumes.ts",
   "broker/child-volume-import.ts",
   // Encrypted child scratch, sandboxed Notes objects and explicit external writes.

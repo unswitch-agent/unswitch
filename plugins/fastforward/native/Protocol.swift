@@ -31,6 +31,8 @@ struct ObserverConfig: Codable {
     var observationLabel: String? = nil
     var observationKeyText: String? = nil
     var observationHint: String? = nil
+    var nextClicks: Bool = false
+    var nextClickHints: Bool = false
 
     init() {}
 
@@ -52,6 +54,8 @@ struct ObserverConfig: Codable {
         self.observationLabel = try c.decodeIfPresent(String.self, forKey: .observationLabel)
         self.observationKeyText = try c.decodeIfPresent(String.self, forKey: .observationKeyText)
         self.observationHint = try c.decodeIfPresent(String.self, forKey: .observationHint)
+        self.nextClicks = try c.decodeIfPresent(Bool.self, forKey: .nextClicks) ?? false
+        self.nextClickHints = try c.decodeIfPresent(Bool.self, forKey: .nextClickHints) ?? false
     }
 }
 
@@ -66,6 +70,7 @@ struct ObserverPolicy: Decodable {
     var ownPorts: [Int]
     var brandBundleId: String?
     var brandNames: [String]?
+    var clicks: Bool?
 
     func apply(_ input: ObserverConfig) -> ObserverConfig {
         var next = input
@@ -73,6 +78,8 @@ struct ObserverPolicy: Decodable {
         next.promptPrepEnabled = prompt && input.promptPrepEnabled
         next.shareTypedContext = next.promptPrepEnabled && typed && input.shareTypedContext
         next.ghostTextEnabled = ghost && input.ghostTextEnabled
+        next.nextClicks = clicks == true && input.nextClicks
+        next.nextClickHints = next.nextClicks && input.nextClickHints
         next.localLLMEnabled = next.ghostTextEnabled && input.localLLMEnabled && !endpoint.isEmpty
         next.localLLMURL = endpoint
         next.extraBlockedBundleIds = Array(Set(blocked + input.extraBlockedBundleIds))
@@ -102,6 +109,8 @@ struct IncomingCommand: Decodable {
     let bundleId: String?
     let minimized: Bool?
     let bringToFront: Bool?
+    let screen: Int?
+    let picks: [NextClickPick]?
 }
 
 struct RecordedScreenDTO: Codable {
