@@ -9,6 +9,7 @@ export const appsApi = {
   list: () => apiRequest<{ apps: ListedApp[] }>("GET", "/plugins/hosted-apps/apps"),
   read: (id: TileId) => apiRequest<AppView>("GET", at(id)),
   press: (id: TileId, action?: string, input?: AppInput) => apiRequest<AppView>("POST", `${at(id)}/press`, { action, input }),
+  refresh: (id: TileId, byItself?: boolean) => apiRequest<AppView>("POST", `${at(id)}/refresh`, { byItself }),
   back: (id: TileId, version: number) => apiRequest<AppView>("POST", `${at(id)}/back`, { at: version }),
   pause: (id: TileId, paused: boolean) => apiRequest<AppView>("PUT", `${at(id)}/paused`, { paused }),
 };

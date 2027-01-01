@@ -36,7 +36,7 @@ const where = error => {
   return `${error?.name ?? "Error"}: ${error?.message ?? error}${at ? ` (line ${at})` : ""}`.replace(/data:text\/javascript;base64,[\w+/=]+/g, "the app").slice(0, 1_000);
 };
 
-async function answer({ code, data, action, input, now, zone, language }) {
+async function answer({ code, data, action, input, results, failed, now, zone, language }) {
   process.env.TZ = zone;
   const app = await load(code);
   const state = data === undefined ? structuredClone(app.data ?? {}) : data;
@@ -46,7 +46,14 @@ async function answer({ code, data, action, input, now, zone, language }) {
     if (typeof run !== "function") throw new Error(`There is no action called "${action}" in \`on\`.`);
     await run(state, input ?? {}, about);
   }
-  return { data: state, screen: await app.screen(state, about), tile: await app.tile(state, about), actions: Object.keys(app.on ?? {}) };
+  // It gets no data, so nothing the person entered can leave with a request.
+  const reads = app.reads ? await app.reads(about) : undefined;
+  if (reads && typeof app.receive !== "function") throw new Error("An app with `reads` needs a `receive` function.");
+  if (results !== undefined) {
+    if (!reads) throw new Error("There are results, but the app has no `reads`.");
+    await app.receive(state, results, { ...about, failed: failed ?? [] });
+  }
+  return { reads, data: state, screen: await app.screen(state, about), tile: await app.tile(state, about), actions: Object.keys(app.on ?? {}) };
 }
 
 for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {

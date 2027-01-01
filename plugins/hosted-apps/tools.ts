@@ -1,5 +1,6 @@
 // The assistant's two tools for apps that people ask for. It writes the code, and the app runs it in its own VM.
-// The code reaches nothing but its own data, so saving it asks nothing. What the person entered stays out of the answers.
+// The code reaches nothing but its own data, so saving it asks nothing. What it wants read from a connection is asked for
+// when it refreshes (refresh.ts). What the person entered and what was read stay out of the answers.
 import { arr, map, obj, oneOf, opt, str, unknown } from "@earendil-works/pi-schema";
 import { TILE_SIZES, tileToMarkdown } from "@unswitch/cards/tiles";
 import { type AppPart } from "./types.ts";
@@ -9,7 +10,8 @@ import { copiedEvidence } from "../../server/disclosure/model-transfer.ts";
 import { findChat, user } from "../../server/store/db.ts";
 import { readTile, tileEvidence, TileError } from "../../server/tiles/store.ts";
 import { GUIDE } from "./guide.ts";
-import { AppError, listApps, readApp, saveApp } from "./store.ts";
+import { readingTools } from "./reads.ts";
+import { AppError, listApps, readApp, saveApp, withoutWords } from "./store.ts";
 import { AppsUnavailable } from "./vm.ts";
 
 const failed = (status: string, message: string): ToolOutcome => ({ isError: true, summary: message.slice(0, 200), text: `Status: ${status}. ${message}` });
@@ -51,7 +53,7 @@ export function buildAppTools(): ToolSpec[] {
       readsUntrustedExternal: false,
       sources: () => ["tiles"],
       description: "How to make a small app for the person, such as a habit tracker, a calculator, a game or a list with rules of its own, and the apps they have. " +
-        "Call it before app_save. With app_id it gives the code of one app, and its last error. An app works only with what the person enters in it: no mail, files, internet or notifications.",
+        "Call it before app_save. With app_id it gives the code of one app, and its last error. An app works with what the person enters in it, and it can refresh data from their connections, such as Garmin, a calendar or mail, with the reading tools you have. It can't change or send anything there, and it has no internet, files or notifications.",
       parameters: obj({ app_id: opt(str({ description: "The app's ID, which is its tile's ID." })) }),
       running: () => "Looking at your apps",
       run: (args, ctx) => outcome(ctx, () => {
@@ -61,7 +63,7 @@ export function buildAppTools(): ToolSpec[] {
           const tile = readTile(state, id);
           const lines = [`- ${id}: ${tile.title}${app.paused ? " (paused)" : ""}. ${app.about}`];
           if (args.app_id !== undefined) {
-            if (app.error) lines.push(`Last error: ${app.error}`);
+            if (app.error) lines.push(`Last error: ${app.refresh ? withoutWords(app.error) : app.error}`);
             lines.push(`Versions, newest first: ${app.versions.map(({ words }) => words).join("; ")}`, `Code:\n${app.code}`);
           }
           return { text: lines.join("\n"), ...tileEvidence(state, tile) };
@@ -80,7 +82,7 @@ export function buildAppTools(): ToolSpec[] {
       live: true,
       readsPrivateData: false,
       readsUntrustedExternal: false,
-      description: "Make an app, or a new version of one. Read app_read first: it says how the code is written. The code is run on its sample data, with the presses in `try`, before it is kept. " +
+      description: "Make an app, or a new version of one. Read app_read first: it says how the code is written. The code is run on its sample data, with the steps in `try`, before it is kept. " +
         "If it fails, nothing changes and the answer says why: put it right and save again. A new app goes on Start by itself.",
       parameters: obj({
         app_id: opt(str({ description: "Leave out to make a new app." })),
@@ -88,7 +90,11 @@ export function buildAppTools(): ToolSpec[] {
         about: opt(str({ description: "What it should do, complete, in the person's words. Needed for a new app. Give it again when that changes." })),
         change: str({ description: "What is new in this version, in a few words for the person." }),
         code: str({ description: "The whole app, never a part of it." }),
-        try: opt(arr(obj({ action: str(), input: opt(map(unknown())) }), { description: "Presses to try one after the other. Cover every action once, and name the ids that the tries before have made." })),
+        try: opt(arr(obj({
+          action: opt(str({ description: "An action to press." })), input: opt(map(unknown())),
+          results: opt(map(unknown(), { description: "For an app with `reads`, instead of an action: what `receive` gets. Use the format that the tools really answer with, but made-up values." })),
+          failed: opt(arr(str(), { description: "Beside `results`: the names that could not be read." })),
+        }), { description: "Steps to try one after the other. Cover every action once, and name the ids that the steps before have made." })),
         size: opt(oneOf(TILE_SIZES, { description: "The size of a new app's tile on Start." })),
       }),
       running: args => `Building ${typeof args?.title === "string" && args.title ? `“${args.title.slice(0, 40)}”` : "an app"}`,
@@ -97,12 +103,12 @@ export function buildAppTools(): ToolSpec[] {
         if (!chat) return failed("unavailable", "This conversation no longer exists.");
         const { id, tried } = await saveApp(ctx.userId, {
           ...(args.app_id === undefined ? {} : { id: args.app_id }), title: args.title, about: args.about,
-          words: args.change, code: args.code, tries: args.try?.slice(0, 20), size: args.size ?? "medium", chat,
+          words: args.change, code: args.code, tries: args.try?.slice(0, 20), tools: new Set((await readingTools(ctx.userId, chat)).map(({ name }) => name)), size: args.size ?? "medium", chat,
         });
-        const { title } = readTile(user(ctx.userId), id);
+        const { title } = readTile(user(ctx.userId), id), [, app] = readApp(ctx.userId, id);
         return {
           tileId: id, confirmedAction: true, summary: `${args.app_id === undefined ? "Made" : "Changed"} ${title}`,
-          text: [`Status: ok. ${title} is saved as ${id} and the person can open it.`, "What it shows with its sample data:", ...tried.map((step, index) => `${index ? `After try ${index}` : "At first"}:\n${sketch(step.screen)}`)].join("\n").slice(0, 12_000),
+          text: [`Status: ok. ${title} is saved as ${id} and the person can open it.${app.reads ? " It refreshes when they open it, and may first ask them for permission there. It has no real data until then." : ""}`, "What it shows with its sample data:", ...tried.map((step, index) => `${index ? `After try ${index}` : "At first"}:\n${sketch(step.screen)}`)].join("\n").slice(0, 12_000),
         };
       }),
     },

@@ -2,15 +2,17 @@
 // so what is shown is always the last version that worked.
 import { isDeepStrictEqual } from "node:util";
 import { type TileContent, type TileSize } from "@unswitch/cards/tiles";
-import { type AppInput, type AppPart, type AppVersion, type AppView, MAX_APP_ABOUT, MAX_APP_CODE, MAX_APP_DATA, MAX_APP_VERSIONS, MAX_APPS } from "./types.ts";
+import { type AppPart, type AppVersion, type AppView, MAX_APP_ABOUT, MAX_APP_CODE, MAX_APP_DATA, MAX_APP_VERSIONS, MAX_APPS } from "./types.ts";
 import { isRecord } from "../../shared/record.ts";
 import type { TileId } from "../../shared/tiles.ts";
 import type { Chat } from "../../shared/types.ts";
 import { createKeyedLock } from "../../server/core/async-lock.ts";
 import { save, user, type UserState } from "../../server/store/db.ts";
-import { placeTile, readTile, saveTile } from "../../server/tiles/store.ts";
+import { copiedEvidence } from "../../server/disclosure/model-transfer.ts";
+import { placeTile, readTile, saveTile, type TileChange } from "../../server/tiles/store.ts";
 import { readScreen, readTileFace, refuseBroken } from "./parts.ts";
-import { AppFault, type AppAnswer, runApp, stopApp } from "./vm.ts";
+import { type AppReads, readWanted } from "./reads.ts";
+import { AppFault, type AppAnswer, type AppStep, runApp, stopApp } from "./vm.ts";
 
 /** Everything kept about one app. Its name is the tile's title. */
 export interface HostedApp {
@@ -26,6 +28,19 @@ export interface HostedApp {
   error?: string;
   log?: string[];
   paused?: true;
+  /** Set while the version in use reads from connections (refresh.ts). */
+  reads?: true;
+  refresh?: Refresh;
+}
+
+export interface Refresh {
+  /** When the app last got something. */
+  at?: number;
+  /** When this version last asked. */
+  tried?: number;
+  /** How many times in a row the person was shown a card, or was asked and said no. */
+  asked: number;
+  missing: string[];
 }
 
 type Failure = "invalid" | "stale" | "unavailable" | "denied";
@@ -37,7 +52,7 @@ export class AppError extends Error {
 const FAILS = 3, FAILS_WITHIN_MS = 10 * 60_000;
 const failures = new Map<string, number[]>();
 /** One press after the other, also from two devices. */
-const inTurn = createKeyedLock();
+export const inTurn = createKeyedLock();
 
 /** An app whose tile was removed is gone too. */
 function prune(state: UserState) {
@@ -58,35 +73,59 @@ export function viewOf(userId: string, [id, app]: [TileId, HostedApp]): AppView 
   return {
     id, about: app.about, screen: app.screen, revision: readTile(user(userId), id).revision,
     versions: app.versions.map(({ at, words }) => ({ at, words })),
+    ...(app.reads ? { refresh: { at: app.refresh?.at, missing: app.refresh?.missing ?? [] } } : {}),
     ...(app.error ? { error: app.error } : {}), ...(app.paused ? { paused: true } : {}),
   };
 }
 
-interface Checked { data: unknown; screen: AppPart[]; tile: TileContent; log: string[] }
+interface Checked { reads?: AppReads; data: unknown; screen: AppPart[]; tile: TileContent; log: string[] }
 
-function checked({ data, screen, tile, actions, log }: AppAnswer): Checked {
+function checked({ reads, data, screen, tile, actions, log }: AppAnswer): Checked {
   if (!isRecord(data)) throw new AppFault("The app's data must be an object.", log);
   if (JSON.stringify(data).length > MAX_APP_DATA) throw new AppFault(`The app keeps more than ${MAX_APP_DATA / 1024} KB. Remove something first.`, log);
-  try { return { data, screen: readScreen(screen, actions), tile: readTileFace(tile), log }; } catch (error) {
+  try { return { ...(reads === undefined ? {} : { reads: readWanted(reads) }), data, screen: readScreen(screen, actions), tile: readTileFace(tile), log }; } catch (error) {
     throw new AppFault(error instanceof Error ? error.message : "The app's answer can't be shown.", log);
   }
 }
 
-async function run(userId: string, id: string, code: string, data: unknown, press?: { action: string; input?: AppInput }): Promise<Checked> {
+export async function run(userId: string, id: string, code: string, data: unknown, step?: AppStep): Promise<Checked> {
   return checked(await runApp(id, {
-    code, ...(data === undefined ? {} : { data }), ...press,
+    code, ...(data === undefined ? {} : { data }), ...step,
     zone: new Intl.DateTimeFormat().resolvedOptions().timeZone, language: user(userId).settings.locale,
   }));
 }
 
+/** An app that reads from connections can repeat words of a mail in its error. The assistant only gets its kind and its line. */
+export const withoutWords = (error: string) =>
+  `${/^[A-Z][A-Za-z]{0,30}(?=:)/.exec(error)?.[0] ?? "Error"}${/ \(line \d+\)$/.exec(error)?.[0] ?? ""}. Its message is left out, because it can have words from the person's accounts in it.`;
+
 /** Shows what a run answered. A new revision tells every open window to look again. */
-function keep(userId: string, id: TileId, app: HostedApp, { data, screen, tile, log }: Checked) {
+export function keep(userId: string, id: TileId, app: HostedApp, { reads, data, screen, tile, log }: Checked) {
   Object.assign(app, { data, screen, log });
   delete app.error;
+  if (reads) app.reads = true; else delete app.reads;
   saveTile(userId, id, { by: "person", content: tile, plugin: "hosted-apps" });
 }
 
-function failed(id: TileId, app: HostedApp, error: unknown): never {
+/** Everything of an app that can have words from a conversation or a connection in it. */
+const holds = ({ about, code, data, dataBefore, error, log }: Partial<HostedApp>) => [about, code, JSON.stringify([data, dataBefore]), error, ...log ?? []].join("\n");
+
+/** Saves a tile with the privacy marks of a conversation. Marks from before stay for as long as the app holds what they are about. */
+export function saveMarked(userId: string, id: TileId | undefined, app: Partial<HostedApp>, change: TileChange & { chat: Chat }) {
+  const state = user(userId), before = id && state.tileEvidence?.[id], text = holds(app);
+  const tile = saveTile(userId, id, { ...change, plugin: "hosted-apps", alsoHolds: text });
+  const marks = state.tileEvidence?.[tile.id];
+  if (!before || !marks || !app.refresh?.at) return tile;
+  const old = copiedEvidence([{ text: `${text}\n${JSON.stringify([tile.title, tile.content])}`, ...before }]);
+  marks.sources = [...new Set([...marks.sources, ...before.sources])];
+  marks.metadata = [...new Set([...marks.metadata, ...before.metadata])];
+  marks.tokens = [...new Set([...marks.tokens, ...old.tokens])];
+  marks.incomplete ||= old.incomplete;
+  save();
+  return tile;
+}
+
+export function failed(id: TileId, app: HostedApp, error: unknown): never {
   if (!(error instanceof AppFault)) throw error;
   const now = Date.now(), recent = [...failures.get(id) ?? [], now].filter(at => now - at < FAILS_WITHIN_MS);
   failures.set(id, recent);
@@ -98,7 +137,7 @@ function failed(id: TileId, app: HostedApp, error: unknown): never {
 }
 
 /** A press, or only a fresh look at the page when there is no action. */
-export function pressApp(userId: string, id: string, press?: { action: string; input?: AppInput }): Promise<AppView> {
+export function pressApp(userId: string, id: string, press?: Pick<AppStep, "action" | "input">): Promise<AppView> {
   return inTurn(id, async () => {
     const [own, app] = readApp(userId, id);
     if (app.paused) {
@@ -121,8 +160,10 @@ export interface AppDraft {
   /** What is different in this version. */
   words: string;
   code: string;
-  /** Presses to try on made-up data before it is kept. */
-  tries?: { action: string; input?: AppInput }[];
+  /** Presses, and made-up results of its `reads`, to try before it is kept. */
+  tries?: AppStep[];
+  /** The names of the tools that an app can read with, and how the assistant knows them. */
+  tools?: ReadonlySet<string>;
   size: TileSize;
   chat: Chat;
 }
@@ -141,9 +182,9 @@ export function saveApp(userId: string, draft: AppDraft): Promise<{ id: TileId; 
     let now: Checked;
     try {
       tried.push(await run(userId, key, code, undefined));
-      for (const press of draft.tries ?? []) tried.push(await run(userId, key, code, tried.at(-1)?.data, press));
+      for (const step of draft.tries ?? []) tried.push(await run(userId, key, code, tried.at(-1)?.data, step));
       now = before ? await run(userId, key, code, before[1].data).catch((error: unknown) => {
-        if (error instanceof AppFault) throw new AppFault(`It works with its sample data, but not with what the person already has in the app, which was saved by the version before: ${error.message}`);
+        if (error instanceof AppFault) throw new AppFault(`It works with its sample data, but not with what the person already has in the app, which was saved by the version before: ${before[1].refresh?.at ? withoutWords(error.message) : error.message}`, before[1].refresh?.at ? [] : error.log);
         throw error;
       }) : await run(userId, key, code, undefined);
       for (const [at, { screen, tile }] of [...tried, now].entries()) {
@@ -158,14 +199,22 @@ export function saveApp(userId: string, draft: AppDraft): Promise<{ id: TileId; 
     } finally {
       if (!before) stopApp(key);
     }
+    for (const [name, { tool }] of Object.entries(now.reads ?? {})) if (!draft.tools?.has(tool)) {
+      throw new AppError("invalid", `\`reads.${name}\` names ${tool.slice(0, 80)}, and an app can't read with that. ${draft.tools?.size ? `These work now: ${[...draft.tools].join(", ")}.` : "Nothing is connected that an app can read from."}`);
+    }
+    if (now.reads && !draft.tries?.some(({ results }) => results)) throw new AppError("invalid", "Add a step with made-up `results` to `try`, in the format that the tools answer with.");
     const version = { at: Date.now(), words: draft.words.trim().slice(0, 300) || about.slice(0, 300), code };
     if (before) readApp(userId, before[0]);
-    const tile = saveTile(userId, before?.[0], { by: "assistant", ...(title ? { title } : {}), content: now.tile, chat, plugin: "hosted-apps", alsoHolds: `${about}\n${code}` });
     const old = before?.[1];
-    prune(user(userId))[tile.id] = {
+    const app: HostedApp = {
       about, code, data: now.data, screen: now.screen, log: now.log,
       versions: [version, ...old?.versions ?? []].slice(0, MAX_APP_VERSIONS), ...(old ? { dataBefore: old.data } : {}),
+      ...(now.reads ? { reads: true } : {}),
+      // A new version may ask for something else, so it refreshes when it is opened. What an earlier one got is still there.
+      ...(old?.refresh?.at ? { refresh: { at: old.refresh.at, asked: 0, missing: [] } } : {}),
     };
+    const tile = saveMarked(userId, before?.[0], app, { by: "assistant", ...(title ? { title } : {}), content: now.tile, chat });
+    prune(user(userId))[tile.id] = app;
     failures.delete(tile.id);
     save();
     if (!before) placeTile(userId, tile.id, size);
@@ -188,6 +237,7 @@ export function goBack(userId: string, id: string, at: number): Promise<AppView>
     app.code = version.code;
     app.versions = [{ ...version, at: Date.now() }, ...app.versions.filter(item => item !== version)];
     delete app.paused;
+    if (app.refresh) app.refresh = { at: app.refresh.at, asked: 0, missing: [] };
     failures.delete(own);
     keep(userId, own, app, answer);
     return viewOf(userId, [own, app]);

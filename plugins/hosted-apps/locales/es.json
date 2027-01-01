@@ -2,6 +2,6 @@
   "name": "Apps",
   "description": "Describe una app pequeña, como un registro de hábitos o una calculadora, y Unswitch la crea para ti.",
   "category": "Experimentos",
-  "about": "Cada app funciona en una pequeña VM de Linux sin internet. Solo usa lo que escribes en ella, y tiene un mosaico y una página.",
+  "about": "Cada app funciona en una pequeña VM de Linux sin internet. Usa lo que escribes y puede leer tus conexiones, si lo permites.",
   "adds": "Permite que el asistente cree y cambie apps pequeñas para ti."
 }

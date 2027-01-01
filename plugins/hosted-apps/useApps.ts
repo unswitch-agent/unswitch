@@ -34,6 +34,11 @@ export function useAppView({ id, revision }: SavedTile) {
   // Another device pressed something, or the assistant saved a new version.
   useEffect(() => { if (revision > newest.current && newest.current) void read(); }, [revision, read]);
 
+  // The computer decides whether it is time. What went wrong is in the conversation, and the button is there to try again.
+  const reads = !!view?.refresh && !view.paused && !busy, version = view?.versions[0]?.at;
+  useEffect(() => { if (reads) void appsApi.refresh(id, true).then(show, () => undefined); }, [id, reads, version, show]);
+
+  const refresh = async () => { show(await attempt(() => appsApi.refresh(id))); };
   const press = async (action: string, input?: AppInput) => {
     setBusy(true);
     const next = await attempt(() => appsApi.press(id, action, input));
@@ -41,5 +46,5 @@ export function useAppView({ id, revision }: SavedTile) {
     else await read();
     setBusy(false);
   };
-  return { view, show, gone, busy, press };
+  return { view, show, gone, busy, press, refresh };
 }

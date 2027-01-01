@@ -14,8 +14,10 @@ const MAX_ANSWER_BYTES = 2 * 1024 * 1024;
 
 const HARNESS = readFileSync(new URL("./guest.mjs", import.meta.url), "utf8");
 
-export interface AppRequest { code: string; data?: unknown; action?: string; input?: AppInput; zone: string; language: string }
-export interface AppAnswer { data: unknown; screen: unknown; tile: unknown; actions: string[]; log: string[] }
+/** One step of an app: a press, or what Unswitch read for it. With neither, the app only draws its page again. */
+export interface AppStep { action?: string; input?: AppInput; results?: Record<string, unknown>; failed?: string[] }
+export interface AppRequest extends AppStep { code: string; data?: unknown; zone: string; language: string }
+export interface AppAnswer { reads: unknown; data: unknown; screen: unknown; tile: unknown; actions: string[]; log: string[] }
 
 /** Something the app itself did wrong. Its message may have the app's own words in it. */
 export class AppFault extends Error {
@@ -102,7 +104,7 @@ export async function runApp(id: string, request: AppRequest, { within = ANSWER_
     if (!reply) throw new AppFault(tooLate ? `The app did not answer within ${Math.round(within / 1_000)} seconds and was stopped.` : "The app stopped unexpectedly. It may have used too much memory or answered with too much.");
     const log = Array.isArray(reply.log) ? reply.log.filter(line => typeof line === "string").slice(0, 50) : [];
     if (reply.ok !== true) throw new AppFault(typeof reply.error === "string" ? reply.error.slice(0, 1_000) : "The app failed.", log);
-    return { data: reply.data, screen: reply.screen, tile: reply.tile, log, actions: Array.isArray(reply.actions) ? reply.actions.filter(name => typeof name === "string") : [] };
+    return { reads: reply.reads, data: reply.data, screen: reply.screen, tile: reply.tile, log, actions: Array.isArray(reply.actions) ? reply.actions.filter(name => typeof name === "string") : [] };
   } finally {
     clearTimeout(late);
     machine.busy--;

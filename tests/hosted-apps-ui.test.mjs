@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { act } from "react";
-import { $, app, builtIn, named, now, open, press, until } from "./helpers/app-ui.mjs";
+import { $, app, builtIn, chat, named, now, open, press, until } from "./helpers/app-ui.mjs";
 
 let appsApi;
 before(async () => {
@@ -64,6 +64,24 @@ describe("the Apps experiment", () => {
     await act(async () => app.setState({ tiles: [...builtIn, { ...tile, revision: 9 }] }));
     await until(() => named("Fix this"), "the error is shown");
     assert.match(text(), /No luck.*2 glasses/);
+  });
+
+  it("refreshes by itself when opened, links to the question and says what is missing", async t => {
+    await start(t, `/tile/${id}`);
+    const view = { ...shown(2), refresh: { at: now - 5 * 60_000, missing: ["Garmin sleep"] } };
+    t.mock.method(appsApi, "read", async () => view);
+    t.mock.method(appsApi, "press", async () => view);
+    const refresh = t.mock.method(appsApi, "refresh", async () => view);
+    await act(async () => app.setState({ tiles: [...builtIn, { ...tile, revision: 9, updateChatId: "c8" }], chats: [{ ...chat, id: "c8", title: "Water" }] }));
+    await until(() => refresh.mock.callCount(), "it refreshes");
+    assert.deepEqual(refresh.mock.calls[0].arguments, [id, true]);
+    assert.match(text(), /Updated 5 min ago.*Could not read Garmin sleep/);
+    assert.equal(named("See what happened").getAttribute("href"), "/chat/c8");
+    await press("Update now");
+    assert.deepEqual(refresh.mock.calls.at(-1).arguments, [id]);
+    await act(async () => app.setState({ chats: [{ ...chat, id: "c8", title: "Water", running: true, waiting: "approval" }] }));
+    assert.equal(named("See the question").getAttribute("href"), "/chat/c8");
+    assert.ok(named("Update now").disabled);
   });
 
   it("goes back to an earlier version", async t => {
