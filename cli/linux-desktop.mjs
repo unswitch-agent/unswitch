@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { MADE_HERE } from "../shared/file-menus.mjs";
+import { MADE_HERE, removeMadeHere } from "../shared/file-menus.mjs";
 
 const MOST_OUTPUT = 4 * 1024 * 1024;
 /** For someone to draw around a part of the screen. */
@@ -18,7 +18,10 @@ export function runProgram(program, args, { timeout = 3_000 } = {}) {
 
 const desktops = env => (env.XDG_CURRENT_DESKTOP ?? "").split(":").map(name => name.trim().toUpperCase());
 
-/** What was selected last in any app, which Linux keeps next to the clipboard. Password fields never put anything there. */
+/**
+ * What was selected last in any app, which Linux keeps next to the clipboard. Nothing tells which app or field it
+ * came from, or when.
+ */
 export function selectedText(env = process.env, run = runProgram) {
   const ways = [
     ...(env.WAYLAND_DISPLAY ? [["wl-paste", ["--primary", "--no-newline", "--type", "text"]]] : []),
@@ -112,30 +115,37 @@ export function shortcutsOn(dataHome, run = runProgram) {
   return fs.existsSync(kdeFile(dataHome)) || (gnomePlaces(run) ?? []).includes(gnomePlace("skills"));
 }
 
-/** Turns both shortcuts on or off. False when this desktop has no known way. The other shortcuts of the person stay as they are. */
+/**
+ * Turns both shortcuts on or off. False when this desktop has no known way. Off means off on either desktop, whichever runs
+ * now. The other shortcuts of the person stay as they are. Throws when the desktop did not take the change.
+ */
 export function setShortcuts(on, { command, dataHome, env = process.env, run = runProgram }) {
   const file = kdeFile(dataHome), kde = desktops(env).includes("KDE");
   if (on && kde) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, kdeShortcuts(command));
-  } else fs.rmSync(file, { force: true });
+  } else removeMadeHere(file);
   // KDE reads its applications again when this list changes.
   if (kde && run("kbuildsycoca6", [], { timeout: 30_000 }) === null) run("kbuildsycoca5", [], { timeout: 30_000 });
+  if (on && kde) return true;
 
-  const places = kde ? null : gnomePlaces(run), ours = SHORTCUTS.map(({ id }) => gnomePlace(id));
-  if (places) {
-    const others = places.filter(place => !ours.includes(place));
-    if (on) {
-      for (const { id, name, gnome, args } of SHORTCUTS) {
-        const at = `${GNOME_KEYS}.custom-keybinding:${gnomePlace(id)}`;
-        for (const [key, value] of [["name", name], ["command", [shellWord(command), ...args].join(" ")], ["binding", gnome]]) run("gsettings", ["set", at, key, settingText(value)]);
-      }
+  const places = gnomePlaces(run), ours = SHORTCUTS.map(({ id }) => gnomePlace(id));
+  if (!places) return !on;
+  const refused = () => { throw new Error("GNOME did not save the change to the keyboard shortcuts. Try again, or change them in its settings."); };
+  const change = (...args) => run("gsettings", ["set", ...args]) ?? refused();
+  const others = places.filter(place => !ours.includes(place));
+  if (on) {
+    for (const { id, name, gnome, args } of SHORTCUTS) {
+      const at = `${GNOME_KEYS}.custom-keybinding:${gnomePlace(id)}`;
+      for (const [key, value] of [["name", name], ["command", [shellWord(command), ...args].join(" ")], ["binding", gnome]]) change(at, key, settingText(value));
     }
-    if (on || others.length < places.length) {
-      const next = on ? [...others, ...ours] : others;
-      if (run("gsettings", ["set", GNOME_KEYS, "custom-keybindings", next.length ? `[${next.map(settingText).join(", ")}]` : "[]"]) === null) return false;
-    }
-    if (!on) for (const place of ours) run("gsettings", ["reset-recursively", `${GNOME_KEYS}.custom-keybinding:${place}`]);
   }
-  return !on || kde || places !== null;
+  if (on || others.length < places.length) {
+    const next = on ? [...others, ...ours] : others;
+    change(GNOME_KEYS, "custom-keybindings", next.length ? `[${next.map(settingText).join(", ")}]` : "[]");
+    // gsettings also reports success when nothing could be stored.
+    if (gnomePlaces(run)?.join() !== next.join()) refused();
+  }
+  if (!on) for (const place of ours) run("gsettings", ["reset-recursively", `${GNOME_KEYS}.custom-keybinding:${place}`]);
+  return true;
 }

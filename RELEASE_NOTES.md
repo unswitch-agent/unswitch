@@ -10,6 +10,9 @@
 - **Scheduled task access stays off when you turn it off**, even if saving fails at that moment. If you connect another account after choosing **Always allow**, the row now says that runs pause, and has a **Confirm** button.
 - **Computer Use: final steps are confirmed on the computer.** When Unswitch detects that a click or key would send, delete, pay or publish something in another app, only a click on that computer now approves it. A paired phone shows the request and can decline it. Other approvals still work on the phone.
 - **Live Desktop keeps its questions to itself.** When a task that Live handed on needs a permission, only the tab that started Live shows what it is about and can answer. Sound and screen sharing pause meanwhile. Other tabs and phones only see that something waits.
+- **Uninstalling removes only Unswitch.** With an installation in a folder of your choice, `unswitch uninstall` could delete your own files in that folder, or remove another installation. It now removes what Unswitch put there, and only from the installation that the command belongs to. Another installation keeps its app and its macOS permissions. If something is in the way, you read why before anything changes.
+- **Stopped means stopped.** `unswitch stop` now waits until Unswitch has ended, and never stops another program by mistake. If it can't tell, a restart, update or uninstall doesn't go on.
+- **Keyboard shortcuts on Linux.** `unswitch shortcuts off` now turns them off on both KDE and GNOME, and tells you if GNOME didn't save the change. Our guide said that password fields are never read, but on Linux Unswitch can't tell where the selected text came from. So select the text right before you press the keys.
 
 ## v0.1.33
 

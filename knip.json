@@ -25,6 +25,7 @@
     "cli/**/*.mjs",
     "scripts/*.ts",
     "scripts/verify-installer-voice.mjs",
+    "tests/helpers/recorded-programs.mjs",
     "tests/helpers/resume-schedules.ts"
   ],
   "project": [

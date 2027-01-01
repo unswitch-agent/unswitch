@@ -19,18 +19,22 @@ export const fileMenuPlaces = dataHome => ({
   scripts: path.join(dataHome, "nautilus/scripts/Unswitch"),
 });
 
+/** Takes a file away when it was made here. */
+export function removeMadeHere(file) {
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(file, "utf8").includes(MADE_HERE)) fs.rmSync(file);
+}
+
 /** Takes away the scripts made here, apart from the names to keep, and the folder once it is empty. */
 export function clearMenuScripts(folder, keep = []) {
   if (!fs.existsSync(folder) || !fs.lstatSync(folder).isDirectory()) return;
   for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-    const file = path.join(folder, entry.name);
-    if (entry.isFile() && !keep.includes(entry.name) && fs.readFileSync(file, "utf8").includes(MADE_HERE)) fs.rmSync(file);
+    if (!keep.includes(entry.name)) removeMadeHere(path.join(folder, entry.name));
   }
   if (!fs.readdirSync(folder).length) fs.rmdirSync(folder);
 }
 
 export function removeFileMenus(dataHome) {
   const at = fileMenuPlaces(dataHome);
-  for (const file of [at.kde, at.extension]) fs.rmSync(file, { force: true });
+  for (const file of [at.kde, at.extension]) removeMadeHere(file);
   clearMenuScripts(at.scripts);
 }

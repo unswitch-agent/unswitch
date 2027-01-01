@@ -61,6 +61,7 @@ const APPROVED_CHILD_PROCESS_FILES = new Set([
   "cli/linux-desktop.mjs",
   "cli/node-runtime.mjs",
   "cli/supervisor.mjs",
+  "cli/uninstall.mjs",
   "cli/unswitch.mjs",
   "cli/updater.mjs",
   "server/desktop/mac-helper-binary.ts",

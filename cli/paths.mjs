@@ -30,6 +30,42 @@ export function installHome(
   return p.join(home, ".local", "lib", "unswitch");
 }
 
+/** Both lead to the same folder on the disk. */
+export function samePlace(a, b) {
+  try { return Boolean(a && b) && fs.realpathSync.native(a) === fs.realpathSync.native(b); }
+  catch { return false; } // One of them is not there.
+}
+
+/** Whether a program works in the code of this installation: in one of its releases, or in its checkout. */
+export function belongsToInstall(installRoot, folder) {
+  const inside = path.basename(path.dirname(folder)) === "releases" ? path.dirname(path.dirname(folder))
+    : path.basename(folder) === "src" ? path.dirname(folder) : null;
+  return inside !== null && samePlace(inside, installRoot);
+}
+
+/** The installation that a Mac app starts, or null for an app that carries its own code. */
+export function appInstall(app) {
+  try { return fs.readFileSync(path.join(app, "Contents/Resources/install-root.txt"), "utf8").split("\n")[0].trim() || null; }
+  catch (err) {
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return null;
+    throw err;
+  }
+}
+
+/**
+ * The installation this command belongs to. It manages the one that it runs from, whatever the terminal says about another.
+ * A developer's checkout is no installation, and manages the one in UNSWITCH_HOME or in the usual place.
+ */
+export function currentInstall(env = process.env, code = REPO_ROOT) {
+  const named = installHome(process.platform, env);
+  const own = path.basename(code) === "src" ? path.dirname(code) : path.dirname(path.dirname(code));
+  if (!belongsToInstall(own, code) || !fs.lstatSync(path.join(own, "current"), { throwIfNoEntry: false }) || samePlace(named, own)) return named;
+  if (env.UNSWITCH_HOME?.trim()) {
+    throw new Error(`UNSWITCH_HOME names another installation (${named}). This command belongs to ${own}.`);
+  }
+  return own;
+}
+
 export function binDir(
   platform = process.platform,
   env = process.env,
