@@ -123,11 +123,11 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
     const brokerDir = join(ROOT, "server/broker");
     const listenerFiles = readdirSync(brokerDir)
       .filter((f) => f.endsWith(".ts"))
-      .filter((f) => /\.\s*listen\s*\(|listenForLoopbackSignIn/.test(read(`server/broker/${f}`)))
+      .filter((f) => /\.\s*listen\s*\(|listenFor(?:Loopback)?SignIn|openSignInPort|onReachablePort/.test(read(`server/broker/${f}`)))
       .sort();
     assert.deepEqual(
       listenerFiles,
-      ["claude-egress.ts", "composio.ts", "dropbox.ts", "google-calendar.ts", "lan-https.ts", "listeners.ts", "microsoft-mail.ts", "openbudget.ts", "telebee.ts", "trusted-ui.ts"],
+      ["claude-egress.ts", "composio.ts", "dropbox.ts", "google-calendar.ts", "lan-https.ts", "listeners.ts", "microsoft-mail.ts", "openbudget.ts", "openrouter-sign-in.ts", "sign-in-listener.ts", "telebee.ts", "trusted-ui.ts"],
       `Unexpected broker listener module list (${listenerFiles.join(", ")}) — update SECURITY.md and this invariant test`,
     );
     assert.ok(security.includes("server/broker/trusted-ui.ts"), "Document the production browser origin and private socket");
@@ -137,6 +137,8 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
     assert.ok(security.includes("server/broker/google-calendar.ts"), "Document the Google Calendar callback listener");
     assert.ok(security.includes("server/broker/microsoft-mail.ts"), "Document the Microsoft mail callback listener");
     assert.ok(security.includes("server/broker/openbudget.ts"), "SECURITY.md must document transient OpenBudget OAuth callback listener");
+    assert.ok(security.includes("server/broker/openrouter-sign-in.ts"), "Document the OpenRouter callback listener");
+    assert.ok(security.includes("server/broker/sign-in-listener.ts"), "Document where sign-in callbacks are opened");
     assert.ok(security.includes("server/broker/telebee.ts"), "SECURITY.md must document transient Telebee OAuth callback listener");
     assert.ok(security.includes("server/broker/lan-https.ts"), "SECURITY.md must document broker LAN HTTPS proxy listener");
     assert.ok(security.includes("127.0.0.1:1455"), "SECURITY.md must document transient OpenAI ChatGPT OAuth loopback callback");
