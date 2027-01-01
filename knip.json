@@ -20,7 +20,7 @@
     "server/memory/index-worker.mjs",
     "server/voice/worker.mjs",
     "server/voice/supertonic-worker.mjs",
-    "plugins/next-clicks/model-worker.mjs",
+    "server/next-clicks/worker.mjs",
     "src/main.tsx",
     "cli/**/*.mjs",
     "scripts/*.ts",

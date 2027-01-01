@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
-import { Beveridge, lexical, prompt } from "../plugins/next-clicks/beveridge.mjs";
+import { Beveridge, lexical, prompt } from "../server/next-clicks/beveridge.mjs";
 import { Hints } from "../plugins/next-clicks/hints.ts";
 import { type Click, ClickCount, controlKey, order, placeOf, stats } from "../plugins/next-clicks/rank.ts";
 import { nextClicksPlugin } from "../plugins/next-clicks/server.ts";
 import { forgetClicks, keepClick, recordedClicks, saveClicks } from "../server/store/next-clicks.ts";
 import { registerPlugin, mountPluginRoutes, setExperimentalAsync, setExtensionEnabledAsync } from "../server/core/plugins.ts";
 import { DATA_DIR, LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { detectProcessSandboxEngine, wrapMlWorkerCommand } from "../server/security/process-sandbox.ts";
+import { encodeWorkerFrame } from "../server/workers/worker-frame.mjs";
 import { setSealingKey } from "../server/store/sealed.ts";
 import { Hono } from "hono";
 import { startTestBroker } from "./helpers/broker-harness.ts";
@@ -160,4 +163,20 @@ it("turning the experiment off always turns recording off, and deleting still wo
   await setExperimentalAsync(LOCAL_USER, false);
   assert.equal(user(LOCAL_USER).pluginSettings["next-clicks"]?.record, false);
   assert.equal((await call("DELETE", "/clicks")).status, 200);
+});
+
+it("the model's worker can read its own files inside the sandbox", { skip: detectProcessSandboxEngine() === "none" }, async t => {
+  const cacheDir = mkdtempSync(join(DATA_DIR, "models-"));
+  const { command, args, env } = wrapMlWorkerCommand(JSON.stringify({ cacheDir }), { PATH: process.env.PATH ?? "" }, { workerPath: resolve("server/next-clicks/worker.mjs"), cacheDir });
+  const worker = spawn(command, args, { env, stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => worker.kill("SIGKILL"));
+  let said = "";
+  const done = new Promise<void>(end => {
+    worker.on("exit", () => end());
+    for (const stream of [worker.stdout, worker.stderr]) stream.on("data", part => { said += String(part); if (said.includes("\"id\":1")) end(); });
+  });
+  worker.stdin.on("error", () => undefined);
+  worker.stdin.write(encodeWorkerFrame({ id: 1, op: "prepare", args: {} }));
+  await done;
+  assert.match(said, /A model file is missing/);
 });

@@ -1,9 +1,10 @@
-// Ranks controls with Beveridge, offline in a process of its own.
+// Ranks controls with Beveridge, offline in a process of its own, for the experiment in plugins/next-clicks.
+// It is here because the sandbox of the model workers can read server/, and not plugins/.
 
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { ensureModel } from "../../server/models/pinned.mjs";
-import { installOfflineFence, lockTransformersEnv, sendToHost, serveWorker } from "../../server/workers/runtime.mjs";
+import { ensureModel } from "../models/pinned.mjs";
+import { installOfflineFence, lockTransformersEnv, sendToHost, serveWorker } from "../workers/runtime.mjs";
 import { Beveridge, BEVERIDGE_MODEL } from "./beveridge.mjs";
 
 const { cacheDir } = JSON.parse(process.argv[2]);

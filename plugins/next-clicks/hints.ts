@@ -4,7 +4,8 @@ import { matchConsentPhrase, matchDestructivePhrase } from "../../server/desktop
 import { scrubLogMessage } from "../../server/store/private.ts";
 import { type Click, ClickCount, controlKey, type Control, order, placeOf } from "./rank.ts";
 
-const MODEL_CONTROLS = 60;
+/** The model takes about twice as long for twice as many. */
+const MODEL_CONTROLS = 24;
 /** A hint that comes later than this is worse than one from the count alone. */
 const WAIT_MS = 300;
 const SCREENS = 8;

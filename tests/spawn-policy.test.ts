@@ -158,7 +158,7 @@ describe("broker spawn policy", () => {
     const supertonic = sanitizeSpawnProfile({ kind: "ml-worker", workerPath: path.resolve("server/voice/supertonic-worker.mjs"), configJson: JSON.stringify({ model: "m", cacheDir: "/", extra: 1 }), cacheDir: models }, ctx);
     assert.equal(supertonic.kind, "ml-worker");
     if (supertonic.kind === "ml-worker") assert.deepEqual(JSON.parse(supertonic.configJson), { cacheDir: models, model: "Supertone/supertonic-3" });
-    const clicks = sanitizeSpawnProfile({ kind: "ml-worker", workerPath: path.resolve("plugins/next-clicks/model-worker.mjs"), configJson: JSON.stringify({ model: "m", cacheDir: "/", extra: 1 }), cacheDir: models }, ctx);
+    const clicks = sanitizeSpawnProfile({ kind: "ml-worker", workerPath: path.resolve("server/next-clicks/worker.mjs"), configJson: JSON.stringify({ model: "m", cacheDir: "/", extra: 1 }), cacheDir: models }, ctx);
     assert.equal(clicks.kind, "ml-worker");
     if (clicks.kind === "ml-worker") assert.deepEqual(JSON.parse(clicks.configJson), { cacheDir: models });
 

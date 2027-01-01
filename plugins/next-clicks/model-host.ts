@@ -6,7 +6,7 @@ import { pinnedSize } from "../../server/models/pinned.mjs";
 import { DATA_DIR } from "../../server/store/data-dir.ts";
 import { scrubLogMessage } from "../../server/store/private.ts";
 import { plainWorkerError, WorkerHost } from "../../server/workers/host.ts";
-import { BEVERIDGE_MODEL } from "./beveridge.mjs";
+import { BEVERIDGE_MODEL } from "../../server/next-clicks/beveridge.mjs";
 import type { NextClicksStatus } from "./status.ts";
 
 const MODELS_DIR = join(DATA_DIR, "models");
@@ -22,7 +22,7 @@ let stopped = false;
 const host = new WorkerHost({
   tag: "next-clicks",
   label: "next-click model",
-  scriptPath: fileURLToPath(new URL("./model-worker.mjs", import.meta.url)),
+  scriptPath: fileURLToPath(new URL("../../server/next-clicks/worker.mjs", import.meta.url)),
   modelsDir: MODELS_DIR,
   modelIds: [BEVERIDGE_MODEL],
   markerFile: join(MODELS_DIR, "next-clicks-ready.json"),
