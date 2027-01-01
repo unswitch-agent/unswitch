@@ -120,7 +120,8 @@ export interface GeminiLiveManagerDeps {
 
 export class GeminiLiveManager {
   private readonly sessions = new Map<string, ActiveLiveSession>();
-  private hostConfirming = false;
+  private hostHolds = new Set<"confirmation" | "review">();
+  private get hostConfirming() { return this.hostHolds.size > 0; }
   private readonly wsFactory: GeminiLiveWsFactory;
   private readonly idleCloseMs: number;
   private readonly minVideoIntervalMs: number;
@@ -651,9 +652,11 @@ export class GeminiLiveManager {
 
   // Host prompts temporarily disable desktop authority. This hold is independent
   // of both user pause and the runtime's commit card and cannot be lifted by RPC.
-  setHostConfirming(pending: boolean): void {
-    if (this.hostConfirming === pending) return;
-    this.hostConfirming = pending;
+  setHostConfirming(pending: boolean, hold: "confirmation" | "review" = "confirmation"): void {
+    const before = this.hostConfirming;
+    if (pending) this.hostHolds.add(hold);
+    else this.hostHolds.delete(hold);
+    if (this.hostConfirming === before) return;
     for (const session of this.sessions.values()) {
       if (!session.setupComplete || !this.checkCredential(session)) continue;
       if (pending && !session.paused && !session.approvalPaused) this.endAudio(session);
@@ -679,7 +682,7 @@ export class GeminiLiveManager {
   async setPaused(
     sessionId: string,
     input: { paused?: boolean; approvalPaused?: boolean; reason?: string },
-  ): Promise<{ paused: boolean; approvalPaused: boolean }> {
+  ): Promise<{ paused: boolean; approvalPaused: boolean; held: boolean }> {
     const session = this.getSessionOrThrow(sessionId);
     const wasPaused = session.paused || session.approvalPaused || this.hostConfirming;
     if (typeof input.paused === "boolean") session.paused = input.paused;
@@ -709,7 +712,7 @@ export class GeminiLiveManager {
         });
       }
     }
-    return { paused: session.paused, approvalPaused: session.approvalPaused || this.hostConfirming };
+    return { paused: session.paused, approvalPaused: session.approvalPaused || this.hostConfirming, held: this.hostConfirming };
   }
 
   stop(sessionId: string, reason = "stopped"): boolean {

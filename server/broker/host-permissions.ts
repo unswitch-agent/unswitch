@@ -581,7 +581,7 @@ export async function pinFolderBounded(
 
 export interface HostPermissionsOptions {
   onDesktopConfirmation?: (pending: boolean) => void;
-  reviewAction?: (message: string, signal: AbortSignal, event?: EventReview) => Promise<void>;
+  reviewAction?: (message: string, signal: AbortSignal, event?: EventReview, computer?: boolean) => Promise<void>;
   pinFolder?: FolderPinFn;
   pinTimeoutMs?: number;
   /** Replaces `verifyFolder` where shared folders are not on this file system (Windows). */
@@ -1035,12 +1035,13 @@ export class HostPermissions {
   get capabilities(): HostCapabilities {
     return { desktop: { enabled: this.state.desktop, ...this.desktopPolicy }, observer: this.state.observer ?? noObserver(), paused: this.state.paused === true };
   }
-  async confirmDesktop(message: string, observation = false, signal?: AbortSignal) {
+  /** `computer`: only a click on this computer can approve it, as the prompt for Full control promised. */
+  async confirmDesktop(message: string, observation = false, signal?: AbortSignal, computer = false) {
     if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
     if (observation ? !this.observerPolicy.prompt : !this.desktopEnabled) throw new Error("Computer Use is paused or disabled.");
-    return this.confirmTransaction(message, signal);
+    return this.confirmTransaction(message, signal, undefined, computer);
   }
-  async confirmTransaction(message: string, cancellation?: AbortSignal, event?: EventReview) {
+  async confirmTransaction(message: string, cancellation?: AbortSignal, event?: EventReview, computer = false) {
     const timeout = AbortSignal.timeout(90_000);
     const signal = cancellation ? AbortSignal.any([timeout, cancellation]) : timeout;
     const review = this.options?.reviewAction ?? this.testConfirm;
@@ -1052,7 +1053,7 @@ export class HostPermissions {
     try {
       this.options?.onDesktopConfirmation?.(true);
       await this.invalidateDesktop();
-      await this.guardedReview(() => review(message, signal, event));
+      await this.guardedReview(() => review(message, signal, event, computer));
     } finally {
       this.desktopConfirming = false;
       this.pendingDesktopConfirm = null;

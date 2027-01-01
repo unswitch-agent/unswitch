@@ -1709,7 +1709,7 @@ export class DesktopAuthority {
               await this.host.confirmDesktop(transactionPreview("Desktop · " + decision.actionKind, {
                 app: liveTarget.app, window: liveTarget.windowTitle, control: decision.targetLabel,
                 reason: decision.reasonCode, action: cmd.verb, text: stdinText, args,
-              }), false, gateSignal);
+              }), false, gateSignal, true);
               valid();
               gateSignal.throwIfAborted();
               const refreshed = await resolve(true);

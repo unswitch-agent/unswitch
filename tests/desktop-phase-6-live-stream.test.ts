@@ -1709,6 +1709,42 @@ describe("Phase 6: Runtime LiveDesktopController — redaction gate, local-only 
     }
   });
 
+  it("stays paused after its own review while the broker still waits for an answer, and then goes on", async () => {
+    const mock = makeMockBridge();
+    const chat = addTestChat();
+    mock.bridge.setPaused = async (_, input) => ({ paused: false, approvalPaused: true, held: !input.approvalPaused });
+    let answered = false;
+    const controller = new LiveDesktopController({
+      broker: mock.bridge, emitEvent: () => undefined,
+      hooks: {
+        isEnabled: () => true, getBlockedApps: () => [], listSelectableApps: async () => [],
+        captureFreshRedactedFrame: async () => ({ ok: false, pauseReason: "unavailable" }),
+        reviewAndExecuteTool: async () => assert.fail("No desktop action expected"),
+      },
+      agentBridge: {
+        describeCapabilities: async () => "Test",
+        runTask: async (input) => {
+          await input.onPromptWaiting(true);
+          await input.onPromptWaiting(false);
+          answered = true;
+          return { ok: true, summary: "Test", output: "Test" };
+        },
+      },
+    });
+    await controller.start(chat.id, { consentConfirmed: true, selectedApps: ["Notes"], allowDelegation: true });
+    try {
+      mock.emitFromBroker({ kind: "toolCall", sessionId: mock.getSessionId(),
+        functionCalls: [{ id: "delegate", name: "run_agent_task", args: { task: "Test" } }] });
+      await waitFor(() => answered);
+      const paused = controller.snapshot(chat.id);
+      assert.deepEqual([paused.phase === "idle", paused.approvalPaused], [false, true]);
+      mock.emitFromBroker({ kind: "state", sessionId: mock.getSessionId(), state: "live", paused: false, approvalPaused: false });
+      assert.equal(controller.snapshot(chat.id).approvalPaused, false);
+    } finally {
+      await controller.stop(chat.id);
+    }
+  });
+
   it("drops unverified and protected frames and permits Send under a separate session grant", async () => {
     const mock = makeMockBridge();
     const emitted: LiveDesktopStreamEvent[] = [];

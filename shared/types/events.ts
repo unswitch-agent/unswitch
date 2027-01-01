@@ -149,6 +149,8 @@ export interface LiveDesktopStateSnapshot {
 export type LiveDesktopStreamEvent =
   | { kind: "state"; state: LiveDesktopStateSnapshot }
   | { kind: "review"; chatId: string; sessionId: string; messageId: string; card: ApprovalPart | ConnectPart }
+  /** The full review behind a stand-in in `permissions.changed`. */
+  | { kind: "permission"; chatId: string; sessionId: string; permission: import("../dispatch-permissions.ts").DispatchPermission }
   | { kind: "action"; chatId: string; sessionId: string }
   | { kind: "audio"; chatId: string; sessionId: string; data: string; mimeType: string }
   | { kind: "transcript"; chatId: string; sessionId: string; role: "user" | "assistant"; text: string; finished?: boolean }

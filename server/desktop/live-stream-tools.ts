@@ -456,7 +456,7 @@ export interface LiveDesktopBrokerBridge {
   setPaused(
     sessionId: string,
     input: { paused?: boolean; approvalPaused?: boolean; reason?: string },
-  ): Promise<{ paused: boolean; approvalPaused: boolean }>;
+  ): Promise<{ paused: boolean; approvalPaused: boolean; held?: boolean }>;
   stop(sessionId: string, reason?: string): Promise<{ stopped: boolean }>;
 }
 

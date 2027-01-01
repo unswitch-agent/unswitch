@@ -36,10 +36,16 @@ export interface DispatchPermission {
   accountName?: string;
   /** Presentation only. Never persisted or used to authorize access. */
   chatId?: string;
+  /** Only a click on the computer running Unswitch approves this. Any paired device may decline it. */
+  computer?: true;
+  /** Stands in for a review that only the tab which started Live Desktop can see and answer. */
+  hidden?: true;
 }
 /** A signed answer repeats the whole card. One about an event has the event's file, so it can be long. */
 export const isPermissionAnswer = (method: string, pathname: string) => method.toUpperCase() === "POST" && pathname === "/api/permissions/dispatch";
 export const MAX_PERMISSION_ANSWER_BYTES = 256 * 1024;
+/** Sent next to the stand-in, for the one tab it belongs to. */
+export interface LivePermission { browserId: string; owner: string; sessionId: string; permission: DispatchPermission }
 export type DispatchChoice = "once" | "always" | "deny";
 export interface DispatchPermissions {
   pending: DispatchPermission | null;

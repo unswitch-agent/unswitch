@@ -309,6 +309,8 @@ A skill (*habilidade*) is something the person does again and again, written dow
 - **A paired phone or another computer says to sign in, confirm or finish on the computer running Unswitch**
   - **Oura Ring**, **OpenBudget** and **Telebee** (OAuth) return to the computer itself, so sign in there. One sign-in covers every paired device. A **Telebee** API key can be entered on a phone. For **Google Calendar** on a phone, choose **Use Google Calendar via Composio** (*Usar Google Calendar via Composio*).
   - Sharing a folder, choosing an Obsidian vault, iCloud Drive and Computer Use changes can start on a phone. Then answer the prompt on the computer within 90 seconds. Buttons that open macOS settings, show Unswitch.app or test the hotkey appear only on that computer.
+  - When **Computer Use** is about to send, delete, pay or publish, only a click on the computer approves it (*Só um clique no computador com o Unswitch pode aprovar isto*). On the phone, the card offers only **Deny** (*Negar*). Other approvals work on the phone.
+  - **A review is waiting in the tab that started Live Desktop** (*Há uma solicitação para revisar na aba em que você iniciou o Live Desktop*): answer it in that tab. Other tabs and phones don't show what it is about.
   - If the phone shows **Pair this device with Unswitch** (*Pareie este dispositivo com o Unswitch*), open **Settings → Privacy and security → Generate one-time link** on the computer and scan the code with the phone.
   - If Unswitch on Windows asks to install Tailscale although its Windows app is installed and signed in, update Unswitch. Versions up to v0.1.32 can't use it. Tailscale inside WSL isn't needed.
 - **Hosted Browser on a phone or in a narrow window**

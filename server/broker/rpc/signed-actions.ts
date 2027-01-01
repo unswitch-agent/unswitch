@@ -311,7 +311,8 @@ export class BrokerSignedActionGate {
         if (!verified.sessionId || params.deferCommit !== true) return verifiedPublic;
         let body: unknown;
         try { body = JSON.parse(String(params.signedBody)); } catch { return verifiedPublic; }
-        deferredAction = () => grants.decide(body);
+        const by = { browserId: verified.sessionId, local: params.transport === "http" };
+        deferredAction = () => grants.decide(body, by);
       } else if (live) {
         const browserId = verified.sessionId;
         if (!browserId || params.transport !== "http" || params.deferCommit !== true) return verifiedPublic;

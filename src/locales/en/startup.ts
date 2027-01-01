@@ -580,6 +580,7 @@ export const startup = {
   "dispatch.today": "Today checks and goals, including automatic runs",
   "dispatch.task": "Scheduled task {task}, including automatic runs",
   "dispatch.failed": "Couldn’t update this permission. Check the current request.",
+  "dispatch.onComputer": "Only a click on the computer running Unswitch can approve this. You can decline it here.",
   "dispatch.event.adds": "Also adds",
   "dispatch.event.also": "Also in the request",
   "dispatch.event.deleteOne": "Delete only this event, not a whole series",

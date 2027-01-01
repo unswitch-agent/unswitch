@@ -2346,6 +2346,7 @@ export const es = {
   "dispatch.task": "Tarea programada {task}, incluidas las ejecuciones automáticas",
   "dispatch.error": "No se pudieron cargar los permisos.",
   "dispatch.failed": "No se pudo actualizar este permiso. Revisa la solicitud actual.",
+  "dispatch.onComputer": "Solo se puede aprobar con un clic en el ordenador que ejecuta Unswitch. Aquí puedes rechazarlo.",
   "dispatch.event.adds": "También añade",
   "dispatch.event.also": "También en la solicitud",
   "dispatch.event.deleteOne": "Eliminar solo este evento, no una serie completa",

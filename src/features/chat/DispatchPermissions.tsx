@@ -5,6 +5,8 @@ import { Button, Card } from "@/design/ui";
 import { api } from "@/lib/api";
 import { acceptDecisionClick } from "@/lib/decisionGuard";
 import { useLocale, useT } from "@/lib/i18n";
+import { useLivePermission } from "@/lib/live-reviews";
+import { isOnHost } from "@/lib/onHost";
 import { accountChangeLabel } from "@/features/connections/shared";
 import { useApp } from "@/lib/store";
 import { EventReviewCard } from "./EventReviewCard";
@@ -96,6 +98,7 @@ function PermissionReview({ permission }: { permission: DispatchPermission }) {
   const t = useT();
   const [always, setAlways] = useState(false);
   const [busy, setBusy] = useState(false);
+  const elsewhere = permission.computer && !isOnHost();
   const decide = async (button: HTMLElement, action: DispatchChoice) => {
     // The next card can appear under the same pointer. A double click answers only the first one.
     if (busy || !acceptDecisionClick(button, permission.id)) return;
@@ -118,15 +121,16 @@ function PermissionReview({ permission }: { permission: DispatchPermission }) {
         <div className="min-h-0 space-y-2 overflow-y-auto px-4 py-3 text-sm">
           <h2 className="font-semibold" role="status">{t("dispatch.ask")}</h2>
           <PermissionScope permission={permission} />
+          {elsewhere && <p className="text-ink-2">{t("dispatch.onComputer")}</p>}
         </div>
         <div className="flex shrink-0 flex-wrap gap-2 border-t border-line bg-sunken/50 px-4 py-2">
           {(!permission.onceOnly || permission.changes) && <div className="w-full">
             <RememberPermission label={permissionRememberLabel(t, permission)}
               note={permission.changes && <ChangeList changes={permission.changes} scheduled={permission.reach === "everywhere"} />} checked={always} onChange={setAlways} disabled={busy} />
           </div>}
-          <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" disabled={busy} onClick={event => void decide(event.currentTarget, always ? "always" : "once")}>
+          {!elsewhere && <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" disabled={busy} onClick={event => void decide(event.currentTarget, always ? "always" : "once")}>
             {t(always ? "disclosure.policy.allow" : "web.permissions.once")}
-          </Button>
+          </Button>}
           <Button variant="ghost" disabled={busy} onClick={event => void decide(event.currentTarget, "deny")}>{t("web.policy.deny")}</Button>
         </div>
       </Card>
@@ -136,5 +140,10 @@ function PermissionReview({ permission }: { permission: DispatchPermission }) {
 
 export function PendingPermission({ chatId }: { chatId?: string }) {
   const pending = useApp(s => s.pendingPermission?.chatId === chatId ? s.pendingPermission : null);
-  return pending ? <PermissionReview key={pending.id} permission={pending} /> : null;
+  const t = useT();
+  // Only the tab that started Live Desktop has the details, and only its answer counts.
+  const own = useLivePermission(pending?.hidden && pending.id);
+  const review = pending?.hidden ? own : pending;
+  if (review) return <PermissionReview key={review.id} permission={review} />;
+  return pending ? <p role="status" data-pending-review={pending.id} className="my-2 text-sm text-ink-2 [overflow-wrap:anywhere]">{t("voice.liveDesktop.reviewOnHost")}</p> : null;
 }

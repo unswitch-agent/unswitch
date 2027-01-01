@@ -100,7 +100,10 @@ setProcessIsolation(await getBrokerClient().call<ProcessIsolation>("runtime.isol
 // Subscribe BEFORE fetching initial proxy config so late boot-time Tailscale startup or
 // IP/hostname recovery pushes never race with startup.
 getBrokerClient().onHostEvent((event, payload) => {
-  if (event === "permissions_changed") announcePermission(payload?.permission as import("../shared/dispatch-permissions.ts").DispatchPermission | null);
+  if (event === "permissions_changed") {
+    announcePermission(payload?.permission as import("../shared/dispatch-permissions.ts").DispatchPermission | null,
+      payload?.live as import("../shared/dispatch-permissions.ts").LivePermission | undefined);
+  }
 });
 getBrokerClient().onLanProxyConfig((cfg) => configureLanHttpsProxy(cfg));
 const lanProxy = await getBrokerClient().call<{ httpsPort: number; proxySecret: string; hostname: string } | null>("runtime.lanProxyConfig");

@@ -77,7 +77,7 @@ export interface BrokerServerOptions {
   isolation?: ProcessIsolation;
   /** Test-only: stand-ins for how the broker finds the programs it starts. */
   spawnPolicy?: Partial<SpawnPolicyContext>;
-  reviewPermissionForTest?: import("./grants.ts").PermissionUI["reviewForTest"];
+  reviewPermissionForTest?: import("./review-audience.ts").PermissionUI["reviewForTest"];
   confirmHostPermission?: (message: string) => Promise<void>;
   /** Test-only: loopback/mock base URL override for ElevenLabs proxy tests. */
   elevenLabsBaseUrl?: string;
@@ -294,7 +294,7 @@ export class BrokerServer {
       },
       {
         onDesktopConfirmation: (pending) => this.geminiLive.setHostConfirming(pending),
-        reviewAction: (message, signal, event) => this.transactions.grants.reviewOnce(message, signal, event),
+        reviewAction: (message, signal, event, computer) => this.transactions.grants.reviewOnce(message, signal, event, computer),
         ...this.windowsFolders?.permissionHooks,
         ...(process.env.NODE_ENV === "test" ? { pinTimeoutMs: opts.hostPinTimeoutMs, ...(opts.hostPinFolder ? { pinFolder: opts.hostPinFolder } : {}) } : {}),
       },
@@ -341,8 +341,8 @@ export class BrokerServer {
     const fixtureFetch = wrapFetch(opts.providerFetch);
     this.updateFetch = opts.updateFetch;
     this.transactions = new TransactionReview(this.hostPermissions, this.vault, {
-      changed: permission => this.notifyHostEvent("permissions_changed", { permission }), reviewForTest: opts.reviewPermissionForTest,
-    });
+      changed: (permission, live) => this.notifyHostEvent("permissions_changed", { permission, live }), reviewForTest: opts.reviewPermissionForTest,
+      live: chatId => this.signedActions.liveOwners.reviewer(chatId), holdLive: pending => this.geminiLive?.setHostConfirming(pending, "review") });
     this.direct = new DirectAccounts(
       this.vault, this.dataDir,
       fixtureFetch ?? isolatedFetch(this.dataDir, { caldav: true, authorize: (url) => { assertSafeICloudUrl(url.href); } }),

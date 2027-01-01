@@ -872,7 +872,7 @@ test("Live Desktop broker limits inventory, window IDs, tab refs and consent to 
   }
 });
 
-test("Phase 2: DesktopAuthority single-use commit tokens bind to live window/element/scope, reject reuse/change/expiry, and enforce stdin newlines", async () => {
+test("Phase 2: DesktopAuthority single-use commit tokens bind to live window/element/scope, reject reuse/change/expiry, and enforce stdin newlines", async t => {
   const dir = makeTempDir("unswitch-p2-auth-");
   const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, TEST_SIGNER);
   await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true });
@@ -1010,6 +1010,7 @@ test("Phase 2: DesktopAuthority single-use commit tokens bind to live window/ele
     assert.ok(wrongScope.immediateResult, "Another chat scope must not consume the token");
 
     // 3) Retrying exact same action in original scope consumes the token and proceeds (immediateResult === undefined).
+    const confirmed = t.mock.method(host, "confirmDesktop");
     const p2 = await authority.prepare(
       {
         kind: "computer-use",
@@ -1025,6 +1026,9 @@ test("Phase 2: DesktopAuthority single-use commit tokens bind to live window/ele
     );
     p2.finish();
     assert.equal(p2.immediateResult, undefined);
+    // Only a click on this computer may have approved it. A paired phone can't.
+    assert.deepEqual(confirmed.mock.calls.map(call => call.arguments[3]), [true]);
+    confirmed.mock.restore();
 
     // 4) Reusing the already-consumed token fails closed and issues a new challenge!
     const p3 = await authority.prepare(
