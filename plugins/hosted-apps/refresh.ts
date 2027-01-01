@@ -77,7 +77,7 @@ export function blockedFor(userId: string, id: TileId): Promise<string[]> {
   });
 }
 
-interface Fetch { chat: Chat; unattended?: boolean; /** Started by the app's schedule, which has permissions of its own. */ byTask?: true }
+interface Fetch { chat: Chat; unattended?: boolean; /** Set for the app's schedule, which has permissions of its own. It says whether the run may go on. */ byTask?: () => boolean }
 
 async function fetchInto(userId: string, id: TileId, app: HostedApp, reads: AppReads, specs: ToolSpec[], { chat, unattended, byTask }: Fetch): Promise<RunSession | undefined> {
   const version = app.versions[0];
@@ -85,6 +85,7 @@ async function fetchInto(userId: string, id: TileId, app: HostedApp, reads: AppR
   // One after the other, so that one answer from the person covers the rest.
   const session = await runWithoutModel(userId, chat, { name: readTile(user(userId), id).title, specs, unattended, work: async session => {
     for (const [name, { tool, args }] of Object.entries(reads)) {
+      if (byTask && !byTask()) return session.stop();
       const { isError, text } = await session.callTool(newId("call"), tool, args, session.stopSignal);
       if (!isError && text.length <= MAX_RESULT) results[name] = plainResult(text);
     }
@@ -124,7 +125,9 @@ async function fetchInto(userId: string, id: TileId, app: HostedApp, reads: AppR
 }
 
 /** The app's scheduled task: what it reads, or only the new day for an app that reads nothing. No model takes part. */
-export async function refreshByTask(userId: string, id: TileId, chat: Chat, unattended: boolean): Promise<Pick<RunCompletedInfo, "status" | "error" | "stoppedFor">> {
+export async function refreshByTask(userId: string, id: TileId, chat: Chat, { unattended, current }: { unattended: boolean; current: () => boolean }): Promise<Pick<RunCompletedInfo, "status" | "error" | "stoppedFor">> {
+  const stopped = { status: "stopped" } as const;
+  if (!current()) return stopped;
   const [, app] = readApp(userId, id);
   let session: RunSession | undefined;
   try {
@@ -135,14 +138,16 @@ export async function refreshByTask(userId: string, id: TileId, chat: Chat, unat
       learn(userId, app, reads, specs);
       return { reads, specs };
     });
-    session = wanted ? await fetchInto(userId, id, app, wanted.reads, wanted.specs, { chat, unattended, byTask: true })
+    // Starting a VM can take a while.
+    if (!current()) return stopped;
+    session = wanted ? await fetchInto(userId, id, app, wanted.reads, wanted.specs, { chat, unattended, byTask: current })
       : await runWithoutModel(userId, chat, { name: readTile(user(userId), id).title, specs: [], unattended, work: async session => session.textDelta(message(user(userId).settings.locale, "tile.refreshed")) });
-    if (!wanted) await pressApp(userId, id);
+    if (!wanted && current()) await pressApp(userId, id);
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
   }
   if (session?.stoppedFor) return { status: "stopped", stoppedFor: session.stoppedFor };
-  if (session?.stopped) return { status: "stopped" };
+  if (session?.stopped) return stopped;
   // Its own words can come from an account, and the list of tasks is no place for them.
   return app.error || !session ? { status: "error", error: "The app could not be refreshed. Open it to see why." } : { status: "done" };
 }

@@ -78,11 +78,13 @@ after(() => {
 });
 
 // Stands in for Garmin. The checks around it are the real ones.
+let held: Promise<void> | undefined;
 let nights = 1, asked: unknown[] = [], broken = false;
 const sleepTool: ToolSpec = {
   name: "garmin_get_sleep", label: "Garmin sleep", live: true, description: "", parameters: {}, running: () => "Reading sleep",
-  run: args => {
+  run: async args => {
     asked.push(args);
+    await held;
     if (broken) throw new Error("Garmin is not answering.");
     return { text: wrapUntrusted("health", JSON.stringify({ nights, device: "device-7731-4402" })), summary: "Read" };
   },
@@ -390,6 +392,39 @@ describe("apps that people make", { timeout: 60_000 }, () => {
     setHealthReadPolicies(uid, "garmin", { scheduledReadPolicy: "inherit" });
     setScheduledAccess(user(uid), "garmin", false);
     stopListening();
+  });
+
+  it("doesn't start a refresh that waited for another one after the person turned it off", async () => {
+    setScheduledAccess(user(uid), "garmin", true);
+    setHealthReadPolicies(uid, "garmin", { scheduledReadPolicy: "allow" });
+    const ids: string[] = [];
+    for (const title of ["First", "Removed", "Off", "Paused", "Late", "Still on"]) {
+      const { id } = await saveApp(uid, { ...sleepDraft, title });
+      await scheduleApp(uid, id, { kind: "interval", intervalMinutes: 60 });
+      ids.push(id);
+    }
+    const tasks = ids.map(id => taskOf(user(uid), id)!), [, removed, off, paused, late, on] = ids;
+    let release = () => {};
+    held = new Promise<void>(resolve => { release = resolve; });
+    nights = 21;
+    asked = [];
+    for (const task of tasks.slice(0, 5)) runScheduledTaskNow(uid, task.id, { timeoutMs: task === tasks[4] ? 1 : 60_000 });
+    await until(() => asked.length === 1);
+    await scheduleApp(uid, removed!, null);
+    updateSchedule(uid, tasks[2]!.id, { enabled: false });
+    pauseApp(uid, paused!, true);
+    release();
+    held = undefined;
+    await until(() => tasks.slice(0, 5).every((task, index) => index === 1 || task.lastRunStatus !== "running"));
+    runScheduledTaskNow(uid, tasks[5]!.id);
+    await until(() => tasks[5]!.lastRunStatus === "ok");
+    assert.equal(asked.length, 2, "only the first and the last one read");
+    assert.deepEqual([text(ids[0]!), ...[removed, off, paused, late, on].map(id => text(id!))], ["Nights: 21", "Nights: 0", "Nights: 0", "Nights: 0", "Nights: 0", "Nights: 21"]);
+    runScheduledTaskNow(uid, tasks[2]!.id, { manual: true });
+    await until(() => text(off!) === "Nights: 21");
+    for (const id of ids) removeTile(uid, id);
+    setHealthReadPolicies(uid, "garmin", { scheduledReadPolicy: "inherit" });
+    setScheduledAccess(user(uid), "garmin", false);
   });
 
   it("draws the tile of an app that reads nothing again, and asks before the assistant sets a schedule", async () => {
