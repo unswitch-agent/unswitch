@@ -63,8 +63,8 @@ describe("the desktops of Linux", { skip: process.platform === "win32" }, () => 
     assert.equal(fs.existsSync(file), false);
   });
 
-  it("adds two shortcuts to those that GNOME already has, once, and takes away only those", () => {
-    const kept = { [`${KEYS} custom-keybindings`]: `['${AT}/custom0/']` };
+  /** The settings of GNOME, with a shortcut of the person's own. Change `kept` to change them from outside. */
+  function gnome(kept = { [`${KEYS} custom-keybindings`]: `['${AT}/custom0/']` }) {
     const run = (program, [verb, schema, key, value]) => {
       if (program !== "gsettings") return null;
       if (verb === "get") return kept[`${schema} ${key}`];
@@ -72,6 +72,49 @@ describe("the desktops of Linux", { skip: process.platform === "win32" }, () => 
       else for (const name of Object.keys(kept)) if (name.startsWith(`${schema} `)) delete kept[name];
       return "";
     };
+    return { kept, run };
+  }
+
+  it("turns them off on both desktops, whichever one runs now", () => {
+    const { kept, run } = gnome(), before = { ...kept };
+    const options = { command: "/home/alice/unswitch", dataHome: folder, run };
+    setShortcuts(true, { ...options, env: { XDG_CURRENT_DESKTOP: "GNOME" } });
+    const onKde = { ...options, env: { XDG_CURRENT_DESKTOP: "KDE" } };
+    setShortcuts(true, onKde);
+    assert.equal(setShortcuts(false, onKde), true);
+    assert.deepEqual(kept, before, "back on GNOME the keys do nothing");
+    assert.equal(shortcutsOn(folder, run), false);
+
+    const file = path.join(folder, "applications/unswitch-shortcuts.desktop");
+    setShortcuts(true, onKde);
+    assert.equal(setShortcuts(false, { ...options, env: {} }), true);
+    assert.equal(fs.existsSync(file), false);
+    fs.writeFileSync(file, "[Desktop Entry]\nName=Mine\n");
+    setShortcuts(false, onKde);
+    assert.ok(fs.existsSync(file), "made by somebody else");
+  });
+
+  it("says when GNOME did not take a change", () => {
+    const list = `${KEYS} custom-keybindings`;
+    for (const on of [true, false]) {
+      // A program that fails, and one that only says that it worked.
+      for (const answer of [null, ""]) {
+        const { kept, run } = gnome(), env = { XDG_CURRENT_DESKTOP: "GNOME" }, options = { command: "/x", dataHome: folder, env };
+        if (!on) setShortcuts(true, { ...options, run });
+        const before = kept[list];
+        const stuck = (program, args) => args[0] === "set" && args[2] === "custom-keybindings" ? answer : run(program, args);
+        assert.throws(() => setShortcuts(on, { ...options, run: stuck }), /did not save/);
+        assert.equal(kept[list], before);
+      }
+    }
+    const { kept, run } = gnome();
+    const halfway = (program, args) => args[0] === "set" && args[2] === "binding" ? null : run(program, args);
+    assert.throws(() => setShortcuts(true, { command: "/x", dataHome: folder, env: {}, run: halfway }), /did not save/);
+    assert.equal(kept[list], `['${AT}/custom0/']`, "no key without what it runs");
+  });
+
+  it("adds two shortcuts to those that GNOME already has, once, and takes away only those", () => {
+    const { kept, run } = gnome();
     const options = { command: "/home/alice/it's/unswitch", dataHome: folder, env: { XDG_CURRENT_DESKTOP: "GNOME" }, run };
     for (let twice = 0; twice < 2; twice++) assert.equal(setShortcuts(true, options), true);
     assert.equal(kept[`${KEYS} custom-keybindings`], `['${AT}/custom0/', '${AT}/unswitch-skills/', '${AT}/unswitch-screen/']`);
