@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **No notifications while you are in Unswitch.** They used to appear unless you had the exact page open that they were about. Now a computer or phone shows none while Unswitch is in front on it. The window shows a short message with an **Open** button instead, and keeps it until you are back if you stepped away. In another app you get notifications as before, and your other devices still get theirs.
 - **More time to sign in.** Most sign-ins in the browser ended after five minutes. If you first had to create an account, the browser could end on "can't reach 127.0.0.1". You now have 30 minutes, for models, mail, calendars and other apps.
 - **Sign-ins on Windows** now come back through ports that Windows does not reserve for itself.
 

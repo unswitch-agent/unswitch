@@ -2106,7 +2106,7 @@ export const de = {
   "settings.nav.appearance": "Darstellung",
   "settings.nav.computer": "Dieser Computer",
   "settings.nav.notifications": "Mitteilungen",
-  "settings.alerts.desc": "{brand} kann Bescheid geben, wenn etwas Sie braucht. Mitteilungen zeigen nie Details.",
+  "settings.alerts.desc": "{brand} kann Bescheid geben, wenn etwas Sie braucht, ohne Details. Während Sie {brand} nutzen, steht es im Fenster.",
   "settings.alerts.title": "Benachrichtigen, wenn etwas mich braucht",
   "settings.alerts.hint": "Genehmigungen, gestoppte geplante Aufgaben, Arbeit zur Prüfung, Heute und Anrufe.",
   "settings.alerts.replies": "Auch wenn eine Antwort bereit ist",
