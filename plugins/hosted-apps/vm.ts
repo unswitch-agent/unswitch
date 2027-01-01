@@ -14,8 +14,8 @@ const MAX_ANSWER_BYTES = 2 * 1024 * 1024;
 
 const HARNESS = readFileSync(new URL("./guest.mjs", import.meta.url), "utf8");
 
-/** One step of an app: a press, or what Unswitch read for it. With neither, the app only draws its page again. */
-export interface AppStep { action?: string; input?: AppInput; results?: Record<string, unknown>; failed?: string[] }
+/** One step of an app: a press, or what Unswitch read for it. With neither, the app only draws its page again, or says what it wants read. */
+export interface AppStep { action?: string; input?: AppInput; results?: Record<string, unknown>; failed?: string[]; only?: "reads" }
 export interface AppRequest extends AppStep { code: string; data?: unknown; zone: string; language: string }
 export interface AppAnswer { reads: unknown; data: unknown; screen: unknown; tile: unknown; actions: string[]; log: string[] }
 

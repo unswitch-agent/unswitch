@@ -9,7 +9,7 @@ import { readTile, saveTile } from "../../server/tiles/store.ts";
 import { chatForTile } from "../../server/tiles/update.ts";
 import { scrubLogMessage } from "../../server/store/private.ts";
 import { type AppReads, plainResult, readingTools } from "./reads.ts";
-import { AppError, failed, type HostedApp, inTurn, keep, readApp, run, saveMarked, viewOf } from "./store.ts";
+import { AppError, failed, type HostedApp, inTurn, keep, readApp, run, saveMarked, viewOf, wantedBy } from "./store.ts";
 import type { AppView } from "./types.ts";
 
 const REFRESH_EVERY_MS = 60 * 60_000;
@@ -43,7 +43,7 @@ export function refreshApp(userId: string, id: string, byItself = false): Promis
     if (!app.reads || byItself && (app.paused || !due(app)) || chatId && isRunning(chatId)) return viewOf(userId, [own, app]);
     if (app.paused) throw new AppError("denied", "This app is paused.");
     // Asked for now, because the days it names may have changed.
-    const { reads = {} } = await run(userId, own, app.code, app.data).catch((error: unknown) => failed(own, app, error));
+    const reads = await wantedBy(userId, own, app.code).catch((error: unknown) => failed(own, app, error));
     const specs = await readingTools(userId, chatId ? findChat(user(userId), chatId) : undefined);
     readApp(userId, id);
     app.refresh = { asked: 0, missing: [], ...app.refresh, tried: Date.now() };

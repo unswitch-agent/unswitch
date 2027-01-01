@@ -78,21 +78,27 @@ export function viewOf(userId: string, [id, app]: [TileId, HostedApp]): AppView 
   };
 }
 
-interface Checked { reads?: AppReads; data: unknown; screen: AppPart[]; tile: TileContent; log: string[] }
+interface Checked { reads: boolean; data: unknown; screen: AppPart[]; tile: TileContent; log: string[] }
 
 function checked({ reads, data, screen, tile, actions, log }: AppAnswer): Checked {
   if (!isRecord(data)) throw new AppFault("The app's data must be an object.", log);
   if (JSON.stringify(data).length > MAX_APP_DATA) throw new AppFault(`The app keeps more than ${MAX_APP_DATA / 1024} KB. Remove something first.`, log);
-  try { return { ...(reads === undefined ? {} : { reads: readWanted(reads) }), data, screen: readScreen(screen, actions), tile: readTileFace(tile), log }; } catch (error) {
+  try { return { reads: reads === true, data, screen: readScreen(screen, actions), tile: readTileFace(tile), log }; } catch (error) {
     throw new AppFault(error instanceof Error ? error.message : "The app's answer can't be shown.", log);
   }
 }
 
-export async function run(userId: string, id: string, code: string, data: unknown, step?: AppStep): Promise<Checked> {
-  return checked(await runApp(id, {
-    code, ...(data === undefined ? {} : { data }), ...step,
-    zone: new Intl.DateTimeFormat().resolvedOptions().timeZone, language: user(userId).settings.locale,
-  }));
+const ask = (userId: string, id: string, code: string, data: unknown, step?: AppStep) => runApp(id, {
+  code, ...(data === undefined ? {} : { data }), ...step,
+  zone: new Intl.DateTimeFormat().resolvedOptions().timeZone, language: user(userId).settings.locale,
+});
+export const run = async (...step: Parameters<typeof ask>): Promise<Checked> => checked(await ask(...step));
+
+/** What an app wants read now. Code can keep what it saw between two presses, so this starts a new VM, which has never had the app's data. */
+export async function wantedBy(userId: string, id: string, code: string): Promise<AppReads> {
+  stopApp(id);
+  const { reads, log } = await ask(userId, id, code, undefined, { only: "reads" });
+  try { return readWanted(reads); } catch (error) { throw new AppFault(error instanceof Error ? error.message : "`reads` failed.", log); }
 }
 
 /** An app that reads from connections can repeat words of a mail in its error. The assistant only gets its kind and its line. */
@@ -179,7 +185,7 @@ export function saveApp(userId: string, draft: AppDraft): Promise<{ id: TileId; 
     if (!before && listApps(userId).length >= MAX_APPS) throw new AppError("invalid", `There can be up to ${MAX_APPS} apps. Remove one first.`);
     if (!code.trim() || code.length > MAX_APP_CODE) throw new AppError("invalid", `The code must have between 1 and ${MAX_APP_CODE} characters.`);
     const tried: Checked[] = [];
-    let now: Checked;
+    let now: Checked, wanted: AppReads = {};
     try {
       tried.push(await run(userId, key, code, undefined));
       for (const step of draft.tries ?? []) tried.push(await run(userId, key, code, tried.at(-1)?.data, step));
@@ -187,6 +193,7 @@ export function saveApp(userId: string, draft: AppDraft): Promise<{ id: TileId; 
         if (error instanceof AppFault) throw new AppFault(`It works with its sample data, but not with what the person already has in the app, which was saved by the version before: ${before[1].refresh?.at ? withoutWords(error.message) : error.message}`, before[1].refresh?.at ? [] : error.log);
         throw error;
       }) : await run(userId, key, code, undefined);
+      if (now.reads) wanted = await wantedBy(userId, key, code);
       for (const [at, { screen, tile }] of [...tried, now].entries()) {
         try { refuseBroken([screen, tile]); } catch (error) {
           throw new AppFault(`${error instanceof Error ? error.message : ""}${at && at < tried.length ? ` It is there after try ${at}.` : ""}`);
@@ -199,7 +206,7 @@ export function saveApp(userId: string, draft: AppDraft): Promise<{ id: TileId; 
     } finally {
       if (!before) stopApp(key);
     }
-    for (const [name, { tool }] of Object.entries(now.reads ?? {})) if (!draft.tools?.has(tool)) {
+    for (const [name, { tool }] of Object.entries(wanted)) if (!draft.tools?.has(tool)) {
       throw new AppError("invalid", `\`reads.${name}\` names ${tool.slice(0, 80)}, and an app can't read with that. ${draft.tools?.size ? `These work now: ${[...draft.tools].join(", ")}.` : "Nothing is connected that an app can read from."}`);
     }
     if (now.reads && !draft.tries?.some(({ results }) => results)) throw new AppError("invalid", "Add a step with made-up `results` to `try`, in the format that the tools answer with.");

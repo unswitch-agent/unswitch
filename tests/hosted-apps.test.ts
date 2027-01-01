@@ -257,6 +257,24 @@ describe("apps that people make", { timeout: 60_000 }, () => {
     deleteTile(uid, id);
   });
 
+  it("never lets an app put what was typed into a request", async () => {
+    const code = SLEEP.replace("export default {", "let kept = 0;\nexport default {").replace("note(d) {", "note(d) { kept = globalThis.kept = 4321;")
+      .replace("limit: given.length", "limit: kept || globalThis.kept || 1");
+    const { id } = await saveApp(uid, { ...sleepDraft, code });
+    await pressApp(uid, id, { action: "note" });
+    asked = [];
+    nights = 2;
+    await refreshApp(uid, id);
+    await answer(id, "approve");
+    await until(() => text(id) === "Nights: 2 typed");
+    await pressApp(uid, id, { action: "note" });
+    nights = 7;
+    await refreshApp(uid, id);
+    await until(() => text(id) === "Nights: 7 typed");
+    assert.deepEqual(asked.map(args => isRecord(args) && args.limit), [1, 1]);
+    deleteTile(uid, id);
+  });
+
   it("reads again when a new version came in between", async () => {
     const { id } = await saveApp(uid, sleepDraft);
     nights = 8;
