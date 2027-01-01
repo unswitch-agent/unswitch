@@ -3223,7 +3223,7 @@ export const de = {
   "start.kinds.own": "Integriert",
   "connections.why.imapMail": "Kostenlos und privat: E-Mails gehen direkt zwischen Computer und Anbieter hin und her. Gmail braucht ein App-Passwort.",
   "connections.why.macCalendar": "Kostenlos und privat: liest, was Apple Kalender auf diesem Mac schon hat, auch Google- und Outlook-Kalender.",
-  "connections.why.caldavCalendar": "Kostenlos und privat: geht direkt zum Server Ihres Kalenders. Funktioniert mit Google, Outlook, iCloud und anderen.",
+  "connections.why.icloudCalendar": "Kostenlos und privat: geht direkt zu Ihren iCloud-Kalendern. Sie brauchen ein app-spezifisches Passwort von Apple.",
   "pages.showHere": "Hier anzeigen",
   "pages.showAll": "Alle {count} anzeigen",
   "pages.showAgain": "Wieder anzeigen",

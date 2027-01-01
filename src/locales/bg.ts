@@ -3223,7 +3223,7 @@ export const bg = {
   "start.kinds.own": "Вградени",
   "connections.why.imapMail": "Безплатно и лично: пощата минава направо между компютъра и доставчика ви. За Gmail трябва парола за приложение.",
   "connections.why.macCalendar": "Безплатно и лично: чете каквото вече има в Apple Calendar на този Mac, включително от Google и Outlook.",
-  "connections.why.caldavCalendar": "Безплатно и лично: свързва се направо със сървъра на календара. Работи с Google, Outlook, iCloud и други.",
+  "connections.why.icloudCalendar": "Безплатно и лично: свързва се направо с календарите ви в iCloud. Трябва ви парола за приложение на Apple.",
   "pages.showHere": "Показване тук",
   "pages.showAll": "Показване на всички {count}",
   "pages.showAgain": "Показване отново",

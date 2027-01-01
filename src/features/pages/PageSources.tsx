@@ -43,13 +43,13 @@ function Choices({ page, title, children }: { page: AccountPage; title: string; 
       {children}
       <ul className="mt-4 grid gap-2">
         {choices.map((conn, index) => {
-          const first = index === 0 && !linked;
+          const why = index === 0 && !linked ? WHY_FIRST[conn.app] : undefined, first = !!why;
           return (
             <li key={conn.app} className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 bg-surface p-4">
               <AppIcon app={conn.app} size="lg" />
               <div className="min-w-0 flex-1 basis-56">
                 <p className="flex flex-wrap items-center gap-2 row-title">{conn.name}{first && <StatusPill tone="accent" dot={false}>{t("common.recommended")}</StatusPill>}</p>
-                <p className="mt-0.5 text-[0.875rem] text-ink-3">{t(first && WHY_FIRST[conn.app] || `connections.description.${conn.app}`)}</p>
+                <p className="mt-0.5 text-[0.875rem] text-ink-3">{t(why ?? `connections.description.${conn.app}`)}</p>
               </div>
               <Button variant={first ? "primary" : "secondary"} className={WRAP} aria-label={t("parts.connect.connect", { name: conn.name })} onClick={() => connect(conn)}>{t("connections.connect")}</Button>
             </li>

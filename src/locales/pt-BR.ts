@@ -3223,7 +3223,7 @@ export const ptBR = {
   "start.kinds.own": "Integrados",
   "connections.why.imapMail": "Grátis e privado: o e-mail vai direto entre este computador e seu provedor. O Gmail exige uma senha de app.",
   "connections.why.macCalendar": "Grátis e privado: lê o que já está no Calendário da Apple neste Mac, incluindo calendários do Google e do Outlook.",
-  "connections.why.caldavCalendar": "Grátis e privado: vai direto ao servidor do seu calendário. Funciona com Google, Outlook, iCloud e outros.",
+  "connections.why.icloudCalendar": "Grátis e privado: vai direto aos seus calendários do iCloud. Você precisa de uma senha específica de app da Apple.",
   "pages.showHere": "Mostrar aqui",
   "pages.showAll": "Mostrar todos os {count}",
   "pages.showAgain": "Mostrar de novo",
