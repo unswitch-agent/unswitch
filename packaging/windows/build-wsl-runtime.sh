@@ -37,7 +37,8 @@ Unswitch WSL2 Runtime Distribution — Third-Party Licenses and Notices
 This WSL2 rootfs distribution bundles open-source components whose full licenses are included in /opt/unswitch/licenses/:
 
 - Unswitch (MIT): /opt/unswitch/licenses/Unswitch-LICENSE
-- Ubuntu 24.04 LTS base packages, Bubblewrap (LGPL-2.0-or-later), Git (GPL-2.0-only), curl, GNU tar (GPL-3.0-or-later), xz-utils, iPXE firmware,
+- Ubuntu 24.04 LTS base packages, Bubblewrap (LGPL-2.0-or-later), Git (GPL-2.0-only), curl, GNU tar (GPL-3.0-or-later), xz-utils,
+  e2fsprogs (GPL-2.0-only and component licenses), lz4 (GPL-2.0-or-later and BSD-2-Clause), cpio (GPL-3.0-or-later), kmod (GPL-2.0-or-later and LGPL-2.1-or-later), iPXE firmware,
   and host-architecture QEMU system emulator (qemu-system-arm or qemu-system-x86, qemu-utils — GPL-2.0-only / GPL-2.0-or-later
   and component licenses; OpenSSL — Apache-2.0; ca-certificates):
   Complete installed package & source-package version manifest: /opt/unswitch/licenses/ubuntu-packages.txt
@@ -63,6 +64,7 @@ docker run --rm --user unswitch "$image" /bin/sh -ec "
   test -s /usr/include/node/node_api.h &&
   /usr/bin/bwrap --version &&
   /usr/bin/pkill --version &&
+  command -v mke2fs debugfs lz4 cpio modprobe &&
   /opt/unswitch/guest/gondolind --version &&
   test -s /usr/lib/ipxe/qemu/efi-virtio.rom &&
   /usr/bin/node --disable-sigusr1 /usr/local/libexec/unswitch-verify-bundle.mjs --sealed /opt/unswitch/guest &&
@@ -73,7 +75,7 @@ docker run --rm --user unswitch "$image" /bin/sh -ec "
   test -s /opt/unswitch/licenses/THIRD_PARTY_NOTICES.txt &&
   test -s /opt/unswitch/licenses/GUEST_THIRD_PARTY_NOTICES.txt &&
   test -s /opt/unswitch/licenses/ubuntu-packages.txt &&
-  for pkg in qemu-system-common $qemu_pkg ipxe-qemu qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps; do
+  for pkg in qemu-system-common $qemu_pkg ipxe-qemu qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps e2fsprogs lz4 cpio kmod; do
     test -s \"/opt/unswitch/licenses/\$pkg-copyright\"
   done &&
   printf '%s\\n' '[automount]' 'enabled=false' 'mountFsTab=false' '[interop]' 'enabled=false' 'appendWindowsPath=false' '[network]' 'generateResolvConf=true' '[user]' 'default=unswitch' | cmp -s - /etc/wsl.conf

@@ -471,6 +471,27 @@ jobs:
       - name: Boot the packaged guest inside the image and use the policy channel
         timeout-minutes: 8
         run: node scripts/smoke-wsl-image.mjs packaging/windows/build
+      # Windows gives WSL no virtualization on ARM, and this runner has none either. So the browser has to work on an
+      # emulated processor here, as it does on those PCs.
+      - name: Prepare Hosted Browser on the emulated processor
+        if: ${{ !inputs.release }}
+        timeout-minutes: 12
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+        run: |
+          mkdir -p server/guest/build
+          tar -xzf "$RUNNER_TEMP/guest.tgz" -C server/guest/build
+          for i in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y bubblewrap qemu-system-arm ipxe-qemu qemu-utils openssl e2fsprogs lz4 cpio &&
+              npm ci --no-audit --no-fund && npm run build:browser-image; then exit 0; fi
+            echo "Preparing Hosted Browser failed (attempt $i/3)" >&2
+            sleep 10
+          done
+          exit 1
+      - name: Use the browser on the emulated processor
+        if: ${{ !inputs.release }}
+        timeout-minutes: 12
+        run: npm run check:required -- wsl-arm
 
   # Two shards, not three: few macOS runners are available at once, and jobs that wait for one gain nothing.
   test-macos:

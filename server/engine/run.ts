@@ -725,6 +725,8 @@ async function executeTurn(
     session.setPhase("loading-tools");
     if (!session.scheduled && !session.liveDelegation && !session.restrictedExternal && !chat.todayRunId) {
       session.toolCatalog = new ToolCatalog([opts.skill?.name, opts.skill?.text, mode.request].filter(Boolean).join("\n"), { localModel: Boolean(ref && isLocalOnlyProvider(ref.provider)) });
+      // "Now pick the second one" says nothing about a browser, but the page may still be open.
+      for (const part of session.list.slice(-6).flatMap(m => m.parts ?? [])) if (part.type === "activity") session.toolCatalog.used(part.tool);
     }
     const refreshTools = async () => {
       if (session.restrictedExternal) {

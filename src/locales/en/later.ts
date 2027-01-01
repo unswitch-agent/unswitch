@@ -3090,6 +3090,7 @@ export const later = {
   "browser.settings.sandboxedSetupNote": "Packages are cryptographically verified by the broker and assembled inside an offline sandbox.",
   "browser.settings.accel": "Virtualization",
   "browser.settings.noAccel": "No HVF/KVM",
+  "browser.settings.emulated": "No hardware virtualization: slower",
   "browser.settings.activeTitle": "Active VM session",
   "browser.metrics.coldStart": "Cold start",
   "browser.metrics.sandbox": "Chromium sandbox",

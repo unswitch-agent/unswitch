@@ -16,6 +16,7 @@ import {
   reviewBrowserPointer, reviewBrowserPress, reviewBrowserType, sessionOffer, validateBrowserOpenUrl,
 } from "./review.ts";
 import { browserChatTyping, changeBrowserSite, savedBrowserOrigins } from "../../server/store/browser-sites.ts";
+import { browserInstructions } from "./manifest.ts";
 import { browserUpload } from "./upload.ts";
 import { browserBridge, forgetsCrashedSession } from "./session-bridge.ts";
 
@@ -316,7 +317,7 @@ export function browserTools(): ToolSpec[] {
               return active?.chatId === ctx.chatId && active.scopeId === snap.scopeId;
             },
           } : {}),
-          text: wrapUntrusted("web-page", `Opened ${modelSafeUrl(finalUrl)}${title ? `\nTitle: ${title}` : ""}${permissions}\nCall browser_snapshot to inspect controls.`),
+          text: (current ? "" : browserInstructions() + "\n\n") + wrapUntrusted("web-page", `Opened ${modelSafeUrl(finalUrl)}${title ? `\nTitle: ${title}` : ""}${permissions}\nCall browser_snapshot to inspect controls.`),
           summary: `Opened ${hostLabel(finalUrl)}`,
         };
       },

@@ -145,6 +145,8 @@ export function resolveBrowserBuildTools(): BrowserBuildTools {
   if (!mke2fsPath) missing.push("e2fsprogs (mke2fs)");
   if (!debugfsPath) missing.push("e2fsprogs (debugfs)");
   if (!lz4Path) missing.push("lz4");
+  // The image builder pipes files into cpio and does not notice when it is missing. The VM then never boots.
+  if (!findExecutable(["cpio"], ["/usr/bin", "/bin"])) missing.push("cpio");
   if (missing.length > 0) {
     throw new Error(`Missing required system image tool(s): ${missing.join(", ")}.`);
   }
@@ -343,14 +345,14 @@ export class BrowserGuestInstaller {
       return this.setProgress({
         state: "error",
         percent: 0,
-        detail: "Hosted Browser requires macOS (Apple Silicon) or Linux/WSL 2 with KVM.",
-        error: "Hosted Browser requires macOS (Apple Silicon) or Linux/WSL 2 with KVM.",
+        detail: "Hosted Browser requires macOS (Apple Silicon) or Linux/WSL 2.",
+        error: "Hosted Browser requires macOS (Apple Silicon) or Linux/WSL 2.",
         finishedAt: Date.now(),
       });
     }
     const accel = this.checkHardwareAccelImpl();
     if (!accel.available) {
-      const msg = accel.reason || "Hardware virtualization (HVF or KVM) is required.";
+      const msg = accel.reason || "Hosted Browser cannot run on this computer.";
       return this.setProgress({ state: "error", percent: 0, detail: msg, error: msg, finishedAt: Date.now() });
     }
     if (!this.resolveQemuImpl()) {

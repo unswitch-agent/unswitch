@@ -101,8 +101,8 @@ export function BrowserSettingsPanel() {
                         ? t("browser.settings.installFailed")
                         : t("browser.settings.notReady")}
               </StatusPill>
-              <StatusPill tone={img.hardwareAccel.available ? "ok" : "bad"}>
-                {img.hardwareAccel.available
+              <StatusPill tone={!img.hardwareAccel.available ? "bad" : img.hardwareAccel.engine === "tcg" ? "warn" : "ok"}>
+                {img.hardwareAccel.engine === "tcg" ? t("browser.settings.emulated") : img.hardwareAccel.available
                   ? `${t("browser.settings.accel")}: ${img.hardwareAccel.engine.toUpperCase()}`
                   : t("browser.settings.noAccel")}
               </StatusPill>

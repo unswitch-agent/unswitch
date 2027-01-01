@@ -3921,6 +3921,7 @@ export const bg = {
   "browser.settings.sandboxedSetupNote": "Пакетите се проверяват криптографски от брокера и се сглобяват в офлайн пясъчна среда.",
   "browser.settings.accel": "Виртуализация",
   "browser.settings.noAccel": "Няма HVF/KVM",
+  "browser.settings.emulated": "Без хардуерна виртуализация: по-бавно",
   "browser.settings.activeTitle": "Активна VM сесия",
   "browser.metrics.coldStart": "Студено стартиране",
   "browser.metrics.sandbox": "Пясъчна среда на Chromium",

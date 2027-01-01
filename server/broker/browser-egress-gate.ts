@@ -91,6 +91,8 @@ export interface BrowserSessionSnapshot {
   approvedOrigins: string[];
   blockedOrigins: BrowserBlockedOrigin[];
   viewport: { width: number; height: number };
+  /** More than 1 when the processor is emulated, and each step takes several times as long. */
+  pace?: number;
   metrics: BrowserMetrics;
 }
 
@@ -403,6 +405,7 @@ export interface FrameSubscriber {
 
 export interface ActiveScope {
   scopeId: string;
+  pace?: number;
   chatId: string;
   controllerSessionId: string | null;
   mode: BrowserMode;
@@ -483,6 +486,7 @@ export function snapshotOfScope(scope: ActiveScope): BrowserSessionSnapshot {
     approvedOrigins: [...scope.approvedOrigins],
     blockedOrigins: [...scope.blockedOrigins.values()],
     viewport: { ...scope.viewport },
+    ...(scope.pace && scope.pace > 1 ? { pace: scope.pace } : {}),
     metrics: {
       ...scope.metrics,
       lastFrameAgeMs: scope.latestFrame ? Math.max(0, Date.now() - scope.latestFrame.capturedAt) : 0,
@@ -590,6 +594,8 @@ export function deliverBrowserFrame(scope: ActiveScope, msg: Record<string, unkn
 export async function bootBrowserVmSession(opts: {
   dataDir: string;
   signal?: AbortSignal;
+  /** How many times longer than usual the VM may take to start. */
+  pace?: number;
   spawnProxyWorkerImpl: (dataDir: string) => ChildProcess;
   launchGuestImpl: (dataDir: string) => BrowserGuestHandle | Promise<BrowserGuestHandle>;
   onPostBootGuestLine: (guest: BrowserGuestHandle, line: string) => void;
@@ -665,7 +671,7 @@ export async function bootBrowserVmSession(opts: {
       };
       const onAbort = () => fail("Hosted browser startup was cancelled.");
       opts.signal?.addEventListener("abort", onAbort, { once: true });
-      const timer = setTimeout(() => fail("Hosted browser VM timed out during boot."), 90_000);
+      const timer = setTimeout(() => fail("Hosted browser VM timed out during boot."), 90_000 * (opts.pace ?? 1));
       g.child.stderr.on("data", (chunk: Buffer | string) => {
         if (stderrTail.length < 512) {
           stderrTail += (Buffer.isBuffer(chunk) ? chunk.toString("utf8") : chunk).slice(0, 512 - stderrTail.length);

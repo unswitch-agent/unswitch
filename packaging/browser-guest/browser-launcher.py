@@ -6,8 +6,9 @@ import subprocess
 import sys
 import time
 
-role = sys.argv[1] if len(sys.argv) == 2 else ""
-if role not in ("proxy", "browser"):
+role = sys.argv[1] if len(sys.argv) > 1 else ""
+emulated = sys.argv[2:] == ["emulated"]
+if role not in ("proxy", "browser") or (sys.argv[2:] and not emulated):
     sys.exit(64)
 
 uid = 1002 if role == "proxy" else 1003
@@ -18,7 +19,7 @@ os.chmod(home, 0o700)
 
 if role == "browser":
     # Wait for the unprivileged proxy bridge (uid 1002) while still root so /proxy stays 0700.
-    for _ in range(100):
+    for _ in range(1200 if emulated else 100):
         if os.path.isfile("/proxy/ready"):
             break
         time.sleep(0.05)
@@ -119,6 +120,7 @@ env = {
     "PATH": "/usr/bin:/bin",
     "NODE_PATH": "/opt/unswitch/node_modules",
     "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1",
+    **({"UNSWITCH_BROWSER_EMULATED": "1"} if emulated else {}),
 }
 os.execve(
     "/usr/bin/node",

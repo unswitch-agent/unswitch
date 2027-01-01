@@ -10,7 +10,7 @@ import { Hono } from "hono";
 import { BROWSER_TAB_CRASHED } from "../shared/browser-navigation.ts";
 import { closeCrashedBrowser } from "../server/broker/browser-actions.ts";
 import { dispatchBrowser } from "../server/egress/dispatch.ts";
-import { getBrowserImageStatus } from "../server/guest/browser-launch.ts";
+import { browserPace, getBrowserImageStatus } from "../server/guest/browser-launch.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
 import type { ToolContext } from "../server/core/tools.ts";
 import { LOCAL_USER } from "../server/store/db.ts";
@@ -114,7 +114,7 @@ test("the panel is told when the browser stops, and its stream ends with the ses
   assert.ok(ended, "signing out closes the stream at once");
 });
 
-test("heavy pages keep working, and a crashed tab closes cleanly and opens again", { timeout: 90_000 }, async t => {
+test("heavy pages keep working, and a crashed tab closes cleanly and opens again", { timeout: 90_000 * browserPace() }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-tab-crash-"));
   if (!getBrowserImageStatus(dir).ready) {
     fs.rmSync(dir, { recursive: true, force: true });

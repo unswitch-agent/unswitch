@@ -231,6 +231,12 @@ async function main() {
     }
   });
 
+  const unpacked = execFileSync(lz4Path, ["-dc", path.join(outDir, "image", "initramfs.cpio.lz4")], {
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  extractCpioFile(unpacked, "init");
+
   // 4. Verify Gondolin did not create or pull any unexpected cache files.
   emit({ type: "progress", percent: 91, detail: "Auditing verified package cache…" });
   verifyNoUnexpectedCacheFiles(path.join(xdgCacheDir, "gondolin", "build"), new Set(alpine.expectedFiles));
@@ -264,7 +270,7 @@ async function main() {
   }
 
   const release = {
-    version: 11,
+    version: 12,
     platform,
     arch: nodeArch,
     revision,

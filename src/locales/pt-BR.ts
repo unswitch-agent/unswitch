@@ -3921,6 +3921,7 @@ export const ptBR = {
   "browser.settings.sandboxedSetupNote": "Os pacotes são verificados criptograficamente pelo broker e montados em um sandbox offline.",
   "browser.settings.accel": "Virtualização",
   "browser.settings.noAccel": "Sem HVF/KVM",
+  "browser.settings.emulated": "Sem virtualização de hardware: mais lento",
   "browser.settings.activeTitle": "Sessão ativa da VM",
   "browser.metrics.coldStart": "Inicialização",
   "browser.metrics.sandbox": "Sandbox Chromium",

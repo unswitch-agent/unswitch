@@ -70,7 +70,7 @@ function makeFixtureBundleArchive(): { archive: Buffer; sha256: string; size: nu
     },
   });
   const release = JSON.stringify({
-    version: 11,
+    version: 12,
     platform: process.platform,
     arch: process.arch,
     chromiumVersion: "145.0.7632.116-r0",
@@ -208,7 +208,7 @@ test("offline browser setup extracts the base guest under Library/Application Su
     tools = resolveBrowserBuildTools();
   } catch (err) {
     if (process.env.CI && process.platform === "linux") throw err;
-    return t.skip("Requires the browser image tools e2fsprogs and lz4.");
+    return t.skip("Requires the browser image tools e2fsprogs, lz4 and cpio.");
   }
   const root = fs.realpathSync(makeTempDir("unswitch-browser-setup-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -253,6 +253,15 @@ test("offline browser setup extracts the base guest under Library/Application Su
     else fs.truncateSync(daemon);
     assert.match(run().stderr, /Failed to extract \/usr\/bin\/sandboxd from base guest image/);
   }
+});
+
+test("the Windows setup brings every tool that builds the browser image and starts its VM", () => {
+  const packages = /e2fsprogs lz4 cpio kmod/;
+  for (const file of ["packaging/windows/wsl-runtime.Dockerfile", "packaging/windows/build-wsl-runtime.sh", "install.ps1"]) {
+    assert.match(fs.readFileSync(file, "utf8"), packages, file);
+  }
+  const setup = fs.readFileSync("install.ps1", "utf8").split("$browserTools = @'")[1]?.split("'@")[0] ?? "";
+  assert.match(setup, /for tool in mke2fs debugfs lz4 cpio modprobe; do/, "an existing installation gets them too");
 });
 
 test("the offline image build takes the verified kernel archive on each architecture", supportedHost, t => {

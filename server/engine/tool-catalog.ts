@@ -17,6 +17,7 @@ const BASE_GROUPS: readonly ToolGroup[] = [
   ["media", /^(create_podcast|show_visual)$/, /podcast|visual|graph|chart|diagram|plot|gráfic|painel|dashboard|подкаст|диаграм|график/iu],
   ["skill_review", /^skill_save$/, /\bskills?\b|habilidade|умени/iu],
   ["code", /^(run_code|web_request)$/, /code|script|api\b|http|program|calcul|comput|python|código|код|изчисл/iu],
+  ["hosted_browser", /^browser_(?!open$)/, /\bbrowser|click|log ?in|sign ?in|navega|clic|acess[ae] |entrar|entra |браузър|кликни|влез|вход/iu],
   ["mail", /^(imap|icloud|proton|yahoo)_mail_/, /mail|inbox|message|send|reply|draft|attach|mensag|envi|anexo|почт|писм|имейл/iu],
   ["calendar", /^(mac|icloud|caldav)_calendar_/, /calendar|calendá|meeting|event|schedule|agenda|\bbook\b|availability|reuni|compromisso|календар|срещ/iu],
 ];
@@ -31,6 +32,7 @@ const LOCAL_GROUPS: readonly ToolGroup[] = [
   ["media", /^(create_podcast|show_visual)$/, /podcast|visual|graph|chart|diagram|plot|gráfic|painel|dashboard|подкаст|диаграм|график/iu],
   ["skill_review", /^skill_save$/, /\bskills?\b|habilidade|умени/iu],
   ["code", /^(run_code|web_request)$/, /code|script|api\b|http|program|calcul|comput|python|código|код|изчисл/iu],
+  ["hosted_browser", /^browser_(?!open$)/, /\bbrowser|click|log ?in|sign ?in|navega|clic|acess[ae] |entrar|entra |браузър|кликни|влез|вход/iu],
   ["mail", /^(imap|icloud|proton|yahoo)_mail_(search|read|list_folders)$/, /mail|inbox|message|email|unread|mensag|почт|писм|имейл/iu],
   ["mail_actions", /^(imap|icloud|proton|yahoo)_mail_(send|draft|update_message|delete_message|read_attachments|download_attachment)$/, /send|reply|draft|delete|trash|archive|move|star|mark|attach|envi|respond|rascunh|apag|exclu|anexo|изпрат|отговор|чернов|изтри|прикач/iu],
   ["calendar", /^(mac|icloud|caldav)_calendar_/, /calendar|calendá|meeting|event|schedule|agenda|\bbook\b|availability|reuni|compromisso|календар|срещ/iu],
@@ -49,6 +51,7 @@ const MORE_HINTS: Readonly<Record<string, RegExp>> = {
   media: /graphique|sch[ée]ma|diagramm|schaubild|grafik|grafic|gr[áa]fic|p[óo]dcast/iu,
   skill_review: /comp[ée]tence|f[äa]higkeit|abilit[àa]|habilidad/iu,
   code: /programme|berechn|rechne|programmier|programma|codice|c[óo]digo|programa/iu,
+  hosted_browser: /navigat(?:eur|ore)|navegador|connecte|klick|anmeld|einlogg|accedi|inicia[r]? sesi[óo]n/iu,
   mail: /courriel|courrier|bo[îi]te de r[ée]ception|envo[iy]|r[ée]pon|brouillon|pi[èe]ces? jointe|nachricht|posteingang|\bpost\b|send|antwort|entwurf|anhang|posta\b|messaggi|invi[ao]|rispon|bozza|allegat|correo|mensaje|bandeja|env[íi]|respon|borrador|adjunt/iu,
   mail_actions: /envo[iy]|r[ée]pon|brouillon|supprim|corbeille|archiv|d[ée]plac|pi[èe]ces? jointe|send|antwort|entwurf|l[öo]sch|papierkorb|verschieb|anhang|invi[ao]|rispon|bozza|elimin|cancell|cestino|spost|allegat|env[íi]|respon|borr|papelera|mueve|adjunt/iu,
   calendar: /calendrier|rendez-vous|r[ée]union|[ée]v[ée]nement|disponib|kalender|termin|besprechung|treffen|verf[üu]gbar|calendario|appuntament|riunione|\bevent[oi]\b|\bcitas?\b|reuni[óo]n/iu,
@@ -66,6 +69,11 @@ export class ToolCatalog {
 
   groupForTool(name: string): string | undefined {
     return this.groups.find(([, pattern]) => pattern.test(name))?.[0];
+  }
+
+  /** An open page needs the whole browser. Called for each tool that ran in this chat. */
+  used(name: string) {
+    if (name.startsWith("browser_")) this.loaded.add("hosted_browser");
   }
 
   /** Shows one tool without the rest of its group. True when it was hidden until now. */

@@ -20,6 +20,9 @@ const PROXY_SERVER = "http://127.0.0.1:18800";
 const VIEWPORT = { width: 1280, height: 800 };
 let nextRefId = 1;
 let mainDocumentResponse;
+/** An emulated processor is several times slower, so everything may take longer there. */
+const PACE = process.env.UNSWITCH_BROWSER_EMULATED === "1" ? 4 : 1;
+const patience = ms => ms * PACE;
 const MAX_SNAPSHOT_TEXT = 16_000;
 const MAX_LINE_BYTES = 17 * 1024 * 1024;
 const BLOCKED_SCHEMES = /^(?:file|chrome|chrome-extension|javascript|data|blob|about|view-source|ftp):/i;
@@ -92,7 +95,7 @@ function parseChromiumMajor(versionString) {
 function detectStandardUserAgent() {
   let major = 149;
   try {
-    const out = execFileSync(CHROMIUM_EXECUTABLE, ["--version"], { encoding: "utf8", timeout: 3_000 });
+    const out = execFileSync(CHROMIUM_EXECUTABLE, ["--version"], { encoding: "utf8", timeout: patience(3_000) });
     const parsed = parseChromiumMajor(out);
     if (parsed >= 100) major = parsed;
   } catch {
@@ -150,6 +153,7 @@ async function boot() {
   const userAgent = detectStandardUserAgent();
   context = await chromium.launchPersistentContext(PROFILE_DIR, {
     executablePath: CHROMIUM_EXECUTABLE,
+    timeout: patience(30_000),
     headless: true,
     chromiumSandbox: true,
     ignoreDefaultArgs: ["--disable-dev-shm-usage", "--enable-automation"],
@@ -188,7 +192,7 @@ async function boot() {
   const browserVersion = context.browser()?.version() ?? "";
   const chromiumMajor = parseChromiumMajor(browserVersion);
   let sandboxCheck = verifyRunningChromiumSandbox();
-  for (let attempt = 0; !sandboxCheck.ok && attempt < 15; attempt++) {
+  for (let attempt = 0; !sandboxCheck.ok && attempt < patience(15); attempt++) {
     await new Promise((r) => setTimeout(r, 100));
     sandboxCheck = verifyRunningChromiumSandbox();
   }
@@ -329,10 +333,10 @@ function documentStatus(initialResponse) {
 async function settleNavigation(initialUrl, deadline) {
   const remaining = ms => Math.max(1, Math.min(ms, deadline - Date.now()));
   const beforeUrl = page.url() || initialUrl;
-  await page.waitForLoadState("load", { timeout: remaining(2_500) }).catch(() => {});
+  await page.waitForLoadState("load", { timeout: remaining(patience(2_500)) }).catch(() => {});
   // Give a deferred redirect or an app's loading screen a chance to appear.
   await page.waitForURL(u => u.href !== beforeUrl, {
-    timeout: remaining(250), waitUntil: "commit",
+    timeout: remaining(patience(250)), waitUntil: "commit",
   }).catch(() => {});
   // Some invitation pages redeem a link asynchronously and replace the
   // message in place. Others change the URL before the form is ready.
@@ -341,14 +345,22 @@ async function settleNavigation(initialUrl, deadline) {
     if (document.readyState === "loading" || document.querySelector('meta[http-equiv="refresh" i]')) return false;
     const text = (document.body?.innerText || "").slice(0, 800).trim();
     return !/verifying (?:your )?browser|forwarded automatically|redirecting|please wait while we verify|\bconnecting\s+you\s+now\b|^(?:connecting|loading)[.…\s]*$/i.test(text);
-  }, undefined, { polling: 100, timeout: remaining(6_000) }).then(handle => handle.dispose()).catch(() => {});
+  }, undefined, { polling: 100, timeout: remaining(patience(6_000)) }).then(handle => handle.dispose()).catch(() => {});
   if (page.url() !== beforeUrl || page.url() !== initialUrl) {
-    await page.waitForLoadState("load", { timeout: remaining(5_000) }).catch(() => {});
+    await page.waitForLoadState("load", { timeout: remaining(patience(5_000)) }).catch(() => {});
   }
   // A sign-in SPA can remove its token before its XHR finishes.
   if (/[?&#](?:loginToken|access_token|id_token|token|code)=/i.test(initialUrl))
-    await page.waitForLoadState("networkidle", { timeout: remaining(4_000) }).catch(() => {});
+    await page.waitForLoadState("networkidle", { timeout: remaining(patience(4_000)) }).catch(() => {});
 }
+
+const waitFrames = async (count = 2) => {
+  await page.evaluate(n => new Promise(resolve => {
+    let i = 0;
+    const step = () => (++i >= n ? resolve() : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  }), count).catch(() => {});
+};
 
 async function emitFreshFrame(required = false) {
   try {
@@ -391,7 +403,7 @@ async function reopenFragment(url, deadline) {
 async function handleCommand(cmd) {
   if (!page || !cdp) throw new Error("Browser not ready.");
   const op = cmd.op;
-  const deadline = Date.now() + 27_000; // Reserve time for the frame and reply.
+  const deadline = Date.now() + patience(27_000); // Reserve time for the frame and reply.
 
   // Broker-only control messages. Keep Playwright errors (which may quote values)
   // out of the control stream, and never mix site data into an action result.
@@ -414,8 +426,8 @@ async function handleCommand(cmd) {
     docEpoch++;
     if (cmd.reload && page.url() !== rawUrl) throw new Error("The page changed before reload.");
     const response = cmd.reload && rawUrl.includes("#")
-      ? await reopenFragment(rawUrl, Date.now() + 25_000)
-      : await page.goto(rawUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
+      ? await reopenFragment(rawUrl, Date.now() + patience(25_000))
+      : await page.goto(rawUrl, { waitUntil: "domcontentloaded", timeout: patience(25_000) });
     await settleNavigation(rawUrl, deadline);
     clearPicker();
     docEpoch++;
@@ -437,8 +449,8 @@ async function handleCommand(cmd) {
     clearPicker();
     docEpoch++;
     let response;
-    if (dir === "back") response = await page.goBack({ waitUntil: "domcontentloaded", timeout: 15_000 });
-    else if (dir === "forward") response = await page.goForward({ waitUntil: "domcontentloaded", timeout: 15_000 });
+    if (dir === "back") response = await page.goBack({ waitUntil: "domcontentloaded", timeout: patience(15_000) });
+    else if (dir === "forward") response = await page.goForward({ waitUntil: "domcontentloaded", timeout: patience(15_000) });
     else throw new Error("Unsupported navigation action.");
     await settleNavigation(page.url(), deadline);
     clearPicker();
@@ -481,7 +493,7 @@ async function handleCommand(cmd) {
       const input = await page.$(selector);
       try {
         if (!input || !current() || !cmd.origin.startsWith("https://")) throw new Error();
-        await input.fill(cmd.value, { timeout: 3000 });
+        await input.fill(cmd.value, { timeout: patience(3000) });
       } catch {
         // Playwright exceptions can include the value. Never forward them.
         throw new Error("Focus the matching sign-in field on this page first.");
@@ -490,13 +502,13 @@ async function handleCommand(cmd) {
       }
     } else {
       const input = cmd.pickerId ? (picker?.id === cmd.pickerId ? picker.input : null)
-        : await (await resolveRefLocator(cmd.ref)).elementHandle({ timeout: 3000 });
+        : await (await resolveRefLocator(cmd.ref)).elementHandle({ timeout: patience(3000) });
       if (!input) throw new Error("Choose the upload control again.");
       try {
         const valid = await input.evaluate((el) => el.matches("input[type=file]:enabled:not([webkitdirectory])"));
         if (!valid || !current() || (cmd.pickerId && picker?.id !== cmd.pickerId)) throw new Error();
         const payloads = cmd.files.map((f) => ({ name: f.name, mimeType: f.mime, buffer: Buffer.from(f.data, "base64") }));
-        await input.setInputFiles(payloads, { timeout: 10000 });
+        await input.setInputFiles(payloads, { timeout: patience(10000) });
         if (picker?.input === input || !cmd.pickerId) {
           clearPicker();
           emitState("uploaded");
@@ -516,8 +528,8 @@ async function handleCommand(cmd) {
       throw new Error("The page changed before clicking. Take a fresh browser_snapshot.");
     }
     const loc = await resolveRefLocator(cmd.ref);
-    await loc.click({ timeout: 10_000 });
-    await page.waitForLoadState("domcontentloaded", { timeout: 3_000 }).catch(() => {});
+    await loc.click({ timeout: patience(10_000) });
+    await page.waitForLoadState("domcontentloaded", { timeout: patience(3_000) }).catch(() => {});
     return { url: page.url(), title: await page.title().catch(() => ""), docEpoch };
   }
 
@@ -525,7 +537,7 @@ async function handleCommand(cmd) {
     if (Number.isInteger(cmd.expectedDocEpoch) && cmd.expectedDocEpoch !== docEpoch) {
       throw new Error("The page changed before typing. Take a fresh browser_snapshot.");
     }
-    const loc = await (await resolveRefLocator(cmd.ref)).elementHandle({ timeout: 3000 });
+    const loc = await (await resolveRefLocator(cmd.ref)).elementHandle({ timeout: patience(3000) });
     try {
       const info = await loc.evaluate((el) => {
         const tag = el.tagName.toLowerCase();
@@ -559,11 +571,11 @@ async function handleCommand(cmd) {
             }
           }
         }
-        await loc.fill(fillVal, { timeout: 10_000 });
+        await loc.fill(fillVal, { timeout: patience(10_000) });
         await emitFreshFrame();
       } else {
         if (cmd.clear === true) {
-          await loc.fill("", { timeout: 10_000 });
+          await loc.fill("", { timeout: patience(10_000) });
         }
         await loc.focus();
         if (cmd.expectedDocEpoch !== docEpoch || !await loc.evaluate((el) =>
@@ -578,7 +590,7 @@ async function handleCommand(cmd) {
     }
     if (cmd.pressEnter === true) {
       await page.keyboard.press("Enter");
-      await page.waitForLoadState("domcontentloaded", { timeout: 3_000 }).catch(() => {});
+      await page.waitForLoadState("domcontentloaded", { timeout: patience(3_000) }).catch(() => {});
     }
     return { url: page.url(), title: await page.title().catch(() => ""), docEpoch };
   }
@@ -662,7 +674,7 @@ async function handleCommand(cmd) {
       return { ok: true, indices, labels };
     }, values);
     if (!resolved.ok) throw new Error(resolved.error);
-    const selected = await loc.selectOption(resolved.indices.map(index => ({ index })), { timeout: 10_000 });
+    const selected = await loc.selectOption(resolved.indices.map(index => ({ index })), { timeout: patience(10_000) });
     await emitFreshFrame();
     return { selected, selectedLabels: resolved.labels, url: page.url(), docEpoch };
   }
@@ -672,7 +684,7 @@ async function handleCommand(cmd) {
     const key = String(cmd.key ?? "");
     if (!key || key.length > 64) throw new Error("Invalid key.");
     await page.keyboard.press(key);
-    await page.waitForLoadState("domcontentloaded", { timeout: 2_000 }).catch(() => {});
+    await page.waitForLoadState("domcontentloaded", { timeout: patience(2_000) }).catch(() => {});
     return { url: page.url(), docEpoch };
   }
 
@@ -715,9 +727,9 @@ async function handleCommand(cmd) {
       if (typeof cmd.fromRef === "string" && typeof cmd.toRef === "string") {
         const fromLoc = await resolveRefLocator(cmd.fromRef);
         const toLoc = await resolveRefLocator(cmd.toRef);
-        await fromLoc.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => {});
-        const fromBox = await fromLoc.boundingBox({ timeout: 5_000 });
-        const toBox = await toLoc.boundingBox({ timeout: 5_000 });
+        await fromLoc.scrollIntoViewIfNeeded({ timeout: patience(5_000) }).catch(() => {});
+        const fromBox = await fromLoc.boundingBox({ timeout: patience(5_000) });
+        const toBox = await toLoc.boundingBox({ timeout: patience(5_000) });
         if (!fromBox || !toBox) throw new Error("Drag target elements are not visible on screen.");
         if (Number.isInteger(cmd.expectedDocEpoch) && cmd.expectedDocEpoch !== docEpoch) {
           throw new Error("The page changed before dragging.");
@@ -741,7 +753,7 @@ async function handleCommand(cmd) {
     } else {
       throw new Error("Unsupported pointer action.");
     }
-    await page.waitForLoadState("domcontentloaded", { timeout: 1_500 }).catch(() => {});
+    await page.waitForLoadState("domcontentloaded", { timeout: patience(1_500) }).catch(() => {});
     await emitFreshFrame();
     return { url: page.url(), title: await page.title().catch(() => ""), docEpoch };
   }
@@ -749,13 +761,6 @@ async function handleCommand(cmd) {
   if (op === "scroll") {
     const dx = Math.max(-2000, Math.min(2000, Number(cmd.dx) || 0));
     const dy = Math.max(-2000, Math.min(2000, Number(cmd.dy) || 0));
-    const waitFrames = async (count = 2) => {
-      await page.evaluate(n => new Promise(resolve => {
-        let i = 0;
-        const step = () => (++i >= n ? resolve() : requestAnimationFrame(step));
-        requestAnimationFrame(step);
-      }), count).catch(() => {});
-    };
     const isTargetedRef = typeof cmd.ref === "string" && cmd.ref.length > 0;
     const isTargetedCoord = cmd.x !== undefined || cmd.y !== undefined;
     if (isTargetedRef || isTargetedCoord) {
@@ -765,7 +770,7 @@ async function handleCommand(cmd) {
       let targetHandle = null;
       try {
         if (isTargetedRef) {
-          const elHandle = await (await resolveRefLocator(cmd.ref)).elementHandle({ timeout: 3_000 });
+          const elHandle = await (await resolveRefLocator(cmd.ref)).elementHandle({ timeout: patience(3_000) });
           if (!elHandle) throw new Error("Element reference is stale. Take a fresh browser_snapshot first.");
           targetHandle = await elHandle.evaluateHandle((el) => {
             const isScrollable = node => {
@@ -880,13 +885,20 @@ async function handleCommand(cmd) {
         const y = Math.max(0, Math.min(activeViewport.height, Math.round(Number(ev.ny) * activeViewport.height)));
         const type = ev.action === "down" ? "mousePressed" : ev.action === "up" ? "mouseReleased" : "mouseMoved";
         const button = ev.button === "right" ? "right" : ev.button === "middle" ? "middle" : "left";
-        await cdp.send("Input.dispatchMouseEvent", {
+        const input = {
           type,
           x,
           y,
           button: type === "mouseMoved" ? "none" : button,
           clickCount: type === "mouseMoved" ? 0 : Math.max(1, Math.min(3, Number(ev.clickCount) || 1)),
           modifiers: Number(ev.modifiers) || 0,
+        };
+        if (type !== "mouseMoved") await cdp.send("Input.dispatchMouseEvent", input);
+        // Chromium can refuse input to a page that has not drawn yet, which a slow processor makes likely. Only a move is
+        // safe to send twice, and the next one makes up for a move that is lost.
+        else await cdp.send("Input.dispatchMouseEvent", input).catch(async () => {
+          await waitFrames(2);
+          await cdp.send("Input.dispatchMouseEvent", input).catch(() => {});
         });
       } else if (ev.kind === "wheel") {
         const x = Math.max(0, Math.min(activeViewport.width, Math.round(Number(ev.nx) * activeViewport.width)));

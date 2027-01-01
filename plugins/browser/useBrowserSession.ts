@@ -51,6 +51,8 @@ export interface BrowserSessionView {
   resumeTakeover?: boolean;
   cookieSyncFailed?: boolean;
   turnActive: boolean;
+  /** More than 1 when the browser runs on an emulated processor, and needs that much more time. */
+  pace?: number;
   currentUrl: string;
   currentTitle: string;
   filePicker?: import("@shared/browser-navigation").BrowserFilePicker;
@@ -81,7 +83,7 @@ export interface BrowserStatusPayload {
     version?: number;
     chromiumVersion?: string;
     chromiumMajor?: number;
-    hardwareAccel: { available: boolean; engine: "hvf" | "kvm" | "none"; reason?: string };
+    hardwareAccel: { available: boolean; engine: "hvf" | "kvm" | "tcg" | "none"; reason?: string };
     reason?: string;
   };
   install?: BrowserInstallView;
@@ -141,7 +143,7 @@ export function handleBrowserPluginEvent(event: string, data: unknown): void {
 }
 
 async function postBrowserJson<T = unknown>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-  const timeout = AbortSignal.timeout(path === "/navigate" ? 35_000 : 12_000);
+  const timeout = AbortSignal.timeout((path === "/navigate" ? 35_000 : 12_000) * (storeState.active?.pace ?? 1));
   const res = await apiFetch(`/api/plugins/browser${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
