@@ -1,7 +1,7 @@
 // OpenRouter Strict Zero Data Retention (ZDR) configuration & model filtering.
 // Docs: https://openrouter.ai/docs/guides/features/zdr
 
-import type { Model, Provider } from "@earendil-works/pi-ai";
+import type { Model, OAuthAuth, Provider } from "@earendil-works/pi-ai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { isRecord } from "../../shared/record.ts";
 import type { ModelInfo } from "../../shared/types.ts";
@@ -177,10 +177,12 @@ export const EXTRA_OPENROUTER_MODELS: readonly Model<"openai-completions">[] = [
 ];
 
 /** Wraps Pi's OpenRouter provider so every catalog entry advertises Zero Data Retention routing defaults. */
-export function buildOpenRouterProvider(): Provider<"anthropic-messages" | "openai-completions"> {
+export function buildOpenRouterProvider(signIn?: OAuthAuth["login"]): Provider<"anthropic-messages" | "openai-completions"> {
   const base = openrouterProvider();
+  const { oauth } = base.auth;
   return {
     ...base,
+    ...(signIn && oauth ? { auth: { ...base.auth, oauth: { ...oauth, login: signIn } } } : {}),
     getModels: () => {
       const list = base.getModels();
       const existing = new Set(list.map((m) => m.id));

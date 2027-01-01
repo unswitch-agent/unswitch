@@ -65,7 +65,7 @@ function OuraSettingsPanel() {
     settle(s);
   });
 
-  // Reuse bounded OAuth polling (with 6-min timeout) while waiting for Oura consent in the browser tab.
+  // Reuse bounded OAuth polling while waiting for Oura consent in the browser tab.
   useOAuthPolling({
     active: Boolean(pendingAuthUrl),
     intervalMs: 2500,

@@ -1,3 +1,4 @@
+import { SIGN_IN_FOLLOW_MS } from "@shared/sign-in";
 import { type AppId, type Connection } from "@shared/types";
 import { ArrowUp, ChevronRight, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -68,7 +69,7 @@ export function ConnectionsPage() {
       const raw = takeSignIn();
       if (raw) {
         const parsed = JSON.parse(raw) as { app?: unknown; at?: unknown; repair?: unknown };
-        if (parsed.app === returnedFrom && typeof parsed.at === "number" && Date.now() - parsed.at < 15 * 60_000) {
+        if (parsed.app === returnedFrom && typeof parsed.at === "number" && Date.now() - parsed.at < SIGN_IN_FOLLOW_MS) {
           expectedReturn = true;
           repairing = parsed.repair === true;
         }

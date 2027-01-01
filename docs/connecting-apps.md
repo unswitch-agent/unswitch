@@ -157,7 +157,7 @@ Direct connections bypass Composio. Unswitch keeps passwords and tokens for thes
 
 ## Dropbox
 
-Open **Connections → Dropbox** and choose **Sign in with Dropbox**. Sign in on Dropbox’s page, allow the access it lists, then return to Unswitch. On a paired phone or another computer, Dropbox shows a code instead: copy it, return to Unswitch, paste it and choose **Continue** within 10 minutes. You don’t need to register an app or create a password. Choose **Add another account** for a second Dropbox and give each one a label.
+Open **Connections → Dropbox** and choose **Sign in with Dropbox**. Sign in on Dropbox’s page, allow the access it lists, then return to Unswitch. On a paired phone or another computer, Dropbox shows a code instead: copy it, return to Unswitch, paste it and choose **Continue** right away, because the code lasts only a few minutes. You don’t need to register an app or create a password. Choose **Add another account** for a second Dropbox and give each one a label.
 
 Dropbox’s page lists permission to read, change and share files. Allow all of it, or the connection fails. In a chat you can ask Unswitch to:
 
@@ -186,7 +186,7 @@ Gmail, Google Calendar, Google Drive, Docs, Sheets, Slides, Google Meet, Outlook
 1. Open **Connections** in the menu.
 2. Click **Sign in to Composio** and finish signing in (or creating a free account) on Composio's page. You can do this on a paired phone too. Keep Tailscale connected, because Composio returns you to this computer's Tailscale address and so learns its name. If that page doesn't open, copy its whole address, paste it into the field in Unswitch and choose **Continue**.
 3. On a new computer, sign in to the same Composio account. Unswitch checks for existing accounts and reuses them. Permissions you granted in Unswitch on another computer stay on that computer.
-4. For an app that still needs setup, click **Connect**. Unswitch checks for existing accounts before opening a sign-in page. If no tab opens, use **Open the sign-in page** or **Open Composio Connect** when offered. Choose **Add account** only to link a different account.
+4. For an app that still needs setup, click **Connect**. Unswitch checks for existing accounts before opening a sign-in page. If no tab opens, use **Open the sign-in page** or **Open Composio Connect** when offered. You have 30 minutes to finish, so there is time to create an account first. Choose **Add account** only to link a different account.
 5. Complete sign-in and return to Unswitch. If the app was off, choose **Turn on** to enable it. If your sign-in link expired before you finished, choose **Connect** again for a fresh link.
 
 If one account shows **Needs attention**, open **Details → Refresh**. **Reconnect** rechecks your existing accounts. If prompted, use **Open Composio Connect** to repair the affected account and return to Unswitch. You can keep using other healthy accounts by selecting them explicitly. Unswitch never deletes duplicate entries from Composio.

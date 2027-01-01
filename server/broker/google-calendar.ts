@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { OAuthCallbackServer, waitForLoopbackSignIn } from "@earendil-works/pi-mcp/oauth";
+import { waitForLoopbackSignIn } from "@earendil-works/pi-mcp/oauth";
 import { GOOGLE_CALENDAR_SCOPE as scope, googleCalendarUrl } from "../../shared/calendar-providers.ts";
 import { cleanAlias } from "../../shared/format.ts";
 import { normalizeRecipientEmail } from "../../shared/mail-address.ts";
@@ -8,6 +8,7 @@ import { boundedBody } from "../connectors/bounded-http.ts";
 import { googleCalendarRegistration } from "../env.ts";
 import { buildSafeMcpFetch } from "../security/mcp-http.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
+import { listenForSignIn, signInDeadline, untilSaved } from "./sign-in-listener.ts";
 import { endedSignIn, renewalProblem, SignInEnded } from "./token-renewal.ts";
 
 const issuer = "https://accounts.google.com";
@@ -111,8 +112,8 @@ export class GoogleCalendar {
 
   private async authorize(app: Registration, emit: (event: unknown) => void, signal: AbortSignal) {
     signal.throwIfAborted();
-    const callback = await OAuthCallbackServer.listen({
-      host: "127.0.0.1", path: "/",
+    const callback = await listenForSignIn({
+      path: "/",
       renderPage: page => `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
         <title>Google Calendar</title><p>${page.ok ? "Return to Unswitch to finish connecting your calendar." : "Sign-in failed. Return to Unswitch."}</p>`,
     });
@@ -146,7 +147,7 @@ export class GoogleCalendar {
     this.cancel();
     const controller = new AbortController();
     this.pending = controller;
-    const deadline = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(300_000)]);
+    const deadline = signInDeadline(signal, controller.signal);
     try {
       const google = await this.authorize(app, emit, deadline);
       // An account may have delegated access to another calendar. Check the signed-in
@@ -157,8 +158,9 @@ export class GoogleCalendar {
       await verify(email, google.accessToken, deadline);
       deadline.throwIfAborted();
       const id = randomUUID();
-      this.staged = { id, account: { email, alias, google }, deadline };
-      deadline.addEventListener("abort", () => {
+      const kept = untilSaved(deadline);
+      this.staged = { id, account: { email, alias, google }, deadline: kept };
+      kept.addEventListener("abort", () => {
         if (this.staged?.id === id) this.staged = undefined;
       }, { once: true });
       return { id };

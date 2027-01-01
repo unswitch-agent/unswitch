@@ -1,5 +1,10 @@
 # Release Notes
 
+## Unreleased
+
+- **More time to sign in.** Most sign-ins in the browser ended after five minutes. If you first had to create an account, the browser could end on "can't reach 127.0.0.1". You now have 30 minutes, for models, mail, calendars and other apps.
+- **Sign-ins on Windows** now come back through ports that Windows does not reserve for itself.
+
 ## v0.1.34
 
 - **Windows PCs with an ARM processor.** The installer could take such a PC for an ordinary one and stop with "Exec format error". It now asks Windows which processor it has. If a first installation fails, it also removes what it had added to WSL, so you can simply try again. If you already saw that error and Unswitch never opened on that PC, run `wsl --unregister Unswitch` there once before you install again.

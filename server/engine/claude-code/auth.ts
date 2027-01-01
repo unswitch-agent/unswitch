@@ -5,6 +5,7 @@ import type { ChildProcess } from "node:child_process";
 import type { SignInPrompter } from "../../core/providers.ts";
 import type { BrokerChildHandle } from "../../broker/client.ts";
 import { brandCopy } from "../../../shared/brand.ts";
+import { SIGN_IN_WAIT_MS } from "../../../shared/sign-in.ts";
 import type { ModelInfo, ProviderInfo, SignInState, VerifyResult } from "../../../shared/types.ts";
 import { getBrokerClient } from "../../broker/client.ts";
 import { isResetting } from "../../store/db.ts";
@@ -23,7 +24,6 @@ export interface ClaudeCodeStatus {
 
 const STATUS_TTL_MS = 15_000;
 const SIGN_IN_PAGE_TIMEOUT_MS = 30_000;
-const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const VERIFY_TIMEOUT_MS = 90_000;
 
 let cachedStatus: { at: number; value: ClaudeCodeStatus } | null = null;
@@ -242,7 +242,7 @@ export function handleClaudeLogin(child: ChildProcess | BrokerChildHandle, updat
       if (reportedUrl && !askedForCode && /paste|enter (the )?code|authorization code/i.test(output)) {
         askedForCode = true;
         clearTimeout(timer);
-        timer = setTimeout(timeout, SIGN_IN_TIMEOUT_MS);
+        timer = setTimeout(timeout, SIGN_IN_WAIT_MS);
         output = "";
         void ask({ id: "", kind: "secret", message: "Paste the code from Claude’s sign-in page." }).then(answer => {
           if (finished || signal.aborted) return;
