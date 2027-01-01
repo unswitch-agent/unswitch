@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **No notifications while you are in Unswitch.** They used to appear unless you had the exact page open that they were about. Now a computer or phone shows none while Unswitch is in front on it. The window shows a short message with an **Open** button instead, and keeps it until you are back if you stepped away. In another app you get notifications as before, and your other devices still get theirs.
+- **Next-click hints are gone.** The experiment didn't work well enough. This update deletes the clicks it recorded and the model it downloaded.
 
 ## v0.1.34
 

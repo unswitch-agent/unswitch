@@ -75,15 +75,6 @@ export const PINNED = {
       "voice_styles/M1.json": { size: 291748, sha256: "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b" },
     },
   },
-  // Ranks buttons for the next-clicks experiment (plugins/next-clicks).
-  "sathiskumarjothi0/Beveridge-Large-C": {
-    revision: "7cb0d24cce8572b8803a738c083b2419cdc40a8a",
-    files: {
-      "encoder/tokenizer.json": { size: 2132967, sha256: "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1" },
-      "encoder/tokenizer_config.json": { size: 20810, sha256: "3cd2017ff46d0a527e5d39cae39272eccfa1f19bb9f89b05d166aab2e38354e2" },
-      "model.safetensors": { size: 1592939676, sha256: "f89e53122b39f0fe17652acc9033c6b3a1fc42b2b9e712d3a678ced82f7f6f44" },
-    },
-  },
   "Xenova/multilingual-e5-small": {
     revision: "761b726dd34fb83930e26aab4e9ac3899aa1fa78",
     files: {
