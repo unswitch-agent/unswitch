@@ -250,6 +250,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       telebee: /Telebee/,
       shop: /Shop/,
       "next-clicks": /Next-click hints/,
+      "hosted-apps": /\*\*Apps\*\*/,
     };
     for (const pluginId of PLUGIN_IDS) {
       assert.match(

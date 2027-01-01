@@ -18,6 +18,7 @@
 - **[`plugins/openbudget/`](openbudget/README.md)** — Read balances and bank transactions. With Investor, review positions, trades and dividends. Choose permissions separately for account and investment reads.
 - **[`plugins/oura/`](oura/README.md)** — Optional read-only Oura Ring Cloud API v2 health metrics via OAuth 2.0 (PKCE) with per-chat consent (off by default).
 - **[`plugins/shop/`](shop/README.md)** — Anonymous product search, store lookup, cart management, and checkout-link handoff via Shopify's public Shop MCP (`https://mcp.shop.com/`), with Ask-first writes and no payment execution (off by default).
+- **[`plugins/hosted-apps/`](hosted-apps/README.md)** — An experiment: small apps the assistant builds from a description. Each one runs in an offline VM and has a tile and a page (under Settings → Experimental, off by default).
 - **[Hosted Browser](browser/)** — A supervised browser in an isolated virtual machine, for interactive sites, forms and pages that need a sign-in (off by default).
 - **[Slack DM](slack-channel/)** — Chat with Unswitch through a private Slack conversation (off by default).
 - **[Telebee](telebee/)** — Places phone calls and answers incoming ones, with a review before each call (off by default).
@@ -100,6 +101,8 @@ If your plugin needs custom configuration controls inside its Details modal:
 1. Set `hasSettings: true` in `manifest.ts`.
 2. In `plugins/<id>/client.tsx`, call `registerPluginSettings("<id>", MySettingsComponent)` from `@/lib/pluginUi`.
 3. In [`src/app/plugins.ts`](../src/app/plugins.ts), add `loadPluginSettings("<id>", () => import("@plugins/<id>/client"))`, so the screen loads when it is opened. Import the client directly only if the plugin also draws something outside its settings.
+
+To give a plugin a page of its own in the menu, and to draw the page of the tiles it fills, call `registerPluginPages()` in `client.tsx`. See [`plugins/hosted-apps/client.tsx`](hosted-apps/client.tsx).
 
 ## Experiments
 

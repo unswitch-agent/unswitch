@@ -1,0 +1,7 @@
+{
+  "name": "Apps",
+  "description": "Beschreiben Sie eine kleine App, etwa für Gewohnheiten oder zum Rechnen, und Unswitch baut sie für Sie.",
+  "category": "Experimente",
+  "about": "Jede App läuft in einer kleinen Linux-VM ohne Internet. Sie nutzt nur, was Sie eingeben, und hat eine Kachel und eine Seite.",
+  "adds": "Lässt den Assistenten kleine Apps für Sie bauen und ändern."
+}

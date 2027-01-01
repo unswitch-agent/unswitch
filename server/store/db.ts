@@ -109,6 +109,8 @@ export interface UserState {
   docks?: import("../../shared/docks.ts").DockSummary[];
   /** Tiles the person keeps in view, see server/tiles/store.ts. */
   tiles?: import("../../shared/tiles.ts").SavedTile[];
+  /** Apps the person made, by the ID of their tile (plugins/hosted-apps/store.ts, an experiment). */
+  hostedApps?: Partial<Record<import("../../shared/tiles.ts").TileId, import("../../plugins/hosted-apps/store.ts").HostedApp>>;
   /** What Calendar last read, which accounts Inbox shows and how much of their mail to keep (never the mail), and the note Tasks is kept in, see server/pages. */
   pages?: { calendar?: import("../../shared/pages.ts").CalendarPage; inbox?: import("../../shared/pages.ts").PageAccount[];
     mailKept?: (import("../../shared/pages.ts").PageAccount & { amount: import("../../shared/pages.ts").KeepAmount })[]; tasksNote?: string };
