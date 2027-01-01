@@ -1,8 +1,12 @@
 # Release Notes
 
-## Unreleased
+## v0.1.34
 
+- **Windows PCs with an ARM processor.** The installer could take such a PC for an ordinary one and stop with "Exec format error". It now asks Windows which processor it has. If a first installation fails, it also removes what it had added to WSL, so you can simply try again. If you already saw that error and Unswitch never opened on that PC, run `wsl --unregister Unswitch` there once before you install again.
+- **Windows PCs without WSL.** Unswitch needs WSL 2, and the installer used to stop if it was missing. It now offers to install it. Windows asks for administrator permission and usually has to restart. When you sign in again, the installation continues by itself.
+- **Voice Mode hears everything you say.** If you paused in the middle of a sentence, the rest could be lost or sent as a message of its own. The microphone now stays open, and what follows a pause joins the same message. On Android it still stays off while the assistant speaks.
 - **Settings → Experimental** is a new place for early ideas. It is off by default. Turn on **Show experiments** to see what there is to try, and choose each one yourself. Experiments may change or disappear in any update.
+- **Apps (experiment).** Describe a small app, and Unswitch builds it for you, with a tile on Start and a page of its own. It can show data from your connections, for reading only and with the same permissions as a chat. Press **Update now** on its page to refresh it.
 - **Next-click hints (experiment, Mac).** Record your clicks, and Unswitch numbers the controls you will probably click next. Hold right Option and press the number. Recording has its own switch, and everything stays encrypted on your Mac.
 - **Start when you log in** now works on Windows and Linux. Turn it on in **Settings → This computer** and confirm on that computer, or run `unswitch autostart on` on Linux. On a Mac, use Login Items in System Settings.
 - **Messages in a scheduled task's chat** now follow your chat permissions, as the guide already said. They no longer use what you allowed for the task alone, and they don't change the task's status. **Try again** repeats only that message.
@@ -13,8 +17,7 @@
 - **Uninstalling removes only Unswitch.** With an installation in a folder of your choice, `unswitch uninstall` could delete your own files in that folder, or remove another installation. It now removes what Unswitch put there, and only from the installation that the command belongs to. Another installation keeps its app and its macOS permissions. If something is in the way, you read why before anything changes.
 - **Stopped means stopped.** `unswitch stop` now waits until Unswitch has ended, and never stops another program by mistake. If it can't tell, a restart, update or uninstall doesn't go on.
 - **Keyboard shortcuts on Linux.** `unswitch shortcuts off` now turns them off on both KDE and GNOME, and tells you if GNOME didn't save the change. Our guide said that password fields are never read, but on Linux Unswitch can't tell where the selected text came from. So select the text right before you press the keys.
-- **Windows PCs without WSL.** Unswitch needs WSL 2, and the installer used to stop if it was missing. It now offers to install it. Windows asks for administrator permission and usually has to restart. When you sign in again, the installation continues by itself.
-- **Windows PCs with an ARM processor.** The installer could take such a PC for an ordinary one and stop with "Exec format error". It now asks Windows which processor it has. If a first installation fails, it also removes what it had added to WSL, so you can simply try again. If you already saw that error and Unswitch never opened on that PC, run `wsl --unregister Unswitch` there once before you install again.
+- **Documents on Linux and in WSL.** A worker that was stopped right after its start could stay behind and take up a place until Unswitch restarted. That no longer happens.
 
 ## v0.1.33
 
