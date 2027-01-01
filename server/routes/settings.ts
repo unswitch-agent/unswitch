@@ -43,7 +43,7 @@ import { DataTransferError, exportUserDataZip, importUserDataZip } from "../stor
 import { clearConnections, signOutConnect } from "../connectors/composio/index.ts";
 import { clearAllDirectSecretsAsync, clearCalDavCaches, clearDropboxCaches, clearMacCalendarCaches } from "../connectors/direct/index.ts";
 import { disconnectAllMcp } from "../connectors/mcp.ts";
-import { hasActiveExtension, notifyPluginsLocaleChanged, notifyPluginsReset, publishExtensions } from "../core/plugins.ts";
+import { hasActiveExtension, notifyPluginsLocaleChanged, notifyPluginsReset, publishExtensions, setExperimentalAsync } from "../core/plugins.ts";
 import { knownModel, providerIds } from "../core/providers.ts";
 import { clearRunFiles, forgetAllClaudeSessions, unlinkClaudeCode } from "../engine/claude-code/index.ts";
 import { clearContextArchive } from "../engine/context-archive.ts";
@@ -61,7 +61,7 @@ import { sweepChats } from "../store/chat-logs.ts";
 import { DATA_DIR, emit, flush, isResetting, LOCAL_USER, removeStateBackups, resetUser, save, setResetting, user } from "../store/db.ts";
 import { clearElevenLabsCache } from "../voice/elevenlabs.ts";
 import { bootstrap } from "./session.ts";
-import { cleanProfileName, oneOf, optionalJsonObject, parseJsonObject, personalityFields, PRESETS, SETUP_STEPS } from "./validation.ts";
+import { cleanProfileName, oneOf, optionalJsonObject, parseJsonObject, personalityFields, plainError, PRESETS, SETUP_STEPS } from "./validation.ts";
 
 const uid = LOCAL_USER;
 const LOCALE_CODES = SUPPORTED_LOCALES.map((l) => l.code) as readonly Locale[];
@@ -306,6 +306,18 @@ settingsRoutes.patch("/settings", async (c) => {
     void notifyPluginsLocaleChanged(uid);
   }
   return c.json(state.settings);
+});
+
+/** Not part of PATCH /settings, because experiments start and stop with it. `failed` lists the ones that had a problem. */
+settingsRoutes.put("/settings/experimental", async (c) => {
+  const body = await parseJsonObject(c);
+  if (typeof body?.enabled !== "boolean") return c.json({ error: "Expected enabled to be true or false." }, 400);
+  try {
+    const failed = await setExperimentalAsync(uid, body.enabled);
+    return c.json({ settings: user(uid).settings, failed });
+  } catch (error) {
+    return c.json({ error: plainError(error, "The change could not be completed.") }, 409);
+  }
 });
 
 settingsRoutes.put("/personality", async (c) => {

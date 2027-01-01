@@ -34,6 +34,11 @@ export interface PluginManifest {
   requires: ConnectionRequirement[];
   defaultEnabled?: boolean;
   /**
+   * An idea being tried out, which may be removed again. It exists only while Settings → Experimental is on,
+   * is listed there instead of under Skills & Plugins, and never starts out enabled. See plugins/README.md.
+   */
+  experimental?: boolean;
+  /**
    * When true, the plugin's instructions are discovered on demand via `search_skills` / `load_skill`
    * instead of being injected into every system prompt (designed for scalable / Python-backed plugins).
    */
@@ -175,8 +180,15 @@ export function commitPluginSettings(
   return bucket;
 }
 
+/** False for an experiment while Settings → Experimental is off. It then counts as not being there. */
+function isOffered(userId: string, plugin: HarnessPlugin | undefined): boolean {
+  return !plugin?.manifest.experimental || user(userId).settings.experimental === true;
+}
+
 function isEnabled(userId: string, id: string, defaultEnabled: boolean): boolean {
   const choices = user(userId).enabledExtensions;
+  const plugin = registeredPlugins.get(id);
+  if (plugin?.manifest.experimental) return isOffered(userId, plugin) && Object.hasOwn(choices, id) && choices[id] === true;
   return Object.hasOwn(choices, id) ? choices[id] === true : defaultEnabled;
 }
 
@@ -274,6 +286,7 @@ function harnessPluginToPlugin(userId: string, plugin: HarnessPlugin, locale: st
     examples: loc?.examples ?? m.examples,
     adds: loc?.adds ?? m.adds,
     hasSettings: m.hasSettings,
+    ...(m.experimental ? { experimental: true } : {}),
     ...(isLookupDisclosurePlugin(m.id) && user(userId).pluginSettings[m.id]?.disclosurePolicy === "trust"
       ? { lookupDisclosureTrusted: true } : {}),
     needsSetup: state === "ready" && plugin.needsSetup ? plugin.needsSetup(ctx) : undefined,
@@ -289,7 +302,7 @@ function harnessPluginToPlugin(userId: string, plugin: HarnessPlugin, locale: st
 export function listExtensions(userId: string): Plugin[] {
   const locale = user(userId).settings.locale;
   const skills: Plugin[] = discoverSkills(locale, {}, registeredPlugins.keys()).map((s) => skillToPlugin(userId, s, false));
-  const plugins: Plugin[] = allPlugins().map((plugin) => harnessPluginToPlugin(userId, plugin, locale));
+  const plugins: Plugin[] = allPlugins().filter((plugin) => isOffered(userId, plugin)).map((plugin) => harnessPluginToPlugin(userId, plugin, locale));
   return [...skills, ...plugins];
 }
 
@@ -297,7 +310,7 @@ export function listExtensions(userId: string): Plugin[] {
 export function getExtensionDetail(userId: string, id: string): Plugin | null {
   const locale = user(userId).settings.locale;
   const plugin = registeredPlugins.get(id);
-  if (plugin) return harnessPluginToPlugin(userId, plugin, locale);
+  if (plugin) return isOffered(userId, plugin) ? harnessPluginToPlugin(userId, plugin, locale) : null;
   const skill = discoverSkills(locale, {}, registeredPlugins.keys()).find((s) => s.id === id);
   return skill ? skillToPlugin(userId, skill, true) : null;
 }
@@ -311,25 +324,29 @@ export function publishExtensions(userId: string): Plugin[] {
 const toggling = new Set<string>();
 
 /** Keep dispatch disabled until the plugin has finished applying a permission change. */
+async function applyExtensionChoice(userId: string, id: string, enabled: boolean): Promise<void> {
+  const state = user(userId);
+  const owner = state.pluginSettings[id] ??= {};
+  invalidatePendingSends(owner);
+  // A failed save leaves the switch off. Still run host capability cleanup on removal.
+  const off = { [id]: false };
+  if (!enabled) {
+    try { commitPermission(state.enabledExtensions, off, off); }
+    finally { await registeredPlugins.get(id)?.onToggle?.(pluginContextFor(userId, id), false); }
+  } else {
+    commitPermission(state.enabledExtensions, off, off);
+    await registeredPlugins.get(id)?.onToggle?.(pluginContextFor(userId, id), true);
+    commitPermission(state.enabledExtensions, { [id]: true });
+  }
+}
+
 export async function setExtensionEnabledAsync(userId: string, id: string, enabled: boolean): Promise<Plugin | null> {
   if (!listExtensions(userId).some(p => p.id === id)) return null;
   const key = JSON.stringify([userId, id]);
   if (toggling.has(key)) throw new Error("Another change to this plugin is in progress.");
   toggling.add(key);
   try {
-    const state = user(userId);
-    const owner = state.pluginSettings[id] ??= {};
-    invalidatePendingSends(owner);
-    // A failed save leaves the switch off. Still run host capability cleanup on removal.
-    const off = { [id]: false };
-    if (!enabled) {
-      try { commitPermission(state.enabledExtensions, off, off); }
-      finally { await registeredPlugins.get(id)?.onToggle?.(pluginContextFor(userId, id), false); }
-    } else {
-      commitPermission(state.enabledExtensions, off, off);
-      await registeredPlugins.get(id)?.onToggle?.(pluginContextFor(userId, id), true);
-      commitPermission(state.enabledExtensions, { [id]: true });
-    }
+    await applyExtensionChoice(userId, id, enabled);
   } catch (error) {
     publishExtensions(userId);
     throw error;
@@ -337,6 +354,52 @@ export async function setExtensionEnabledAsync(userId: string, id: string, enabl
     toggling.delete(key);
   }
   return publishExtensions(userId).find(p => p.id === id) ?? null;
+}
+
+/**
+ * Turns Settings → Experimental on or off. Off stops every experiment that is running but remembers which ones
+ * were on, and on starts those again. Returns the names of experiments whose own hook failed. One that could not
+ * start stays off. One that could not stop cleanly can no longer be used either.
+ */
+export async function setExperimentalAsync(userId: string, on: boolean): Promise<string[]> {
+  const state = user(userId);
+  if ((state.settings.experimental === true) === on) return [];
+  const ids = allPlugins().filter(p => p.manifest.experimental).map(p => p.manifest.id);
+  const keys = ids.map(id => JSON.stringify([userId, id]));
+  if (keys.some(key => toggling.has(key))) throw new Error("Another change to an experiment is in progress.");
+  for (const key of keys) toggling.add(key);
+  const chosen = ids.filter(id => state.enabledExtensions[id] === true);
+  const failed: string[] = [];
+  const each = async (apply: (id: string) => Promise<void> | void) => {
+    for (const id of chosen) {
+      try {
+        await apply(id);
+      } catch (error) {
+        const manifest = registeredPlugins.get(id)?.manifest;
+        failed.push(pluginLocale(manifest?.locales, state.settings.locale)?.name ?? manifest?.name ?? id);
+        console.warn(`[plugins] ${id} failed while experiments were turned ${on ? "on" : "off"}:`, scrubLogMessage(error));
+      }
+    }
+  };
+  try {
+    if (on) {
+      // None of them may be used before its own hook has finished.
+      const held = Object.fromEntries(chosen.map(id => [id, false]));
+      commitPermission(state.enabledExtensions, held, held);
+      commitPermission(state.settings, { experimental: true });
+      await each(id => applyExtensionChoice(userId, id, true));
+    } else {
+      for (const id of chosen) invalidatePendingSends(state.pluginSettings[id] ??= {});
+      const off = { experimental: false };
+      try { commitPermission(state.settings, off, off); }
+      finally { await each(id => registeredPlugins.get(id)?.onToggle?.(pluginContextFor(userId, id), false)); }
+    }
+  } finally {
+    for (const key of keys) toggling.delete(key);
+    emit(userId, { type: "settings", settings: state.settings });
+    publishExtensions(userId);
+  }
+  return failed;
 }
 
 export async function notifyPluginsBrokerReady(): Promise<void> {
@@ -432,7 +495,7 @@ export function availablePluginSummary(userId: string, opts: { scheduled?: boole
   const out: string[] = [];
   for (const plugin of allPlugins()) {
     const m = plugin.manifest;
-    if (m.desktopModelGrant) continue;
+    if (m.desktopModelGrant || !isOffered(userId, plugin)) continue;
     const state = extensionState(userId, m.id, Boolean(m.defaultEnabled), m.requires);
     const ctx = pluginContextFor(userId, m.id);
     const statusLabel =
@@ -1104,6 +1167,7 @@ export function mountPluginRoutes(app: Hono): void {
     if (!plugin.routes && !plugin.publicRoutes) continue;
     const id = plugin.manifest.id;
     const defaultEnabled = Boolean(plugin.manifest.defaultEnabled);
+    const place = plugin.manifest.experimental ? "Settings → Experimental" : "Skills & Plugins";
     const allowedPostPaths = new Set(plugin.allowDisabledPostPaths ?? []);
     const runtime: PluginRuntime = {
       contextFor: (userId) => pluginContextFor(userId, id),
@@ -1114,9 +1178,11 @@ export function mountPluginRoutes(app: Hono): void {
         if (!isEnabled(LOCAL_USER, id, defaultEnabled)) {
           const method = c.req.method.toUpperCase();
           const subpath = c.req.path.slice(prefix.length) || "/";
-          const permitted = method === "GET" || method === "HEAD" || method === "DELETE" || (method === "POST" && allowedPostPaths.has(subpath));
+          // An experiment that is off serves nothing. Only cleaning up still works.
+          const reads = !plugin.manifest.experimental && (method === "GET" || method === "HEAD");
+          const permitted = reads || method === "DELETE" || (method === "POST" && allowedPostPaths.has(subpath));
           if (!permitted) {
-            return c.json({ error: `${plugin.manifest.name} is turned off. Enable it under Skills & Plugins first.` }, 403);
+            return c.json({ error: `${plugin.manifest.name} is turned off. Enable it under ${place} first.` }, 403);
           }
         }
         return next();
@@ -1135,7 +1201,7 @@ export function mountPluginRoutes(app: Hono): void {
         if (!isEnabled(LOCAL_USER, id, defaultEnabled)) {
           c.header("Cache-Control", "no-store");
           c.header("Referrer-Policy", "no-referrer");
-          return c.text(`${plugin.manifest.name} is turned off. Enable it under Skills & Plugins first.`, 403);
+          return c.text(`${plugin.manifest.name} is turned off. Enable it under ${place} first.`, 403);
         }
         return next();
       });

@@ -224,6 +224,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       browser: /\*\*Browser\*\*/,
       privacy: /\*\*Privacy and security\*\*/,
       help: /\*\*Help\*\*/,
+      experimental: /\*\*Experimental\*\*/,
       advanced: /\*\*Advanced\*\*/,
     };
     for (const id of sectionIds) {

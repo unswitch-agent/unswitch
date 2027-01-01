@@ -153,6 +153,8 @@ export interface Settings {
   showTechnicalDetails: boolean;
   /** Canvas docks in the sidebar and in chat. Off unless the person turns it on. */
   canvas?: boolean;
+  /** Settings → Experimental: plugins marked `experimental` exist only while this is on. Off unless the person turns it on. */
+  experimental?: boolean;
   /** The names of the skills in the right-click menus of this computer. Some systems keep that list as plain text. On unless the person turns it off. */
   skillsInFileMenus?: boolean;
   /** Notifications when something needs the person. On unless the person turns it off. Each device still asks for its own permission. */

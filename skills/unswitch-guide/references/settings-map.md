@@ -66,6 +66,7 @@ The language is under **Settings → Appearance → Language**: **Français**, *
 | This computer | Cet ordinateur | Dieser Computer | Questo computer | Este equipo |
 | Privacy and security | Confidentialité et sécurité | Datenschutz und Sicherheit | Privacy e sicurezza | Privacidad y seguridad |
 | Help | Aide | Hilfe | Aiuto | Ayuda |
+| Experimental | Expérimental | Experimentell | Sperimentale | Experimental |
 | Advanced | Avancé | Erweitert | Avanzate | Avanzado |
 | Ask first | Demander d’abord | Erst fragen | Chiedi prima | Preguntar primero |
 | Always trust | Toujours faire confiance | Immer vertrauen | Fidati sempre | Confiar siempre |
@@ -233,7 +234,10 @@ Section names run across the top. Swipe, use the arrow keys or press a name. **A
    - **Privacy policy**: https://github.com/unswitch-agent/unswitch/blob/main/PRIVACY.md lists what stays on this computer, what each online service receives and how to delete it.
    - **Check for updates** verifies the signed release information and respects Web Policies. Prebuilt releases use public downloads. Run `unswitch update` to upgrade. Users on v0.1.1 can rerun the verified installer once to update without a GitHub login.
    - Keyboard shortcuts (including Search `Cmd/Ctrl + K`, New chat `Cmd/Ctrl + Shift + O`), setup walkthrough, and runtime info.
-12. **Advanced** (`Avançado`)
+12. **Experimental** (`Experimental`, bg `Експериментални`)
+   - **Show experiments** (`Mostrar experimentos`, bg `Показване на експериментите`) is off by default. Turned on, it lists early ideas the user can try, each with a switch of its own that starts off. They may change or disappear in any update.
+   - Turned off, it stops every experiment and hides it from Unswitch and the assistant. The ones that were on start again when it is turned back on. Experiments aren't listed under **Skills & Plugins**. A restored backup starts with this off.
+13. **Advanced** (`Avançado`)
    - **Custom MCP servers** (`Servidores MCP personalizados`): Enable a server, then choose **Block tool calls** or **Ask first**. A trusted destination still needs approval for every tool call.
    - **Encrypted backups** are separate from ZIP exports. Stop the app and run `unswitch storage backup NEW_DIRECTORY` on the host. Keep your recovery code separately. `unswitch storage restore BACKUP NEW_DIRECTORY` restores everything the person made, including tiles, docks and Today's goals, with new pairing. Today is off, tasks, goals and change triggers stay paused, and the person's skills wait for a review. Custom skills are copied separately. Older backups may include deleted content. Never request a code in a conversation.
    - **Your data**: Data folder path (custom user skills live in `<DATA_DIR>/skills/`), **Export everything** (`Exportar tudo` — downloads a `.zip` archive with chats, projects, scheduled tasks, memory, files, tiles and the Start layout, docks, Today's history and goals, the skills made from chats, change triggers on notes, the personality, preferences, and built-in notes when Notes is not connected to Obsidian; never includes keys, connections, permissions or custom skills), **Import data** (`Importar dados` — adds what an export `.zip` holds and this computer does not have yet, without changing external note apps, keys, connections, or settings the person already changed), **Start over** / reset, and **Uninstall Unswitch** (`unswitch uninstall` / `unswitch uninstall --purge-data`, which also removes macOS privacy permissions on Mac).
