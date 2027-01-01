@@ -14,6 +14,13 @@ export function connectionPolicyBinding(c: Connection) {
     c.accounts?.map(a => [a.id, a.composioId, a.connectedAt, a.readRevision, a.status, a.alias, a.label])];
 }
 
+/** Always allow is saved for each hosted account, so the page has to name the ones that are connected now. Others have none to name. */
+export function namesConnectedAccounts(conn: Connection, named: unknown): boolean {
+  const active = conn.accounts?.flatMap(a => a.status === "active" && a.composioId ? [a.composioId] : []) ?? [];
+  const ids: unknown = named ?? [];
+  return Array.isArray(ids) && ids.length === active.length && active.every(id => ids.includes(id));
+}
+
 export function connectionIsOff(conn: Connection): boolean {
   return Boolean(conn.userDisabled || conn.uninstalled || conn.disconnected || conn.state === "disabled");
 }

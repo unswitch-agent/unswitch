@@ -14,7 +14,7 @@ import { isLocalOnlyProvider } from "../core/providers.ts";
 import { sanitizeDiagnosticDetail } from "../models/stream-errors.ts";
 import { type RunPhaseSnapshot } from "../engine/session.ts";
 import { onChatRetry, onRunCompleted, sendMessage, stopRun } from "../engine/run.ts";
-import { emit, isResetting, newId, user } from "../store/db.ts";
+import { emit, isResetting, newId, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { discardSchedulePermission, refreshScheduleDisclosureOffers } from "./consent.ts";
 import { computeNextRun } from "./cron.ts";
@@ -160,6 +160,12 @@ function permissionTask(task: ScheduledTask) {
   return task.id + "." + createHash("sha256").update(JSON.stringify([task.prompt, task.schedule, task.model, task.projectId, task.approvedUrls])).digest("hex");
 }
 
+/** The only addresses a run may open without asking. The prompt of a task that the person wrote names its own. */
+const addressesFor = (task: ScheduledTask) => task.createdBy === "user" ? undefined : task.approvedUrls ?? [];
+
+const needsPlace = (state: UserState, task: ScheduledTask) =>
+  task.needsProjectSelection || (task.projectId && !state.projects.some(p => p.id === task.projectId));
+
 /**
  * Triggers a scheduled task right away (used by both the background tick loop and the UI "Run now" button).
  * Automatic memory extraction stays off. Manual runs can wait for review.
@@ -175,7 +181,7 @@ export function runScheduledTaskNow(
   const task = state.schedules.find((t) => t.id === id);
   if (!task) throw new Error("That scheduled task was not found.");
   if (task.needsImportReview) throw new Error("Review and save this imported task before running it.");
-  if (task.needsProjectSelection || (task.projectId && !state.projects.some(p => p.id === task.projectId))) throw new Error("Choose where this task should run first.");
+  if (needsPlace(state, task)) throw new Error("Choose where this task should run first.");
   if (task.lastRunStatus === "running") {
     throw new Error("This scheduled task is already running.");
   }
@@ -233,7 +239,7 @@ export function runScheduledTaskNow(
 
   try {
     const started = withScheduledDispatch(permissionTask(task), !opts.manual, () => sendMessage(userId, chat.id, { text: task.prompt }, {
-      unattended: !opts.manual, approvedUrls: task.createdBy === "user" ? undefined : task.approvedUrls ?? [],
+      unattended: !opts.manual, approvedUrls: addressesFor(task),
     }));
     if (!started.ok) throw new Error(started.error);
   } catch (error) {
@@ -314,18 +320,25 @@ onRunCompleted(({ userId, chatId, status, error, stoppedFor }) => {
 
 onChatRetry(({ userId, chatId }) => {
   const state = user(userId);
-  const task = state.schedules.find((t) => t.lastRunChatId === chatId);
-  if (!task && !state.chats.some(chat => chat.id === chatId && chat.scheduledTaskId)) return;
-  if (task?.lastRunStatus === "running") throw new Error("This scheduled task is already running.");
-  if (task?.needsImportReview || task?.needsProjectSelection) throw new Error("Review this task in Schedules before retrying.");
-  const retryChat = state.chats.find((chat) => chat.id === chatId);
-  const retryModel = retryChat?.model ?? task?.model ?? null;
+  const chat = state.chats.find(c => c.id === chatId);
+  if (!chat?.scheduledTaskId) return;
+  // An older run asks the same of its task as the latest one. The task's permissions are for what it says now.
+  const task = state.schedules.find(t => t.id === chat.scheduledTaskId);
+  if (!task) throw new Error("That scheduled task was not found.");
+  if (task.needsImportReview || needsPlace(state, task)) throw new Error("Review this task in Schedules before retrying.");
+  if (task.projectId !== chat.projectId || state.messages[chatId]?.find(m => m.role === "user")?.text !== task.prompt) {
+    throw new Error("This task changed after this run. Run it again from Schedules.");
+  }
+  const latest = task.lastRunChatId === chatId;
+  if (latest && task.lastRunStatus === "running") throw new Error("This scheduled task is already running.");
   // Retries are attended, like Run now. Completion releases the slot even for an older run.
-  reserveScheduledSlot(userId, chatId, undefined, retryModel);
-  // An older run of the task has no status to update, but it keeps the task's permissions.
-  const owner = task ?? state.schedules.find(t => t.id === retryChat?.scheduledTaskId);
-  const asTask = owner && (<T>(work: () => T) => withScheduledDispatch(permissionTask(owner), false, work));
-  if (!task) return asTask;
+  reserveScheduledSlot(userId, chatId, undefined, chat.model ?? task.model ?? null);
+  const asTask: ReturnType<Parameters<typeof onChatRetry>[0]> = {
+    approvedUrls: addressesFor(task),
+    run: work => withScheduledDispatch(permissionTask(task), false, work),
+  };
+  // An older run has no status to update.
+  if (!latest) return asTask;
   discardSchedulePermission(task);
   task.stoppedFor = undefined;
   task.lastError = undefined;

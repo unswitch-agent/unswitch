@@ -4034,6 +4034,7 @@ export const de = {
   "schedules.edits.blocked": "Änderungen sind gesperrt.",
   "schedules.edits.unconfirmed": "Routineänderungen pausieren, bis Sie sie in den App-Details unter Änderungen bestätigen.",
   "schedules.unconfirmed": "Ausführungen pausieren bis zur Bestätigung. Wählen Sie Immer erlauben hier oder nach Jetzt ausführen auf der Karte.",
+  "schedules.unconfirmedAllow": "Ausführungen pausieren, bis Sie Immer erlauben für die jetzt verbundenen Konten bestätigen.",
   "schedules.savedPermissions": "Im Chat gespeicherte Berechtigungen gelten auch hier.",
   "schedules.noPermission": "Einsatzbereit. Automatische Ausführungen pausieren nur, wenn eine Änderung Ihre Prüfung braucht.",
   "schedules.folderRules": "Jeder Ordner hat unter Freigegebene Ordner eine eigene Regel.",
