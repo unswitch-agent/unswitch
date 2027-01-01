@@ -250,6 +250,8 @@ export interface RunSessionOptions {
   approvedUrls?: string[];
   requestText?: string;
   unattended?: boolean;
+  /** This turn answers something typed after a task's own request, so it is a chat message and not the task. */
+  followUp?: boolean;
   attachmentEvidence?: { text?: string; opaque: boolean };
   /** Text written by a card from another conversation, from `cardExcerpt`. */
   cardEvidence?: { text: string; opaque: boolean };
@@ -410,9 +412,9 @@ export class RunSession {
       throw new Error("The Live delegation model changed.");
     }
     this.unattended = options.unattended === true;
-    this.scheduled = isScheduledRun(chat, this.unattended);
+    this.scheduled = isScheduledRun(chat, this.unattended, options.followUp);
     this.taskId = chat.scheduledTaskId;
-    if (this.taskId && !this.todayRunId) {
+    if (this.scheduled && this.taskId && !this.todayRunId) {
       this.task = this.state.schedules.find(task => task.id === this.taskId);
       if (this.task) this.taskRevision = permissionRevision(this.task);
     }
@@ -961,7 +963,7 @@ export class RunSession {
 
   private taskCurrent() {
     if (this.chat.scheduledTaskId !== this.taskId) return false;
-    if (!this.taskId || this.todayRunId) return true;
+    if (!this.taskId || this.todayRunId || !this.scheduled) return true;
     const live = this.state.schedules.find(task => task.id === this.taskId);
     // A scheduled chat can be detached from a task. Runner-created chats carry
     // scheduleBound evidence and must retain the exact original task.
@@ -2263,7 +2265,7 @@ export class RunSession {
     const healthReadTarget = !request.noAlways && "healthReadTarget" in request ? request.healthReadTarget : undefined;
     const actionGrants = sensitiveGrants?.length ? sensitiveGrants : grant ? [grant] : [];
     const canRememberAction = request.kind !== "read" && !highRiskKind && Boolean(grant || request.folderPermission);
-    const task = Boolean(chat.scheduledTaskId && !chat.todayRunId);
+    const task = this.scheduled && Boolean(chat.scheduledTaskId && !chat.todayRunId);
     const changes = !this.scheduled || task ? changeAccess(actionGrants, task) : undefined;
     // The vault reviews every file transfer. A task's card must not offer a choice that would stop the next run again.
     const unsavable = task && "fileTransfer" in review && review.fileTransfer === true;
@@ -2769,7 +2771,8 @@ export class RunSession {
       scheduled: this.scheduled,
       unattended: this.unattended,
       schedule_scope: digest("schedule", observed.scheduleScope),
-      task: digest("task", this.chat.scheduledTaskId),
+      // A later message in a task's chat acts for the person, so it binds no task.
+      task: digest("task", this.scheduled ? this.chat.scheduledTaskId : undefined),
       task_revision: digest("task-revision", this.task && permissionRevision(this.task)),
     };
   }

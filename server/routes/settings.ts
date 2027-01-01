@@ -5,7 +5,7 @@ import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { clearPairingTokens, commitSignedBrokerAction, discardSignedBrokerAction, hasPendingSignedBrokerAction, revokeOtherSessionsAsync, SignedActionExpired, verifiedBody } from "../security/gate.ts";
 import type { UserState } from "../store/db.ts";
 import { SCHEDULED_READ_CHOICES } from "../../shared/scheduled-connectors.ts";
-import { connectionIsOff } from "../connectors/connection-permissions.ts";
+import { connectionIsOff, namesConnectedAccounts } from "../connectors/connection-permissions.ts";
 import { canScheduleConnector, scheduledReadChoice, setScheduledAccess, setScheduledReadChoice, validScheduledConnector } from "../schedules/connectors.ts";
 import { scheduledComposioDisclosurePolicy, setComposioDisclosurePolicies } from "../connectors/composio/policy.ts";
 import { scheduledHealthReadPolicy, setHealthReadPolicies } from "../connectors/health-consent.ts";
@@ -169,7 +169,7 @@ settingsRoutes.patch("/setup", async (c) => {
 });
 
 /** Ask first and Always allow differ from chat only in scheduled runs. The broker saves the signed choice first. */
-async function setScheduledReads(c: Context, state: UserState, id: unknown, value: unknown) {
+async function setScheduledReads(c: Context, state: UserState, { id, policy: value, readAccounts }: Record<string, unknown>) {
   const policy = SCHEDULED_READ_CHOICES.find(choice => choice === value);
   const conn = state.connections.find(row => row.app === id);
   const ready = () => conn ? conn.state === "ready" && !connectionIsOff(conn)
@@ -178,9 +178,12 @@ async function setScheduledReads(c: Context, state: UserState, id: unknown, valu
   // Following chat can also widen access, when chat already allows these reads.
   const widens = policy === "allow" || (policy === "inherit" && scheduledReadChoice(state, id) === "ask");
   const allowed = () => !widens || (canScheduleConnector(state, id) && ready());
+  const named = () => policy !== "allow" || !conn || namesConnectedAccounts(conn, readAccounts);
   if (!allowed()) return c.json({ error: "Connect this app and turn on its scheduled access first." }, 409);
+  // The vault would save the accounts that are named. Another one would stop every run, although Settings says Always allow.
+  if (!named()) return c.json({ error: "The accounts changed. Refresh Connections." }, 409);
   await commitSignedBrokerAction(c);
-  if (!allowed()) return c.json({ error: "The connection changed. Check it and try again." }, 409);
+  if (!allowed() || !named()) return c.json({ error: "The connection changed. Check it and try again." }, 409);
   setScheduledReadChoice(state, id, policy);
   emit(uid, { type: "settings", settings: state.settings });
   return c.json(state.settings);
@@ -191,17 +194,21 @@ settingsRoutes.patch("/settings/scheduled-connectors", async c => {
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const { id, enabled } = input;
   const state = user(uid);
-  if (input.policy !== undefined) return setScheduledReads(c, state, id, input.policy);
+  if (input.policy !== undefined) return setScheduledReads(c, state, input);
   if (typeof id !== "string" || typeof enabled !== "boolean" || !validScheduledConnector(state, id) || isScheduledCapabilityLocked(id)) {
     return c.json({ error: "This scheduled connector setting cannot be changed." }, 400);
   }
   if (!enabled) await commitSignedBrokerAction(c);
-  setScheduledAccess(state, id, enabled);
-  if (!enabled && (id === "garmin" || id === "oura") && scheduledHealthReadPolicy(uid, id) === "allow") {
-    setHealthReadPolicies(uid, id, { scheduledReadPolicy: "inherit" });
-  }
-  if (!enabled && id === "composio" && scheduledComposioDisclosurePolicy(uid) === "trust") {
-    setComposioDisclosurePolicies(uid, { scheduledPolicy: "inherit" });
+  try {
+    setScheduledAccess(state, id, enabled);
+  } finally {
+    // These keep their wider choice in a place of their own. It goes too, even if turning them off could not be saved.
+    if (!enabled && (id === "garmin" || id === "oura") && scheduledHealthReadPolicy(uid, id) === "allow") {
+      setHealthReadPolicies(uid, id, { scheduledReadPolicy: "inherit" });
+    }
+    if (!enabled && id === "composio" && scheduledComposioDisclosurePolicy(uid) === "trust") {
+      setComposioDisclosurePolicies(uid, { scheduledPolicy: "inherit" });
+    }
   }
   emit(uid, { type: "settings", settings: state.settings });
   return c.json(state.settings);

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { SCHEDULED_READ_CHOICES, type ScheduledReadChoice } from "@shared/scheduled-connectors";
 import type { ReusableConsentKind } from "@shared/consent-registry";
-import { Select } from "@/design/ui";
+import { Button, Select } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { attempt } from "@/lib/store";
 import { InactiveScheduledGrant } from "./InactiveScheduledGrant";
@@ -34,15 +34,17 @@ export function scheduledOptions(t: ReturnType<typeof useT>, { value, usable, ch
     disabled: !usable && value !== choice && (choice === "allow" || (choice === "inherit" && chatAllows)) }));
 }
 
-export function ScheduledPermissionSelect({ choice, unconfirmed, unconfirmedEdits }: { choice: ScheduledChoice; unconfirmed?: boolean; unconfirmedEdits?: boolean }) {
+export function ScheduledPermissionSelect({ name, choice, unconfirmed, unconfirmedEdits }: { name: string; choice: ScheduledChoice; unconfirmed?: boolean; unconfirmedEdits?: boolean }) {
   const t = useT();
   const [saving, setSaving] = useState(false);
   const { value, usable, label, changes } = choice;
   // The row already says why an unusable connector cannot run.
   if (!usable && value !== "allow") return null;
   const options = scheduledOptions(t, choice);
+  // An account connected later is not covered yet. A list says nothing when the same answer is chosen again, so a button does.
+  const confirm = unconfirmed && value === "allow";
   const change = async (next: ScheduledReadChoice | "revoke") => {
-    if (saving || next === value) return;
+    if (saving || (next === value && !confirm)) return;
     setSaving(true);
     await attempt(() => choice.save(next));
     setSaving(false);
@@ -64,9 +66,12 @@ export function ScheduledPermissionSelect({ choice, unconfirmed, unconfirmedEdit
         )}
       </div>
       {usable && <p className="text-xs text-ink-3">
-        {unconfirmed ? t("schedules.unconfirmed") : choice.hints[value]}
+        {confirm ? t("schedules.unconfirmedAllow") : unconfirmed ? t("schedules.unconfirmed") : choice.hints[value]}
         {changes && " " + (unconfirmedEdits && value !== "ask" ? t("schedules.edits.unconfirmed") : changes.hints[value])}
       </p>}
+      {usable && confirm && <Button size="sm" disabled={saving} aria-label={t("connections.readPolicy.confirmFor", { name })} onClick={() => void change("allow")}>
+        {t("connections.readPolicy.confirm")}
+      </Button>}
     </div>
   );
 }

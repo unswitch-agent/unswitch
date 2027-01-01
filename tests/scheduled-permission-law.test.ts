@@ -11,13 +11,14 @@ import { registerBuiltInPlugins, SERVER_PLUGINS } from "../plugins/index.ts";
 import { ProviderCheckChannel } from "../server/broker/provider-authority.ts";
 import { digest } from "../server/broker/read-scopes.ts";
 import { effectiveAccountScope } from "../server/connectors/composio/operations.ts";
-import { registerHealthConnectionProbe, reviewHealthRead } from "../server/connectors/health-consent.ts";
+import { registerHealthConnectionProbe, reviewHealthRead, scheduledHealthReadPolicy, setHealthReadPolicies } from "../server/connectors/health-consent.ts";
 import { reviewPluginRead, setPluginReadPolicy } from "../server/connectors/plugin-consent.ts";
 import { planAccountReads } from "../server/connectors/read-policy.ts";
 import { unconfirmedReads } from "../server/connectors/unconfirmed-reads.ts";
 import type { ToolContext } from "../server/core/tools.ts";
-import { runConnection, runConnections, setScheduledAccess } from "../server/schedules/connectors.ts";
-import { LOCAL_USER, user } from "../server/store/db.ts";
+import { scheduledComposioDisclosurePolicy, setComposioDisclosurePolicies } from "../server/connectors/composio/policy.ts";
+import { canScheduleConnector, clearScheduledAccess, runConnection, runConnections, scheduledReadChoice, setScheduledAccess, setScheduledReadChoice } from "../server/schedules/connectors.ts";
+import { _reloadFromDiskForTest, flush, LOCAL_USER, user } from "../server/store/db.ts";
 import { isScheduledCapabilityLocked, SCHEDULED_CAPABILITY_META } from "../shared/capabilities.ts";
 import { CATALOG_READ_TOOLS } from "../shared/connector-policy-tables.mjs";
 import { PLUGIN_READ_POLICIES } from "../shared/consent-registry.ts";
@@ -218,4 +219,77 @@ it("chat and scheduled reads follow one rule for every connector, in the runtime
     covered.push(subject.id);
   }
   assert.deepEqual(covered.sort(), Object.keys(SCHEDULED_PERMISSIONS).filter(id => scheduledPermission(id) === "reads").sort());
+});
+
+it("turning a connector off for schedules holds whichever save fails, also after a restart", async t => {
+  const { request } = await pairedReadFixture(t);
+  const rename = fs.renameSync;
+  let saves = 0, refused = 0;
+  t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    // A change is published from a temporary file. Other renames look for a copy that an earlier run left.
+    if (/\.tmp-/.test(String(from)) && /[\\/]state\.(enc|json)$/.test(String(to)) && ++saves === refused) throw new Error("The disk is full.");
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const off = (id: string) => async () => (await request("settings/scheduled-connectors", { id, enabled: false }, "PATCH")).status;
+  const health = { widen: () => { setHealthReadPolicies(uid, "garmin", { scheduledReadPolicy: "allow" }); }, wide: () => scheduledHealthReadPolicy(uid, "garmin") === "allow" };
+  const reads = (id: string) => ({ widen: () => setScheduledReadChoice(user(uid), id, "allow"), wide: () => scheduledReadChoice(user(uid), id) !== "inherit" });
+  const cases = {
+    gmail: { ...reads("gmail"), stop: off("gmail") },
+    garmin: { ...health, stop: off("garmin") },
+    composio: { widen: () => { setComposioDisclosurePolicies(uid, { scheduledPolicy: "trust" }); }, wide: () => scheduledComposioDisclosurePolicy(user(uid)) === "trust", stop: off("composio") },
+    // Its server was removed.
+    "mcp:law": { ...reads("mcp:law"), stop: async () => { try { clearScheduledAccess(user(uid), "mcp:law"); return 200; } catch { return 500; } } },
+  };
+  for (const [id, { widen, wide, stop }] of Object.entries(cases)) {
+    for (let fail = 0, total = 1; fail <= total; fail++) {
+      const where = `${id}, save ${fail} of ${total} fails`;
+      refused = 0;
+      const state = user(uid);
+      if (id === "mcp:law") state.mcpServers = [{ id: "law", name: "Law", url: "https://mcp.example.test", transport: "http", enabled: true, access: "ask", createdAt: 1 }];
+      setScheduledAccess(state, id, true);
+      widen();
+      flush();
+      assert.deepEqual([canScheduleConnector(state, id), wide()], [true, true], where);
+      saves = 0;
+      refused = fail;
+      const status = await stop();
+      if (!fail) total = saves;
+      assert.equal(status, fail ? 500 : 200, where);
+      assert.deepEqual([canScheduleConnector(user(uid), id), wide()], [false, false], where);
+      refused = 0;
+      _reloadFromDiskForTest();
+      assert.deepEqual([canScheduleConnector(user(uid), id), wide()], [false, false], where + ", after a restart");
+    }
+  }
+});
+
+it("Always allow for schedules is saved only for the accounts that are connected now", async t => {
+  const { broker, request } = await pairedReadFixture(t);
+  const { grants } = broker.broker["transactions"];
+  broker.vault.writeBlob("composio:oauth", { brokerEnrollment: "fixture" });
+  const state = user(uid), conn = state.connections.find(c => c.app === "gmail")!;
+  const account = (composioId: string, status: "active" | "inactive" = "active") => ({ app: "gmail" as const, id: composioId, composioId, connectedAt: 128, status,
+    label: composioId, email: composioId + "@example.test" });
+  Object.assign(conn, { state: "ready", live: true, userDisabled: false, disconnected: false, uninstalled: false,
+    accounts: [account("ca_work"), account("ca_home"), account("ca_gone", "inactive")] });
+  for (const id of ["composio", "gmail", "imap-mail"]) setScheduledAccess(state, id, true);
+  const allow = (id: string, body: object) => request("settings/scheduled-connectors", { id, policy: "allow", ...body }, "PATCH");
+  for (const body of [{}, { readAccounts: [] }, { readAccounts: "ca_work" }, { readAccounts: ["ca_work"] }, { readAccounts: ["ca_work", "ca_old"] },
+    { readAccounts: ["ca_work", "ca_work"] }, { readAccounts: ["ca_work", "ca_home", "ca_gone"] }]) {
+    const response = await allow("gmail", body), where = JSON.stringify(body);
+    assert.deepEqual([response.status, await response.json()], [409, { error: "The accounts changed. Refresh Connections." }], where);
+    assert.deepEqual([scheduledReadChoice(state, "gmail"), grants.snapshot().saved], ["inherit", []], where + " saves nothing on either side");
+  }
+  assert.equal((await allow("gmail", { readAccounts: ["ca_home", "ca_work"] })).status, 200);
+  assert.deepEqual([scheduledReadChoice(state, "gmail"), grants.snapshot().saved.length], ["allow", 2]);
+  // Another account is connected later. The same choice covers it once it is confirmed again.
+  conn.accounts!.push(account("ca_new"));
+  assert.equal((await allow("gmail", { readAccounts: ["ca_home", "ca_work"] })).status, 409);
+  assert.ok(unconfirmedReads(uid, grants.snapshot().saved).schedules.includes("gmail"));
+  assert.equal((await allow("gmail", { readAccounts: ["ca_home", "ca_work", "ca_new"] })).status, 200);
+  assert.ok(!unconfirmedReads(uid, grants.snapshot().saved).schedules.includes("gmail"));
+  // An account kept on this computer is not named by the browser. The vault knows its own.
+  assert.equal((await allow("imap-mail", {})).status, 200);
 });

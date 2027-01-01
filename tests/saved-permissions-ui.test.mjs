@@ -212,6 +212,49 @@ test("an Allow the vault never confirmed can be confirmed once from the app's ow
   }
 });
 
+test("Always allow for schedules can be confirmed again once another account is connected", async t => {
+  const { root, useApp, api, window } = await dom(t);
+  const { MemoryRouter } = await import("react-router");
+  const { Tooltip } = await import("radix-ui");
+  const { ScheduledAccessCard } = await import("../src/features/connections/ScheduledAccessCard.tsx");
+  const account = id => ({ id, composioId: "ca_fixture_" + id, label: id + "@example.test", status: "active", connectedAt: 1 });
+  const connections = user(LOCAL_USER).connections.map(conn => ({ ...conn, state: "ready", userDisabled: false, readPolicy: "chat", accounts: [account("one"), account("later")] }));
+  const plugins = Object.keys(PLUGIN_CAPABILITY_META).map(id => ({ id, state: "ready" }));
+  const garmin = { connected: true, readPolicy: "chat", scheduledReadPolicy: "allow" };
+  t.mock.method(api, "getHealthPermissions", async () => ({ policies: { garmin, oura: { ...garmin, scheduledReadPolicy: "inherit" } } }));
+  t.mock.method(api, "getOpenBudgetReads", async () => ({ connected: true, readPolicy: "each", investmentReadPolicy: "each" }));
+  let gaps = [];
+  t.mock.method(api, "dispatchPermissions", async () => ({ pending: null, saved: [], unconfirmed: { chats: [], schedules: [...gaps], edits: [] } }));
+  const saves = [];
+  const confirm = id => { gaps = gaps.filter(gap => gap !== id); };
+  t.mock.method(api, "setScheduledReads", async (id, policy, accounts) => { saves.push([id, policy, accounts.length]); confirm(id); return { ...useApp.getState().settings }; });
+  t.mock.method(api, "setHealthReadPolicy", async (id, patch) => { saves.push([id, patch.scheduledReadPolicy]); confirm(id); return { ...garmin }; });
+  for (const [locale, copy] of locales) for (const width of [1280, 360]) {
+    window.innerWidth = width;
+    gaps = ["gmail", "garmin", "notion"];
+    await act(async () => {
+      useApp.getState().set({ connections, plugins, folders: [], otherApps: [], mcpServers: [], runtime: { composioConnected: true },
+        settings: { ...structuredClone(user(LOCAL_USER).settings), locale, scheduledReads: { gmail: "allow", slack: "allow" },
+          scheduledConnectors: Object.fromEntries(Object.keys(SCHEDULE_DEFAULTS).map(id => [id, true])) } });
+      root.render(createElement(MemoryRouter, { key: locale + width, initialEntries: ["/connections?scheduledAccess=1"] },
+        createElement(Tooltip.Provider, {}, createElement(ScheduledAccessCard))));
+    });
+    const row = id => document.querySelector(`[data-scheduled-connector="${id}"]`);
+    const button = id => [...row(id).querySelectorAll("button")].find(el => el.textContent === copy["connections.readPolicy.confirm"]);
+    // Notion follows chat. Its list still has the answer to choose, and it says so.
+    assert.ok(row("notion").textContent.includes(copy["schedules.unconfirmed"]));
+    for (const id of ["notion", "slack"]) assert.equal(button(id), undefined, id);
+    for (const [id, saved] of [["gmail", ["gmail", "allow", 2]], ["garmin", ["garmin", "allow"]]]) {
+      assert.ok(row(id).textContent.includes(copy["schedules.unconfirmedAllow"]), id);
+      assert.ok(button(id).getAttribute("aria-label").startsWith(copy["connections.readPolicy.confirmFor"].split("{name}")[0]), id);
+      await act(async () => { button(id).click(); });
+      assert.deepEqual(saves.splice(0), [saved], id + " saves the same answer again");
+      assert.equal(button(id), undefined, id);
+      assert.ok(!row(id).textContent.includes(copy["schedules.unconfirmedAllow"]), "the notice leaves once the vault has the choice");
+    }
+  }
+});
+
 test("routine edits saved for chats alone are confirmed once, from Changes in the app's own settings", async t => {
   const { root, useApp, api, window } = await dom(t);
   const { MemoryRouter } = await import("react-router");

@@ -6,9 +6,12 @@ import type { Connection } from "../../shared/types.ts";
 import type { UserState } from "../store/db.ts";
 import type { ToolSpec } from "../core/tools.ts";
 
-/** Single predicate for whether a run is governed by scheduled-task connector eligibility (`F205`). */
-export function isScheduledRun(chat?: { scheduledTaskId?: string; todayRunId?: string }, unattended?: boolean): boolean {
-  return Boolean(chat?.scheduledTaskId || chat?.todayRunId || unattended);
+/**
+ * Single predicate for whether a run is governed by scheduled-task connector eligibility (`F205`).
+ * A follow-up in a task's chat is a chat message. Where nobody says which turn it is, the whole chat counts as its task.
+ */
+export function isScheduledRun(chat?: { scheduledTaskId?: string; todayRunId?: string }, unattended?: boolean, followUp?: boolean): boolean {
+  return Boolean((chat?.scheduledTaskId && !followUp) || chat?.todayRunId || unattended);
 }
 
 export function validScheduledConnector(state: UserState, id: string): boolean {
@@ -37,8 +40,7 @@ export function setScheduledReadChoice(state: UserState, id: string, choice: Sch
   const previous = scheduledReadChoice(state, id);
   if (previous === choice) return;
   if (cancel) renewAccess(state, id, "Scheduled read permission changed.");
-  const next = { ...state.settings.scheduledReads };
-  delete next[id];
+  const next = readsWithout(state, id);
   const scheduledReads = choice === "inherit" ? next : { ...next, [id]: choice };
   commitPermission(state.settings, { scheduledReads }, readRank[choice] < readRank[previous] ? { scheduledReads } : {});
 }
@@ -85,24 +87,31 @@ function renewAccess(state: UserState, id: string, reason: string) {
 }
 
 export function setScheduledAccess(state: UserState, id: string, enabled: boolean) {
-  const changed = canScheduleConnector(state, id) !== enabled;
-  const choices = state.settings.scheduledConnectors ??= {};
-  if (changed) renewAccess(state, id, "Scheduled connector access changed.");
+  if (canScheduleConnector(state, id) !== enabled) renewAccess(state, id, "Scheduled connector access changed.");
+  const scheduledConnectors = { ...state.settings.scheduledConnectors, [id]: enabled };
+  if (enabled) return commitPermission(state.settings, { scheduledConnectors });
   // Turning a connector off must not leave a wider choice waiting for the next time it is turned on.
-  if (!enabled && scheduledReadChoice(state, id) === "allow") setScheduledReadChoice(state, id, "inherit", false);
-  commitPermission(choices, { [id]: enabled }, enabled ? {} : { [id]: false });
+  // Both are saved at once, so a failed save cannot keep either of them.
+  const off = { scheduledConnectors, ...(scheduledReadChoice(state, id) === "allow" ? { scheduledReads: readsWithout(state, id) } : {}) };
+  commitPermission(state.settings, off, off);
+}
+
+function readsWithout(state: UserState, id: string) {
+  const next = { ...state.settings.scheduledReads };
+  delete next[id];
+  return next;
 }
 
 /** Removes any saved scheduled-task eligibility for a deleted dynamic connector (Other app or custom MCP). */
 export function clearScheduledAccess(state: UserState, id: string): boolean {
   const choices = state.settings.scheduledConnectors;
   const read = scheduledReadChoice(state, id) !== "inherit";
-  if (read) setScheduledReadChoice(state, id, "inherit");
-  if (!choices || !Object.hasOwn(choices, id)) return read;
+  if (!read && !(choices && Object.hasOwn(choices, id))) return false;
   renewAccess(state, id, "Scheduled connector was removed.");
-  const next = { ...choices };
-  delete next[id];
-  commitPermission(state.settings, { scheduledConnectors: next }, { scheduledConnectors: next });
+  const scheduledConnectors = { ...choices };
+  delete scheduledConnectors[id];
+  const removed = { scheduledConnectors, ...(read ? { scheduledReads: readsWithout(state, id) } : {}) };
+  commitPermission(state.settings, removed, removed);
   return true;
 }
 

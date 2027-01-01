@@ -5,6 +5,7 @@ import {
   commitConnectionWithdrawal,
   installConnection,
   isPolicyIncrease,
+  namesConnectedAccounts,
   setConnectionEnabled,
 } from "../connectors/connection-permissions.ts";
 import {
@@ -584,12 +585,8 @@ connectionRoutes.patch("/connections/:app", async (c) => {
     return c.json({ error: "Connect this app first." }, 409);
   }
 
-  if (body.readPolicy === "allow" && raw.readAccounts !== undefined) {
-    const active = conn.accounts?.filter(a => a.status === "active" && a.composioId).map(a => a.composioId) ?? [];
-    if (!Array.isArray(raw.readAccounts) || raw.readAccounts.length !== active.length ||
-        !active.every(id => Array.isArray(raw.readAccounts) && raw.readAccounts.includes(id))) {
-      return c.json({ error: "The accounts changed. Refresh Connections." }, 409);
-    }
+  if (body.readPolicy === "allow" && raw.readAccounts !== undefined && !namesConnectedAccounts(conn, raw.readAccounts)) {
+    return c.json({ error: "The accounts changed. Refresh Connections." }, 409);
   }
   // The broker keeps its own copy of a new permission. Save it first, so a failure leaves neither side allowed.
   if (body.readPolicy !== undefined || resolvedDecision?.allow || patch.access === "write") await commitSignedBrokerAction(c);
