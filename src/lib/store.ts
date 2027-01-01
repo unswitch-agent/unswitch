@@ -53,18 +53,9 @@ import { askedHere, dockFocus, useDockHere } from "./dock-link";
 import { connectEvents, disconnectEvents, inBootstrap, inChat, readWithEvents, retryDelay, withEvents } from "./events";
 import { bindLocaleSource, t } from "./i18n";
 import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS } from "./storage";
-import { type ActivityFocus, createFreshSensitiveState, type HandedOver, type SkillReview } from "./storeDefaults";
+import { type ActivityFocus, createFreshSensitiveState, type HandedOver, type ShowToast, type SkillReview, type Toast } from "./storeDefaults";
 
 export { createFreshSensitiveState, type ActivityFocus };
-
-export interface Toast {
-  id: number;
-  text: string;
-  tone: "neutral" | "bad" | "ok";
-  undo?: Undo;
-}
-/** `run` takes something back. `otherwise` is for what waited for that, and runs once nobody can press Undo anymore. */
-export interface Undo { run: () => void; otherwise?: () => void }
 
 interface State {
   pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
@@ -156,7 +147,7 @@ interface State {
   openActivityPanel: (focus?: ActivityFocus) => void;
   closeActivityPanel: () => void;
   toggleActivityPanel: () => void;
-  toast: (text: string, tone?: Toast["tone"], undo?: Undo) => number;
+  toast: ShowToast;
   dismissToast: (id: number, undo?: boolean) => void;
   setDraft: (key: string, text: string, memoryOnly?: boolean) => void;
   takeDraft: (key: string) => () => void;
@@ -475,13 +466,19 @@ export const useApp = create<State>((set, get) => {
     closeActivityPanel: () => set({ activityPanelOpen: false }),
     toggleActivityPanel: () => set((s) => (s.activityPanelOpen && !s.artifactId && !s.noteDrawerPath ? { activityPanelOpen: false } : { activityPanelOpen: true, artifactId: null, noteDrawerPath: null })),
 
-    toast: (text, tone = "neutral", undo) => {
+    toast: (text, tone = "neutral", undo, open) => {
       const id = ++toastSeq;
-      set((s) => ({ toasts: [...s.toasts, { id, text, tone, ...(undo ? { undo } : {}) }] }));
-      if (undo) for (const old of get().toasts.filter((t) => t.undo).slice(0, -3)) get().dismissToast(old.id);
-      // Whoever is about to press Undo gets the time to do it.
-      const leave = (): unknown => undo && document.querySelector(`[data-toast="${id}"]:is(:hover, :focus-within)`) ? setTimeout(leave, 2000) : get().dismissToast(id);
-      setTimeout(leave, undo ? 10_000 : 5000);
+      set((s) => ({ toasts: [...s.toasts, { id, text, tone, ...(undo ? { undo } : {}), ...(open ? { open } : {}) }] }));
+      for (const old of get().toasts.filter((t) => undo ? t.undo : open && t.open).slice(0, -3)) get().dismissToast(old.id);
+      // Whoever is about to press the button gets the time to do it.
+      const leave = (): unknown => (undo || open) && document.querySelector(`[data-toast="${id}"]:is(:hover, :focus-within)`) ? setTimeout(leave, 2000) : get().dismissToast(id);
+      if (!open) setTimeout(leave, undo ? 10_000 : 5000);
+      else {
+        // It stands for a notification, and the person may have left the computer with this window in front. So it waits for them.
+        const signs = ["pointermove", "pointerdown", "keydown", "wheel"];
+        const back = () => { for (const sign of signs) window.removeEventListener(sign, back); setTimeout(leave, 10_000); };
+        for (const sign of signs) window.addEventListener(sign, back, { passive: true });
+      }
       return id;
     },
     dismissToast: (id, undo) => {

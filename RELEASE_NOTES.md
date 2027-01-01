@@ -1,5 +1,9 @@
 # Release Notes
 
+## Unreleased
+
+- **No notifications while you are in Unswitch.** They used to appear unless you had the exact page open that they were about. Now a computer or phone shows none while Unswitch is in front on it. The window shows a short message with an **Open** button instead, and keeps it until you are back if you stepped away. In another app you get notifications as before, and your other devices still get theirs.
+
 ## v0.1.34
 
 - **Windows PCs with an ARM processor.** The installer could take such a PC for an ordinary one and stop with "Exec format error". It now asks Windows which processor it has. If a first installation fails, it also removes what it had added to WSL, so you can simply try again. If you already saw that error and Unswitch never opened on that PC, run `wsl --unregister Unswitch` there once before you install again.

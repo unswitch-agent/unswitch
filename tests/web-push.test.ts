@@ -207,6 +207,19 @@ describe("a phone", () => {
     await wait(1_700);
     assert.equal(sent.length, 1);
   });
+
+  it("stays quiet while Unswitch is in front on it, and hears what another device holds back", async () => {
+    const mine = phone(), second = phone();
+    await turn(page, mine.push);
+    await turn(other, second.push);
+    raiseAlert(LOCAL_USER, "approval", "/chat/held_1");
+    assert.deepEqual(await (await page.request(`/api/alerts/${heard[0]!.alert.id}/held`, { method: "POST" })).json(), { ok: true });
+    await wait(1_900);
+    assert.deepEqual(sent.map(({ url }) => url), [second.push.endpoint]);
+    raiseAlert(LOCAL_USER, "approval", "/chat/held_2");
+    await wait(1_900);
+    assert.deepEqual(sent.slice(1).map(({ url }) => url).sort(), [mine.push.endpoint, second.push.endpoint].sort(), "in use once does not count for the next one");
+  });
 });
 
 it("respects Web Policies, tries once more after a hiccup, and never writes to a phone that turned them off meanwhile", async () => {

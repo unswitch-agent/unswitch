@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import type { AlertsHere } from "../../shared/alerts.ts";
 import { isRecord } from "../../shared/record.ts";
-import { alertSeen, awaitNativeOrders, nativeAlerts, openAlert, orderNative, raiseAlert, tellPhones } from "../alerts/index.ts";
+import { alertHeld, alertSeen, awaitNativeOrders, nativeAlerts, openAlert, orderNative, raiseAlert, tellPhones } from "../alerts/index.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import { commitSignedBrokerAction, resolveRequestOrigin, verifiedSessionId } from "../security/gate.ts";
 import { LOCAL_USER } from "../store/db.ts";
@@ -19,7 +19,7 @@ alertRoutes.get("/alerts", async c => {
 });
 /** A phone tests its own notifications, and nothing else hears of it. */
 alertRoutes.post("/alerts/test", async c => {
-  const session = verifiedSessionId(c), told = session ? await tellPhones(uid, "test", "/settings", session) : "none";
+  const session = verifiedSessionId(c), told = session ? await tellPhones(uid, "test", "/settings", { session }) : "none";
   if (told === "none") raiseAlert(uid, "test", "/settings");
   return c.json({ ok: told !== "failed" });
 });
@@ -36,6 +36,11 @@ alertRoutes.post("/alerts/ask", c => c.json({ ok: !resolveRequestOrigin(c).isHtt
 alertRoutes.post("/alerts/settings", c => c.json({ ok: !resolveRequestOrigin(c).isHttps && orderNative("settings") }));
 alertRoutes.post("/alerts/:id/seen", c => {
   alertSeen(c.req.param("id"));
+  return c.json({ ok: true });
+});
+/** Speaks only for the device that asks: the Mac itself, or the phone that this session belongs to. */
+alertRoutes.post("/alerts/:id/held", c => {
+  alertHeld(c.req.param("id"), { mac: !resolveRequestOrigin(c).isHttps, session: verifiedSessionId(c) });
   return c.json({ ok: true });
 });
 

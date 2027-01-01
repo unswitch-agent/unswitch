@@ -2106,7 +2106,7 @@ export const ptBR = {
   "settings.nav.appearance": "Aparência",
   "settings.nav.computer": "Este computador",
   "settings.nav.notifications": "Notificações",
-  "settings.alerts.desc": "O {brand} pode avisar quando algo precisa de você. As notificações nunca mostram detalhes.",
+  "settings.alerts.desc": "O {brand} pode avisar quando algo precisa de você, sem detalhes. Enquanto você usa o {brand}, o aviso aparece na janela.",
   "settings.alerts.title": "Avisar quando algo precisar de mim",
   "settings.alerts.hint": "Aprovações, tarefas agendadas que pararam, trabalhos para revisar, Hoje e ligações.",
   "settings.alerts.replies": "Também quando uma resposta estiver pronta",

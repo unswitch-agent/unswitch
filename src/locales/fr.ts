@@ -2106,7 +2106,7 @@ export const fr = {
   "settings.nav.appearance": "Apparence",
   "settings.nav.computer": "Cet ordinateur",
   "settings.nav.notifications": "Notifications",
-  "settings.alerts.desc": "{brand} peut vous prévenir quand on a besoin de vous. Les notifications ne montrent jamais de détails.",
+  "settings.alerts.desc": "{brand} peut vous prévenir quand on a besoin de vous, sans détails. Quand vous utilisez {brand}, l’avis est dans la fenêtre.",
   "settings.alerts.title": "Me prévenir quand on a besoin de moi",
   "settings.alerts.hint": "Approbations, tâches planifiées arrêtées, travail à vérifier, Aujourd’hui et appels.",
   "settings.alerts.replies": "Aussi quand une réponse est prête",

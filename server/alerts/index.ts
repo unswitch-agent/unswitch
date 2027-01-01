@@ -1,6 +1,9 @@
 // Notifications for what needs the person. Every paired window hears of each one. The Mac app fetches its own, and shows them
 // even without a window. While it can, the windows on that Mac stay quiet. Phones that turned them on get them through the
 // push service of their browser, which only the broker writes to (server/broker/web-push.ts).
+//
+// A device on which Unswitch is in front shows none: its window says so itself (src/lib/alerts.ts). Each window answers anew
+// for each notification, and only silence lets one through. So nothing is held back for a window that closed or fell asleep.
 import type { AlertKind, AppAlert, NativeAlerts } from "../../shared/alerts.ts";
 import { isAlertPath } from "../../shared/alerts.ts";
 import { translator } from "../../shared/messages.ts";
@@ -10,7 +13,7 @@ import { emit, findChat, newId, user } from "../store/db.ts";
 
 /** The Mac app asks again right after each answer, so a longer silence means that it is gone. */
 const NATIVE_GONE_MS = 45_000;
-/** A window that already shows the page says so in this time, and then neither the Mac app nor a phone shows anything. */
+/** In this time a window says that it already shows the page, or that it is in front. Longer than a window takes (src/lib/alerts.ts). */
 const SEEN_MS = 1_500;
 /** Nothing that waited longer than this is still news. */
 const STALE_MS = 60_000;
@@ -24,8 +27,8 @@ let recent: { key: string; at: number }[] = [];
 let native: { state: NativeAlerts; at: number } | undefined;
 let ask = false, settings = false;
 const wakes = new Set<() => void>();
-/** What the phones hear shortly, unless a window shows it. */
-const forPhones = new Map<string, NodeJS.Timeout>();
+/** What the phones hear shortly, unless a window shows it, and the phones in use, which hear nothing. */
+const forPhones = new Map<string, { timer: NodeJS.Timeout; inUse: Set<string> }>();
 const wake = () => { for (const fn of wakes) fn(); };
 
 export function nativeAlerts(now = Date.now()): NativeAlerts {
@@ -55,15 +58,18 @@ export function raiseAlert(userId: string, kind: AlertKind, path: string, now = 
   }
   emit(userId, { type: "alert", alert, native: shown });
   // A test is for the device it was sent from.
-  if (kind !== "test") forPhones.set(alert.id, setTimeout(() => {
+  if (kind === "test") return;
+  const inUse = new Set<string>();
+  const timer = setTimeout(() => {
     forPhones.delete(alert.id);
-    void tellPhones(userId, kind, path).catch(() => undefined);
-  }, SEEN_MS).unref());
+    void tellPhones(userId, kind, path, { except: [...inUse] }).catch(() => undefined);
+  }, SEEN_MS).unref();
+  forPhones.set(alert.id, { timer, inUse });
 }
 
-/** Tells every phone, or the one of this session. "none" when there is none to tell. */
-export async function tellPhones(userId: string, kind: AlertKind, path: string, session?: string): Promise<"none" | "sent" | "failed"> {
-  return getBrokerClient().call("alerts.tellPhones", { kind, path, locale: user(userId).settings.locale, ...(session === undefined ? {} : { session }) });
+/** Tells every phone but those in `except`, or only the one of `session`. "none" when there is none to tell. */
+export async function tellPhones(userId: string, kind: AlertKind, path: string, which: { session?: string; except?: string[] }): Promise<"none" | "sent" | "failed"> {
+  return getBrokerClient().call("alerts.tellPhones", { kind, path, locale: user(userId).settings.locale, ...which });
 }
 
 /** Something in this chat waits for the person. Today says so for its own chats. */
@@ -72,11 +78,19 @@ export function alertForChat(userId: string, chatId: string): void {
   raiseAlert(userId, "approval", `/chat/${chatId}`);
 }
 
-/** A window already shows it. */
+const keepFromMac = (id: string) => { waiting = waiting.filter(item => item.alert.id !== id); };
+
+/** A window already shows the page, so no device needs to say more. */
 export function alertSeen(id: string): void {
-  waiting = waiting.filter(item => item.alert.id !== id);
-  clearTimeout(forPhones.get(id));
+  keepFromMac(id);
+  clearTimeout(forPhones.get(id)?.timer);
   forPhones.delete(id);
+}
+
+/** Unswitch is in front on this device, on another page, and says it there. The other devices still hear of it, because the person may have walked away from this one. */
+export function alertHeld(id: string, device: { mac: boolean; session?: string }): void {
+  if (device.mac) keepFromMac(id);
+  if (device.session) forPhones.get(id)?.inUse.add(device.session);
 }
 
 export function orderNative(order: "ask" | "settings"): boolean {

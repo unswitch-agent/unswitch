@@ -2106,7 +2106,7 @@ export const bg = {
   "settings.nav.appearance": "Облик",
   "settings.nav.computer": "Този компютър",
   "settings.nav.notifications": "Известия",
-  "settings.alerts.desc": "{brand} може да ви извести, когато нещо ви очаква. Известията никога не показват подробности.",
+  "settings.alerts.desc": "{brand} може да ви извести, когато нещо ви очаква, без подробности. Докато ползвате {brand}, съобщението е в прозореца.",
   "settings.alerts.title": "Известявай ме, когато нещо ме очаква",
   "settings.alerts.hint": "Одобрения, спрели планирани задачи, работа за преглед, „Днес“ и обаждания.",
   "settings.alerts.replies": "И когато отговорът е готов",

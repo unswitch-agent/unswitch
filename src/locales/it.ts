@@ -2106,7 +2106,7 @@ export const it = {
   "settings.nav.appearance": "Aspetto",
   "settings.nav.computer": "Questo computer",
   "settings.nav.notifications": "Notifiche",
-  "settings.alerts.desc": "{brand} può avvisarti quando serve il tuo intervento. Le notifiche non mostrano mai dettagli.",
+  "settings.alerts.desc": "{brand} può avvisarti quando serve il tuo intervento, senza dettagli. Mentre usi {brand}, l’avviso appare nella finestra.",
   "settings.alerts.title": "Avvisami quando serve il mio intervento",
   "settings.alerts.hint": "Approvazioni, attività pianificate interrotte, lavoro da verificare, Oggi e chiamate.",
   "settings.alerts.replies": "Anche quando una risposta è pronta",

@@ -21,6 +21,7 @@ export function Toasts() {
           {item.tone === "ok" && <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden />}
           <span className={cn("min-w-0 flex-1")}>{item.text}</span>
           {item.undo && <button type="button" onClick={() => dismiss(item.id, true)} className="-my-1.5 min-h-9 shrink-0 rounded-md px-2.5 font-medium text-accent hover:bg-hover">{t("common.undo")}</button>}
+          {item.open && <button type="button" onClick={() => { dismiss(item.id); item.open?.(); }} className="-my-1.5 min-h-9 shrink-0 rounded-md px-2.5 font-medium text-accent hover:bg-hover">{t("common.open")}</button>}
           <button
             type="button"
             aria-label={t("common.dismiss")}

@@ -49,6 +49,19 @@ export type SkillReview = { chatId: string } | { skillId: string };
 /** Files that arrived from the file manager, for the new message with this ID in its place in the history. */
 export interface HandedOver { id: string; attachments: Attachment[]; choose: boolean }
 
+export interface Toast {
+  id: number;
+  text: string;
+  tone: "neutral" | "bad" | "ok";
+  undo?: Undo;
+  /** Goes to what this is about. */
+  open?: () => void;
+}
+
+/** `run` takes something back. `otherwise` is for what waited for that, and runs once nobody can press Undo anymore. */
+interface Undo { run: () => void; otherwise?: () => void }
+export type ShowToast = (text: string, tone?: Toast["tone"], undo?: Undo, open?: Toast["open"]) => number;
+
 export interface FreshSensitiveState {
   resetWarnings: Bootstrap["resetWarnings"];
   setup: SetupState;
