@@ -68,7 +68,7 @@ describe("the Apps experiment", () => {
 
   it("refreshes by itself when opened, links to the question and says what is missing", async t => {
     await start(t, `/tile/${id}`);
-    const view = { ...shown(2), refresh: { at: now - 5 * 60_000, missing: ["Garmin sleep"] } };
+    const view = { ...shown(2), refresh: { at: now - 5 * 60_000, missing: ["Garmin sleep"], off: ["Garmin sleep"] } };
     t.mock.method(appsApi, "read", async () => view);
     t.mock.method(appsApi, "press", async () => view);
     const refresh = t.mock.method(appsApi, "refresh", async () => view);
@@ -82,6 +82,27 @@ describe("the Apps experiment", () => {
     await act(async () => app.setState({ chats: [{ ...chat, id: "c8", title: "Water", running: true, waiting: "approval" }] }));
     assert.equal(named("See the question").getAttribute("href"), "/chat/c8");
     assert.ok(named("Update now").disabled);
+  });
+
+  it("says when it refreshes, lets the person change that, and says what the schedule can't read", async t => {
+    const task = { id: "sch_1", name: "Water", prompt: `Refresh ${id}`, plugin: { id: "hosted-apps", item: id }, model: null, projectId: null, schedule: { kind: "interval", intervalMinutes: 60 }, enabled: true, createdAt: now, updatedAt: now, nextRunAt: now, lastRunAt: now, lastRunStatus: "needs-approval", lastRunChatId: "c9", runCount: 1 };
+    await start(t, `/tile/${id}`);
+    const view = { ...shown(2), refresh: { at: now, missing: [], off: ["Garmin sleep"] } };
+    for (const name of ["read", "press", "refresh"]) t.mock.method(appsApi, name, async () => view);
+    const schedule = t.mock.method(appsApi, "schedule", async () => view);
+    await act(async () => app.setState({ tiles: [...builtIn, { ...tile, revision: 9 }], schedules: [{ ...task, lastRunStatus: "ok" }] }));
+    await until(() => named("Every hour"), "the schedule is shown");
+    assert.match(text(), /Garmin sleep is turned off for scheduled tasks/);
+    assert.equal(named("Turn it on").getAttribute("href"), "/connections");
+    await press("Every hour");
+    const repeat = [...document.querySelectorAll("select")].find(field => field.value === "hourly");
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(repeat, "daily"); repeat.dispatchEvent(new Event("change", { bubbles: true })); });
+    await press("Save");
+    assert.deepEqual(schedule.mock.calls[0].arguments, [id, { every: "daily", at: "07:00" }]);
+    // A scheduled run that waits for a permission links there, and updating by hand still works.
+    await act(async () => app.setState({ schedules: [task], chats: [{ ...chat, id: "c9", title: "Water" }] }));
+    assert.equal(named("See the question").getAttribute("href"), "/chat/c9");
+    assert.ok(!named("Update now").disabled);
   });
 
   it("goes back to an earlier version", async t => {

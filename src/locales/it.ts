@@ -3620,6 +3620,8 @@ export const it = {
   "schedules.tpl2Title": "Attività dalla posta nei giorni feriali",
   "schedules.tpl3Title": "Podcast quotidiano sulla borsa",
   "schedules.defaultModelBadge": "Modello predefinito",
+  "schedules.noModelBadge": "Nessun modello",
+  "schedules.byPlugin": "Aggiorna questa app automaticamente. Non usa alcun modello.",
   "schedules.toggleAria": "Attiva o metti in pausa {name}",
   "schedules.runNow": "Esegui ora",
   "schedules.nextRun": "Prossima esecuzione: {when}",

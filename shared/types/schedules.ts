@@ -78,6 +78,8 @@ export interface ScheduledTask {
   id: string;
   name: string;
   prompt: string;
+  /** What a plugin does by itself at these times, without a model. The prompt then only names it, and nothing follows it. */
+  plugin?: { id: string; item: string };
   /** Specific model to run this task with, or null to use the user's default model. */
   model: ModelRef | null;
   /** Optional project context for chats created by this task. */

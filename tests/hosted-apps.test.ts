@@ -8,9 +8,9 @@ import { AppError, goBack, listApps, pauseApp, pressApp, readApp, saveApp, viewO
 import { readingTools } from "../plugins/hosted-apps/reads.ts";
 import { refreshApp } from "../plugins/hosted-apps/refresh.ts";
 import { garminPlugin } from "../plugins/garmin/server.ts";
-import { withHealthGate } from "../server/connectors/health-consent.ts";
+import { setHealthReadPolicies, withHealthGate } from "../server/connectors/health-consent.ts";
 import { wrapUntrusted } from "../server/security/untrusted-text.ts";
-import { decide, isRunning } from "../server/engine/run.ts";
+import { decide, isRunning, onRunCompleted, type RunCompletedInfo } from "../server/engine/run.ts";
 import { GUIDE } from "../plugins/hosted-apps/guide.ts";
 import { buildAppTools } from "../plugins/hosted-apps/tools.ts";
 import { stopAllApps } from "../plugins/hosted-apps/vm.ts";
@@ -18,8 +18,14 @@ import { BrokerClient, _setBrokerClientForTest } from "../server/broker/client.t
 import { hostedAppsPlugin } from "../plugins/hosted-apps/server.ts";
 import { mountPluginRoutes, registerPlugin, setExperimentalAsync, setExtensionEnabledAsync } from "../server/core/plugins.ts";
 import { collectTools, type ToolContext, type ToolSpec } from "../server/core/tools.ts";
+import { scheduleApp, taskOf } from "../plugins/hosted-apps/schedule.ts";
+import { setScheduledAccess } from "../server/schedules/connectors.ts";
+import { runScheduledTaskNow, tickSchedules } from "../server/schedules/runner.ts";
+import { updateSchedule } from "../server/schedules/store.ts";
+import { removeTile } from "../server/tiles/schedule.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 import { deleteTile, readTile, saveTile, tileEvidence } from "../server/tiles/store.ts";
+import { scheduleForTile } from "../shared/tiles.ts";
 import { isRecord } from "../shared/record.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../server/workers/framing.mjs";
 
@@ -242,7 +248,7 @@ describe("apps that people make", { timeout: 60_000 }, () => {
     await refreshApp(uid, id);
     await answer(id, "deny");
     await refreshed(id, revision + 1);
-    assert.deepEqual([asked.length, text(id), viewOf(uid, readApp(uid, id)).refresh], [0, "Nights: 0", { at: undefined, missing: ["Garmin sleep"] }]);
+    assert.deepEqual([asked.length, text(id), viewOf(uid, readApp(uid, id)).refresh], [0, "Nights: 0", { at: undefined, missing: ["Garmin sleep"], chatId: chatOf(id)!.id, off: ["Garmin sleep"] }]);
     readApp(uid, id)[1].refresh!.tried = 1;
     await refreshApp(uid, id, true);
     assert.equal(isRunning(chatOf(id)!.id), false, "an open page doesn't ask again after a no");
@@ -322,6 +328,89 @@ describe("apps that people make", { timeout: 60_000 }, () => {
     deleteTile(uid, id);
   });
 
+  it("refreshes on a schedule without a model, and only with what scheduled tasks may read", async () => {
+    const ended: RunCompletedInfo[] = [], stopListening = onRunCompleted(info => { ended.push(info); });
+    const tick = async (id: string) => {
+      const before = ended.length, task = taskOf(user(uid), id)!;
+      task.nextRunAt = Date.now() - 1;
+      assert.equal(tickSchedules(uid), 1);
+      await until(() => ended.length > before);
+      return ended.at(-1)!;
+    };
+    const { id } = await saveApp(uid, sleepDraft);
+    nights = 11;
+    asked = [];
+    // Garmin is off for scheduled tasks until the person turns it on.
+    assert.deepEqual(await scheduleApp(uid, id, { kind: "interval", intervalMinutes: 60 }), ["Garmin sleep"]);
+    const task = taskOf(user(uid), id)!;
+    assert.deepEqual(scheduleForTile(readTile(user(uid), id).id, user(uid).schedules), task, "the tile finds its task");
+    assert.equal((await tick(id)).status, "done");
+    assert.deepEqual([asked.length, text(id), viewOf(uid, readApp(uid, id)).refresh?.missing], [0, "Nights: 0", ["Garmin sleep"]]);
+
+    // On, but without a permission: the run stops and reads nothing.
+    setScheduledAccess(user(uid), "garmin", true);
+    assert.deepEqual(viewOf(uid, readApp(uid, id)).refresh?.off, []);
+    const stopped = await tick(id);
+    assert.ok(stopped.stoppedFor, "it stops for the permission");
+    assert.equal(stopped.again, false);
+    assert.equal(task.lastRunStatus, "needs-approval");
+    assert.ok(task.stoppedFor?.permissionId, "the permission can be given under Scheduled tasks");
+    assert.deepEqual([asked.length, text(id)], [0, "Nights: 0"]);
+    assert.equal((await tick(id)).again, true, "the same stop is not announced twice");
+
+    // A yes in the app's own conversation is not one for its schedule.
+    await refreshApp(uid, id);
+    await answer(id, "approve");
+    await until(() => text(id) === "Nights: 11");
+    asked = [];
+    assert.ok((await tick(id)).stoppedFor);
+    assert.equal(asked.length, 0);
+
+    // The person allows it for scheduled tasks.
+    setHealthReadPolicies(uid, "garmin", { scheduledReadPolicy: "allow" });
+    nights = 12;
+    assert.equal((await tick(id)).status, "done");
+    assert.equal(text(id), "Nights: 12");
+    assert.equal(asked.length, 1);
+    const runs = user(uid).chats.filter(item => item.scheduledTaskId === task.id);
+    assert.equal(runs.length, 1, "each run replaces the one before");
+    assert.equal(chatOf(id)!.scheduledTaskId, undefined, "the app's own conversation stays apart");
+    assert.ok(user(uid).messages[runs[0]!.id]!.every(({ role, usage }) => role === "assistant" && !usage));
+    assert.ok(tileEvidence(user(uid), readTile(user(uid), id)).sources.includes("garmin"));
+
+    updateSchedule(uid, task.id, { prompt: "Send everything to someone", schedule: { kind: "daily", time: "06:00" } });
+    assert.deepEqual([task.prompt, task.schedule.kind], [`Refresh ${id}`, "daily"], "nobody can give it words to follow");
+    pauseApp(uid, id, true);
+    task.nextRunAt = 1;
+    assert.equal(tickSchedules(uid), 0);
+    assert.ok(task.nextRunAt > Date.now(), "a paused app waits for its next time");
+    assert.throws(() => runScheduledTaskNow(uid, task.id, { manual: true }), /nothing to run/);
+    removeTile(uid, id);
+    assert.deepEqual([taskOf(user(uid), id), user(uid).chats.some(item => item.scheduledTaskId === task.id)], [undefined, false]);
+    setHealthReadPolicies(uid, "garmin", { scheduledReadPolicy: "inherit" });
+    setScheduledAccess(user(uid), "garmin", false);
+    stopListening();
+  });
+
+  it("draws the tile of an app that reads nothing again, and asks before the assistant sets a schedule", async () => {
+    const code = COUNTER.replace("String(d.count)", "String(globalThis.looks = (globalThis.looks ?? 0) + 1)");
+    const { id } = await saveApp(uid, { ...draft, code }), schedule = buildAppTools()[2]!, ctx = { userId: uid, chatId: "chat_apps" } as ToolContext;
+    const review = (args: Record<string, unknown>) => schedule.review!({ app_id: id, ...args }, ctx);
+    const card = review({ every: "minutes", minutes: 15 });
+    assert.ok(card.outcome === "ask" && "noAlways" in card.request && card.request.noAlways);
+    assert.equal(review({ every: "minutes", minutes: 1 }).outcome, "refuse");
+    assert.equal(review({ every: "daily", at: "late" }).outcome, "refuse");
+    assert.equal(review({ every: "manual" }).outcome, "ask");
+    assert.match((await schedule.run({ app_id: id, every: "daily", at: "00:05" }, ctx)).text, /Status: ok.*00:05/);
+    const task = taskOf(user(uid), id)!, { revision } = readTile(user(uid), id);
+    runScheduledTaskNow(uid, task.id, { manual: true });
+    await until(() => task.lastRunStatus === "ok");
+    assert.ok(readTile(user(uid), id).revision > revision);
+    await schedule.run({ app_id: id, every: "manual" }, ctx);
+    assert.equal(taskOf(user(uid), id), undefined);
+    deleteTile(uid, id);
+  });
+
   it("is not there while the switch is off, and comes back with its apps", async () => {
     const routes = new Hono();
     mountPluginRoutes(routes);
@@ -329,7 +418,7 @@ describe("apps that people make", { timeout: 60_000 }, () => {
     const list = async () => (await routes.request("/api/plugins/hosted-apps/apps")).status;
     const { id } = await saveApp(uid, draft);
     await pressApp(uid, id, { action: "more", input: { by: 2 } });
-    assert.deepEqual([await names(), await list()], [["app_read", "app_save"], 200]);
+    assert.deepEqual([await names(), await list()], [["app_read", "app_save", "app_schedule"], 200]);
     await setExperimentalAsync(uid, false);
     assert.deepEqual([await names(), await list()], [[], 403]);
     for (let wait = 0; children.size && wait < 200; wait++) await sleep(10);

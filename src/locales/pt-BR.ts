@@ -3620,6 +3620,8 @@ export const ptBR = {
   "schedules.tpl2Title": "Atualizar tarefas dos e-mails nos dias úteis",
   "schedules.tpl3Title": "Podcast diário da bolsa de valores",
   "schedules.defaultModelBadge": "Modelo padrão",
+  "schedules.noModelBadge": "Sem modelo",
+  "schedules.byPlugin": "Atualiza este app automaticamente. Não usa modelo.",
   "schedules.toggleAria": "Ativar ou pausar {name}",
   "schedules.runNow": "Executar agora",
   "schedules.nextRun": "Próxima execução: {when}",

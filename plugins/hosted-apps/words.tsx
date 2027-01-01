@@ -35,6 +35,11 @@ const en = {
   why: "See what happened",
   asks: "This app wants to read from a connection.",
   answer: "See the question",
+  repeats: "It refreshes at these times, also while it is closed. No model takes part.",
+  opens: "Refreshes when you open it",
+  off: "{names} is turned off for scheduled tasks",
+  offBody: "This app can't read it by itself.",
+  turnOn: "Turn it on",
 };
 type Words = Record<keyof typeof en, string>;
 const ptBR: Words = {
@@ -69,6 +74,11 @@ const ptBR: Words = {
   why: "Ver o que houve",
   asks: "Este app quer ler uma das suas conexões.",
   answer: "Ver a pergunta",
+  repeats: "Ele se atualiza nesses horários, mesmo fechado. Nenhum modelo participa.",
+  opens: "Atualiza quando você o abre",
+  off: "{names}: desativado para tarefas agendadas",
+  offBody: "Este app não pode ler isso sozinho.",
+  turnOn: "Ativar",
 };
 const bg: Words = {
   lead: "Малки приложения, които вие описвате, а Unswitch създава. Използват това, което въвеждате, и могат да четат връзките ви, ако разрешите.",
@@ -102,6 +112,11 @@ const bg: Words = {
   why: "Вижте какво стана",
   asks: "Това приложение иска да чете от ваша връзка.",
   answer: "Вижте въпроса",
+  repeats: "Обновява се в тези часове, дори да е затворено. Не участва модел.",
+  opens: "Обновява се, когато го отворите",
+  off: "{names}: изключено за планирани задачи",
+  offBody: "Приложението не може да го чете само.",
+  turnOn: "Включете",
 };
 const fr: Words = {
   lead: "De petites applis que vous décrivez et qu’Unswitch crée. Elles utilisent vos saisies et peuvent lire vos connexions, si vous l’autorisez.",
@@ -135,6 +150,11 @@ const fr: Words = {
   why: "Voir ce qui s’est passé",
   asks: "Cette appli veut lire l’une de vos connexions.",
   answer: "Voir la question",
+  repeats: "Elle s’actualise à ces heures, même fermée. Aucun modèle n’intervient.",
+  opens: "S’actualise à l’ouverture",
+  off: "{names} : désactivé pour les tâches planifiées",
+  offBody: "Cette appli ne peut pas le lire toute seule.",
+  turnOn: "Activer",
 };
 const de: Words = {
   lead: "Kleine Apps, die Sie beschreiben und Unswitch baut. Sie nutzen Ihre Eingaben und können Ihre Verbindungen lesen, wenn Sie es erlauben.",
@@ -168,6 +188,11 @@ const de: Words = {
   why: "Ansehen, was passiert ist",
   asks: "Diese App möchte aus einer Verbindung lesen.",
   answer: "Zur Frage",
+  repeats: "Sie aktualisiert sich dann, auch wenn sie geschlossen ist. Kein Modell ist beteiligt.",
+  opens: "Aktualisiert sich beim Öffnen",
+  off: "{names}: für geplante Aufgaben ausgeschaltet",
+  offBody: "Diese App kann das nicht von selbst lesen.",
+  turnOn: "Einschalten",
 };
 const it: Words = {
   lead: "Piccole app che descrivi e che Unswitch crea. Usano ciò che inserisci e possono leggere le tue connessioni, se lo permetti.",
@@ -201,6 +226,11 @@ const it: Words = {
   why: "Vedi cosa è successo",
   asks: "Questa app vuole leggere una delle tue connessioni.",
   answer: "Vedi la domanda",
+  repeats: "Si aggiorna a questi orari, anche da chiusa. Nessun modello interviene.",
+  opens: "Si aggiorna quando la apri",
+  off: "{names}: disattivato per le attività pianificate",
+  offBody: "Questa app non può leggerlo da sola.",
+  turnOn: "Attiva",
 };
 const es: Words = {
   lead: "Pequeñas apps que describes y que Unswitch crea. Usan lo que escribes y pueden leer tus conexiones, si lo permites.",
@@ -234,6 +264,11 @@ const es: Words = {
   why: "Ver qué pasó",
   asks: "Esta app quiere leer una de tus conexiones.",
   answer: "Ver la pregunta",
+  repeats: "Se actualiza a esas horas, aunque esté cerrada. No interviene ningún modelo.",
+  opens: "Se actualiza al abrirla",
+  off: "{names}: desactivado para las tareas programadas",
+  offBody: "Esta app no puede leerlo por sí sola.",
+  turnOn: "Activar",
 };
 const WORDS: Record<Locale, Words> = { en, "pt-BR": ptBR, bg, fr, de, it, es };
 

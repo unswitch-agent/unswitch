@@ -102,7 +102,9 @@ function bindingFor(uid: string, task: ScheduledTask, chat: Chat, stop: Schedule
   const owner = stop.remember ? ownerBinding(uid, stop.remember) : "vault";
   if (owner === undefined) return;
   const state = user(uid);
-  if (state.messages[chat.id]?.[0]?.text !== task.prompt || modelSelectionKey(task.model) !== modelSelectionKey(chat.model)) return;
+  const [first] = state.messages[chat.id] ?? [];
+  // A plugin's run has no request in its chat.
+  if (!first || (task.plugin ? first.role !== "assistant" : first.text !== task.prompt) || modelSelectionKey(task.model) !== modelSelectionKey(chat.model)) return;
   return createHash("sha256").update(JSON.stringify([permissionRevision(task), task.prompt, task.model, task.projectId, task.runCount,
     modelSelectionKey(effectiveChatModel(state, chat)), { ...stop, permissionId: undefined }, owner])).digest("hex");
 }

@@ -70,6 +70,8 @@ export interface RunCompletedInfo {
   status: "done" | "error" | "stopped";
   error?: string;
   stoppedFor?: ScheduleStop;
+  /** It ended like the time before, so the person has been told already. */
+  again?: boolean;
 }
 
 type RunCompletedListener = (info: RunCompletedInfo) => void;
@@ -81,7 +83,8 @@ export function onRunCompleted(listener: RunCompletedListener): () => void {
   return () => completedListeners.delete(listener);
 }
 
-function notifyRunCompleted(info: RunCompletedInfo): void {
+/** A run without a model ends when its caller says so, because what was read still has to be used. */
+export function notifyRunCompleted(info: RunCompletedInfo): void {
   for (const fn of completedListeners) {
     try {
       fn(info);
@@ -864,13 +867,13 @@ async function executeTurn(
  * from the assistant. The answer is undefined when the chat was busy, or when its turn could not be saved.
  */
 export async function runWithoutModel(
-  userId: string, chat: Chat, { name, specs, work }: { name: string; specs: ToolSpec[]; work: (session: RunSession) => Promise<void> },
+  userId: string, chat: Chat, { name, specs, unattended, work }: { name: string; specs: ToolSpec[]; unattended?: boolean; work: (session: RunSession) => Promise<void> },
 ): Promise<RunSession | undefined> {
   if (isResetting() || liveChatReserved(chat.id) || runs.has(chat.id)) return undefined;
   const turn: StartedTurn = {};
   try {
     return await withChatDispatch(chat.id, async () => {
-      const session = new RunSession(userId, chat, { provider: "none", id: "none", name }, specs, { quiet: true });
+      const session = new RunSession(userId, chat, { provider: "none", id: "none", name }, specs, { quiet: true, unattended });
       let resolveDone = () => {};
       const done = new Promise<void>(resolve => { resolveDone = resolve; });
       const run = turn.run = { userId, session, done, resolveDone };

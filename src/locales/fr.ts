@@ -3620,6 +3620,8 @@ export const fr = {
   "schedules.tpl2Title": "Tâches tirées des e-mails en semaine",
   "schedules.tpl3Title": "Podcast quotidien sur la bourse",
   "schedules.defaultModelBadge": "Modèle par défaut",
+  "schedules.noModelBadge": "Aucun modèle",
+  "schedules.byPlugin": "Actualise cette appli automatiquement, sans modèle.",
   "schedules.toggleAria": "Activer ou suspendre {name}",
   "schedules.runNow": "Exécuter maintenant",
   "schedules.nextRun": "Prochaine exécution : {when}",

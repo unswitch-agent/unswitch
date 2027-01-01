@@ -75,6 +75,7 @@ const oneTimeOwners: Readonly<Record<string, readonly OneTimeOnlyReason[]>> = {
   "plugins/telebee/tools.ts": ["ungrantable-action"],
   "plugins/telebee/inbound-chat.ts": ["ungrantable-action"],
   "plugins/shop/server.ts": ["ungrantable-action"],
+  "plugins/hosted-apps/tools.ts": ["schedule-mutation"],
 
   "plugins/browser/review.ts": ["browser-committing-action", "browser-key", "browser-upload"],
   "plugins/browser/tools.ts": ["browser-origin-navigation", "browser-takeover"],

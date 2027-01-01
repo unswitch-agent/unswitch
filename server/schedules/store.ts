@@ -7,10 +7,12 @@ import { extractUrlsFromText } from "../security/prompt-urls.ts";
 import {
   MAX_SCHEDULE_TIMEOUT_MINUTES,
   MIN_SCHEDULE_TIMEOUT_MINUTES,
+  type Chat,
   type ModelRef,
   type ScheduledTask,
   type ScheduledTaskInput,
 } from "../../shared/types.ts";
+import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { knownModel } from "../core/providers.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { DataTransferError } from "../store/data-transfer-limits.ts";
@@ -94,7 +96,7 @@ export function createSchedule(
   userId: string,
   input: ScheduledTaskInput,
   now = Date.now(),
-  origin?: { createdBy?: "user" | "assistant"; privateContext?: boolean; chatId?: string; externalUntrustedRead?: boolean },
+  origin?: { createdBy?: "user" | "assistant"; privateContext?: boolean; chatId?: string; externalUntrustedRead?: boolean; plugin?: ScheduledTask["plugin"] },
 ): ScheduledTask {
   const state = user(userId);
   if (state.schedules.length >= MAX_TASKS) {
@@ -119,6 +121,7 @@ export function createSchedule(
     externalUntrustedRead: origin?.externalUntrustedRead,
     name,
     prompt,
+    ...(origin?.plugin ? { plugin: origin.plugin } : {}),
     model,
     projectId,
     ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}),
@@ -173,6 +176,8 @@ export function updateSchedule(
     }
     task.needsImportReview = false;
   }
+  // Nothing follows the words of such a task, and it has no model or project.
+  if (task.plugin) patch = { ...patch, prompt: undefined, model: undefined, projectId: undefined };
   if (patch.name !== undefined) task.name = cleanName(patch.name);
   if (patch.prompt !== undefined) {
     const prepared = prepareSchedulePrompt(patch.prompt);
@@ -227,6 +232,22 @@ export function updateSchedule(
   return stored;
 }
 
+/** Removes the steps of a plugin's last run, which the next one replaces. The chat stays when the person wrote something there. */
+export function forgetLastRun(userId: string, task: ScheduledTask): Chat | undefined {
+  const state = user(userId), chat = state.chats.find(item => item.id === task.lastRunChatId && item.scheduledTaskId === task.id);
+  if (!task.plugin || !chat || chat.running || state.messages[chat.id]?.some(({ role }) => role === "user")) return undefined;
+  try { deleteArchivedChat(chat.id); } catch (error) {
+    console.warn("[schedules] The last run could not be removed:", scrubLogMessage(error));
+    return undefined;
+  }
+  state.chats = state.chats.filter(item => item !== chat);
+  delete state.messages[chat.id];
+  delete state.transcripts[chat.id];
+  if (state.disclosureEvidence) delete state.disclosureEvidence[chat.id];
+  emit(userId, { type: "chat.removed", chatId: chat.id });
+  return chat;
+}
+
 const pendingDeletes = new WeakMap<ReturnType<typeof user>, Set<string>>();
 
 export function deleteSchedule(userId: string, id: string): boolean {
@@ -244,6 +265,7 @@ export function deleteSchedule(userId: string, id: string): boolean {
   try {
     commitPermission(state, { schedules: remaining }, { schedules: remaining });
     pending.delete(id);
+    if (removed) forgetLastRun(userId, removed);
     notifySchedules(userId);
     return true;
   } catch (error) {

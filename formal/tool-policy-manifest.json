@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "toolCount": 219,
+  "toolCount": 220,
   "dynamicProviders": [
     {
       "id": "custom-mcp",
@@ -224,6 +224,32 @@
       "hasTargetIdentity": false,
       "hasOnApprove": false,
       "hasOnAlways": false
+    },
+    {
+      "name": "app_schedule",
+      "provider": "plugin:hosted-apps",
+      "app": "tiles",
+      "pluginId": "hosted-apps",
+      "scheduledConnector": null,
+      "hasScheduledScopes": false,
+      "live": true,
+      "memory": false,
+      "brokeredHttp": false,
+      "readsPrivateData": false,
+      "readsUntrustedExternal": false,
+      "dismissesDesktopSession": false,
+      "hasReview": true,
+      "hasSources": false,
+      "hasAccountReads": false,
+      "recheckBeforeRun": false,
+      "hasDisclosurePayload": false,
+      "hasOutboundDisclosure": false,
+      "targetReadsAccount": false,
+      "hasDispatchPolicyKey": false,
+      "hasTargetIdentity": false,
+      "hasOnApprove": false,
+      "hasOnAlways": false,
+      "reviewKernelDecisions": []
     },
     {
       "name": "browser_click",

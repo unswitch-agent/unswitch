@@ -115,7 +115,8 @@ export function clearScheduledAccess(state: UserState, id: string): boolean {
   return true;
 }
 
-function scheduledScopes(spec: ScheduleScope, args: unknown): string[] {
+/** Every row under Scheduled task access that a call needs. None means that schedules can never make it. */
+export function scheduledScopes(spec: ScheduleScope, args: unknown): string[] {
   const id = spec.scheduledConnector ?? spec.app ?? spec.pluginId;
   if (
     !id ||

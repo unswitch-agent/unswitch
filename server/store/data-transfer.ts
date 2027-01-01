@@ -101,7 +101,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
 
   const projects = state.projects.map(exportProject);
   const chats = state.chats.map(exportChat);
-  const schedules = state.schedules.map(exportSchedule);
+  const schedules = state.schedules.filter(task => !task.plugin).map(exportSchedule);
   const messages = exportMessagesMap(state.messages);
   const transcripts = exportTranscriptsMap(state.chats, state.transcripts, state.messages);
   const memoryPayload = exportMemoryPayload(state);
