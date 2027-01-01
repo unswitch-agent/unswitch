@@ -4,9 +4,9 @@ import type { MessageKey } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { useDirectAvailability } from "./useDirectSignIn";
 
-/** Why these come first: they cost nothing, and nobody sits between this computer and the account. */
+/** What may be recommended, and why: it costs nothing, and nobody sits between this computer and the account. CalDAV is left out, because it is harder to set up. */
 export const WHY_FIRST: Partial<Record<AppId, MessageKey>> = {
-  "imap-mail": "connections.why.imapMail", "mac-calendar": "connections.why.macCalendar", "caldav-calendar": "connections.why.caldavCalendar",
+  "imap-mail": "connections.why.imapMail", "mac-calendar": "connections.why.macCalendar", "icloud-calendar": "connections.why.icloudCalendar",
 };
 
 /** The apps to offer, best one first. Mac Calendar is only offered where this computer can open it. */

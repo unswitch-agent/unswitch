@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **No notifications while you are in Unswitch.** They used to appear unless you had the exact page open that they were about. Now a computer or phone shows none while Unswitch is in front on it. The window shows a short message with an **Open** button instead, and keeps it until you are back if you stepped away. In another app you get notifications as before, and your other devices still get theirs.
+- **Easier calendar to start with.** Setup and the Calendar page no longer recommend CalDAV. They recommend **Mac Calendar** when Unswitch runs on a Mac, and **iCloud Calendar** on Windows and Linux. CalDAV is still in the list, and calendars you already connected stay as they are.
 
 ## v0.1.34
 
