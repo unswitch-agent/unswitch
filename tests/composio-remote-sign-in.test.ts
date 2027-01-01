@@ -8,6 +8,7 @@ import { startLanHttpsProxy } from "../server/broker/lan-https.ts";
 import { COMPOSIO_RETURN_PATH, SignInReturn } from "../server/broker/sign-in-return.ts";
 import { registerComposioConnector } from "../server/connectors/composio/index.ts";
 import { answerSignIn, cancelSignIn, registerSignInFlow, signInState, startSignIn } from "../server/engine/signin.ts";
+import { SIGN_IN_WAIT_MS } from "../shared/sign-in.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 import { createTestTlsCa, issueTestDnsCert } from "./helpers/test-tls.ts";
 
@@ -227,6 +228,41 @@ it("a denied or cancelled remote sign-in ends, and this computer still returns t
   assert.match(await (await fetch(redirect)).text(), /Signed in to Composio/);
   await local.done;
   assert.equal(service.composioStatus().signedIn, true);
+});
+
+it("signing in again on this computer keeps the address that Composio already knows", async t => {
+  const { registered, service } = await remoteSetup(t);
+  const signIn = async () => {
+    const { address, done } = begin(service);
+    const url = await address();
+    const redirect = new URL(url.searchParams.get("redirect_uri")!);
+    const { href, port } = redirect;
+    redirect.search = new URLSearchParams({ code: "local-code", state: url.searchParams.get("state")! }).toString();
+    await (await fetch(redirect)).text();
+    await done;
+    return { href, port: Number(port) };
+  };
+  const previous = process.env.UNSWITCH_HOST_PLATFORM;
+  t.after(() => {
+    if (previous === undefined) delete process.env.UNSWITCH_HOST_PLATFORM;
+    else process.env.UNSWITCH_HOST_PLATFORM = previous;
+  });
+  process.env.UNSWITCH_HOST_PLATFORM = "win32";
+  const first = await signIn();
+  assert.ok(first.port >= 20_000 && first.port < 28_000);
+  assert.deepEqual(await signIn(), first);
+  assert.deepEqual(registered, [first.href]);
+});
+
+it("a Composio sign-in that nobody finishes took too long, and was not cancelled", async t => {
+  const { service } = await remoteSetup(t);
+  const limit = new AbortController();
+  const { timeout } = AbortSignal;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => ms === SIGN_IN_WAIT_MS ? limit.signal : Reflect.apply(timeout, AbortSignal, [ms]));
+  const { address, done } = begin(service);
+  await address();
+  limit.abort();
+  await assert.rejects(done, /timed out/);
 });
 
 it("the runtime shows the address field only for paired devices and clears it once the browser returns", async t => {

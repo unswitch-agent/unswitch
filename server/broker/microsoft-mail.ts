@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { OAuthCallbackServer, waitForLoopbackSignIn } from "@earendil-works/pi-mcp/oauth";
+import { waitForLoopbackSignIn } from "@earendil-works/pi-mcp/oauth";
 import { isMicrosoftMail, MICROSOFT_MAIL_PERMISSIONS as permissions, MICROSOFT_MAIL_SCOPE as scope, resolveDirectServers } from "../../shared/direct-servers.ts";
 import { normalizeRecipientEmail } from "../../shared/mail-address.ts";
 import { asRecord } from "../../shared/record.ts";
@@ -8,6 +8,7 @@ import { boundedBody } from "../connectors/bounded-http.ts";
 import { buildSafeMcpFetch } from "../security/mcp-http.ts";
 import type { MailTransportAccount } from "./direct-mail-transport.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
+import { listenForSignIn, signInDeadline, untilSaved } from "./sign-in-listener.ts";
 import { endedSignIn, renewalProblem, SignInEnded } from "./token-renewal.ts";
 
 const login = "https://login.microsoftonline.com";
@@ -101,8 +102,8 @@ export class MicrosoftMail {
   }
 
   private async authorize(provider: MicrosoftProvider, clientId: string, emit: (event: unknown) => void, deadline: AbortSignal) {
-    const callback = await OAuthCallbackServer.listen({
-      host: "127.0.0.1", redirectHost: "localhost", path: "/microsoft/mail",
+    const callback = await listenForSignIn({
+      redirectHost: "localhost", path: "/microsoft/mail",
       renderPage: page => `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
         <title>Mail sign-in</title><p>${page.ok ? "Return to Unswitch to finish connecting your mailbox." : "Sign-in failed. Return to Unswitch."}</p>`,
     });
@@ -137,7 +138,7 @@ export class MicrosoftMail {
     this.cancel();
     const controller = new AbortController();
     this.pending = controller;
-    const deadline = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(300_000)]);
+    const deadline = signInDeadline(signal, controller.signal);
     try {
       const microsoft = await this.authorize(mailProvider, clientId, emit, deadline);
       deadline.throwIfAborted();
@@ -145,8 +146,9 @@ export class MicrosoftMail {
       await verify({ ...settings, app: "imap-mail", id: "verify", email, connectedAt: Date.now(), accessToken: microsoft.accessToken }, deadline);
       deadline.throwIfAborted();
       const id = randomUUID();
-      this.staged = { id, deadline, mailbox: { email, mailProvider, alias, microsoft } };
-      deadline.addEventListener("abort", () => {
+      const kept = untilSaved(deadline);
+      this.staged = { id, deadline: kept, mailbox: { email, mailProvider, alias, microsoft } };
+      kept.addEventListener("abort", () => {
         if (this.staged?.id === id) this.staged = undefined;
       }, { once: true });
       return { id };

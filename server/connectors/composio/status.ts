@@ -16,6 +16,7 @@ import { appForSlug, isBuiltInToolkit, isBuiltInToolkitHandle, isExactBuiltInToo
 import { callComposioTool, listComposioTools } from "./client.ts";
 import { CONNECT_DASHBOARD } from "./oauth.ts";
 import { asRecord } from "../../../shared/record.ts";
+import { SIGN_IN_FOLLOW_MS } from "../../../shared/sign-in.ts";
 import { COMPOSIO_ACCOUNT_ID_RE, OTHER_APP_ACCOUNT_ALIAS_RE } from "./account-routing.ts";
 import { DEFAULT_ACCOUNT_LABEL, opaqueAccountLabel, refreshAccountLabels } from "./account-labels.ts";
 import {
@@ -93,7 +94,6 @@ const STATUS_MSG_POSITIVE_RE = /\b(?:active connection|already connected|already
 const GENERIC_HANDLE_WORDS = new Set(["me", "default", "primary"]);
 const ALL_CAPS_TOOL_SLUG_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 const MAX_PROVIDER_ALIASES = 8;
-const PENDING_ALIAS_TTL_MS = 10 * 60_000;
 
 function isValidBuiltInAccountId(raw: unknown, app: AppId): string | undefined {
   const cleaned = cleanString(raw);
@@ -117,7 +117,7 @@ function readPendingAlias(userId: string, app: AppId): string | undefined {
   const key = `${userId}:${app}`;
   const entry = pendingAliases.get(key);
   if (!entry) return undefined;
-  if (Date.now() - entry.at > PENDING_ALIAS_TTL_MS) {
+  if (Date.now() - entry.at > SIGN_IN_FOLLOW_MS) {
     pendingAliases.delete(key);
     return undefined;
   }

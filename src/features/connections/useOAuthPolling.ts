@@ -1,11 +1,15 @@
+import { SIGN_IN_FOLLOW_MS } from "@shared/sign-in";
 import { useEffect, useRef } from "react";
+
+/** Most sign-ins are done by now. After that it asks less often, except when the person comes back. */
+const QUICK_MS = 6 * 60_000;
+const SLOWER = 5;
 
 interface UseOAuthPollingOptions {
   active: boolean;
   onPoll: () => Promise<unknown> | unknown;
   onTimeout: () => void;
   intervalMs?: number;
-  timeoutMs?: number;
   pollOnFocus?: boolean;
   resetKey?: string | number;
 }
@@ -16,7 +20,6 @@ export function useOAuthPolling({
   onPoll,
   onTimeout,
   intervalMs = 3000,
-  timeoutMs = 6 * 60_000,
   pollOnFocus = false,
   resetKey,
 }: UseOAuthPollingOptions): void {
@@ -28,12 +31,15 @@ export function useOAuthPolling({
   useEffect(() => {
     if (!active) return;
     const started = Date.now();
+    let turns = 0;
     const timer = window.setInterval(() => {
-      if (Date.now() - started > timeoutMs) {
+      const waited = Date.now() - started;
+      if (waited > SIGN_IN_FOLLOW_MS) {
         window.clearInterval(timer);
         onTimeoutRef.current();
         return;
       }
+      if (waited > QUICK_MS && ++turns % SLOWER) return;
       void onPollRef.current();
     }, intervalMs);
 
@@ -54,5 +60,5 @@ export function useOAuthPolling({
       window.removeEventListener("focus", onRefocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [active, intervalMs, timeoutMs, pollOnFocus, resetKey]);
+  }, [active, intervalMs, pollOnFocus, resetKey]);
 }

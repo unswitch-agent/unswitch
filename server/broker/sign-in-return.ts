@@ -7,9 +7,9 @@ export const COMPOSIO_RETURN_PATH = "/oauth/composio/callback";
 
 type Authorization = Pick<McpSignInRedirect, "state" | "redirectUrl">;
 
-export function signInPage(ok: boolean) {
+export function signInPage(ok: boolean, provider = "Composio") {
   const name = brandCopy().name;
-  const title = ok ? "Signed in to Composio" : "Sign-in did not finish";
+  const title = ok ? `Signed in to ${provider}` : "Sign-in did not finish";
   const next = ok ? `You can close this tab and go back to ${name}.` : `Close this tab and try again from ${name}.`;
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
     `<meta name="color-scheme" content="light dark"><title>${name}</title><main><h1>${title}</h1><p>${next}</p></main></html>`;

@@ -18,7 +18,6 @@ import { otherAppAccessLabel, otherAppAccessOptions } from "./shared";
 import { useOAuthPolling } from "./useOAuthPolling";
 
 const POLL_MS = 3000;
-const GIVE_UP_MS = 6 * 60_000;
 
 
 type Step = "configure" | "checking" | "waiting" | "done" | "error";
@@ -147,7 +146,6 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
   useOAuthPolling({
     active: step === "waiting",
     intervalMs: POLL_MS,
-    timeoutMs: GIVE_UP_MS,
     pollOnFocus: true,
     resetKey: id,
     onPoll: () => checkStatus(true),

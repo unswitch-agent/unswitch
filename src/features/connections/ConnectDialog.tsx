@@ -33,7 +33,6 @@ type Mode = "connect" | "add-another" | "reconnect" | "repair" | "enable" | "alr
 type Step = "intro" | "checking" | "waiting" | "done" | "error";
 
 const POLL_MS = 3000;
-const GIVE_UP_MS = 6 * 60_000;
 
 function initialMode(conn: Connection, addAnother: boolean): Mode {
   if (conn.state === "needs-setup") return "connect";
@@ -131,7 +130,6 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
   useOAuthPolling({
     active: signedIn && step === "waiting",
     intervalMs: POLL_MS,
-    timeoutMs: GIVE_UP_MS,
     pollOnFocus: true,
     onPoll: check,
     onTimeout: () => {
