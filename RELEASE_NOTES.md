@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Hosted Browser works on Windows.** It used to stop with "requires hardware virtualization", because WSL leaves that off and the installer didn't add all the tools it needs. Setup and the Unswitch app now take care of both, with nothing to turn on by hand. PCs that have no virtualization inside WSL, such as those with an ARM processor or Windows 10, run the browser too, but it starts and opens pages more slowly.
+- **Hosted Browser works on Windows.** It used to stop with "requires hardware virtualization", because WSL leaves that off and the installer didn't add all the tools it needs. Setup and the Unswitch app now take care of both, with nothing to turn on by hand. PCs that have no virtualization inside WSL, such as those with an ARM processor or Windows 10, run the browser too, but it starts and opens pages more slowly. [Isolation is weaker there](SECURITY.md#computers-without-hardware-virtualization).
 - **Hosted Browser is on from the start.** Unswitch prepares it in the background, which downloads Chromium and uses over 1 GB of disk space. It also turns on with this update if you never chose. Turn it off under **Skills & Plugins**.
 - **No notifications while you are in Unswitch.** They used to appear unless you had the exact page open that they were about. Now a computer or phone shows none while Unswitch is in front on it. The window shows a short message with an **Open** button instead, and keeps it until you are back if you stepped away. In another app you get notifications as before, and your other devices still get theirs.
 
