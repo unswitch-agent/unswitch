@@ -1,0 +1,26 @@
+name: Pull request description
+
+# Removes attribution to Claude when a pull request is opened or edited. Descriptions from forks stay as they are.
+# The token can write, so this runs main's copy of the script and never checks out the pull request.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions: {}
+
+jobs:
+  clean:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+      - run: node scripts/check-attribution.mjs --pull-request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

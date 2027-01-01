@@ -44,6 +44,8 @@ Run `npm run bench:tokens` to compare the full and request-specific tool catalog
 
 Running `npm ci` / `npm install` automatically activates the repo's `.githooks/pre-commit` and `.githooks/pre-push` guards (via `core.hooksPath = .githooks`) to catch PII, accidental screenshots/dumps, and secrets before commits leave your machine. Maintainers can additionally enforce GitHub noreply commit emails locally with `git config --local unswitch.requireNoreplyEmail true`.
 
+CI fails a pull request if Claude signed one of its commits or if a commit message has Claude's co-author line, session link or footer. `scripts/check-attribution.mjs` names the commits to reword.
+
 ### Policy kernel changes
 
 Edit host file and Note rules in `server/files/rules.mjs`, declarative connector policy tables in `shared/connector-policy-tables.mjs`, and the approval-card registries in `shared/consent-registry.ts`, `shared/browser-navigation.ts` and `shared/types/settings.ts`. The build generates Rust tables (`host_rules.generated.rs`, `connector_rules.generated.rs` and `card_rules.generated.rs`) from those registries, generates the JavaScript types and validators from the Rust types, and rebuilds the WebAssembly module and SHA-256 digest. For byte-for-byte checks and updates to the shipped module, use the CI compiler host (Apple Silicon macOS, `aarch64-apple-darwin`). Linux builds with the same Rust version can produce different bytes. All supported hosts run the application tests against the committed module.
