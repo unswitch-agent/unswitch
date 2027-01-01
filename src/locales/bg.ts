@@ -3620,6 +3620,8 @@ export const bg = {
   "schedules.tpl2Title": "Синхронизиране на задачи от имейла в делнични дни",
   "schedules.tpl3Title": "Ежедневен подкаст за фондовия пазар",
   "schedules.defaultModelBadge": "Модел по подразбиране",
+  "schedules.noModelBadge": "Без модел",
+  "schedules.byPlugin": "Обновява това приложение само. Не използва модел.",
   "schedules.toggleAria": "Включване или пауза на {name}",
   "schedules.runNow": "Изпълнение сега",
   "schedules.nextRun": "Следващо изпълнение: {when}",

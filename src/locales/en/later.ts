@@ -2856,6 +2856,8 @@ export const later = {
   "schedules.tpl2Title": "Weekday email to-do sync",
   "schedules.tpl3Title": "Daily stock market podcast",
   "schedules.defaultModelBadge": "Default model",
+  "schedules.noModelBadge": "No model",
+  "schedules.byPlugin": "Refreshes this app by itself. It uses no model.",
   "schedules.toggleAria": "Enable or pause {name}",
   "schedules.runNow": "Run now",
   "schedules.nextRun": "Next run: {when}",

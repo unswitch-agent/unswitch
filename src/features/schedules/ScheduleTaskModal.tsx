@@ -284,7 +284,7 @@ export function ScheduleTaskModal({
       open={open} voice="ask"
       onOpenChange={(o) => !o && !saving && onClose()}
       title={title ?? (mode === "edit" ? t("schedules.editModalTitle") : t("schedules.createModalTitle"))}
-      description={description ?? t("schedules.modalDesc")}
+      description={description ?? t(task?.plugin ? "schedules.byPlugin" : "schedules.modalDesc")}
       size="lg"
       footer={
         <>
@@ -327,6 +327,7 @@ export function ScheduleTaskModal({
           />
         </Field>
 
+        {!task?.plugin && <>
         <Field label={t("schedules.promptLabel")} htmlFor="sch-prompt" hint={t("schedules.promptHint")}>
           <TextArea
             id="sch-prompt"
@@ -388,6 +389,7 @@ export function ScheduleTaskModal({
             </Select>
           </Field>
         </div>
+        </>}
 
         <div className="space-y-3 rounded-2xl bg-sunken p-4">
           <Field label={t("schedules.frequencyLabel")} htmlFor="sch-kind">

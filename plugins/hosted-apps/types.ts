@@ -50,7 +50,14 @@ export interface AppView {
   error?: string;
   paused?: true;
   /** Only for an app that reads from connections: when it last got something, and what it could not read then. */
-  refresh?: { at?: number; missing: string[] };
+  refresh?: {
+    at?: number;
+    missing: string[];
+    /** The conversation of the last refresh. */
+    chatId?: string;
+    /** What it reads that is turned off for scheduled tasks. */
+    off: string[];
+  };
   /** Newest first. The first one is in use. */
   versions: AppVersion[];
 }

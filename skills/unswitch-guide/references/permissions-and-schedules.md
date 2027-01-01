@@ -56,7 +56,7 @@ Calendar watches need an initial authorized read after creation and another read
 | **Computer Use and Fast-Forward** / *Controle do computador e Fast-Forward* | **Always Off (locked)** | Cannot be turned on for scheduled tasks; desktop automation requires a person present in an interactive chat. |
 | **Hosted Browser** / *Navegador Isolado* | **Always Off (locked)** | Cannot be turned on for scheduled tasks; disposable browser supervision requires a person present in an interactive chat. |
 
-The experiment **Apps** (**Settings → Experimental**) has no row here. Apps run only while a person uses them. What they read from a connection follows the chat permissions of that connection. Scheduled tasks can't make or change them.
+The experiment **Apps** (**Settings → Experimental**) has no row here. What an app reads while a person uses it follows the chat permissions of that connection. An app can also refresh by itself, so its tile on Start stays live: set the times in **App options**, or ask the assistant. That is a scheduled task without a model. It follows this page, so the connection must be on here, and one such as Garmin or Oura is off at first. If a permission is missing, the run stops, and the person can give it under **Scheduled tasks**. Scheduled tasks can't make or change apps.
 
 ### Shared Folders in Scheduled Tasks (`Shared folders` / `Pastas compartilhadas`)
 

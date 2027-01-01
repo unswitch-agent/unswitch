@@ -1,15 +1,19 @@
 // Gets an app new data from the person's connections. Unswitch reads it in a conversation of the app's own, with the
 // assistant's tools, so the same permissions apply, the same cards ask, and each step can be looked up afterwards.
+import { message } from "../../shared/messages.ts";
 import type { TileId } from "../../shared/tiles.ts";
 import type { Chat } from "../../shared/types.ts";
 import { hasActiveExtension } from "../../server/core/plugins.ts";
-import { isRunning, runWithoutModel } from "../../server/engine/run.ts";
+import { isRunning, type RunCompletedInfo, runWithoutModel } from "../../server/engine/run.ts";
+import type { RunSession } from "../../server/engine/session.ts";
+import type { ToolSpec } from "../../server/core/tools.ts";
+import { scheduledScopes } from "../../server/schedules/connectors.ts";
 import { emit, findChat, newId, saveSoon, user } from "../../server/store/db.ts";
 import { readTile, saveTile } from "../../server/tiles/store.ts";
 import { chatForTile } from "../../server/tiles/update.ts";
 import { scrubLogMessage } from "../../server/store/private.ts";
 import { type AppReads, plainResult, readingTools } from "./reads.ts";
-import { AppError, failed, type HostedApp, inTurn, keep, readApp, run, saveMarked, viewOf, wantedBy } from "./store.ts";
+import { AppError, failed, type HostedApp, inTurn, keep, offForTasks, pressApp, readApp, run, saveMarked, viewOf, wantedBy } from "./store.ts";
 import type { AppView } from "./types.ts";
 
 const REFRESH_EVERY_MS = 60 * 60_000;
@@ -46,17 +50,40 @@ export function refreshApp(userId: string, id: string, byItself = false): Promis
     const reads = await wantedBy(userId, own, app.code).catch((error: unknown) => failed(own, app, error));
     const specs = await readingTools(userId, chatId ? findChat(user(userId), chatId) : undefined);
     readApp(userId, id);
+    learn(userId, app, reads, specs);
     app.refresh = { asked: 0, missing: [], ...app.refresh, tried: Date.now() };
-    void fetchInto(userId, own, app, reads, specs).catch((error: unknown) => console.warn("[apps] A refresh failed:", scrubLogMessage(error)));
+    void fetchInto(userId, own, app, reads, specs, { chat: chatFor(userId, own) }).catch((error: unknown) => console.warn("[apps] A refresh failed:", scrubLogMessage(error)));
     return viewOf(userId, [own, app]);
   });
 }
 
-async function fetchInto(userId: string, id: TileId, app: HostedApp, reads: AppReads, specs: Awaited<ReturnType<typeof readingTools>>) {
-  const chat = chatFor(userId, id), version = app.versions[0];
+/** Notes what the app reads now, for the line that says what its schedule can't read. */
+function learn(userId: string, app: HostedApp, reads: AppReads, specs: readonly ToolSpec[]) {
+  const needs = Object.values(reads).flatMap(({ tool, args }) => {
+    const spec = specs.find(({ name }) => name === tool);
+    return spec ? [{ label: spec.label, rows: scheduledScopes(spec, args) }] : [];
+  });
+  app.refresh = { asked: 0, missing: [], ...app.refresh, needs };
+  return offForTasks(userId, app);
+}
+
+/** What of an app is turned off for scheduled tasks. */
+export function blockedFor(userId: string, id: TileId): Promise<string[]> {
+  return inTurn(id, async () => {
+    const [, app] = readApp(userId, id);
+    if (!app.reads) return [];
+    const reads = await wantedBy(userId, id, app.code).catch((error: unknown) => failed(id, app, error));
+    return learn(userId, app, reads, await readingTools(userId));
+  });
+}
+
+interface Fetch { chat: Chat; unattended?: boolean; /** Started by the app's schedule, which has permissions of its own. */ byTask?: true }
+
+async function fetchInto(userId: string, id: TileId, app: HostedApp, reads: AppReads, specs: ToolSpec[], { chat, unattended, byTask }: Fetch): Promise<RunSession | undefined> {
+  const version = app.versions[0];
   const results: Record<string, unknown> = {};
   // One after the other, so that one answer from the person covers the rest.
-  const session = await runWithoutModel(userId, chat, { name: readTile(user(userId), id).title, specs, work: async session => {
+  const session = await runWithoutModel(userId, chat, { name: readTile(user(userId), id).title, specs, unattended, work: async session => {
     for (const [name, { tool, args }] of Object.entries(reads)) {
       const { isError, text } = await session.callTool(newId("call"), tool, args, session.stopSignal);
       if (!isError && text.length <= MAX_RESULT) results[name] = plainResult(text);
@@ -68,11 +95,15 @@ async function fetchInto(userId: string, id: TileId, app: HostedApp, reads: AppR
     if (!now || now.paused || !hasActiveExtension(userId, "hosted-apps")) return false;
     if (now !== app || app.versions[0] !== version) return true;
     const got = session && !session.stopped ? results : {}, without = Object.keys(reads).filter(name => !Object.hasOwn(got, name));
+    const some = Object.keys(got).length > 0;
     const label = (name: string) => specs.find(spec => spec.name === reads[name]?.tool)?.label ?? name;
     const asked = session?.asked ? without.length ? 2 : (app.refresh?.asked ?? 0) + 1 : session?.stopped ? 2 : 0;
-    app.refresh = { ...app.refresh, asked, missing: [...new Set(without.map(label))] };
+    app.refresh = { asked: 0, ...app.refresh, chatId: chat.id, missing: [...new Set(without.map(label))] };
+    // An open page still tries what the schedule may not read, and asks there.
+    if (!byTask) app.refresh.asked = asked;
+    else if (some && !without.length) app.refresh.tried = Date.now();
     try {
-      if (Object.keys(got).length) {
+      if (some) {
         const answer = await run(userId, id, app.code, app.data, { results: got, failed: without }).catch((error: unknown) => failed(id, app, error));
         readApp(userId, id);
         app.refresh.at = Date.now();
@@ -88,5 +119,30 @@ async function fetchInto(userId: string, id: TileId, app: HostedApp, reads: AppR
     return false;
   });
   // The version that is in use now asked for its own data while this was going on.
-  if (replaced) await refreshApp(userId, id, true);
+  if (replaced && !byTask) await refreshApp(userId, id, true);
+  return session;
+}
+
+/** The app's scheduled task: what it reads, or only the new day for an app that reads nothing. No model takes part. */
+export async function refreshByTask(userId: string, id: TileId, chat: Chat, unattended: boolean): Promise<Pick<RunCompletedInfo, "status" | "error" | "stoppedFor">> {
+  const [, app] = readApp(userId, id);
+  let session: RunSession | undefined;
+  try {
+    const wanted = await inTurn(id, async () => {
+      if (!app.reads) return undefined;
+      const reads = await wantedBy(userId, id, app.code).catch((error: unknown) => failed(id, app, error));
+      const specs = await readingTools(userId, chat);
+      learn(userId, app, reads, specs);
+      return { reads, specs };
+    });
+    session = wanted ? await fetchInto(userId, id, app, wanted.reads, wanted.specs, { chat, unattended, byTask: true })
+      : await runWithoutModel(userId, chat, { name: readTile(user(userId), id).title, specs: [], unattended, work: async session => session.textDelta(message(user(userId).settings.locale, "tile.refreshed")) });
+    if (!wanted) await pressApp(userId, id);
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+  }
+  if (session?.stoppedFor) return { status: "stopped", stoppedFor: session.stoppedFor };
+  if (session?.stopped) return { status: "stopped" };
+  // Its own words can come from an account, and the list of tasks is no place for them.
+  return app.error || !session ? { status: "error", error: "The app could not be refreshed. Open it to see why." } : { status: "done" };
 }

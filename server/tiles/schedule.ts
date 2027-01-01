@@ -70,6 +70,8 @@ export function removeTile(userId: string, id: string): void {
   const tile = readTile(user(userId), id);
   const task = scheduleForTile(tile.id, user(userId).schedules);
   deleteTile(userId, tile.id);
-  if (task?.enabled) updateSchedule(userId, task.id, { enabled: false });
+  // A plugin's task does nothing but fill this tile.
+  if (task?.plugin) deleteSchedule(userId, task.id);
+  else if (task?.enabled) updateSchedule(userId, task.id, { enabled: false });
   save();
 }

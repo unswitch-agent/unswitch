@@ -107,6 +107,7 @@ const TASK_FATES: Fates<ScheduledTask> = {
   privateContext: SAME, externalUntrustedRead: SAME, needsProjectSelection: SAME, lastError: ["same", "left out: about a run of the old profile"],
   model: ["left out: the model is chosen again on review", "same"], enabled: both("left out: off until reviewed"), nextRunAt: both("left out: off until reviewed"), approvedUrls: GRANT, stoppedFor: GRANT,
   createdBy: both("changed: counts as written by the assistant until reviewed"), needsImportReview: both("changed: set on every restored task"),
+  plugin: ["same", "left out: the whole task is, like what the plugin keeps"],
 };
 const TILE_FATES: Fates<SavedTile> = {
   id: SAME, title: SAME, content: SAME, instructions: SAME, instructionsAfterReading: SAME, proposed: SAME, look: SAME, chatId: SAME, artifactId: SAME, createdAt: SAME, updatedAt: SAME, updatedBy: SAME, revision: SAME,
@@ -290,7 +291,7 @@ function check<T extends object>(what: string, fates: Fates<T>, pick: (state: Us
   assert.deepEqual(problems, []);
 }
 /** Covered by tests/export-import.test.ts, which has real files, or set only by a restore. */
-const NOT_IN_THE_EXAMPLE = new Set(["file.file", "file.audio", "scheduled task.needsImportReview", "watch.pausedReason", "watch.paused", "watch.catchUpHistorical", "watch.projectId", "goal.projectId", "Today.separateBriefTopics"]);
+const NOT_IN_THE_EXAMPLE = new Set(["file.file", "file.audio", "scheduled task.needsImportReview", "scheduled task.plugin", "watch.pausedReason", "watch.paused", "watch.catchUpHistorical", "watch.projectId", "goal.projectId", "Today.separateBriefTopics"]);
 const byId = <T extends { id: string }>(rows: readonly T[] | undefined) => [...rows ?? []].sort((a, b) => a.id < b.id ? -1 : 1);
 
 test("everything in the profile comes back, or is left out for a reason", () => {

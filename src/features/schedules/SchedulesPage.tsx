@@ -198,7 +198,7 @@ export function SchedulesPage() {
                       </span>
                       <span className="inline-flex items-center gap-1 rounded-md bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
                         <Cpu className="size-3 text-ink-3" aria-hidden />
-                        {taskModel ? taskModel.name : t("schedules.defaultModelBadge")}
+                        {task.plugin ? t("schedules.noModelBadge") : taskModel ? taskModel.name : t("schedules.defaultModelBadge")}
                       </span>
                       {project && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-sunken px-2.5 py-0.5 text-xs font-medium text-ink-2">
@@ -212,7 +212,7 @@ export function SchedulesPage() {
                         </span>
                       )}
                     </div>
-                    <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-ink-2">{task.prompt}</p>
+                    <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-ink-2">{task.plugin ? t("schedules.byPlugin") : task.prompt}</p>
                     {task.needsImportReview && <p className="mt-1 text-sm text-ink-2">{t("schedules.importReview")}</p>}
                     {task.needsProjectSelection && <p className="mt-1 text-sm text-ink-2">{t("schedules.chooseProject")}</p>}
                     {task.runCount === 0 && task.lastRunStatus === "idle" && !task.needsProjectSelection && !task.needsImportReview && (

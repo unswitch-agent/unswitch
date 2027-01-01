@@ -13,12 +13,13 @@ import {
 import { isLocalOnlyProvider } from "../core/providers.ts";
 import { sanitizeDiagnosticDetail } from "../models/stream-errors.ts";
 import { type RunPhaseSnapshot } from "../engine/session.ts";
-import { onChatRetry, onRunCompleted, sendMessage, stopRun } from "../engine/run.ts";
+import { hasActiveExtension } from "../core/plugins.ts";
+import { notifyRunCompleted, onChatRetry, onRunCompleted, type RunCompletedInfo, sendMessage, stopRun } from "../engine/run.ts";
 import { emit, isResetting, newId, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { discardSchedulePermission, refreshScheduleDisclosureOffers } from "./consent.ts";
 import { computeNextRun } from "./cron.ts";
-import { scheduleProvenance, publishRun } from "./store.ts";
+import { forgetLastRun, publishRun, scheduleProvenance } from "./store.ts";
 
 function sanitizeScheduleError(raw: unknown): string {
   const text = raw instanceof Error ? raw.message : String(raw ?? "");
@@ -157,7 +158,24 @@ export function clearScheduledRunTimers(): void {
 
 /** Names the task in every request to the vault, which then uses the permissions saved for scheduled tasks. */
 function permissionTask(task: ScheduledTask) {
-  return task.id + "." + createHash("sha256").update(JSON.stringify([task.prompt, task.schedule, task.model, task.projectId, task.approvedUrls])).digest("hex");
+  return task.id + "." + createHash("sha256").update(JSON.stringify([...(task.plugin ? [task.plugin] : []), task.prompt, task.schedule, task.model, task.projectId, task.approvedUrls])).digest("hex");
+}
+
+/** What a plugin does for its own scheduled tasks. Its calls go through the run's chat, like those of every other task. */
+export interface TaskWork {
+  /** False while there is nothing to run, such as for a paused app. The task then waits for its next time. */
+  ready(userId: string, item: string): boolean;
+  /** Where the words that the plugin works with came from. */
+  evidence(userId: string, item: string): ReturnType<typeof scheduleProvenance>;
+  run(userId: string, item: string, chat: Chat, unattended: boolean): Promise<Pick<RunCompletedInfo, "status" | "error" | "stoppedFor">>;
+}
+const taskWork = new Map<string, TaskWork>();
+export function registerTaskWork(pluginId: string, work: TaskWork) { taskWork.set(pluginId, work); }
+
+/** The work of a plugin's task, while that plugin is on and has something to do. */
+function workOf(userId: string, { plugin }: ScheduledTask): TaskWork | undefined {
+  const work = plugin && hasActiveExtension(userId, plugin.id) ? taskWork.get(plugin.id) : undefined;
+  return work?.ready(userId, plugin?.item ?? "") ? work : undefined;
 }
 
 /** The only addresses a run may open without asking. The prompt of a task that the person wrote names its own. */
@@ -185,13 +203,16 @@ export function runScheduledTaskNow(
   if (task.lastRunStatus === "running") {
     throw new Error("This scheduled task is already running.");
   }
+  const work = workOf(userId, task);
+  if (task.plugin && !work) throw new Error("There is nothing to run now. The app may be paused or turned off.");
   checkCapacity(userId, task.model);
 
-  const evidence = scheduleProvenance(state, task);
+  const evidence = task.plugin && work ? work.evidence(userId, task.plugin.item) : scheduleProvenance(state, task);
+  const before = { status: task.lastRunStatus, chat: forgetLastRun(userId, task) };
   const chat: Chat = {
     id: newId("chat"),
     scheduledTaskId: task.id,
-    untrustedContentRead: task.externalUntrustedRead === true,
+    untrustedContentRead: !!work || task.externalUntrustedRead === true,
     privateSources: evidence.sources?.slice() ?? (task.privateContext ? ["scheduled-task"] : []),
     modelMetadataSources: evidence.metadata?.slice(),
     title: task.name,
@@ -201,7 +222,8 @@ export function runScheduledTaskNow(
     // Explicit memory tools follow normal chat controls. The scheduler never extracts memories automatically.
     memoryPaused: false,
     createdAt: now,
-    updatedAt: now,
+    // A plugin's run keeps the place of the one before it in the list, unless the person is asked something.
+    updatedAt: before.chat?.updatedAt ?? now,
     preview: "",
     running: false,
     waiting: null,
@@ -236,6 +258,16 @@ export function runScheduledTaskNow(
   emit(userId, { type: "chat.upsert", chat: { ...chat } });
 
   publishRun(userId);
+
+  if (task.plugin && work) {
+    const { item } = task.plugin, done = (info: Awaited<ReturnType<TaskWork["run"]>>) => {
+      const again = before.status === (info.stoppedFor ? "needs-approval" : "error");
+      notifyRunCompleted({ userId, chatId: chat.id, ...info, again });
+    };
+    withScheduledDispatch(permissionTask(task), !opts.manual, () => work.run(userId, item, chat, !opts.manual))
+      .then(done, (error: unknown) => done({ status: "error", error: sanitizeScheduleError(error) }));
+    return { task, chat };
+  }
 
   try {
     const started = withScheduledDispatch(permissionTask(task), !opts.manual, () => sendMessage(userId, chat.id, { text: task.prompt }, {
@@ -274,6 +306,11 @@ export function tickSchedules(userId: string, now = Date.now()): number {
     if (task.lastRunStatus === "running") continue;
 
     if (task.nextRunAt === null) {
+      if (planNextRun(task, now)) changed = true;
+      continue;
+    }
+
+    if (task.nextRunAt <= now && task.plugin && !workOf(userId, task)) {
       if (planNextRun(task, now)) changed = true;
       continue;
     }

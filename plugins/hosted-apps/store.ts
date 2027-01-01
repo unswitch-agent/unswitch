@@ -9,6 +9,7 @@ import type { Chat } from "../../shared/types.ts";
 import { createKeyedLock } from "../../server/core/async-lock.ts";
 import { save, user, type UserState } from "../../server/store/db.ts";
 import { copiedEvidence } from "../../server/disclosure/model-transfer.ts";
+import { canScheduleConnector } from "../../server/schedules/connectors.ts";
 import { placeTile, readTile, saveTile, type TileChange } from "../../server/tiles/store.ts";
 import { readScreen, readTileFace, refuseBroken } from "./parts.ts";
 import { type AppReads, readWanted } from "./reads.ts";
@@ -41,6 +42,9 @@ export interface Refresh {
   /** How many times in a row the person was shown a card, or was asked and said no. */
   asked: number;
   missing: string[];
+  chatId?: string;
+  /** What it reads, and the rows under Scheduled task access that decide whether a scheduled refresh may. */
+  needs?: { label: string; rows: string[] }[];
 }
 
 type Failure = "invalid" | "stale" | "unavailable" | "denied";
@@ -69,11 +73,17 @@ export function readApp(userId: string, id: unknown): [TileId, HostedApp] {
   return found;
 }
 
+/** Settings can change at any time, so this is looked up whenever it is shown. */
+export function offForTasks(userId: string, { refresh }: HostedApp): string[] {
+  const state = user(userId);
+  return [...new Set((refresh?.needs ?? []).flatMap(({ label, rows }) => rows.length && rows.every(row => canScheduleConnector(state, row)) ? [] : [label]))];
+}
+
 export function viewOf(userId: string, [id, app]: [TileId, HostedApp]): AppView {
   return {
     id, about: app.about, screen: app.screen, revision: readTile(user(userId), id).revision,
     versions: app.versions.map(({ at, words }) => ({ at, words })),
-    ...(app.reads ? { refresh: { at: app.refresh?.at, missing: app.refresh?.missing ?? [] } } : {}),
+    ...(app.reads ? { refresh: { at: app.refresh?.at, missing: app.refresh?.missing ?? [], chatId: app.refresh?.chatId, off: offForTasks(userId, app) } } : {}),
     ...(app.error ? { error: app.error } : {}), ...(app.paused ? { paused: true } : {}),
   };
 }
