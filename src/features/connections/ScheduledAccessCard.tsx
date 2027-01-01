@@ -170,7 +170,7 @@ function ScheduledConnectorSetting({ id, name, description, availability, unconf
         <Switch id={field} checked={checked} disabled={saving || locked}
           label={name + " · " + t("schedules.useConnector")} onChange={enabled => void change(enabled)} />
       </div>
-      {choice && (checked || choice.value === "allow") && <ScheduledPermissionSelect choice={choice} unconfirmed={unconfirmed} unconfirmedEdits={unconfirmedEdits} />}
+      {choice && (checked || choice.value === "allow") && <ScheduledPermissionSelect name={name} choice={choice} unconfirmed={unconfirmed} unconfirmedEdits={unconfirmedEdits} />}
     </div>
   );
 }
@@ -298,7 +298,7 @@ function ScheduledAccessGroups() {
   const folders = useApp(s => s.folders);
   const plugins = useApp(s => s.plugins);
   const settings = useApp(s => s.settings);
-  const { permissions } = useSavedPermissions(settings);
+  const { permissions, reload } = useSavedPermissions(settings);
   const gaps = permissions?.unconfirmed?.schedules;
   const editGaps = permissions?.unconfirmed?.edits;
   const composioConnected = useApp(s => s.runtime?.composioConnected);
@@ -321,6 +321,8 @@ function ScheduledAccessGroups() {
   }, [budgetReady, plugins, settings]);
   const updateHealthPolicy = (provider: HealthProvider, next: HealthProviderPolicyStatus) => {
     setHealthPolicies((cur) => ({ ...cur, [provider]: next }));
+    // Confirming the same answer changes no setting, only what the vault holds.
+    reload();
   };
   const tools = [
     ...BUILT_IN_CONNECTOR_IDS.map(id => ({

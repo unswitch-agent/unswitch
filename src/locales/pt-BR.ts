@@ -4034,6 +4034,7 @@ export const ptBR = {
   "schedules.edits.blocked": "Alterações estão bloqueadas.",
   "schedules.edits.unconfirmed": "Edições comuns pausam até você confirmá-las em Alterações, nos detalhes deste app.",
   "schedules.unconfirmed": "As execuções param até você confirmar. Escolha Sempre permitir aqui ou no cartão após Executar agora.",
+  "schedules.unconfirmedAllow": "As execuções param até você confirmar Sempre permitir para as contas conectadas agora.",
   "schedules.savedPermissions": "As permissões salvas na conversa também valem aqui.",
   "schedules.noPermission": "Pronto para usar. A execução automática só pausa se uma alteração precisar da sua revisão.",
   "schedules.folderRules": "Cada pasta tem sua própria regra em Pastas compartilhadas.",

@@ -80,7 +80,12 @@ const srv = http.createServer((req, res) => {
     req.on("end", () => {
       const sent = JSON.parse(body), sign = text => createHmac("sha256", secret).update(text).digest("hex");
       if (sent.proof !== sign(kind + ":" + sent.nonce + ":" + sent.body)) { res.writeHead(401); res.end(); return; }
-      if (kind === "files") fs.writeFileSync(path.join(process.env.UNSWITCH_DATA_DIR, "sent.json"), sent.body);
+      if (kind === "files") {
+        // Renamed into place, so that a test never reads half of it.
+        const file = path.join(process.env.UNSWITCH_DATA_DIR, "sent.json");
+        fs.writeFileSync(file + ".part", sent.body);
+        fs.renameSync(file + ".part", file);
+      }
       const answer = kind === "files" ? "f".repeat(32) : JSON.stringify([{ id: "skl_0123456789abcdef", name: "Умение" }]);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true, answer, proof: ${forge} ? "0".repeat(64) : sign(kind + "-ok:" + sent.nonce + ":" + answer) }));

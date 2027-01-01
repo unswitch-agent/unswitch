@@ -13,6 +13,7 @@ import { useT } from "@/lib/i18n";
 import { hasArtifactRenderer, PluginArtifactInline } from "@/lib/pluginUi";
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
+import { isFollowUp } from "@shared/chat";
 import type { ApprovalPart, ArtifactPart, ChatMessage, ConnectPart, LinkPart, MemoryPart } from "@shared/types";
 import { Brain, Check, CircleAlert, CircleSlash, Play, Undo2, X } from "lucide-react";
 import { Suspense, useState } from "react";
@@ -519,6 +520,8 @@ function useRetry(chatId: string) {
   const [busy, setBusy] = useState(false);
   const [opened, setOpened] = useState<string>();
   const inRouter = useInRouterContext();
+  // A task runs again only until something else is asked in its chat. Then that is tried again, as a chat message.
+  const followUp = useApp(s => isFollowUp(s.messages[chatId] ?? []));
   const retry = async () => {
     setBusy(true);
     try {
@@ -527,19 +530,19 @@ function useRetry(chatId: string) {
       setBusy(false);
     }
   };
-  return { busy, retry, redirect: opened && inRouter ? <Navigate to={`/chat/${opened}`} /> : null };
+  return { busy, retry, followUp, redirect: opened && inRouter ? <Navigate to={`/chat/${opened}`} /> : null };
 }
 
 export function ErrorNote({ message }: { message: ChatMessage }) {
   const t = useT();
-  const { busy, retry, redirect } = useRetry(message.chatId);
+  const { busy, retry, followUp, redirect } = useRetry(message.chatId);
   const today = useApp((s) => s.chats.find(c => c.id === message.chatId)?.todayRunId);
   const isScheduledChat = useApp((s) => Boolean(s.chats.find((c) => c.id === message.chatId)?.scheduledTaskId));
   const showTechnicalDetails = useApp((s) => s.settings.showTechnicalDetails);
   if (!message.error) return null;
   const { title, detail, stage, hint, technicalDetails, action, secondaryAction } = message.error;
   if (redirect) return redirect;
-  const manualRun = !today && (action === "run-manual" || (action === "retry" && (isScheduledChat || secondaryAction === "schedules")));
+  const manualRun = !today && !followUp && (action === "run-manual" || (action === "retry" && (isScheduledChat || secondaryAction === "schedules")));
   return (
     <div role="alert" className="my-2 rounded-2xl bg-bad-soft p-4">
       <p className="flex items-center gap-2 font-medium text-ink">
@@ -599,7 +602,7 @@ export function ErrorNote({ message }: { message: ChatMessage }) {
 export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
   const t = useT();
   const today = useApp((s) => s.chats.find(c => c.id === message.chatId)?.todayRunId);
-  const { busy, retry, redirect } = useRetry(message.chatId);
+  const { busy, retry, followUp, redirect } = useRetry(message.chatId);
   const [saving, setSaving] = useState(false);
   const approval = message.stoppedFor;
   if (redirect) return redirect;
@@ -617,7 +620,7 @@ export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
         disabled={busy} saving={saving} onSaving={setSaving} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {!message.liveDelegation && <Button size="sm" variant="primary" loading={busy} disabled={busy || saving} icon={<Play className="size-3.5" aria-hidden />} onClick={() => void retry()}>
-          {t(today && !approval.savedConsent ? "parts.permission.review" : "parts.error.runManually")}
+          {t(today && !approval.savedConsent ? "parts.permission.review" : followUp ? "common.tryAgain" : "parts.error.runManually")}
         </Button>}
         {!hasConsent && (isFolderApproval ? (
           <ErrorNavButton to="/connections?scheduledAccess=1" label={t("parts.error.openScheduledPermissions")} />

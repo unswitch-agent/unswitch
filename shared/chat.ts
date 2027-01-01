@@ -14,3 +14,6 @@ export function messagePlainText(message: TextLikeMessage, joiner = "\n\n"): str
     .filter(Boolean)
     .join(joiner);
 }
+
+/** Whether a turn answers anything but the first request in its chat, which in a task's chat is the task itself. */
+export const isFollowUp = (messages: readonly { role: string }[]): boolean => messages.filter(m => m.role === "user").length > 1;

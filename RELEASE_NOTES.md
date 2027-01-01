@@ -4,6 +4,9 @@
 
 - **Settings → Experimental** is a new place for early ideas. It is off by default. Turn on **Show experiments** to see what there is to try, and choose each one yourself. Experiments may change or disappear in any update.
 - **Start when you log in** now works on Windows and Linux. Turn it on in **Settings → This computer** and confirm on that computer, or run `unswitch autostart on` on Linux. On a Mac, use Login Items in System Settings.
+- **Messages in a scheduled task's chat** now follow your chat permissions, as the guide already said. They no longer use what you allowed for the task alone, and they don't change the task's status. **Try again** repeats only that message.
+- **Run manually now** in a task's chat uses the permissions and web addresses that the task has now. If the task was deleted, or its instructions or project changed, Unswitch says so and runs nothing.
+- **Scheduled task access stays off when you turn it off**, even if saving fails at that moment. If you connect another account after choosing **Always allow**, the row now says that runs pause, and has a **Confirm** button.
 
 ## v0.1.33
 
