@@ -191,7 +191,7 @@ test("BrowserGuestInstaller directs native Windows to WSL2 without fetching an i
     });
     const started = installer.startInstall();
     assert.equal(started.state, "error");
-    assert.match(started.error ?? "", /WSL 2 with KVM/);
+    assert.match(started.error ?? "", /Linux\/WSL 2/);
     assert.equal((await installer.whenIdle()).state, "error");
     assert.equal(attempted, false);
     assert.equal(fs.existsSync(path.join(tmpDir, "browser-guest")), false);
