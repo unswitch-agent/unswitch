@@ -30,6 +30,7 @@ const matrices = {
   coverage: "tests/connector-permission-coverage.test.ts",
   stop: "tests/scheduled-stop-law.test.ts",
   page: "tests/page-changes.test.ts",
+  live: "tests/live-desktop-owner.test.ts",
 };
 const everyStart = "a permission that covers a task covers it on every engine and however it was started";
 const oneModel = "one saved choice per model covers every purpose and kind of content, and no other model";
@@ -43,6 +44,10 @@ const sharedText = "a shared-folder text file is read to its last line, with or 
 const fasterModel = "background work runs only on the chat's model, the user's pick or the one model Settings recommends";
 const cardCovers = "Always allow on one model card covers every request to that model, signed in with key";
 const oneClick = "lets one click through once, to its own account, before its minute is over";
+const onComputer = "only the computer approves a detected desktop action, and a phone may decline it";
+const liveAnswer = "an answer to a question of Live needs the same browser, the same tab and this computer, each on its own";
+const liveQuestion = "the broker's question for a delegated task reaches only the tab that started Live, pauses it and ends with it";
+const audience = "server/broker/review-audience.ts";
 // The scenario, its file, the code and the fault. Names after that say which check inside the scenario must fail, and that no other may.
 const mutations = [
   ["change", "scheduled runs and requests outside a chat never use a chat permission", "server/broker/grants.ts",
@@ -179,6 +184,13 @@ const mutations = [
   ["page", oneClick, "server/broker/grants.ts",
     "revision !== this.host.revision || Date.now() >= expires", "revision !== this.host.revision || Date.now() > expires",
     "matched at 59,999 ms and sent at 60,000 ms", "provider calls"],
+  // Who sees the broker's own questions, and whose answer counts.
+  ["live", onComputer, audience, 'return !permission.computer || action === "deny" || by.local === true;', "return true;"],
+  ["live", liveAnswer, audience, "by.local === true && by.browserId", "by.browserId"],
+  ["live", liveAnswer, audience, "by.browserId === live.browserId && ", ""],
+  ["live", liveAnswer, audience, " && owner === live.owner", ""],
+  ["live", liveQuestion, audience, "return live ? {", "return live && !id ? {"],
+  ["live", liveQuestion, audience, "ui.holdLive?.(live !== undefined);", ""],
 ];
 const registryFile = "formal/invariants.json";
 const registry = JSON.parse(readFileSync(new URL("../" + registryFile, import.meta.url), "utf8")).models;

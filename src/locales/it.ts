@@ -2325,6 +2325,7 @@ export const it = {
   "dispatch.task": "Attività pianificata {task}, incluse le esecuzioni automatiche",
   "dispatch.error": "Impossibile caricare i permessi.",
   "dispatch.failed": "Impossibile aggiornare questo permesso. Controlla la richiesta attuale.",
+  "dispatch.onComputer": "Si può approvare solo con un clic sul computer su cui gira Unswitch. Qui puoi rifiutare.",
   "dispatch.event.adds": "Aggiunge anche",
   "dispatch.event.also": "Anche nella richiesta",
   "dispatch.event.deleteOne": "Elimina solo questo evento, non un’intera serie",

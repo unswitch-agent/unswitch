@@ -433,7 +433,7 @@ export async function browserStorageKey(install: string, device: string): Promis
 export const api = {
   dispatchPermissions: () => apiRequest<DispatchPermissions>("GET", "/permissions/dispatch"),
   decideDispatch: (permission: DispatchPermission, action: DispatchChoice | "revoke") =>
-    apiRequest<{ ok: boolean }>("POST", "/permissions/dispatch", { action, permission }),
+    apiRequest<{ ok: boolean }>("POST", "/permissions/dispatch", { action, permission, liveOwner: currentLiveOwner() }),
   openSession: async (k: string) => {
     const reply = await apiRequest<{ ok: boolean; requestKey?: string }>("POST", "/session", { k });
     if (reply.requestKey) {

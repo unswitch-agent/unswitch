@@ -20,6 +20,15 @@ interface Grant {
   abort: AbortController;
 }
 
+/** The tab that owns Live in a chat. It alone sees and answers what its delegated tasks ask for. */
+export interface LiveReviewer {
+  sessionId: string;
+  browserId: string;
+  owner: string;
+  signal: AbortSignal;
+  valid: () => boolean;
+}
+
 /** A signed start is consumed once. Only signed heartbeats from the same tab can extend it.
  * Provider traffic, frames, silence on the microphone and approvals are deliberately unrelated. */
 export class LiveOwnerLeases {
@@ -79,6 +88,15 @@ export class LiveOwnerLeases {
       abort: new AbortController(),
     });
     return id;
+  }
+
+  /** While Live owns a chat, no ordinary turn can use it. So whatever asks there was delegated by this tab. */
+  reviewer(chatId: string | undefined): LiveReviewer | undefined {
+    for (const [sessionId, grant] of this.grants) {
+      if (!grant.claimed || grant.chatId !== chatId || !this.valid(grant)) continue;
+      const { browserId, owner, abort: { signal } } = grant;
+      return { sessionId, browserId, owner, signal, valid: () => this.valid(grant) };
+    }
   }
 
   claim(channel: Duplex, params: Record<string, unknown>) {

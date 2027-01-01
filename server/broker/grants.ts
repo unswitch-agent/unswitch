@@ -17,6 +17,7 @@ import { type BudgetKey, budgetScope, matchesTurn, type SignedTurn, SITE_ENROLLM
 import { apart, EVERYWHERE, pageChoice, pageOf, pageRead, PAGES, type Reach, SCHEDULES } from "./page-reads.ts";
 import { ReadScopes, digest, type ReadScope, type Scope } from "./read-scopes.ts";
 import { RefusedPermissions } from "./refused-permissions.ts";
+import { announce, type Answerer, mayAnswer, type PermissionUI, type Question, shownToAll } from "./review-audience.ts";
 import { visibleScope } from "./visible-scope.ts";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
 import type { HostPermissions } from "./host-permissions.ts";
@@ -27,13 +28,12 @@ const key = "policy:dispatch:v2";
 const legacy = "policy:dispatch:v1";
 type Entry = { target?: ReadReceipt; digest: string; scopeId: string; permission: DispatchPermission };
 type Resolution = DispatchChoice | "covered";
-type Review = { digest: string; accepted?: ReadonlySet<string>; target?: ReadReceipt; permission: DispatchPermission; finish: (choice: Resolution) => void; done: Promise<void> };
-export type PermissionUI = { changed: (permission: DispatchPermission | null) => void; reviewForTest?: (p: DispatchPermission) => Promise<DispatchChoice> };
+type Review = Question & { digest: string; accepted?: ReadonlySet<string>; target?: ReadReceipt; finish: (choice: Resolution) => void; done: Promise<void> };
 type GrantOptions = { alternatives?: Scope[]; intent?: string; target?: ReadReceipt; description?: string; detail?: () => string;
   /** What Always allow saves. The default is this scope, everywhere the person lets the connector run. */
   remember?: { scope?: Scope; reach?: Reach } };
 type SitePage = { scopeId: string; sessionActions: boolean };
-type Request = { method: string; chatId?: string; task?: string; purpose?: AuxiliaryPurpose; unattended: boolean; revision: number; checks: (() => void)[]; offer?: AccountChanges };
+type Request = { method: string; chatId?: string; task?: string; purpose?: AuxiliaryPurpose; unattended: boolean; revision: number; checks: (() => void)[]; offer?: AccountChanges } & Pick<Question, "live">;
 
 const taskRow = (row: Entry) => !!row.permission.task || apart(row.permission.reach) !== null;
 
@@ -56,6 +56,7 @@ export class BrokerGrants {
   // Short-lived, single-use choices from a signed Send or read card. Never store prompt or financial data.
   private intents = new Map<string, { provider: string; valid: () => boolean }>();
   private review?: Review;
+  private announce = () => announce(this.ui, this.review);
   readonly reads: ReadScopes;
   readonly models: ModelConsent;
   readonly changes: ChangeGrants;
@@ -81,7 +82,7 @@ export class BrokerGrants {
     }
     if (frame.purpose !== undefined && !AUXILIARY_PURPOSES.includes(frame.purpose)) throw new Error("Unknown model purpose.");
     const chatId = typeof frame.chatId === "string" && /^[\w-]{1,120}$/.test(frame.chatId) ? frame.chatId : undefined;
-    const request: Request = { method, chatId, task, purpose: frame.purpose, unattended, revision: this.revision, checks: [] };
+    const request: Request = { method, chatId, task, purpose: frame.purpose, unattended, revision: this.revision, checks: [], live: this.ui.live?.(chatId) };
     const check = authority || method === "connector.dispatch" || method === "spawn.start" || method.startsWith("llm.") ? async () => {
       if (authority) await permissions.check(authority, signal);
       this.check(request);
@@ -98,7 +99,7 @@ export class BrokerGrants {
 
   snapshot(): DispatchPermissions {
     if (this.vault.locked) throw new Error("Unlock the vault to see saved permissions.");
-    return { pending: this.review?.permission ?? null, saved: [
+    return { pending: shownToAll(this.review), saved: [
       ...this.entries().map(({ permission, target }) => {
         // Hosted rows name Composio as their provider. The list groups them under the app they belong to.
         const app = target?.app ?? (permission.provider === "Composio" ? appForSlug(permission.account?.split(" · ")[0] ?? "") : undefined);
@@ -119,7 +120,7 @@ export class BrokerGrants {
   }
 
   // Executed only by the signed-action gate. A stale card, changed scope or repeated decision has no effect.
-  async decide(body: unknown): Promise<{ permissionUpdated: boolean; readReceipt?: ReadReceipt }> {
+  async decide(body: unknown, by: Answerer = {}): Promise<{ permissionUpdated: boolean; readReceipt?: ReadReceipt }> {
     if (this.vault.locked || !isRecord(body)) return { permissionUpdated: false };
     const { action } = body;
     // The app and account name are added for display. Every stored field must match.
@@ -137,16 +138,15 @@ export class BrokerGrants {
       return { permissionUpdated: true, readReceipt: this.readReceipt(entry) };
     }
     const active = this.review;
-    if (!active || !isDeepStrictEqual(active.permission, permission) || (active.permission.onceOnly && !active.permission.changes && action === "always") ||
-        (action !== "once" && action !== "always" && action !== "deny")) return { permissionUpdated: false };
+    if (!active || !isDeepStrictEqual(active.permission, permission) || !mayAnswer(active, action, body.liveOwner, by)) return { permissionUpdated: false };
     active.finish(action);
     if (action !== "deny") await active.done;
     return { permissionUpdated: true, readReceipt: action === "always" ? this.readReceipt(active) : undefined };
   }
 
-  private ask(permission: DispatchPermission, signal: AbortSignal, done: Promise<void>, id: string, target?: ReadReceipt, accepted?: ReadonlySet<string>): Promise<Resolution> {
+  private ask(permission: DispatchPermission, signal: AbortSignal, done: Promise<void>, { live }: Request, id: string, target?: ReadReceipt, accepted?: ReadonlySet<string>): Promise<Resolution> {
     if (this.ui.reviewForTest) return this.ui.reviewForTest(permission);
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000), ...(live ? [live.signal] : [])]);
     deadline.throwIfAborted();
     return new Promise(resolve => {
       const cancel = () => finish("deny");
@@ -154,11 +154,11 @@ export class BrokerGrants {
         deadline.removeEventListener("abort", cancel);
         this.review = undefined;
         resolve(choice);
-        this.ui.changed(null);
+        this.announce();
       };
-      this.review = { permission, finish, done, digest: id, target, accepted };
+      this.review = { permission, live, finish, done, digest: id, target, accepted };
       deadline.addEventListener("abort", cancel, { once: true });
-      this.ui.changed(permission);
+      this.announce();
     });
   }
 
@@ -178,12 +178,12 @@ export class BrokerGrants {
   refuseChange(): never {
     const request = this.requests.getStore();
     if (!request?.offer) throw new Error(PERSON_REQUIRED);
-    const refusal = this.changes.refusal(request.offer, () => request.revision === this.revision, () => this.ui.changed(this.review?.permission ?? null));
+    const refusal = this.changes.refusal(request.offer, () => request.revision === this.revision, this.announce);
     throw new TaskPermissionRequired(this.refused.add(digest(["change", request.offer]), refusal));
   }
 
   // Exact actions share the signed inline queue. Only a change the broker classified itself can offer to be remembered.
-  async reviewOnce(message: string, signal: AbortSignal, event?: DispatchPermission["event"]) {
+  async reviewOnce(message: string, signal: AbortSignal, event?: DispatchPermission["event"], computer = false) {
     const request = this.requests.getStore();
     if (!request || request.unattended || this.vault.locked) throw new Error("This operation requires a person.");
     const { offer } = request;
@@ -192,20 +192,20 @@ export class BrokerGrants {
       ...(offer ? { changes: { app: offer.app, list: offer.changes }, ...(offer.schedules ? { reach: EVERYWHERE } : {}) } : {}),
       id: randomUUID(), onceOnly: true, provider: "Unswitch", purpose: "Review", category: message, ...(event ? { event } : {}),
       ...(request.chatId ? { chatId: request.chatId } : {}),
-      ...(request.task ? { task: request.task.split(".")[0] } : {}),
+      ...(request.task ? { task: request.task.split(".")[0] } : {}), ...(computer ? { computer } : {}),
     };
     if (Buffer.byteLength(JSON.stringify(card)) > (event ? MAX_PERMISSION_ANSWER_BYTES - 1000 : 15000)) throw new Error("The request is too large for review.");
     const operation: Promise<void> = this.pending.then(async () => {
       signal.throwIfAborted();
       this.check(request);
-      const choice = this.vault.locked ? "deny" : await this.ask(card, signal, operation, card.id, offer);
+      const choice = this.vault.locked ? "deny" : await this.ask(card, signal, operation, request, card.id, offer);
       if (choice !== "once" && !(choice === "always" && offer)) throw new Error(PERMISSION_DECLINED);
       signal.throwIfAborted();
       this.check(request);
       if (this.vault.locked) throw new Error("Permission expired.");
       if (choice === "always" && offer) {
         this.changes.save(offer);
-        this.ui.changed(null);
+        this.announce();
       }
     });
     this.pending = operation.catch(() => undefined);
@@ -215,7 +215,7 @@ export class BrokerGrants {
   private remove(entries: Entry[]) {
     const next = { [key]: entries, [legacy]: [] };
     this.vault.commitPolicyBlobs(next, next);
-    this.ui.changed(this.review?.permission ?? null);
+    this.announce();
   }
   get purpose() { return this.requests.getStore()?.purpose; }
   get unattended() { return this.requests.getStore()?.unattended === true; }
@@ -507,7 +507,7 @@ export class BrokerGrants {
     this.vault.commitPolicyBlobs({ [key]: [...merged.values()], [legacy]: [] }, {});
     const pending = this.review;
     if (pending && entries.some(e => e.digest === pending.digest || pending.accepted?.has(e.digest))) pending.finish("covered");
-    else this.ui.changed(pending?.permission ?? null);
+    else this.announce();
   }
 
   readDecision(body: unknown, chat: string, live: () => boolean) {
@@ -773,7 +773,7 @@ export class BrokerGrants {
         saved = lookup();
         if (saved) return;
         const card = { ...permission, ...(options.detail ? { detail: options.detail() } : {}), ...(request.chatId ? { chatId: request.chatId } : {}) };
-        const choice = await this.ask(card, signal, operation, id, target, accepted);
+        const choice = await this.ask(card, signal, operation, request, id, target, accepted);
         if (choice === "deny") throw new Error(PERMISSION_DECLINED);
         await authorizeProviderSend();
         verify();

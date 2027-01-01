@@ -23,11 +23,12 @@ import type { EventReview } from "../../shared/event-review.ts";
 import { EventReviews, isCalendar } from "./event-review.ts";
 import { READ_CHARS } from "./hosted-event-review.ts";
 import { AzureSetups } from "./azure-setup.ts";
-import { BrokerGrants, type PermissionUI } from "./grants.ts";
+import { BrokerGrants } from "./grants.ts";
 import { PreparedConnectorRequests } from "./connector-requests.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
 import { EVERYWHERE } from "./page-reads.ts";
 import { PERSON_REQUIRED } from "./protocol.ts";
+import type { PermissionUI } from "./review-audience.ts";
 
 /** Only application content belongs here. Never pass provider authentication fields to a prompt. */
 export function checkApplicationData(value: unknown, vault?: EncryptedVaultStore) {

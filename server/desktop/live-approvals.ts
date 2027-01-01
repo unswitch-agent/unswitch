@@ -42,6 +42,11 @@ export function liveCallApprovals(
         approvalPaused: waiting, ...(waiting ? { reason: "approval_pending" } : {}),
       }).catch(() => null);
       if (session.abort.signal.aborted) return;
+      if (!waiting && !holds.size && state?.held) {
+        // The broker still waits for an answer of its own. It says when media may go on.
+        hooks.onApprovalWaiting?.(session.chatId, false);
+        return;
+      }
       if (!state || state.approvalPaused !== waiting) {
         await stop(waiting ? "approval_pause_failed" : "approval_resume_failed");
         return;

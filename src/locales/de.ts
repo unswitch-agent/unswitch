@@ -2325,6 +2325,7 @@ export const de = {
   "dispatch.task": "Geplante Aufgabe {task}, auch automatische Läufe",
   "dispatch.error": "Berechtigungen konnten nicht geladen werden.",
   "dispatch.failed": "Diese Berechtigung konnte nicht geändert werden. Prüfen Sie die aktuelle Anfrage.",
+  "dispatch.onComputer": "Nur ein Klick auf dem Computer, auf dem Unswitch läuft, kann das erlauben. Ablehnen können Sie es hier.",
   "dispatch.event.adds": "Fügt außerdem hinzu",
   "dispatch.event.also": "Außerdem in der Anfrage",
   "dispatch.event.deleteOne": "Nur diesen Termin löschen, nicht die ganze Serie",

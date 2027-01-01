@@ -321,7 +321,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       const id = event.event.kind === "state" ? event.event.state.sessionId : event.event.sessionId;
       if (id && isRetiredLiveSession(id)) return;
       receiveLiveReview(event.event);
-      if (event.event.kind === "review") return;
+      if (event.event.kind === "review" || event.event.kind === "permission") return;
       receiveLiveTranscript(event.event);
       for (const listener of liveDesktopListeners) {
         try {

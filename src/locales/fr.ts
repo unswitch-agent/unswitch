@@ -2325,6 +2325,7 @@ export const fr = {
   "dispatch.task": "Tâche planifiée {task}, exécutions automatiques comprises",
   "dispatch.error": "Impossible de charger les autorisations.",
   "dispatch.failed": "Impossible de modifier cette autorisation. Vérifiez la demande en cours.",
+  "dispatch.onComputer": "Seul un clic sur l’ordinateur où tourne Unswitch peut l’approuver. Vous pouvez refuser ici.",
   "dispatch.event.adds": "Ajoute aussi",
   "dispatch.event.also": "Aussi dans la demande",
   "dispatch.event.deleteOne": "Supprimer seulement cet événement, pas toute une série",

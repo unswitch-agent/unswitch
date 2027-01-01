@@ -2325,6 +2325,7 @@ export const ptBR = {
   "dispatch.task": "Tarefa agendada {task}, incluindo execuções automáticas",
   "dispatch.error": "Não foi possível carregar as permissões.",
   "dispatch.failed": "Não foi possível atualizar a permissão. Confira a solicitação atual.",
+  "dispatch.onComputer": "Só um clique no computador com o Unswitch pode aprovar isto. Aqui você pode recusar.",
   "dispatch.event.adds": "Também acrescenta",
   "dispatch.event.also": "Também na solicitação",
   "dispatch.event.deleteOne": "Excluir só este evento, não uma série inteira",

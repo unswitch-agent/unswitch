@@ -1,5 +1,6 @@
 import type { ChatMessage, LiveDesktopStreamEvent, Part } from "@shared/types";
 import { useMemo, useSyncExternalStore } from "react";
+import type { DispatchPermission } from "@shared/dispatch-permissions";
 import { currentLiveOwner, onLiveOwnerLost } from "./live-owner";
 
 // Keep private cards separate from shared messages. A chat reload only returns receipts.
@@ -7,6 +8,8 @@ type Review = Extract<LiveDesktopStreamEvent, { kind: "review" }>;
 let held: { chatId: string; sessionId: string } | undefined;
 const empty: readonly Review[] = [];
 let cards = empty;
+// The broker's own question for a delegated task. Everyone else only has a stand-in with the same id.
+let asked: { sessionId: string; permission: DispatchPermission } | undefined;
 const retired = new Set<string>();
 const listeners = new Set<() => void>();
 
@@ -21,12 +24,24 @@ function replace(next: readonly Review[]) {
   for (const listener of listeners) listener();
 }
 
+function ask(next: typeof asked) {
+  if (asked === next) return;
+  asked = next;
+  for (const listener of listeners) listener();
+}
+
+/** The full review behind a stand-in, in the tab that it belongs to. */
+export function useLivePermission(id: string | undefined): DispatchPermission | undefined {
+  return useSyncExternalStore(subscribe, () => asked && asked.permission.id === id ? asked.permission : undefined, () => undefined);
+}
+
 export function clearLiveReviews() {
   held = undefined;
   replace(empty);
 }
 onLiveOwnerLost(() => {
   retired.clear();
+  ask(undefined);
   clearLiveReviews();
 });
 
@@ -34,6 +49,7 @@ onLiveOwnerLost(() => {
 // Delayed events from this stream must not revive it or restart media.
 export function retireLiveSession(sessionId: string) {
   retired.add(sessionId);
+  if (asked?.sessionId === sessionId) ask(undefined);
   if (held?.sessionId === sessionId) clearLiveReviews();
 }
 
@@ -43,8 +59,10 @@ export function isRetiredLiveSession(sessionId: string) {
 
 export function receiveLiveReview(event: LiveDesktopStreamEvent) {
   if (!currentLiveOwner()) return;
+  if (event.kind === "permission") return ask(event);
   if (event.kind === "state") {
     const { chatId, sessionId, approvalPaused, phase } = event.state;
+    if (phase === "closed" || phase === "idle") ask(undefined);
     if (!sessionId || !approvalPaused || phase === "closed" || phase === "idle") return clearLiveReviews();
     if (sessionId !== held?.sessionId || chatId !== held.chatId) replace(empty);
     held = { chatId, sessionId };

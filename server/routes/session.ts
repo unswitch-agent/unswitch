@@ -1,6 +1,6 @@
 // Health, session cookie exchange, bootstrap payload, and SSE event stream routes.
 
-import type { DispatchPermission, DispatchPermissions, ReadReceipt } from "../../shared/dispatch-permissions.ts";
+import type { DispatchPermission, DispatchPermissions, LivePermission, ReadReceipt } from "../../shared/dispatch-permissions.ts";
 import { isRecord } from "../../shared/record.ts";
 import { applyPermissionReceipt } from "../connectors/permission-receipt.ts";
 import { PI_AI_VERSION } from "@earendil-works/pi-ai";
@@ -20,7 +20,7 @@ import { shownSkills } from "../saved-skills/store.ts";
 import { listProviders } from "../core/providers.ts";
 import { forgetAccounts, isPagePermission, shownPages } from "../pages/shown-accounts.ts";
 import { listTiles } from "../tiles/store.ts";
-import { attachLiveOwner } from "../desktop/live-owner.ts";
+import { attachLiveOwner, liveOwner } from "../desktop/live-owner.ts";
 import { signInAttention, warmSignIns } from "../engine/renewal.ts";
 import { fileMenusKept } from "../files/handed.ts";
 import { sandboxStatus } from "../files/sandbox/index.ts";
@@ -61,10 +61,14 @@ const uid = LOCAL_USER;
 // Mirror only the current card for a newly paired or reconnecting tab. Decisions always
 // go back to the broker. The runtime cannot restore an old card or read a saved grant token.
 let pendingPermission: DispatchPermission | null = null;
-export function announcePermission(permission: DispatchPermission | null) {
-  if (permission?.chatId && permission.id !== pendingPermission?.id) alertForChat(uid, permission.chatId);
+export function announcePermission(permission: DispatchPermission | null, live?: LivePermission) {
+  if (permission?.chatId && !permission.hidden && permission.id !== pendingPermission?.id) alertForChat(uid, permission.chatId);
   pendingPermission = permission;
   emit(uid, { type: "permissions.changed", pendingPermission });
+  // A review for a task that Live delegated goes to the tab that started Live, over that tab's own stream.
+  if (live?.permission.chatId) {
+    liveOwner(live.browserId, live.owner)?.send({ kind: "permission", chatId: live.permission.chatId, sessionId: live.sessionId, permission: live.permission });
+  }
 }
 
 /** `vaultLocked`: the encrypted vault could not be opened, so nothing can be saved to it until a restart unlocks it. */
