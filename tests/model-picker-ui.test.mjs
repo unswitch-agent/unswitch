@@ -1350,3 +1350,116 @@ test("ModelPicker and ModelSection display OpenRouter top 3 free models with dis
   });
   assert.deepEqual(patchedSettings, [{ defaultModel: { provider: "openrouter", id: "example/beta-30b:free" } }]);
 });
+
+test("Settings connects servers of someone's own, with a list of models or a typed name", async t => {
+  const { registerOwnServers } = await import("../server/engine/own-servers.ts");
+  const { getModelProvider } = await import("../server/core/providers.ts");
+  registerOwnServers();
+  const empty = { ...await getModelProvider("openai-compatible").listInfo().catch(() => undefined), id: "openai-compatible", status: "needs-setup", server: undefined, models: [] };
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { Tooltip } = await import("radix-ui");
+  const { ProviderSetup } = await import("../src/features/models/ProviderSetup.tsx");
+  const { groupProviders } = await import("../src/features/models/ProviderList.tsx");
+  const { ModelSection } = await import("../src/features/settings/sections/ModelSection.tsx");
+  const { providerHasFullCatalog } = await import("../src/features/models/modelCatalog.ts");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.getState().clearSensitiveState();
+    window.close();
+  });
+  const chat = { id: "org/chat-model:8b", contextWindow: 65536 };
+  const info = ({ id }) => ({ provider: "openai-compatible", id, name: id });
+  const server = { address: "http://gpu-box:8000/v1", models: [chat, { id: "second-model", images: true }] };
+  const connected = { ...empty, name: "gpu-box:8000", status: "ready", auth: "key", keyHint: "••••1234", server, models: server.models.map(info) };
+  const free = { ...empty, id: "openai-compatible-2" };
+  assert.equal(providerHasFullCatalog(connected), false);
+  assert.deepEqual(groupProviders([connected, free]).map(g => g.title), ["gpu-box:8000", "OpenAI-compatible"]);
+
+  let listed;
+  let reply;
+  const list = t.mock.method(api, "serverModels", async () => listed);
+  const verify = t.mock.method(api, "verify", async () => reply);
+  const removeKey = t.mock.method(api, "removeKey", async () => ({ providers: [empty], settings: useApp.getState().settings }));
+  const button = pattern => [...document.querySelectorAll("button")].find(b => pattern.test(b.textContent));
+  const press = pattern => act(async () => button(pattern).click());
+  const field = label => document.getElementById([...document.querySelectorAll("label")].find(l => l.textContent === label)?.htmlFor);
+  const type = (label, text) => act(async () => setInputValue(window, field(label), text));
+  const show = async (providers, element, size) => {
+    [window.innerWidth, window.innerHeight] = size;
+    await act(async () => root.render(null));
+    useApp.getState().clearSensitiveState();
+    useApp.setState(s => ({ status: "ready", providers, settings: { ...s.settings, locale: "en" } }));
+    await act(async () => root.render(el(Tooltip.Provider, {}, element)));
+  };
+  for (const size of [[1280, 800], [360, 420]]) {
+    const done = [];
+    const setup = providerId => el(ProviderSetup, { providerId, onDone: model => done.push(model) });
+    await show([empty], setup("openai-compatible"), size);
+    assert.match(document.body.textContent, /Whoever runs that server can read them/);
+    assert.equal(button(/Find models/).disabled, true);
+    await type("Server address", "gpu box");
+    await act(async () => field("Server address").focus());
+    await act(async () => field("Server address").blur());
+    assert.match(document.body.textContent, /Enter an address such as/);
+    await type("Server address", "gpu-box:8000");
+    listed = { problem: "gpu-box:8000 was not found.", hint: "Check the name." };
+    await press(/Find models/);
+    assert.match(document.querySelector('[role="alert"]').textContent, /was not found/);
+    listed = { models: server.models };
+    await press(/Find models/);
+    assert.deepEqual(list.mock.calls.at(-1).arguments, ["openai-compatible", { address: server.address }]);
+    assert.equal(document.querySelectorAll('[role="radio"]').length, 2);
+    assert.equal(button(/Verify and use/).disabled, true, "nothing is chosen for the person when there are several");
+    await press(/org\/chat-model:8b/);
+    assert.equal(field("Context length").value, "65536");
+    await type("Context length", "4096");
+    assert.match(document.body.textContent, /at least 8192/);
+    assert.equal(button(/Verify and use/).disabled, true);
+    await type("Context length", "");
+    await act(async () => document.querySelector('input[type="checkbox"]').click());
+    reply = { result: { ok: false, problem: "It cannot use tools." }, providers: [empty] };
+    await press(/Verify and use org\/chat-model:8b/);
+    assert.deepEqual(verify.mock.calls.at(-1).arguments, ["openai-compatible", { address: server.address, model: { id: chat.id, images: true } }]);
+    assert.match(document.body.textContent, /cannot use tools/);
+
+    // Another address or key may have other models.
+    await type("API key (optional)", " fixture-server-key ");
+    assert.equal(document.querySelectorAll('[role="radio"]').length, 0);
+    listed = {};
+    await press(/Find models/);
+    assert.match(document.body.textContent, /doesn’t list its models/);
+    await type("Model name", "typed-model");
+    reply = { result: { ok: true, model: info({ id: "typed-model" }) }, providers: [connected, free] };
+    await press(/Verify and use typed-model/);
+    assert.deepEqual(verify.mock.calls.at(-1).arguments, ["openai-compatible", { address: server.address, key: "fixture-server-key", model: { id: "typed-model" } }]);
+    assert.match(document.body.textContent, /typed-model/);
+    await act(async () => new Promise(resolve => setTimeout(resolve, 700)));
+    assert.deepEqual(done.map(m => m.id), ["typed-model"]);
+
+    await show([connected, free], setup("openai-compatible"), size);
+    assert.match(document.body.textContent, /Connected to gpu-box:8000/);
+    assert.equal(field("Server address"), null);
+    await press(/second-model/);
+    assert.equal(document.querySelector('input[type="checkbox"]').checked, true);
+    reply = { result: { ok: false, problem: "Try later." }, providers: [connected, free] };
+    await press(/Verify and use second-model/);
+    assert.deepEqual(verify.mock.calls.at(-1).arguments, ["openai-compatible", { model: { id: "second-model", images: true } }], "the saved address and key stay where they are");
+    await press(/Use a different server/);
+    assert.equal(field("Server address").value, server.address);
+    assert.match(document.body.textContent, /keep your saved key ending 1234/);
+    await type("Server address", "other-box:8000");
+    assert.doesNotMatch(document.body.textContent, /keep your saved key/);
+
+    const keyless = { ...connected, keyHint: undefined };
+    await show([keyless, free], el(ModelSection), size);
+    assert.equal([...document.querySelectorAll("button")].filter(b => b.textContent === "Remove").length, 1);
+    await press(/^Remove$/);
+    assert.match(document.body.textContent, /Remove this server\?/);
+    await act(async () => [...document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent === "Remove").click());
+    assert.deepEqual(removeKey.mock.calls.at(-1).arguments, ["openai-compatible"]);
+  }
+});

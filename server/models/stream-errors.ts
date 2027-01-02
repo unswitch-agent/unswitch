@@ -145,6 +145,7 @@ function transportErrorType(raw: string): string | undefined {
     return "dns_lookup_failed";
   }
   if (/^(?:connect )?ECONNREFUSED\b/i.test(cause)) return "connection_refused";
+  if (/^(?:connect )?E(?:HOSTUNREACH|NETUNREACH|HOSTDOWN)\b/i.test(cause)) return "host_unreachable";
   if (/^(?:(?:connect|read|write) )?(?:ECONNRESET|EPIPE|ERR_SOCKET_CLOSED)\b|^socket hang up$/i.test(cause)) {
     return "connection_reset";
   }

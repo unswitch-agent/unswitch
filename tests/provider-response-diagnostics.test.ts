@@ -82,6 +82,7 @@ it("recognizes bare and SDK-wrapped transport causes without exposing host names
     ["read ECONNRESET", "connection_reset"],
     ["socket hang up", "connection_reset"],
     ["connect ETIMEDOUT 192.0.2.10:443", "connection_timeout"],
+    ["connect EHOSTUNREACH 192.0.2.10:443", "host_unreachable"],
     ["The HTTP connection timed out.", "connection_timeout"],
     ["The HTTP transfer timed out.", "connection_timeout"],
     ["The HTTP response timed out.", "response_timeout"],

@@ -18,6 +18,7 @@ import {
   withOpenRouterZdrModel,
 } from "../../models/openrouter-models.ts";
 import { azureAccount, azureSettings } from "../../models/azure-models.ts";
+import { isOwnServer, OWN_SERVER_IDS } from "../../../shared/own-server-ids.ts";
 import { APP_IDENTITY, type createPiModels } from "../../models/pi-models.ts";
 import {
   createStreamDiagnosticsCollector,
@@ -32,8 +33,14 @@ import { askPerson, type PendingAnswers } from "../pending-answers.ts";
 import { checkApplicationData, type TransactionReview } from "../transaction.ts";
 import { authorizeProviderSend, withCredentialCheck } from "../provider-authority.ts";
 
-const LLM_PROVIDER_IDS = new Set(["anthropic", "openai", "google", "mistral", "azure", "openrouter", "trustedrouter", "local"]);
+const LLM_PROVIDER_IDS = new Set(["anthropic", "openai", "google", "mistral", "azure", "openrouter", "trustedrouter", "local", ...OWN_SERVER_IDS]);
 const LLM_OAUTH_PROVIDER_IDS = new Set(["openai", "openrouter"]);
+
+/** Unswitch always offers tools, and some servers refuse them until they are set up for it. So a test offers one too. */
+const SERVER_PROBE = {
+  messages: [{ role: "user" as const, content: "Reply with the single word: ready", timestamp: 0 }],
+  tools: [{ name: "get_time", description: "Returns the current time. Not needed for this reply.", parameters: { type: "object", properties: {} } }],
+};
 
 /** Both routers take the same routing fields. Only OpenRouter's free models are exempt. */
 const requiresZdr = (providerId: string, modelId: string) =>
@@ -98,6 +105,7 @@ export interface BrokerLlmDeps {
   pendingAnswers: PendingAnswers;
   getDeviceId: () => string;
   openrouterZdrFetch?: typeof fetch;
+  dataDir: string;
 }
 
 export class BrokerLlmHandlers {
@@ -142,6 +150,12 @@ export class BrokerLlmHandlers {
         });
         return { handled: true, result };
       }
+      case "llm.serverModels": {
+        const id = assertLlmProviderId(params.providerId);
+        return { handled: true, result: await this.deps.transactions.servers.list(id, this.deps.dataDir, signal) };
+      }
+      case "llm.serverTest":
+        return { handled: true, result: await this.testOwnServer(assertLlmProviderId(params.providerId), String(params.modelId ?? ""), signal) };
       case "llm.login": {
         const id = assertLlmProviderId(params.providerId, true);
         const result = await this.deps.vault.withEnrollment(id, () =>
@@ -190,6 +204,12 @@ export class BrokerLlmHandlers {
         source: readyCount > 0 ? "Local weights on this device" : undefined,
         hardware: status.hardware,
       };
+    }
+    if (isOwnServer(providerId)) {
+      const own = await this.deps.transactions.servers.saved(providerId);
+      if (!own) return { ready: false };
+      const keyHint = own.key ? this.deps.vault.hint(providerId) : undefined;
+      return { ready: true, auth: "key" as const, source: own.key ? "Saved key" : undefined, keyHint, server: own.server };
     }
     const check = await this.deps.piModels.checkAuth(providerId).catch(() => undefined);
     const stored = await this.deps.vault.read(providerId);
@@ -290,6 +310,46 @@ export class BrokerLlmHandlers {
     return undefined;
   }
 
+  /** The saved server this request may go to, with the model on it. Undefined for every other provider. */
+  private async ownServerRequest(providerId: string, modelId: string) {
+    if (!isOwnServer(providerId)) return undefined;
+    const { servers } = this.deps.transactions;
+    const account = await servers.saved(providerId);
+    if (!account) throw new Error(`Add this provider in ${brandCopy().name} first.`);
+    const model = account.server.models.find(entry => entry.id === modelId);
+    if (!model) throw new Error(`Unknown model: ${providerId}/${modelId}`);
+    return servers.request(providerId, account, model, this.deps.dataDir);
+  }
+
+  /** Sends one fixed message. What a chat holds never goes to a server that has not passed this. */
+  private async testOwnServer(providerId: string, modelId: string, signal: AbortSignal) {
+    const { servers, grants } = this.deps.transactions;
+    const { vault } = this.deps;
+    const test = await servers.test(providerId, modelId);
+    const run = async () => {
+      const { model, options } = servers.request(providerId, test, test.model, this.deps.dataDir);
+      await authorizeProviderSend();
+      const streamDiag = createStreamDiagnosticsCollector();
+      const reply = await this.deps.piModels.completeSimple(model, SERVER_PROBE, {
+        ...options, maxTokens: 512, maxRetries: 0, cacheRetention: "none", transport: "sse", signal,
+        onResponse: streamDiag.onResponse,
+        onProviderStreamEvent: streamDiag.onProviderStreamEvent,
+      });
+      // Read before the server's own words are removed. They can hold anything, so only this conclusion leaves the broker.
+      const noTools = reply.stopReason === "error" && /\btools?\b|tool[_ -]choice|function.?call/i.test(reply.errorMessage ?? "");
+      finalizeErroredReply("completion", providerId, modelId, reply, streamDiag);
+      if (reply.stopReason !== "error" && reply.stopReason !== "aborted") {
+        await servers.save(providerId, test);
+        // Another address or key starts without what was allowed for the last one.
+        if (test.fresh) grants.revoke(providerId);
+      }
+      return { ...reply, noTools };
+    };
+    return test.fresh
+      ? vault.withEnrollment(providerId, () => withCredentialCheck(() => vault.assertEnrolling(providerId), run))
+      : withCredentialCheck(vault.bindCredentialEnrollment(providerId), run);
+  }
+
   private async handleLlmCompleteSimple(params: Record<string, unknown>, signal: AbortSignal) {
     const providerId = assertLlmProviderId(params.providerId);
     const modelId = String(params.modelId ?? "");
@@ -302,14 +362,18 @@ export class BrokerLlmHandlers {
       finalizeErroredReply("completion", providerId, modelId, reply);
       return reply;
     }
-    const rawModel = await this.resolveBrokerModel(providerId, modelId, signal);
-    if (!rawModel) throw new Error(`Unknown model: ${providerId}/${modelId}`);
-    const enforceZdr = requiresZdr(providerId, rawModel.id);
-    const model = enforceZdr ? withOpenRouterZdrModel(rawModel) : rawModel;
     const apiKeyOverride =
       typeof params.apiKeyOverride === "string" && params.apiKeyOverride.trim()
         ? params.apiKeyOverride.trim()
         : undefined;
+    if (isOwnServer(providerId) && (apiKeyOverride || params.verifyOnly === true)) throw new Error("Use the server's own connection test.");
+    // Taken before the address and key are read, so what is sent belongs to one saved record.
+    const checkCredential = apiKeyOverride ? undefined : this.deps.vault.bindCredentialEnrollment(providerId);
+    const own = await this.ownServerRequest(providerId, modelId);
+    const rawModel = own?.model ?? await this.resolveBrokerModel(providerId, modelId, signal);
+    if (!rawModel) throw new Error(`Unknown model: ${providerId}/${modelId}`);
+    const enforceZdr = requiresZdr(providerId, rawModel.id);
+    const model = enforceZdr ? withOpenRouterZdrModel(rawModel) : rawModel;
     // Lock `apiKeyOverride` strictly to fixed verify-only probes so a compromised runtime cannot
     // exfiltrate chat/private data via an attacker-supplied API key (`F38`).
     const probe = !apiKeyOverride && params.verifyOnly === true && this.deps.transactions.grants.consumeVerification(providerId, modelId);
@@ -330,7 +394,6 @@ export class BrokerLlmHandlers {
     const testing = providerId === "azure" && Boolean(apiKeyOverride || probe);
     const azure = testing ? await this.deps.transactions.azure.take(modelId, apiKeyOverride) : undefined;
     if (testing && !azure) throw new Error("The Azure address was not confirmed. Enter it again and repeat the test.");
-    const checkCredential = apiKeyOverride ? undefined : this.deps.vault.bindCredentialEnrollment(providerId);
     const run = async () => {
       if (apiKeyOverride && params.saveIfOk === true && (await this.deps.vault.read(providerId))?.type === "oauth") {
         throw new Error("Remove the existing browser sign-in before saving an API key.");
@@ -344,6 +407,7 @@ export class BrokerLlmHandlers {
       const reply = await this.deps.piModels.completeSimple(model, context, {
         ...opts,
         ...zdrOption,
+        ...own?.options,
         onResponse: streamDiag.onResponse,
         onProviderStreamEvent: streamDiag.onProviderStreamEvent,
         transport: "sse",
@@ -388,7 +452,9 @@ export class BrokerLlmHandlers {
       finalizeErroredReply("stream", providerId, modelId, finalMsg);
       return finalMsg;
     }
-    const rawModel = await this.resolveBrokerModel(providerId, modelId, signal);
+    const checkCredential = this.deps.vault.bindCredentialEnrollment(providerId);
+    const own = await this.ownServerRequest(providerId, modelId);
+    const rawModel = own?.model ?? await this.resolveBrokerModel(providerId, modelId, signal);
     if (!rawModel) throw new Error(`Unknown model: ${providerId}/${modelId}`);
     const enforceZdr = requiresZdr(providerId, rawModel.id);
     const model = enforceZdr ? withOpenRouterZdrModel(rawModel) : rawModel;
@@ -398,7 +464,6 @@ export class BrokerLlmHandlers {
     const zdrOption = enforceZdr
       ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
       : {};
-    const checkCredential = this.deps.vault.bindCredentialEnrollment(providerId);
     return withCredentialCheck(checkCredential, async () => {
       if (!(await this.deps.vault.read(providerId))) {
         throw new Error(`Add this provider in ${brandCopy().name} first.`);
@@ -409,6 +474,7 @@ export class BrokerLlmHandlers {
       const stream = this.deps.piModels.streamSimple(model, context, {
         ...opts,
         ...zdrOption,
+        ...own?.options,
         onResponse: streamDiag.onResponse,
         onProviderStreamEvent: streamDiag.onProviderStreamEvent,
         transport: "sse",

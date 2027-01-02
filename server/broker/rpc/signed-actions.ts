@@ -299,7 +299,11 @@ export class BrokerSignedActionGate {
     } else if (hasVerifiedBody && params.method === "POST") {
       const live = /^\/api\/chats\/([a-zA-Z0-9_-]+)\/live-desktop\/(start|heartbeat)$/.exec(pathname);
       const verification = /^\/api\/providers\/([\w-]+)\/verify$/.exec(pathname);
-      if (verification) {
+      const serverStep = /^\/api\/providers\/([\w-]+)\/(verify|server-models)$/.exec(pathname);
+      const ownServer = serverStep && this.deps.transactions.servers.review(serverStep[1]!, serverStep[2] === "verify" ? "test" : "list", signedJson(), liveSession);
+      if (ownServer) {
+        deferredAction = () => { ownServer(); return {}; };
+      } else if (verification) {
         const probe = grants.verification(verification[1]!, signedJson(), liveSession);
         const azure = verification[1] === "azure" ? this.deps.transactions.azure.review(signedJson(), liveSession) : undefined;
         if (probe || azure) deferredAction = () => { probe?.(); azure?.(); return {}; };

@@ -1,6 +1,7 @@
 // Model provider and sign-in types.
 
-import type { AzureAccount } from "../azure.ts";
+import type { AzureAccount, AzureSetup } from "../azure.ts";
+import type { OwnModel, OwnServer, ServerRequest } from "../own-server.ts";
 
 export type ThinkingEffort = "off" | "low" | "medium" | "high" | "max";
 
@@ -84,10 +85,18 @@ export interface ProviderInfo {
   billingNote?: string;
   /** The connected Azure resource and the deployment used for each model on it. */
   azure?: AzureAccount;
+  /** Only for a connected server of the person's own. */
+  server?: OwnServer;
   /** The model recommended for background tasks when "Faster model" is on. */
   fasterModel?: string;
   models: ModelInfo[];
 }
+
+/** What a connection test needs. A server of the person's own is tested with its address instead of a model from a list. */
+export type VerifyRequest = { key?: string; modelId?: string; azure?: AzureSetup } | (ServerRequest & { model: OwnModel });
+
+/** What a server of the person's own answered when asked for its models. Without `models`, it does not list them. */
+export interface ServerModels { models?: OwnModel[]; problem?: string; hint?: string }
 
 export interface VerifyResult {
   ok: boolean;

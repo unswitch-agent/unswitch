@@ -11,6 +11,7 @@ import { user } from "../store/db.ts";
 // provider IDs.
 
 import type { ActivityPart, Chat, ModelInfo, ModelRef, ProviderInfo, SignInState, VerifyResult } from "../../shared/types.ts";
+import { isOwnServer } from "../../shared/own-server-ids.ts";
 import { assessDisclosure } from "../disclosure/policy.ts";
 import type { Exposure } from "../../shared/disclosure.ts";
 import { abortableDelay, RetryableProviderStreamError } from "../models/stream-errors.ts";
@@ -75,7 +76,8 @@ export interface ModelProviderAdapter {
   listInfo: () => Promise<ProviderInfo>;
   allModels: () => ModelInfo[];
   modelInfo: (modelId: string) => ModelInfo;
-  verify: (modelId: string | undefined, key: string | undefined) => Promise<VerifyResult>;
+  /** `address` only names a server of the person's own in messages. The broker takes the real one from the signed request. */
+  verify: (modelId: string | undefined, key: string | undefined, address?: string) => Promise<VerifyResult>;
   removeKey: () => Promise<void>;
   /** Single non-streaming completion without tools (used by note-taker and plugins). */
   completeOnce: (modelId: string, systemPrompt: string, prompt: string, options?: CompleteOptions) => Promise<string>;
@@ -112,7 +114,10 @@ export function providerIds(): string[] {
 }
 
 export async function listProviders(): Promise<ProviderInfo[]> {
-  return Promise.all(allModelProviders().map((p) => p.listInfo()));
+  const all = await Promise.all(allModelProviders().map((p) => p.listInfo()));
+  // Each server of someone's own is a provider. Show the connected ones and one more to fill in.
+  const free = all.find((p) => isOwnServer(p.id) && p.status !== "ready");
+  return all.filter((p) => !isOwnServer(p.id) || p.status === "ready" || p === free);
 }
 
 export function allModelsForProvider(providerId: string): ModelInfo[] {
@@ -137,10 +142,10 @@ export function knownModel(value: unknown): ModelRef | undefined {
   return adapter.allModels().some((m) => m.id === ref.id) ? { provider: ref.provider, id: ref.id } : undefined;
 }
 
-export async function verifyProvider(providerId: string, modelId: string | undefined, key: string | undefined): Promise<VerifyResult> {
+export async function verifyProvider(providerId: string, modelId: string | undefined, key: string | undefined, address?: string): Promise<VerifyResult> {
   const adapter = adapters.get(providerId);
   if (!adapter) return { ok: false, problem: "That provider is not known.", hint: "Choose another provider." };
-  return adapter.verify(modelId, key);
+  return adapter.verify(modelId, key, address);
 }
 
 export async function removeProviderKey(providerId: string): Promise<void> {

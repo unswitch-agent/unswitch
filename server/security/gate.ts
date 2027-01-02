@@ -328,7 +328,7 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
     /^\/api\/connections\/(?:[\w-]+|[\w-]+\/sensitive-changes|health\/(?:garmin|oura)\/policy)$/.test(pathname);
   if (upper === "POST") {
     return isPageChange(upper, pathname) || (
-      /^\/api\/providers\/[\w-]+\/verify$/.test(pathname) ||
+      /^\/api\/providers\/[\w-]+\/(?:verify|server-models)$/.test(pathname) ||
       /^\/api\/chats\/[\w-]+\/messages$/.test(pathname) ||
       pathname === "/api/reset" ||
       pathname === "/api/alerts/phone" ||

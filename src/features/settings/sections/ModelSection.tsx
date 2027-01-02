@@ -63,7 +63,7 @@ export function ModelSection() {
     if (!res) return;
     useApp.getState().setProviders(res.providers);
     useApp.getState().set({ settings: res.settings });
-    useApp.getState().toast(t("settings.model.removeKeyToast", { name: removing.name }), "ok");
+    useApp.getState().toast(t(removing.server ? "settings.model.removeServerToast" : "settings.model.removeKeyToast", { name: removing.name }), "ok");
     setRemoving(null);
   };
 
@@ -191,7 +191,7 @@ export function ModelSection() {
         <SectionTitle hint={t("settings.model.providersHint")}>{t("settings.model.providersTitle")}</SectionTitle>
         <Card className="divide-y divide-line">
           {groupProviders(providers).map((g) => {
-            const keyMember = g.members.find((m) => Boolean(m.keyHint));
+            const keyMember = g.members.find((m) => Boolean(m.keyHint || m.server));
             return (
               <ProviderRow
                 key={g.id}
@@ -215,20 +215,20 @@ export function ModelSection() {
           if (!open && !busy) setRemoving(null);
         }}
         size="sm"
-        title={t("settings.model.removeKeyTitle")}
-        description={removing ? t("settings.model.removeKeyDesc", { name: removing.name, product: removing.product }) : undefined}
+        title={t(removing?.server ? "settings.model.removeServerTitle" : "settings.model.removeKeyTitle")}
+        description={removing ? t(removing.server ? "settings.model.removeServerDesc" : "settings.model.removeKeyDesc", { name: removing.name, product: removing.product }) : undefined}
         footer={
           <>
             <Button variant="ghost" onClick={() => setRemoving(null)} disabled={busy}>
               {t("common.keepIt")}
             </Button>
             <Button variant="danger" onClick={() => void removeKey()} loading={busy}>
-              {t("settings.model.removeKey")}
+              {t(removing?.server ? "settings.model.removeServer" : "settings.model.removeKey")}
             </Button>
           </>
         }
       >
-        <p className="text-sm text-ink-2">{t("settings.model.removeKeyNote")}</p>
+        <p className="text-sm text-ink-2">{t(removing?.server ? "settings.model.removeServerNote" : "settings.model.removeKeyNote")}</p>
       </Modal>
     </Section>
   );
@@ -291,11 +291,11 @@ function ProviderRow({
         <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
           {keyMember && (
             <Button variant="ghost" onClick={onRemove}>
-              {t("settings.model.removeKey")}
+              {t(keyMember.server ? "settings.model.removeServer" : "settings.model.removeKey")}
             </Button>
           )}
           <Button variant={ready ? "secondary" : "primary"} onClick={onConnect}>
-            {ready ? (onlyKeyAuth ? t(g.id === "azure" ? "settings.model.modelsAndKey" : "settings.model.changeKey") : t("settings.model.manage")) : t("connections.connect")}
+            {ready ? (onlyKeyAuth && !readyMembers[0].server ? t(g.id === "azure" ? "settings.model.modelsAndKey" : "settings.model.changeKey") : t("settings.model.manage")) : t("connections.connect")}
           </Button>
         </div>
       </div>

@@ -956,6 +956,7 @@ esac
       localLlm: {} as ConstructorParameters<typeof BrokerLlmHandlers>[0]["localLlm"],
       pendingAnswers: new Map(),
       getDeviceId: () => "dev_fixture",
+      dataDir: "",
       openrouterZdrFetch: async () =>
         new Response(JSON.stringify(sampleCatalog), { status: 200, headers: { "content-type": "application/json" } }),
     });

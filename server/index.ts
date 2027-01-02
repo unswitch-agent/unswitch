@@ -38,6 +38,7 @@ import {
 } from "./engine/claude-code/index.ts";
 import { registerLocalModelsProvider, tryWarmupLocalModel } from "./engine/local-models.ts";
 import { registerPiProviders } from "./engine/models.ts";
+import { loadOwnServers, registerOwnServers } from "./engine/own-servers.ts";
 import { onSignInAttention } from "./engine/renewal.ts";
 import { connectionChanged } from "./engine/run.ts";
 import { onSignedIn } from "./engine/signin.ts";
@@ -82,6 +83,7 @@ const appName = brandCopy().name;
 registerClaudeCodeProvider();
 registerPiProviders();
 registerLocalModelsProvider();
+registerOwnServers();
 registerComposioConnector();
 registerDirectConnectors();
 registerCustomMcpConnector();
@@ -137,6 +139,7 @@ if (!vaultStatus.locked) {
   });
 }
 await Promise.all([
+  loadOwnServers(),
   syncClaudeCodeLinkedFromBroker(),
   syncComposioStatusFromBroker(),
   syncDirectAccountsFromBroker(),
