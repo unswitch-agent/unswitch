@@ -23,6 +23,8 @@ const FIRST = "openai-compatible";
 const SECOND = "openai-compatible-2";
 const KEY = "test-server-key-00001234";
 const MODEL = "org/chat-model:8b";
+/** Requests leave through a confined worker, which native Windows cannot start. People run Unswitch in WSL there. */
+const skip = process.platform === "win32" ? "Requires an OS sandbox for the HTTP worker" : false;
 
 interface Sent { method: string; path: string; headers: IncomingHttpHeaders; body: Record<string, unknown> }
 interface Behavior { models?: object[]; key?: string; has?: string[]; refuse?: { status: number; message: string }; redirect?: string }
@@ -174,7 +176,7 @@ it("plans with what the model can read, and sends only settings that every serve
   }
 });
 
-it("uses several servers side by side, with and without a key", async t => {
+it("uses several servers side by side, with and without a key", { skip }, async t => {
   const open = await modelServer(t, { models: [{ id: MODEL, max_model_len: 65_536 }, { id: "second-model" }, { id: "text-embedding-3" }] });
   const locked = await modelServer(t, { key: KEY, has: ["typed-model"] });
   const { broker, asked, list, verify, remove, chat } = await start(t);
@@ -230,7 +232,7 @@ it("uses several servers side by side, with and without a key", async t => {
   assert.equal(knownModel({ provider: FIRST, id: MODEL }), undefined);
 });
 
-it("keeps permissions for the same address and key, and starts over for any other", async t => {
+it("keeps permissions for the same address and key, and starts over for any other", { skip }, async t => {
   const one = await modelServer(t, { models: [{ id: MODEL }, { id: "second-model" }] });
   const other = await modelServer(t, { models: [{ id: MODEL }] });
   const { broker, asked, list, verify, chat } = await start(t);
@@ -265,7 +267,7 @@ it("keeps permissions for the same address and key, and starts over for any othe
   assert.equal(asked.length, 2, "another address asks again");
 });
 
-it("never sends a key or a message to an address the paired browser did not sign", async t => {
+it("never sends a key or a message to an address the paired browser did not sign", { skip }, async t => {
   const safe = await modelServer(t, { key: KEY, models: [{ id: MODEL }] });
   const trap = await modelServer(t, { models: [{ id: MODEL }] });
   const { broker, sign, list, verify, chat } = await start(t);
@@ -292,7 +294,7 @@ it("never sends a key or a message to an address the paired browser did not sign
   assert.equal(trap.sent.length, 1);
 });
 
-it("keeps the working server when a change fails, and says what to do", async t => {
+it("keeps the working server when a change fails, and says what to do", { skip }, async t => {
   const server = await modelServer(t, { key: KEY, models: [{ id: MODEL }], has: [MODEL] });
   const { broker, list, verify } = await start(t);
   const wrongKey = await list(FIRST, { address: server.address, key: "wrong" });
@@ -327,7 +329,7 @@ it("keeps the working server when a change fails, and says what to do", async t 
   }
 });
 
-it("writes short texts with these models, with room for models that think first", async t => {
+it("writes short texts with these models, with room for models that think first", { skip }, async t => {
   const server = await modelServer(t, { models: [{ id: MODEL }] });
   const { sign, verify } = await start(t);
   assert.equal((await verify(FIRST, { address: server.address, model: { id: MODEL } })).result.ok, true);
