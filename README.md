@@ -104,7 +104,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 & {
   $ErrorActionPreference = 'Stop'
   $tag = 'v0.1.35'
-  $expectedPs1 = '978ce0d3ec3f82f11a2ec8d3e03c6048ac3bad8235a1da5cda70f1a93a38bc89'
+  $expectedPs1 = 'b04c1bdf25fd3dd1267cc53e177e31d0fa00d873e12ab8ce8a8eace14a3bea4e'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {
     Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.ps1" -OutFile $file
@@ -147,7 +147,7 @@ The installed copy runs on the pinned Node.js too, also with `--from-source`.
 
 **Everyday commands:**
 - **Launch:** Click the **Unswitch** app icon (`/Applications/Unswitch.app` or `~/Applications/Unswitch.app` on macOS, App Launcher on Linux, Start Menu / Desktop on Windows) or run `unswitch`.
-- **Update:** Run `unswitch update` (or re-run the install command). Both keep the current and the previous version and remove older ones.
+- **Update:** Run `unswitch update` (or re-run the install command). On Windows you can also use **Settings → Help → Check for updates**, or right-click the Unswitch icon in the tray. Both keep the current and the previous version and remove older ones.
 - **Uninstall:** Run `unswitch uninstall` to remove the app, CLI, runtime, and macOS Privacy & Security permissions while keeping your chats and settings — or `unswitch uninstall --purge-data` to confirm deletion of the encrypted profile and its internal backups. System key slots, separate backups and external files remain. Files of your own in the installation folder, and other installations, stay too.
 
 ### Prepare for your first meeting

@@ -87,18 +87,19 @@ $AGENT_DESKTOP_SHA256 = @{
 
 $appData = Join-Path $env:LOCALAPPDATA 'Unswitch'
 $binDir = Join-Path $appData 'bin'
+$cliDir = Join-Path $appData 'cli'
 $wslDir = Join-Path $appData 'WSL'
 $stageBase = Join-Path $appData 'staging'
 if ($env:UNSWITCH_DATA_DIR) {
     $privateRoot = [IO.Path]::GetFullPath($env:UNSWITCH_DATA_DIR).TrimEnd('\') + '\'
-    foreach ($code in @($binDir, $stageBase, (Join-Path $appData 'launcher-assets'))) {
+    foreach ($code in @($binDir, $cliDir, $stageBase, (Join-Path $appData 'launcher-assets'))) {
         $codeRoot = [IO.Path]::GetFullPath($code).TrimEnd('\') + '\'
         if ($privateRoot.StartsWith($codeRoot, [StringComparison]::OrdinalIgnoreCase) -or $codeRoot.StartsWith($privateRoot, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Installation and user data paths overlap. Choose a separate data directory.'
         }
     }
 }
-foreach ($dir in @($appData, $binDir, $wslDir, $stageBase, (Join-Path $appData 'launcher-assets'))) {
+foreach ($dir in @($appData, $binDir, $cliDir, $wslDir, $stageBase, (Join-Path $appData 'launcher-assets'))) {
     if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Unsafe Windows installation path. Repair the directory link before installing.'
     }
@@ -1997,7 +1998,7 @@ test -x "$helpers/local-llm/build/llama-server"
         }
     }
 
-    # Install Windows launcher, CLI shim on User PATH, ICO, and Start Menu/Desktop shortcuts
+    # Install Windows launcher, the command on User PATH, ICO, and Start Menu/Desktop shortcuts
     $winInstallIcon = Join-Path $assetRoot 'packaging\windows\install-icon.ps1'
     if ($NoDesktopShortcut) {
         & $winInstallIcon -AssetRoot $assetRoot -NoDesktopShortcut
@@ -2006,19 +2007,12 @@ test -x "$helpers/local-llm/build/llama-server"
     }
     Copy-Item -Path $winInstallIcon -Destination (Join-Path $appData 'install-icon.ps1') -Force
 
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (-not $userPath) { $userPath = '' }
-    $parts = $userPath -split ';' | Where-Object { $_ }
-    if ($parts -notcontains $binDir) {
-        [Environment]::SetEnvironmentVariable('Path', (($parts + $binDir) -join ';'), 'User')
-    }
-
     if ($trays.Count -gt 0) { Restart-InstalledLauncher $launcherPath }
     Write-Host ''
     Write-Host 'Unswitch installed cleanly!'
     Write-Host '  App icon:   Start Menu -> Unswitch (and Desktop shortcut)'
-    Write-Host "  CLI:        $binDir\unswitch.cmd (open a new terminal to use 'unswitch')"
-    Write-Host '  Update:     unswitch update'
+    Write-Host "  Command:    unswitch (if a terminal does not find it, open a new one)"
+    Write-Host '  Update:     Settings -> Help -> Check for updates, or unswitch update'
 } finally {
     Remove-Item -Path $scratch -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path $stageBase -Recurse -Force -ErrorAction SilentlyContinue

@@ -9,6 +9,7 @@ import {
 } from "../../shared/release-policy.mjs";
 import { APP_VERSION } from "../version.ts";
 import type { UpdateCheckResult } from "../../shared/types.ts";
+import type { WinHostBridge } from "./win-host-bridge.ts";
 
 export const UPDATE_MANIFEST_URL = DEFAULT_MANIFEST_URL;
 export const UPDATE_RELEASES_URL = RELEASES_PAGE_URL;
@@ -44,6 +45,27 @@ async function fetchReleaseBytes(
     return Buffer.from(await res.arrayBuffer());
   }
   throw new Error("Update check exceeded redirect limit.");
+}
+
+/**
+ * Checks for the newest signed release, and installs it through the Windows launcher after a yes on this computer. The
+ * runtime can ask for either but not choose the version.
+ */
+export async function updateRpc(
+  method: "system.checkUpdate" | "system.installUpdate",
+  check: () => Promise<UpdateCheckResult>,
+  host: { confirmUpdate: (version: string) => Promise<void> },
+  bridge?: Pick<WinHostBridge, "connected" | "installUpdate">,
+): Promise<UpdateCheckResult> {
+  const install = method === "system.installUpdate";
+  if (install && !bridge?.connected) throw new Error("Run unswitch update on this computer to install updates.");
+  const found = await check();
+  const canInstall = found.updateAvailable && bridge?.connected === true;
+  if (install && canInstall) {
+    await host.confirmUpdate(found.latestVersion);
+    await bridge.installUpdate(found.latestVersion);
+  }
+  return { ...found, canInstall };
 }
 
 export async function checkForAppUpdate(

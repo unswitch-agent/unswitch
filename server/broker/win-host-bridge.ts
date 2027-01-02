@@ -771,6 +771,11 @@ export class WinHostBridge {
     await this.call("autostart_set", { enabled }, { timeoutMs: 5_000 });
   }
 
+  /** Starts the signed update in a window of its own. It replaces this process when it is done. */
+  async installUpdate(version: string): Promise<void> {
+    await this.call("install_update", { version }, { timeoutMs: 10_000 });
+  }
+
   async setWindowOpacity(opacity: number): Promise<boolean> {
     const clamped = Number.isFinite(opacity) ? Math.max(0.2, Math.min(1, opacity)) : 1;
     const res = await this.call("window_opacity", { opacity: clamped }, { timeoutMs: 3_000 });

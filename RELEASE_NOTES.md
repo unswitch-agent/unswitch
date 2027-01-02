@@ -1,5 +1,9 @@
 # Release Notes
 
+## Unreleased
+
+- **Easier updates on Windows.** **Settings → Help → Check for updates** now has an **Install update** button. It asks on that computer and does the rest. `unswitch update` also works as typed: PowerShell used to refuse the script behind it, and Command Prompt opened the app instead of updating it. To get this version, right-click the Unswitch icon in the tray and choose **Check for Updates…**.
+
 ## v0.1.35
 
 - **Hosted Browser works on Windows.** It used to stop with "requires hardware virtualization", because WSL leaves that off and the installer didn't add all the tools it needs. Setup and the Unswitch app now take care of both, with nothing to turn on by hand. PCs that have no virtualization inside WSL, such as those with an ARM processor or Windows 10, run the browser too, but it starts and opens pages more slowly. [Isolation is weaker there](SECURITY.md#computers-without-hardware-virtualization).

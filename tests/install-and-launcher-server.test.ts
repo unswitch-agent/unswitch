@@ -11,6 +11,7 @@ import { hostPromptCommand } from "../server/broker/host-permissions.ts";
 import { alwaysDenied } from "../server/files/paths.ts";
 import { takeStdinMasterKey } from "../server/security/secret-pipe.ts";
 import { resolveMasterKey } from "../server/store/keyring/index.ts";
+import { updateRpc } from "../server/broker/update-check.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
 import { en } from "../src/locales/en.ts";
 import { ptBR } from "../src/locales/pt-BR.ts";
@@ -147,10 +148,35 @@ describe("Cross-OS install, WSL vault handoff, and update-check server support",
     await assert.rejects(() => client.call("system.checkUpdate"), /Web Policies blocks update checks/);
 
     // Locale key parity & length check for update UI copy
-    for (const k of ["settings.help.checkUpdate", "settings.help.checkingUpdate", "settings.help.upToDate", "settings.help.updateAvailable", "settings.help.updateError"] as const) {
+    for (const k of ["settings.help.checkUpdate", "settings.help.checkingUpdate", "settings.help.upToDate", "settings.help.updateAvailable", "settings.help.updateError", "settings.help.updateReady", "settings.help.installUpdate", "settings.help.updateInstalling"] as const) {
       assert.ok(en[k].length > 0 && en[k].length <= 140);
       assert.ok(ptBR[k].length > 0 && ptBR[k].length <= 140);
     }
+  });
+
+  it("installs an update on Windows only after a yes there, and only the newest signed version", async () => {
+    const found = { currentVersion: "1.0.0", latestVersion: "1.1.0", updateAvailable: true, releaseUrl: "", checkedAt: "" };
+    const steps: string[] = [];
+    let allow = false;
+    const host = {
+      confirmUpdate: async (version: string) => {
+        steps.push("ask " + version);
+        if (!allow) throw new Error("Access was not confirmed on this computer.");
+      },
+    };
+    const bridge = { connected: true, installUpdate: async (version: string) => void steps.push("install " + version) };
+    const check = async () => found;
+    assert.deepEqual(await updateRpc("system.checkUpdate", check, host, bridge), { ...found, canInstall: true });
+    assert.deepEqual(await updateRpc("system.checkUpdate", check, host), { ...found, canInstall: false });
+    assert.deepEqual(steps, []);
+    await assert.rejects(updateRpc("system.installUpdate", check, host, bridge), /not confirmed/);
+    assert.deepEqual(steps.splice(0), ["ask 1.1.0"]);
+    allow = true;
+    assert.deepEqual(await updateRpc("system.installUpdate", check, host, bridge), { ...found, canInstall: true });
+    assert.deepEqual(steps.splice(0), ["ask 1.1.0", "install 1.1.0"]);
+    await updateRpc("system.installUpdate", async () => ({ ...found, updateAvailable: false }), host, bridge);
+    await assert.rejects(updateRpc("system.installUpdate", check, host), /unswitch update/);
+    assert.deepEqual(steps, []);
   });
 
   it("C4/I4/I6/S10: covers SemVer prereleases in update-check, UNSWITCH_APP_PATH helper lookup, verified /opt/unswitch/guest fallback, and bound QEMU resolution", async (t) => {

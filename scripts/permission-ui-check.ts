@@ -88,7 +88,7 @@ function invertsParameter(handler: ts.Expression) {
 const host = "server/broker/host-permissions.ts";
 const recovery = "server/broker/browser-sessions.ts";
 const service = "server/broker/service.ts";
-const enrollment = new Set(["setFolder", "reconnectFolder", "driveAccess", "allowBrowse", "setCapabilities", "confirmAutostart"]);
+const enrollment = new Set(["setFolder", "reconnectFolder", "driveAccess", "allowBrowse", "setCapabilities", "confirmOnce"]);
 const promptOwners: Readonly<Record<string, readonly string[]>> = {
   confirmOnHostPrompt: [host, recovery],
   confirmOnHost: [host],
@@ -102,6 +102,8 @@ const promptOwners: Readonly<Record<string, readonly string[]>> = {
   confirmTransaction: [host, "server/broker/transaction.ts"],
   confirmDesktop: [host, "server/broker/desktop-authority.ts"],
   confirmAutostart: [host, "server/broker/autostart.ts", "server/broker/rpc/desktop.ts"],
+  confirmUpdate: [host, "server/broker/update-check.ts", service],
+  confirmOnce: [host],
   reviewOnce: [service, "server/broker/grants.ts"],
   reviewAction: [host, service],
 };

@@ -55,12 +55,11 @@ import { dispatchVaultAndConnectorsRpc } from "./rpc/vault-and-connectors.ts";
 import { type SpawnPolicyContext } from "./spawn-policy.ts";
 import { BrokerSpawner } from "./spawner.ts";
 import type { TailscaleHttpsManager, TailscaleProxyConfig } from "./tailscale.ts";
-import { checkForAppUpdate } from "./update-check.ts";
+import { checkForAppUpdate, updateRpc } from "./update-check.ts";
 import { BrokerWebPolicyOwner } from "./web-policy-owner.ts";
 import { LinuxWindowOpacityController } from "./linux-window-opacity.ts";
 import type { WinHostBridge } from "./win-host-bridge.ts";
 import { WindowsFolders } from "./windows-folders.ts";
-
 
 // Vault Broker & Sandbox Supervisor RPC server (runs outside OS sandbox; owns vault & sibling spawns).
 // Invariants: zero RPCs export raw secrets; provider proxies pin origins; RPC runs only on private socketpair.
@@ -774,7 +773,8 @@ export class BrokerServer {
       case "spawn.start":
         return this.spawner.start(params.profile, ctx.send, ctx.ownedChildren, ctx.abort.signal, ctx.channel);
       case "system.checkUpdate":
-        return checkForAppUpdate(this.dataDir, (action) => this.webPolicy.webRule(action), ctx.abort.signal, this.updateFetch);
+      case "system.installUpdate":
+        return updateRpc(method, () => checkForAppUpdate(this.dataDir, (action) => this.webPolicy.webRule(action), ctx.abort.signal, this.updateFetch), this.hostPermissions, this.winHostBridge);
 
       default:
         throw new Error(`Unknown broker method: ${method}`);
