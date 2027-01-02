@@ -104,7 +104,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 & {
   $ErrorActionPreference = 'Stop'
   $tag = 'v0.1.35'
-  $expectedPs1 = 'b04c1bdf25fd3dd1267cc53e177e31d0fa00d873e12ab8ce8a8eace14a3bea4e'
+  $expectedPs1 = '978ce0d3ec3f82f11a2ec8d3e03c6048ac3bad8235a1da5cda70f1a93a38bc89'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {
     Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.ps1" -OutFile $file
