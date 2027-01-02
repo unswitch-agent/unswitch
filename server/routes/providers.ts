@@ -8,7 +8,11 @@ import { allModelsForProvider, firstConnectedModel, listProviders, providerIds, 
 import { findLocalLlmSpec, recommendedLocalModelId, type LocalLlmStatus } from "../../shared/local-llm.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import { filterOpenRouterZdrModels, isOpenRouterFreeModelId } from "../models/openrouter-models.ts";
+import { isOwnServer } from "../../shared/own-server-ids.ts";
+import { readServerRequest } from "../../shared/own-server.ts";
+import { connectedServer } from "../models/own-servers.ts";
 import { fetchOpenRouterFreeModels } from "../engine/models.ts";
+import { listServerModels } from "../engine/own-servers.ts";
 import { answerSignIn, cancelSignIn, signInState, startSignIn } from "../engine/signin.ts";
 import { tryWarmupLocalModel } from "../engine/local-models.ts";
 import { permissionRevision } from "../security/permission-revision.ts";
@@ -134,15 +138,27 @@ providerRoutes.post("/providers/:id/verify", async (c) => {
   const modelId = typeof body.modelId === "string" ? body.modelId : undefined;
   const key = typeof body.key === "string" ? body.key : undefined;
   const id = c.req.param("id");
+  const server = isOwnServer(id) ? readServerRequest(body) : undefined;
+  if (isOwnServer(id) && !server?.model) return c.json({ error: "Expected a server address and a model." }, 400);
   const current = providerChange(id);
   const state = user(uid);
-  if (key) clearModelDisclosureRules(uid, id);
+  const moved = Boolean(server?.address && server.address !== connectedServer(id)?.address);
+  if (key || moved) clearModelDisclosureRules(uid, id);
   const selected = permissionRevision(state.settings);
   const stillCurrent = () => current() && user(uid) === state && permissionRevision(state.settings) === selected;
   await commitSignedBrokerAction(c);
-  const result = await verifyProvider(id, modelId, key);
+  const result = await verifyProvider(id, server?.model?.id ?? modelId, key, server?.address);
   if (result.ok && stillCurrent()) await adoptDefaultModel(id, stillCurrent);
   return c.json({ result, providers: await listProviders() });
+});
+
+/** Looks at a server of the person's own before anything is saved. The broker reads the address and key from the signed request. */
+providerRoutes.post("/providers/:id/server-models", async (c) => {
+  const id = c.req.param("id");
+  const request = isOwnServer(id) ? readServerRequest(await optionalJsonObject(c)) : undefined;
+  if (!request) return c.json({ error: "Expected a server address." }, 400);
+  await commitSignedBrokerAction(c);
+  return c.json(await listServerModels(id, request.address));
 });
 
 providerRoutes.delete("/providers/:id/key", async (c) => {

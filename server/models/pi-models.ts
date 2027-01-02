@@ -8,6 +8,7 @@ import { BRAND, brandCopy } from "../../shared/brand.ts";
 import { vaultOnlyAuthContext } from "../store/credentials.ts";
 import { APP_VERSION } from "../version.ts";
 import { buildAzureProvider } from "./azure-models.ts";
+import { buildOwnServerProviders } from "./own-servers.ts";
 import { buildOpenRouterProvider } from "./openrouter-models.ts";
 import { buildTrustedRouterProvider } from "./trustedrouter-models.ts";
 
@@ -30,5 +31,6 @@ export function createPiModels(credentials: NonNullable<Parameters<typeof create
   models.setProvider(buildAzureProvider());
   models.setProvider(buildOpenRouterProvider(openRouterSignIn));
   models.setProvider(buildTrustedRouterProvider());
+  for (const provider of buildOwnServerProviders()) models.setProvider(provider);
   return models;
 }

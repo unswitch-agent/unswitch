@@ -1,4 +1,5 @@
 import { BRAND, brandCopy, type Locale } from "@shared/brand";
+import { isOwnServer } from "@shared/own-server-ids";
 import type { ArtifactKind, SourceId } from "@shared/types";
 import { Activity, AudioLines, BarChart3, Box, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, LayoutDashboard, LayoutGrid, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Phone, Plug, Presentation, Send, Server, Shield, ShoppingBag, Sun, Table, UsersRound, Video } from "lucide-react";
 import type { CSSProperties } from "react";
@@ -88,11 +89,12 @@ const PROVIDER: Record<string, { mark: string; hue: string }> = {
   openrouter: { mark: "R", hue: "#4a55a8" },
   trustedrouter: { mark: "TR", hue: "#2f6f8f" },
   local: { mark: "L", hue: "#2a7a4c" },
+  "openai-compatible": { mark: "S", hue: "#5b6472" },
 };
 
 export function ProviderMark({ id, size = "md", className }: { id: string; size?: keyof typeof SIZES; className?: string }) {
   const s = SIZES[size];
-  const p = PROVIDER[id] ?? { mark: id.slice(0, 1).toUpperCase(), hue: "#5d574e" };
+  const p = PROVIDER[isOwnServer(id) ? "openai-compatible" : id] ?? { mark: id.slice(0, 1).toUpperCase(), hue: "#5d574e" };
   return (
     <span
       className={cn("grid shrink-0 place-items-center font-bold", s.box, size === "xs" ? "text-[0.75rem]" : size === "sm" ? "text-sm" : "text-base", className)}

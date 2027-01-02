@@ -403,7 +403,7 @@ export class BrokerServer {
       localLlm: this.localLlm,
       pendingAnswers: this.pendingAnswers,
       getDeviceId: () => this.deviceId(),
-      openrouterZdrFetch: fixtureFetch,
+      openrouterZdrFetch: fixtureFetch, dataDir: this.dataDir,
     });
   }
 

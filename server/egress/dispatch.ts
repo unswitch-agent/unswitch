@@ -440,6 +440,8 @@ export async function dispatchBrowser(
 export function isolatedFetch(dataDir: string, options: {
   authorize: (url: URL) => void; loopback?: boolean; responseLimit?: number; requestLimit?: number;
   timeoutMs?: number; idleTimeoutMs?: number; bridgePool?: boolean; skipProviderPolicy?: boolean; caldav?: true;
+  /** For a server the person runs. Returns the checked addresses to connect to, or throws. It also decides whether http is fine. */
+  ownAddresses?: (url: URL) => Promise<string[]>;
 }): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init);
@@ -453,12 +455,12 @@ export function isolatedFetch(dataDir: string, options: {
     await authorizeProviderSend();
     authorize();
     const local = Boolean(options.loopback && isLoopbackHost(url.hostname));
-    const protocolOk = url.protocol === "https:" || (local && url.protocol === "http:");
+    const protocolOk = url.protocol === "https:" || ((local || options.ownAddresses) && url.protocol === "http:");
     if (url.username || url.password || !protocolOk) throw new Error("Unsupported provider address.");
     const providerDeadline = AbortSignal.timeout(options.timeoutMs ?? 120_000);
     const timeout = AbortSignal.any([request.signal, providerDeadline]);
     const bareHost = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    const addresses = local
+    const addresses = options.ownAddresses ? await options.ownAddresses(url) : local
       ? [bareHost === "::1" ? "::1" : "127.0.0.1"]
       : (await assertSafePublicUrlWithPin(url.href)).addresses.map(a => a.address);
     const body = request.body ? await readBoundedStream(request.body, options.requestLimit ?? 32 * 1024 * 1024) : undefined;

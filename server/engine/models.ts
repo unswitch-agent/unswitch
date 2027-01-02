@@ -20,6 +20,9 @@ import { getBrokerClient } from "../broker/client.ts";
 import { type CompleteOptions, registerModelProvider, type SignInPrompter } from "../core/providers.ts";
 import { explainVerifyFailure, friendlyRunError, sanitizeDiagnosticDetail } from "./errors.ts";
 import { recommendedFasterModel } from "./background-model.ts";
+import { isOwnServer } from "../../shared/own-server-ids.ts";
+import { serverName } from "../../shared/own-server.ts";
+import { connectedModel, connectedServer } from "../models/own-servers.ts";
 import { APP_IDENTITY, createPiModels } from "../models/pi-models.ts";
 import { TRUSTEDROUTER_ZDR_ID } from "../models/trustedrouter-models.ts";
 import {
@@ -149,6 +152,7 @@ function toInfo(model: Model<Api>, note?: string, recommended?: boolean): ModelI
 let liveOpenRouterFreeModels: OpenRouterLiveFreeModel[] = [];
 
 function resolvePiModel(providerId: string, modelId: string, allowFreeFallback = false): Model<Api> | undefined {
+  if (isOwnServer(providerId)) return connectedModel(providerId, modelId);
   const bundled = models.getModel(providerId, modelId);
   if (providerId === "openrouter") {
     const live = liveOpenRouterFreeModels.find((m) => m.id === modelId);
@@ -508,7 +512,8 @@ export function piCompleteOptions(
   const requestedMax = Math.max(1, Math.floor(requestedMaxTokens ?? 1200));
   const lowestReasoning = model.reasoning ? clampThinkingLevel(model, "off") : "off";
   const thinkingActive = lowestReasoning !== "off";
-  const desiredMax = thinkingActive
+  // Nobody says whether a model on someone's own server thinks first, so it always gets room for that.
+  const desiredMax = thinkingActive || isOwnServer(model.provider)
     ? Math.max(requestedMax + THINKING_RESERVE_TOKENS, MIN_THINKING_TOTAL_TOKENS)
     : requestedMax;
   const maxTokens = Math.max(1, Math.min(model.maxTokens, desiredMax));
@@ -520,7 +525,7 @@ export function piCompleteOptions(
   };
 }
 
-async function completeViaPi(
+export async function completeViaPi(
   providerId: string,
   modelId: string,
   systemPrompt: string,
@@ -530,7 +535,8 @@ async function completeViaPi(
   await ensureSignedIn(providerId);
   const model = resolvePiModel(providerId, modelId, true);
   if (!model) throw new Error(`Unknown model: ${providerId}/${modelId}`);
-  const providerName = models.getProvider(providerId)?.name ?? PROVIDER_COPY.find((p) => p.id === providerId)?.name ?? providerId;
+  const own = connectedServer(providerId);
+  const providerName = (own && serverName(own.address)) ?? models.getProvider(providerId)?.name ?? PROVIDER_COPY.find((p) => p.id === providerId)?.name ?? providerId;
   const userContent = options?.images?.length
     ? [
         { type: "text" as const, text: prompt },
@@ -541,7 +547,7 @@ async function completeViaPi(
       ]
     : prompt;
   const callOptions = piCompleteOptions(model, options?.maxTokens);
-  const timeoutMs = options?.signal ? 90_000 : 60_000;
+  const timeoutMs = isOwnServer(providerId) ? 300_000 : options?.signal ? 90_000 : 60_000;
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const requestSignal = options?.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
 

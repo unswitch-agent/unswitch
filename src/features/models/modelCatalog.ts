@@ -1,12 +1,13 @@
+import { isOwnServer } from "@shared/own-server-ids";
 import type { ModelInfo, ModelRef, ProviderInfo } from "@shared/types";
 
 /**
  * Providers whose `/providers/:id/models` endpoint enumerates the full cloud catalog
  * rather than installed/local-only runtime options. On Azure only the models someone has deployed
- * can answer, and those are already in `models`.
+ * can answer, and those are already in `models`. The same goes for what a server of someone's own listed.
  */
 export function providerHasFullCatalog(provider: Pick<ProviderInfo, "id" | "localOnly">): boolean {
-  return provider.id !== "local" && provider.id !== "claude-code" && provider.id !== "azure" && !provider.localOnly;
+  return provider.id !== "local" && provider.id !== "claude-code" && provider.id !== "azure" && !isOwnServer(provider.id) && !provider.localOnly;
 }
 
 /**

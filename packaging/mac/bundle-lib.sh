@@ -90,6 +90,8 @@ write_mac_info_plist() {
 	<string>Unswitch uses Input Monitoring for the Right Option Fast-Forward hotkey, hardware Escape abort during Computer Use, and optional on-device ghost-text completions.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Unswitch uses Automation only to bring an existing Unswitch browser window to the front when you click the Unswitch icon instead of opening a duplicate window.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Unswitch connects to model servers that you add by their address, on computers in your network.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

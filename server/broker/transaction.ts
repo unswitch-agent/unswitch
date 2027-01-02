@@ -23,6 +23,7 @@ import type { EventReview } from "../../shared/event-review.ts";
 import { EventReviews, isCalendar } from "./event-review.ts";
 import { READ_CHARS } from "./hosted-event-review.ts";
 import { AzureSetups } from "./azure-setup.ts";
+import { OwnServers } from "./own-servers.ts";
 import { BrokerGrants } from "./grants.ts";
 import { PreparedConnectorRequests } from "./connector-requests.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
@@ -100,9 +101,11 @@ function withoutFiles(params: Record<string, unknown>, vault: EncryptedVaultStor
 export class TransactionReview {
   readonly grants: BrokerGrants;
   readonly azure: AzureSetups;
+  readonly servers: OwnServers;
   constructor(private readonly host: Pick<HostPermissions, "confirmTransaction" | "revision">, private readonly vault: EncryptedVaultStore, ui: PermissionUI) {
     this.grants = new BrokerGrants(vault, host, ui);
     this.azure = new AzureSetups(vault);
+    this.servers = new OwnServers(vault);
   }
 
   inspect(data: unknown) {

@@ -1,5 +1,5 @@
 import type { TileRefresh } from "@unswitch/cards/tiles";
-import type { AzureSetup } from "../../shared/azure.ts";
+import type { ServerRequest } from "../../shared/own-server.ts";
 import type { ScheduledReadChoice } from "../../shared/scheduled-connectors.ts";
 import type { DispatchChoice, DispatchPermission, DispatchPermissions } from "../../shared/dispatch-permissions.ts";
 import type { SensitiveChange } from "../../shared/sensitive-changes.ts";
@@ -77,7 +77,7 @@ import type {
   Settings,
   SetupState,
   SignInState,
-  VerifyResult,
+  ServerModels, VerifyRequest, VerifyResult,
 } from "../../shared/types.ts";
 import type { AccountPage, NothingNew, PageAccount, Pages, SeenOn, TaskChanged, TaskPlace, TasksPage } from "../../shared/pages.ts";
 import type { NewTileInput, SavedTile, TilePatch } from "../../shared/tiles.ts";
@@ -521,8 +521,8 @@ export const api = {
   putPersonality: (p: Personality) => apiRequest<Personality>("PUT", "/personality", p),
 
   providers: () => apiRequest<ProviderInfo[]>("GET", "/providers"),
-  verify: (providerId: string, body: { key?: string; modelId?: string; azure?: AzureSetup }) =>
-    apiRequest<{ result: VerifyResult; providers: ProviderInfo[] }>("POST", `/providers/${encodeURIComponent(providerId)}/verify`, body),
+  verify: (providerId: string, body: VerifyRequest) => apiRequest<{ result: VerifyResult; providers: ProviderInfo[] }>("POST", `/providers/${encodeURIComponent(providerId)}/verify`, body),
+  serverModels: (providerId: string, body: Omit<ServerRequest, "model">) => apiRequest<ServerModels>("POST", `/providers/${encodeURIComponent(providerId)}/server-models`, body),
   removeKey: (providerId: string) => apiRequest<{ providers: ProviderInfo[]; settings: Settings }>("DELETE", `/providers/${encodeURIComponent(providerId)}/key`),
   signInStart: (providerId: string) => apiRequest<SignInState>("POST", `/providers/${encodeURIComponent(providerId)}/signin`),
   signInStatus: (providerId: string) => apiRequest<SignInState>("GET", `/providers/${encodeURIComponent(providerId)}/signin`),

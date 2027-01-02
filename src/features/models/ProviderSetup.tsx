@@ -1,3 +1,4 @@
+import { isOwnServer } from "@shared/own-server-ids";
 import type { ModelInfo, VerifyResult } from "@shared/types";
 import { ArrowLeft, CircleAlert, CircleCheck, ExternalLink, KeyRound, LogIn, Search, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { RadioGroup } from "radix-ui";
@@ -12,6 +13,7 @@ import { safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
 import { findProviderGroup, type ProviderGroup } from "./ProviderList";
 import { LocalModelSetup } from "./LocalModelSetup";
+import { OwnServerSetup } from "./OwnServerSetup";
 import { SignInFlow } from "./SignInFlow";
 
 type Phase = { name: "idle" } | { name: "verifying" } | { name: "failed"; result: VerifyResult } | { name: "ready"; model: ModelInfo };
@@ -269,7 +271,7 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
         <Notice
           className="mt-4"
           icon={<ShieldCheck className="size-4" aria-hidden />}
-          title={group.id === "local" ? t("models.privacy.localTitle") : t(isAzure ? "models.azure.privacyTitle" : "models.privacy.openrouterTitle")}
+          title={group.id === "local" ? t("models.privacy.localTitle") : t(isAzure ? "models.azure.privacyTitle" : isOwnServer(provider.id) ? "models.server.privacyTitle" : "models.privacy.openrouterTitle")}
         >
           <p>{provider.id === "openrouter" ? t("models.privacy.openrouter") : group.id === "local" ? t("models.privacy.local") : group.privacyNote}</p>
           {(() => {
@@ -292,6 +294,8 @@ export function ProviderSetup({ providerId, onBack, onDone }: { providerId: stri
 
       {group.id === "local" ? (
         <LocalModelSetup onDone={onDone} />
+      ) : isOwnServer(provider.id) ? (
+        <OwnServerSetup key={provider.id} provider={provider} onDone={onDone} />
       ) : (
         <>
           {showMethodSwitch && (

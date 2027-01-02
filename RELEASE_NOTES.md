@@ -1,5 +1,9 @@
 # Release Notes
 
+## Unreleased
+
+- **Use your own model servers.** Connect anything that speaks OpenAI's Chat Completions format, such as vLLM, llama.cpp, Ollama, LM Studio, or a gateway like AgentGateway. Choose **OpenAI-compatible** under **Settings → Model → Model providers**, enter the address, and pick one of the models the server lists or type its name. A key is optional. You can add up to eight servers, each with its own address, key and permissions, and switch between all their models in a chat. The model must be able to use tools. Plain `http://` works on your own network, and servers on the internet need `https://`.
+
 ## v0.1.35
 
 - **Hosted Browser works on Windows.** It used to stop with "requires hardware virtualization", because WSL leaves that off and the installer didn't add all the tools it needs. Setup and the Unswitch app now take care of both, with nothing to turn on by hand. PCs that have no virtualization inside WSL, such as those with an ARM processor or Windows 10, run the browser too, but it starts and opens pages more slowly. [Isolation is weaker there](SECURITY.md#computers-without-hardware-virtualization).

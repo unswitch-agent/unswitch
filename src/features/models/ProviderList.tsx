@@ -1,3 +1,4 @@
+import { isOwnServer } from "@shared/own-server-ids";
 import type { ProviderInfo, ProviderRoute, ProviderStatus } from "@shared/types";
 import { ChevronRight } from "lucide-react";
 import { ProviderMark } from "@/design/icons";
@@ -21,6 +22,17 @@ const SUBTITLE_KEY: Record<string, MessageKey> = {
 export const providerTitle = (p: ProviderInfo) => TITLE[p.id] ?? p.name;
 
 function localizedProvider(p: ProviderInfo): ProviderInfo {
+  if (isOwnServer(p.id)) {
+    return {
+      ...p,
+      // A connected one goes by its address, so several can be told apart.
+      name: p.server ? p.name : t("models.server.name"),
+      product: t(p.server ? "models.server.name" : "models.server.routeLabel"),
+      tagline: t("models.sub.ownServer"),
+      routes: p.routes.map(r => ({ ...r, label: t("models.server.routeLabel"), detail: t("models.server.route") })),
+      privacyNote: t("models.server.privacy"),
+    };
+  }
   const id = p.id === "mistral" || p.id === "azure" || p.id === "trustedrouter" ? p.id : undefined;
   if (!id) return p;
   return {

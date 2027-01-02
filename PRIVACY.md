@@ -39,6 +39,7 @@ Unswitch sends data straight from your computer to the services below. Each one 
 | Service | What it receives | When |
 | --- | --- | --- |
 | **Cloud AI model** you choose, such as OpenRouter, ChatGPT, Claude, Google Gemini, Mistral, TrustedRouter or your own Azure AI Foundry resource, where Anthropic also processes what you send to Claude | Your messages, instructions, relevant memories, and the files and app content used to answer you | When you chat, or when a task, tile or other feature uses that model |
+| **A model server of your own**, which you add by its address | The same as a cloud AI model. Whoever runs that server, and any gateway or service behind it, can read it | When you chat, or when a task, tile or other feature uses one of its models |
 | **Apps you connect**, such as Dropbox, mail and calendars | Your sign-in, searches, and the changes and messages you make | When you ask, when a task you set up runs, or when a page you turned on updates |
 | **Composio**, for apps connected through it | Your sign-ins to those apps, and the requests and content that pass between them and Unswitch | When you connect or use those apps |
 | **Web search**: DuckDuckGo and Wikipedia | The search text | When the assistant searches the web |
