@@ -14,6 +14,7 @@ if (Test-Path -LiteralPath $commonScript -PathType Leaf) {
 
 $appData = Join-Path $env:LOCALAPPDATA 'Unswitch'
 $binDir = Join-Path $appData 'bin'
+$cliDir = Join-Path $appData 'cli'
 $exePath = Join-Path $binDir 'Unswitch.exe'
 $wslExe = Join-Path $env:SystemRoot 'System32\wsl.exe'
 
@@ -213,7 +214,7 @@ switch ($Command.ToLowerInvariant()) {
     }
     'uninstall' {
         $purge = $Rest -contains '--purge-data'
-        foreach ($dir in @($appData, $binDir, (Join-Path $appData 'launcher-assets'))) {
+        foreach ($dir in @($appData, $binDir, $cliDir, (Join-Path $appData 'launcher-assets'))) {
             if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw 'Unsafe Windows installation path. No files were removed.'
             }
@@ -228,11 +229,11 @@ switch ($Command.ToLowerInvariant()) {
         foreach ($key in @('Run', 'Explorer\StartupApproved\Run')) {
             Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\$key" -Name 'Unswitch' -ErrorAction SilentlyContinue
         }
-        # Remove %LOCALAPPDATA%\Unswitch\bin from User PATH cleanly.
+        # Remove the command from User PATH cleanly. Up to v0.1.35 its folder was bin.
         try {
             $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
             if ($userPath) {
-                $filtered = ($userPath -split ';') | Where-Object { $_ -and ($_.TrimEnd('\') -ine $binDir.TrimEnd('\')) }
+                $filtered = ($userPath -split ';') | Where-Object { $_ -and (@($binDir, $cliDir) -notcontains $_.TrimEnd('\')) }
                 [Environment]::SetEnvironmentVariable('Path', ($filtered -join ';'), 'User')
             }
         } catch {
@@ -241,7 +242,7 @@ switch ($Command.ToLowerInvariant()) {
         foreach ($entry in 'Unswitch.Menu', '*\shell\Unswitch', 'Directory\shell\Unswitch') {
             [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree("Software\Classes\$entry", $false)
         }
-        Remove-Item -LiteralPath $binDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $binDir, $cliDir -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $appData 'launcher-assets') -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $appData 'install-icon.ps1') -Force -ErrorAction SilentlyContinue
         Write-Host "Removed Unswitch launcher. Preserved the WSL distribution and Windows unlock keys under $appData."

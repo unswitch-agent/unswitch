@@ -147,7 +147,7 @@ The installed copy runs on the pinned Node.js too, also with `--from-source`.
 
 **Everyday commands:**
 - **Launch:** Click the **Unswitch** app icon (`/Applications/Unswitch.app` or `~/Applications/Unswitch.app` on macOS, App Launcher on Linux, Start Menu / Desktop on Windows) or run `unswitch`.
-- **Update:** Run `unswitch update` (or re-run the install command). Both keep the current and the previous version and remove older ones.
+- **Update:** Run `unswitch update` (or re-run the install command). On Windows you can also use **Settings → Help → Check for updates**, or right-click the Unswitch icon in the tray. Both keep the current and the previous version and remove older ones.
 - **Uninstall:** Run `unswitch uninstall` to remove the app, CLI, runtime, and macOS Privacy & Security permissions while keeping your chats and settings — or `unswitch uninstall --purge-data` to confirm deletion of the encrypted profile and its internal backups. System key slots, separate backups and external files remain. Files of your own in the installation folder, and other installations, stay too.
 
 ### Prepare for your first meeting

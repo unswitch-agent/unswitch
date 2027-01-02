@@ -1,4 +1,4 @@
-// System integration routes (start at login and manual update check).
+// System integration routes (start at login, manual update check and, on Windows, installing the update).
 
 import { Hono } from "hono";
 import type { AutostartStatus } from "../../shared/types.ts";
@@ -36,5 +36,14 @@ systemRoutes.post("/system/check-update", async (c) => {
     return c.json(result);
   } catch (err) {
     return c.json({ error: plainError(err, "Could not check for updates.") }, 502);
+  }
+});
+
+/** The broker asks on this computer before the Windows launcher installs anything. */
+systemRoutes.post("/system/install-update", async (c) => {
+  try {
+    return c.json(await getBrokerClient().call("system.installUpdate"));
+  } catch (err) {
+    return c.json({ error: plainError(err, "Could not install the update.") }, 400);
   }
 });

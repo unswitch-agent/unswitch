@@ -203,6 +203,8 @@ export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
   updateAvailable: boolean;
+  /** The Windows launcher can install it from Settings. Elsewhere, `unswitch update` does. */
+  canInstall?: boolean;
   releaseUrl: string;
   checkedAt: string;
 }

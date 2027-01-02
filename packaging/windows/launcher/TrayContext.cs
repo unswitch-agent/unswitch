@@ -380,6 +380,7 @@ namespace UnswitchLauncher
                     },
                     delegate(string logMsg) { NoteLog("[win-bridge] " + logMsg); }
                 );
+                bridge.InstallUpdate = delegate(string version) { return InstallUpdate(ResolveSystemBinary(@"WindowsPowerShell\v1.0\powershell.exe"), Path.Combine(BinDir, "unswitch.ps1"), version); };
                 winHostBridge = bridge;
 
                 proc.OutputDataReceived += delegate(object s, DataReceivedEventArgs e)
@@ -872,10 +873,10 @@ namespace UnswitchLauncher
                 }) { IsBackground = true }.Start();
             }
 
-            private void InstallUpdate(string psExe, string psScript, string version)
+            private bool InstallUpdate(string psExe, string psScript, string version)
             {
-                if (!Regex.IsMatch(version, @"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")) return;
-                if (Interlocked.CompareExchange(ref updating, 1, 0) != 0) return;
+                if (!Regex.IsMatch(version, @"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")) return false;
+                if (Interlocked.CompareExchange(ref updating, 1, 0) != 0) return false;
                 UpdateStatus(state, "Updating to " + version + "...");
                 try
                 {
@@ -900,12 +901,14 @@ namespace UnswitchLauncher
                         updater.Dispose();
                     };
                     updater.Start();
+                    return true;
                 }
                 catch (Exception ex)
                 {
                     Interlocked.Exchange(ref updating, 0);
                     UpdateStatus(state, state == "running" ? "Running on this computer" : (state == "starting" ? "Starting..." : "Stopped"));
                     MessageBox.Show("Could not start update: " + ex.Message, "Unswitch Updates", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
                 }
             }
 

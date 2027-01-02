@@ -371,6 +371,9 @@ namespace UnswitchLauncher
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             private static extern uint RegisterClipboardFormat(string lpszFormat);
 
+            /// <summary>Installs this signed release, the same way as the tray menu. The broker asks on this computer first.</summary>
+            public Func<string, bool> InstallUpdate { get; set; }
+
             public WinHostBridgeHandler(string secret, string appDataDir, Action<string> writeLine, Action<string> log)
             {
                 this.secret = secret;
@@ -686,6 +689,16 @@ namespace UnswitchLauncher
                         if (!args.ContainsKey("enabled") || !(args["enabled"] is bool)) throw new ArgumentException("Invalid startup setting.");
                         SetStartup((bool)args["enabled"]);
                         SendReply(id, true, new Dictionary<string, object> { { "enabled", IsStartupEnabled() } });
+                    }
+                    else if (op == "install_update")
+                    {
+                        string version = args.ContainsKey("version") ? args["version"] as string : null;
+                        if (InstallUpdate == null || string.IsNullOrEmpty(version) || !InstallUpdate(version))
+                        {
+                            SendErrorReply(id, "The update could not start. Another one may already be running.");
+                            return;
+                        }
+                        SendReply(id, true, new Dictionary<string, object> { { "started", true } });
                     }
                     else if (op == "window_opacity")
                     {

@@ -1149,15 +1149,21 @@ export class HostPermissions {
       done();
     }
   }
-  /** Startup is not a stored grant, but its prompt follows the same rules: one at a time, limited, and never answered by automation. */
+  /** Startup and updates are not stored grants, but their prompts follow the same rules: one at a time, limited, and never answered by automation. */
   async confirmAutostart(): Promise<void> {
+    await this.confirmOnce(`Start ${brandCopy().name} in the background each time you log in to this computer?`);
+  }
+  async confirmUpdate(version: string): Promise<void> {
+    await this.confirmOnce(`Install ${brandCopy().name} ${version} now? ${brandCopy().name} restarts when it is done.`);
+  }
+  private async confirmOnce(message: string): Promise<void> {
     if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
     this.changing = true;
     let done!: () => void;
     this.pendingChange = new Promise<void>(resolve => { done = resolve; });
     try {
       await this.invalidate();
-      await this.requestConfirmation(`Start ${brandCopy().name} in the background each time you log in to this computer?`);
+      await this.requestConfirmation(message);
     } finally {
       this.changing = false;
       this.pendingChange = null;

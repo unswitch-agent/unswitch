@@ -41,6 +41,24 @@ Copy-Item -Path (Join-Path $winDir 'common.ps1') -Destination (Join-Path $binDir
 Copy-Item -Path (Join-Path $winDir 'unswitch.ps1') -Destination (Join-Path $binDir 'unswitch.ps1') -Force
 Copy-Item -Path (Join-Path $winDir 'unswitch.cmd') -Destination (Join-Path $binDir 'unswitch.cmd') -Force
 
+# The command that people type has a folder of its own. In bin, Command Prompt would start Unswitch.exe instead, and
+# PowerShell would pick unswitch.ps1, which Windows refuses to run unless scripts were allowed.
+$cliDir = Join-Path $appData 'cli'
+New-Item -ItemType Directory -Path $cliDir -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $cliDir 'unswitch.cmd') -Value '@"%~dp0..\bin\unswitch.cmd" %*' -Encoding ASCII
+
+function Add-CommandFolder([string] $Path) {
+    $parts = @($Path -split ';' | Where-Object { $_ })
+    $kept = @($parts | Where-Object { @($binDir, $cliDir) -notcontains $_.TrimEnd('\') })
+    if ($parts.Count -eq $kept.Count + 1 -and $parts -contains $cliDir) { return $Path }
+    return ($kept + $cliDir) -join ';'
+}
+$userPath = [string][Environment]::GetEnvironmentVariable('Path', 'User')
+$newPath = Add-CommandFolder $userPath
+if ($newPath -cne $userPath) { [Environment]::SetEnvironmentVariable('Path', $newPath, 'User') }
+# Also for the window that runs the setup.
+$env:Path = Add-CommandFolder $env:Path
+
 # Compile Launcher.cs + launcher/*.cs locally with built-in .NET Framework csc.exe
 $exePath = Join-Path $binDir 'Unswitch.exe'
 $launcherCs = Join-Path $winDir 'Launcher.cs'

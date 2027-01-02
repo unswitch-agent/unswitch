@@ -7,7 +7,7 @@ import { Button, Card, Kbd, LinkButton, SectionTitle, SettingRow } from "@/desig
 import { api } from "@/lib/api";
 import { modKey } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
-import { useApp } from "@/lib/store";
+import { attempt, useApp } from "@/lib/store";
 import { Section } from "./SectionFrame";
 
 function Keys({ keys, then }: { keys: string[]; then?: string }) {
@@ -30,6 +30,8 @@ export function HelpSection() {
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
 
+  const [installing, setInstalling] = useState<"asking" | "started" | null>(null);
+
   const replay = async () => {
     await useApp.getState().patchSetup({ completed: false, step: "model", modelReady: false });
     navigate("/setup");
@@ -49,6 +51,13 @@ export function HelpSection() {
     }
   };
 
+  const installUpdate = async () => {
+    setInstalling("asking");
+    const found = await attempt(() => api.installUpdate());
+    if (found) setUpdateResult(found);
+    setInstalling(found?.updateAvailable ? "started" : null);
+  };
+
   const shortcuts: { label: string; keys: string[]; afterKey?: string }[] = [
     { label: t("settings.help.scSearch"), keys: [modKey, "K"] },
     { label: t("settings.help.scNewChat"), keys: [modKey, "K"], afterKey: t("settings.help.scNewChatThen") },
@@ -58,11 +67,15 @@ export function HelpSection() {
   ];
 
   const brandName = brandCopy(locale).name;
-  const versionDescription = updateError
+  const versionDescription = installing === "asking"
+    ? t("settings.startup.confirming")
+    : installing && updateResult
+    ? t("settings.help.updateInstalling", { version: updateResult.latestVersion })
+    : updateError
     ? updateError
     : updateResult
       ? updateResult.updateAvailable
-        ? t("settings.help.updateAvailable", { version: updateResult.latestVersion })
+        ? t(updateResult.canInstall ? "settings.help.updateReady" : "settings.help.updateAvailable", { version: updateResult.latestVersion })
         : t("settings.help.upToDate", { version: updateResult.currentVersion })
       : t("settings.help.builtOn", { version: runtime?.piVersion ?? t("common.unknown") });
 
@@ -95,9 +108,15 @@ export function HelpSection() {
           }
           description={versionDescription}
         >
-          <Button onClick={() => void handleCheckUpdate()} disabled={checkingUpdate}>
-            {checkingUpdate ? t("settings.help.checkingUpdate") : t("settings.help.checkUpdate")}
-          </Button>
+          {updateResult?.updateAvailable && updateResult.canInstall ? (
+            <Button onClick={() => void installUpdate()} disabled={installing === "asking"}>
+              {t("settings.help.installUpdate")}
+            </Button>
+          ) : (
+            <Button onClick={() => void handleCheckUpdate()} disabled={checkingUpdate}>
+              {checkingUpdate ? t("settings.help.checkingUpdate") : t("settings.help.checkUpdate")}
+            </Button>
+          )}
         </SettingRow>
         <SettingRow title={t("settings.help.openSourceTitle")} description={t("settings.help.openSourceDesc")}>
           {BRAND.issuesUrl && (
