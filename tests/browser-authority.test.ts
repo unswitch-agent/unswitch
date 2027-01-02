@@ -249,7 +249,7 @@ function installedImage(t: TestContext) {
   fs.mkdirSync(file("image"), { recursive: true });
   for (const [name, data] of Object.entries(assets)) fs.writeFileSync(file("image/" + name), data);
   fs.writeFileSync(file("image/manifest.json"), manifest);
-  fs.writeFileSync(file("release.json"), JSON.stringify({ version: 11, platform: process.platform, arch: process.arch,
+  fs.writeFileSync(file("release.json"), JSON.stringify({ version: 12, platform: process.platform, arch: process.arch,
     chromiumVersion: "145.0.0.0", sums: { "image/manifest.json": sha256(manifest),
       ...Object.fromEntries(Object.entries(assets).map(([name, data]) => ["image/" + name, sha256(data)])) } }));
   const reads = { count: 0 };
@@ -292,13 +292,13 @@ describe("Hosted Browser vault", () => {
 
   it("reads an installed image again only when one of its files changed, and never trusts a failed check", t => {
     const { authority, file, rootfs, reads } = installedImage(t);
-    for (let i = 0; i < 3; i++) assert.equal(authority.status().image.version, 11);
+    for (let i = 0; i < 3; i++) assert.equal(authority.status().image.version, 12);
     assert.equal(reads.count, 1);
     for (const [i, name] of ["release.json", "image/manifest.json", "image/vmlinuz-virt", "image/rootfs.ext4"].entries()) {
       const copy = file(name) + ".copy";
       fs.copyFileSync(file(name), copy);
       fs.renameSync(copy, file(name));
-      for (let n = 0; n < 2; n++) assert.equal(authority.status().image.version, 11);
+      for (let n = 0; n < 2; n++) assert.equal(authority.status().image.version, 12);
       assert.equal(reads.count, i + 2, name + " was replaced with the same content");
     }
     // Same size and same modification time.
@@ -313,19 +313,19 @@ describe("Hosted Browser vault", () => {
       assert.equal(reads.count, 5 + n, "a failed check is repeated");
     }
     fs.writeFileSync(file("image/rootfs.ext4"), rootfs);
-    assert.equal(authority.status().image.version, 11);
+    assert.equal(authority.status().image.version, 12);
   });
 
   it("checks the whole image once more for a launch while the broker keeps running", async t => {
     const { authority, dir, file, rootfs, reads } = installedImage(t);
-    assert.equal(authority.status().image.version, 11);
+    assert.equal(authority.status().image.version, 12);
     let turns = 0;
     const timer = setInterval(() => { turns++; }, 0);
     await verifyImageForLaunch(dir);
     clearInterval(timer);
     assert.ok(turns > 0, "other work ran during the check");
     assert.equal(reads.count, 2, "a launch does not rely on the earlier result");
-    assert.equal(authority.status().image.version, 11);
+    assert.equal(authority.status().image.version, 12);
     assert.equal(reads.count, 2, "the status reuses the launch check");
 
     const changing = verifyImageForLaunch(dir);

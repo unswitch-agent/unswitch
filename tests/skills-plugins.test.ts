@@ -310,10 +310,10 @@ Nope.
 
     const summary = activeSkillCategorySummary(LOCAL_USER);
     assert.equal(summary.totalSkills, 62);
-    assert.equal(summary.totalDiscoverablePlugins, 2);
+    assert.equal(summary.totalDiscoverablePlugins, 3);
     assert.equal(summary.lines.length, 14);
     const pluginsLine = summary.lines.find((line) => line.includes("[plugins]"));
-    assert.ok(pluginsLine?.includes("Podcast") && pluginsLine?.includes("Visuals"), `plugins summary should list Podcast and Visuals: ${pluginsLine}`);
+    assert.ok(pluginsLine?.includes("Podcast") && pluginsLine?.includes("Visuals") && pluginsLine?.includes("Hosted Browser"), `plugins summary should list Podcast, Visuals and Hosted Browser: ${pluginsLine}`);
     const docsLine = summary.lines.find((line) => line.includes("[documents]"));
     assert.ok(docsLine?.includes("Theme factory"), `documents summary should list Theme factory directly: ${docsLine}`);
     assert.ok(docsLine?.includes("PowerPoint presentations (.pptx)"), `documents summary should list PowerPoint skill: ${docsLine}`);

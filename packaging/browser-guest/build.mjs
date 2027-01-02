@@ -200,7 +200,7 @@ try {
   }
 
   const release = {
-    version: 11,
+    version: 12,
     platform: process.platform,
     arch: process.arch,
     revision,

@@ -1576,7 +1576,7 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export DEBIAN_FRONTEND=noninteractive
 qemu_pkg="$1"
 apt-get update
-apt-get install -y --no-install-recommends "$qemu_pkg" ipxe-qemu qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps lz4 cpio e2fsprogs patch build-essential pkg-config
+apt-get install -y --no-install-recommends "$qemu_pkg" ipxe-qemu qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps lz4 cpio e2fsprogs kmod patch build-essential pkg-config
 rm -rf /var/lib/apt/lists/*
 if ! id -u unswitch >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash unswitch
@@ -1678,6 +1678,27 @@ test -c /dev/fuse
         Invoke-WslScript -User 'root' -Script $privateTools -ErrorMessage 'Encrypted tool storage unavailable'
     } catch {
         Write-Warning 'Private tools require gocryptfs, fuse3 and /dev/fuse. Repair the WSL installation to enable them.'
+    }
+
+    # Hosted Browser is on by default. It builds its image with these, and the launcher loads
+    # the virtualization modules of the WSL kernel with modprobe.
+    $browserTools = @'
+set -eu
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+export DEBIAN_FRONTEND=noninteractive
+ready() {
+  for tool in mke2fs debugfs lz4 cpio modprobe; do command -v "$tool" >/dev/null 2>&1 || return 1; done
+}
+if ! ready; then
+  apt-get -o Acquire::Retries=1 update
+  apt-get install -y --no-install-recommends --no-remove e2fsprogs lz4 cpio kmod
+fi
+ready
+'@
+    try {
+        Invoke-WslScript -User 'root' -Script $browserTools -ErrorMessage 'Could not prepare Hosted Browser'
+    } catch {
+        Write-Warning 'Hosted Browser needs e2fsprogs, lz4, cpio and kmod in WSL. Run setup again to add them.'
     }
 
     Remove-Item -Path $stageBase -Recurse -Force -ErrorAction SilentlyContinue

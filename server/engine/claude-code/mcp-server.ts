@@ -174,7 +174,7 @@ async function handleRpc(run: ActiveClaudeRun, message: RpcMessage): Promise<obj
         if (outcome.newBrowserSessionActive && await run.onBrowserStart?.(outcome.newBrowserSessionActive, cancel.signal)) {
           return rpcError(id, -32603, "The user switched models.");
         }
-        if (name === "load_tools") notifyRunToolsChanged(run);
+        if (name === "load_tools" || name === "browser_open") notifyRunToolsChanged(run);
         if (run.readyApps) {
           const toolsAdded = session.syncReadyApps(run.readyApps, (app) => notifyPluginsConnectionReady(session.chatId, app));
           if (toolsAdded && run.refreshTools) {

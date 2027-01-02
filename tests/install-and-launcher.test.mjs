@@ -1932,7 +1932,7 @@ sys.exit(rc)
       const folders = ["share/qemu", "lib/ipxe/qemu"].map(name => path.join(dir, name));
       for (const folder of [bin, ...folders]) fs.mkdirSync(folder, { recursive: true });
       const stub = (name, body = "exit 0") => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-      for (const name of ["bwrap", "gocryptfs", "fusermount3", "python3", "secret-tool", "zenity"]) stub(name);
+      for (const name of ["bwrap", "gocryptfs", "fusermount3", "python3", "secret-tool", "zenity", "lz4", "cpio", "mke2fs", "debugfs"]) stub(name);
       stub("id", "echo 1000");
       stub("sudo", 'exec "$@"');
       stub(manager, `echo "${manager} $*" >> "${log}"\n: > "${folders[1]}/efi-virtio.rom"`);
@@ -1942,7 +1942,7 @@ sys.exit(rc)
       }
       if (firmwareIn !== undefined) fs.writeFileSync(path.join(folders[firmwareIn], "efi-virtio.rom"), "synthetic");
       // Tools installed on the computer that runs this test must not change the result.
-      const isolated = functions.replaceAll("/usr/local/bin", bin).replaceAll("/usr/bin", bin);
+      const isolated = functions.replaceAll("/usr/local/bin", bin).replaceAll("/usr/bin", bin).replaceAll(" /usr/sbin /sbin ", ` ${bin} `);
       const script = path.join(dir, "check.sh");
       fs.writeFileSync(script, `set -eu
 PLAT=linux

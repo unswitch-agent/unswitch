@@ -119,7 +119,7 @@ describe("end-to-end API routes integration", () => {
     assert.equal(oura.state, "available");
     assert.ok(browser);
     assert.equal(browser.hasSettings, true);
-    assert.equal(browser.state, "available");
+    assert.equal(browser.state, "ready");
     assert.deepEqual(boot.mcpServers, []);
   });
 

@@ -446,7 +446,7 @@ export function sendGuestCommand<T = Record<string, unknown>>(
 ): Promise<T> {
   if ((scope.stopped || scope.closing) && cmd.op !== "cookie_checkpoint") return Promise.reject(new Error("Hosted browser session is closed."));
   const id = scope.nextCmdId++;
-  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const timeoutMs = (opts.timeoutMs ?? 30_000) * (scope.pace ?? 1);
   return new Promise<T>((resolve, reject) => {
     const cleanup = () => {
       clearTimeout(timer);

@@ -19,6 +19,18 @@ import { LOCAL_USER, user } from "../server/store/db.ts";
 import { emptyJobBudgetUsage } from "../shared/types/jobs.ts";
 
 describe("Phase 4 intelligence: catalog, routing, budget, validators, specialists (R1-R5)", () => {
+  it("keeps the on-by-default browser out of ordinary chats and offers all of it once a page opens", () => {
+    const catalog = new ToolCatalog("Hello");
+    assert.ok(catalog.visible("browser_open"));
+    assert.ok(!catalog.visible("browser_snapshot"));
+    assert.equal(catalog.groupForTool("browser_click"), "hosted_browser");
+    catalog.used("browser_open");
+    assert.ok(catalog.visible("browser_snapshot"));
+    for (const request of ["Log in to the portal", "Clique em continuar no navegador", "Melde dich an und klicke weiter"]) {
+      assert.ok(new ToolCatalog(request).visible("browser_click"), request);
+    }
+  });
+
   it("R1: defers heavy memory/today/archive groups on cloud chat while keeping reachability via load_tools", () => {
     const catalog = new ToolCatalog("Hello");
     assert.equal(catalog.visible("remember"), false);

@@ -16,7 +16,9 @@ export const BROWSER_MANIFEST: BuiltInPluginManifest = {
   version: "0.1.0",
   publisher: BRAND.id,
   requires: [],
-  defaultEnabled: false,
+  defaultEnabled: true,
+  // On for everyone, so the guide stays out of every prompt. The first browser_open and load_skill return it.
+  discoverable: true,
   hasSettings: true,
   about:
     "Hosted Browser encrypts cookies and site data to keep you signed in to approved sites. Manage them in Settings → Browser.",

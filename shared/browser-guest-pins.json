@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "minVersion": 11,
+  "minEmulatedVersion": 12,
   "minChromiumMajor": 130,
   "disabled": false,
   "disabledReason": "",

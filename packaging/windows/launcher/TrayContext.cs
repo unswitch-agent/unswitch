@@ -411,6 +411,8 @@ namespace UnswitchLauncher
                 proc.BeginErrorReadLine();
 
                 new Thread(delegate() { VerifyReadinessLoop(proc); }) { IsBackground = true }.Start();
+                // Hosted Browser works without it, only slower, so the app never waits for it.
+                new Thread(delegate() { Virtualization.Enable(NoteLog); }) { IsBackground = true }.Start();
             }
 
             private string CallLauncherPair(bool mint, out bool hasSessions)

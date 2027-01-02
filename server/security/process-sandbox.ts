@@ -1155,6 +1155,8 @@ export interface GuestSandboxOptions {
   imageDir?: string;
   /** Optional controller entrypoint script (defaults to `<bundle>/controller.mjs`). */
   controllerEntry?: string;
+  /** Tells the browser controller that the processor is emulated, so starting takes longer. */
+  emulated?: boolean;
 }
 
 /** The host side of the run channel may use only its own Unix sockets. */
@@ -1218,7 +1220,7 @@ export function buildGuestBwrapArgs(
   const entry = opts.controllerEntry ?? path.join(bundle, "controller.mjs");
   const imageRoot = opts.imageDir ? path.join(opts.imageDir, "image") : path.join(bundle, "image");
   const daemon = path.join(bundle, "gondolind");
-  const command = monitor ? [daemon] : [node, "--disable-sigusr1", entry];
+  const command = monitor ? [daemon] : [node, "--disable-sigusr1", entry, ...(opts.emulated ? ["emulated"] : [])];
   const exists = (p: string) => (opts.existingPaths ? opts.existingPaths.has(p) : fs.existsSync(p));
   const args = bwrapBaseArgs({ tmpfsTmp: 67108864 });
   const binds = [
@@ -1260,7 +1262,7 @@ export function wrapGuestCommand(
   const entry = opts.controllerEntry ?? path.join(bundle, "controller.mjs");
   const imageRoot = opts.imageDir ? path.join(opts.imageDir, "image") : path.join(bundle, "image");
   const daemon = path.join(bundle, "gondolind");
-  const command = monitor ? [daemon] : [node, "--disable-sigusr1", entry];
+  const command = monitor ? [daemon] : [node, "--disable-sigusr1", entry, ...(opts.emulated ? ["emulated"] : [])];
   const env: Record<string, string> = {
     LANG: "C",
     PATH: "/usr/bin:/bin",

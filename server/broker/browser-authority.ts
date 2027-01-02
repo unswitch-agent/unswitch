@@ -20,7 +20,7 @@ import {
 } from "./browser-actions.ts";
 import { browserAddress, browserToolPolicy, isBrowserPageAction, type BrowserNavigation, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
 import { browserEgressPoolStats, dispatchBrowser } from "../egress/dispatch.ts";
-import { launchBrowserGuest, type BrowserGuestHandle, type BrowserImageStatus } from "../guest/browser-launch.ts";
+import { browserPace, launchBrowserGuest, type BrowserGuestHandle, type BrowserImageStatus } from "../guest/browser-launch.ts";
 import { spawnWrapped, wrapEgressWorkerCommand } from "../security/process-sandbox.ts";
 import { assertPublicHostLiteral } from "../security/ssrf.ts";
 import { attachJsonLineReader } from "../workers/framing.mjs";
@@ -299,12 +299,13 @@ export class BrowserAuthority {
     this.startingPermissions = permissions;
     this.startingOrigins = savedOrigins;
     this.startingImage = image;
-    const startedAt = Date.now();
+    const startedAt = Date.now(), pace = browserPace(image.hardwareAccel.engine);
     try {
       const cookies = new BrowserCookieSession(this.vault);
       const { proxyWorker, guest, readyInfo } = await bootBrowserVmSession({
         dataDir: this.dataDir,
         signal: params.signal,
+        pace,
         spawnProxyWorkerImpl: this.spawnProxyWorkerImpl,
         launchGuestImpl: this.launchGuestImpl,
         onPostBootGuestLine: (g, line) => {
@@ -321,7 +322,7 @@ export class BrowserAuthority {
       });
       const now = Date.now();
       const scope: ActiveScope = {
-        cookies, permissions, image,
+        cookies, permissions, image, pace,
         scopeId: randomUUID(), chatId: params.chatId,
         controllerSessionId: params.controllerSessionId ?? null,
         mode: "agent",

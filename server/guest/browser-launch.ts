@@ -1,5 +1,6 @@
 // Broker-only launcher and hardware-acceleration verifier for disposable Browser Gondolin VMs.
-// Never falls back to software emulation (TCG): requires HVF on Apple Silicon macOS or accessible /dev/kvm on Linux/WSL 2.
+// Uses HVF on Apple Silicon macOS and /dev/kvm on Linux/WSL 2. Where Linux has no usable /dev/kvm (Windows on ARM,
+// Windows 10, a PC inside a VM), QEMU emulates the processor: the same VM in the same OS sandbox, only slower.
 import { execFileSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -23,7 +24,7 @@ const DEFAULT_DEV_BROWSER_IMAGE = fileURLToPath(
 
 export interface BrowserHardwareAccelStatus {
   available: boolean;
-  engine: "hvf" | "kvm" | "none";
+  engine: "hvf" | "kvm" | "tcg" | "none";
   reason?: string;
 }
 
@@ -49,7 +50,7 @@ export interface BrowserGuestHandle {
 
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 
-/** Checks real hardware virtualization support (HVF on Apple Silicon macOS, R/W /dev/kvm on Linux/WSL 2). */
+/** How this computer can run the VM: HVF on Apple Silicon macOS, KVM on Linux/WSL 2 with R/W /dev/kvm, emulation without it. */
 export function checkBrowserHardwareAccel(
   opts: { platform?: string; arch?: string } = {},
 ): BrowserHardwareAccelStatus {
@@ -92,17 +93,13 @@ export function checkBrowserHardwareAccel(
       fs.accessSync("/dev/kvm", fs.constants.R_OK | fs.constants.W_OK);
       return { available: true, engine: "kvm" };
     } catch {
-      return {
-        available: false,
-        engine: "none",
-        reason: "Hosted Browser requires hardware virtualization (/dev/kvm read/write access).",
-      };
+      return { available: true, engine: "tcg" };
     }
   }
   return {
     available: false,
     engine: "none",
-    reason: "Hosted Browser requires macOS (Apple Silicon) or Linux/WSL 2 with KVM.",
+    reason: "Hosted Browser requires macOS (Apple Silicon) or Linux/WSL 2.",
   };
 }
 
@@ -122,6 +119,11 @@ export function resolveBrowserImageDir(dataDir: string): string | null {
   return null;
 }
 
+/** How many times longer than with hardware virtualization each step may take. */
+export function browserPace(engine = checkBrowserHardwareAccel().engine): number {
+  return engine === "tcg" ? 4 : 1;
+}
+
 function parseChromiumMajor(versionText: unknown): number {
   const m = /(\d+)\./.exec(String(versionText ?? ""));
   return m ? Number(m[1]) : 0;
@@ -137,7 +139,7 @@ interface BrowserImageVersion {
  * Verifies browser guest image integrity, minimum image version, minimum safe Chromium version, and emergency disable switch.
  * Yields each file to hash and takes its SHA-256 back, so one set of checks serves both ways of reading.
  */
-function* imageChecks(imageDir: string): Generator<string, BrowserImageVersion, string> {
+function* imageChecks(imageDir: string, emulated = checkBrowserHardwareAccel().engine === "tcg"): Generator<string, BrowserImageVersion, string> {
   if (browserGuestPins.disabled) {
     throw new Error(browserGuestPins.disabledReason || "Hosted Browser image is disabled by security policy.");
   }
@@ -158,7 +160,7 @@ function* imageChecks(imageDir: string): Generator<string, BrowserImageVersion, 
     throw new Error("Browser guest image does not match this host platform.");
   }
   const version = Number(release.version ?? 0);
-  if (!Number.isInteger(version) || version < browserGuestPins.minVersion) {
+  if (!Number.isInteger(version) || version < (emulated ? browserGuestPins.minEmulatedVersion : browserGuestPins.minVersion)) {
     throw new Error("Browser guest image is below the minimum required version.");
   }
   const chromiumVersion = String(release.chromiumVersion ?? "");
@@ -195,6 +197,8 @@ function* imageChecks(imageDir: string): Generator<string, BrowserImageVersion, 
     }
     const assetPath = path.join(realDir, "image", filename);
     if (!fs.lstatSync(assetPath).isFile()) throw new Error(`Missing browser guest asset ${filename}.`);
+    // Without cpio, older builds wrote an empty archive here, and the VM never booted.
+    if (key === "initramfs" && fs.statSync(assetPath).size < 16) throw new Error("Browser guest image cannot boot.");
     const actual = yield assetPath;
     if (checksums[key] !== actual || sums[`image/${filename}`] !== actual) {
       throw new Error(`Browser guest checksum mismatch for ${filename}.`);
@@ -348,6 +352,7 @@ export async function launchBrowserGuest(dataDir: string): Promise<BrowserGuestH
     const controllerSpec = wrapGuestCommand(assets, qemu, controllerDir, false, dataDir, {
       imageDir: realImageDir,
       controllerEntry: realController,
+      emulated: accel.engine === "tcg",
     });
 
     monitor = spawnWrapped(monitorSpec, {

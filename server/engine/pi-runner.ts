@@ -723,7 +723,7 @@ export async function runPiTurn(
             const toolsAdded = session.syncReadyApps(readyApps, (app) => notifyPluginsConnectionReady(chatId, app));
             if (toolsAdded) await ctx.refreshTools();
             busy = false;
-            send({ op: "reply", value: { content, isError, ...(toolsAdded || archiveShown || call.name === "load_tools" ? { tools: definitions() } : {}) } });
+            send({ op: "reply", value: { content, isError, ...(toolsAdded || archiveShown || call.name === "load_tools" || call.name === "browser_open" ? { tools: definitions() } : {}) } });
             armIdle();
             return;
           }

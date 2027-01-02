@@ -129,13 +129,33 @@ The [broker RPC handlers](server/broker/service.ts) provide operations using sto
 
 - [Broker startup](server/broker/main.ts) probes the runtime profile before serving requests. Startup stops if the required isolation engine is unavailable or the probe cannot verify a protected read is denied. Direct startup of `server/index.ts` without the broker is refused. Individual adapters have additional checks at launch. The runtime probe does not exercise every adapter.
 - Linux requires usable Bubblewrap. The Windows installer prepares the managed `Unswitch` WSL 2 distribution for the Linux runtime. Native Windows helpers use the separate host bridge described in section 6.
-- [Guest verification](server/guest/verify-bundle.mjs) checks manifest and asset digests and runtime inputs. Source and packaging checks also cover build inputs and the pinned Gondolin revision. Installed Mac builds use a sealed guest release digest. Packaging and launch checks cover signed helper identities and digests. Each start of the Hosted Browser [checks its whole image](server/guest/browser-launch.ts). Showing its status can reuse the last successful check while no image file has changed. A failed check is never reused. [Developer ID builds](server/security/release-signing.ts) use a pinned Team ID. The [local installer](packaging/mac/install-icon.sh) can reuse a per-user signing identity. Verify signatures and macOS privacy permissions after installation and upgrades. Reusing an identity cannot guarantee that the OS will retain permissions.
+- [Guest verification](server/guest/verify-bundle.mjs) checks manifest and asset digests and runtime inputs. Source and packaging checks also cover build inputs and the pinned Gondolin revision. Installed Mac builds use a sealed guest release digest. Packaging and launch checks cover signed helper identities and digests. Each start of the Hosted Browser [checks its whole image](server/guest/browser-launch.ts). Showing its status can reuse the last successful check while no image file has changed. A failed check is never reused. Computers without hardware virtualization [have weaker isolation](#computers-without-hardware-virtualization). On Windows, the launcher loads the KVM modules of the WSL kernel and opens `/dev/kvm` to every user of the WSL virtual machine, which all distributions share. Only the sandboxed QEMU monitor of a guest gets the device. [Developer ID builds](server/security/release-signing.ts) use a pinned Team ID. The [local installer](packaging/mac/install-icon.sh) can reuse a per-user signing identity. Verify signatures and macOS privacy permissions after installation and upgrades. Reusing an identity cannot guarantee that the OS will retain permissions.
 - Linux passes child options to Bubblewrap through a private pipe, restricts the environment and places an empty directory over the runtime’s vault path. The broker sanitizes terminal escape sequences in runtime output and pauses forwarding during TTY confirmations. Graphical confirmation prefers Wayland. X11-only systems fall back to a terminal unless `UNSWITCH_ALLOW_LINUX_X11_PROMPTS=1` is set. The Ubuntu CI configuration includes isolation checks. Confirm the results for the release being deployed.
 - **Start-up.** The broker starts through `server/boot.mjs`. Provider-key variables are ignored before provider libraries load. The broker reports the names of removed variables. Enter provider and connector credentials in the app. A source checkout may use dotenv for ordinary settings.
 
 The [production UI server](server/broker/trusted-ui.ts) runs in the broker. It serves the built assets and security headers, forwarding API traffic to a private Unix socket. The gateway restricts API responses to data types and strips redirects, executable MIME types and policy headers. Development uses Vite and separate loopback listeners.
 
 The controller can still falsify application data, change future prompts or misuse the access an existing grant permits. A browser signature alone cannot establish that a provider operation matches the user's intent. Check the broker’s exact request in the paired browser before approving. A compromised browser can misrepresent that request. Runtime-only edits to chats and local state remain outside that guarantee.
+
+#### Computers without hardware virtualization
+
+Hosted Browser, Pi, `run_code` and custom stdio MCP servers each run in a virtual machine. On some computers QEMU has to emulate the processor for it, which is slower and isolates less:
+
+- **Windows on ARM, always.** [WSL offers no nested virtualization there](https://github.com/microsoft/WSL/blob/master/src/windows/common/WslCoreConfig.h), and no setting adds it. The same goes for Windows 10.
+- **Any other Windows or Linux PC where `/dev/kvm` is missing or closed**, such as one with virtualization turned off in its firmware or `.wslconfig`, or one that is itself a virtual machine.
+
+A Mac with Apple silicon always uses Apple’s hypervisor for Hosted Browser. Open **Settings → Browser** to check a computer. It shows **No hardware virtualization: slower** when the processor is emulated.
+
+**What is weaker.** QEMU [does not treat flaws in emulation as security bugs](https://github.com/qemu/qemu/blob/master/docs/system/security.rst) and says not to rely on it to isolate a guest. Assume that hostile code which already controls the guest could break out into the QEMU process. For a website, that means it must first get past Chromium’s own sandbox.
+
+**What still holds.** The [Bubblewrap profile](server/security/process-sandbox.ts) around QEMU is the same with and without virtualization. It gives the process no network interface, a read-only view of the guest image and system libraries, and one temporary folder it can write. It does not mount the vault, the profile or shared folders. Web requests still go through the broker’s checks, and approvals still apply.
+
+**What is at risk after a breakout.**
+
+- The running session: pages, typed text and sign-in cookies in that browser, or the files and output of that code run.
+- The Linux kernel, which Bubblewrap shares with the rest of the system. A second flaw there could expose everything that Unswitch can reach on that Linux system or in WSL.
+
+Unswitch uses emulation without asking, and has no setting that refuses it. To avoid this risk in the browser, turn off **Hosted Browser** in **Skills & Plugins**. For untrusted sites or code, use a computer with hardware virtualization.
 
 ### 1. Local-Only Access, One-Time Pairing & Per-Browser Sessions
 

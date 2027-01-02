@@ -3921,6 +3921,7 @@ export const it = {
   "browser.settings.sandboxedSetupNote": "I pacchetti sono verificati crittograficamente dal broker e assemblati in una sandbox offline.",
   "browser.settings.accel": "Virtualizzazione",
   "browser.settings.noAccel": "Senza HVF/KVM",
+  "browser.settings.emulated": "Senza virtualizzazione hardware: più lento",
   "browser.settings.activeTitle": "Sessione VM attiva",
   "browser.metrics.coldStart": "Avvio a freddo",
   "browser.metrics.sandbox": "Sandbox di Chromium",

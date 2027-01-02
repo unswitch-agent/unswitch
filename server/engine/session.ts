@@ -3164,6 +3164,7 @@ export class RunSession {
     const execWaitBefore = this.userWaitMs;
     const execStart = isDesktop ? performance.now() : 0;
     const result: ToolResultInfo = blocked ? { isError: true, localRefusal: true, text: blocked } : await this.execute(callId, toolName, args, signal);
+    if (!blocked) this.toolCatalog?.used(toolName);
     if (isDesktop) {
       const dispatchMs = blocked ? 0 : Math.max(0, performance.now() - execStart - (this.userWaitMs - execWaitBefore));
       recordDesktopStepTiming({

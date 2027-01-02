@@ -15,6 +15,8 @@ const bundleDir = process.env.UNSWITCH_GUEST_BUNDLE;
 const imageDir = process.env.UNSWITCH_BROWSER_IMAGE;
 const scratch = process.env.TMPDIR;
 const qemuPath = process.env.UNSWITCH_QEMU;
+// The broker says so when the processor is emulated. Starting then takes several times as long.
+const emulated = process.argv[2] === "emulated";
 
 if (
   !bundleDir ||
@@ -120,7 +122,7 @@ try {
 
   const created = await Promise.race([
     VM.create({
-      startTimeoutMs: 120_000,
+      startTimeoutMs: emulated ? 300_000 : 120_000,
       native: {
         image,
         remote: true,
@@ -137,8 +139,9 @@ try {
           };
         },
       },
-      sandbox: { vmm: "qemu", qemuPath },
-      cpus: 2,
+      // An emulated ARM processor signs pointers with a slow cipher unless told otherwise.
+      sandbox: { vmm: "qemu", qemuPath, ...(emulated && process.arch === "arm64" ? { cpu: "max,pauth-impdef=on" } : {}) },
+      cpus: emulated ? Math.max(2, Math.min(4, Math.floor(os.availableParallelism() / 2))) : 2,
       // Chromium sizes each tab from the VM. With 2G, a heavy site crashes its tab near 1 GB.
       memory: os.totalmem() >= 15 * 1024 ** 3 ? "4G" : "2G",
       rootfs: { mode: "readonly" },
@@ -225,7 +228,7 @@ try {
       },
       { maxFrameBytes: 8 * 1024 * 1024, onOverflow: stop },
     );
-    browserProc = vm.exec([...launcherCmd, "browser"], {
+    browserProc = vm.exec([...launcherCmd, "browser", ...(emulated ? ["emulated"] : [])], {
       stdin: true,
       stdout: browserStdout,
       stderr: browserStderr,

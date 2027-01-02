@@ -3921,6 +3921,7 @@ export const fr = {
   "browser.settings.sandboxedSetupNote": "Les paquets sont vérifiés par cryptographie puis assemblés dans un bac à sable hors ligne.",
   "browser.settings.accel": "Virtualisation",
   "browser.settings.noAccel": "Sans HVF/KVM",
+  "browser.settings.emulated": "Sans virtualisation matérielle : plus lent",
   "browser.settings.activeTitle": "Session de VM active",
   "browser.metrics.coldStart": "Démarrage à froid",
   "browser.metrics.sandbox": "Bac à sable Chromium",

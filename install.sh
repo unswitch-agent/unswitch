@@ -676,6 +676,7 @@ ensure_dependencies() {
   REQ_MISSING=""
   RUNTIME_MISSING=""
   OPT_MISSING=""
+  BROWSER_MISSING=""
   NEED_RUSTUP_SETUP=0
   NEED_ZIG_SETUP=0
   NEED_XCODE_CLT=0
@@ -719,6 +720,22 @@ ensure_dependencies() {
     if [ ! -x /usr/bin/zenity ] && ! command -v zenity >/dev/null 2>&1; then
       RUNTIME_MISSING="$(join_label "$RUNTIME_MISSING" "zenity")"
       add_dep_pkgs zenity
+    fi
+  fi
+
+  # Hosted Browser is on by default and builds its image with these. Everything else works without them.
+  if [ "$need_guest_build" -ne 1 ]; then
+    if ! command -v lz4 >/dev/null 2>&1; then
+      BROWSER_MISSING="$(join_label "$BROWSER_MISSING" "lz4")"
+      add_dep_pkgs lz4
+    fi
+    if ! command -v cpio >/dev/null 2>&1; then
+      BROWSER_MISSING="$(join_label "$BROWSER_MISSING" "cpio")"
+      add_dep_pkgs cpio
+    fi
+    if ! has_e2fsprogs; then
+      BROWSER_MISSING="$(join_label "$BROWSER_MISSING" "e2fsprogs")"
+      add_dep_pkgs e2fsprogs
     fi
   fi
 
@@ -812,7 +829,7 @@ ensure_dependencies() {
     fi
   fi
 
-  if [ -z "$REQ_MISSING" ] && [ -z "$RUNTIME_MISSING" ] && [ -z "$OPT_MISSING" ]; then
+  if [ -z "$REQ_MISSING" ] && [ -z "$RUNTIME_MISSING" ] && [ -z "$OPT_MISSING" ] && [ -z "$BROWSER_MISSING" ]; then
     return 0
   fi
 
@@ -835,6 +852,7 @@ ensure_dependencies() {
   [ -n "$REQ_MISSING" ] && echo "  Required build tools:  $REQ_MISSING" >&2
   [ -n "$RUNTIME_MISSING" ] && echo "  Linux runtime tools:   $RUNTIME_MISSING" >&2
   [ -n "$OPT_MISSING" ] && echo "  Optional helper tools: $OPT_MISSING (local privacy check & offline models)" >&2
+  [ -n "$BROWSER_MISSING" ] && echo "  Hosted Browser tools:  $BROWSER_MISSING" >&2
 
   if [ "$has_actions" -eq 1 ]; then
     echo "" >&2

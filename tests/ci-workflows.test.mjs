@@ -666,7 +666,7 @@ test("a test that can leave itself out is required in a job that has what it nee
   const listed = job => REQUIRED_TESTS.filter(test => test.job === job).map(test => test.file).sort();
   // A test that asks for Chrome or the browser image skips without it. A new one must join the list.
   const asks = pattern => files.filter(file => file !== "tests/ci-workflows.test.mjs" && pattern.test(readFileSync(file, "utf8")));
-  assert.deepEqual(listed("browser-linux"), asks(/\bgetBrowserImageStatus\(/));
+  assert.deepEqual([...listed("browser-linux"), ...listed("wsl-arm")].sort(), asks(/\bgetBrowserImageStatus\(/));
   assert.deepEqual(listed("static-analysis"), asks(/process\.env\.UNSWITCH_TEST_CHROME\b/));
   assert.equal(new Set(REQUIRED_TESTS.map(test => test.name)).size, REQUIRED_TESTS.length);
   for (const { file, name } of REQUIRED_TESTS) assert.ok(readFileSync(file, "utf8").includes(JSON.stringify(name)), name);
@@ -677,7 +677,7 @@ test("a test that can leave itself out is required in a job that has what it nee
     const step = jobs[job].steps.find(item => item.run === command);
     assert.ok(step && !step.if && !step["continue-on-error"], job);
   }
-  assert.deepEqual([...new Set(REQUIRED_TESTS.map(test => test.job))].sort(), ["browser-linux", "static-analysis"]);
+  assert.deepEqual([...new Set(REQUIRED_TESTS.map(test => test.job))].sort(), ["browser-linux", "static-analysis", "wsl-arm"]);
 });
 
 test("the browser session job tests an image that its files build, and only main saves one, after it passed", { skip: process.platform === "win32" }, t => {
@@ -779,7 +779,12 @@ test("one job starts the guest inside the Windows ARM64 image on an ARM machine,
   const published = workflow("release").jobs["build-platform"].steps.at(-1);
   assert.equal(published.with.name, "release-${{ matrix.plat }}-${{ matrix.arch }}");
   assert.equal(boot.run, "node scripts/smoke-wsl-image.mjs " + download.with.path);
-  assert.ok(!boot.if && !boot["continue-on-error"] && job.steps.at(-1) === boot);
+  assert.ok(!boot.if && !boot["continue-on-error"]);
+  // Then the browser, on the emulated processor that those PCs get too. A release publishes what main has tested.
+  const browser = job.steps.at(-1);
+  assert.equal(browser.run, "npm run check:required -- wsl-arm");
+  assert.equal(browser.if, "${{ !inputs.release }}");
+  assert.ok(!browser["continue-on-error"] && job.steps.indexOf(boot) < job.steps.indexOf(browser));
 
   // Artifact names say nothing about the architecture, so a second Linux build in the same run must keep its own.
   assert.equal(build.with.upload, false);
