@@ -63,10 +63,10 @@ export function observerFeaturesForAction(
   desktop: boolean,
 ): ObserverFeatureAccess {
   const isRun = action === "run";
-  const anyDesktop = desktop || policy.prompt || policy.ghost || policy.clicks === true;
+  const anyDesktop = desktop || policy.prompt || policy.ghost;
   return {
     screen: (isRun && policy.prompt) || ((action === "screen-recording" || action === "setup-prompts") && (policy.prompt || desktop)),
-    typing: (isRun && (policy.typed || policy.ghost || policy.prompt || policy.clicks === true)) || ((action === "input-monitoring" || action === "setup-prompts") && anyDesktop),
+    typing: (isRun && (policy.typed || policy.ghost || policy.prompt)) || ((action === "input-monitoring" || action === "setup-prompts") && anyDesktop),
     clipboard: isRun && policy.prompt,
     desktop: isRun && desktop,
   };
@@ -695,7 +695,7 @@ export class BrokerSpawner {
         const revision = hostPermissions.observerRevision;
         const policy = hostPermissions.observerPolicy;
         const desktopEnabled = hostPermissions.desktopEnabled;
-        if (!desktopEnabled && !policy.prompt && !policy.ghost && !policy.clicks) {
+        if (!desktopEnabled && !policy.prompt && !policy.ghost) {
           throw new Error("Enable the native feature in trusted Settings first.");
         }
         if (profile.action !== "run" && profile.action !== "status") {
@@ -720,7 +720,7 @@ export class BrokerSpawner {
         if (
           hostPermissions.observerRevision !== revision ||
           currentDesktop !== desktopEnabled ||
-          (!currentDesktop && !currentPolicy.prompt && !currentPolicy.ghost && !currentPolicy.clicks)
+          (!currentDesktop && !currentPolicy.prompt && !currentPolicy.ghost)
         ) {
           throw new Error("Native permissions changed during startup.");
         }

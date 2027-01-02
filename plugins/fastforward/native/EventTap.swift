@@ -10,7 +10,6 @@ final class TapState: @unchecked Sendable {
     private let lock = NSLock()
 
     private var _ghostVisible = false
-    private var _nextClickCount = 0
     private var _hotkeyMode = "right-option"
     private var _paused = false
     private var _computerUseActive = false
@@ -45,12 +44,6 @@ final class TapState: @unchecked Sendable {
     var ghostVisible: Bool {
         get { lock.withLock { _ghostVisible } }
         set { lock.withLock { _ghostVisible = newValue } }
-    }
-
-    /** How many numbered next-click hints are on screen. */
-    var nextClickCount: Int {
-        get { lock.withLock { _nextClickCount } }
-        set { lock.withLock { _nextClickCount = newValue } }
     }
 
     var hotkeyMode: String {
@@ -235,7 +228,6 @@ final class EventTap: @unchecked Sendable {
     var onKeystroke: ((UInt16, CGEventFlags) -> Void)?
     var onMouseClick: ((CGPoint) -> Void)?
     var onClipboardShortcut: ((Int) -> Void)?
-    var onNextClick: ((Int) -> Void)?
 
     enum TapMode: String {
         case inactive
@@ -567,17 +559,6 @@ final class EventTap: @unchecked Sendable {
                     return nil
                 }
                 return Unmanaged.passUnretained(event)
-            }
-
-            // Right Option + 1...5 presses a numbered next-click hint. Only a physical key counts.
-            if let number = NextClicks.number(for: keyCode, flags: flags), isHardwareInput, ctx.tapMode == .active,
-               number <= TapState.shared.nextClickCount {
-                ctx.otherKeyDuringOption = true
-                ctx.swallowedKeyUps.insert(keyCode)
-                if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-                    DispatchQueue.main.async { [weak self] in self?.onNextClick?(number) }
-                }
-                return nil
             }
 
             // Alternate hotkey mode: Option + Shift + F (keyCode 3).

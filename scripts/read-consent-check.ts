@@ -17,7 +17,7 @@ const pluginFamilies = {
   shop: "commerce",
   garmin: "health", oura: "health",
   "hosted-apps": "own-data",
-  fastforward: "desktop", "next-clicks": "desktop", browser: "browser",
+  fastforward: "desktop", browser: "browser",
   music: "generation", podcast: "generation", standup: "generation", visuals: "generation",
 } as const satisfies { [P in PluginId]: P extends ReadPolicyPlugin ? PrivateReader : Exclude<Family, PrivateReader> };
 

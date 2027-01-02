@@ -32,6 +32,7 @@ import { unlockProfile } from "../store/profile.ts";
 import { prepareChildVolumes } from "./child-volumes.ts";
 import { hostOptions } from "./storage-setup.ts";
 import { privateDir, safeRmTree, scrubLogMessage, writePrivate } from "../store/private.ts";
+import { removeRetiredPluginData } from "../store/retired-plugins.ts";
 import { APP_VERSION } from "../version.ts";
 import { pickEnv } from "./child-env.ts";
 import { setHostPromptHooks } from "./host-permissions.ts";
@@ -189,6 +190,7 @@ export async function runBrokerSupervisor(): Promise<void> {
     profile = await unlockProfile(dataDir,hostOptions(dataDir,stdinMasterKey,winHostBridge));
     volumes = prepareChildVolumes(dataDir,profile.volumeKey);
     profile.volumeKey.fill(0);
+    removeRetiredPluginData(dataDir);
   } catch (error) {
     if (runtimeTmp) safeRmTree(runtimeTmp);
     if (error instanceof OlderProfileError) {

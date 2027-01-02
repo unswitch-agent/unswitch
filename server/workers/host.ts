@@ -137,13 +137,6 @@ export class WorkerHost {
     rmSync(this.opts.markerFile, { force: true });
   }
 
-  /** Stops the worker and deletes its downloaded models. */
-  removeModels(): void {
-    this.stop();
-    this.clearMarker();
-    for (const id of this.opts.modelIds) rmSync(join(this.opts.modelsDir, id), { recursive: true, force: true });
-  }
-
   markOnDisk(configKey = this.opts.configKey): void {
     privateDir(this.opts.modelsDir);
     writePrivate(this.opts.markerFile, JSON.stringify({ config: configKey, at: new Date().toISOString() }));

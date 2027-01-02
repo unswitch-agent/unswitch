@@ -16,7 +16,6 @@ import { openBudgetPlugin } from "./openbudget/server.ts";
 import { shopPlugin } from "./shop/server.ts";
 import { podcastPlugin } from "./podcast/server.ts";
 import { standupPlugin } from "./standup/server.ts";
-import { nextClicksPlugin } from "./next-clicks/server.ts";
 import { visualsPlugin } from "./visuals/server.ts";
 
 export const SERVER_PLUGINS = {
@@ -33,7 +32,6 @@ export const SERVER_PLUGINS = {
   telebee: telebeeServerPlugin,
   openbudget: openBudgetPlugin,
   shop: shopPlugin,
-  "next-clicks": nextClicksPlugin,
   "hosted-apps": hostedAppsPlugin,
 } as const satisfies Record<PluginId, BuiltInHarnessPlugin>;
 

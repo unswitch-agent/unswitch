@@ -278,8 +278,8 @@ export async function dispatchDesktopAndPermissionsRpc(
         (!observer ||
           typeof observer !== "object" ||
           Array.isArray(observer) ||
-          Object.keys(observer).some((k) => !["prompt", "typed", "ghost", "clicks", "endpoint"].includes(k)) ||
-          [observer.prompt, observer.typed, observer.ghost, observer.clicks].some((v) => v !== undefined && typeof v !== "boolean") ||
+          Object.keys(observer).some((k) => !["prompt", "typed", "ghost", "endpoint"].includes(k)) ||
+          [observer.prompt, observer.typed, observer.ghost].some((v) => v !== undefined && typeof v !== "boolean") ||
           (observer.endpoint !== undefined && typeof observer.endpoint !== "string"))
       ) {
         throw new Error("Invalid observer permission.");

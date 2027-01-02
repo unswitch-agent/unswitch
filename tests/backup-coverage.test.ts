@@ -138,7 +138,6 @@ const WATCH_FATES: Fates<TriggerDefinition> = {
 const FOLDERS_LEFT_OUT: Record<string, string> = {
   skills: "custom skills are the person's own files. docs/storage-recovery.md says to copy them",
   "broker-private": "keys, permissions and the sign-ins of connections", "child-work": "work of helper processes", "browser-guest": "a downloaded browser", "agent-desktop": "a downloaded helper",
-  fastforward: "recent desktop activity, and the clicks the next-clicks experiment recorded, which expire",
   models: "downloaded models", "memory-index": "made again from memories, notes and files", "device-id": "identifies one installation", run: "sockets of the running app",
 };
 const STATE_FILES = ["state.json", "state.enc"];
