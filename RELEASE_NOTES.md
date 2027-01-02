@@ -1,10 +1,11 @@
 # Release Notes
 
-## Unreleased
+## v0.1.35
 
 - **Hosted Browser works on Windows.** It used to stop with "requires hardware virtualization", because WSL leaves that off and the installer didn't add all the tools it needs. Setup and the Unswitch app now take care of both, with nothing to turn on by hand. PCs that have no virtualization inside WSL, such as those with an ARM processor or Windows 10, run the browser too, but it starts and opens pages more slowly. [Isolation is weaker there](SECURITY.md#computers-without-hardware-virtualization).
 - **Hosted Browser is on from the start.** Unswitch prepares it in the background, which downloads Chromium and uses over 1 GB of disk space. It also turns on with this update if you never chose. Turn it off under **Skills & Plugins**.
 - **No notifications while you are in Unswitch.** They used to appear unless you had the exact page open that they were about. Now a computer or phone shows none while Unswitch is in front on it. The window shows a short message with an **Open** button instead, and keeps it until you are back if you stepped away. In another app you get notifications as before, and your other devices still get theirs.
+- **Apps refresh by themselves (experiment).** Set the times in **App options** or ask the assistant, and the tile on Start stays up to date, even while the app is closed. No model takes part. An app that reads your connections needs them turned on under **Connections → Scheduled task access**.
 - **Next-click hints are gone.** The experiment didn't work well enough. This update deletes the clicks it recorded and the model it downloaded.
 - **More time to sign in.** Most sign-ins in the browser ended after five minutes. If you first had to create an account, the browser could end on "can't reach 127.0.0.1". You now have 30 minutes, for models, mail, calendars and other apps.
 - **Sign-ins on Windows** now come back through ports that Windows does not reserve for itself.
