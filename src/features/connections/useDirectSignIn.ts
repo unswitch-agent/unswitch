@@ -151,9 +151,7 @@ export function useDirectSignIn<Input>(
       setCode("unsent");
     }
   };
-  // Signing in on a phone and copying the code back takes longer.
   const needsCode = Boolean(provider.enterCode) && !isOnHost();
-  useOAuthPolling({ active: selected && Boolean(url), pollOnFocus: true, onPoll: poll, onTimeout: () => fail("connectDialog.timeout"),
-    ...(needsCode ? { timeoutMs: 11 * 60_000 } : {}) });
+  useOAuthPolling({ active: selected && Boolean(url), pollOnFocus: true, onPoll: poll, onTimeout: () => fail("connectDialog.timeout") });
   return { ...availability, opening, url, checkFailed, start, poll, needsCode, code, enterCode };
 }

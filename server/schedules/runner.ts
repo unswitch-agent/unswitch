@@ -15,6 +15,7 @@ import { sanitizeDiagnosticDetail } from "../models/stream-errors.ts";
 import { type RunPhaseSnapshot } from "../engine/session.ts";
 import { hasActiveExtension } from "../core/plugins.ts";
 import { notifyRunCompleted, onChatRetry, onRunCompleted, type RunCompletedInfo, sendMessage, stopRun } from "../engine/run.ts";
+import { permissionRevision } from "../security/permission-revision.ts";
 import { emit, isResetting, newId, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { discardSchedulePermission, refreshScheduleDisclosureOffers } from "./consent.ts";
@@ -167,7 +168,8 @@ export interface TaskWork {
   ready(userId: string, item: string): boolean;
   /** Where the words that the plugin works with came from. */
   evidence(userId: string, item: string): ReturnType<typeof scheduleProvenance>;
-  run(userId: string, item: string, chat: Chat, unattended: boolean): Promise<Pick<RunCompletedInfo, "status" | "error" | "stoppedFor">>;
+  /** `current` is false once the task was changed, turned off or removed, its plugin has nothing to run, or its time is up. Ask it after every wait. */
+  run(userId: string, item: string, chat: Chat, { unattended, current }: { unattended: boolean; current: () => boolean }): Promise<Pick<RunCompletedInfo, "status" | "error" | "stoppedFor">>;
 }
 const taskWork = new Map<string, TaskWork>();
 export function registerTaskWork(pluginId: string, work: TaskWork) { taskWork.set(pluginId, work); }
@@ -264,7 +266,11 @@ export function runScheduledTaskNow(
       const again = before.status === (info.stoppedFor ? "needs-approval" : "error");
       notifyRunCompleted({ userId, chatId: chat.id, ...info, again });
     };
-    withScheduledDispatch(permissionTask(task), !opts.manual, () => work.run(userId, item, chat, !opts.manual))
+    // A run can wait for others before it starts, so what was true at its time may not be when it gets its turn.
+    const revision = permissionRevision(task), until = opts.manual ? Infinity : Date.now() + effectiveTimeoutMs;
+    const current = () => !isResetting() && user(userId).schedules.includes(task) && permissionRevision(task) === revision && task.lastRunChatId === chat.id &&
+      Date.now() < until && !!workOf(userId, task);
+    withScheduledDispatch(permissionTask(task), !opts.manual, () => work.run(userId, item, chat, { unattended: !opts.manual, current }))
       .then(done, (error: unknown) => done({ status: "error", error: sanitizeScheduleError(error) }));
     return { task, chat };
   }

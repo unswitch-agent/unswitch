@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { OAuthCallbackServer, waitForLoopbackSignIn } from "@earendil-works/pi-mcp/oauth";
+import { waitForLoopbackSignIn } from "@earendil-works/pi-mcp/oauth";
 import { DROPBOX_SCOPE } from "../../shared/dropbox.ts";
 import { cleanAlias } from "../../shared/format.ts";
 import { normalizeRecipientEmail } from "../../shared/mail-address.ts";
@@ -9,6 +9,7 @@ import { DROPBOX_PORTS, DROPBOX_PORTS_BUSY } from "../connectors/direct/dropbox-
 import { buildSafeMcpFetch } from "../security/mcp-http.ts";
 import { dropboxRoots, type DropboxRoots } from "./dropbox-api.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
+import { openSignInPort, signInDeadline, untilSaved } from "./sign-in-listener.ts";
 import { endedSignIn, renewalProblem, SignInEnded } from "./token-renewal.ts";
 
 const issuer = "https://www.dropbox.com";
@@ -56,11 +57,11 @@ function checkScopes(raw: unknown) {
 async function listen() {
   for (const port of DROPBOX_PORTS) {
     try {
-      return await OAuthCallbackServer.listen({
-        host: "127.0.0.1", redirectHost: "localhost", port, path: "/dropbox/callback",
+      return await openSignInPort({
+        redirectHost: "localhost", path: "/dropbox/callback",
         renderPage: page => `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
           <title>Dropbox</title><p>${page.ok ? "Return to Unswitch to finish connecting Dropbox." : "Sign-in failed. Return to Unswitch."}</p>`,
-      });
+      }, port);
     } catch (error) {
       // Windows can keep a port for itself and then refuses it with EACCES.
       if (!["EADDRINUSE", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
@@ -212,7 +213,7 @@ export class Dropbox {
     this.cancel();
     const controller = new AbortController();
     this.pending = controller;
-    const deadline = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(params.remote ? 600_000 : 300_000)]);
+    const deadline = signInDeadline(signal, controller.signal);
     try {
       const tokens = await (params.remote ? this.authorizeElsewhere(clientId, emit, deadline) : this.authorize(clientId, emit, deadline));
       // The email only labels the account. Dropbox lets it change, so the account ID is the identity.
@@ -221,8 +222,9 @@ export class Dropbox {
       const roots = dropboxRoots(identity.root_info);
       if (identity.account_id !== tokens.accountId || identity.disabled !== false || !email || !roots) throw failed();
       const id = randomUUID();
-      this.staged = { id, account: { email, alias, dropbox: { ...tokens, ...roots } }, deadline };
-      deadline.addEventListener("abort", () => {
+      const kept = untilSaved(deadline);
+      this.staged = { id, account: { email, alias, dropbox: { ...tokens, ...roots } }, deadline: kept };
+      kept.addEventListener("abort", () => {
         if (this.staged?.id === id) this.staged = undefined;
       }, { once: true });
       return { id };

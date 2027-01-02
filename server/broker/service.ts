@@ -9,7 +9,7 @@ import { isBlockedAppName, isBlockedBundleId, scrubSensitiveText } from "../desk
 import { DisclosureReviewer } from "../disclosure/service.ts";
 import { isolatedFetch } from "../egress/dispatch.ts";
 import { LocalLlmService, type LocalLlmTestServerFactory } from "../local-llm/service.ts";
-import { createPiModels } from "../models/pi-models.ts";
+import { createBrokerModels } from "./openrouter-sign-in.ts";
 import { PINNED_ORIGINS, assertPinnedOrigin } from "../security/http-gateway.ts";
 import { buildTailscaleOrigin } from "../security/lan-address.ts";
 import { EncryptedVaultStore } from "../store/credentials.ts";
@@ -130,7 +130,7 @@ export class BrokerServer {
   private readonly telebee: BrokerTelebee;
   private readonly proxies: ProviderProxies;
   private readonly vault: EncryptedVaultStore;
-  private readonly piModels: ReturnType<typeof createPiModels>;
+  private readonly piModels: ReturnType<typeof createBrokerModels>;
   private readonly sessions: BrowserSessions;
   private readonly isolation: ProcessIsolation;
   private readonly tailscale?: TailscaleHttpsManager;
@@ -374,7 +374,7 @@ export class BrokerServer {
           loopback: Boolean(opts.elevenLabsBaseUrl),
         }),
     });
-    this.piModels = createPiModels(this.vault);
+    this.piModels = createBrokerModels(this.vault);
     this.webPolicy = new BrokerWebPolicyOwner(this.dataDir, this.vault, this.direct, this.reviewer, () => {
       this.signedActions.resetAll();
       this.transactions.reset();

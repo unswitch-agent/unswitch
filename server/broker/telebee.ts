@@ -6,7 +6,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { McpClient, StreamableHttpTransport, type AuthProvider } from "@earendil-works/pi-mcp";
 import {
-  OAuthCallbackServer,
   OAuthError,
   exchangeAuthorizationCode,
   refreshAuthorization,
@@ -50,6 +49,7 @@ import {
   toRestRoute,
 } from "./telebee-transport.ts";
 import { authorizeProviderSend, providerAuthority, withCredentialCheck } from "./provider-authority.ts";
+import { listenForSignIn, signInDeadline } from "./sign-in-listener.ts";
 
 const OAUTH_ISSUER = TELEBEE_ORIGIN + "/";
 const OAUTH_METADATA: AuthorizationServerMetadata = {
@@ -216,7 +216,7 @@ export class BrokerTelebee {
   async start(emitEvent: (event: unknown) => void, signal: AbortSignal): Promise<TelebeeBrokerStatus> {
     this.pending?.controller.abort();
     const controller = new AbortController();
-    const deadline = AbortSignal.any([signal, this.lifetime.signal, controller.signal, AbortSignal.timeout(5 * 60_000)]);
+    const deadline = signInDeadline(signal, this.lifetime.signal, controller.signal);
     const done = this.signInOAuth(emitEvent, deadline);
     this.pending = { controller, done };
     try {
@@ -238,8 +238,7 @@ export class BrokerTelebee {
     check();
     const send = this.enrolledFetch(check, signal);
     const name = brandCopy().name;
-    const callback = await OAuthCallbackServer.listen({
-      host: "127.0.0.1",
+    const callback = await listenForSignIn({
       path: "/telebee/callback",
       renderPage: (page) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
         <title>Telebee · ${name}</title><body style="font:1rem/1.5 system-ui;display:grid;place-items:center;min-height:90vh">

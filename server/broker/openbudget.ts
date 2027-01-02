@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { McpClient, StreamableHttpTransport, type AuthProvider } from "@earendil-works/pi-mcp";
 import {
-  OAuthCallbackServer, OAuthError, exchangeAuthorizationCode, refreshAuthorization, registerClient,
+  OAuthError, exchangeAuthorizationCode, refreshAuthorization, registerClient,
   startAuthorization, waitForLoopbackSignIn, type AuthorizationServerMetadata, type OAuthTokens,
 } from "@earendil-works/pi-mcp/oauth";
 import { BRAND, brandCopy } from "../../shared/brand.ts";
@@ -15,6 +15,7 @@ import type { EncryptedVaultStore } from "../store/credentials.ts";
 import { OPENBUDGET_VAULT_KEY } from "../store/vault-paths.ts";
 import { APP_VERSION } from "../version.ts";
 import { authorizeProviderSend, providerAuthority, withCredentialCheck } from "./provider-authority.ts";
+import { listenForSignIn, signInDeadline } from "./sign-in-listener.ts";
 
 // Pin the resource and endpoints from /.well-known/oauth-protected-resource/mcp and
 // /.well-known/oauth-authorization-server. Never follow a challenge to a different issuer or scope.
@@ -108,7 +109,7 @@ export class BrokerOpenBudget {
   async start(emitEvent: (event: unknown) => void, signal: AbortSignal) {
     this.pending?.controller.abort();
     const controller = new AbortController();
-    const deadline = AbortSignal.any([signal, this.lifetime.signal, controller.signal, AbortSignal.timeout(5 * 60_000)]);
+    const deadline = signInDeadline(signal, this.lifetime.signal, controller.signal);
     const done = this.signIn(emitEvent, deadline);
     this.pending = { controller, done };
     try {
@@ -131,8 +132,8 @@ export class BrokerOpenBudget {
     check();
     const send = this.enrolledFetch(check, signal);
     const name = brandCopy().name;
-    const callback = await OAuthCallbackServer.listen({
-      host: "127.0.0.1", path: "/openbudget/callback",
+    const callback = await listenForSignIn({
+      path: "/openbudget/callback",
       renderPage: page => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
         <title>OpenBudget · ${name}</title><body style="font:1rem/1.5 system-ui;display:grid;place-items:center;min-height:90vh">
         <main><h1>OpenBudget</h1><p>${page.ok ? `You can close this tab and return to ${name}.` :

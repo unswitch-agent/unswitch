@@ -4,6 +4,7 @@ import { parseTokenResponseBody } from "./garmin-token.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { BRAND, ownPorts } from "../../shared/brand.ts";
 import { isLoopbackHost } from "../../shared/http-target.ts";
+import { SIGN_IN_WAIT_MS } from "../../shared/sign-in.ts";
 import { EncryptedVaultStore } from "../store/credentials.ts";
 import { APP_VERSION } from "../version.ts";
 import { sameSecret } from "./protocol.ts";
@@ -443,7 +444,7 @@ export class ProviderProxies {
       const state = randomBytes(32).toString("hex");
       const codeVerifier = randomBytes(32).toString("base64url");
       const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
-      const signIn: OuraSignIn = this.ouraSignIn = { expiresAt: now + 10 * 60_000 };
+      const signIn: OuraSignIn = this.ouraSignIn = { expiresAt: now + SIGN_IN_WAIT_MS };
       this.ouraPendingStates.set(state, { codeVerifier, clientId, clientSecret, generation, redirectUri: parsedRedirect.href, expiresAt: signIn.expiresAt, signIn });
       return { state, codeChallenge, clientId, redirectUri: parsedRedirect.href, status: statusPayload() };
     }

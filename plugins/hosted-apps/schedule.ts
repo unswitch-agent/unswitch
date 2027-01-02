@@ -42,9 +42,9 @@ registerTaskWork(PLUGIN, {
     return !!app && !app.paused && !!user(userId).tiles?.some(({ id }) => id === item);
   },
   evidence: (userId, item) => tileEvidence(user(userId), readTile(user(userId), item)),
-  run: (userId, item, chat, unattended) => {
-    const work = () => refreshByTask(userId, item as TileId, chat, unattended);
+  run: (userId, item, chat, how) => {
+    const work = () => refreshByTask(userId, item as TileId, chat, how);
     // Someone may have to answer a question first, and nobody else waits for that.
-    return unattended ? oneByOne("tasks", work) : work();
+    return how.unattended ? oneByOne("tasks", work) : work();
   },
 });

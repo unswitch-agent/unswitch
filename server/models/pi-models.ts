@@ -1,5 +1,5 @@
 // Shared Pi model registry factory & client identity used by both the runtime and the Vault Broker.
-import { type ClientIdentity, createModels, type Models } from "@earendil-works/pi-ai";
+import { type ClientIdentity, createModels, type Models, type OAuthAuth } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
@@ -20,14 +20,15 @@ export const APP_IDENTITY: ClientIdentity = {
   },
 };
 
-export function createPiModels(credentials: NonNullable<Parameters<typeof createModels>[0]>["credentials"]): Models {
+/** Only the Vault Broker signs in, so only it brings `openRouterSignIn`. */
+export function createPiModels(credentials: NonNullable<Parameters<typeof createModels>[0]>["credentials"], openRouterSignIn?: OAuthAuth["login"]): Models {
   const models = createModels({ authContext: vaultOnlyAuthContext, credentials, identity: APP_IDENTITY });
   models.setProvider(anthropicProvider());
   models.setProvider(openaiProvider());
   models.setProvider(googleProvider());
   models.setProvider(mistralProvider());
   models.setProvider(buildAzureProvider());
-  models.setProvider(buildOpenRouterProvider());
+  models.setProvider(buildOpenRouterProvider(openRouterSignIn));
   models.setProvider(buildTrustedRouterProvider());
   return models;
 }

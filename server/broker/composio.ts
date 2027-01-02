@@ -15,7 +15,6 @@ import { CONNECT_URL, createComposioFetch, startComposioSignIn, finishComposioSi
 import { McpClient, StreamableHttpTransport, type Tool, toLlmContent } from "@earendil-works/pi-mcp";
 import {
   createMcpAuthProvider,
-  listenForLoopbackSignIn,
   McpOAuthAuthorizationRequiredError,
   type McpOAuthServerStore,
   type McpOAuthSettings,
@@ -26,6 +25,7 @@ import {
   waitForLoopbackSignIn,
 } from "@earendil-works/pi-mcp/oauth";
 import { returnAddress } from "./model-sign-in.ts";
+import { listenForSignIn, signInDeadline } from "./sign-in-listener.ts";
 import { COMPOSIO_RETURN_PATH, signInPage } from "./sign-in-return.ts";
 import type { TailscaleHttpsManager } from "./tailscale.ts";
 import { asRecord } from "../../shared/record.ts";
@@ -319,11 +319,12 @@ export class BrokerComposio {
         close: async () => undefined,
       };
     }
-    const { callback, redirectUrl } = await listenForLoopbackSignIn({
-      serverUrl: CONNECT_URL, store, settings: COMPOSIO_SETTINGS, renderPage: page => signInPage(page.ok),
-    });
+    // The same port again keeps the client that Composio already knows.
+    const client = (await store.load())?.clientInformation;
+    const known = (client && "redirect_uris" in client ? client.redirect_uris ?? [] : []).map(url => new URL(url)).find(url => url.hostname === "127.0.0.1");
+    const callback = await listenForSignIn({ renderPage: page => signInPage(page.ok) }, Number(known?.port) || undefined);
     return {
-      redirectUrl,
+      redirectUrl: callback.redirectUrl,
       wait: (authorization: McpSignInRedirect, signal: AbortSignal) => waitForLoopbackSignIn({ callback, authorization, signal }),
       close: () => callback.close().catch(() => undefined),
     };
@@ -336,7 +337,7 @@ export class BrokerComposio {
     const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
     const store = this.composioStore(true);
     const callback = await this.signInCallback(store, Boolean(ask));
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)]);
+    const deadline = signInDeadline(signal);
     const answered = new AbortController();
     try {
       const options = { serverUrl: CONNECT_URL, store, settings: COMPOSIO_SETTINGS, clientName: brandCopy().name, redirectUrl: callback.redirectUrl, signal: deadline, fetch: this.enrolledFetch(check) };
@@ -352,6 +353,9 @@ export class BrokerComposio {
         emitEvent({ status: "finishing" } satisfies Partial<SignInState>);
         await finishComposioSignIn({ ...options, authorization: started, response });
       }
+    } catch (error) {
+      // The library calls this a cancelled sign-in, but the person only took too long.
+      throw deadline.aborted && !signal.aborted ? new Error("Composio sign-in timed out") : error;
     } finally {
       answered.abort();
       await callback.close();
